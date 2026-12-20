@@ -1,0 +1,139 @@
+/**
+ * Review round on game #2343 (CodeRabbit 6429463404): the bridge's side of the held-check notices. Each test fails without the fix it names.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { MatrixDmBridge, SOMEONE_JOINED_REVIEW_LINE } from '../matrix/MatrixDmBridge';
+import type { MatrixEvent } from '../matrix/MatrixAppServiceRouter';
+
+const config = { homeserverUrl: 'http://hs', domain: 'matrix.test', asToken: 'as-secret', hsToken: 'hs-secret' };
+const BOT = '0b7c1d2e-1111-4222-8333-944455556666';
+const BOT_USER = `@bot_${BOT}:matrix.test`;
+const ALICE = '@alice:matrix.test';
+const BOB = '@bob:matrix.test';
+const ROOM = '!dm:matrix.test';
+
+const invite = (): MatrixEvent => ({
+    type: 'm.room.member',
+    room_id: ROOM,
+    sender: ALICE,
+    event_id: '$invite',
+    state_key: BOT_USER,
+    content: { membership: 'invite', is_direct: true },
+});
+const message = (body: string): MatrixEvent => ({
+    type: 'm.room.message',
+    room_id: ROOM,
+    sender: ALICE,
+    event_id: `$m${Math.random()}`,
+    content: { msgtype: 'm.text', body },
+});
+
+describe('held-check notices in a Brick’s direct chat', () => {
+    let client: any;
+    let deps: any;
+    let bridge: MatrixDmBridge;
+    const finish = vi.fn(async (_sent: boolean) => undefined);
+    const take = vi.fn(async (_chat: unknown) => ({ line: 'At 2:10 AM I had to pause checks, so I didn’t wake you. ', finish }));
+
+    beforeEach(() => {
+        vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        vi.spyOn(console, 'info').mockImplementation(() => undefined);
+        vi.spyOn(console, 'error').mockImplementation(() => undefined);
+        finish.mockClear();
+        take.mockClear();
+        const rooms = new Map<string, string>();
+        const roomsOf = new Map<string, string>();
+        client = {
+            ensureRegistered: vi.fn(async () => undefined),
+            setDisplayName: vi.fn(async () => undefined),
+            getDisplayName: vi.fn(async (): Promise<string | null> => 'Nora'),
+            joinRoom: vi.fn(async () => undefined),
+            leaveRoom: vi.fn(async () => undefined),
+            sendText: vi.fn(async () => '$words'),
+            sendMessage: vi.fn(async () => '$held'),
+            setTyping: vi.fn(async () => undefined),
+            getJoinedMembers: vi.fn(async () => [ALICE, BOT_USER]),
+            getRecentMessages: vi.fn(async (): Promise<MatrixEvent[]> => []),
+        };
+        deps = {
+            getBotConfig: vi.fn(
+                async () => ({ botId: BOT, name: 'Nora', enabled: true, aiProviderRef: 'p', brick: { ownerId: 'owner', isDefault: false } } as never)
+            ),
+            checkAccess: vi.fn(async () => ({ allowed: true, reason: null, user: { uuid: 'uuid-alice', name: 'Alice', isGuest: false } })),
+            reply: vi.fn(async () => ({ text: 'Hello Alice!', media: [] })),
+            quietHolds: { take },
+            heldQuestion: vi.fn(async () => undefined),
+            rooms: {
+                rememberDmRoom: vi.fn(async (r: string, b: string) => void rooms.set(r, b)),
+                getDmRoomBot: vi.fn(async (r: string) => rooms.get(r) ?? null),
+                forgetDmRoom: vi.fn(async (r: string) => void rooms.delete(r)),
+                rememberDmRoomOf: vi.fn(async (b: string, u: string, r: string) => void roomsOf.set(`${b}|${u}`, r)),
+                getDmRoomOf: vi.fn(async (b: string, u: string) => roomsOf.get(`${b}|${u}`) ?? null),
+                forgetDmRoomOf: vi.fn(
+                    async (b: string, u: string, r?: string) =>
+                        void (r === undefined || roomsOf.get(`${b}|${u}`) === r ? roomsOf.delete(`${b}|${u}`) : undefined)
+                ),
+            },
+        };
+        bridge = new MatrixDmBridge(config, client as never, deps);
+    });
+    afterEach(() => vi.restoreAllMocks());
+
+    it('keeps the proof that a held question was answered (finding 1)', async () => {
+        deps.heldQuestion = vi.fn(async () => 'My checks used up their share of Universe AI. I’ll try again at 5:49 PM.');
+        bridge = new MatrixDmBridge(config, client as never, deps);
+        const hooks = { paid: vi.fn(async () => undefined), answered: vi.fn(async () => undefined), durable: true };
+        await bridge.onEvent(invite());
+        await bridge.onEvent(message('why didn’t it run?'), hooks);
+        expect(client.sendMessage).toHaveBeenCalledTimes(1);
+        expect(deps.reply).not.toHaveBeenCalled();
+        expect(hooks.answered).toHaveBeenCalledWith('$held');
+    });
+
+    it('proves nothing when the held answer was never sent (finding 1)', async () => {
+        deps.heldQuestion = vi.fn(async () => 'My checks used up their share of Universe AI.');
+        client.sendMessage = vi.fn(async () => undefined);
+        bridge = new MatrixDmBridge(config, client as never, deps);
+        const hooks = { paid: vi.fn(async () => undefined), answered: vi.fn(async () => undefined), durable: true };
+        await bridge.onEvent(invite());
+        await bridge.onEvent(message('why didn’t it run?'), hooks);
+        expect(hooks.answered).not.toHaveBeenCalled();
+    });
+
+    it('puts the summary line in the words and retires it once they went', async () => {
+        await bridge.onEvent(invite());
+        await bridge.onEvent(message('hello'));
+        expect(client.sendText.mock.calls[0][2]).toBe('At 2:10 AM I had to pause checks, so I didn’t wake you. Hello Alice!');
+        expect(finish).toHaveBeenCalledTimes(1);
+        expect(finish).toHaveBeenCalledWith(true);
+    });
+
+    it('gives the summary back when the words fail to send (finding 2)', async () => {
+        client.sendText = vi.fn().mockRejectedValueOnce(new Error('Matrix is down')).mockResolvedValue('$sorry');
+        await bridge.onEvent(invite());
+        await bridge.onEvent(message('hello'));
+        expect(finish).toHaveBeenCalledTimes(1);
+        expect(finish).toHaveBeenCalledWith(false);
+    });
+
+    it('does not retire the summary when the words that went are not the ones that carry it', async () => {
+        // A review answer is held back when someone joined while it was made: its fixed line replaces the words, summary line and all
+        const members = (bridge as unknown as { roomMembers: Map<string, Set<string>> }).roomMembers;
+        let text = '';
+        const reply: Record<string, unknown> = { media: [], usedReviewNotes: true };
+        Object.defineProperty(reply, 'text', {
+            get: () => text,
+            set: (value: string) => {
+                text = value;
+                // Someone joins right after the summary line is put in (and before the room is looked at again)
+                members.get(ROOM)?.add(BOB);
+            },
+        });
+        text = 'Notes of the file review';
+        deps.reply = vi.fn(async () => reply);
+        await bridge.onEvent(invite());
+        await bridge.onEvent(message('read my file'));
+        expect(client.sendText.mock.calls.map((call: unknown[]) => call[2])).toContain(SOMEONE_JOINED_REVIEW_LINE);
+        expect(finish).toHaveBeenCalledWith(false);
+    });
+});

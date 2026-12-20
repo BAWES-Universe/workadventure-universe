@@ -464,13 +464,19 @@ export class BrickRunner {
      */
     private async say(run: DueRun, text: string, transactionId: string, keep = true, report?: KeptReport, names?: (string | null)[]): Promise<string> {
         if (!run.matrixUserId) return this.fail(run, 'no_chat').then(() => 'failed');
-        const fold = await this.api.quietHolds?.take(run);
+        // Under the message's own transaction id: a retry gets the first message back whatever its words, so a line is never added to one that was tried before
+        const fold = await this.api.quietHolds?.take(run, transactionId);
         if (fold) text = fold.line + text;
         const check = checkMessage(run, report?.raised, names);
-        const spoke = check
-            ? await this.speaker.say(run.brickId, run.matrixUserId, text, transactionId, { check })
-            : await this.speaker.say(run.brickId, run.matrixUserId, text, transactionId);
-        await fold?.finish('eventId' in spoke);
+        let spoke: SpokeAnswer | undefined;
+        try {
+            spoke = check
+                ? await this.speaker.say(run.brickId, run.matrixUserId, text, transactionId, { check })
+                : await this.speaker.say(run.brickId, run.matrixUserId, text, transactionId);
+        } finally {
+            // Given back whether the send answered or threw: a summary line left leased is out of reach for a minute
+            await fold?.finish(!!spoke && 'eventId' in spoke);
+        }
         if ('eventId' in spoke) {
             await this.api.quietHolds?.completed(run);
             // Right after the send and before the report; a crash between the two leaves the same transaction id to say it again as one message
@@ -649,13 +655,17 @@ export class BrickRunner {
         if (!answer?.askPerson) return;
         // Said straight, not through say(): the run is already reported, and a question nobody could be asked is not a failure of the run
         if (!run.matrixUserId) return;
-        const fold = await this.api.quietHolds?.take(run);
+        const fold = await this.api.quietHolds?.take(run, transactionIdOfRun(run.runId));
         const question = (fold?.line ?? '') + askedText(result.message);
         const check = checkMessage(run, result.records?.raised, result.names);
-        const spoke = check
-            ? await this.speaker.say(run.brickId, run.matrixUserId, question, transactionIdOfRun(run.runId), { check })
-            : await this.speaker.say(run.brickId, run.matrixUserId, question, transactionIdOfRun(run.runId));
-        await fold?.finish('eventId' in spoke);
+        let spoke: SpokeAnswer | undefined;
+        try {
+            spoke = check
+                ? await this.speaker.say(run.brickId, run.matrixUserId, question, transactionIdOfRun(run.runId), { check })
+                : await this.speaker.say(run.brickId, run.matrixUserId, question, transactionIdOfRun(run.runId));
+        } finally {
+            await fold?.finish(!!spoke && 'eventId' in spoke);
+        }
         if (!('eventId' in spoke)) {
             this.log.warn(`[BrickRunner] Could not ask the person of run ${run.runId} just now (${spoke.reason}); the next check that asks will ask`);
             return;

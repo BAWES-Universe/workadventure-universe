@@ -2762,6 +2762,9 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 if (reason) {
                     if (!this.stillTheirs(event.room_id, botUserId, event.sender)) return;
                     const sent = await out.sendMessage(botUserId, event.room_id, { msgtype: 'm.text', body: reason }, `held-question:${event.event_id}`);
+                    // The proof that the person was answered, as for any other answer: without the link a server that takes the event over after the paid fence tells the person it was not answered.
+                    // A send that was suppressed (no id) proves nothing.
+                    if (sent) await hooks?.answered?.(sent);
                     answered = !!sent;
                     return;
                 }
@@ -2884,11 +2887,14 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 ? await this.deps.quietHolds?.take({ brickId: botId, matrixUserId: event.sender })
                 : undefined;
             const includeFold = fold && this.stillTheirs(event.room_id, botUserId, event.sender);
+            // Whether the line is in the words that go: the fixed line of a held-back review answer replaces them
+            let foldIn = !!includeFold;
             if (includeFold) reply.text = fold.line + reply.text;
             // A reply made from a file review's notes (the person's own file material) is checked right before it goes: a third person who joined while the Brick
             // wrote must not read it. Their words are then one fixed line, and nothing the reply carried goes with them
             if (reply.usedReviewNotes && !this.stillTheirs(event.room_id, botUserId, person.matrixUserId)) {
                 reply.text = SOMEONE_JOINED_REVIEW_LINE;
+                foldIn = false;
                 reply.media = [];
                 reply.artifacts = undefined;
                 reply.roomLink = undefined;
@@ -2909,31 +2915,35 @@ export class MatrixDmBridge implements MatrixEventHandler {
             // take-back key or the person's draft words. Then the notes go without them and are not confirmed, so Orbit withdraws them
             const reportsHere = reports.length > 0 && this.stillTheirs(event.room_id, botUserId, person.matrixUserId) ? reports : [];
             const reportField = reportsHere.length > 0 ? { [BRICK_REPORTS_KEY]: reportsHere } : {};
-            if (reply.roomLink && reply.text) {
-                // A reply that names the bot's room carries it, so the game shows a card to go there.
-                wordsEvent = await out.sendMessage(botUserId, event.room_id, {
-                    msgtype: 'm.text',
-                    body: reply.text,
-                    [ROOM_LINK_KEY]: reply.roomLink,
-                    ...reportField,
-                });
-            } else if (reply.text && reply.ideas) {
-                // A Brick's fixed "what I can do": the game shows its ideas to tap with it (#1995)
-                wordsEvent = await out.sendMessage(botUserId, event.room_id, { msgtype: 'm.text', body: reply.text, [BRICK_IDEAS_KEY]: true, ...reportField });
-            } else if (reply.text && reply.bricks?.some((note) => note.kind === 'made')) {
-                // The Bricks this reply made: the game shows a line for each, one tap from its chat (#1996)
-                const made = reply.bricks.flatMap((note) => (note.kind === 'made' ? [{ id: note.id, name: note.name, line: note.line, look: note.look, made: note.made }] : []));
-                wordsEvent = await out.sendMessage(botUserId, event.room_id, { msgtype: 'm.text', body: reply.text, [BRICK_MADE_KEY]: made, ...reportField });
-            } else if (reply.text && reportsHere.length > 0) {
-                wordsEvent = await out.sendMessage(botUserId, event.room_id, { msgtype: 'm.text', body: reply.text, ...reportField });
-            } else if (reply.text) {
-                wordsEvent = await out.sendText(botUserId, event.room_id, reply.text);
+            try {
+                if (reply.roomLink && reply.text) {
+                    // A reply that names the bot's room carries it, so the game shows a card to go there.
+                    wordsEvent = await out.sendMessage(botUserId, event.room_id, {
+                        msgtype: 'm.text',
+                        body: reply.text,
+                        [ROOM_LINK_KEY]: reply.roomLink,
+                        ...reportField,
+                    });
+                } else if (reply.text && reply.ideas) {
+                    // A Brick's fixed "what I can do": the game shows its ideas to tap with it (#1995)
+                    wordsEvent = await out.sendMessage(botUserId, event.room_id, { msgtype: 'm.text', body: reply.text, [BRICK_IDEAS_KEY]: true, ...reportField });
+                } else if (reply.text && reply.bricks?.some((note) => note.kind === 'made')) {
+                    // The Bricks this reply made: the game shows a line for each, one tap from its chat (#1996)
+                    const made = reply.bricks.flatMap((note) => (note.kind === 'made' ? [{ id: note.id, name: note.name, line: note.line, look: note.look, made: note.made }] : []));
+                    wordsEvent = await out.sendMessage(botUserId, event.room_id, { msgtype: 'm.text', body: reply.text, [BRICK_MADE_KEY]: made, ...reportField });
+                } else if (reply.text && reportsHere.length > 0) {
+                    wordsEvent = await out.sendMessage(botUserId, event.room_id, { msgtype: 'm.text', body: reply.text, ...reportField });
+                } else if (reply.text) {
+                    wordsEvent = await out.sendText(botUserId, event.room_id, reply.text);
+                }
+            } finally {
+                // The summary line is given back whether the words went, failed or were suppressed (left leased, it would be out of reach for a minute); it is retired only when it went with the words
+                await fold?.finish(foldIn && !!wordsEvent);
             }
             // Kept (and the computer jobs it names confirmed to Orbit) only once Matrix took the words of the reply AND gave the event's id: a card or a file that comes after, and fails, changes nothing
             // of that. A send that was suppressed (the chat was cleared meanwhile), or that gave no id, keeps and confirms nothing: the person was told nothing, so no line of that reply (a job's
             // status, say) is in the history as something they were told. The words of every job the reply names are in this one event
             if (reply.text && wordsEvent) reply.keep?.(wordsEvent);
-            await fold?.finish(!!includeFold && !!wordsEvent);
             // The proof that the person was answered (GPT's seventh note G2): the link from this event to the reply Matrix took, kept on the durable entry. A server that takes the event over
             // after paid work began closes it quietly only with this link; without it (the answer never got out, or the link was not kept) the person is told once that it was not answered
             if (wordsEvent) await hooks?.answered?.(wordsEvent);
