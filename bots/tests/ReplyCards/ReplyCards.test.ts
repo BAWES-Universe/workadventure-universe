@@ -686,6 +686,28 @@ describe('the pictures event (addPictures)', () => {
             }
         ).items.map((item) => item.picture?.media);
 
+    it('looks for no picture where the decoder cannot run safely: no site is asked, nothing is stored, the tiles stay', async () => {
+        const { decoderSetup } = await import('../../services/ImageThumbnail');
+        const { decoderPolicy } = await import('../../services/decoderPolicy');
+        const { cards, sent } = await sentReply();
+        decoderPolicy.sameAccountAllowed = false;
+        const cannotDrop = vi.spyOn(decoderSetup, 'canDrop').mockReturnValue(false);
+        const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+        const finder = finderAnswering([{ thumbnail: thumb }, { thumbnail: thumb }]);
+        const store = vi.fn(async () => 'mxc://matrix.test/one');
+        try {
+            const outcome = await addPictures(sent, cards.wanted, { finder, store });
+            expect(outcome.pictures).toBeUndefined();
+            expect(outcome.report.misses).toEqual({ decoder_unavailable: cards.wanted.length });
+            expect(finder.findEach).not.toHaveBeenCalled();
+            expect(store).not.toHaveBeenCalled();
+        } finally {
+            decoderPolicy.sameAccountAllowed = true;
+            cannotDrop.mockRestore();
+            log.mockRestore();
+        }
+    });
+
     it('adds the pictures that were found and stored to the items that had none, and changes nothing else', async () => {
         const { cards, sent } = await sentReply();
         const stored: string[] = [];

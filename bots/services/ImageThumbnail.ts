@@ -127,6 +127,14 @@ export function decoderMode(
     return setpriv === null ? 'same_user_no_setpriv' : 'nobody_via_setpriv';
 }
 
+/**
+ * Whether a picture can be decoded at all here (the same test the decode makes): asked BEFORE a picture is looked for, so no outside site is
+ * contacted for a picture that could only stay a tile.
+ */
+export function decoderReady(): boolean {
+    return decoderPolicy.sameAccountAllowed || decoderSetup.canDrop();
+}
+
 /** Whether the decoder child can be run as another account: this process is root and `setpriv` is there. */
 export function canDropRights(): boolean {
     return decoderMode() === 'nobody_via_setpriv';
@@ -377,7 +385,7 @@ export async function makeThumbnail(input: Buffer, declaredType: string, deadlin
     }
     // The native decoder reads a file nobody we know has made: it runs only as another account than the server's own (its files, its keys). Where
     // that cannot be (not root, no setpriv) the picture stays a tile
-    if (!decoderPolicy.sameAccountAllowed && !decoderSetup.canDrop()) {
+    if (!decoderReady()) {
         logDecoderModeOnce();
         throw new PictureRefused('decoder_unavailable');
     }
