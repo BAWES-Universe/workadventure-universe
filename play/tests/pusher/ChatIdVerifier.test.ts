@@ -386,13 +386,23 @@ describe("saveCheckedChatId, when the admin refuses or does not answer", () => {
         const save = vi.fn(() => Promise.reject(refusal(409)));
         const alice = { getMatrixUserIdForAccessToken: () => Promise.resolve("@alice:matrix.test") };
         const apply = (chatId: string) => saveCheckedChatId(() => save().then(() => chatId));
-        const data = { isLogged: true, chatID: "@alice:matrix.test", chatIdVerification: undefined, disconnecting: false };
+        const data = {
+            isLogged: true,
+            chatID: "@alice:matrix.test",
+            chatIdVerification: undefined,
+            disconnecting: false,
+        };
         await verifyChatId(data, "syt_one", alice, apply);
         await verifyChatId(data, "syt_two", alice, apply);
         expect(data.chatID).toBe("@alice:matrix.test");
         expect(save).toHaveBeenCalledTimes(1);
         // The next sign-in is a new socket: it tries again
-        const next = { isLogged: true, chatID: "@alice:matrix.test", chatIdVerification: undefined, disconnecting: false };
+        const next = {
+            isLogged: true,
+            chatID: "@alice:matrix.test",
+            chatIdVerification: undefined,
+            disconnecting: false,
+        };
         await verifyChatId(next, "syt_three", alice, apply);
         expect(save).toHaveBeenCalledTimes(2);
         error.mockRestore();

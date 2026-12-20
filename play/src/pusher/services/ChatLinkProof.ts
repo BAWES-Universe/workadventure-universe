@@ -9,7 +9,9 @@ export const CHAT_LINK_PROOF_MIN_SECRET_LENGTH = 32;
  */
 export function chatLinkProofWarning(secret: string | undefined, adminApiUrl: string | undefined): string | undefined {
     if (!adminApiUrl || (secret && secret.length >= CHAT_LINK_PROOF_MIN_SECRET_LENGTH)) return undefined;
-    return `CHAT_LINK_PROOF_SECRET is ${secret ? "shorter than" : "not set to"} ${CHAT_LINK_PROOF_MIN_SECRET_LENGTH} characters: checked chat IDs are sent to the admin unsigned, so goal-answer delivery will wait until it is set (the same value as in the admin).`;
+    return `CHAT_LINK_PROOF_SECRET is ${
+        secret ? "shorter than" : "not set to"
+    } ${CHAT_LINK_PROOF_MIN_SECRET_LENGTH} characters: checked chat IDs are sent to the admin unsigned, so goal-answer delivery will wait until it is set (the same value as in the admin).`;
 }
 
 /**
