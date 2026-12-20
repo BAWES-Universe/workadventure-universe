@@ -413,8 +413,13 @@ describe('CardPictureFinder: redirects', () => {
             expect(answer, target).toEqual({ miss: 'page_refused_url' });
             expect(asked, target).toEqual([PAGE]);
         }
-        // a lookup made with no list of what was shown (a direct use of the finder) is not judged by it
-        expect((await run('https://stranger.example/lamp', null)).asked[1]).toBe('https://stranger.example/lamp');
+        // a lookup made with no list of what was shown (a direct use of the finder) keeps to its own site and never goes where nobody showed the Brick
+        expect('thumbnail' in (await run('https://lumo-store.example/products/fold-lamp', null)).answer).toBe(true);
+        for (const target of ['https://stranger.example/lamp', 'https://other-shop.example/lamp']) {
+            const { answer, asked } = await run(target, null);
+            expect(answer, target).toEqual({ miss: 'page_refused_url' });
+            expect(asked, target).toEqual([PAGE]);
+        }
     });
 
     it('judges a picture again at each address it is sent on to: a redirect to another site, or to a logo, is never requested', async () => {
