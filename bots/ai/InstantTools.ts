@@ -18,6 +18,7 @@
  * refuses them too. In the person's words these are "Instant Apps" or "Apps", never tools or connectors.
  */
 import { createHash, randomUUID } from 'crypto';
+import { instantCreditUsedUp, observeResearch } from './UsageTools';
 import type { AdminApiService, InstantListing, InstantToolInfo, InstantWho, TaskReceiptOpened, TaskReceiptState } from '../server/AdminApiService';
 
 /** The name each Instant tool has for the model: "EXA_SEARCH" is `instant_app_exa_search`. */
@@ -116,13 +117,13 @@ export function researchStandingNote(research: NonNullable<InstantListing['resea
     const why =
         research.state === 'used_up'
             ? research.renewsAt
-                ? 'Their monthly credit for it is used up and comes back on the 1st.'
+                ? 'Their credit for it is used up and renews automatically.'
                 : 'Their credit for it is used up.'
             : 'It is not available to them this month.';
     return [
         `Web research: searching the web on Universe's account is not available to your owner right now. ${why}`,
         "If your owner has their own search App on for you (a research or web search App among your tools), use it as usual. Otherwise, the first time in this chat a question needs facts from the web, say once, in one short line in their language, that you can't search the web on Universe's account right now and that their own free account of a search App on [Apps](#apps) has no Universe limit; then answer from what you know and say it may be out of date.",
-        'Say that line once in this chat, never again, never as a question, and never with a card. Never offer more credit or a top-up, and never say a price or an amount.',
+        'Say that line once in this chat, never again, never as a question, and never with a card. Never promise more credit or a top-up. For usage, use show_usage in the owner’s direct chat. Never write a price or an amount.',
     ].join('\n');
 }
 
@@ -139,7 +140,7 @@ export function instantToolsNote(listing: InstantListing | null = null): string 
         'Instant Apps: you can run Instant Apps for your owner with the tools whose names start with instant_app_. Call them Instant Apps or Apps, never tools or connectors.',
         "Each run is paid from your owner's Instant Apps credit. Use one when it does what was asked better than answering yourself or reading a page could, such as fresh news, prices, or anything that needs a live search or a service; once for each thing asked (a request that needs several runs, like emailing two people, gets one run for each), never again for the same thing, never in a loop, never to try it out.",
         ...(listing?.research ? [researchStandingNote(listing.research)] : researchNote(listing)),
-        'Never say a price, an amount, or how much credit is left: their Usage page shows it ([Usage](#usage) opens it when they ask). Never say who runs an App for Universe.',
+        'For usage or cost in the owner’s direct chat, use show_usage. Never write a price, amount, or allowance. Never say who runs an App for Universe.',
         'When a run did not work or was refused, say it in one plain sentence in their language, in the words you were given, and carry on another way if you can.',
         'When their credit does not cover it, a card asks them how to carry on: say in one short line that you need their pick and stop, and do not list the choices in words. More credit is never the answer to something that is not available right now.',
         'When you cannot confirm whether a run worked, say so in the words you were given, give the Check status link when you were given one, and do not run it again in this reply.',
@@ -172,6 +173,7 @@ export class InstantOffers {
             try {
                 await admin.appsOfferableFor(botId, userId);
                 const found = await admin.instantTools(botId);
+                observeResearch(admin, botId, userId, found?.ready === true && found.research?.state === 'used_up');
                 // No tools but a reason the owner has no research credit: kept, so the Brick can say it once instead of trying
                 return found?.ready && (found.tools.length > 0 || found.research) ? found : null;
             } catch {
@@ -440,6 +442,7 @@ export async function runInstantTool(context: InstantRunContext): Promise<Instan
                     return { ...base, ended: 'not_sent', notSent: true, stop: true, result: ruleStopResult(words, (typeof context.taskUnsure === 'function' ? context.taskUnsure() : context.taskUnsure) ? { link: check } : undefined) };
                 }
                 if (answer.reason === 'credit_used_up') {
+                    if (context.who.requesterKey) instantCreditUsedUp(context.taskKey);
                     const carryOn = carryOnCard(answer);
                     return {
                         ...base,
@@ -448,12 +451,12 @@ export async function runInstantTool(context: InstantRunContext): Promise<Instan
                         carryOn,
                         result: {
                             success: false,
-                            error: words,
+                            error: 'Your Instant Apps credit does not cover it.',
                             outcome: 'not_sent',
                             reason: answer.reason,
                             note: carryOn
-                                ? `Nothing ran and nothing was taken: their Instant Apps credit does not cover it. A card asks them how to carry on. Say that in one short line, add [Usage](#usage) if they may want to look, and stop. Do not run it again, and do not list the choices.`
-                                : `Nothing ran and nothing was taken: their Instant Apps credit does not cover it. Say so in one plain sentence, add [Usage](#usage), and carry on another way.`,
+                                ? `Nothing ran and nothing was taken: their Instant Apps credit does not cover it. A card asks them how to carry on. The chat checks with the Universe team automatically. Do not run it again, and do not list the choices. Use show_usage if asked about usage.`
+                                : `Nothing ran and nothing was taken: their Instant Apps credit does not cover it. The chat checks with the Universe team automatically. Carry on another way if possible.`,
                         },
                     };
                 }

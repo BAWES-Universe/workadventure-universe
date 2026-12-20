@@ -78,12 +78,13 @@ describe('use_computer (#2000)', () => {
         expect(String(result.note)).toMatch(/make it again/);
     });
 
-    it('says a second job waits its turn, a used-up month waits with "Ask for more", and a busy server waits in line', async () => {
+    it('says a second job waits its turn, a used-up month waits for a confirmed request, and a busy server waits in line', async () => {
         const turn = await runBare(asking({ ok: true, job: job({ status: 'queued', queuedFor: 'turn' }), restoredFrom: null }));
         expect(turn).toMatchObject({ started: false, queued: true });
         expect(String(turn.note)).toMatch(/one job at a time/);
         const allowance = await runBare(asking({ ok: true, job: job({ status: 'queued', queuedFor: 'allowance' }), restoredFrom: null }));
-        expect(String(allowance.note)).toMatch(/Ask for more/);
+        expect(String(allowance.note)).toContain('only if the Universe team received it');
+        expect(String(allowance.note)).not.toMatch(/tap Ask for more/i);
         expect(String(allowance.note)).toMatch(/Never give a number or a price/);
         const busy = await runBare(asking({ ok: true, job: job({ status: 'queued', queuedFor: 'busy' }), restoredFrom: null }));
         expect(String(busy.note)).toMatch(/nothing needs asking for/);

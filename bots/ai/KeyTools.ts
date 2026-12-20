@@ -9,6 +9,7 @@
  * Orbit freezes the amount and currency; the page and its visitors can change neither.
  */
 import axios from 'axios';
+import { ownerAppLink } from './OwnerAppLink';
 import type { KeyApp } from '../mcp/KeyApps';
 
 export const ASK_FOR_KEY_TOOL = 'ask_for_key';
@@ -89,7 +90,7 @@ export function keyAppsNote(apps: readonly KeyApp[], services: readonly { servic
         'Apps with a key: some Apps work with a key the person adds on a safe form (ask_for_key). Call them Apps, never tools, connectors, secrets or APIs. Never ask for a key in the chat.',
     ];
     if (services.length > 0) lines.push(`Services you can set up by key: ${services.map((one) => `${one.name} (service ${one.service})`).join(', ')}. Any other service: read its docs and give a draft.`);
-    const mine = apps.map((app) => `- ${app.short}${app.payments ? ' (can take payments for a page)' : ''}${!app.enabled ? ' (switched off)' : !app.working ? ' (its key stopped working: tell them to open Apps and tap Replace key)' : ''}`);
+    const mine = apps.map((app) => `- ${app.short}${app.payments ? ' (can take payments for a page)' : ''}${!app.enabled ? ' (switched off)' : !app.working ? ` (its key stopped working. Only they can replace it. Give them ${ownerAppLink(app.connectionId, 'Replace key')} and keep keys out of chat.)` : ''}`);
     if (mine.length > 0) lines.push('They have:', ...mine);
     return lines.join('\n');
 }
@@ -112,8 +113,8 @@ export interface KeyToolContext {
 const notConfirmed = (kind: 'differs' | 'noanswer', terms: string): { error: string } => ({
     error:
         kind === 'differs'
-            ? `The payment setup is not confirmed: what was saved does not match ${terms}. Say, in their language and in these words: "I couldn't confirm the payment setup. What was saved doesn't match ${terms}, so I didn't set it up again. Please open the page and check the price before you share it." Do not set it up again in this reply.`
-            : `The payment setup is not confirmed: no clear answer came back, so it may already be set up on the page. Say, in their language and in these words: "No clear answer came back, so I can't confirm the payment setup. I didn't set it up again. Please open the page and check it." Do not set it up again in this reply.`,
+            ? `The payment setup is not confirmed: what was saved does not match ${terms}. Say, in their language and in these words: "I couldn't confirm the payment setup. What was saved doesn't match ${terms}, so I didn't set it up again. Please check the price on the page before sharing it." Show the existing page card with send_again if available, without changing the page. Do not set it up again in this reply.`
+            : `The payment setup is not confirmed: no clear answer came back, so it may already be set up on the page. Say, in their language and in these words: "No clear answer came back, so I can't confirm the payment setup. I didn't set it up again. Please check the existing page before sharing it." Show the existing page card with send_again if available, without changing the page. Do not set it up again in this reply.`,
 });
 
 /** The job as Orbit saved it (`job` of a write or a read-back), in canonical form; null when it is not whole. */
@@ -233,7 +234,7 @@ async function takePayments(args: Record<string, unknown>, context: KeyToolConte
     const app = context.apps.find((one) => one.payments && one.enabled && (one.short.toLowerCase() === wanted || one.name.toLowerCase() === wanted));
     if (!app) return { error: 'They have no App that can take payments by that name. Lead them to add one with ask_for_key first.' };
     // A key that stopped working is said plainly, before a request that could only fail
-    if (!app.working) return { error: `Their ${app.short} key may have stopped working. Nothing was set up. Tell them to open Apps and tap Replace key, then try again.` };
+    if (!app.working) return { error: `Their ${app.short} key may have stopped working. Nothing was set up. Only they can replace it. Give them ${ownerAppLink(app.connectionId, 'Replace key')} and never ask for a key in chat. Wait for their confirmation before trying again.` };
     const artifact = text(args.artifact, 100);
     if (!artifact) return { error: 'Say which page, by its artifact id.' };
     const amount = typeof args.amount === 'number' ? String(args.amount) : text(args.amount, 30);
