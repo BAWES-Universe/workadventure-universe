@@ -271,17 +271,17 @@ export function readPageFacts(html: string): PageFacts {
 
 /**
  * Whether a page request (the first address, or a redirect's destination) stays where the Brick's own lookups pointed: the address itself, another
- * address of its site, or another address the Brick was shown this turn. With no list of what was shown (a lookup made without one) nothing is judged here.
+ * address of its site, or another address the Brick was shown this turn. With no list of what was shown (a lookup made without one) only its own site
+ * stays: no list never lets a request go to somewhere nobody showed the Brick.
  */
 function redirectStaysSeen(link: string, address: string, seen?: ReadonlySet<string>): boolean {
-    if (!seen) return true;
     try {
         if (siteOf(new URL(address).hostname) === siteOf(new URL(link).hostname)) return true;
     } catch {
         return false;
     }
     const key = linkKey(address);
-    return key !== undefined && seen.has(key);
+    return seen !== undefined && key !== undefined && seen.has(key);
 }
 
 export class CardPictureFinder {
