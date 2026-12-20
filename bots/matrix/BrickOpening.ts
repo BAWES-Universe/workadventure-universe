@@ -4,6 +4,7 @@ import type { MatrixAppServiceClient } from './MatrixAppServiceClient';
 export const BRICK_HELLO = 'universe.brick_hello';
 export type OpeningStatus = 'saved' | 'existing' | 'wait' | 'unavailable';
 type Reader = Pick<MatrixAppServiceClient, 'getRecentMessages'>;
+type FirstReader = Pick<MatrixAppServiceClient, 'getOldestMessages'>;
 type Room = { bot: string; roomId: string; alone: () => boolean };
 const SPOKEN_TYPES = ['m.room.message', 'm.room.encrypted', 'm.sticker', 'm.poll.start'];
 
@@ -58,10 +59,11 @@ async function arrivedLate(client: Reader, room: Room, eventId: string, txn: str
 
 // Take the original event, never a later template or text supplied by the person.
 // A carried chat, a redaction, a message from another member or an edit is not an opening.
-export async function readOpening(client: Reader, room: Room): Promise<OpeningRead> {
+export async function readOpening(client: FirstReader, room: Room): Promise<OpeningRead> {
     if (!room.alone()) return { words: undefined };
     try {
-        const messages = await client.getRecentMessages(room.bot, room.roomId, 8, { types: ['m.room.message'], senders: [room.bot] });
+        // The room's first words from the Brick, wherever the history has got to since (the newest ones say nothing about what came first)
+        const messages = await client.getOldestMessages(room.bot, room.roomId, 8, { types: ['m.room.message'], senders: [room.bot] });
         const first = messages[0];
         const content = first?.content;
         if (
@@ -85,9 +87,14 @@ export async function readOpening(client: Reader, room: Room): Promise<OpeningRe
 /**
  * A chat carried over from the person's time as a guest is the opening, whatever device got here first. If another device of theirs
  * already saved the greeting, take it back before the carried chat goes in, so the server (not one device's local history) decides.
+ * The greeting is searched from the beginning of the room (it is the first thing the Brick said), so any number of later messages
+ * of the Brick, the carried chat among them, never push it out of sight. Once the person has written in the room it is no longer an
+ * opening to replace: the chat is theirs, and the greeting stays where it was said.
  */
-export async function withdrawOpening(client: Reader, room: Room, withdraw: (eventId: string, txn: string) => Promise<void>): Promise<void> {
-    const messages = await client.getRecentMessages(room.bot, room.roomId, 20, { types: ['m.room.message'], senders: [room.bot] });
+export async function withdrawOpening(client: FirstReader, room: Room, withdraw: (eventId: string, txn: string) => Promise<void>): Promise<void> {
+    const written = await client.getOldestMessages(room.bot, room.roomId, 1, { types: SPOKEN_TYPES, not_senders: [room.bot] });
+    if (written.length) return;
+    const messages = await client.getOldestMessages(room.bot, room.roomId, 8, { types: ['m.room.message'], senders: [room.bot] });
     // A room someone joined is not a place to change anything for this person
     if (!room.alone()) return;
     await Promise.all(

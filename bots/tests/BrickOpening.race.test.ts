@@ -33,6 +33,13 @@ function sharedRoom() {
                 .filter((event) => !filter?.senders || filter.senders.includes(event.sender))
                 .slice(-limit)
         ),
+        getOldestMessages: vi.fn(async (_user: string, _room: string, limit: number, filter?: { types?: string[]; senders?: string[]; not_senders?: string[] }) =>
+            events
+                .filter((event) => !filter?.types || filter.types.includes(event.type))
+                .filter((event) => !filter?.senders || filter.senders.includes(event.sender))
+                .filter((event) => !filter?.not_senders?.includes(event.sender))
+                .slice(0, limit)
+        ),
         sendMessage: vi.fn(async (_user: string, _room: string, content: Record<string, unknown>, txn: string) => {
             const kind = txn.startsWith('brick-hello:') ? 'hello' : 'carried';
             await new Promise<void>((resolve) => {

@@ -275,6 +275,30 @@ export class MatrixAppServiceClient {
         return found.slice(0, limit).reverse();
     }
 
+    /**
+     * The first messages a room ever had, oldest first, read as a bot that is in it. `filter` as for `getRecentMessages` (also `not_senders`).
+     * Not a forward read from the start (a homeserver may answer `dir=f` with no start token from the end of the room): the history is read backwards
+     * to its beginning, keeping only the oldest `limit` matching messages. A history that cannot be read to its beginning within `MESSAGES_PAGE_CAP`
+     * pages throws, so "not there" is never said about a read that did not finish.
+     */
+    async getOldestMessages(userId: string, roomId: string, limit = 8, filter?: { types?: string[]; senders?: string[]; not_senders?: string[] }): Promise<MatrixEvent[]> {
+        let found: MatrixEvent[] = [];
+        let from: string | undefined;
+        for (let page = 0; page < MESSAGES_PAGE_CAP; page++) {
+            // eslint-disable-next-line no-await-in-loop
+            const response = await this.http.get(`/_matrix/client/v3/rooms/${encodeURIComponent(roomId)}/messages`, {
+                params: { user_id: userId, dir: 'b', limit: 100, ...(from ? { from } : {}), ...(filter ? { filter: JSON.stringify(filter) } : {}) },
+            });
+            // Newest first, page after page: the oldest are at the end
+            found = [...found, ...((response.data?.chunk ?? []) as MatrixEvent[])].slice(-limit);
+            const end = response.data?.end;
+            // No `end` token (or one that goes nowhere): this was the beginning of the history
+            if (typeof end !== 'string' || end === '' || end === from) return found.reverse();
+            from = end;
+        }
+        throw new Error(`Matrix history of ${roomId} was not read to its beginning in ${MESSAGES_PAGE_CAP} pages`);
+    }
+
     /** Upload bytes to the homeserver's media repository and return the mxc:// URI. */
     async uploadMedia(userId: string, data: Buffer, contentType: string, filename?: string, signal?: AbortSignal): Promise<string> {
         const response = await this.http.post('/_matrix/media/v3/upload', data, {

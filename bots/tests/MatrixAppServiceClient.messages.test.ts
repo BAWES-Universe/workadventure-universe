@@ -72,6 +72,39 @@ describe('MatrixAppServiceClient.getRecentMessages', () => {
     });
 });
 
+describe('MatrixAppServiceClient.getOldestMessages', () => {
+    beforeEach(() => {
+        http.get.mockReset();
+    });
+
+    it('reads back to the beginning and returns the oldest ones first, however many pages there are', async () => {
+        http.get
+            .mockResolvedValueOnce({ data: { chunk: [message('$6'), message('$5'), message('$4')], end: 'tok1' } })
+            .mockResolvedValueOnce({ data: { chunk: [message('$3'), message('$2'), message('$1')], end: 'tok2' } })
+            .mockResolvedValueOnce({ data: { chunk: [] } });
+        const got = await client.getOldestMessages(USER, ROOM, 2);
+        expect(got.map((one) => one.event_id)).toEqual(['$1', '$2']);
+        expect(http.get.mock.calls.every(([, config]) => config.params.dir === 'b')).toBe(true);
+        expect(http.get.mock.calls[1][1].params.from).toBe('tok1');
+    });
+
+    it('follows `end` past an empty page, and sends the filter along', async () => {
+        http.get
+            .mockResolvedValueOnce({ data: { chunk: [], end: 'tok1' } })
+            .mockResolvedValueOnce({ data: { chunk: [message('$old')] } });
+        const got = await client.getOldestMessages(USER, ROOM, 1, { types: ['m.room.message'], not_senders: [USER] });
+        expect(got.map((one) => one.event_id)).toEqual(['$old']);
+        expect(JSON.parse(http.get.mock.calls[0][1].params.filter)).toEqual({ types: ['m.room.message'], not_senders: [USER] });
+    });
+
+    it('throws when the beginning of the history was not reached, never "none"', async () => {
+        let n = 0;
+        http.get.mockImplementation(async () => ({ data: { chunk: [], end: `tok${++n}` } }));
+        await expect(client.getOldestMessages(USER, ROOM, 1)).rejects.toThrow(/not read to its beginning/);
+        expect(http.get.mock.calls.length).toBeLessThanOrEqual(40);
+    });
+});
+
 describe('MatrixAppServiceClient.sendMessage hides credentials', () => {
     beforeEach(() => {
         http.put.mockReset();
