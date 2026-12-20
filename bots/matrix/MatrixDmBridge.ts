@@ -4306,6 +4306,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 joined?.release();
             }
         };
+        // A timer can fire a millisecond before the clock says the budget is spent: the job's own deadline signal counts as the end too
+        const budgetEnded = () => timeLeft() <= 0 || job.signal.aborted;
         const aloneWithin = async (ms: number): Promise<boolean> => {
             if (ms <= 0) return false;
             let timer: NodeJS.Timeout | undefined;
@@ -4322,7 +4324,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
         };
         try {
             if (!(await aloneWithin(timeLeft()))) {
-                outcomeReason = timeLeft() <= 0 ? 'budget' : 'chat_not_theirs';
+                outcomeReason = budgetEnded() ? 'budget' : 'chat_not_theirs';
                 console.log(`[ReplyCards] picture_refused:${outcomeReason}`);
                 return;
             }
@@ -4350,7 +4352,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
             }
             // A send that was refused (the chat was cleared meanwhile) gives nothing back: the pictures were stored for nothing. Out of time counts as refused.
             if (!(await aloneWithin(timeLeft()))) {
-                outcomeReason = timeLeft() <= 0 ? 'budget' : 'chat_not_theirs';
+                outcomeReason = budgetEnded() ? 'budget' : 'chat_not_theirs';
                 console.log(`[ReplyCards] picture_refused:${outcomeReason}`);
                 return;
             }
