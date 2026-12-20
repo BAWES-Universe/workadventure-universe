@@ -432,6 +432,35 @@ describe('a Brick card reply on Matrix', () => {
         expect(pictureEvents()).toHaveLength(0);
     });
 
+    it('sends no picture event when the budget runs out after the uploads and before the request starts (nothing is asked of Matrix)', async () => {
+        found.answers = [{ thumbnail: thumb }, { thumbnail: thumb }];
+        client.sendMessage.mockResolvedValue('$words');
+        await bridge.onEvent(invite());
+        (bridge as any).cardPicturesBudgetMs = 2_000;
+        // the picture event waits its turn behind other writing of the Brick (a profile write) for longer than what is left of the budget
+        const real = (bridge as any).profileWriting.bind(bridge);
+        let slowed = false;
+        (bridge as any).profileWriting = async (botId: string, write: () => Promise<unknown>) => {
+            if (client.uploadMedia.mock.calls.length > 0 && !slowed) {
+                slowed = true;
+                await new Promise((resolve) => setTimeout(resolve, 2_300));
+            }
+            return real(botId, write);
+        };
+        const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+        try {
+            await bridge.onEvent(message('lamps?'));
+            await vi.waitFor(() => expect(slowed).toBe(true));
+            await new Promise((resolve) => setTimeout(resolve, 2_500));
+        } finally {
+            log.mockRestore();
+        }
+        expect(client.uploadMedia).toHaveBeenCalled();
+        expect(pictureEvents()).toHaveLength(0);
+        // and nothing was left in the list of requests Matrix may still take: none was made
+        expect((bridge as any).unansweredPictures.get(ROOM)?.size ?? 0).toBe(0);
+    });
+
     it('gives every read of who is in the chat, in the picture work, a signal, not yet stopped, while the work is in time', async () => {
         found.answers = [{ thumbnail: thumb }, { thumbnail: thumb }];
         client.sendMessage.mockResolvedValue('$words');
