@@ -67,7 +67,8 @@ export class MapListService {
     constructor(
         private fileSystem: FileSystemInterface,
         private webHookService: WebHookService,
-        private readonly getUnsavedWam?: (key: string) => WAMFileFormat | undefined
+        // null confirms a deletion. undefined means to read the durable file.
+        private readonly getUnsavedWam?: (key: string) => Promise<WAMFileFormat | undefined | null>
     ) {}
 
     public generateCacheFile(domain: string): Promise<void> {
@@ -163,6 +164,7 @@ export class MapListService {
         for (const result of results) {
             if (result.status === "rejected") throw result.reason;
         }
+        if (this.repairs.size) throw new Error("Could not repair all map list entries before shutdown");
     }
 
     private refresh(domain: string, path: string, update: () => Promise<void>): Promise<void> {
@@ -207,6 +209,18 @@ export class MapListService {
         });
     }
 
+    private async readRepairEntry(path: string, domain: string): Promise<MapsCacheSingleMapFormat | undefined> {
+        const pending = await this.getUnsavedWam?.(mapPathUsingDomain(path, domain));
+        if (pending === null) return undefined;
+        if (pending) return cacheEntry(pending);
+        try {
+            return cacheEntry((await this.readWamFile(path, domain)).wam);
+        } catch (error) {
+            if (error instanceof Error && error.cause instanceof FileNotFoundError) return undefined;
+            throw error;
+        }
+    }
+
     public readCacheFile(domain: string): Promise<MapsCacheFileFormat> {
         return this.limit(domain, async () => {
             const cache = await this.readCacheFileNoLimit(domain);
@@ -214,35 +228,44 @@ export class MapListService {
             const repair = this.repairs.get(key);
             if (!repair) return cache;
 
-            // An editor can change the name before autosave. Otherwise use the latest durable file.
-            // Read synchronously from memory without taking the edition lock behind an upload.
+            // A failed repair must not make a readable list unavailable or block other repairs.
+            const next = { ...cache, maps: { ...cache.maps } };
+            const repaired = new Map<string, string>();
             await Promise.all(
                 [...repair.domainsByPath].map(([path, sourceDomain]) =>
                     MapListService.maxReadLimit(async () => {
                         try {
-                            const wam =
-                                this.getUnsavedWam?.(mapPathUsingDomain(path, sourceDomain)) ??
-                                (await this.readWamFile(path, sourceDomain)).wam;
-                            cache.maps[path] = cacheEntry(wam);
+                            const entry = await this.readRepairEntry(path, sourceDomain);
+                            if (entry) next.maps[path] = entry;
+                            else delete next.maps[path];
+                            repaired.set(path, sourceDomain);
                         } catch (error) {
-                            if (!(error instanceof Error && error.cause instanceof FileNotFoundError)) throw error;
-                            delete cache.maps[path];
+                            Sentry.captureException(error);
+                            console.error("Could not repair map list entry", path, error);
                         }
                     })
                 )
             );
-            await this.writeCacheFileNoLimit(domain, cache);
-            this.repairs.delete(key);
-            if (ENABLE_WEB_HOOK) {
-                for (const [path, sourceDomain] of repair.domainsByPath) {
+            if (!repaired.size) return cache;
+            try {
+                await this.writeCacheFileNoLimit(domain, next);
+            } catch (error) {
+                Sentry.captureException(error);
+                console.error("Could not persist repaired map list", key, error);
+                return cache;
+            }
+            for (const [path, sourceDomain] of repaired) {
+                repair.domainsByPath.delete(path);
+                if (ENABLE_WEB_HOOK) {
                     this.webHookService.callWebHook(
                         sourceDomain,
                         path,
-                        Object.prototype.hasOwnProperty.call(cache.maps, path) ? "update" : "delete"
+                        Object.prototype.hasOwnProperty.call(next.maps, path) ? "update" : "delete"
                     );
                 }
             }
-            return cache;
+            if (!repair.domainsByPath.size) this.repairs.delete(key);
+            return next;
         });
     }
 

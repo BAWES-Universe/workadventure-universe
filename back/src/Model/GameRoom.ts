@@ -226,17 +226,11 @@ export class GameRoom implements BrothersFinder {
     private wamRetryTimer?: ReturnType<typeof setTimeout>;
     private mapSelection = 0;
     private selectingMap = false;
-    private pendingWamSelection?: number;
 
     public recoverWamIfMissing(): Promise<void> | undefined {
         if (!this.mayHaveMissingWam()) return;
-        const alreadyPending = this.pendingWamSelection !== undefined;
-        this.wamRecovery ??= this.recoverWam().finally(async () => {
+        this.wamRecovery ??= this.recoverWam().finally(() => {
             this.wamRecovery = undefined;
-            // Once Orbit confirms a WAM, a failed read must not imply its areas are open.
-            if (!alreadyPending && this.pendingWamSelection !== undefined) {
-                await this.sendMegaphoneSettingsToUsers();
-            }
         });
         return this.wamRecovery;
     }
@@ -274,7 +268,6 @@ export class GameRoom implements BrothersFinder {
         const { wamUrl } = details;
         if (selection !== this.mapSelection || !wamUrl || details.group !== this._roomGroup) return;
 
-        this.pendingWamSelection = selection;
         const wam = await mapFetcher.fetchWamFile(wamUrl, INTERNAL_MAP_STORAGE_URL, PUBLIC_MAP_STORAGE_PREFIX);
         if (selection !== this.mapSelection) return;
         // The HTTP endpoint can be up before the gRPC service every WAM join needs. Leave the
@@ -318,7 +311,6 @@ export class GameRoom implements BrothersFinder {
         }
         this.jitsiModeratorTagFinderPromise = undefined;
         this._wamUrl = wamUrl;
-        this.pendingWamSelection = undefined;
         this.updateWamRetry();
         this._wamSettings = wam.settings ?? {};
         this.editable = details.editable ?? false;
@@ -1605,7 +1597,9 @@ export class GameRoom implements BrothersFinder {
             attendeeCameraAreaSpaces: attendeeCameraAreaSpaces(wam, this._roomUrl),
             areaSpacesUnknown: false,
         });
-        if (this.pendingWamSelection !== undefined && !bypassesAreaSpaceRights(user)) {
+        // Even the first join can precede Orbit returning a WAM address. Recovery sends everyone
+        // the actual restrictions once the file is synchronized.
+        if (this.mayHaveMissingWam() && !bypassesAreaSpaceRights(user)) {
             return { ...compute(undefined), areaSpacesUnknown: true };
         }
         try {

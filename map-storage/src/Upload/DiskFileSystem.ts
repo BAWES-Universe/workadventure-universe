@@ -6,7 +6,7 @@ import * as fs from "fs-extra";
 import type * as unzipper from "unzipper";
 import { MapListService } from "../Services/MapListService";
 import { FileNotFoundError } from "./FileNotFoundError";
-import type { FileSystemInterface } from "./FileSystemInterface";
+import type { FileSystemInterface, FileVersion } from "./FileSystemInterface";
 import { NodeError } from "./NodeError";
 
 export class DiskFileSystem implements FileSystemInterface {
@@ -132,7 +132,7 @@ export class DiskFileSystem implements FileSystemInterface {
         });
     }
 
-    async readFileAsString(virtualPath: string): Promise<string> {
+    async readFileAsString(virtualPath: string, _version?: FileVersion): Promise<string> {
         const fullPath = this.getFullPath(virtualPath);
         try {
             return await fs.readFile(fullPath, {
@@ -149,7 +149,7 @@ export class DiskFileSystem implements FileSystemInterface {
         }
     }
 
-    async writeStringAsFile(virtualPath: string, content: string): Promise<void> {
+    async writeStringAsFile(virtualPath: string, content: string, _version?: FileVersion): Promise<void> {
         const fullPath = this.getFullPath(virtualPath);
         const dir = path.dirname(fullPath);
         await fs.mkdirp(dir);

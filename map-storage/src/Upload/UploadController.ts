@@ -444,8 +444,10 @@ export class UploadController {
                     // A map switch can land between an editor command and its next autosave.
                     // Use the live copy under the edit lock. Never mutate it before the write succeeds.
                     // A PATCH is never a create, even if a cached copy outlived the file.
-                    const stored = await this.fileSystem.readFileAsString(virtualPath);
-                    const source = mapsManager.getUnsavedWam(virtualPath) ?? (JSON.parse(stored) as WAMFileFormat);
+                    const version = {};
+                    const stored = await this.fileSystem.readFileAsString(virtualPath, version);
+                    const source =
+                        mapsManager.getUnsavedWam(virtualPath, stored) ?? (JSON.parse(stored) as WAMFileFormat);
                     const operations = req.body as Operation[];
                     const linkOnly =
                         operations.length === 1 && operations[0]?.op === "replace" && operations[0].path === "/mapUrl";
@@ -474,7 +476,7 @@ export class UploadController {
                         return;
                     }
 
-                    await this.fileSystem.writeStringAsFile(virtualPath, patchedContentString);
+                    await this.fileSystem.writeStringAsFile(virtualPath, patchedContentString, version);
                     mapsManager.clearAfterUpload(virtualPath);
 
                     uploadDetector.refresh(this.getFullUrlFromRequest(req)).catch((err) => {

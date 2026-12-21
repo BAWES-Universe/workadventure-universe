@@ -3,6 +3,7 @@ import { UpdateWAMMetadataCommand } from "@workadventure/map-editor";
 import { WAMVersionHash } from "@workadventure/map-editor/src/WAMVersionHash";
 import { mapsManager } from "../MapsManager";
 import { editionLocks } from "../Services/EditionLocks";
+import { WebHookService } from "../Services/WebHookService";
 import { fileSystem } from "../fileSystem";
 
 vi.hoisted(() => {
@@ -10,6 +11,7 @@ vi.hoisted(() => {
     process.env.PUSHER_URL = "http://localhost";
     process.env.MAP_STORAGE_API_TOKEN = "test";
     process.env.USE_DOMAIN_NAME_IN_PATH = "false";
+    process.env.ENABLE_WEB_HOOK = "true";
 });
 
 const key = "universe/world/room/map.wam";
@@ -31,12 +33,15 @@ async function edit() {
 }
 
 describe("saving loaded maps", () => {
+    const callWebHook = vi.fn();
+
     beforeEach(() => {
         vi.useFakeTimers();
+        vi.spyOn(WebHookService.prototype, "callWebHook").mockImplementation(callWebHook.mockClear());
         stored = initial;
         vi.spyOn(fileSystem, "readFileAsString").mockImplementation(() => Promise.resolve(stored));
-        vi.spyOn(fileSystem, "writeStringAsFile").mockImplementation((_path, body) => {
-            stored = body;
+        vi.spyOn(fileSystem, "writeStringAsFile").mockImplementation((...args) => {
+            stored = args[1];
             return Promise.resolve();
         });
         vi.spyOn(console, "error").mockImplementation(() => undefined);
@@ -63,6 +68,31 @@ describe("saving loaded maps", () => {
         await rename("Second");
         expect((await mapsManager.mapListService.readCacheFile("localhost")).maps[key].metadata?.name).toBe("Second");
         expect(JSON.parse(stored)).toMatchObject({ maps: { [key]: { metadata: { name: "Second" } } } });
+    });
+
+    it.each([false, true])("verifies an uncertain delete before repairing metadata (present: %s)", async (present) => {
+        const wam = (await mapsManager.getOrLoadGameMap(key)).getWam();
+        if (!wam) throw new Error("Missing WAM");
+        stored = JSON.stringify({ version: WAMVersionHash, maps: {} });
+        vi.mocked(fileSystem.readFileAsString).mockImplementation((path) =>
+            Promise.resolve(path === key ? initial : stored)
+        );
+        vi.mocked(fileSystem.writeStringAsFile).mockRejectedValueOnce(new Error("cache unavailable"));
+        await mapsManager.executeCommand(key, "localhost", new UpdateWAMMetadataCommand(wam, { name: "Pending" }));
+        vi.spyOn(fileSystem, "isFile")
+            .mockRejectedValueOnce(new Error("delete uncertain"))
+            .mockRejectedValueOnce(new Error("still uncertain"))
+            .mockResolvedValue(present);
+        await expect(mapsManager.recheckRemoval(key)).rejects.toThrow("delete uncertain");
+        expect((await mapsManager.mapListService.readCacheFile("localhost")).maps).toEqual({});
+        expect(fileSystem.writeStringAsFile).toHaveBeenCalledOnce();
+        expect(callWebHook).not.toHaveBeenCalled();
+
+        const repaired = await mapsManager.mapListService.readCacheFile("localhost");
+        if (present) expect(repaired.maps[key].metadata?.name).toBe("Pending");
+        else expect(repaired.maps).toEqual({});
+        expect(callWebHook).toHaveBeenCalledOnce();
+        expect(callWebHook).toHaveBeenCalledWith("localhost", key, present ? "update" : "delete");
     });
 
     it("orders an editor metadata change behind a URL refresh on the same cache file", async () => {
@@ -145,6 +175,30 @@ describe("saving loaded maps", () => {
         stored = "updated elsewhere";
         await mapsManager.flushLoadedMaps();
         expect(fileSystem.writeStringAsFile).not.toHaveBeenCalled();
+    });
+
+    it.each(["replacement", "lost reply"])("checks the durable version on a retry after a %s", async (cause) => {
+        vi.mocked(fileSystem.readFileAsString).mockImplementation((_name, version) => {
+            if (version) version.etag = stored === initial ? "before" : "after";
+            return Promise.resolve(stored);
+        });
+        await edit();
+        vi.mocked(fileSystem.writeStringAsFile).mockImplementationOnce((_name, body, version) => {
+            expect(version?.etag).toBe("before");
+            stored = cause === "replacement" ? "replaced by a peer" : body;
+            return Promise.reject(new Error("lost response"));
+        });
+        await expect(mapsManager.saveMapNow(key)).rejects.toThrow("lost response");
+        if (cause === "replacement") {
+            expect(() => mapsManager.getUnsavedWam(key, stored)).toThrow("Map replaced");
+            await expect(mapsManager.saveMapNow(key)).rejects.toThrow("Map replaced");
+            expect(stored).toBe("replaced by a peer");
+        } else {
+            await mapsManager.flushLoadedMaps();
+            expect(mapsManager.getUnsavedWam(key)).toBeUndefined();
+            expect(JSON.parse(stored)).toMatchObject({ entities: { chair } });
+        }
+        expect(fileSystem.writeStringAsFile).toHaveBeenCalledOnce();
     });
 
     it("keeps edits made after a PATCH when the notification arrives late", async () => {

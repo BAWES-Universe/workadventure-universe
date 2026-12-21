@@ -7,6 +7,7 @@ import { expect, it } from "vitest";
 it("SIGTERM persists all outstanding edits through the S3 client, including a retry and a late edit", async () => {
     // A local S3 endpoint. Use a real S3FileSystem and AWS client without any remote bucket.
     const bucket = new Map<string, string>();
+    const conditions: (string | undefined)[] = [];
     let refused = false;
     let releaseCache!: () => void;
     const lastMapSaved = new Promise<void>((resolve) => {
@@ -26,6 +27,7 @@ it("SIGTERM persists all outstanding edits through the S3 client, including a re
             return;
         }
         if (req.method === "GET") {
+            res.setHeader("ETag", '"original"');
             res.end(
                 JSON.stringify({ version: "2.0.0", mapUrl: "map.tmj", entities: {}, areas: [], entityCollections: [] })
             );
@@ -41,12 +43,14 @@ it("SIGTERM persists all outstanding edits through the S3 client, including a re
             body += chunk;
         });
         req.on("end", () => {
+            if (key.endsWith(".wam")) conditions.push(req.headers["if-match"]);
             if (key.endsWith("/first.wam") && !refused) {
                 refused = true;
                 res.writeHead(503).end();
                 return;
             }
             bucket.set(key, body);
+            res.setHeader("ETag", '"saved"');
             res.end();
             if (bucket.has("/maps/first.wam") && bucket.has("/maps/second.wam")) releaseCache();
         });
@@ -74,6 +78,7 @@ it("SIGTERM persists all outstanding edits through the S3 client, including a re
             },
         });
         expect(refused).toBe(true);
+        expect(conditions).toEqual(['"original"', '"original"', '"original"']);
         expect(JSON.parse(bucket.get("/maps/__cache.json") ?? "{}")).toMatchObject({
             maps: { "second.wam": { mapUrl: "map.tmj" } },
         });

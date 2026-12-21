@@ -130,7 +130,7 @@ describe("WAM writes", () => {
         });
         expect(response.status).toBe(200);
         expect(JSON.parse(await disk.readFileAsString(key))).toEqual({ ...latest, mapUrl: "./new.tmj" });
-        expect(getUnsavedWam).toHaveBeenCalledWith(key);
+        expect(getUnsavedWam).toHaveBeenCalledWith(key, JSON.stringify(loaded ? blank : latest));
         expect(clearAfterUpload).toHaveBeenCalledWith(key);
     });
 

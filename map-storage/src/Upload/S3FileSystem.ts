@@ -21,7 +21,7 @@ import pLimit from "p-limit";
 import { MapListService } from "../Services/MapListService";
 import { s3UploadConcurrencyLimit } from "../Services/S3Client";
 import { FileNotFoundError } from "./FileNotFoundError";
-import type { FileSystemInterface } from "./FileSystemInterface";
+import type { FileSystemInterface, FileVersion } from "./FileSystemInterface";
 
 /* eslint-disable no-await-in-loop */
 
@@ -293,7 +293,7 @@ export class S3FileSystem implements FileSystemInterface {
             });
     }
 
-    async readFileAsString(virtualPath: string): Promise<string> {
+    async readFileAsString(virtualPath: string, version?: FileVersion): Promise<string> {
         try {
             const file = await this.s3.getObject({ Bucket: this.bucketName, Key: virtualPath });
 
@@ -301,6 +301,7 @@ export class S3FileSystem implements FileSystemInterface {
                 throw new Error("Missing body");
             }
 
+            if (version) version.etag = file.ETag;
             return file.Body.transformToString("utf-8");
         } catch (e) {
             if (e instanceof NoSuchKey) {
@@ -312,18 +313,21 @@ export class S3FileSystem implements FileSystemInterface {
         }
     }
 
-    async writeStringAsFile(virtualPath: string, content: string): Promise<void> {
-        await s3UploadConcurrencyLimit(() =>
+    async writeStringAsFile(virtualPath: string, content: string, version?: FileVersion): Promise<void> {
+        // An old process flushing edits after a replacement must never fall back to an unconditional PUT.
+        if (version && !version.etag) throw new Error("Cannot update a map without its S3 ETag");
+        const written = await s3UploadConcurrencyLimit(() =>
             this.s3.send(
                 new PutObjectCommand({
                     Bucket: this.bucketName,
                     Key: virtualPath,
                     Body: content,
+                    IfMatch: version?.etag,
                     ContentType: mime.getType(virtualPath) ?? undefined,
                 })
             )
         );
-        return;
+        if (version) version.etag = written.ETag;
     }
 
     async writeStringAsFileIfAbsent(virtualPath: string, content: string): Promise<boolean> {

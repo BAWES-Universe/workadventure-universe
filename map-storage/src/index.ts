@@ -107,6 +107,13 @@ app.get(/.*\.wam$/, (req, res, next) => {
     const key = mapPathUsingDomain(wamPath, domain);
 
     res.setHeader("Content-Type", "application/json");
+    // Back's second recovery read must prove that the first snapshot reached storage.
+    // Another process can replace the file while this one still has its previous copy.
+    if (req.query._wamCheck !== undefined) {
+        res.setHeader("Cache-Control", "no-store");
+        fileSystem.serveStaticFile(key, res, next);
+        return;
+    }
     // Let's disable any kind of cache (we allow for a 5 seconds cache just to avoid spamming the server and
     // to allow a CDN to take over the load). 5 seconds is ok, because it is lower than the 30 seconds of
     // the command queue.

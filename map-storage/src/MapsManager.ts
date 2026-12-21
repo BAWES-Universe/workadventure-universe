@@ -12,6 +12,7 @@ import { WebHookService } from "./Services/WebHookService";
 import { WEB_HOOK_URL } from "./Enum/EnvironmentVariable";
 import { editionLocks } from "./Services/EditionLocks";
 import { FileNotFoundError } from "./Upload/FileNotFoundError";
+import type { FileVersion } from "./Upload/FileSystemInterface";
 
 function fingerprint(content: string): string {
     return createHash("sha256").update(content).digest("hex");
@@ -21,7 +22,10 @@ class MapsManager {
     private loadedMaps: Map<string, GameMap>;
     private loadedMapsCommandsQueue: Map<string, EditMapCommandMessage[]>;
     // Loading may migrate the file. Remember both versions without keeping another copy of every map.
-    private readonly persisted = new WeakMap<GameMap, { file: string; loaded: string | undefined }>();
+    private readonly persisted = new WeakMap<
+        GameMap,
+        { file: string; loaded?: string; pending?: string; version: FileVersion }
+    >();
     private readonly unconfirmedDeletes = new WeakSet<GameMap>();
 
     private saveMapIntervals: Map<string, NodeJS.Timeout>;
@@ -48,9 +52,17 @@ class MapsManager {
         this.loadedMapsCommandsQueue = new Map<string, EditMapCommandMessage[]>();
         this.saveMapIntervals = new Map<string, NodeJS.Timeout>();
         this.mapLastChangeTimestamp = new Map<string, number>();
-        this.mapListService = new MapListService(fileSystem, new WebHookService(WEB_HOOK_URL), (key) =>
-            this.getUnsavedWam(key)
-        );
+        this.mapListService = new MapListService(fileSystem, new WebHookService(WEB_HOOK_URL), async (key) => {
+            // Do not acquire an edition lock from the cache queue: an upload can already hold it.
+            // Leave eviction to the writer, but never publish edits to a possibly deleted file.
+            const map = this.loadedMaps.get(key);
+            if (map && this.unconfirmedDeletes.has(map)) {
+                const present = await fileSystem.isFile(key);
+                if (this.loadedMaps.get(key) !== map) throw new Error(`Map changed while checking ${key}`);
+                if (!present) return null;
+            }
+            return this.getUnsavedWam(key);
+        });
     }
 
     public async executeCommand(mapKey: string, domain: string, command: Command): Promise<void> {
@@ -103,12 +115,27 @@ class MapsManager {
         const content = JSON.stringify(gameMap.getWam());
         const hash = fingerprint(content);
         const previous = this.persisted.get(gameMap);
-        if (onlyIfChanged && hash === previous?.loaded) return;
+        if (!previous) throw new Error("Cannot save a map without a known source");
+        if (onlyIfChanged && hash === previous.loaded) return;
         WAMFileFormat.parse(gameMap.getWam());
-        // A timeout may still have written the file. Retry even if an edit reverts to the previous contents.
-        if (previous) previous.loaded = undefined;
-        await fileSystem.writeStringAsFile(mapKey, content);
-        this.persisted.set(gameMap, { file: hash, loaded: hash });
+        // A failed S3 response can mean the write succeeded. Verify before adopting a new ETag.
+        // Never retry an old edit against an unrelated replacement from another process.
+        if (previous.pending && "etag" in previous.version) {
+            const version: FileVersion = {};
+            const current = fingerprint(await fileSystem.readFileAsString(mapKey, version));
+            if (current !== previous.file && current !== previous.pending)
+                throw new Error("Map replaced during save: " + mapKey);
+            previous.version = version;
+            previous.file = current;
+            if (current === hash) {
+                this.persisted.set(gameMap, { file: hash, loaded: hash, version });
+                return;
+            }
+        }
+        previous.loaded = undefined;
+        previous.pending = hash;
+        await fileSystem.writeStringAsFile(mapKey, content, previous.version);
+        this.persisted.set(gameMap, { file: hash, loaded: hash, version: previous.version });
     }
 
     /** Only used at shutdown. Give each map its own retry loop so one slow store cannot block the others. */
@@ -176,11 +203,18 @@ class MapsManager {
     }
 
     /** Only pending edits take precedence over the raw file. A clean, migrated copy can lack fields. */
-    public getUnsavedWam(key: string): WAMFileFormat | undefined {
+    public getUnsavedWam(key: string, stored?: string): WAMFileFormat | undefined {
         const map = this.getGameMap(key);
         if (!map) return;
         const wam = map.getWam();
-        return wam && this.persisted.get(map)?.loaded !== fingerprint(JSON.stringify(wam)) ? wam : undefined;
+        const previous = this.persisted.get(map);
+        if (!wam || previous?.loaded === fingerprint(JSON.stringify(wam))) return;
+        if (stored !== undefined) {
+            const hash = fingerprint(stored);
+            if (previous?.file !== hash && previous?.pending !== hash)
+                throw new Error("Map replaced during edit: " + key);
+        }
+        return wam;
     }
 
     public getLoadedMaps(): string[] {
@@ -188,13 +222,18 @@ class MapsManager {
     }
 
     public async loadWAMToMemory(key: string): Promise<GameMap> {
-        const file = await fileSystem.readFileAsString(key);
+        const version: FileVersion = {};
+        const file = await fileSystem.readFileAsString(key, version);
         // Same reading as the game's: an old setting the game no longer supports (Jitsi, #1688) is dropped here too,
         // so the next save writes the map without it.
         const wam = wamFileMigration.migrate(JSON.parse(file));
 
         const gameMap = new GameMap(this.getMockITiledMap(), wam);
-        this.persisted.set(gameMap, { file: fingerprint(file), loaded: fingerprint(JSON.stringify(gameMap.getWam())) });
+        this.persisted.set(gameMap, {
+            file: fingerprint(file),
+            loaded: fingerprint(JSON.stringify(gameMap.getWam())),
+            version,
+        });
         this.loadedMaps.set(key, gameMap);
 
         return gameMap;
@@ -215,7 +254,8 @@ class MapsManager {
                 const previous = this.persisted.get(map);
                 if (previous && this.getUnsavedWam(key)) {
                     try {
-                        if (previous.file === fingerprint(await fileSystem.readFileAsString(key))) return;
+                        const current = fingerprint(await fileSystem.readFileAsString(key));
+                        if (previous.file === current || previous.pending === current) return;
                     } catch (error) {
                         if (!(error instanceof FileNotFoundError)) throw error;
                     }

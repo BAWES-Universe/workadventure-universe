@@ -89,6 +89,43 @@ describe("GameRoom after a map-storage restart", () => {
         vi.useRealTimers();
     });
 
+    it("sends unknown area rights on the first fallback join and updates that resident after recovery", async () => {
+        vi.useFakeTimers();
+        vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        const details = vi.spyOn(adminApi, "fetchMapDetails").mockResolvedValue(bare);
+        vi.spyOn(mapFetcher, "fetchMap").mockResolvedValue(tmj);
+        vi.spyOn(mapFetcher, "fetchWamFile").mockResolvedValue(wam);
+        const write = vi.fn<(message: ServerToClientMessage) => boolean>(() => true);
+        const { room, user } = await socketManager.handleJoinRoom(
+            { write, writable: true } as unknown as UserSocket,
+            JoinRoomMessage.fromPartial({
+                roomId: roomId + "-policy",
+                userUuid: "resident",
+                positionMessage: { x: 32, y: 32 },
+            })
+        );
+        expect(write.mock.calls[0][0]).toMatchObject({
+            message: { roomJoinedMessage: { megaphoneSettings: { areaSpacesUnknown: true } } },
+        });
+        const visitor = { uuid: "visitor", tags: [], canEdit: false };
+        expect((await room.getAreaSpacePolicyFor({ ...visitor, canEdit: true })).areaSpacesUnknown).toBe(false);
+        expect((await room.getAreaSpacePolicyFor({ ...visitor, tags: ["bot"] })).areaSpacesUnknown).toBe(false);
+        expect((await room.getAreaSpacePolicyFor({ ...visitor, tags: ["bot", "voice-bot"] })).areaSpacesUnknown).toBe(
+            true
+        );
+        await vi.advanceTimersByTimeAsync(2000);
+        expect((await room.getAreaSpacePolicyFor(user)).areaSpacesUnknown).toBe(true);
+        details.mockResolvedValue(restored);
+        await vi.advanceTimersByTimeAsync(4000);
+        const update = write.mock.calls.find(([{ message }]) => message?.$case === "batchMessage");
+        expect(update?.[0]).toMatchObject({
+            message: {
+                batchMessage: { payload: [{ message: { megaphoneSettingsMessage: { areaSpacesUnknown: false } } }] },
+            },
+        });
+        socketManager.leaveRoom(room, user);
+    });
+
     it("keeps the resident and restores the saved areas, map and settings without waiting for another join", async () => {
         vi.useFakeTimers();
         vi.spyOn(console, "warn").mockImplementation(() => undefined);
@@ -369,6 +406,8 @@ describe("GameRoom after a map-storage restart", () => {
         const manager = new SocketManager();
         const details = vi.spyOn(adminApi, "fetchMapDetails").mockResolvedValue({ ...bare, group: null });
         const room = await manager.getOrCreateRoom(roomId);
+        const policy = await room.getAreaSpacePolicyFor({ uuid: "visitor", tags: [], canEdit: false });
+        expect(policy.areaSpacesUnknown).toBe(false);
         expect(await manager.getOrCreateRoom(roomId)).toBe(room);
         expect(details).toHaveBeenCalledTimes(1);
     });

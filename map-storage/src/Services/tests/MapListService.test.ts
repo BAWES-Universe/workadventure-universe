@@ -151,6 +151,44 @@ describe("repairing a failed map list refresh", () => {
         expect(callWebHook).toHaveBeenCalledWith("host", "room.wam", "update");
     });
 
+    it("keeps the list readable and retries only the failed entry", async () => {
+        const callWebHook = vi.fn();
+        const wam = { version: "2.0.0", mapUrl: "latest.tmj", areas: [], entities: {}, entityCollections: [] };
+        let cache = JSON.stringify({ version: WAMVersionHash, maps: { "broken.wam": { mapUrl: "old.tmj" } } });
+        let broken = true;
+        const storage = {
+            readFileAsString: (path: string) => {
+                if (path === "broken.wam" && broken) return Promise.reject(new Error("read failed"));
+                return Promise.resolve(path === MapListService.CACHE_NAME ? cache : JSON.stringify(wam));
+            },
+            writeStringAsFile: vi
+                .fn((_path: string, content: string) => {
+                    cache = content;
+                    return Promise.resolve();
+                })
+                .mockRejectedValueOnce(new Error("offline"))
+                .mockRejectedValueOnce(new Error("offline")),
+        };
+        const service = new MapListService(
+            storage as unknown as FileSystemInterface,
+            { callWebHook } as unknown as WebHookService
+        );
+        await expect(service.updateWAMFileInCache("host", "broken.wam", wam)).rejects.toThrow("offline");
+        await expect(service.updateWAMFileInCache("host", "healthy.wam", wam)).rejects.toThrow("offline");
+        expect((await service.readCacheFile("reader")).maps).toMatchObject({
+            "broken.wam": { mapUrl: "old.tmj" },
+            "healthy.wam": { mapUrl: "latest.tmj" },
+        });
+        await expect(service.drain()).rejects.toThrow();
+        expect(callWebHook).toHaveBeenCalledOnce();
+        expect(callWebHook).toHaveBeenCalledWith("host", "healthy.wam", "update");
+        broken = false;
+        expect((await service.readCacheFile("reader")).maps["broken.wam"].mapUrl).toBe("latest.tmj");
+        await service.drain();
+        expect(callWebHook).toHaveBeenCalledTimes(2);
+        expect(callWebHook).toHaveBeenCalledWith("host", "broken.wam", "update");
+    });
+
     it("notifies deletion once, only after the repaired list is durable", async () => {
         const callWebHook = vi.fn();
         const cache = JSON.stringify({ version: WAMVersionHash, maps: { "room.wam": { mapUrl: "old.tmj" } } });
@@ -176,7 +214,7 @@ describe("repairing a failed map list refresh", () => {
                 entityCollections: [],
             })
         ).rejects.toThrow("unavailable");
-        await expect(service.readCacheFile("reader")).rejects.toThrow("still unavailable");
+        expect((await service.readCacheFile("reader")).maps["room.wam"].mapUrl).toBe("old.tmj");
         expect(callWebHook).not.toHaveBeenCalled();
         expect((await service.readCacheFile("reader")).maps).toEqual({});
         expect(callWebHook).toHaveBeenCalledOnce();

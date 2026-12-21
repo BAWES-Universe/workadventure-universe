@@ -2,6 +2,9 @@ import type { Archiver } from "archiver";
 import type { NextFunction, Response } from "express";
 import type * as unzipper from "unzipper";
 
+/** Opaque S3 validator for read-modify-write. Disk uses the in-process edit lock. */
+export type FileVersion = { etag?: string };
+
 export interface FileSystemInterface {
     /** Report each deleted key, or no argument for a successfully removed disk tree. */
     deleteFiles(path: string, removed?: (key?: string) => void): Promise<void>;
@@ -21,11 +24,11 @@ export interface FileSystemInterface {
 
     serveStaticFile(virtualPath: string, res: Response, next: NextFunction): void;
 
-    readFileAsString(virtualPath: string): Promise<string>;
+    readFileAsString(virtualPath: string, version?: FileVersion): Promise<string>;
 
     listFiles(virtualDirectory: string, extension?: string): Promise<string[]>;
 
-    writeStringAsFile(virtualPath: string, content: string): Promise<void>;
+    writeStringAsFile(virtualPath: string, content: string, version?: FileVersion): Promise<void>;
 
     /** The store decides at write time. Returns false if another copy already exists. */
     writeStringAsFileIfAbsent(virtualPath: string, content: string): Promise<boolean>;
