@@ -4,7 +4,7 @@ import { WAMVersionHash } from "@workadventure/map-editor/src/WAMVersionHash";
 import pLimit from "p-limit";
 import * as Sentry from "@sentry/node";
 import { wamFileMigration } from "@workadventure/map-editor/src/Migrations/WamFileMigration";
-import { fileSystem } from "../fileSystem";
+import { FileNotFoundError } from "../Upload/FileNotFoundError";
 import type { FileSystemInterface } from "../Upload/FileSystemInterface";
 import { ENABLE_WEB_HOOK, MAX_SIMULTANEOUS_FS_READS } from "../Enum/EnvironmentVariable";
 import { mapPathUsingDomain } from "./PathMapper";
@@ -41,6 +41,8 @@ function describeCaught(caught: unknown): string {
 export class MapListService {
     // Each cache file's last queued operation also waits for every earlier operation on that file.
     private readonly pending = new Map<string, Promise<unknown>>();
+    // A failed background update can leave a readable, current-format list pointing at the old map.
+    private readonly repairs = new Map<string, { domain: string; paths: Set<string> }>();
 
     public static readonly CACHE_NAME = "__cache.json";
 
@@ -55,7 +57,7 @@ export class MapListService {
     }
 
     private async generateCacheFileNoLimit(domain: string): Promise<void> {
-        const files = await fileSystem.listFiles(mapPathUsingDomain("/", domain), ".wam");
+        const files = await this.fileSystem.listFiles(mapPathUsingDomain("/", domain), ".wam");
 
         const wamFiles: MapsCacheFileFormat = {
             version: WAMVersionHash,
@@ -134,15 +136,35 @@ export class MapListService {
     /** Called once HTTP and gRPC have stopped accepting work, including edits that queued a refresh. */
     public async drain(): Promise<void> {
         await Promise.allSettled(this.pending.values());
+        // The WAMs have been flushed. Repair failed refreshes even if nobody opened /maps before restart.
+        const results = await Promise.allSettled(
+            [...this.repairs.values()].map(({ domain }) => this.readCacheFile(domain))
+        );
+        for (const result of results) {
+            if (result.status === "rejected") throw result.reason;
+        }
+    }
+
+    private refresh(domain: string, path: string, update: () => Promise<void>): Promise<void> {
+        const key = mapPathUsingDomain("/" + MapListService.CACHE_NAME, domain);
+        return this.limit(domain, async () => {
+            const repair = this.repairs.get(key) ?? { domain, paths: new Set<string>() };
+            try {
+                await update();
+                repair.paths.delete(path);
+                if (!repair.paths.size) this.repairs.delete(key);
+            } catch (error) {
+                repair.paths.add(path);
+                this.repairs.set(key, repair);
+                throw error;
+            }
+        });
     }
 
     public async updateWAMFileInCache(domain: string, wamFilePath: string, wamFile: WAMFileFormat): Promise<void> {
-        return await this.limit(domain, async () => {
+        if (wamFilePath.startsWith("/")) wamFilePath = wamFilePath.substring(1);
+        return this.refresh(domain, wamFilePath, async () => {
             const cacheFile = await this.readCacheFileNoLimit(domain);
-            if (wamFilePath.startsWith("/")) {
-                wamFilePath = wamFilePath.substring(1);
-            }
-
             cacheFile.maps[wamFilePath] = {
                 mapUrl: wamFile.mapUrl,
                 metadata: {
@@ -191,7 +213,28 @@ export class MapListService {
 
     public readCacheFile(domain: string): Promise<MapsCacheFileFormat> {
         return this.limit(domain, async () => {
-            return this.readCacheFileNoLimit(domain);
+            const cache = await this.readCacheFileNoLimit(domain);
+            const key = mapPathUsingDomain("/" + MapListService.CACHE_NAME, domain);
+            const repair = this.repairs.get(key);
+            if (!repair) return cache;
+
+            // Retry from the file, never from a stale PATCH payload. Leave unrelated metadata alone.
+            await Promise.all(
+                [...repair.paths].map((path) =>
+                    MapListService.maxReadLimit(async () => {
+                        try {
+                            const { wam } = await this.readWamFile(path, domain);
+                            cache.maps[path] = { mapUrl: wam.mapUrl, metadata: wam.metadata, vendor: wam.vendor };
+                        } catch (error) {
+                            if (!(error instanceof Error && error.cause instanceof FileNotFoundError)) throw error;
+                            delete cache.maps[path];
+                        }
+                    })
+                )
+            );
+            await this.writeCacheFileNoLimit(domain, cache);
+            this.repairs.delete(key);
+            return cache;
         });
     }
 

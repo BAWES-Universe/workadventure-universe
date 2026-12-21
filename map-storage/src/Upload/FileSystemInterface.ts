@@ -12,6 +12,9 @@ export interface FileSystemInterface {
 
     exist(virtualPath: string): Promise<boolean>;
 
+    /** Exact key only. A storage failure must reject, never count as absence. */
+    isFile(virtualPath: string): Promise<boolean>;
+
     move(virtualPath: string, newVirtualPath: string): Promise<void>;
 
     copy(virtualPath: string, newVirtualPath: string): Promise<void>;

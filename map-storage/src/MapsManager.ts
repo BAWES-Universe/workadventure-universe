@@ -22,6 +22,7 @@ class MapsManager {
     private loadedMapsCommandsQueue: Map<string, EditMapCommandMessage[]>;
     // Loading may migrate the file. Remember both versions without keeping another copy of every map.
     private readonly persisted = new WeakMap<GameMap, { file: string; loaded: string | undefined }>();
+    private readonly unconfirmedDeletes = new WeakSet<GameMap>();
 
     private saveMapIntervals: Map<string, NodeJS.Timeout>;
     private mapLastChangeTimestamp: Map<string, number>;
@@ -73,6 +74,21 @@ class MapsManager {
     }
 
     /**
+     * A directory delete can succeed after the connection is lost. A failed existence check leaves the
+     * copy intact, but it must be checked again before any save can recreate the removed file.
+     */
+    public async recheckRemoval(key: string): Promise<boolean> {
+        const map = this.loadedMaps.get(key);
+        if (!map) return false;
+        this.unconfirmedDeletes.add(map);
+        const present = await fileSystem.isFile(key);
+        if (this.loadedMaps.get(key) !== map) return false;
+        this.unconfirmedDeletes.delete(map);
+        if (!present) this.clearAfterUpload(key);
+        return present;
+    }
+
+    /**
      * Writes a map to its file now, rather than at the next save, and throws when that fails. Used when a change has to
      * reach several maps together (#1690).
      */
@@ -81,6 +97,7 @@ class MapsManager {
         if (!gameMap) {
             throw new Error('Could not find GameMap with key "' + mapKey + '"');
         }
+        if (this.unconfirmedDeletes.has(gameMap) && !(await this.recheckRemoval(mapKey))) return;
         const content = JSON.stringify(gameMap.getWam());
         const hash = fingerprint(content);
         const previous = this.persisted.get(gameMap);

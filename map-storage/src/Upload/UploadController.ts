@@ -21,7 +21,7 @@ import bodyParser from "body-parser";
 import type { ITiledMap } from "@workadventure/tiled-map-type-guard";
 import axios from "axios";
 import { mapPath } from "../Services/PathMapper";
-import { editionLocks, withDirectoryChange } from "../Services/EditionLocks";
+import { atOrBelow, editionLocks, withDirectoryChange } from "../Services/EditionLocks";
 import { hasS3Bucket } from "../Services/S3Client";
 import { ENTITY_COLLECTION_URLS, MAX_UNCOMPRESSED_SIZE, WAM_TEMPLATE_URL } from "../Enum/EnvironmentVariable";
 import { passportAuthenticator } from "../Services/Authentication";
@@ -34,10 +34,8 @@ import { FileNotFoundError } from "./FileNotFoundError";
 
 const limit = pLimit(10);
 
-function atOrBelow(key: string) {
-    const root = hasS3Bucket() ? key : path.posix.normalize("/" + key).slice(1);
-    const prefix = root && !root.endsWith("/") ? root + "/" : root;
-    return (candidate: string) => candidate === root || candidate.startsWith(prefix);
+function directoryRoot(key: string) {
+    return hasS3Bucket() ? key : path.posix.normalize("/" + key).slice(1);
 }
 
 const upload = multer({
@@ -666,8 +664,9 @@ export class UploadController {
     }
 
     private async removeDirectory(directory: string, keep?: string[]): Promise<void> {
-        const matches = atOrBelow(directory);
-        await withDirectoryChange(matches, async () => {
+        const root = directoryRoot(directory);
+        const matches = (key: string) => atOrBelow(root, key);
+        await withDirectoryChange([root], async () => {
             // Retire confirmed removals only. ZIP uploads can preserve an edited WAM paired with a TMJ.
             const removed = (key?: string) => {
                 if (key === undefined) {
@@ -677,8 +676,22 @@ export class UploadController {
                     mapsManager.clearAfterUpload(key);
                 }
             };
-            if (keep) await this.fileSystem.deleteFilesExceptWAM(directory, keep, removed);
-            else await this.fileSystem.deleteFiles(directory, removed);
+            try {
+                if (keep) await this.fileSystem.deleteFilesExceptWAM(directory, keep, removed);
+                else await this.fileSystem.deleteFiles(directory, removed);
+            } finally {
+                // A lost reply or an empty retry can leave a loaded map without a removal callback.
+                // Only recheck affected keys still in memory, excluding WAMs preserved by the ZIP.
+                const prefix = root && !root.endsWith("/") ? root + "/" : root;
+                const retained = new Set(keep?.map((file) => prefix + file.replace(/\.tmj$/, ".wam")));
+                const pending = mapsManager.getLoadedMaps().filter((key) => matches(key) && !retained.has(key));
+                const check = pLimit(10);
+                await Promise.all(
+                    pending.map((key) =>
+                        check(() => mapsManager.recheckRemoval(key).catch((error) => Sentry.captureException(error)))
+                    )
+                );
+            }
         });
     }
 
@@ -778,27 +791,24 @@ export class UploadController {
                 const virtualPath = mapPath(source, req);
                 const newVirtualPath = mapPath(destination, req);
 
-                const from = atOrBelow(virtualPath);
-                const to = atOrBelow(newVirtualPath);
-                await withDirectoryChange(
-                    (key) => from(key) || to(key),
-                    async () => {
-                        const loaded = mapsManager.getLoadedMaps();
-                        if (loaded.some(to) || (await this.fileSystem.exist(newVirtualPath))) {
-                            res.status(409).send("Destination already exist!");
-                            return;
-                        }
-
-                        // Save pending edits at the source so they travel with the move. Retire those copies
-                        // before moving, even if an S3 copy/delete later succeeds for only some of the keys.
-                        for (const key of loaded.filter(from)) {
-                            // eslint-disable-next-line no-await-in-loop
-                            await mapsManager.saveMapNow(key, true);
-                            mapsManager.clearAfterUpload(key);
-                        }
-                        await this.fileSystem.move(virtualPath, newVirtualPath);
+                const from = directoryRoot(virtualPath);
+                const to = directoryRoot(newVirtualPath);
+                await withDirectoryChange([from, to], async () => {
+                    const loaded = mapsManager.getLoadedMaps();
+                    if (loaded.some((key) => atOrBelow(to, key)) || (await this.fileSystem.exist(newVirtualPath))) {
+                        res.status(409).send("Destination already exist!");
+                        return;
                     }
-                );
+
+                    // Save pending edits at the source so they travel with the move. Retire those copies
+                    // before moving, even if an S3 copy/delete later succeeds for only some of the keys.
+                    for (const key of loaded.filter((key) => atOrBelow(from, key))) {
+                        // eslint-disable-next-line no-await-in-loop
+                        await mapsManager.saveMapNow(key, true);
+                        mapsManager.clearAfterUpload(key);
+                    }
+                    await this.fileSystem.move(virtualPath, newVirtualPath);
+                });
                 if (res.headersSent) return;
                 await this.mapListService.generateCacheFile(req.hostname);
                 res.sendStatus(200);

@@ -1,25 +1,35 @@
 import { LockByKey } from "./LockByKey";
 
 const mapLocks = new LockByKey<string>();
-type Matches = (key: string) => boolean;
-const edits = new Map<Promise<void>, string | undefined>();
-const directoryChanges = new Map<Promise<void>, Matches>();
+const edits = new Map<Promise<void>, string>();
+const directoryChanges = new Map<Promise<void>, string[]>();
+
+export function atOrBelow(root: string, key: string): boolean {
+    return !root || key === root || key.startsWith(root.endsWith("/") ? root : root + "/");
+}
+
+function overlaps(roots: string[], key: string): boolean {
+    return roots.some((root) => atOrBelow(root, key) || atOrBelow(key, root));
+}
 
 /** Wait for earlier edits (even a map still loading) and block later ones, including keys not yet loaded. */
-export function withDirectoryChange(matches: Matches, change: () => Promise<void>): Promise<void> {
-    const pending = [...directoryChanges.keys()];
+export function withDirectoryChange(roots: string[], change: () => Promise<void>): Promise<void> {
+    const pending = [];
+    for (const [operation, paths] of directoryChanges) {
+        if (paths.some((key) => overlaps(roots, key))) pending.push(operation);
+    }
     for (const [edit, key] of edits) {
-        if (key === undefined || matches(key)) pending.push(edit);
+        if (overlaps(roots, key)) pending.push(edit);
     }
     const operation = Promise.allSettled(pending).then(change);
-    directoryChanges.set(operation, matches);
+    directoryChanges.set(operation, roots);
     return operation.finally(() => directoryChanges.delete(operation));
 }
 
-function editMap(key: string | undefined, edit: () => Promise<void>): Promise<void> {
+function editMap(key: string, edit: () => Promise<void>): Promise<void> {
     const pending = [];
-    for (const [change, matches] of directoryChanges) {
-        if (key === undefined || matches(key)) pending.push(change);
+    for (const [change, roots] of directoryChanges) {
+        if (overlaps(roots, key)) pending.push(change);
     }
     const operation = pending.length ? Promise.allSettled(pending).then(edit) : edit();
     edits.set(operation, key);
@@ -62,9 +72,14 @@ export function editionLocksFor(wholeUploadDelete: boolean, worldKey: string): P
         return editionLocks;
     }
     return {
-        waitForLock: (key, callback) =>
-            wholeUploadDeleteLocks.waitForLock(worldKey, () =>
-                editMap(undefined, () => mapLocks.waitForLock(key, callback))
-            ),
+        waitForLock: (key, callback) => {
+            // Match listWorldMapKeys even when storage keys omit the host. An unknown scope covers all maps.
+            const world = worldKey.slice(worldKey.indexOf("/") + 1);
+            const start = key.indexOf(world + "/");
+            const scope = start < 0 ? "" : key.slice(0, start + world.length);
+            return wholeUploadDeleteLocks.waitForLock(worldKey, () =>
+                editMap(scope, () => mapLocks.waitForLock(key, callback))
+            );
+        },
     };
 }

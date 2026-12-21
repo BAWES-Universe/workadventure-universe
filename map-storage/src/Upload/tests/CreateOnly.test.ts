@@ -28,7 +28,7 @@ vi.mock("../../Services/Authentication", () => ({
 }));
 vi.mock("../../Services/UploadDetector", () => ({ uploadDetector: { refresh } }));
 vi.mock("../../MapsManager", () => ({
-    mapsManager: { getOrLoadGameMap, getGameMap, getUnsavedWam, clearAfterUpload },
+    mapsManager: { getOrLoadGameMap, getGameMap, getUnsavedWam, clearAfterUpload, getLoadedMaps: () => [] },
 }));
 vi.mock("../../fileSystem", () => ({ fileSystem: {} }));
 

@@ -205,7 +205,6 @@ export class GameRoom implements BrothersFinder {
         // The areas read to create the room are the first copy to fall back on (see getAreaSpacePolicyFor)
         gameRoom.lastGoodWam = wamFile;
         gameRoom.areaOccupancy.setAreas(areasOf(wamFile), []);
-        gameRoom.scheduleWamRetry();
 
         return gameRoom;
     }
@@ -222,36 +221,47 @@ export class GameRoom implements BrothersFinder {
     }
 
     private wamRecovery?: Promise<void>;
+    private wamRetryTimer?: ReturnType<typeof setTimeout>;
     private mapSelection = 0;
     private selectingMap = false;
     private pendingWamSelection?: number;
 
     public recoverWamIfMissing(): Promise<void> | undefined {
         if (!this.mayHaveMissingWam()) return;
-        const alreadyPending = this.pendingWamSelection === this.mapSelection;
+        const alreadyPending = this.pendingWamSelection !== undefined;
         this.wamRecovery ??= this.recoverWam().finally(async () => {
             this.wamRecovery = undefined;
             // Once Orbit confirms a WAM, a failed read must not imply its areas are open.
-            if (!alreadyPending && this.pendingWamSelection === this.mapSelection) {
+            if (!alreadyPending && this.pendingWamSelection !== undefined) {
                 await this.sendMegaphoneSettingsToUsers();
             }
         });
         return this.wamRecovery;
     }
 
-    // A resident can keep the room alive through a long outage without another join. After the
-    // initial 90 seconds, check only every two minutes while occupied, plus on-demand lookups.
-    private scheduleWamRetry(attempt = 0): void {
-        if (!this.mayHaveMissingWam()) return;
+    // Lookups can create a room long before its first resident joins. Keep one retry loop only
+    // while occupied. After the initial 90 seconds, check every two minutes plus on demand.
+    private updateWamRetry(attempt = 0): void {
+        if (!this.mayHaveMissingWam() || (this.users.size === 0 && this.admins.size === 0)) {
+            if (this.wamRetryTimer !== undefined) clearTimeout(this.wamRetryTimer);
+            this.wamRetryTimer = undefined;
+            return;
+        }
+        if (this.wamRetryTimer !== undefined) return;
         const timer = setTimeout(
             () => {
-                if (this.isEmpty()) return;
                 void this.recoverWamIfMissing()
                     ?.catch((error) => console.warn("Could not restore the room's WAM", error))
-                    .finally(() => this.scheduleWamRetry(attempt + 1));
+                    .finally(() => {
+                        // The room may have emptied and been occupied again while the read ran.
+                        if (this.wamRetryTimer !== timer) return;
+                        this.wamRetryTimer = undefined;
+                        this.updateWamRetry(attempt + 1);
+                    });
             },
             attempt >= 6 ? 120000 : Math.min(2000 * 2 ** attempt, 30000)
         );
+        this.wamRetryTimer = timer;
         timer.unref?.();
     }
 
@@ -296,6 +306,7 @@ export class GameRoom implements BrothersFinder {
         this.jitsiModeratorTagFinderPromise = undefined;
         this._wamUrl = wamUrl;
         this.pendingWamSelection = undefined;
+        this.updateWamRetry();
         this._wamSettings = wam.settings ?? {};
         this.editable = details.editable ?? false;
         this.lastGoodWam = wam;
@@ -384,6 +395,7 @@ export class GameRoom implements BrothersFinder {
         );
 
         this.users.set(user.id, user);
+        this.updateWamRetry();
         let set = this.usersByUuid.get(user.uuid);
         if (set === undefined) {
             set = new Set<User>();
@@ -426,6 +438,7 @@ export class GameRoom implements BrothersFinder {
         }
 
         this.users.delete(user.id);
+        this.updateWamRetry();
         this.areaOccupancy.userLeft(user);
 
         const set = this.usersByUuid.get(user.uuid);
@@ -842,6 +855,7 @@ export class GameRoom implements BrothersFinder {
 
     public adminJoin(admin: Admin): void {
         this.admins.add(admin);
+        this.updateWamRetry();
 
         // Let's send all connected users
         for (const user of this.users.values()) {
@@ -851,6 +865,7 @@ export class GameRoom implements BrothersFinder {
 
     public adminLeave(admin: Admin): void {
         this.admins.delete(admin);
+        this.updateWamRetry();
     }
 
     public async incrementVersion(): Promise<number> {
@@ -1577,7 +1592,7 @@ export class GameRoom implements BrothersFinder {
             attendeeCameraAreaSpaces: attendeeCameraAreaSpaces(wam, this._roomUrl),
             areaSpacesUnknown: false,
         });
-        if (this.pendingWamSelection === this.mapSelection && !bypassesAreaSpaceRights(user)) {
+        if (this.pendingWamSelection !== undefined && !bypassesAreaSpaceRights(user)) {
             return { ...compute(undefined), areaSpacesUnknown: true };
         }
         try {

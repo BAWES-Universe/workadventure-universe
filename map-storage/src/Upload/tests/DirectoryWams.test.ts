@@ -43,6 +43,7 @@ describe("folder changes and unsaved edits", () => {
         disk = new DiskFileSystem(directory);
         vi.spyOn(fileSystem, "readFileAsString").mockImplementation(disk.readFileAsString.bind(disk));
         vi.spyOn(fileSystem, "writeStringAsFile").mockImplementation(disk.writeStringAsFile.bind(disk));
+        vi.spyOn(fileSystem, "isFile").mockImplementation(disk.isFile.bind(disk));
         const app = express();
         app.use(express.json());
         new UploadController(app, disk, {
@@ -89,6 +90,49 @@ describe("folder changes and unsaved edits", () => {
         await mapsManager.flushLoadedMaps();
         expect(await disk.exist("rooms/a")).toBe(false);
         expect(await disk.readFileAsString(sibling)).toContain("unsaved");
+    });
+
+    it.each(["immediate", "empty retry", "shutdown"])("checks for a lost delete reply at %s", async (stage) => {
+        await edit(key);
+        const remove = disk.deleteFiles.bind(disk);
+        vi.spyOn(disk, "deleteFiles").mockImplementationOnce(async (folder) => {
+            await remove(folder);
+            throw new Error("lost response");
+        });
+        if (stage !== "immediate") vi.mocked(fileSystem.isFile).mockRejectedValueOnce(new Error("unavailable"));
+        const request = () => fetch(url + "/rooms/a", { method: "DELETE" });
+        expect((await request()).status).toBe(500);
+        expect(Boolean(mapsManager.getGameMap(key))).toBe(stage !== "immediate");
+        if (stage === "empty retry") {
+            expect((await request()).status).toBe(204);
+            expect(mapsManager.getGameMap(key)).toBeUndefined();
+        }
+        await mapsManager.flushLoadedMaps();
+        expect(mapsManager.getGameMap(key)).toBeUndefined();
+        expect(await disk.exist(key)).toBe(false);
+    });
+
+    it("keeps the pending edit if the delete failed and its presence check was inconclusive", async () => {
+        await edit(key);
+        vi.spyOn(disk, "deleteFiles").mockRejectedValueOnce(new Error("delete failed"));
+        vi.mocked(fileSystem.isFile).mockRejectedValueOnce(new Error("unavailable"));
+        expect((await fetch(url + "/rooms/a", { method: "DELETE" })).status).toBe(500);
+        expect(mapsManager.getGameMap(key)).toBeDefined();
+        await mapsManager.flushLoadedMaps();
+        expect(await disk.readFileAsString(key)).toContain("unsaved");
+    });
+
+    it("does not evict a newer editor instance on a late absence result", async () => {
+        await edit(key);
+        vi.mocked(fileSystem.isFile).mockImplementationOnce(async () => {
+            mapsManager.clearAfterUpload(key);
+            await edit(key);
+            return false;
+        });
+        await mapsManager.recheckRemoval(key);
+        expect(mapsManager.getGameMap(key)).toBeDefined();
+        await mapsManager.flushLoadedMaps();
+        expect(await disk.readFileAsString(key)).toContain("unsaved");
     });
 
     it.each(["rooms/a", key])(
@@ -138,23 +182,49 @@ describe("folder changes and unsaved edits", () => {
 
 it("lets an admitted whole-upload delete finish its nested locks ahead of a folder change and a new edit", async () => {
     const order: string[] = [];
-    const upload = editionLocksFor(true, "world").waitForLock(sibling, async () => {
+    const upload = editionLocksFor(true, "host/rooms/world").waitForLock("rooms/world/entry/map.wam", async () => {
         await Promise.resolve();
-        await withEditionLocks([key], () => Promise.resolve(order.push("edit")));
+        await withEditionLocks(["rooms/world/a/map.wam"], () => Promise.resolve(order.push("edit")));
     });
-    const removing = withDirectoryChange(
-        (k) => k.startsWith("rooms/a/"),
-        () => {
-            order.push("remove");
-            return Promise.resolve();
-        }
-    );
-    const next = editionLocks.waitForLock("rooms/a/new.wam", () => {
+    const removing = withDirectoryChange(["rooms/world/a"], () => {
+        order.push("remove");
+        return Promise.resolve();
+    });
+    const next = editionLocks.waitForLock("rooms/world/a/new.wam", () => {
         order.push("new");
         return Promise.resolve();
     });
     await Promise.all([upload, removing, next]);
     expect(order).toEqual(["edit", "remove", "new"]);
+});
+
+it("blocks a move's descendants and ancestors while an unrelated directory and its edits stay available", async () => {
+    const completed: string[] = [];
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+        release = resolve;
+    });
+    const moving = withDirectoryChange(["rooms/a", "other/b"], () => gate);
+    const change = (root: string) =>
+        withDirectoryChange([root], () => {
+            completed.push(root);
+            return Promise.resolve();
+        });
+    const nested = change("rooms/a/deeper");
+    const parent = change("other");
+    const unrelated = change("rooms/a2");
+    const edit = editionLocks.waitForLock(sibling, () => {
+        completed.push("edit");
+        return Promise.resolve();
+    });
+    await new Promise<void>((resolve) => {
+        setImmediate(resolve);
+    });
+    const beforeRelease = [...completed];
+    release();
+    await Promise.all([moving, nested, parent, unrelated, edit]);
+    expect(beforeRelease).toEqual(["rooms/a2", "edit"]);
+    expect(completed).toHaveLength(4);
 });
 
 it("moves only the S3 keys covered by the source lock", async () => {

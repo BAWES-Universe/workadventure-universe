@@ -65,7 +65,7 @@ export class S3FileSystem implements FileSystemInterface {
         } while (listObjectsResponse.IsTruncated);
     }
 
-    private async isFile(path: string): Promise<boolean> {
+    async isFile(path: string): Promise<boolean> {
         try {
             await this.s3.send(new HeadObjectCommand({ Bucket: this.bucketName, Key: path }));
             return true;

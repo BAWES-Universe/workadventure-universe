@@ -63,6 +63,15 @@ export class DiskFileSystem implements FileSystemInterface {
         return await fs.pathExists(fullPath);
     }
 
+    async isFile(virtualPath: string): Promise<boolean> {
+        try {
+            return (await fs.promises.stat(this.getFullPath(virtualPath))).isFile();
+        } catch (error) {
+            if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+            throw error;
+        }
+    }
+
     async move(virtualPath: string, newVirtualPath: string): Promise<void> {
         const fullPath = this.getFullPath(virtualPath);
         const newFullPath = this.getFullPath(newVirtualPath);

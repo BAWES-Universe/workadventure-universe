@@ -158,6 +158,36 @@ describe("GameRoom after a map-storage restart", () => {
         expect(details).toHaveBeenCalledOnce();
     });
 
+    it("starts a single recovery loop on a later join and stops it when the last resident leaves", async () => {
+        vi.useFakeTimers();
+        const manager = new SocketManager();
+        const details = vi.spyOn(adminApi, "fetchMapDetails").mockResolvedValue(bare);
+        vi.spyOn(mapFetcher, "fetchMap").mockResolvedValue(tmj);
+        vi.spyOn(mapFetcher, "fetchWamFile").mockResolvedValue(wam);
+        await manager.readVariable(roomId, "score");
+        await vi.advanceTimersByTimeAsync(300000);
+        expect(details).toHaveBeenCalledOnce();
+        const room = await manager.getOrCreateRoom(roomId);
+        const join = (userUuid: string, x: number) =>
+            room.join(
+                { write: vi.fn(), writable: true } as unknown as UserSocket,
+                JoinRoomMessage.fromPartial({ roomId, userUuid, positionMessage: { x, y: 32 } })
+            );
+        const first = await join("first", 32);
+        await vi.advanceTimersByTimeAsync(1000);
+        const last = await join("bot-last", 500);
+        details.mockClear();
+        await vi.advanceTimersByTimeAsync(2500);
+        expect(details).toHaveBeenCalledOnce();
+        manager.leaveRoom(room, first);
+        await vi.advanceTimersByTimeAsync(2500);
+        expect(details).toHaveBeenCalledTimes(2);
+        manager.leaveRoom(room, last);
+        expect(manager.getWorlds().has(roomId)).toBe(false);
+        await vi.advanceTimersByTimeAsync(300000);
+        expect(details).toHaveBeenCalledTimes(2);
+    });
+
     it("discards an old WAM as soon as a new map selection starts, even while its details are pending", async () => {
         const manager = new SocketManager();
         const details = vi.spyOn(adminApi, "fetchMapDetails").mockResolvedValueOnce(bare).mockResolvedValue(restored);
@@ -231,18 +261,26 @@ describe("GameRoom after a map-storage restart", () => {
         }
     );
 
-    it("bounds a selection request and allows recovery after it times out", async () => {
+    it("keeps the area policy unknown across a selection timeout until the WAM is synchronized", async () => {
+        vi.spyOn(console, "warn").mockImplementation(() => undefined);
         const manager = new SocketManager();
         const details = vi.spyOn(adminApi, "fetchMapDetails").mockResolvedValueOnce(bare).mockResolvedValue(restored);
-        vi.spyOn(mapFetcher, "fetchWamFile").mockResolvedValue(wam);
+        vi.spyOn(mapFetcher, "fetchWamFile").mockRejectedValueOnce(new Error("503")).mockResolvedValue(wam);
         const room = await manager.getOrCreateRoom(roomId);
+        await manager.getOrCreateRoom(roomId);
+        const player = { uuid: "resident", canEdit: false, tags: [] };
+        expect((await room.getAreaSpacePolicyFor(player)).areaSpacesUnknown).toBe(true);
         const controller = new AbortController();
         const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValueOnce(controller.signal);
         details.mockRejectedValueOnce(new Error("timeout"));
         await expect(room.incrementVersion()).rejects.toThrow("timeout");
         expect(timeout).toHaveBeenCalledWith(10000);
         expect(details).toHaveBeenLastCalledWith(roomId, controller.signal);
+        expect((await room.getAreaSpacePolicyFor(player)).areaSpacesUnknown).toBe(true);
+        expect((await room.getAreaSpacePolicyFor({ ...player, canEdit: true })).areaSpacesUnknown).toBe(false);
+        expect((await room.getAreaSpacePolicyFor({ ...player, tags: ["bot"] })).areaSpacesUnknown).toBe(false);
         expect((await manager.getOrCreateRoom(roomId)).wamUrl).toBe(restored.wamUrl);
+        expect((await room.getAreaSpacePolicyFor(player)).areaSpacesUnknown).toBe(false);
     });
 
     it("keeps a fallback joinable until command sync can serve the recovered snapshot", async () => {

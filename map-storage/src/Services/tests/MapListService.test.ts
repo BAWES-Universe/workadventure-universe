@@ -1,3 +1,4 @@
+import { WAMVersionHash } from "@workadventure/map-editor/src/WAMVersionHash";
 import { describe, it, vi, expect } from "vitest";
 
 vi.hoisted(() => {
@@ -5,16 +6,8 @@ vi.hoisted(() => {
     process.env.PUSHER_URL = "http://localhost";
     process.env.MAP_STORAGE_API_TOKEN = "test";
     process.env.AUTHENTICATION_TOKEN = "test";
+    process.env.USE_DOMAIN_NAME_IN_PATH = "false";
 });
-
-// Mock the global fileSystem module (used by generateCacheFileNoLimit)
-vi.mock("../../fileSystem", () => ({
-    fileSystem: {
-        listFiles: vi.fn().mockResolvedValue([]),
-        readFileAsString: vi.fn(),
-        writeStringAsFile: vi.fn(),
-    },
-}));
 
 // Mock WebHookService
 vi.mock("../WebHookService");
@@ -89,5 +82,35 @@ describe("MapListService.readWamFile", () => {
         expect((thrown as Error).message).toContain('{"self":"[Circular]"}');
         expect((thrown as Error).message).not.toMatch(/circular structure/i);
         expect((thrown as Error).cause).toBe(circular);
+    });
+});
+
+describe("repairing a failed map list refresh", () => {
+    it.each(["next read", "shutdown"])("uses the latest WAM on %s even with a valid old cache", async (when) => {
+        const wam = { version: "2.0.0", mapUrl: "old.tmj", areas: [], entities: {}, entityCollections: [] };
+        let cache = JSON.stringify({ version: WAMVersionHash, maps: { "room.wam": { mapUrl: wam.mapUrl } } });
+        const source = vi.fn(() => JSON.stringify({ ...wam, mapUrl: "latest.tmj" }));
+        const storage = {
+            readFileAsString: (path: string) => Promise.resolve(path === "room.wam" ? source() : cache),
+            writeStringAsFile: vi
+                .fn((_path: string, content: string) => {
+                    cache = content;
+                    return Promise.resolve();
+                })
+                .mockRejectedValueOnce(new Error("cache unavailable")),
+        };
+        const service = new MapListService(
+            storage as unknown as FileSystemInterface,
+            { callWebHook: vi.fn() } as unknown as WebHookService
+        );
+        await expect(
+            service.updateWAMFileInCache("host", "/room.wam", { ...wam, mapUrl: "intermediate.tmj" })
+        ).rejects.toThrow("cache unavailable");
+        // Another change landed during the outage. Retrying the original payload would lose that update.
+        if (when === "shutdown") await service.drain();
+        else await service.readCacheFile("host");
+        expect(JSON.parse(cache)).toMatchObject({ maps: { "room.wam": { mapUrl: "latest.tmj" } } });
+        await service.readCacheFile("host");
+        expect(source).toHaveBeenCalledTimes(1);
     });
 });
