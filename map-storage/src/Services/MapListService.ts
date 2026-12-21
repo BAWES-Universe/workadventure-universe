@@ -1,4 +1,4 @@
-import type { AreaDescriptionPropertyData, EntityDescriptionPropertyData } from "@workadventure/map-editor";
+import type { MapsCacheSingleMapFormat } from "@workadventure/map-editor";
 import { MapsCacheFileFormat, WAMFileFormat } from "@workadventure/map-editor";
 import { WAMVersionHash } from "@workadventure/map-editor/src/WAMVersionHash";
 import pLimit from "p-limit";
@@ -34,6 +34,22 @@ function describeCaught(caught: unknown): string {
     }
 }
 
+function cacheEntry(wam: WAMFileFormat): MapsCacheSingleMapFormat {
+    return {
+        mapUrl: wam.mapUrl,
+        vendor: wam.vendor,
+        metadata: {
+            ...wam.metadata,
+            areasSearchable: wam.areas.filter((area) =>
+                area.properties?.some((property) => "searchable" in property && property.searchable)
+            ).length,
+            entitiesSearchable: Object.values(wam.entities).filter((entity) =>
+                entity.properties?.some((property) => "searchable" in property && property.searchable)
+            ).length,
+        },
+    };
+}
+
 /**
  * Manages the cache file containing the list of maps.
  * Also, will call the webhook automatically when an update is made to the cache file.
@@ -42,13 +58,17 @@ export class MapListService {
     // Each cache file's last queued operation also waits for every earlier operation on that file.
     private readonly pending = new Map<string, Promise<unknown>>();
     // A failed background update can leave a readable, current-format list pointing at the old map.
-    private readonly repairs = new Map<string, { domain: string; paths: Set<string> }>();
+    private readonly repairs = new Map<string, { domain: string; domainsByPath: Map<string, string> }>();
 
     public static readonly CACHE_NAME = "__cache.json";
 
     private static maxReadLimit = pLimit(MAX_SIMULTANEOUS_FS_READS);
 
-    constructor(private fileSystem: FileSystemInterface, private webHookService: WebHookService) {}
+    constructor(
+        private fileSystem: FileSystemInterface,
+        private webHookService: WebHookService,
+        private readonly getUnsavedWam?: (key: string) => WAMFileFormat | undefined
+    ) {}
 
     public generateCacheFile(domain: string): Promise<void> {
         return this.limit(domain, () => {
@@ -148,13 +168,13 @@ export class MapListService {
     private refresh(domain: string, path: string, update: () => Promise<void>): Promise<void> {
         const key = mapPathUsingDomain("/" + MapListService.CACHE_NAME, domain);
         return this.limit(domain, async () => {
-            const repair = this.repairs.get(key) ?? { domain, paths: new Set<string>() };
+            const repair = this.repairs.get(key) ?? { domain, domainsByPath: new Map<string, string>() };
             try {
                 await update();
-                repair.paths.delete(path);
-                if (!repair.paths.size) this.repairs.delete(key);
+                repair.domainsByPath.delete(path);
+                if (!repair.domainsByPath.size) this.repairs.delete(key);
             } catch (error) {
-                repair.paths.add(path);
+                repair.domainsByPath.set(path, domain);
                 this.repairs.set(key, repair);
                 throw error;
             }
@@ -165,31 +185,7 @@ export class MapListService {
         if (wamFilePath.startsWith("/")) wamFilePath = wamFilePath.substring(1);
         return this.refresh(domain, wamFilePath, async () => {
             const cacheFile = await this.readCacheFileNoLimit(domain);
-            cacheFile.maps[wamFilePath] = {
-                mapUrl: wamFile.mapUrl,
-                metadata: {
-                    ...wamFile.metadata,
-                    areasSearchable: wamFile.areas.reduce((nb, area) => {
-                        if (
-                            area.properties &&
-                            area.properties.find((property) => (property as AreaDescriptionPropertyData).searchable)
-                        ) {
-                            return nb + 1;
-                        }
-                        return nb;
-                    }, 0),
-                    entitiesSearchable: Object.values(wamFile.entities).reduce((nb, entity) => {
-                        if (
-                            entity.properties &&
-                            entity.properties.find((property) => (property as EntityDescriptionPropertyData).searchable)
-                        ) {
-                            return nb + 1;
-                        }
-                        return nb;
-                    }, 0),
-                },
-                vendor: wamFile.vendor,
-            };
+            cacheFile.maps[wamFilePath] = cacheEntry(wamFile);
             await this.writeCacheFileNoLimit(domain, cacheFile);
             if (ENABLE_WEB_HOOK) {
                 this.webHookService.callWebHook(domain, wamFilePath, "update");
@@ -218,13 +214,16 @@ export class MapListService {
             const repair = this.repairs.get(key);
             if (!repair) return cache;
 
-            // Retry from the file, never from a stale PATCH payload. Leave unrelated metadata alone.
+            // An editor can change the name before autosave. Otherwise use the latest durable file.
+            // Read synchronously from memory without taking the edition lock behind an upload.
             await Promise.all(
-                [...repair.paths].map((path) =>
+                [...repair.domainsByPath].map(([path, sourceDomain]) =>
                     MapListService.maxReadLimit(async () => {
                         try {
-                            const { wam } = await this.readWamFile(path, domain);
-                            cache.maps[path] = { mapUrl: wam.mapUrl, metadata: wam.metadata, vendor: wam.vendor };
+                            const wam =
+                                this.getUnsavedWam?.(mapPathUsingDomain(path, sourceDomain)) ??
+                                (await this.readWamFile(path, sourceDomain)).wam;
+                            cache.maps[path] = cacheEntry(wam);
                         } catch (error) {
                             if (!(error instanceof Error && error.cause instanceof FileNotFoundError)) throw error;
                             delete cache.maps[path];
@@ -234,6 +233,15 @@ export class MapListService {
             );
             await this.writeCacheFileNoLimit(domain, cache);
             this.repairs.delete(key);
+            if (ENABLE_WEB_HOOK) {
+                for (const [path, sourceDomain] of repair.domainsByPath) {
+                    this.webHookService.callWebHook(
+                        sourceDomain,
+                        path,
+                        Object.prototype.hasOwnProperty.call(cache.maps, path) ? "update" : "delete"
+                    );
+                }
+            }
             return cache;
         });
     }

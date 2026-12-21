@@ -7,12 +7,14 @@ vi.hoisted(() => {
     process.env.MAP_STORAGE_API_TOKEN = "test";
     process.env.AUTHENTICATION_TOKEN = "test";
     process.env.USE_DOMAIN_NAME_IN_PATH = "false";
+    process.env.ENABLE_WEB_HOOK = "true";
 });
 
 // Mock WebHookService
 vi.mock("../WebHookService");
 
 import { MapListService } from "../MapListService";
+import { FileNotFoundError } from "../../Upload/FileNotFoundError";
 import type { FileSystemInterface } from "../../Upload/FileSystemInterface";
 import type { WebHookService } from "../WebHookService";
 
@@ -89,7 +91,33 @@ describe("repairing a failed map list refresh", () => {
     it.each(["next read", "shutdown"])("uses the latest WAM on %s even with a valid old cache", async (when) => {
         const wam = { version: "2.0.0", mapUrl: "old.tmj", areas: [], entities: {}, entityCollections: [] };
         let cache = JSON.stringify({ version: WAMVersionHash, maps: { "room.wam": { mapUrl: wam.mapUrl } } });
-        const source = vi.fn(() => JSON.stringify({ ...wam, mapUrl: "latest.tmj" }));
+        const callWebHook = vi.fn();
+        const source = vi.fn(() =>
+            JSON.stringify({
+                ...wam,
+                mapUrl: "latest.tmj",
+                areas: [
+                    {
+                        id: "desk",
+                        name: "Desk",
+                        x: 0,
+                        y: 0,
+                        width: 5,
+                        height: 5,
+                        visible: true,
+                        properties: [{ id: "a", type: "areaDescriptionProperties", searchable: true }],
+                    },
+                ],
+                entities: {
+                    chair: {
+                        x: 2,
+                        y: 2,
+                        prefabRef: { id: "chair", collectionName: "Furniture" },
+                        properties: [{ id: "e", type: "entityDescriptionProperties", searchable: true }],
+                    },
+                },
+            })
+        );
         const storage = {
             readFileAsString: (path: string) => Promise.resolve(path === "room.wam" ? source() : cache),
             writeStringAsFile: vi
@@ -101,16 +129,57 @@ describe("repairing a failed map list refresh", () => {
         };
         const service = new MapListService(
             storage as unknown as FileSystemInterface,
-            { callWebHook: vi.fn() } as unknown as WebHookService
+            { callWebHook } as unknown as WebHookService
         );
         await expect(
             service.updateWAMFileInCache("host", "/room.wam", { ...wam, mapUrl: "intermediate.tmj" })
         ).rejects.toThrow("cache unavailable");
         // Another change landed during the outage. Retrying the original payload would lose that update.
         if (when === "shutdown") await service.drain();
-        else await service.readCacheFile("host");
-        expect(JSON.parse(cache)).toMatchObject({ maps: { "room.wam": { mapUrl: "latest.tmj" } } });
+        else await service.readCacheFile("reader");
+        expect(JSON.parse(cache)).toMatchObject({
+            maps: {
+                "room.wam": {
+                    mapUrl: "latest.tmj",
+                    metadata: { areasSearchable: 1, entitiesSearchable: 1 },
+                },
+            },
+        });
         await service.readCacheFile("host");
         expect(source).toHaveBeenCalledTimes(1);
+        expect(callWebHook).toHaveBeenCalledOnce();
+        expect(callWebHook).toHaveBeenCalledWith("host", "room.wam", "update");
+    });
+
+    it("notifies deletion once, only after the repaired list is durable", async () => {
+        const callWebHook = vi.fn();
+        const cache = JSON.stringify({ version: WAMVersionHash, maps: { "room.wam": { mapUrl: "old.tmj" } } });
+        const storage = {
+            readFileAsString: (path: string) =>
+                path === "room.wam" ? Promise.reject(new FileNotFoundError("gone")) : Promise.resolve(cache),
+            writeStringAsFile: vi
+                .fn()
+                .mockRejectedValueOnce(new Error("unavailable"))
+                .mockRejectedValueOnce(new Error("still unavailable"))
+                .mockResolvedValue(undefined),
+        };
+        const service = new MapListService(
+            storage as unknown as FileSystemInterface,
+            { callWebHook } as unknown as WebHookService
+        );
+        await expect(
+            service.updateWAMFileInCache("host", "/room.wam", {
+                version: "2.0.0",
+                mapUrl: "new.tmj",
+                areas: [],
+                entities: {},
+                entityCollections: [],
+            })
+        ).rejects.toThrow("unavailable");
+        await expect(service.readCacheFile("reader")).rejects.toThrow("still unavailable");
+        expect(callWebHook).not.toHaveBeenCalled();
+        expect((await service.readCacheFile("reader")).maps).toEqual({});
+        expect(callWebHook).toHaveBeenCalledOnce();
+        expect(callWebHook).toHaveBeenCalledWith("host", "room.wam", "delete");
     });
 });

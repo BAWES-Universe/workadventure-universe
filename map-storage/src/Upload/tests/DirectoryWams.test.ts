@@ -92,15 +92,21 @@ describe("folder changes and unsaved edits", () => {
         expect(await disk.readFileAsString(sibling)).toContain("unsaved");
     });
 
-    it.each(["immediate", "empty retry", "shutdown"])("checks for a lost delete reply at %s", async (stage) => {
+    it.each([
+        { target: "rooms/a", stage: "immediate" },
+        { target: "rooms/a", stage: "empty retry" },
+        { target: "rooms/a", stage: "shutdown" },
+        { target: key, stage: "immediate" },
+        { target: key, stage: "shutdown" },
+    ])("checks for a lost DELETE reply at $target ($stage)", async ({ target, stage }) => {
         await edit(key);
         const remove = disk.deleteFiles.bind(disk);
-        vi.spyOn(disk, "deleteFiles").mockImplementationOnce(async (folder) => {
-            await remove(folder);
+        vi.spyOn(disk, "deleteFiles").mockImplementationOnce(async (requestedPath) => {
+            await remove(requestedPath);
             throw new Error("lost response");
         });
         if (stage !== "immediate") vi.mocked(fileSystem.isFile).mockRejectedValueOnce(new Error("unavailable"));
-        const request = () => fetch(url + "/rooms/a", { method: "DELETE" });
+        const request = () => fetch(url + "/" + target, { method: "DELETE" });
         expect((await request()).status).toBe(500);
         expect(Boolean(mapsManager.getGameMap(key))).toBe(stage !== "immediate");
         if (stage === "empty retry") {
@@ -112,15 +118,19 @@ describe("folder changes and unsaved edits", () => {
         expect(await disk.exist(key)).toBe(false);
     });
 
-    it("keeps the pending edit if the delete failed and its presence check was inconclusive", async () => {
-        await edit(key);
-        vi.spyOn(disk, "deleteFiles").mockRejectedValueOnce(new Error("delete failed"));
-        vi.mocked(fileSystem.isFile).mockRejectedValueOnce(new Error("unavailable"));
-        expect((await fetch(url + "/rooms/a", { method: "DELETE" })).status).toBe(500);
-        expect(mapsManager.getGameMap(key)).toBeDefined();
-        await mapsManager.flushLoadedMaps();
-        expect(await disk.readFileAsString(key)).toContain("unsaved");
-    });
+    it.each(["rooms/a", key])(
+        "keeps the pending edit if DELETE %s failed and its presence check was inconclusive",
+        async (target) => {
+            await edit(key);
+            vi.spyOn(disk, "deleteFiles").mockRejectedValueOnce(new Error("delete failed"));
+            vi.mocked(fileSystem.isFile).mockRejectedValueOnce(new Error("unavailable"));
+            expect((await fetch(url + "/" + target, { method: "DELETE" })).status).toBe(500);
+            expect(fileSystem.isFile).toHaveBeenCalledWith(key);
+            expect(mapsManager.getGameMap(key)).toBeDefined();
+            await mapsManager.flushLoadedMaps();
+            expect(await disk.readFileAsString(key)).toContain("unsaved");
+        }
+    );
 
     it("does not evict a newer editor instance on a late absence result", async () => {
         await edit(key);

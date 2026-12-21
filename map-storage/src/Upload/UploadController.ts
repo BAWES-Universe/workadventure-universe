@@ -737,7 +737,14 @@ export class UploadController {
                                 );
                             }
                         }
-                        await this.fileSystem.deleteFiles(virtualPath);
+                        try {
+                            await this.fileSystem.deleteFiles(virtualPath);
+                        } catch (error) {
+                            // The store may have removed this WAM before its response was lost.
+                            // An inconclusive check keeps the edit pending verification before the next save.
+                            await mapsManager.recheckRemoval(virtualPath).catch((err) => Sentry.captureException(err));
+                            throw error;
+                        }
                         mapsManager.clearAfterUpload(virtualPath);
                     });
 

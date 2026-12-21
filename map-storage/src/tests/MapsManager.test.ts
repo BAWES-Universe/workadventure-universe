@@ -48,6 +48,23 @@ describe("saving loaded maps", () => {
         vi.useRealTimers();
     });
 
+    it("repairs from the latest unsaved metadata instead of the previous name on disk", async () => {
+        const wam = (await mapsManager.getOrLoadGameMap(key)).getWam();
+        if (!wam) throw new Error("Missing WAM");
+        stored = JSON.stringify({ version: WAMVersionHash, maps: {} });
+        vi.mocked(fileSystem.readFileAsString).mockImplementation((path) =>
+            Promise.resolve(path === key ? initial : stored)
+        );
+        const rename = (name: string) =>
+            mapsManager.executeCommand(key, "localhost", new UpdateWAMMetadataCommand(wam, { name }));
+        await rename("First");
+        expect((await mapsManager.mapListService.readCacheFile("localhost")).maps[key].metadata?.name).toBe("First");
+        vi.mocked(fileSystem.writeStringAsFile).mockRejectedValueOnce(new Error("cache unavailable"));
+        await rename("Second");
+        expect((await mapsManager.mapListService.readCacheFile("localhost")).maps[key].metadata?.name).toBe("Second");
+        expect(JSON.parse(stored)).toMatchObject({ maps: { [key]: { metadata: { name: "Second" } } } });
+    });
+
     it("orders an editor metadata change behind a URL refresh on the same cache file", async () => {
         const wam = (await mapsManager.getOrLoadGameMap(key)).getWam();
         if (!wam) throw new Error("Missing WAM");

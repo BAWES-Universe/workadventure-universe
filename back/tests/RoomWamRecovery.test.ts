@@ -8,6 +8,7 @@ import type {
 } from "@workadventure/messages";
 import { JoinRoomMessage } from "@workadventure/messages";
 import type { ITiledMap } from "@workadventure/tiled-map-type-guard";
+import axios from "axios";
 import type * as EnvironmentVariable from "../src/Enum/EnvironmentVariable";
 import type { UserSocket } from "../src/Model/User";
 import { adminApi } from "../src/Services/AdminApi";
@@ -31,6 +32,8 @@ vi.mock("../src/Enum/EnvironmentVariable", async (importOriginal) => ({
     ...(await importOriginal<typeof EnvironmentVariable>()),
     ADMIN_API_URL: "https://admin.example.test/",
     PUBLIC_MAP_STORAGE_URL: "https://maps.example.test",
+    INTERNAL_MAP_STORAGE_URL: "http://storage:3000",
+    PUBLIC_MAP_STORAGE_PREFIX: "/files",
 }));
 
 const roomId = "https://play.example.test/@/acme/main/lobby";
@@ -116,7 +119,7 @@ describe("GameRoom after a map-storage restart", () => {
         await vi.advanceTimersByTimeAsync(120000);
         expect(await manager.getOrCreateRoom(roomId)).toBe(room);
         expect(details).toHaveBeenCalledTimes(3);
-        expect(read).toHaveBeenCalledTimes(2);
+        expect(read).toHaveBeenCalledTimes(3);
     });
 
     it("slows background retries but still rechecks a fallback once across concurrent lookups", async () => {
@@ -138,7 +141,7 @@ describe("GameRoom after a map-storage restart", () => {
         expect(second).toBe(room);
         expect(first.wamUrl).toBe(restored.wamUrl);
         expect(details).toHaveBeenCalledTimes(1);
-        expect(read).toHaveBeenCalledTimes(1);
+        expect(read).toHaveBeenCalledTimes(2);
     });
 
     it("restores a resident's areas after a long outage without another join", async () => {
@@ -220,7 +223,7 @@ describe("GameRoom after a map-storage restart", () => {
         await change;
         expect(room.mapUrl).toBe(newer.mapUrl);
         expect((await manager.getOrCreateRoom(roomId)).wamUrl).toBe(restored.wamUrl);
-        expect(read).toHaveBeenCalledTimes(2);
+        expect(read).toHaveBeenCalledTimes(3);
     });
 
     it("keeps an existing room usable when either recovery request fails and retries on the next lookup", async () => {
@@ -317,6 +320,40 @@ describe("GameRoom after a map-storage restart", () => {
         expect((await join("next")).room.wamUrl).toBe(restored.wamUrl);
         expect((await room.getAreaSpacePolicyFor(first.user)).areaSpacesUnknown).toBe(false);
         expect(sync.mock.calls.at(-1)?.[0].updateMapToNewestMessage?.commandId).toBe("client");
+    });
+
+    it("rejects a replacement that changed area rules while clearing the command queue", async () => {
+        const manager = new SocketManager();
+        const wamUrl = "https://maps.example.test/files/lobby/map.wam?tenant=acme";
+        vi.spyOn(adminApi, "fetchMapDetails")
+            .mockResolvedValueOnce(bare)
+            .mockResolvedValue({ ...restored, wamUrl });
+        const meeting = { id: "call", type: "livekitRoomProperty", roomName: "Office" };
+        const staff = { id: "access", type: "restrictedRightsPropertyData", readTags: ["staff"], writeTags: [] };
+        const open = { ...wam, areas: [{ ...wam.areas[0], properties: [meeting] }] };
+        const closed = { ...wam, areas: [{ ...wam.areas[0], properties: [meeting, staff] }] };
+        // Same URL and last command ID. Exercise the real map fetcher's internal URL rewrite.
+        const http = vi
+            .spyOn(axios, "get")
+            .mockResolvedValueOnce({ data: open })
+            .mockImplementation(() => Promise.resolve({ data: structuredClone(closed) }));
+        const room = await manager.getOrCreateRoom(roomId);
+        const player = { uuid: "visitor", canEdit: false, tags: [] };
+        await manager.getOrCreateRoom(roomId);
+        expect(room.wamUrl).toBeUndefined();
+        expect((await room.getAreaSpacePolicyFor(player)).areaSpacesUnknown).toBe(true);
+        expect(http.mock.invocationCallOrder[0]).toBeLessThan(sync.mock.invocationCallOrder[0]);
+        expect(http.mock.invocationCallOrder[1]).toBeGreaterThan(sync.mock.invocationCallOrder[0]);
+        expect(sync.mock.calls[0][0].mapKey).toBe(wamUrl);
+        expect(http.mock.calls[0][0]).toBe("http://storage:3000/lobby/map.wam?tenant=acme");
+        expect(http.mock.calls[1][0]).toMatch(/^http:\/\/storage:3000\/lobby\/map\.wam\?tenant=acme&.+/);
+
+        await manager.getOrCreateRoom(roomId);
+        expect(http.mock.calls[3][0]).not.toBe(http.mock.calls[1][0]);
+        expect(room.wamUrl).toBe(wamUrl);
+        const policy = await room.getAreaSpacePolicyFor(player);
+        expect(policy.areaSpacesUnknown).toBe(false);
+        expect(policy.refusedAreaSpaces).toHaveLength(1);
     });
 
     it("does not cache a failed initial read when the WAM address is known", async () => {

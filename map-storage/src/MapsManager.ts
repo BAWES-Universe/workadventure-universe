@@ -48,7 +48,9 @@ class MapsManager {
         this.loadedMapsCommandsQueue = new Map<string, EditMapCommandMessage[]>();
         this.saveMapIntervals = new Map<string, NodeJS.Timeout>();
         this.mapLastChangeTimestamp = new Map<string, number>();
-        this.mapListService = new MapListService(fileSystem, new WebHookService(WEB_HOOK_URL));
+        this.mapListService = new MapListService(fileSystem, new WebHookService(WEB_HOOK_URL), (key) =>
+            this.getUnsavedWam(key)
+        );
     }
 
     public async executeCommand(mapKey: string, domain: string, command: Command): Promise<void> {

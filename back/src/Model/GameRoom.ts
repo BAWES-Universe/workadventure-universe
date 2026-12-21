@@ -1,4 +1,6 @@
+import { randomUUID } from "crypto";
 import path from "path";
+import { isDeepStrictEqual } from "util";
 import { Metadata } from "@grpc/grpc-js";
 import * as Sentry from "@sentry/node";
 import type { AreaData, WAMFileFormat } from "@workadventure/map-editor";
@@ -290,6 +292,17 @@ export class GameRoom implements BrothersFinder {
             );
         });
         if (!synced || selection !== this.mapSelection) return;
+        // A whole-file upload clears the command queue, so an empty reply alone cannot prove
+        // the first snapshot is still current. Bypass the five-second HTTP cache for this read
+        // only. Keep the room and gRPC key at the original URL.
+        const checkUrl = new URL(wamUrl);
+        checkUrl.searchParams.append("_wamCheck", randomUUID());
+        const current = await mapFetcher.fetchWamFile(
+            checkUrl.href,
+            INTERNAL_MAP_STORAGE_URL,
+            PUBLIC_MAP_STORAGE_PREFIX
+        );
+        if (selection !== this.mapSelection || !isDeepStrictEqual(wam, current)) return;
         const mapUrl = new URL(wam.mapUrl, wamUrl).toString();
         this.areaOccupancy.setAreas(areasOf(wam), this.users.values());
         if (mapUrl !== this._mapUrl) {
