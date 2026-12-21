@@ -21,6 +21,7 @@ import bodyParser from "body-parser";
 import type { ITiledMap } from "@workadventure/tiled-map-type-guard";
 import axios from "axios";
 import { mapPath } from "../Services/PathMapper";
+import { editionLocks } from "../Services/EditionLocks";
 import { ENTITY_COLLECTION_URLS, MAX_UNCOMPRESSED_SIZE, WAM_TEMPLATE_URL } from "../Enum/EnvironmentVariable";
 import { passportAuthenticator } from "../Services/Authentication";
 import { uploadDetector } from "../Services/UploadDetector";
@@ -262,6 +263,7 @@ export class UploadController {
                 type: "application/octet-stream",
             }),
             (req, res, next) => {
+                const file = req.file;
                 (async () => {
                     // Make sure a file was uploaded
                     if (req.is("multipart/form-data") && !req.file) {
@@ -276,13 +278,6 @@ export class UploadController {
                         });
                         return;
                     }
-                    /*if (!req.is("multipart/form-data")) {
-                        // If there is no "file", maybe the user tried to upload the file by passing everything in the body directly.
-                        const buffer = req.body;
-                    }*/
-
-                    // Get the uploaded file
-                    const file = req.file;
 
                     const filePath = req.path;
 
@@ -292,16 +287,16 @@ export class UploadController {
                         return;
                     }
 
-                    // Let's explicitly forbid 2 uploads from running at the same time using a p-limit of 1.
-                    // Uploads will be serialized.
-                    const virtualPath = mapPath(filePath, req);
-                    let limiter = this.uploadLimiter.get(filePath);
-                    if (limiter === undefined) {
-                        limiter = pLimit(1);
-                        this.uploadLimiter.set(virtualPath, limiter);
+                    // Never silently turn an unsupported precondition into an overwrite.
+                    const ifNoneMatch = req.header("if-none-match")?.trim();
+                    if (ifNoneMatch !== undefined && ifNoneMatch !== "*") {
+                        res.status(400).send('Only "If-None-Match: *" is supported.');
+                        return;
                     }
 
-                    await limiter(async () => {
+                    const virtualPath = mapPath(filePath, req);
+                    // Share one key with PATCH, editor commands and autosave, including disk aliases such as a//b.
+                    await editionLocks.waitForLock(path.normalize(virtualPath), async () => {
                         if (file && file.size > MAX_UNCOMPRESSED_SIZE) {
                             res.status(413).send(
                                 `File too large. Files should be less than ${MAX_UNCOMPRESSED_SIZE} bytes.`
@@ -368,19 +363,20 @@ export class UploadController {
                         }
 
                         // TODO: create a "stream" version of this method to avoid loading the whole file in memory
-                        await this.fileSystem.writeStringAsFile(virtualPath, content);
-
-                        // Delete the uploaded file from the disk
-                        if (file) {
-                            fs.unlink(file.path, (err) => {
-                                if (err) {
-                                    console.error(`[${new Date().toISOString()}] Error deleting file:`, err);
-                                    Sentry.captureException(`Error deleting file: ${JSON.stringify(err)}`);
-                                }
-                            });
+                        if (ifNoneMatch === "*") {
+                            if (
+                                mapsManager.getGameMap(virtualPath) ||
+                                !(await this.fileSystem.writeStringAsFileIfAbsent(virtualPath, content))
+                            ) {
+                                res.status(412).send("File already exists.");
+                                return;
+                            }
+                        } else {
+                            await this.fileSystem.writeStringAsFile(virtualPath, content);
                         }
 
                         if (extension === ".wam" && wamFile) {
+                            mapsManager.clearAfterUpload(virtualPath);
                             uploadDetector.refresh(this.getFullUrlFromRequest(req)).catch((err) => {
                                 console.error(`[${new Date().toISOString()}]`, err);
                                 Sentry.captureException(err);
@@ -390,15 +386,23 @@ export class UploadController {
 
                         res.send("File successfully uploaded.");
                     });
-
-                    if (limiter.activeCount === 0 && limiter.pendingCount === 0) {
-                        this.uploadLimiter.delete(virtualPath);
-                    }
-                })().catch((e) => {
-                    console.error(`[${new Date().toISOString()}]`, e);
-                    Sentry.captureException(e);
-                    next(e);
-                });
+                })()
+                    .finally(() => {
+                        // Multipart uploads also need cleanup on a refused or failed create.
+                        if (file) {
+                            fs.unlink(file.path, (error) => {
+                                if (error) {
+                                    console.error("Error deleting uploaded file:", error);
+                                    Sentry.captureException(error);
+                                }
+                            });
+                        }
+                    })
+                    .catch((e) => {
+                        console.error(`[${new Date().toISOString()}]`, e);
+                        Sentry.captureException(e);
+                        next(e);
+                    });
             }
         );
     }
@@ -417,38 +421,28 @@ export class UploadController {
                     return;
                 }
 
-                // Let's explicitly forbid 2 patches from running at the same time using a p-limit of 1.
-                // Uploads will be serialized.
                 const virtualPath = mapPath(filePath, req);
-                let limiter = this.uploadLimiter.get(filePath);
-                if (limiter === undefined) {
-                    limiter = pLimit(1);
-                    this.uploadLimiter.set(virtualPath, limiter);
-                }
-
-                await limiter(async () => {
+                await editionLocks.waitForLock(path.normalize(virtualPath), async () => {
                     const mapValidator = new MapValidator("error", new HttpFileFetcher(req.url));
 
                     let errors: Partial<OrganizedErrors> = {};
 
-                    const content = WAMFileFormat.parse(
-                        wamFileMigration.migrate(JSON.parse(await this.fileSystem.readFileAsString(virtualPath)))
-                    );
-
-                    // Let's make things easy: if "vendor" or "metadata" is not defined, let's add an empty object.
-                    if (!content.vendor) {
-                        content.vendor = {};
+                    // A map switch can land between an editor command and its next autosave.
+                    // Use the live copy under the edit lock. Never mutate it before the write succeeds.
+                    const source: WAMFileFormat =
+                        mapsManager.getGameMap(virtualPath)?.getWam() ??
+                        (JSON.parse(await this.fileSystem.readFileAsString(virtualPath)) as WAMFileFormat);
+                    const operations = req.body as Operation[];
+                    const linkOnly =
+                        operations.length === 1 && operations[0]?.op === "replace" && operations[0].path === "/mapUrl";
+                    // A URL-only patch must preserve even fields unknown to this build. The validator below
+                    // checks the result without re-serializing the migrated version over the original.
+                    const content = linkOnly ? source : wamFileMigration.migrate(source);
+                    if (!linkOnly) {
+                        content.vendor ??= {};
+                        content.metadata ??= {};
                     }
-                    if (!content.metadata) {
-                        content.metadata = {};
-                    }
-
-                    const patchedContent = jsonpatch.applyPatch(
-                        content,
-                        req.body as Operation[],
-                        true,
-                        false
-                    ).newDocument;
+                    const patchedContent = jsonpatch.applyPatch(content, operations, true, false).newDocument;
 
                     const patchedContentString = JSON.stringify(patchedContent);
                     const result = mapValidator.validateWAMFile(patchedContentString);
@@ -467,20 +461,24 @@ export class UploadController {
                     }
 
                     await this.fileSystem.writeStringAsFile(virtualPath, patchedContentString);
+                    mapsManager.clearAfterUpload(virtualPath);
 
                     uploadDetector.refresh(this.getFullUrlFromRequest(req)).catch((err) => {
                         console.error(`[${new Date().toISOString()}]`, err);
                         Sentry.captureException(err);
                     });
 
-                    await this.mapListService.updateWAMFileInCache(req.hostname, filePath, result.value);
+                    // The map is already durable. Reporting a cache failure as a failed switch would
+                    // roll Orbit back to the old URL even though the new one is now in the file.
+                    await this.mapListService
+                        .updateWAMFileInCache(req.hostname, filePath, result.value)
+                        .catch((err) => {
+                            console.error("Failed to update the map list after PATCH", err);
+                            Sentry.captureException(err);
+                        });
 
                     res.json({ success: true });
                 });
-
-                if (limiter.activeCount === 0 && limiter.pendingCount === 0) {
-                    this.uploadLimiter.delete(virtualPath);
-                }
             })().catch((e) => {
                 console.error(`[${new Date().toISOString()}]`, e);
                 Sentry.captureException(e);

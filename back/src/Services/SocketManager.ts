@@ -320,6 +320,12 @@ export class SocketManager {
     }
 
     async getOrCreateRoom(roomId: string): Promise<GameRoom> {
+        // Recover in place: a resident may still be in this room. Look up the promise *after* the
+        // check in case the last user left and the room was removed while waiting for storage.
+        const recovery = this.resolvedRooms.get(roomId)?.recoverWamIfMissing();
+        if (recovery) {
+            await recovery;
+        }
         //check and create new room
         let roomPromise = this.roomsPromises.get(roomId);
         if (roomPromise === undefined) {

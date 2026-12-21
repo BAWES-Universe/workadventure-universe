@@ -152,8 +152,10 @@ const mapStorageServer: MapStorageServer = {
         const wamUrl = call.request.wamUrl;
         const url = new URL(wamUrl);
         const wamKey = mapPathUsingDomainWithPrefix(url.pathname, url.hostname);
-        mapsManager.clearAfterUpload(wamKey);
-        callback(null);
+        mapsManager.clearAfterUploadNotification(wamKey).then(
+            () => callback(null),
+            (error: unknown) => callback(asError(error))
+        );
     },
     handleUpdateMapToNewestMessage(
         call: ServerUnaryCall<UpdateMapToNewestWithKeyMessage, Empty>,

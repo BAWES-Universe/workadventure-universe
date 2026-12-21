@@ -1,0 +1,112 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { mapsManager } from "../MapsManager";
+import { editionLocks } from "../Services/EditionLocks";
+import { fileSystem } from "../fileSystem";
+
+vi.hoisted(() => {
+    process.env.API_URL = "localhost:50051";
+    process.env.PUSHER_URL = "http://localhost";
+    process.env.MAP_STORAGE_API_TOKEN = "test";
+});
+
+const key = "universe/world/room/map.wam";
+const initial = JSON.stringify({ version: "1.0.0", mapUrl: "map.tmj", entities: {}, areas: [], entityCollections: [] });
+const chair = { x: 10, y: 20, prefabRef: { collectionName: "Furniture", id: "chair" } };
+let stored: string;
+
+async function edit() {
+    const map = await mapsManager.getOrLoadGameMap(key);
+    await mapsManager.executeCommand(key, "localhost", {
+        commandId: "place-chair",
+        execute: () => {
+            const wam = map.getWam();
+            if (!wam) throw new Error("Missing WAM");
+            wam.entities.chair = chair;
+            return Promise.resolve();
+        },
+    });
+}
+
+describe("saving loaded maps", () => {
+    beforeEach(() => {
+        vi.useFakeTimers();
+        stored = initial;
+        vi.spyOn(fileSystem, "readFileAsString").mockImplementation(() => Promise.resolve(stored));
+        vi.spyOn(fileSystem, "writeStringAsFile").mockImplementation((_path, body) => {
+            stored = body;
+            return Promise.resolve();
+        });
+        vi.spyOn(console, "error").mockImplementation(() => undefined);
+    });
+
+    afterEach(() => {
+        mapsManager.clearAfterUpload(key);
+        vi.restoreAllMocks();
+        vi.useRealTimers();
+    });
+
+    it("retries an unsuccessful autosave past the idle cutoff without another edit", async () => {
+        vi.mocked(fileSystem.writeStringAsFile).mockRejectedValueOnce(new Error("S3 unavailable"));
+        await edit();
+        await vi.advanceTimersByTimeAsync(15_000);
+        expect(stored).toBe(initial);
+        await vi.advanceTimersByTimeAsync(15_000);
+        expect(JSON.parse(stored)).toMatchObject({ entities: { chair } });
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(fileSystem.writeStringAsFile).toHaveBeenCalledTimes(2);
+    });
+
+    it("does not run two saves of one map concurrently", async () => {
+        let release!: () => void;
+        const writing = new Promise<void>((resolve) => {
+            release = resolve;
+        });
+        vi.mocked(fileSystem.writeStringAsFile).mockImplementationOnce(async (_path, body) => {
+            await writing;
+            stored = body;
+        });
+        await edit();
+        await vi.advanceTimersByTimeAsync(45_000);
+        expect(fileSystem.writeStringAsFile).toHaveBeenCalledTimes(1);
+        release();
+        await vi.advanceTimersByTimeAsync(15_000);
+        expect(JSON.parse(stored)).toMatchObject({ entities: { chair } });
+    });
+
+    it("waits behind an edit and never revives a map evicted by a replacement", async () => {
+        await edit();
+        const replacement = JSON.stringify({ ...JSON.parse(initial), mapUrl: "new.tmj" });
+        const upload = editionLocks.waitForLock(key, async () => {
+            await Promise.resolve();
+            stored = replacement;
+            mapsManager.clearAfterUpload(key);
+        });
+        await Promise.all([upload, mapsManager.flushLoadedMaps()]);
+        await vi.advanceTimersByTimeAsync(30_000);
+        expect(fileSystem.writeStringAsFile).not.toHaveBeenCalled();
+        expect(stored).toBe(replacement);
+    });
+
+    it("does not write a stale clean copy over a file updated elsewhere", async () => {
+        await mapsManager.getOrLoadGameMap(key);
+        stored = "updated elsewhere";
+        await mapsManager.flushLoadedMaps();
+        expect(fileSystem.writeStringAsFile).not.toHaveBeenCalled();
+    });
+
+    it("keeps edits made after a PATCH when the notification arrives late", async () => {
+        await edit();
+        await mapsManager.clearAfterUploadNotification(key);
+        await mapsManager.flushLoadedMaps();
+        expect(JSON.parse(stored)).toMatchObject({ entities: { chair } });
+    });
+
+    it("evicts an old copy when another instance actually replaced its file", async () => {
+        await edit();
+        stored = JSON.stringify({ ...JSON.parse(initial), mapUrl: "new.tmj" });
+        await mapsManager.clearAfterUploadNotification(key);
+        await vi.advanceTimersByTimeAsync(30_000);
+        expect(mapsManager.getGameMap(key)).toBeUndefined();
+        expect(fileSystem.writeStringAsFile).not.toHaveBeenCalled();
+    });
+});

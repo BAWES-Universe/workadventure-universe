@@ -25,7 +25,10 @@ class AdminApi {
 
         return LivekitCredentialsResponse.parse(res.data);
     }
-    async fetchMapDetails(playUri: string): Promise<MapDetailsData | RoomRedirect | ErrorApiData> {
+    async fetchMapDetails(
+        playUri: string,
+        signal?: AbortSignal
+    ): Promise<MapDetailsData | RoomRedirect | ErrorApiData> {
         if (!ADMIN_API_URL) {
             return Promise.reject(new Error("No admin backoffice set!"));
         }
@@ -36,6 +39,7 @@ class AdminApi {
 
         try {
             const res = await axios.get(new URL("api/map", ADMIN_API_URL).toString(), {
+                signal,
                 headers: {
                     Authorization: `${ADMIN_API_TOKEN ?? ""}`,
                     Accept: "application/json",

@@ -23,6 +23,9 @@ export interface FileSystemInterface {
 
     writeStringAsFile(virtualPath: string, content: string): Promise<void>;
 
+    /** The store decides at write time. Returns false if another copy already exists. */
+    writeStringAsFileIfAbsent(virtualPath: string, content: string): Promise<boolean>;
+
     archiveDirectory(archiver: Archiver, virtualPath: string): Promise<void>;
 
     writeByteArrayAsFile(virtualPath: string, content: Uint8Array): Promise<void>;

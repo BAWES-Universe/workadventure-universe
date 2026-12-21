@@ -11,6 +11,7 @@ import {
     ListObjectsV2Command,
     NoSuchKey,
     PutObjectCommand,
+    S3ServiceException,
 } from "@aws-sdk/client-s3";
 import type { Archiver } from "archiver";
 import type { NextFunction, Response } from "express";
@@ -308,6 +309,36 @@ export class S3FileSystem implements FileSystemInterface {
             )
         );
         return;
+    }
+
+    async writeStringAsFileIfAbsent(virtualPath: string, content: string): Promise<boolean> {
+        const target = { Bucket: this.bucketName, Key: virtualPath };
+        // Check the exact key too, since some S3-compatible servers ignore conditional writes.
+        // A listing by prefix would also match map.wam.bak. Only a confirmed 404 permits a PUT.
+        try {
+            await this.s3.send(new HeadObjectCommand(target));
+            return false;
+        } catch (error) {
+            if (!(error instanceof S3ServiceException && error.$metadata.httpStatusCode === 404)) throw error;
+        }
+
+        try {
+            await s3UploadConcurrencyLimit(() =>
+                this.s3.send(
+                    new PutObjectCommand({
+                        ...target,
+                        Body: content,
+                        ContentType: mime.getType(virtualPath) ?? undefined,
+                        // This condition protects against another process creating the file after our HEAD.
+                        IfNoneMatch: "*",
+                    })
+                )
+            );
+            return true;
+        } catch (error) {
+            if (error instanceof S3ServiceException && error.$metadata.httpStatusCode === 412) return false;
+            throw error;
+        }
     }
 
     async writeByteArrayAsFile(virtualPath: string, content: Uint8Array): Promise<void> {

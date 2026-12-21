@@ -1,5 +1,6 @@
 import path from "node:path";
 import type { Request } from "express";
+import { hasS3Bucket } from "./S3Client";
 import { PATH_PREFIX, USE_DOMAIN_NAME_IN_PATH } from "../Enum/EnvironmentVariable";
 
 /**
@@ -28,6 +29,10 @@ export function mapPathUsingDomain(filePath: string, domain: string): string {
             throw new Error("Invalid host name provided");
         }
         return path.normalize(domain + "/" + filePath);
+    }
+    // Disk aliases must resolve to the same loaded WAM and lock. S3 treats repeated slashes as distinct keys.
+    if (filePath.endsWith(".wam") && !hasS3Bucket()) {
+        return path.posix.normalize(filePath).replace(/^\/+/, "");
     }
     return filePath;
 }

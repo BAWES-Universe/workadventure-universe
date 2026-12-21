@@ -9,6 +9,7 @@ import bodyParser from "body-parser";
 import { setErrorHandler } from "@workadventure/shared-utils/src/ErrorHandler";
 import { mapStorageServer } from "./MapStorageServer";
 import { mapsManager } from "./MapsManager";
+import { registerShutdown } from "./Shutdown";
 import { noStoreOnError, noStoreWhenNotServed, proxyFiles } from "./FileFetcher/FileFetcher";
 import { UploadController } from "./Upload/UploadController";
 import { fileSystem } from "./fileSystem";
@@ -157,6 +158,17 @@ if (fs.existsSync("dist-ui")) {
 app.use(noStoreWhenNotServed);
 app.use(noStoreOnError);
 
-app.listen(3000, () => {
+const httpServer = app.listen(3000, () => {
     console.info(`[${new Date().toISOString()}] Application is running on port 3000`);
+});
+
+registerShutdown(async () => {
+    await Promise.all([
+        new Promise<void>((resolve) => {
+            httpServer.close(() => resolve());
+        }),
+        new Promise<void>((resolve) => {
+            server.tryShutdown(() => resolve());
+        }),
+    ]);
 });

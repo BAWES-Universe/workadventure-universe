@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
 import type { Command } from "@workadventure/map-editor";
 import { GameMap, WAMFileFormat } from "@workadventure/map-editor";
 import { wamFileMigration } from "@workadventure/map-editor/src/Migrations/WamFileMigration";
@@ -8,9 +10,18 @@ import { fileSystem } from "./fileSystem";
 import { MapListService } from "./Services/MapListService";
 import { WebHookService } from "./Services/WebHookService";
 import { WEB_HOOK_URL } from "./Enum/EnvironmentVariable";
+import { editionLocks } from "./Services/EditionLocks";
+import { FileNotFoundError } from "./Upload/FileNotFoundError";
+
+function fingerprint(content: string): string {
+    return createHash("sha256").update(content).digest("hex");
+}
+
 class MapsManager {
     private loadedMaps: Map<string, GameMap>;
     private loadedMapsCommandsQueue: Map<string, EditMapCommandMessage[]>;
+    // Loading may migrate the file. Remember both versions without keeping another copy of every map.
+    private readonly persisted = new WeakMap<GameMap, { file: string; loaded: string | undefined }>();
 
     private saveMapIntervals: Map<string, NodeJS.Timeout>;
     private mapLastChangeTimestamp: Map<string, number>;
@@ -64,13 +75,40 @@ class MapsManager {
      * Writes a map to its file now, rather than at the next save, and throws when that fails. Used when a change has to
      * reach several maps together (#1690).
      */
-    public async saveMapNow(mapKey: string): Promise<void> {
+    public async saveMapNow(mapKey: string, onlyIfChanged = false): Promise<void> {
         const gameMap = this.getGameMap(mapKey);
         if (!gameMap) {
             throw new Error('Could not find GameMap with key "' + mapKey + '"');
         }
+        const content = JSON.stringify(gameMap.getWam());
+        const hash = fingerprint(content);
+        const previous = this.persisted.get(gameMap);
+        if (onlyIfChanged && hash === previous?.loaded) return;
         WAMFileFormat.parse(gameMap.getWam());
-        await fileSystem.writeStringAsFile(mapKey, JSON.stringify(gameMap.getWam()));
+        // A timeout may still have written the file. Retry even if an edit reverts to the previous contents.
+        if (previous) previous.loaded = undefined;
+        await fileSystem.writeStringAsFile(mapKey, content);
+        this.persisted.set(gameMap, { file: hash, loaded: hash });
+    }
+
+    /** Only used at shutdown. Give each map its own retry loop so one slow store cannot block the others. */
+    public async flushLoadedMaps(): Promise<void> {
+        await Promise.all(this.getLoadedMaps().map((key) => this.flushMap(key)));
+    }
+
+    private async flushMap(key: string): Promise<void> {
+        this.clearSaveMapInterval(key);
+        try {
+            await editionLocks.waitForLock(key, async () => {
+                // A PUT or PATCH ahead of us in the queue may have replaced and evicted this map.
+                if (this.loadedMaps.has(key)) await this.saveMapNow(key, true);
+            });
+        } catch (error) {
+            console.error(`Failed to flush ${key} on shutdown. Retrying.`, error);
+            Sentry.captureException(error);
+            await delay(1000);
+            return this.flushMap(key);
+        }
     }
 
     public getCommandsNewerThan(mapKey: string, commandId: string | undefined): EditMapCommandMessage[] {
@@ -128,6 +166,7 @@ class MapsManager {
         const wam = wamFileMigration.migrate(JSON.parse(file));
 
         const gameMap = new GameMap(this.getMockITiledMap(), wam);
+        this.persisted.set(gameMap, { file: fingerprint(file), loaded: fingerprint(JSON.stringify(gameMap.getWam())) });
         this.loadedMaps.set(key, gameMap);
 
         return gameMap;
@@ -138,6 +177,24 @@ class MapsManager {
         this.loadedMaps.delete(key);
         this.loadedMapsCommandsQueue.delete(key);
         this.clearSaveMapInterval(key);
+    }
+
+    /** The back server may relay a notification after the new file has already been loaded and edited. */
+    public async clearAfterUploadNotification(key: string): Promise<void> {
+        await editionLocks.waitForLock(key, async () => {
+            const map = this.getGameMap(key);
+            if (map) {
+                const previous = this.persisted.get(map);
+                if (previous && previous.loaded !== fingerprint(JSON.stringify(map.getWam()))) {
+                    try {
+                        if (previous.file === fingerprint(await fileSystem.readFileAsString(key))) return;
+                    } catch (error) {
+                        if (!(error instanceof FileNotFoundError)) throw error;
+                    }
+                }
+            }
+            this.clearAfterUpload(key);
+        });
     }
 
     public addCommandToQueue(mapKey: string, message: EditMapCommandMessage): void {
@@ -188,32 +245,28 @@ class MapsManager {
     }
 
     private startSavingMapInterval(key: string, intervalMS: number): void {
-        this.saveMapIntervals.set(
-            key,
-            setInterval(() => {
-                (async () => {
-                    console.info(`[${new Date().toISOString()}] saving map ${key}`);
-                    const gameMap = this.loadedMaps.get(key);
-                    if (gameMap) {
-                        await fileSystem.writeStringAsFile(key, JSON.stringify(gameMap.getWam()));
-                    }
-                    const lastChangeTimestamp = this.mapLastChangeTimestamp.get(key);
-                    if (lastChangeTimestamp === undefined) {
-                        return;
-                    }
-                    if (lastChangeTimestamp + this.NO_CHANGE_DETECTED_MS < +new Date()) {
-                        console.info(
-                            `[${new Date().toISOString()}] NO CHANGES ON THE MAP ${key} DETECTED. STOP AUTOSAVING`
-                        );
+        let saving = false;
+        const interval = setInterval(() => {
+            if (saving) return;
+            saving = true;
+            editionLocks
+                .waitForLock(key, async () => {
+                    if (this.saveMapIntervals.get(key) !== interval) return;
+                    await this.saveMapNow(key, true);
+                    const lastChange = this.mapLastChangeTimestamp.get(key);
+                    if (lastChange !== undefined && lastChange + this.NO_CHANGE_DETECTED_MS < Date.now()) {
                         this.clearSaveMapInterval(key);
                     }
-                })().catch((e) => {
-                    console.error(`[${new Date().toISOString()}]`, e, "STOP AUTOSAVING");
-                    this.clearSaveMapInterval(key);
-                    Sentry.captureException(e);
+                })
+                .catch((error) => {
+                    console.error(`Autosave failed for ${key}. Retrying on the next interval.`, error);
+                    Sentry.captureException(error);
+                })
+                .finally(() => {
+                    saving = false;
                 });
-            }, intervalMS)
-        );
+        }, intervalMS);
+        this.saveMapIntervals.set(key, interval);
     }
 }
 

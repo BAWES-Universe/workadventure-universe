@@ -1,4 +1,5 @@
 import path from "path";
+import { randomUUID } from "node:crypto";
 import type { Archiver } from "archiver";
 import type { NextFunction, Response } from "express";
 import * as fs from "fs-extra";
@@ -137,6 +138,39 @@ export class DiskFileSystem implements FileSystemInterface {
         });
     }
 
+    async writeStringAsFileIfAbsent(virtualPath: string, content: string): Promise<boolean> {
+        const fullPath = this.getFullPath(virtualPath);
+        // Refuse an existing file even when the disk is full or read-only.
+        try {
+            await fs.promises.lstat(fullPath);
+            return false;
+        } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+        }
+        const dir = path.dirname(fullPath);
+        await fs.mkdirp(dir);
+        // Publish a complete file in one step. Unlike rename, link cannot replace the winner of a race.
+        // On a filesystem without hard links, fail safely instead of exposing a partial or overwritten WAM.
+        const temporary = path.join(dir, `.wam-create-${randomUUID()}.tmp`);
+        const handle = await fs.promises.open(temporary, "wx");
+        try {
+            try {
+                await handle.writeFile(content);
+            } finally {
+                await handle.close();
+            }
+            try {
+                await fs.promises.link(temporary, fullPath);
+                return true;
+            } catch (error) {
+                if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;
+                throw error;
+            }
+        } finally {
+            await fs.promises.unlink(temporary).catch((error) => console.error("Failed to clean up", temporary, error));
+        }
+    }
+
     async writeByteArrayAsFile(virtualPath: string, content: Uint8Array): Promise<void> {
         const fullPath = this.getFullPath(virtualPath);
         const dir = path.dirname(fullPath);
@@ -155,6 +189,8 @@ export class DiskFileSystem implements FileSystemInterface {
             let results: string[] = [];
             const list = await fs.promises.readdir(dir);
             for (let file of list) {
+                // A concurrent create may unlink its temporary file before stat, invalidating this whole listing.
+                if (/^\.wam-create-[0-9a-f-]{36}\.tmp$/.test(file)) continue;
                 file = path.resolve(dir, file);
                 // TODO: Optimize this by using a Promise.all
                 // eslint-disable-next-line no-await-in-loop
