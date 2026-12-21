@@ -259,6 +259,11 @@ class MapsManager {
     public async readGameMap(key: string): Promise<GameMap> {
         const loaded = this.getGameMap(key);
         if (loaded) {
+            // Whole-upload deletion checks edit rights with this read, before it loads copies
+            // for mutation. A pending PATCH could have revoked those rights. Wait for the
+            // locked reconciliation before allowing a fresh check against the selected file.
+            if (this.pendingPatches.has(loaded))
+                throw new Error("Map change unconfirmed. Retry after synchronization.");
             return loaded;
         }
         const wam = WAMFileFormat.parse(JSON.parse(await fileSystem.readFileAsString(key)));

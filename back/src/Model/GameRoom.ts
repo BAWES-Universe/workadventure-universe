@@ -270,27 +270,29 @@ export class GameRoom implements BrothersFinder {
 
         const wam = await mapFetcher.fetchWamFile(wamUrl, INTERNAL_MAP_STORAGE_URL, PUBLIC_MAP_STORAGE_PREFIX);
         if (selection !== this.mapSelection) return;
-        // The HTTP endpoint can be up before the gRPC service every WAM join needs. Leave the
-        // fallback usable and retry if sync is down or the snapshot already missed an edit.
-        // A joining player still synchronizes their own command ID in SocketManager.
-        // A whole-file upload can clear the queue while an editor still serves the old WAM.
-        // Ask map-storage to verify this snapshot against durable storage over private gRPC.
+        // A replacement can clear the command queue while an editor still serves an old WAM.
+        // Require positive confirmation of the durable copy, since old servers ignore the digest.
+        const digest = createHash("sha256").update(JSON.stringify(wam)).digest("hex");
         const metadata = new Metadata();
-        metadata.set("x-wam-sha256", createHash("sha256").update(JSON.stringify(wam)).digest("hex"));
+        metadata.set("x-wam-sha256", digest);
         const synced = await new Promise<boolean>((resolve, reject) => {
-            getMapStorageClient().handleUpdateMapToNewestMessage(
+            let verified = false;
+            const call = getMapStorageClient().handleUpdateMapToNewestMessage(
                 { mapKey: wamUrl, updateMapToNewestMessage: { commandId: wam.lastCommandId } },
                 metadata,
                 { deadline: Date.now() + 3000 },
                 (error, result) => {
                     if (error) reject(error);
-                    else resolve(result.editMapCommands.length === 0);
+                    else resolve(verified && result.editMapCommands.length === 0);
                 }
             );
+            call.once("metadata", (reply: Metadata) => {
+                const confirmation = reply.get("x-wam-verified-sha256");
+                verified = confirmation.length === 1 && confirmation[0] === digest;
+            });
         });
         if (!synced || selection !== this.mapSelection) return;
-        // Check the editor again after sync, including during rollout to older servers that
-        // ignore the digest. Only this ordinary HTTP read gets a fresh cache key.
+        // Check the editor again after sync. Only this HTTP read gets a fresh cache key.
         const checkUrl = new URL(wamUrl);
         checkUrl.searchParams.append("_wamRetry", randomUUID());
         const current = await mapFetcher.fetchWamFile(

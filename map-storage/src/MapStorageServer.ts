@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { Metadata } from "@grpc/grpc-js";
 import type { sendUnaryData, ServerUnaryCall } from "@grpc/grpc-js";
 import * as Sentry from "@sentry/node";
 import _ from "lodash";
@@ -207,6 +208,9 @@ const mapStorageServer: MapStorageServer = {
                     .waitForLock(mapKey, async () => {
                         if (call.cancelled) throw new Error("WAM recovery cancelled");
                         await verifyRecoverySnapshot(mapKey, expected);
+                        const confirmation = new Metadata();
+                        confirmation.set("x-wam-verified-sha256", expected);
+                        call.sendMetadata(confirmation);
                     })
                     .then(
                         () => callback(null, editMapCommandsArrayMessage),

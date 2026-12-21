@@ -143,6 +143,29 @@ describe("saving loaded maps", () => {
         expect(notify).not.toHaveBeenCalled();
     });
 
+    it("refuses a rights check on a pending PATCH and reads the committed areas after reconciliation", async () => {
+        const original = await mapsManager.getOrLoadGameMap(key);
+        const area = {
+            id: "restricted",
+            name: "Restricted",
+            x: 0,
+            y: 0,
+            width: 32,
+            height: 32,
+            visible: true,
+            properties: [],
+        };
+        stored = JSON.stringify({ ...original.getWam(), areas: [area] });
+        mapsManager.markPendingPatch(key, stored);
+        await expect(mapsManager.readGameMap(key)).rejects.toThrow("Map change unconfirmed");
+        await vi.advanceTimersByTimeAsync(15_000);
+        const checked = await mapsManager.readGameMap(key);
+        const edited = await mapsManager.getOrLoadGameMap(key);
+        expect(checked.getWam()?.areas).toMatchObject([area]);
+        expect(edited.getWam()?.areas).toEqual(checked.getWam()?.areas);
+        expect(fileSystem.writeStringAsFile).not.toHaveBeenCalled();
+    });
+
     it("orders an editor metadata change behind a URL refresh on the same cache file", async () => {
         const wam = (await mapsManager.getOrLoadGameMap(key)).getWam();
         if (!wam) throw new Error("Missing WAM");

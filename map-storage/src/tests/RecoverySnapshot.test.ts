@@ -19,31 +19,33 @@ vi.mock("../MapsManager", () => ({ mapsManager: { getGameMap, getCommandsNewerTh
 vi.mock("../Modules/HookManager", () => ({ hookManager: {} }));
 
 const wam = { version: "1.0.0", mapUrl: "./map.tmj", areas: [], entities: {}, entityCollections: [] };
+const sendMetadata = vi.fn<(response: Metadata) => void>();
 
 function sync(snapshot?: unknown): Promise<EditMapCommandsArrayMessage> {
     const metadata = new Metadata();
     if (snapshot) metadata.set("x-wam-sha256", createHash("sha256").update(JSON.stringify(snapshot)).digest("hex"));
     const request = { mapKey: "http://localhost/universe/world/room/map.wam", updateMapToNewestMessage: {} };
+    type SyncCall = ServerUnaryCall<UpdateMapToNewestWithKeyMessage, EditMapCommandsArrayMessage>;
+    const call: Partial<SyncCall> = { request, metadata, sendMetadata };
     return new Promise((resolve, reject) => {
-        mapStorageServer.handleUpdateMapToNewestMessage(
-            { request, metadata } as ServerUnaryCall<UpdateMapToNewestWithKeyMessage, EditMapCommandsArrayMessage>,
-            (error, result) => {
-                if (error || !result) reject(error instanceof Error ? error : new Error("Missing sync result"));
-                else resolve(result);
-            }
-        );
+        mapStorageServer.handleUpdateMapToNewestMessage(call as SyncCall, (error, result) => {
+            if (error || !result) reject(error instanceof Error ? error : new Error("Missing sync result"));
+            else resolve(result);
+        });
     });
 }
 
 describe("WAM recovery snapshot", () => {
     beforeEach(() => {
         getGameMap.mockReset();
+        sendMetadata.mockClear();
         readFileAsString.mockReset().mockResolvedValue(JSON.stringify(wam, null, 2));
     });
 
     it("does not read storage for normal joins and older clients", async () => {
         await expect(sync()).resolves.toEqual({ editMapCommands: [] });
         expect(readFileAsString).not.toHaveBeenCalled();
+        expect(sendMetadata).not.toHaveBeenCalled();
     });
 
     it("accepts both the original JSON and the editor's migrated copy", async () => {
@@ -52,12 +54,16 @@ describe("WAM recovery snapshot", () => {
         getGameMap.mockReturnValue({ getLastCommandId: () => undefined, getWam: () => loaded });
         await expect(sync(loaded)).resolves.toEqual({ editMapCommands: [] });
         expect(readFileAsString).toHaveBeenCalledTimes(2);
+        expect(sendMetadata.mock.calls.map(([reply]) => reply.get("x-wam-verified-sha256"))).toEqual(
+            [wam, loaded].map((value) => [createHash("sha256").update(JSON.stringify(value)).digest("hex")])
+        );
     });
 
     it("refuses a stale editor copy after a replacement reset the command queue", async () => {
         getGameMap.mockReturnValue({ getLastCommandId: () => undefined, getWam: () => wam });
         readFileAsString.mockResolvedValueOnce(JSON.stringify({ ...wam, mapUrl: "./other.tmj" }));
         await expect(sync(wam)).rejects.toThrow("WAM changed");
+        expect(sendMetadata).not.toHaveBeenCalled();
     });
 
     it("also waits for newer live edits to be persisted", async () => {

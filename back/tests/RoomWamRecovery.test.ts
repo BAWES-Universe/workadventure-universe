@@ -1,5 +1,6 @@
 import { createHash } from "crypto";
-import type { Metadata } from "@grpc/grpc-js";
+import { EventEmitter } from "events";
+import { Metadata } from "@grpc/grpc-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { WAMFileFormat } from "@workadventure/map-editor";
 import { mapFetcher } from "@workadventure/map-editor/src/MapFetcher";
@@ -17,15 +18,32 @@ import { adminApi } from "../src/Services/AdminApi";
 import { socketManager, SocketManager } from "../src/Services/SocketManager";
 
 type SyncCallback = (error: Error | null, result?: EditMapCommandsArrayMessage) => void;
-const sync =
-    vi.fn<
-        (
-            request: UpdateMapToNewestWithKeyMessage,
-            metadataOrCallback: object | SyncCallback,
-            options?: { deadline: number },
-            callback?: SyncCallback
-        ) => void
-    >();
+type Sync = (
+    request: UpdateMapToNewestWithKeyMessage,
+    metadataOrCallback: Metadata | SyncCallback,
+    options?: { deadline: number },
+    callback?: SyncCallback
+) => EventEmitter;
+const sync = vi.fn<Sync>();
+function syncReply(
+    result: EditMapCommandsArrayMessage | Error = { editMapCommands: [] },
+    confirmation?: string | null
+): Sync {
+    return (_request, metadataOrCallback, _options, callback) => {
+        const call = new EventEmitter();
+        queueMicrotask(() => {
+            const done = typeof metadataOrCallback === "function" ? metadataOrCallback : callback;
+            if (result instanceof Error) return done?.(result);
+            if (metadataOrCallback instanceof Metadata && confirmation !== null) {
+                const response = new Metadata();
+                response.set("x-wam-verified-sha256", confirmation ?? metadataOrCallback.get("x-wam-sha256")[0]);
+                call.emit("metadata", response);
+            }
+            done?.(null, result);
+        });
+        return call;
+    };
+}
 vi.mock("../src/Services/MapStorageClient", () => ({
     getMapStorageClient: () => ({ handleUpdateMapToNewestMessage: sync }),
 }));
@@ -81,10 +99,7 @@ const wam: WAMFileFormat = {
 
 describe("GameRoom after a map-storage restart", () => {
     beforeEach(() => {
-        sync.mockReset().mockImplementation((_request, metadataOrCallback, _options, callback) => {
-            const done = typeof metadataOrCallback === "function" ? metadataOrCallback : callback;
-            done?.(null, { editMapCommands: [] });
-        });
+        sync.mockReset().mockImplementation(syncReply());
     });
     afterEach(() => {
         vi.restoreAllMocks();
@@ -331,10 +346,7 @@ describe("GameRoom after a map-storage restart", () => {
         vi.spyOn(mapFetcher, "fetchWamFile").mockResolvedValue({ ...wam, lastCommandId: "last" });
         vi.spyOn(mapFetcher, "fetchMap").mockResolvedValue(tmj);
         const room = await socketManager.getOrCreateRoom(roomId);
-        sync.mockImplementationOnce((_request, metadataOrCallback, _options, callback) => {
-            const done = typeof metadataOrCallback === "function" ? metadataOrCallback : callback;
-            done?.(new Error("14 UNAVAILABLE"));
-        });
+        sync.mockImplementationOnce(syncReply(new Error("14 UNAVAILABLE")));
         const join = (userUuid: string) =>
             socketManager.handleJoinRoom(
                 { write: vi.fn(), writable: true } as unknown as UserSocket,
@@ -351,15 +363,32 @@ describe("GameRoom after a map-storage restart", () => {
         expect((await room.getAreaSpacePolicyFor(first.user)).areaSpacesUnknown).toBe(true);
         expect(sync.mock.calls[0][0].updateMapToNewestMessage?.commandId).toBe("last");
         expect(sync.mock.calls[0][2]?.deadline).toBeDefined();
-        sync.mockImplementationOnce((_request, _metadata, _options, callback) =>
-            callback?.(null, { editMapCommands: [{ id: "newer", editMapMessage: undefined }] })
-        );
+        sync.mockImplementationOnce(syncReply({ editMapCommands: [{ id: "newer", editMapMessage: undefined }] }));
         await socketManager.getOrCreateRoom(roomId);
         expect(room.wamUrl).toBeUndefined();
         expect((await join("next")).room.wamUrl).toBe(restored.wamUrl);
         expect((await room.getAreaSpacePolicyFor(first.user)).areaSpacesUnknown).toBe(false);
         expect(sync.mock.calls.at(-1)?.[0].updateMapToNewestMessage?.commandId).toBe("client");
     });
+
+    it.each([null, "0".repeat(64)])(
+        "keeps rights unknown until storage confirms the exact digest (reply %s)",
+        async (reply) => {
+            const manager = new SocketManager();
+            vi.spyOn(adminApi, "fetchMapDetails").mockResolvedValueOnce(bare).mockResolvedValue(restored);
+            const read = vi.spyOn(mapFetcher, "fetchWamFile").mockResolvedValue(wam);
+            const room = await manager.getOrCreateRoom(roomId);
+            const player = { uuid: "visitor", canEdit: false, tags: [] };
+            sync.mockImplementationOnce(syncReply(undefined, reply));
+            await manager.getOrCreateRoom(roomId);
+            expect(room.wamUrl).toBeUndefined();
+            expect((await room.getAreaSpacePolicyFor(player)).areaSpacesUnknown).toBe(true);
+            expect(read).toHaveBeenCalledTimes(1);
+            await manager.getOrCreateRoom(roomId);
+            expect(room.wamUrl).toBe(restored.wamUrl);
+            expect((await room.getAreaSpacePolicyFor(player)).areaSpacesUnknown).toBe(false);
+        }
+    );
 
     it("rejects a replacement that changed area rules while clearing the command queue", async () => {
         const manager = new SocketManager();
