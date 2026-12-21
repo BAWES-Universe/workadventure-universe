@@ -28,11 +28,12 @@ import type { FileSystemInterface } from "./FileSystemInterface";
 export class S3FileSystem implements FileSystemInterface {
     public constructor(private s3: S3, private bucketName: string) {}
 
-    async deleteFiles(path: string): Promise<void> {
+    async deleteFiles(path: string, removed?: (key?: string) => void): Promise<void> {
         if (!path.endsWith("/")) {
             // The path might be a single file
             if (await this.isFile(path)) {
                 await this.s3.send(new DeleteObjectCommand({ Bucket: this.bucketName, Key: path }));
+                removed?.(path);
                 return;
             }
         }
@@ -58,12 +59,7 @@ export class S3FileSystem implements FileSystemInterface {
             const objects = listObjectsResponse.Contents;
 
             if (objects && objects.length > 0) {
-                await this.s3.send(
-                    new DeleteObjectsCommand({
-                        Bucket: this.bucketName,
-                        Delete: { Objects: objects.map((o) => ({ Key: o.Key })) },
-                    })
-                );
+                await this.deleteBatch(objects, removed);
             }
             continuationToken = listObjectsResponse.NextContinuationToken;
         } while (listObjectsResponse.IsTruncated);
@@ -74,14 +70,33 @@ export class S3FileSystem implements FileSystemInterface {
             await this.s3.send(new HeadObjectCommand({ Bucket: this.bucketName, Key: path }));
             return true;
         } catch (e) {
-            if (e instanceof NoSuchKey) {
+            if (e instanceof NoSuchKey || (e instanceof S3ServiceException && e.$metadata.httpStatusCode === 404)) {
                 return false;
             }
             throw e;
         }
     }
 
-    async deleteFilesExceptWAM(directory: string, filesFromZip: string[]): Promise<void> {
+    private async deleteBatch(objects: { Key?: string }[], removed?: (key: string) => void) {
+        const result = await this.s3.send(
+            new DeleteObjectsCommand({
+                Bucket: this.bucketName,
+                Delete: { Objects: objects.map(({ Key }) => ({ Key })) },
+            })
+        );
+        // S3 can return HTTP 200 for a partly failed batch.
+        const failed = new Set(result.Errors?.map(({ Key }) => Key));
+        for (const { Key } of objects) {
+            if (Key && !failed.has(Key)) removed?.(Key);
+        }
+        if (failed.size) throw new Error(`S3 failed to delete ${failed.size} keys`);
+    }
+
+    async deleteFilesExceptWAM(
+        directory: string,
+        filesFromZip: string[],
+        removed?: (key: string) => void
+    ): Promise<void> {
         if (!directory.endsWith("/")) {
             directory += "/";
         }
@@ -112,14 +127,7 @@ export class S3FileSystem implements FileSystemInterface {
                     return true;
                 });
                 if (filteredObjects.length > 0) {
-                    await this.s3.send(
-                        new DeleteObjectsCommand({
-                            Bucket: this.bucketName,
-                            Delete: {
-                                Objects: filteredObjects.map((o) => ({ Key: o.Key })),
-                            },
-                        })
-                    );
+                    await this.deleteBatch(filteredObjects, removed);
                 }
             }
             continuationToken = listObjectsResponse.NextContinuationToken;
@@ -156,7 +164,7 @@ export class S3FileSystem implements FileSystemInterface {
 
             const limit = pLimit(30);
 
-            // Use Promise.all to run the copy and delete operations in parallel
+            // Keep the directory lock until every outstanding copy/delete finishes.
             if (objects) {
                 const requests = objects.map(async (object) => {
                     const objectKey = object.Key;
@@ -165,7 +173,13 @@ export class S3FileSystem implements FileSystemInterface {
                         throw new Error("No key on object : " + JSON.stringify(object));
                     }
 
-                    const targetObjectKey = objectKey.replace(virtualPath, newVirtualPath);
+                    // The move lock covers the source itself and its descendants, never a sibling like a2/.
+                    const prefix = virtualPath.endsWith("/") ? virtualPath : virtualPath + "/";
+                    if (deletePrevious && objectKey !== virtualPath && !objectKey.startsWith(prefix)) return;
+                    const targetObjectKey =
+                        deletePrevious && objectKey !== virtualPath
+                            ? newVirtualPath.replace(/\/$/, "") + "/" + objectKey.slice(prefix.length)
+                            : objectKey.replace(virtualPath, newVirtualPath);
                     await limit(async () => {
                         await this.s3.send(
                             new CopyObjectCommand({
@@ -185,7 +199,8 @@ export class S3FileSystem implements FileSystemInterface {
                     });
                 });
 
-                await Promise.all(requests);
+                const results = await Promise.allSettled(requests);
+                for (const entry of results) if (entry.status === "rejected") throw entry.reason;
             }
 
             // Check if there are more objects to list

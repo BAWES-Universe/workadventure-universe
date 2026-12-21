@@ -12,7 +12,7 @@ import { NodeError } from "./NodeError";
 export class DiskFileSystem implements FileSystemInterface {
     public constructor(private baseDirectory: string) {}
 
-    async deleteFiles(path: string): Promise<void> {
+    async deleteFiles(path: string, removed?: (key?: string) => void): Promise<void> {
         const fullPath = this.getFullPath(path);
         if (await fs.pathExists(fullPath)) {
             if (path === "/" || path === "" || path === "./") {
@@ -21,10 +21,15 @@ export class DiskFileSystem implements FileSystemInterface {
             } else {
                 await fs.rm(fullPath, { recursive: true, force: true });
             }
+            removed?.();
         }
     }
 
-    async deleteFilesExceptWAM(directory: string, filesFromZip: string[]): Promise<void> {
+    async deleteFilesExceptWAM(
+        directory: string,
+        filesFromZip: string[],
+        removed?: (key: string) => void
+    ): Promise<void> {
         try {
             const fullPath = this.getFullPath(directory);
             if (await fs.pathExists(fullPath)) {
@@ -38,9 +43,15 @@ export class DiskFileSystem implements FileSystemInterface {
                             continue;
                         }
                     }
-                    promises.push(fs.promises.unlink(path.resolve(fullPath, file)));
+                    promises.push(
+                        fs.promises.unlink(path.resolve(fullPath, file)).then(() => {
+                            removed?.(path.posix.join(directory, file).replace(/^\/+/, ""));
+                        })
+                    );
                 }
-                await Promise.all(promises);
+                // Keep the directory lock until every unlink has finished, even on a partial failure.
+                const results = await Promise.allSettled(promises);
+                for (const result of results) if (result.status === "rejected") throw result.reason;
             }
         } catch (error) {
             console.error(`[${new Date().toISOString()}]`, error);

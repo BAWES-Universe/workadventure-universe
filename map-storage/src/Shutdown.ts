@@ -14,6 +14,7 @@ export function registerShutdown(drainServers: () => Promise<void>): void {
         // Save immediately even if a client stalls. Then include edits that finished while draining.
         Promise.all([drainServers(), mapsManager.flushLoadedMaps()])
             .then(() => mapsManager.flushLoadedMaps())
+            .then(() => mapsManager.mapListService.drain())
             .then(() => process.exit(0))
             .catch((error) => {
                 console.error("Map storage shutdown failed", error);

@@ -1,12 +1,31 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { WAMFileFormat } from "@workadventure/map-editor";
 import { mapFetcher } from "@workadventure/map-editor/src/MapFetcher";
-import type { ServerToClientMessage } from "@workadventure/messages";
+import type {
+    EditMapCommandsArrayMessage,
+    ServerToClientMessage,
+    UpdateMapToNewestWithKeyMessage,
+} from "@workadventure/messages";
 import { JoinRoomMessage } from "@workadventure/messages";
+import type { ITiledMap } from "@workadventure/tiled-map-type-guard";
 import type * as EnvironmentVariable from "../src/Enum/EnvironmentVariable";
 import type { UserSocket } from "../src/Model/User";
 import { adminApi } from "../src/Services/AdminApi";
-import { SocketManager } from "../src/Services/SocketManager";
+import { socketManager, SocketManager } from "../src/Services/SocketManager";
+
+type SyncCallback = (error: Error | null, result?: EditMapCommandsArrayMessage) => void;
+const sync =
+    vi.fn<
+        (
+            request: UpdateMapToNewestWithKeyMessage,
+            metadataOrCallback: object | SyncCallback,
+            options?: { deadline: number },
+            callback?: SyncCallback
+        ) => void
+    >();
+vi.mock("../src/Services/MapStorageClient", () => ({
+    getMapStorageClient: () => ({ handleUpdateMapToNewestMessage: sync }),
+}));
 
 vi.mock("../src/Enum/EnvironmentVariable", async (importOriginal) => ({
     ...(await importOriginal<typeof EnvironmentVariable>()),
@@ -17,6 +36,24 @@ vi.mock("../src/Enum/EnvironmentVariable", async (importOriginal) => ({
 const roomId = "https://play.example.test/@/acme/main/lobby";
 const bare = { group: "acme/main", mapUrl: "https://maps.example.test/old.tmj", editable: false };
 const restored = { group: bare.group, wamUrl: "https://maps.example.test/lobby/map.wam", editable: true };
+const tmj = {
+    tilesets: [],
+    layers: [
+        {
+            type: "objectgroup",
+            objects: [
+                { class: "variable", name: "score", properties: [{ name: "default", value: 1 }] },
+                {
+                    class: "area",
+                    properties: [
+                        { name: "bbbMeeting", value: "office" },
+                        { name: "bbbMeetingAdminTag", value: "staff" },
+                    ],
+                },
+            ],
+        },
+    ],
+} as unknown as ITiledMap;
 const wam: WAMFileFormat = {
     version: "1.0.0",
     mapUrl: "./floor.tmj",
@@ -38,6 +75,12 @@ const wam: WAMFileFormat = {
 };
 
 describe("GameRoom after a map-storage restart", () => {
+    beforeEach(() => {
+        sync.mockReset().mockImplementation((_request, metadataOrCallback, _options, callback) => {
+            const done = typeof metadataOrCallback === "function" ? metadataOrCallback : callback;
+            done?.(null, { editMapCommands: [] });
+        });
+    });
     afterEach(() => {
         vi.restoreAllMocks();
         vi.useRealTimers();
@@ -76,7 +119,7 @@ describe("GameRoom after a map-storage restart", () => {
         expect(read).toHaveBeenCalledTimes(2);
     });
 
-    it("bounds background retries but still rechecks a fallback once across concurrent lookups", async () => {
+    it("slows background retries but still rechecks a fallback once across concurrent lookups", async () => {
         vi.useFakeTimers();
         const manager = new SocketManager();
         const details = vi.spyOn(adminApi, "fetchMapDetails").mockResolvedValue(bare);
@@ -86,7 +129,7 @@ describe("GameRoom after a map-storage restart", () => {
             { write: vi.fn(), writable: true } as unknown as UserSocket,
             JoinRoomMessage.fromPartial({ roomId, userUuid: "bot-1", tag: ["bot"], positionMessage: { x: 32, y: 32 } })
         );
-        await vi.advanceTimersByTimeAsync(300000);
+        await vi.advanceTimersByTimeAsync(90000);
         expect(details).toHaveBeenCalledTimes(7);
         expect(read).not.toHaveBeenCalled();
         details.mockClear().mockResolvedValue(restored);
@@ -96,6 +139,23 @@ describe("GameRoom after a map-storage restart", () => {
         expect(first.wamUrl).toBe(restored.wamUrl);
         expect(details).toHaveBeenCalledTimes(1);
         expect(read).toHaveBeenCalledTimes(1);
+    });
+
+    it("restores a resident's areas after a long outage without another join", async () => {
+        vi.useFakeTimers();
+        const details = vi.spyOn(adminApi, "fetchMapDetails").mockResolvedValue(bare);
+        vi.spyOn(mapFetcher, "fetchWamFile").mockResolvedValue(wam);
+        const room = await new SocketManager().getOrCreateRoom(roomId);
+        await room.join(
+            { write: vi.fn(), writable: true } as unknown as UserSocket,
+            JoinRoomMessage.fromPartial({ roomId, userUuid: "resident", positionMessage: { x: 32, y: 32 } })
+        );
+        await vi.advanceTimersByTimeAsync(300000);
+        expect(room.wamUrl).toBeUndefined();
+        details.mockClear().mockResolvedValue(restored);
+        await vi.advanceTimersByTimeAsync(120000);
+        expect(room.wamUrl).toBe(restored.wamUrl);
+        expect(details).toHaveBeenCalledOnce();
     });
 
     it("discards an old WAM as soon as a new map selection starts, even while its details are pending", async () => {
@@ -147,6 +207,78 @@ describe("GameRoom after a map-storage restart", () => {
         expect(room.wamUrl).toBeUndefined();
         expect(await manager.getOrCreateRoom(roomId)).toBe(room);
         expect(room.wamUrl).toBe(restored.wamUrl);
+    });
+
+    it.each([true, false])(
+        "only reloads a same-URL TMJ and its dependent caches after failure (failed: %s)",
+        async (failed) => {
+            vi.spyOn(console, "warn").mockImplementation(() => undefined);
+            const manager = new SocketManager();
+            vi.spyOn(adminApi, "fetchMapDetails").mockResolvedValueOnce(bare).mockResolvedValue(restored);
+            vi.spyOn(mapFetcher, "fetchWamFile").mockResolvedValue({ ...wam, mapUrl: bare.mapUrl });
+            const read = vi.spyOn(mapFetcher, "fetchMap").mockResolvedValue(tmj);
+            if (failed) read.mockRejectedValueOnce(new Error("503"));
+            const room = await manager.getOrCreateRoom(roomId);
+            expect((await room.getVariablesForTags([])).get("score")).toBe(failed ? undefined : "1");
+            expect(await room.getModeratorTagForBbbMeeting("office")).toBe(failed ? undefined : "staff");
+            if (!failed) await room.setVariable("score", "42", "RoomApi");
+
+            await manager.getOrCreateRoom(roomId);
+            expect(room.wamUrl).toBe(restored.wamUrl);
+            expect((await room.getVariablesForTags([])).get("score")).toBe(failed ? "1" : "42");
+            expect(await room.getModeratorTagForBbbMeeting("office")).toBe("staff");
+            expect(read).toHaveBeenCalledTimes(failed ? 2 : 1);
+        }
+    );
+
+    it("bounds a selection request and allows recovery after it times out", async () => {
+        const manager = new SocketManager();
+        const details = vi.spyOn(adminApi, "fetchMapDetails").mockResolvedValueOnce(bare).mockResolvedValue(restored);
+        vi.spyOn(mapFetcher, "fetchWamFile").mockResolvedValue(wam);
+        const room = await manager.getOrCreateRoom(roomId);
+        const controller = new AbortController();
+        const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValueOnce(controller.signal);
+        details.mockRejectedValueOnce(new Error("timeout"));
+        await expect(room.incrementVersion()).rejects.toThrow("timeout");
+        expect(timeout).toHaveBeenCalledWith(10000);
+        expect(details).toHaveBeenLastCalledWith(roomId, controller.signal);
+        expect((await manager.getOrCreateRoom(roomId)).wamUrl).toBe(restored.wamUrl);
+    });
+
+    it("keeps a fallback joinable until command sync can serve the recovered snapshot", async () => {
+        vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        vi.spyOn(adminApi, "fetchMapDetails").mockResolvedValueOnce(bare).mockResolvedValue(restored);
+        vi.spyOn(mapFetcher, "fetchWamFile").mockResolvedValue({ ...wam, lastCommandId: "last" });
+        vi.spyOn(mapFetcher, "fetchMap").mockResolvedValue(tmj);
+        const room = await socketManager.getOrCreateRoom(roomId);
+        sync.mockImplementationOnce((_request, metadataOrCallback, _options, callback) => {
+            const done = typeof metadataOrCallback === "function" ? metadataOrCallback : callback;
+            done?.(new Error("14 UNAVAILABLE"));
+        });
+        const join = (userUuid: string) =>
+            socketManager.handleJoinRoom(
+                { write: vi.fn(), writable: true } as unknown as UserSocket,
+                JoinRoomMessage.fromPartial({
+                    roomId,
+                    userUuid,
+                    lastCommandId: "client",
+                    positionMessage: { x: 32, y: 32 },
+                })
+            );
+        const first = await join("resident");
+        expect(first.room).toBe(room);
+        expect(room.wamUrl).toBeUndefined();
+        expect((await room.getAreaSpacePolicyFor(first.user)).areaSpacesUnknown).toBe(true);
+        expect(sync.mock.calls[0][0].updateMapToNewestMessage?.commandId).toBe("last");
+        expect(sync.mock.calls[0][2]?.deadline).toBeDefined();
+        sync.mockImplementationOnce((_request, _metadata, _options, callback) =>
+            callback?.(null, { editMapCommands: [{ id: "newer", editMapMessage: undefined }] })
+        );
+        await socketManager.getOrCreateRoom(roomId);
+        expect(room.wamUrl).toBeUndefined();
+        expect((await join("next")).room.wamUrl).toBe(restored.wamUrl);
+        expect((await room.getAreaSpacePolicyFor(first.user)).areaSpacesUnknown).toBe(false);
+        expect(sync.mock.calls.at(-1)?.[0].updateMapToNewestMessage?.commandId).toBe("client");
     });
 
     it("does not cache a failed initial read when the WAM address is known", async () => {

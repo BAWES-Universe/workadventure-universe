@@ -10,7 +10,7 @@ async function placeChair(key: string) {
             const wam = map.getWam();
             if (!wam) throw new Error("Missing WAM");
             wam.entities.chair = { x: 10, y: 20, prefabRef: { collectionName: "Furniture", id: "chair" } };
-            return Promise.resolve();
+            return Promise.resolve(key === "second.wam" ? wam : undefined);
         },
     });
 }

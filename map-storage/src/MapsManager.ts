@@ -26,7 +26,8 @@ class MapsManager {
     private saveMapIntervals: Map<string, NodeJS.Timeout>;
     private mapLastChangeTimestamp: Map<string, number>;
 
-    private mapListService: MapListService;
+    // HTTP uploads and editor commands must enqueue updates on the same cache writer.
+    public readonly mapListService: MapListService;
 
     /**
      * Attempt to save the map from memory to file every time interval

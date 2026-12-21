@@ -1,0 +1,171 @@
+import { once } from "node:events";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import type { Server } from "node:http";
+import os from "node:os";
+import path from "node:path";
+import archiver from "archiver";
+import express from "express";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { S3 } from "@aws-sdk/client-s3";
+import { CopyObjectCommand, DeleteObjectCommand, ListObjectsV2Command } from "@aws-sdk/client-s3";
+
+vi.hoisted(() => {
+    process.env.API_URL = "localhost:50051";
+    process.env.PUSHER_URL = "http://localhost";
+    process.env.MAP_STORAGE_API_TOKEN = "test";
+    process.env.AUTHENTICATION_TOKEN = "test";
+    process.env.USE_DOMAIN_NAME_IN_PATH = "false";
+});
+vi.mock("../../Services/Authentication", () => ({
+    passportAuthenticator: (_req: unknown, _res: unknown, next: () => void) => next(),
+}));
+vi.mock("../../Services/UploadDetector", () => ({ uploadDetector: { refresh: vi.fn().mockResolvedValue(undefined) } }));
+
+import { fileSystem } from "../../fileSystem";
+import { mapsManager } from "../../MapsManager";
+import { editionLocks, editionLocksFor, withDirectoryChange, withEditionLocks } from "../../Services/EditionLocks";
+import type { MapListService } from "../../Services/MapListService";
+import { UploadController } from "../UploadController";
+import { DiskFileSystem } from "../DiskFileSystem";
+import { S3FileSystem } from "../S3FileSystem";
+
+const key = "rooms/a/map.wam";
+const sibling = "rooms/a2/map.wam";
+const blank = JSON.stringify({ version: "2.0.0", mapUrl: "./map.tmj", areas: [], entities: {}, entityCollections: [] });
+
+describe("folder changes and unsaved edits", () => {
+    let server: Server;
+    let directory: string;
+    let disk: DiskFileSystem;
+    let url: string;
+    beforeEach(async () => {
+        directory = await mkdtemp(path.join(os.tmpdir(), "wam-folders-"));
+        disk = new DiskFileSystem(directory);
+        vi.spyOn(fileSystem, "readFileAsString").mockImplementation(disk.readFileAsString.bind(disk));
+        vi.spyOn(fileSystem, "writeStringAsFile").mockImplementation(disk.writeStringAsFile.bind(disk));
+        const app = express();
+        app.use(express.json());
+        new UploadController(app, disk, {
+            generateCacheFile: vi.fn().mockResolvedValue(undefined),
+        } as unknown as MapListService);
+        server = app.listen(0, "127.0.0.1");
+        await once(server, "listening");
+        const address = server.address();
+        if (!address || typeof address === "string") throw new Error("Missing server address");
+        url = `http://127.0.0.1:${address.port}`;
+    });
+    afterEach(async () => {
+        for (const loaded of mapsManager.getLoadedMaps()) mapsManager.clearAfterUpload(loaded);
+        server.close();
+        server.closeAllConnections();
+        vi.restoreAllMocks();
+        await rm(directory, { recursive: true, force: true });
+    });
+
+    async function edit(name: string) {
+        await disk.writeStringAsFile(name, blank);
+        const map = await mapsManager.getOrLoadGameMap(name);
+        map.updateLastCommandIdProperty("unsaved");
+    }
+
+    it("evicts nested maps and keeps new loads waiting until the directory has been deleted", async () => {
+        await edit(key);
+        await edit(sibling);
+        const late = "rooms/a/nested/edit.wam";
+        const remove = disk.deleteFiles.bind(disk);
+        let after!: Promise<void>;
+        let existedDuringLoad: boolean | undefined;
+        vi.spyOn(disk, "deleteFiles").mockImplementationOnce(async (folder, removed) => {
+            after = editionLocks.waitForLock(late, async () => {
+                existedDuringLoad = await disk.exist(late);
+            });
+            await remove(folder, removed);
+        });
+        await edit(late);
+        expect((await fetch(url + "/rooms//a", { method: "DELETE" })).status).toBe(204);
+        await after;
+        expect(existedDuringLoad).toBe(false);
+        expect(mapsManager.getLoadedMaps()).toEqual([sibling]);
+        await mapsManager.flushLoadedMaps();
+        expect(await disk.exist("rooms/a")).toBe(false);
+        expect(await disk.readFileAsString(sibling)).toContain("unsaved");
+    });
+
+    it.each(["rooms/a", key])(
+        "moves the latest edits from %s without touching a similarly named sibling",
+        async (source) => {
+            await edit(key);
+            await edit(sibling);
+            const response = await fetch(url + "/move", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ source, destination: source.replace("rooms/a", "other") }),
+            });
+            expect(response.status).toBe(200);
+            expect(mapsManager.getLoadedMaps()).toEqual([sibling]);
+            await mapsManager.flushLoadedMaps();
+            expect(await disk.exist(key)).toBe(false);
+            expect(await disk.readFileAsString("other/map.wam")).toContain("unsaved");
+            expect(await disk.readFileAsString(sibling)).toContain("unsaved");
+        }
+    );
+
+    it("keeps a dirty WAM paired with a ZIP's TMJ and evicts only omitted WAMs", async () => {
+        await edit(key);
+        const omitted = "rooms/a/deleted.wam";
+        await edit(omitted);
+        const archive = archiver("zip");
+        const chunks: Buffer[] = [];
+        archive.on("data", (chunk: Buffer) => chunks.push(chunk));
+        const map = await readFile(
+            path.join(__dirname, "../../../tests/assets/maps/tests/entity_open_tab_interaction.tmj"),
+            "utf8"
+        );
+        archive.append(map.replace("../../assets/tileset1.png", "tileset1.png"), { name: "map.tmj" });
+        archive.append("tiles", { name: "tileset1.png" });
+        await archive.finalize();
+        const body = new FormData();
+        body.append("directory", "/rooms/a");
+        body.append("file", new Blob([new Uint8Array(Buffer.concat(chunks))]), "maps.zip");
+        const upload = await fetch(url + "/upload", { method: "POST", body });
+        expect(upload.status).toBe(200);
+        expect(mapsManager.getLoadedMaps()).toEqual([key]);
+        await mapsManager.flushLoadedMaps();
+        expect(await disk.exist(omitted)).toBe(false);
+        expect(await disk.readFileAsString(key)).toContain("unsaved");
+    });
+});
+
+it("lets an admitted whole-upload delete finish its nested locks ahead of a folder change and a new edit", async () => {
+    const order: string[] = [];
+    const upload = editionLocksFor(true, "world").waitForLock(sibling, async () => {
+        await Promise.resolve();
+        await withEditionLocks([key], () => Promise.resolve(order.push("edit")));
+    });
+    const removing = withDirectoryChange(
+        (k) => k.startsWith("rooms/a/"),
+        () => {
+            order.push("remove");
+            return Promise.resolve();
+        }
+    );
+    const next = editionLocks.waitForLock("rooms/a/new.wam", () => {
+        order.push("new");
+        return Promise.resolve();
+    });
+    await Promise.all([upload, removing, next]);
+    expect(order).toEqual(["edit", "remove", "new"]);
+});
+
+it("moves only the S3 keys covered by the source lock", async () => {
+    const changed: string[] = [];
+    const send = (command: unknown) => {
+        if (command instanceof ListObjectsV2Command)
+            return Promise.resolve({ Contents: [{ Key: key }, { Key: sibling }] });
+        if (command instanceof CopyObjectCommand || command instanceof DeleteObjectCommand)
+            changed.push(String(command.input.Key));
+        return Promise.resolve({});
+    };
+    await new S3FileSystem({ send } as unknown as S3, "bucket").move("rooms/a", "other/");
+    expect(changed).toEqual(["other/map.wam", key]);
+});

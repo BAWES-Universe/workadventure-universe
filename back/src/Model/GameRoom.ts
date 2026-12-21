@@ -1,4 +1,5 @@
 import path from "path";
+import { Metadata } from "@grpc/grpc-js";
 import * as Sentry from "@sentry/node";
 import type { AreaData, WAMFileFormat } from "@workadventure/map-editor";
 import { AREA_LOCK_KEY, GameMapProperties, WAMSettingsUtils } from "@workadventure/map-editor";
@@ -223,25 +224,34 @@ export class GameRoom implements BrothersFinder {
     private wamRecovery?: Promise<void>;
     private mapSelection = 0;
     private selectingMap = false;
+    private pendingWamSelection?: number;
 
     public recoverWamIfMissing(): Promise<void> | undefined {
         if (!this.mayHaveMissingWam()) return;
-        this.wamRecovery ??= this.recoverWam().finally(() => {
+        const alreadyPending = this.pendingWamSelection === this.mapSelection;
+        this.wamRecovery ??= this.recoverWam().finally(async () => {
             this.wamRecovery = undefined;
+            // Once Orbit confirms a WAM, a failed read must not imply its areas are open.
+            if (!alreadyPending && this.pendingWamSelection === this.mapSelection) {
+                await this.sendMegaphoneSettingsToUsers();
+            }
         });
         return this.wamRecovery;
     }
 
-    // A resident can keep a room alive without further joins. Retry for a short restart window,
-    // then only on demand: an admin can also serve a plain map permanently.
+    // A resident can keep the room alive through a long outage without another join. After the
+    // initial 90 seconds, check only every two minutes while occupied, plus on-demand lookups.
     private scheduleWamRetry(attempt = 0): void {
-        if (!this.mayHaveMissingWam() || attempt >= 6) return;
-        const timer = setTimeout(() => {
-            if (this.isEmpty()) return;
-            void this.recoverWamIfMissing()
-                ?.catch((error) => console.warn("Could not restore the room's WAM", error))
-                .finally(() => this.scheduleWamRetry(attempt + 1));
-        }, Math.min(2000 * 2 ** attempt, 30000));
+        if (!this.mayHaveMissingWam()) return;
+        const timer = setTimeout(
+            () => {
+                if (this.isEmpty()) return;
+                void this.recoverWamIfMissing()
+                    ?.catch((error) => console.warn("Could not restore the room's WAM", error))
+                    .finally(() => this.scheduleWamRetry(attempt + 1));
+            },
+            attempt >= 6 ? 120000 : Math.min(2000 * 2 ** attempt, 30000)
+        );
         timer.unref?.();
     }
 
@@ -249,20 +259,43 @@ export class GameRoom implements BrothersFinder {
         if (this.selectingMap) return;
         const selection = this.mapSelection;
         const details = await GameRoom.getMapDetails(this._roomUrl, AbortSignal.timeout(10000));
-        if (selection !== this.mapSelection || !details.wamUrl || details.group !== this._roomGroup) return;
+        const { wamUrl } = details;
+        if (selection !== this.mapSelection || !wamUrl || details.group !== this._roomGroup) return;
 
-        const wam = await mapFetcher.fetchWamFile(details.wamUrl, INTERNAL_MAP_STORAGE_URL, PUBLIC_MAP_STORAGE_PREFIX);
+        this.pendingWamSelection = selection;
+        const wam = await mapFetcher.fetchWamFile(wamUrl, INTERNAL_MAP_STORAGE_URL, PUBLIC_MAP_STORAGE_PREFIX);
         if (selection !== this.mapSelection) return;
-        const mapUrl = new URL(wam.mapUrl, details.wamUrl).toString();
+        // The HTTP endpoint can be up before the gRPC service every WAM join needs. Leave the
+        // fallback usable and retry if sync is down or the snapshot already missed an edit.
+        // A joining player still synchronizes their own command ID in SocketManager.
+        const synced = await new Promise<boolean>((resolve, reject) => {
+            getMapStorageClient().handleUpdateMapToNewestMessage(
+                { mapKey: wamUrl, updateMapToNewestMessage: { commandId: wam.lastCommandId } },
+                new Metadata(),
+                { deadline: Date.now() + 3000 },
+                (error, result) => {
+                    if (error) reject(error);
+                    else resolve(result.editMapCommands.length === 0);
+                }
+            );
+        });
+        if (!synced || selection !== this.mapSelection) return;
+        const mapUrl = new URL(wam.mapUrl, wamUrl).toString();
         this.areaOccupancy.setAreas(areasOf(wam), this.users.values());
         if (mapUrl !== this._mapUrl) {
             this._mapUrl = mapUrl;
-            this.mapPromise = undefined;
-            this.variableManagerPromise = undefined;
-            this.bbbModeratorTagFinderPromise = undefined;
+            this.resetMapCaches();
+        } else if (this.mapPromise) {
+            // Keep live variables on a healthy map. A failed or still failing TMJ read also
+            // cached a manager without map rules, and a failed moderator lookup.
+            const previous = this.mapPromise;
+            void previous.catch(() => {
+                if (this.mapPromise === previous) this.resetMapCaches();
+            });
         }
         this.jitsiModeratorTagFinderPromise = undefined;
-        this._wamUrl = details.wamUrl;
+        this._wamUrl = wamUrl;
+        this.pendingWamSelection = undefined;
         this._wamSettings = wam.settings ?? {};
         this.editable = details.editable ?? false;
         this.lastGoodWam = wam;
@@ -826,7 +859,7 @@ export class GameRoom implements BrothersFinder {
         const selection = ++this.mapSelection;
         this.selectingMap = true;
         try {
-            const mapDetails = await GameRoom.getMapDetails(this._roomUrl);
+            const mapDetails = await GameRoom.getMapDetails(this._roomUrl, AbortSignal.timeout(10000));
             const mapUrl = await mapFetcher.getMapUrl(
                 mapDetails.mapUrl,
                 mapDetails.wamUrl,
@@ -836,8 +869,7 @@ export class GameRoom implements BrothersFinder {
             if (selection !== this.mapSelection) return this.versionNumber;
             if (this._mapUrl !== mapUrl) {
                 this._mapUrl = mapUrl;
-                this.mapPromise = undefined;
-                this.variableManagerPromise = undefined;
+                this.resetMapCaches();
             }
             return ++this.versionNumber;
         } finally {
@@ -955,6 +987,13 @@ export class GameRoom implements BrothersFinder {
     }
 
     private mapPromise: Promise<ITiledMap> | undefined;
+
+    private resetMapCaches(): void {
+        this.mapPromise = undefined;
+        this.variableManagerPromise = undefined;
+        this.bbbModeratorTagFinderPromise = undefined;
+        this.jitsiModeratorTagFinderPromise = undefined;
+    }
 
     /**
      * Returns a promise to the map file.
@@ -1538,6 +1577,9 @@ export class GameRoom implements BrothersFinder {
             attendeeCameraAreaSpaces: attendeeCameraAreaSpaces(wam, this._roomUrl),
             areaSpacesUnknown: false,
         });
+        if (this.pendingWamSelection === this.mapSelection && !bypassesAreaSpaceRights(user)) {
+            return { ...compute(undefined), areaSpacesUnknown: true };
+        }
         try {
             const wam = await this.getWam();
             this.areaPolicyRetries = 0;

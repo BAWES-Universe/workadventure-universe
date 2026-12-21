@@ -3,9 +3,10 @@ import type { NextFunction, Response } from "express";
 import type * as unzipper from "unzipper";
 
 export interface FileSystemInterface {
-    deleteFiles(path: string): Promise<void>;
+    /** Report each deleted key, or no argument for a successfully removed disk tree. */
+    deleteFiles(path: string, removed?: (key?: string) => void): Promise<void>;
 
-    deleteFilesExceptWAM(directory: string, filesFromZip: string[]): Promise<void>;
+    deleteFilesExceptWAM(directory: string, filesFromZip: string[], removed?: (key: string) => void): Promise<void>;
 
     writeFile(zipEntry: unzipper.File, targetFilePath: string): Promise<void>;
 

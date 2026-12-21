@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { UpdateWAMMetadataCommand } from "@workadventure/map-editor";
+import { WAMVersionHash } from "@workadventure/map-editor/src/WAMVersionHash";
 import { mapsManager } from "../MapsManager";
 import { editionLocks } from "../Services/EditionLocks";
 import { fileSystem } from "../fileSystem";
@@ -7,6 +9,7 @@ vi.hoisted(() => {
     process.env.API_URL = "localhost:50051";
     process.env.PUSHER_URL = "http://localhost";
     process.env.MAP_STORAGE_API_TOKEN = "test";
+    process.env.USE_DOMAIN_NAME_IN_PATH = "false";
 });
 
 const key = "universe/world/room/map.wam";
@@ -43,6 +46,29 @@ describe("saving loaded maps", () => {
         mapsManager.clearAfterUpload(key);
         vi.restoreAllMocks();
         vi.useRealTimers();
+    });
+
+    it("orders an editor metadata change behind a URL refresh on the same cache file", async () => {
+        const wam = (await mapsManager.getOrLoadGameMap(key)).getWam();
+        if (!wam) throw new Error("Missing WAM");
+        stored = JSON.stringify({ version: WAMVersionHash, maps: {} });
+        let release!: () => void;
+        const blocked = new Promise<void>((resolve) => {
+            release = resolve;
+        });
+        vi.mocked(fileSystem.writeStringAsFile).mockImplementationOnce(async (_path, body) => {
+            await blocked;
+            stored = body;
+        });
+        // With USE_DOMAIN_NAME_IN_PATH off, both hosts address the very same __cache.json.
+        const refresh = mapsManager.mapListService.updateWAMFileInCache("storage.local", key, { ...wam });
+        await vi.advanceTimersByTimeAsync(0);
+        await mapsManager.executeCommand(key, "localhost", new UpdateWAMMetadataCommand(wam, { name: "Latest" }));
+        await vi.advanceTimersByTimeAsync(0);
+        release();
+        await refresh;
+        await mapsManager.mapListService.drain();
+        expect(JSON.parse(stored)).toMatchObject({ maps: { [key]: { metadata: { name: "Latest" } } } });
     });
 
     it("retries an unsuccessful autosave past the idle cutoff without another edit", async () => {

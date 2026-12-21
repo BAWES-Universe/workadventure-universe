@@ -19,7 +19,6 @@ import { ValidatorController } from "./Upload/ValidatorController";
 import {
     SENTRY_DSN,
     RELEASE_VERSION,
-    WEB_HOOK_URL,
     SENTRY_TRACES_SAMPLE_RATE,
     SENTRY_ENVIRONMENT,
     GRPC_MAX_MESSAGE_SIZE,
@@ -49,8 +48,6 @@ if (SENTRY_DSN != undefined) {
         console.error(`[${new Date().toISOString()}] Error while initializing Sentry`, e);
     }
 }
-import { MapListService } from "./Services/MapListService";
-import { WebHookService } from "./Services/WebHookService";
 import { PingController } from "./Upload/PingController";
 import { ResourceUrlModule } from "./Modules/ResourceUrlModule";
 import { hookManager } from "./Modules/HookManager";
@@ -130,8 +127,7 @@ app.get("/ping", (req, res) => {
     res.send("pong");
 });
 
-const mapListService = new MapListService(fileSystem, new WebHookService(WEB_HOOK_URL));
-new UploadController(app, fileSystem, mapListService);
+new UploadController(app, fileSystem, mapsManager.mapListService);
 new ValidatorController(app);
 new PingController(app);
 

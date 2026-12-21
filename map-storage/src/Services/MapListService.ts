@@ -1,7 +1,6 @@
 import type { AreaDescriptionPropertyData, EntityDescriptionPropertyData } from "@workadventure/map-editor";
 import { MapsCacheFileFormat, WAMFileFormat } from "@workadventure/map-editor";
 import { WAMVersionHash } from "@workadventure/map-editor/src/WAMVersionHash";
-import type { LimitFunction } from "p-limit";
 import pLimit from "p-limit";
 import * as Sentry from "@sentry/node";
 import { wamFileMigration } from "@workadventure/map-editor/src/Migrations/WamFileMigration";
@@ -40,18 +39,15 @@ function describeCaught(caught: unknown): string {
  * Also, will call the webhook automatically when an update is made to the cache file.
  */
 export class MapListService {
-    /**
-     * A map containing a limiter. For a given cache file, one cannot modify if another modification is in process.
-     */
-    private limiters: Map<string, LimitFunction>;
+    // Each cache file's last queued operation also waits for every earlier operation on that file.
+    private readonly pending = new Map<string, Promise<unknown>>();
 
     public static readonly CACHE_NAME = "__cache.json";
 
     private static maxReadLimit = pLimit(MAX_SIMULTANEOUS_FS_READS);
 
-    constructor(private fileSystem: FileSystemInterface, private webHookService: WebHookService) {
-        this.limiters = new Map<string, LimitFunction>();
-    }
+    constructor(private fileSystem: FileSystemInterface, private webHookService: WebHookService) {}
+
     public generateCacheFile(domain: string): Promise<void> {
         return this.limit(domain, () => {
             return this.generateCacheFileNoLimit(domain);
@@ -121,30 +117,23 @@ export class MapListService {
         }
     }
 
-    private getLimiter(domain: string): LimitFunction {
-        let limiter = this.limiters.get(domain);
-        if (limiter === undefined) {
-            limiter = pLimit(1);
-            this.limiters.set(domain, limiter);
+    private async limit<T>(domain: string, fn: () => Promise<T>): Promise<T> {
+        // Several hosts can share one __cache.json when domain names are disabled in storage paths.
+        const key = mapPathUsingDomain("/" + MapListService.CACHE_NAME, domain);
+        const previous = this.pending.get(key) ?? Promise.resolve();
+        // A failed operation reports its error to its own caller, without blocking the next refresh.
+        const current = previous.then(fn, fn);
+        this.pending.set(key, current);
+        try {
+            return await current;
+        } finally {
+            if (this.pending.get(key) === current) this.pending.delete(key);
         }
-        return limiter;
     }
 
-    private freeLimiter(domain: string, limiter: LimitFunction): void {
-        if (limiter.activeCount === 0 && limiter.pendingCount === 0) {
-            this.limiters.delete(domain);
-        }
-    }
-
-    private limit<T>(domain: string, fn: () => Promise<T>): Promise<T> {
-        const limiter = this.getLimiter(domain);
-        return limiter(async () => {
-            try {
-                return await fn();
-            } finally {
-                this.freeLimiter(domain, limiter);
-            }
-        });
+    /** Called once HTTP and gRPC have stopped accepting work, including edits that queued a refresh. */
+    public async drain(): Promise<void> {
+        await Promise.allSettled(this.pending.values());
     }
 
     public async updateWAMFileInCache(domain: string, wamFilePath: string, wamFile: WAMFileFormat): Promise<void> {
