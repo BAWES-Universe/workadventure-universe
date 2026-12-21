@@ -324,7 +324,8 @@ export class SocketManager {
         // check in case the last user left and the room was removed while waiting for storage.
         const recovery = this.resolvedRooms.get(roomId)?.recoverWamIfMissing();
         if (recovery) {
-            await recovery;
+            // Failure to restore an overlay must not block access to an already running room.
+            await recovery.catch((error) => console.warn("Could not restore the room's WAM", error));
         }
         //check and create new room
         let roomPromise = this.roomsPromises.get(roomId);

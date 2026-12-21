@@ -87,6 +87,16 @@ describe("saving loaded maps", () => {
         expect(stored).toBe(replacement);
     });
 
+    it("uses the raw file for a URL switch until there is an unsaved edit", async () => {
+        stored = JSON.stringify({ ...JSON.parse(initial), extra: "keep" });
+        await mapsManager.getOrLoadGameMap(key);
+        expect(mapsManager.getUnsavedWam(key)).toBeUndefined();
+        await edit();
+        expect(mapsManager.getUnsavedWam(key)?.entities.chair).toEqual(chair);
+        await mapsManager.flushLoadedMaps();
+        expect(mapsManager.getUnsavedWam(key)).toBeUndefined();
+    });
+
     it("does not write a stale clean copy over a file updated elsewhere", async () => {
         await mapsManager.getOrLoadGameMap(key);
         stored = "updated elsewhere";

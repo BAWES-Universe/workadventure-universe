@@ -104,8 +104,8 @@ export class S3FileSystem implements FileSystemInterface {
                     if (o.Key?.includes(".wam")) {
                         const wamKey = o.Key?.slice().replace(directory, "");
                         const tmjKey = wamKey.slice().replace(".wam", ".tmj");
-                        // do not delete existing .wam file if there's no new version in zip and .tmj file with the same name exists
-                        if (filesFromZip.includes(tmjKey) && !filesFromZip.includes(wamKey)) {
+                        // Keep the old WAM until its replacement is published under the edit lock.
+                        if (filesFromZip.includes(tmjKey) || filesFromZip.includes(wamKey)) {
                             return false;
                         }
                     }

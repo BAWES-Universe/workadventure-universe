@@ -155,6 +155,14 @@ class MapsManager {
         return this.loadedMaps.get(key);
     }
 
+    /** Only pending edits take precedence over the raw file. A clean, migrated copy can lack fields. */
+    public getUnsavedWam(key: string): WAMFileFormat | undefined {
+        const map = this.getGameMap(key);
+        if (!map) return;
+        const wam = map.getWam();
+        return wam && this.persisted.get(map)?.loaded !== fingerprint(JSON.stringify(wam)) ? wam : undefined;
+    }
+
     public getLoadedMaps(): string[] {
         return Array.from(this.loadedMaps.keys());
     }
@@ -185,7 +193,7 @@ class MapsManager {
             const map = this.getGameMap(key);
             if (map) {
                 const previous = this.persisted.get(map);
-                if (previous && previous.loaded !== fingerprint(JSON.stringify(map.getWam()))) {
+                if (previous && this.getUnsavedWam(key)) {
                     try {
                         if (previous.file === fingerprint(await fileSystem.readFileAsString(key))) return;
                     } catch (error) {

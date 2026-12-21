@@ -33,8 +33,8 @@ export class DiskFileSystem implements FileSystemInterface {
                 for (const file of files) {
                     if (file.includes(".wam")) {
                         const tmjKey = file.slice().replace(".wam", ".tmj");
-                        // do not delete existing .wam file if there's no new version in zip and .tmj file with the same name exists
-                        if (filesFromZip.includes(tmjKey) && !filesFromZip.includes(file)) {
+                        // Keep the old WAM until its replacement is published under the edit lock.
+                        if (filesFromZip.includes(tmjKey) || filesFromZip.includes(file)) {
                             continue;
                         }
                     }

@@ -1,13 +1,15 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { WAMFileFormat } from "@workadventure/map-editor";
 import { mapFetcher } from "@workadventure/map-editor/src/MapFetcher";
+import type { ServerToClientMessage } from "@workadventure/messages";
 import { JoinRoomMessage } from "@workadventure/messages";
+import type * as EnvironmentVariable from "../src/Enum/EnvironmentVariable";
 import type { UserSocket } from "../src/Model/User";
 import { adminApi } from "../src/Services/AdminApi";
 import { SocketManager } from "../src/Services/SocketManager";
 
 vi.mock("../src/Enum/EnvironmentVariable", async (importOriginal) => ({
-    ...(await importOriginal<typeof import("../src/Enum/EnvironmentVariable")>()),
+    ...(await importOriginal<typeof EnvironmentVariable>()),
     ADMIN_API_URL: "https://admin.example.test/",
     PUBLIC_MAP_STORAGE_URL: "https://maps.example.test",
 }));
@@ -52,7 +54,7 @@ describe("GameRoom after a map-storage restart", () => {
             .mockResolvedValue(wam);
         const room = await manager.getOrCreateRoom(roomId);
         expect(room.wamUrl).toBeUndefined();
-        const write = vi.fn();
+        const write = vi.fn<(message: ServerToClientMessage) => boolean>(() => true);
         const resident = await room.join(
             { write, writable: true } as unknown as UserSocket,
             JoinRoomMessage.fromPartial({ roomId, userUuid: "resident", positionMessage: { x: 32, y: 32 } })
@@ -67,9 +69,7 @@ describe("GameRoom after a map-storage restart", () => {
         expect(room.getUserByUuid("resident")).toBe(resident);
         expect(room.getAreaPropertyVariables()).toMatchObject([{ areaId: "office", propertyId: "max", value: "1" }]);
         expect(manager.getLoadedRoomsByWamUrl([restored.wamUrl])).toEqual([room]);
-        expect(write).toHaveBeenCalledWith(
-            expect.objectContaining({ message: expect.objectContaining({ $case: "refreshRoomMessage" }) })
-        );
+        expect(write.mock.calls.some(([{ message }]) => message?.$case === "refreshRoomMessage")).toBe(true);
         await vi.advanceTimersByTimeAsync(120000);
         expect(await manager.getOrCreateRoom(roomId)).toBe(room);
         expect(details).toHaveBeenCalledTimes(3);
@@ -96,6 +96,57 @@ describe("GameRoom after a map-storage restart", () => {
         expect(first.wamUrl).toBe(restored.wamUrl);
         expect(details).toHaveBeenCalledTimes(1);
         expect(read).toHaveBeenCalledTimes(1);
+    });
+
+    it("discards an old WAM as soon as a new map selection starts, even while its details are pending", async () => {
+        const manager = new SocketManager();
+        const details = vi.spyOn(adminApi, "fetchMapDetails").mockResolvedValueOnce(bare).mockResolvedValue(restored);
+        const room = await manager.getOrCreateRoom(roomId);
+        const refresh = vi.spyOn(room, "sendRefreshRoomMessageToUsers");
+        const newer = { ...bare, mapUrl: "https://maps.example.test/new.tmj" };
+        let finishSelection!: (value: typeof newer) => void;
+        const selection = new Promise<typeof newer>((resolve) => {
+            finishSelection = resolve;
+        });
+        let change!: Promise<number>;
+        const read = vi
+            .spyOn(mapFetcher, "fetchWamFile")
+            .mockImplementationOnce(() => {
+                // Orbit starts switching maps while storage is answering the earlier request.
+                details.mockReturnValueOnce(selection);
+                change = room.incrementVersion();
+                return Promise.resolve(wam);
+            })
+            .mockResolvedValue({ ...wam, mapUrl: newer.mapUrl });
+
+        expect(await manager.getOrCreateRoom(roomId)).toBe(room);
+        expect(room.wamUrl).toBeUndefined();
+        expect(room.getAreaPropertyVariables()).toEqual([]);
+        expect(refresh).not.toHaveBeenCalled();
+        // A second lookup during the selection must not attach the previous overlay either.
+        expect(await manager.getOrCreateRoom(roomId)).toBe(room);
+        expect(read).toHaveBeenCalledTimes(1);
+        finishSelection(newer);
+        await change;
+        expect(room.mapUrl).toBe(newer.mapUrl);
+        expect((await manager.getOrCreateRoom(roomId)).wamUrl).toBe(restored.wamUrl);
+        expect(read).toHaveBeenCalledTimes(2);
+    });
+
+    it("keeps an existing room usable when either recovery request fails and retries on the next lookup", async () => {
+        vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        const manager = new SocketManager();
+        vi.spyOn(adminApi, "fetchMapDetails")
+            .mockResolvedValueOnce(bare)
+            .mockRejectedValueOnce(new Error("timeout"))
+            .mockResolvedValue(restored);
+        vi.spyOn(mapFetcher, "fetchWamFile").mockRejectedValueOnce(new Error("503")).mockResolvedValue(wam);
+        const room = await manager.getOrCreateRoom(roomId);
+        expect(await manager.getOrCreateRoom(roomId)).toBe(room);
+        expect(await manager.getOrCreateRoom(roomId)).toBe(room);
+        expect(room.wamUrl).toBeUndefined();
+        expect(await manager.getOrCreateRoom(roomId)).toBe(room);
+        expect(room.wamUrl).toBe(restored.wamUrl);
     });
 
     it("does not cache a failed initial read when the WAM address is known", async () => {

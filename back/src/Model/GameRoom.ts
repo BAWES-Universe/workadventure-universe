@@ -221,6 +221,8 @@ export class GameRoom implements BrothersFinder {
     }
 
     private wamRecovery?: Promise<void>;
+    private mapSelection = 0;
+    private selectingMap = false;
 
     public recoverWamIfMissing(): Promise<void> | undefined {
         if (!this.mayHaveMissingWam()) return;
@@ -244,10 +246,13 @@ export class GameRoom implements BrothersFinder {
     }
 
     private async recoverWam(): Promise<void> {
+        if (this.selectingMap) return;
+        const selection = this.mapSelection;
         const details = await GameRoom.getMapDetails(this._roomUrl, AbortSignal.timeout(10000));
-        if (!details.wamUrl || details.group !== this._roomGroup) return;
+        if (selection !== this.mapSelection || !details.wamUrl || details.group !== this._roomGroup) return;
 
         const wam = await mapFetcher.fetchWamFile(details.wamUrl, INTERNAL_MAP_STORAGE_URL, PUBLIC_MAP_STORAGE_PREFIX);
+        if (selection !== this.mapSelection) return;
         const mapUrl = new URL(wam.mapUrl, details.wamUrl).toString();
         this.areaOccupancy.setAreas(areasOf(wam), this.users.values());
         if (mapUrl !== this._mapUrl) {
@@ -816,23 +821,28 @@ export class GameRoom implements BrothersFinder {
     }
 
     public async incrementVersion(): Promise<number> {
-        // Let's check if the mapUrl has changed
-        const mapDetails = await GameRoom.getMapDetails(this._roomUrl);
-        const mapUrl = await mapFetcher.getMapUrl(
-            mapDetails.mapUrl,
-            mapDetails.wamUrl,
-            INTERNAL_MAP_STORAGE_URL,
-            PUBLIC_MAP_STORAGE_PREFIX
-        );
-        if (this._mapUrl !== mapUrl) {
-            this._mapUrl = mapUrl;
-            this.mapPromise = undefined;
-            // Reset the variable manager
-            this.variableManagerPromise = undefined;
+        // Invalidate pending recovery before either read. Only the newest selection may publish
+        // its result or allow recovery again, including when two refresh requests overlap.
+        const selection = ++this.mapSelection;
+        this.selectingMap = true;
+        try {
+            const mapDetails = await GameRoom.getMapDetails(this._roomUrl);
+            const mapUrl = await mapFetcher.getMapUrl(
+                mapDetails.mapUrl,
+                mapDetails.wamUrl,
+                INTERNAL_MAP_STORAGE_URL,
+                PUBLIC_MAP_STORAGE_PREFIX
+            );
+            if (selection !== this.mapSelection) return this.versionNumber;
+            if (this._mapUrl !== mapUrl) {
+                this._mapUrl = mapUrl;
+                this.mapPromise = undefined;
+                this.variableManagerPromise = undefined;
+            }
+            return ++this.versionNumber;
+        } finally {
+            if (selection === this.mapSelection) this.selectingMap = false;
         }
-
-        this.versionNumber++;
-        return this.versionNumber;
     }
 
     public emitEmoteEvent(user: User, emoteEventMessage: EmoteEventMessage) {

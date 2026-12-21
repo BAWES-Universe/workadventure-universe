@@ -212,15 +212,24 @@ export class UploadController {
                     // Iterate over the entries in the ZIP archive
                     for (const zipEntry of zipEntries) {
                         const key = mapPath(path.join(directory, zipEntry.path), req);
-                        // Store the file
-                        promises.push(this.fileSystem.writeFile(zipEntry, key));
-                        if (path.extname(key) === ".tmj") {
-                            if (!wamFilesNames.includes(path.parse(zipEntry.path).name)) {
-                                promises.push(this.createWAMFileIfMissing(key, zipEntry, zipDirectory));
-                            }
-                        } else if (path.extname(key) === ".wam") {
+                        if (path.extname(key) === ".wam") {
+                            // Retire the old editor copy before another edit or URL patch can use it.
+                            promises.push(
+                                editionLocks.waitForLock(key, async () => {
+                                    await this.fileSystem.writeFile(zipEntry, key);
+                                    mapsManager.clearAfterUpload(key);
+                                })
+                            );
                             const wamUrl = `${req.protocol}://${req.hostname}${directory}/${zipEntry.path}`;
                             wamToPurge.push(wamUrl);
+                        } else {
+                            promises.push(this.fileSystem.writeFile(zipEntry, key));
+                            if (
+                                path.extname(key) === ".tmj" &&
+                                !wamFilesNames.includes(path.parse(zipEntry.path).name)
+                            ) {
+                                promises.push(this.createWAMFileIfMissing(key, zipEntry, zipDirectory));
+                            }
                         }
                     }
 
@@ -296,7 +305,7 @@ export class UploadController {
 
                     const virtualPath = mapPath(filePath, req);
                     // Share one key with PATCH, editor commands and autosave, including disk aliases such as a//b.
-                    await editionLocks.waitForLock(path.normalize(virtualPath), async () => {
+                    await editionLocks.waitForLock(virtualPath, async () => {
                         if (file && file.size > MAX_UNCOMPRESSED_SIZE) {
                             res.status(413).send(
                                 `File too large. Files should be less than ${MAX_UNCOMPRESSED_SIZE} bytes.`
@@ -422,16 +431,16 @@ export class UploadController {
                 }
 
                 const virtualPath = mapPath(filePath, req);
-                await editionLocks.waitForLock(path.normalize(virtualPath), async () => {
+                await editionLocks.waitForLock(virtualPath, async () => {
                     const mapValidator = new MapValidator("error", new HttpFileFetcher(req.url));
 
                     let errors: Partial<OrganizedErrors> = {};
 
                     // A map switch can land between an editor command and its next autosave.
                     // Use the live copy under the edit lock. Never mutate it before the write succeeds.
-                    const source: WAMFileFormat =
-                        mapsManager.getGameMap(virtualPath)?.getWam() ??
-                        (JSON.parse(await this.fileSystem.readFileAsString(virtualPath)) as WAMFileFormat);
+                    // A PATCH is never a create, even if a cached copy outlived the file.
+                    const stored = await this.fileSystem.readFileAsString(virtualPath);
+                    const source = mapsManager.getUnsavedWam(virtualPath) ?? (JSON.parse(stored) as WAMFileFormat);
                     const operations = req.body as Operation[];
                     const linkOnly =
                         operations.length === 1 && operations[0]?.op === "replace" && operations[0].path === "/mapUrl";
@@ -468,15 +477,17 @@ export class UploadController {
                         Sentry.captureException(err);
                     });
 
-                    // The map is already durable. Reporting a cache failure as a failed switch would
-                    // roll Orbit back to the old URL even though the new one is now in the file.
-                    await this.mapListService
-                        .updateWAMFileInCache(req.hostname, filePath, result.value)
-                        .catch((err) => {
+                    // A cache rebuild can outlast Orbit's timeout. Acknowledge a durable map switch
+                    // immediately, while keeping refreshes ordered with the other writes.
+                    const refresh = this.mapListService.updateWAMFileInCache(req.hostname, filePath, result.value);
+                    if (!linkOnly) {
+                        await refresh;
+                    } else {
+                        refresh.catch((err) => {
                             console.error("Failed to update the map list after PATCH", err);
                             Sentry.captureException(err);
                         });
-
+                    }
                     res.json({ success: true });
                 });
             })().catch((e) => {
@@ -500,10 +511,12 @@ export class UploadController {
 
             // Using "as" instead of Zod because the Zod check was already performed before.
             const tmjContent = JSON.parse(tmjString) as ITiledMap;
-            await this.fileSystem.writeStringAsFile(
-                wamPath,
-                JSON.stringify(await this.getFreshWAMFileContent(`./${path.basename(tmjKey)}`, tmjContent), null, 4)
-            );
+            const content = await this.getFreshWAMFileContent(`./${path.basename(tmjKey)}`, tmjContent);
+            await editionLocks.waitForLock(wamPath, async () => {
+                if (!mapsManager.getGameMap(wamPath)) {
+                    await this.fileSystem.writeStringAsFileIfAbsent(wamPath, JSON.stringify(content, null, 4));
+                }
+            });
         }
     }
 
@@ -661,40 +674,43 @@ export class UploadController {
                 const isWamFile = filePath.endsWith(".wam");
 
                 if (isWamFile) {
-                    const gameMap = await mapsManager.getOrLoadGameMap(virtualPath);
-                    const areas = gameMap.getGameMapAreas()?.getAreas().values();
+                    await editionLocks.waitForLock(virtualPath, async () => {
+                        const gameMap = await mapsManager.getOrLoadGameMap(virtualPath);
+                        const areas = gameMap.getGameMapAreas()?.getAreas().values();
 
-                    if (areas) {
-                        const promises = Array.from(areas).reduce((acc, currArea) => {
-                            currArea.properties.forEach((property) => {
-                                const resourceUrl = property.resourceUrl;
-                                if (resourceUrl) {
-                                    acc.push(limit(() => _axios.delete(resourceUrl, { data: property })));
-                                }
-                            });
-                            return acc;
-                        }, [] as Promise<unknown>[]);
+                        if (areas) {
+                            const promises = Array.from(areas).reduce((acc, currArea) => {
+                                currArea.properties.forEach((property) => {
+                                    const resourceUrl = property.resourceUrl;
+                                    if (resourceUrl) {
+                                        acc.push(
+                                            limit(() => _axios.delete(resourceUrl, { data: property, timeout: 5000 }))
+                                        );
+                                    }
+                                });
+                                return acc;
+                            }, [] as Promise<unknown>[]);
 
-                        try {
-                            await Promise.all(promises);
-                        } catch (error) {
-                            console.error(
-                                `[${new Date().toISOString()}] Failed to execute all request on resourceUrl`,
-                                error
-                            );
+                            try {
+                                await Promise.all(promises);
+                            } catch (error) {
+                                console.error(
+                                    `[${new Date().toISOString()}] Failed to execute all request on resourceUrl`,
+                                    error
+                                );
+                            }
                         }
-                    }
-                }
+                        await this.fileSystem.deleteFiles(virtualPath);
+                        mapsManager.clearAfterUpload(virtualPath);
+                    });
 
-                await this.fileSystem.deleteFiles(virtualPath);
-
-                if (isWamFile) {
                     // FIXME: We should call the refresh for all WAM files deleted (in subdirectories too)
                     uploadDetector.refresh(this.getFullUrlFromRequest(req)).catch((err) => {
                         console.error(`[${new Date().toISOString()}]`, err);
                         Sentry.captureException(err);
                     });
-                    //await this.mapListService.deleteWAMFileInCache(req.hostname, filePath);
+                } else {
+                    await this.fileSystem.deleteFiles(virtualPath);
                 }
 
                 await this.mapListService.generateCacheFile(req.hostname);
