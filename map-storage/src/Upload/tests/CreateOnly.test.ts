@@ -8,22 +8,21 @@ import express from "express";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { S3 } from "@aws-sdk/client-s3";
 
-const { getGameMap, refresh } = vi.hoisted(() => {
+const { getGameMap, clearAfterUpload, refresh } = vi.hoisted(() => {
     process.env.API_URL = "localhost:50051";
     process.env.PUSHER_URL = "http://localhost";
     process.env.MAP_STORAGE_API_TOKEN = "test";
     process.env.AUTHENTICATION_TOKEN = "test";
     process.env.USE_DOMAIN_NAME_IN_PATH = "false";
-    return { getGameMap: vi.fn(), refresh: vi.fn().mockResolvedValue(undefined) };
+    return { getGameMap: vi.fn(), clearAfterUpload: vi.fn(), refresh: vi.fn().mockResolvedValue(undefined) };
 });
 vi.mock("../../Services/Authentication", () => ({
     passportAuthenticator: (_req: unknown, _res: unknown, next: () => void) => next(),
 }));
 vi.mock("../../Services/UploadDetector", () => ({ uploadDetector: { refresh } }));
-vi.mock("../../MapsManager", () => ({ mapsManager: { getGameMap, clearAfterUpload: vi.fn() } }));
+vi.mock("../../MapsManager", () => ({ mapsManager: { getGameMap, clearAfterUpload } }));
 vi.mock("../../fileSystem", () => ({ fileSystem: {} }));
 
-import { mapsManager } from "../../MapsManager";
 import type { MapListService } from "../../Services/MapListService";
 import { UploadController } from "../UploadController";
 import { DiskFileSystem } from "../DiskFileSystem";
@@ -115,7 +114,7 @@ describe("WAM writes", () => {
         expect(response.status).toBe(200);
         expect(JSON.parse(await disk.readFileAsString(key))).toEqual({ ...latest, mapUrl: "./new.tmj" });
         expect(getGameMap).toHaveBeenCalledWith(key);
-        expect(mapsManager.clearAfterUpload).toHaveBeenCalledWith(key);
+        expect(clearAfterUpload).toHaveBeenCalledWith(key);
     });
 
     it("refuses to replace a loaded map even if its file is currently absent", async () => {

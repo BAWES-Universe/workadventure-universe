@@ -1,7 +1,7 @@
 import path from "node:path";
 import type { Request } from "express";
-import { hasS3Bucket } from "./S3Client";
 import { PATH_PREFIX, USE_DOMAIN_NAME_IN_PATH } from "../Enum/EnvironmentVariable";
+import { hasS3Bucket } from "./S3Client";
 
 /**
  * Maps a path to the storage path.
