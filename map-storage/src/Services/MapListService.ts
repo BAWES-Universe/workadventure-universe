@@ -5,7 +5,7 @@ import pLimit from "p-limit";
 import * as Sentry from "@sentry/node";
 import { wamFileMigration } from "@workadventure/map-editor/src/Migrations/WamFileMigration";
 import { FileNotFoundError } from "../Upload/FileNotFoundError";
-import type { FileSystemInterface } from "../Upload/FileSystemInterface";
+import type { FileSystemInterface, FileVersion } from "../Upload/FileSystemInterface";
 import { ENABLE_WEB_HOOK, MAX_SIMULTANEOUS_FS_READS } from "../Enum/EnvironmentVariable";
 import { mapPathUsingDomain } from "./PathMapper";
 import type { WebHookService } from "./WebHookService";
@@ -161,6 +161,8 @@ export class MapListService {
         const results = await Promise.allSettled(
             [...this.repairs.values()].map(({ domain }) => this.readCacheFile(domain))
         );
+        // A final repair can itself start a notification. Finish those requests before process exit.
+        await this.webHookService.drain();
         for (const result of results) {
             if (result.status === "rejected") throw result.reason;
         }
@@ -223,9 +225,11 @@ export class MapListService {
 
     public readCacheFile(domain: string): Promise<MapsCacheFileFormat> {
         return this.limit(domain, async () => {
-            const cache = await this.readCacheFileNoLimit(domain);
             const key = mapPathUsingDomain("/" + MapListService.CACHE_NAME, domain);
             const repair = this.repairs.get(key);
+            // A peer can publish a new list while we are fetching the WAMs. Keep the repair queued on conflict.
+            const version: FileVersion | undefined = repair ? {} : undefined;
+            const cache = await this.readCacheFileNoLimit(domain, version);
             if (!repair) return cache;
 
             // A failed repair must not make a readable list unavailable or block other repairs.
@@ -248,7 +252,7 @@ export class MapListService {
             );
             if (!repaired.size) return cache;
             try {
-                await this.writeCacheFileNoLimit(domain, next);
+                await this.writeCacheFileNoLimit(domain, next, version);
             } catch (error) {
                 Sentry.captureException(error);
                 console.error("Could not persist repaired map list", key, error);
@@ -269,10 +273,10 @@ export class MapListService {
         });
     }
 
-    private async readCacheFileNoLimit(domain: string, nbTry = 0): Promise<MapsCacheFileFormat> {
+    private async readCacheFileNoLimit(domain: string, version?: FileVersion, nbTry = 0): Promise<MapsCacheFileFormat> {
         try {
             const cacheFilePath = mapPathUsingDomain("/" + MapListService.CACHE_NAME, domain);
-            const cacheFileString = await this.fileSystem.readFileAsString(cacheFilePath);
+            const cacheFileString = await this.fileSystem.readFileAsString(cacheFilePath, version);
             const cacheFile = MapsCacheFileFormat.parse(JSON.parse(cacheFileString));
             if (cacheFile.version !== WAMVersionHash) {
                 // The cache file might not be up to the latest version. We need to regenerate it.
@@ -288,7 +292,7 @@ export class MapListService {
                 console.info(`[${new Date().toISOString()}] Trying to regenerate the cache file`);
                 // The file does not exist. Let's generate it
                 await this.generateCacheFileNoLimit(domain);
-                return this.readCacheFileNoLimit(domain, nbTry + 1);
+                return this.readCacheFileNoLimit(domain, version, nbTry + 1);
             }
             console.error(
                 `[${new Date().toISOString()}] Error while trying to read a cache file for domain ${domain}:`,
@@ -301,8 +305,12 @@ export class MapListService {
         }
     }
 
-    private async writeCacheFileNoLimit(domain: string, cacheFile: MapsCacheFileFormat): Promise<void> {
+    private async writeCacheFileNoLimit(
+        domain: string,
+        cacheFile: MapsCacheFileFormat,
+        version?: FileVersion
+    ): Promise<void> {
         const cacheFilePath = mapPathUsingDomain("/" + MapListService.CACHE_NAME, domain);
-        await this.fileSystem.writeStringAsFile(cacheFilePath, JSON.stringify(cacheFile, null, 2));
+        await this.fileSystem.writeStringAsFile(cacheFilePath, JSON.stringify(cacheFile, null, 2), version);
     }
 }

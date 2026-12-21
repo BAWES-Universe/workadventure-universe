@@ -19,7 +19,7 @@ vi.hoisted(() => {
 vi.mock("../../Services/Authentication", () => ({
     passportAuthenticator: (_req: unknown, _res: unknown, next: () => void) => next(),
 }));
-vi.mock("../../Services/UploadDetector", () => ({ uploadDetector: { refresh: vi.fn().mockResolvedValue(undefined) } }));
+vi.mock("../../Services/UploadDetector", () => ({ uploadDetector: { refresh: () => Promise.resolve() } }));
 
 import { fileSystem } from "../../fileSystem";
 import { mapsManager } from "../../MapsManager";
@@ -27,6 +27,7 @@ import { editionLocks, editionLocksFor, withDirectoryChange, withEditionLocks } 
 import type { MapListService } from "../../Services/MapListService";
 import { UploadController } from "../UploadController";
 import { DiskFileSystem } from "../DiskFileSystem";
+import type { FileSystemInterface } from "../FileSystemInterface";
 import { S3FileSystem } from "../S3FileSystem";
 
 const key = "rooms/a/map.wam";
@@ -38,7 +39,9 @@ describe("folder changes and unsaved edits", () => {
     let directory: string;
     let disk: DiskFileSystem;
     let url: string;
+    const updateWAMFileInCache = vi.fn().mockResolvedValue(undefined);
     beforeEach(async () => {
+        updateWAMFileInCache.mockClear().mockResolvedValue(undefined);
         directory = await mkdtemp(path.join(os.tmpdir(), "wam-folders-"));
         disk = new DiskFileSystem(directory);
         vi.spyOn(fileSystem, "readFileAsString").mockImplementation(disk.readFileAsString.bind(disk));
@@ -47,6 +50,7 @@ describe("folder changes and unsaved edits", () => {
         const app = express();
         app.use(express.json());
         new UploadController(app, disk, {
+            updateWAMFileInCache,
             generateCacheFile: vi.fn().mockResolvedValue(undefined),
         } as unknown as MapListService);
         server = app.listen(0, "127.0.0.1");
@@ -68,6 +72,98 @@ describe("folder changes and unsaved edits", () => {
         const map = await mapsManager.getOrLoadGameMap(name);
         map.updateLastCommandIdProperty("unsaved");
     }
+
+    it.each(["absent", "present", "unknown"])(
+        "rechecks an ambiguous DELETE before conditional PUT (%s)",
+        async (state) => {
+            await edit(key);
+            if (state === "absent") await disk.deleteFiles(key);
+            vi.mocked(fileSystem.isFile).mockRejectedValueOnce(new Error("unavailable"));
+            await expect(mapsManager.recheckRemoval(key)).rejects.toThrow("unavailable");
+            if (state === "unknown") vi.mocked(fileSystem.isFile).mockRejectedValueOnce(new Error("still unavailable"));
+            const put = await fetch(url + "/" + key, {
+                method: "PUT",
+                headers: { "Content-Type": "application/json", "If-None-Match": "*" },
+                body: blank,
+            });
+            expect(put.status).toBe(state === "absent" ? 200 : state === "present" ? 412 : 500);
+            expect(fileSystem.isFile).toHaveBeenCalledTimes(2);
+            expect(Boolean(mapsManager.getGameMap(key))).toBe(state !== "absent");
+            await mapsManager.flushLoadedMaps();
+            expect((await disk.readFileAsString(key)).includes("unsaved")).toBe(state !== "absent");
+        }
+    );
+
+    it.each(["immediate", "deferred", "on save", "retry", "unrelated"])(
+        "verifies a PATCH whose S3 reply was lost (%s)",
+        async (scenario) => {
+            // The HTTP handler and the editor use the same versioned store.
+            const store: FileSystemInterface = disk;
+            let stored = blank;
+            let etag = "original";
+            let loseConfirmation = false;
+            const writes: (string | undefined)[] = [];
+            vi.spyOn(store, "readFileAsString").mockImplementation((_name, version) => {
+                if (loseConfirmation) {
+                    loseConfirmation = false;
+                    return Promise.reject(new Error("confirmation unavailable"));
+                }
+                if (version) version.etag = etag;
+                return Promise.resolve(stored);
+            });
+            vi.spyOn(store, "writeStringAsFile").mockImplementation((_name, bytes, version) => {
+                writes.push(version?.etag);
+                if (!version || version.etag !== etag) return Promise.reject(new Error("stale ETag"));
+                stored = bytes;
+                if (writes.length === 1) {
+                    if (scenario === "unrelated") stored = bytes + " ";
+                    etag = "committed";
+                    loseConfirmation = ["deferred", "on save", "retry"].includes(scenario);
+                    return Promise.reject(new Error("lost response"));
+                }
+                etag = "saved";
+                version.etag = etag;
+                return Promise.resolve();
+            });
+            vi.mocked(fileSystem.readFileAsString).mockImplementation(store.readFileAsString.bind(store));
+            vi.mocked(fileSystem.writeStringAsFile).mockImplementation(store.writeStringAsFile.bind(store));
+            const old = await mapsManager.getOrLoadGameMap(key);
+            old.updateLastCommandIdProperty("unsaved");
+            const patch = () =>
+                fetch(url + "/" + key, {
+                    method: "PATCH",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify([{ op: "replace", path: "/mapUrl", value: "./next.tmj" }]),
+                });
+            expect((await patch()).status).toBe(scenario === "immediate" ? 200 : 500);
+            expect(writes).toEqual(["original"]);
+            if (scenario === "unrelated") {
+                expect((await patch()).status).toBe(500);
+                expect(writes).toEqual(["original"]);
+                expect(mapsManager.getGameMap(key)).toBe(old);
+                expect(updateWAMFileInCache).not.toHaveBeenCalled();
+                return;
+            }
+            if (scenario === "retry") {
+                expect((await patch()).status).toBe(200);
+                expect(writes).toEqual(["original", "committed"]);
+                expect(JSON.parse(stored)).toMatchObject({ lastCommandId: "unsaved", mapUrl: "./next.tmj" });
+                return;
+            }
+            if (scenario === "on save") {
+                await mapsManager.saveMapNow(key);
+                expect(writes).toEqual(["original"]);
+                expect(mapsManager.getGameMap(key)).toBeUndefined();
+            }
+            const next = await mapsManager.getOrLoadGameMap(key);
+            expect(next.getWam()).toMatchObject({ lastCommandId: "unsaved", mapUrl: "./next.tmj" });
+            expect(updateWAMFileInCache).toHaveBeenCalledOnce();
+            next.updateLastCommandIdProperty("later");
+            await mapsManager.saveMapNow(key);
+            expect(writes).toEqual(["original", "committed"]);
+            expect(JSON.parse(stored)).toMatchObject({ lastCommandId: "later", mapUrl: "./next.tmj" });
+        }
+    );
 
     it("evicts nested maps and keeps new loads waiting until the directory has been deleted", async () => {
         await edit(key);

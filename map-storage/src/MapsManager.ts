@@ -27,6 +27,10 @@ class MapsManager {
         { file: string; loaded?: string; pending?: string; version: FileVersion }
     >();
     private readonly unconfirmedDeletes = new WeakSet<GameMap>();
+    private readonly pendingPatches = new WeakMap<
+        GameMap,
+        { editor: string; published: string; onConfirmed?: () => void }
+    >();
 
     private saveMapIntervals: Map<string, NodeJS.Timeout>;
     private mapLastChangeTimestamp: Map<string, number>;
@@ -61,7 +65,21 @@ class MapsManager {
                 if (this.loadedMaps.get(key) !== map) throw new Error(`Map changed while checking ${key}`);
                 if (!present) return null;
             }
-            return this.getUnsavedWam(key);
+            const pending = this.getUnsavedWam(key);
+            const source = map && this.persisted.get(map);
+            if (pending && source && "etag" in source.version) {
+                // Never publish stale metadata over a peer's replacement. Use the durable
+                // entry if this writer no longer owns the file it edited.
+                const durable = await fileSystem.readFileAsString(key).catch((error: unknown) => {
+                    if (error instanceof FileNotFoundError) return null;
+                    throw error;
+                });
+                if (this.loadedMaps.get(key) !== map) throw new Error("Map changed during listing repair");
+                if (durable === null) return null;
+                const current = fingerprint(durable);
+                if (current !== source.file && current !== source.pending) return undefined;
+            }
+            return pending;
         });
     }
 
@@ -85,6 +103,47 @@ class MapsManager {
                 .updateWAMFileInCache(domain, mapKey.replace(domain, ""), wamFile)
                 .catch((e) => console.error(e));
         }
+    }
+
+    // Called under the edition lock. A failed DELETE may have succeeded remotely.
+    public async hasResidentMap(key: string): Promise<boolean> {
+        const map = this.getGameMap(key);
+        if (!map) return false;
+        return this.unconfirmedDeletes.has(map) ? this.recheckRemoval(key) : true;
+    }
+
+    public markPendingPatch(key: string, bytes: string, onConfirmed?: () => void): void {
+        const map = this.getGameMap(key);
+        if (map) {
+            // Even a clean resident may have no future edits to trigger reconciliation.
+            this.mapLastChangeTimestamp.set(key, Date.now());
+            if (!this.saveMapIntervals.has(key)) this.startSavingMapInterval(key, this.AUTO_SAVE_INTERVAL_MS);
+            this.pendingPatches.set(map, {
+                editor: fingerprint(JSON.stringify(map.getWam())),
+                published: fingerprint(bytes),
+                onConfirmed,
+            });
+        }
+    }
+
+    // The PATCH reply and immediate readback both failed. Resolve the uncertain write under
+    // the edit lock before accepting another edit, autosaving, or retrying the PATCH.
+    public reconcilePendingPatch(key: string, stored: string): void {
+        const map = this.getGameMap(key);
+        if (!map) return;
+        const patch = this.pendingPatches.get(map);
+        if (!patch) return;
+        const current = fingerprint(stored);
+        if (current === patch.published) {
+            if (patch.editor !== fingerprint(JSON.stringify(map.getWam())))
+                throw new Error("Editor changed during PATCH");
+            this.clearAfterUpload(key);
+            patch.onConfirmed?.();
+        } else {
+            const source = this.persisted.get(map);
+            if (current !== source?.file && current !== source?.pending) throw new Error("Map replaced during PATCH");
+        }
+        this.pendingPatches.delete(map);
     }
 
     /**
@@ -112,6 +171,10 @@ class MapsManager {
             throw new Error('Could not find GameMap with key "' + mapKey + '"');
         }
         if (this.unconfirmedDeletes.has(gameMap) && !(await this.recheckRemoval(mapKey))) return;
+        if (this.pendingPatches.has(gameMap)) {
+            this.reconcilePendingPatch(mapKey, await fileSystem.readFileAsString(mapKey));
+            if (gameMap !== this.getGameMap(mapKey)) return;
+        }
         const content = JSON.stringify(gameMap.getWam());
         const hash = fingerprint(content);
         const previous = this.persisted.get(gameMap);
@@ -178,6 +241,10 @@ class MapsManager {
     }
 
     public async getOrLoadGameMap(key: string): Promise<GameMap> {
+        const loaded = this.getGameMap(key);
+        if (loaded && this.pendingPatches.has(loaded)) {
+            this.reconcilePendingPatch(key, await fileSystem.readFileAsString(key));
+        }
         let gameMap = this.getGameMap(key);
         if (!gameMap) {
             gameMap = await this.loadWAMToMemory(key);

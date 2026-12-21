@@ -1,4 +1,4 @@
-import { randomUUID } from "crypto";
+import { createHash, randomUUID } from "crypto";
 import path from "path";
 import { isDeepStrictEqual } from "util";
 import { Metadata } from "@grpc/grpc-js";
@@ -273,10 +273,14 @@ export class GameRoom implements BrothersFinder {
         // The HTTP endpoint can be up before the gRPC service every WAM join needs. Leave the
         // fallback usable and retry if sync is down or the snapshot already missed an edit.
         // A joining player still synchronizes their own command ID in SocketManager.
+        // A whole-file upload can clear the queue while an editor still serves the old WAM.
+        // Ask map-storage to verify this snapshot against durable storage over private gRPC.
+        const metadata = new Metadata();
+        metadata.set("x-wam-sha256", createHash("sha256").update(JSON.stringify(wam)).digest("hex"));
         const synced = await new Promise<boolean>((resolve, reject) => {
             getMapStorageClient().handleUpdateMapToNewestMessage(
                 { mapKey: wamUrl, updateMapToNewestMessage: { commandId: wam.lastCommandId } },
-                new Metadata(),
+                metadata,
                 { deadline: Date.now() + 3000 },
                 (error, result) => {
                     if (error) reject(error);
@@ -285,11 +289,10 @@ export class GameRoom implements BrothersFinder {
             );
         });
         if (!synced || selection !== this.mapSelection) return;
-        // A whole-file upload clears the command queue, so an empty reply alone cannot prove
-        // the first snapshot is still current. Bypass the five-second HTTP cache for this read
-        // only. Keep the room and gRPC key at the original URL.
+        // Check the editor again after sync, including during rollout to older servers that
+        // ignore the digest. Only this ordinary HTTP read gets a fresh cache key.
         const checkUrl = new URL(wamUrl);
-        checkUrl.searchParams.append("_wamCheck", randomUUID());
+        checkUrl.searchParams.append("_wamRetry", randomUUID());
         const current = await mapFetcher.fetchWamFile(
             checkUrl.href,
             INTERNAL_MAP_STORAGE_URL,

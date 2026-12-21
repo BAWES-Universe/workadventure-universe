@@ -13,7 +13,7 @@ import { registerShutdown } from "./Shutdown";
 import { noStoreOnError, noStoreWhenNotServed, proxyFiles } from "./FileFetcher/FileFetcher";
 import { UploadController } from "./Upload/UploadController";
 import { fileSystem } from "./fileSystem";
-import { passportStrategies } from "./Services/Authentication";
+import { passportAuthenticator, passportStrategies } from "./Services/Authentication";
 import { mapPathUsingDomain } from "./Services/PathMapper";
 import { ValidatorController } from "./Upload/ValidatorController";
 import {
@@ -107,11 +107,14 @@ app.get(/.*\.wam$/, (req, res, next) => {
     const key = mapPathUsingDomain(wamPath, domain);
 
     res.setHeader("Content-Type", "application/json");
-    // Back's second recovery read must prove that the first snapshot reached storage.
-    // Another process can replace the file while this one still has its previous copy.
-    if (req.query._wamCheck !== undefined) {
-        res.setHeader("Cache-Control", "no-store");
-        fileSystem.serveStaticFile(key, res, next);
+    // Only a caller with upload rights (Orbit) can demand a durable read after a lost
+    // PATCH reply. Ordinary requests, including public cache busters, use the editor copy.
+    if (req.query._wamCheck !== undefined && req.headers.authorization) {
+        passportAuthenticator(req, res, (error?: unknown) => {
+            if (error) return next(error);
+            res.setHeader("Cache-Control", "no-store");
+            fileSystem.serveStaticFile(key, res, next);
+        });
         return;
     }
     // Let's disable any kind of cache (we allow for a 5 seconds cache just to avoid spamming the server and

@@ -3,6 +3,7 @@ import { UpdateWAMMetadataCommand } from "@workadventure/map-editor";
 import { WAMVersionHash } from "@workadventure/map-editor/src/WAMVersionHash";
 import { mapsManager } from "../MapsManager";
 import { editionLocks } from "../Services/EditionLocks";
+import { FileNotFoundError } from "../Upload/FileNotFoundError";
 import { WebHookService } from "../Services/WebHookService";
 import { fileSystem } from "../fileSystem";
 
@@ -93,6 +94,53 @@ describe("saving loaded maps", () => {
         else expect(repaired.maps).toEqual({});
         expect(callWebHook).toHaveBeenCalledOnce();
         expect(callWebHook).toHaveBeenCalledWith("localhost", key, present ? "update" : "delete");
+    });
+
+    it.each([true, false])(
+        "repairs from the durable file after another writer changed it (still exists: %s)",
+        async (exists) => {
+            vi.mocked(fileSystem.readFileAsString).mockImplementationOnce((_path, version) => {
+                if (version) version.etag = '"original"';
+                return Promise.resolve(initial);
+            });
+            const wam = (await mapsManager.getOrLoadGameMap(key)).getWam();
+            if (!wam) throw new Error("Missing WAM");
+            const replacement = JSON.stringify({ ...wam, mapUrl: "peer.tmj", metadata: { name: "Peer" } });
+            stored = JSON.stringify({ version: WAMVersionHash, maps: {} });
+            vi.mocked(fileSystem.readFileAsString).mockImplementation((path) => {
+                if (path === key && !exists) return Promise.reject(new FileNotFoundError("Deleted"));
+                return Promise.resolve(path === key ? replacement : stored);
+            });
+            vi.mocked(fileSystem.writeStringAsFile).mockRejectedValueOnce(new Error("cache unavailable"));
+            await mapsManager.executeCommand(key, "localhost", new UpdateWAMMetadataCommand(wam, { name: "Stale" }));
+            const repaired = await mapsManager.mapListService.readCacheFile("localhost");
+            if (exists) expect(repaired.maps[key]).toMatchObject({ mapUrl: "peer.tmj", metadata: { name: "Peer" } });
+            else expect(repaired.maps[key]).toBeUndefined();
+            expect(callWebHook).toHaveBeenCalledWith("localhost", key, exists ? "update" : "delete");
+        }
+    );
+
+    it.each(["autosave", "shutdown"])("reconciles a committed PATCH at %s after losing both replies", async (when) => {
+        const wam = (await mapsManager.getOrLoadGameMap(key)).getWam();
+        stored = JSON.stringify({ ...wam, mapUrl: "new.tmj" });
+        const notify = vi.fn();
+        mapsManager.markPendingPatch(key, stored, notify);
+        if (when === "shutdown") await mapsManager.flushLoadedMaps();
+        else await vi.advanceTimersByTimeAsync(15_000);
+        expect(mapsManager.getGameMap(key)).toBeUndefined();
+        expect(fileSystem.writeStringAsFile).not.toHaveBeenCalled();
+        expect(notify).toHaveBeenCalledOnce();
+    });
+
+    it("does not evict a changed editor when a late PATCH read finally succeeds", async () => {
+        await edit();
+        const published = JSON.stringify({ ...mapsManager.getUnsavedWam(key), mapUrl: "new.tmj" });
+        const notify = vi.fn();
+        mapsManager.markPendingPatch(key, published, notify);
+        mapsManager.addCommandToQueue(key, { id: "next", editMapMessage: undefined });
+        expect(() => mapsManager.reconcilePendingPatch(key, published)).toThrow("Editor changed");
+        expect(mapsManager.getUnsavedWam(key)).toMatchObject({ lastCommandId: "next", entities: { chair } });
+        expect(notify).not.toHaveBeenCalled();
     });
 
     it("orders an editor metadata change behind a URL refresh on the same cache file", async () => {

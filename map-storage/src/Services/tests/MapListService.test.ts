@@ -1,4 +1,6 @@
+import { setImmediate } from "node:timers/promises";
 import { WAMVersionHash } from "@workadventure/map-editor/src/WAMVersionHash";
+import axios, { type AxiosResponse } from "axios";
 import { describe, it, vi, expect } from "vitest";
 
 vi.hoisted(() => {
@@ -10,13 +12,10 @@ vi.hoisted(() => {
     process.env.ENABLE_WEB_HOOK = "true";
 });
 
-// Mock WebHookService
-vi.mock("../WebHookService");
-
 import { MapListService } from "../MapListService";
 import { FileNotFoundError } from "../../Upload/FileNotFoundError";
-import type { FileSystemInterface } from "../../Upload/FileSystemInterface";
-import type { WebHookService } from "../WebHookService";
+import type { FileSystemInterface, FileVersion } from "../../Upload/FileSystemInterface";
+import { WebHookService } from "../WebHookService";
 
 type ReadWamFile = (wamFilePath: string, domain: string) => Promise<unknown>;
 
@@ -24,7 +23,7 @@ function createReadWamFile(readError: unknown): ReadWamFile {
     const fileSystem = {
         readFileAsString: vi.fn().mockRejectedValue(readError),
     } as unknown as FileSystemInterface;
-    const service = new MapListService(fileSystem, {} as unknown as WebHookService);
+    const service = new MapListService(fileSystem, new WebHookService(undefined));
     const { readWamFile } = service as unknown as { readWamFile: ReadWamFile };
     return readWamFile.bind(service);
 }
@@ -88,10 +87,87 @@ describe("MapListService.readWamFile", () => {
 });
 
 describe("repairing a failed map list refresh", () => {
+    it("preserves a peer's cache update and retries the repair with its new ETag", async () => {
+        const wam = { version: "2.0.0", mapUrl: "new.tmj", areas: [], entities: {}, entityCollections: [] };
+        let cache = JSON.stringify({ version: WAMVersionHash, maps: {} });
+        let etag = "first";
+        const storage = {
+            readFileAsString: (path: string, version?: FileVersion) => {
+                if (path === "room.wam") {
+                    if (etag === "first") {
+                        etag = "second";
+                        cache = JSON.stringify({
+                            version: WAMVersionHash,
+                            maps: { "peer.wam": { mapUrl: "peer.tmj" } },
+                        });
+                    }
+                    return Promise.resolve(JSON.stringify(wam));
+                }
+                if (version) version.etag = etag;
+                return Promise.resolve(cache);
+            },
+            writeStringAsFile: vi
+                .fn((_path: string, content: string, version?: FileVersion) => {
+                    if (version && version.etag !== etag) return Promise.reject(new Error("412"));
+                    cache = content;
+                    return Promise.resolve();
+                })
+                .mockRejectedValueOnce(new Error("cache unavailable")),
+        };
+        const hooks = new WebHookService(undefined);
+        const notify = vi.spyOn(hooks, "callWebHook");
+        const service = new MapListService(storage as unknown as FileSystemInterface, hooks);
+        await expect(service.updateWAMFileInCache("host", "room.wam", wam)).rejects.toThrow("cache unavailable");
+        await service.readCacheFile("host");
+        expect(JSON.parse(cache)).toMatchObject({ maps: { "peer.wam": { mapUrl: "peer.tmj" } } });
+        expect(notify).not.toHaveBeenCalled();
+        await service.readCacheFile("host");
+        expect(JSON.parse(cache)).toMatchObject({
+            maps: { "peer.wam": { mapUrl: "peer.tmj" }, "room.wam": { mapUrl: "new.tmj" } },
+        });
+        expect(notify).toHaveBeenCalledOnce();
+    });
+
+    it.each(["save", "repair"])("waits at shutdown for a pending %s webhook", async (when) => {
+        const wam = { version: "2.0.0", mapUrl: "new.tmj", areas: [], entities: {}, entityCollections: [] };
+        const cache = JSON.stringify({ version: WAMVersionHash, maps: {} });
+        const storage = {
+            readFileAsString: (path: string) => Promise.resolve(path === "room.wam" ? JSON.stringify(wam) : cache),
+            writeStringAsFile: vi.fn().mockResolvedValue(undefined),
+        };
+        const service = new MapListService(
+            storage as unknown as FileSystemInterface,
+            new WebHookService("https://hooks.invalid/maps")
+        );
+        let finish!: () => void;
+        const response = new Promise<AxiosResponse>((resolve) => {
+            finish = () => resolve({ status: 200, statusText: "OK" } as AxiosResponse);
+        });
+        const post = vi.spyOn(axios, "post").mockReturnValue(response);
+        try {
+            if (when === "repair") storage.writeStringAsFile.mockRejectedValueOnce(new Error("offline"));
+            const update = service.updateWAMFileInCache("host", "room.wam", wam);
+            if (when === "repair") await expect(update).rejects.toThrow("offline");
+            else await update;
+            const exited = vi.fn();
+            const stopping = service.drain().then(exited);
+            await setImmediate();
+            expect(post).toHaveBeenCalledOnce();
+            expect(exited).not.toHaveBeenCalled();
+            finish();
+            await stopping;
+            expect(exited).toHaveBeenCalledOnce();
+        } finally {
+            finish();
+            post.mockRestore();
+        }
+    });
+
     it.each(["next read", "shutdown"])("uses the latest WAM on %s even with a valid old cache", async (when) => {
         const wam = { version: "2.0.0", mapUrl: "old.tmj", areas: [], entities: {}, entityCollections: [] };
         let cache = JSON.stringify({ version: WAMVersionHash, maps: { "room.wam": { mapUrl: wam.mapUrl } } });
-        const callWebHook = vi.fn();
+        const hooks = new WebHookService(undefined);
+        const callWebHook = vi.spyOn(hooks, "callWebHook");
         const source = vi.fn(() =>
             JSON.stringify({
                 ...wam,
@@ -127,10 +203,7 @@ describe("repairing a failed map list refresh", () => {
                 })
                 .mockRejectedValueOnce(new Error("cache unavailable")),
         };
-        const service = new MapListService(
-            storage as unknown as FileSystemInterface,
-            { callWebHook } as unknown as WebHookService
-        );
+        const service = new MapListService(storage as unknown as FileSystemInterface, hooks);
         await expect(
             service.updateWAMFileInCache("host", "/room.wam", { ...wam, mapUrl: "intermediate.tmj" })
         ).rejects.toThrow("cache unavailable");
@@ -152,7 +225,8 @@ describe("repairing a failed map list refresh", () => {
     });
 
     it("keeps the list readable and retries only the failed entry", async () => {
-        const callWebHook = vi.fn();
+        const hooks = new WebHookService(undefined);
+        const callWebHook = vi.spyOn(hooks, "callWebHook");
         const wam = { version: "2.0.0", mapUrl: "latest.tmj", areas: [], entities: {}, entityCollections: [] };
         let cache = JSON.stringify({ version: WAMVersionHash, maps: { "broken.wam": { mapUrl: "old.tmj" } } });
         let broken = true;
@@ -169,10 +243,7 @@ describe("repairing a failed map list refresh", () => {
                 .mockRejectedValueOnce(new Error("offline"))
                 .mockRejectedValueOnce(new Error("offline")),
         };
-        const service = new MapListService(
-            storage as unknown as FileSystemInterface,
-            { callWebHook } as unknown as WebHookService
-        );
+        const service = new MapListService(storage as unknown as FileSystemInterface, hooks);
         await expect(service.updateWAMFileInCache("host", "broken.wam", wam)).rejects.toThrow("offline");
         await expect(service.updateWAMFileInCache("host", "healthy.wam", wam)).rejects.toThrow("offline");
         expect((await service.readCacheFile("reader")).maps).toMatchObject({
@@ -190,7 +261,8 @@ describe("repairing a failed map list refresh", () => {
     });
 
     it("notifies deletion once, only after the repaired list is durable", async () => {
-        const callWebHook = vi.fn();
+        const hooks = new WebHookService(undefined);
+        const callWebHook = vi.spyOn(hooks, "callWebHook");
         const cache = JSON.stringify({ version: WAMVersionHash, maps: { "room.wam": { mapUrl: "old.tmj" } } });
         const storage = {
             readFileAsString: (path: string) =>
@@ -201,10 +273,7 @@ describe("repairing a failed map list refresh", () => {
                 .mockRejectedValueOnce(new Error("still unavailable"))
                 .mockResolvedValue(undefined),
         };
-        const service = new MapListService(
-            storage as unknown as FileSystemInterface,
-            { callWebHook } as unknown as WebHookService
-        );
+        const service = new MapListService(storage as unknown as FileSystemInterface, hooks);
         await expect(
             service.updateWAMFileInCache("host", "/room.wam", {
                 version: "2.0.0",

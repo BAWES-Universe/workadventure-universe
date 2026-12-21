@@ -1,3 +1,5 @@
+import { createHash } from "crypto";
+import type { Metadata } from "@grpc/grpc-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { WAMFileFormat } from "@workadventure/map-editor";
 import { mapFetcher } from "@workadventure/map-editor/src/MapFetcher";
@@ -382,8 +384,11 @@ describe("GameRoom after a map-storage restart", () => {
         expect(http.mock.invocationCallOrder[0]).toBeLessThan(sync.mock.invocationCallOrder[0]);
         expect(http.mock.invocationCallOrder[1]).toBeGreaterThan(sync.mock.invocationCallOrder[0]);
         expect(sync.mock.calls[0][0].mapKey).toBe(wamUrl);
+        const metadata = sync.mock.calls[0][1] as Metadata;
+        expect(metadata.get("x-wam-sha256")).toEqual([createHash("sha256").update(JSON.stringify(open)).digest("hex")]);
         expect(http.mock.calls[0][0]).toBe("http://storage:3000/lobby/map.wam?tenant=acme");
         expect(http.mock.calls[1][0]).toMatch(/^http:\/\/storage:3000\/lobby\/map\.wam\?tenant=acme&.+/);
+        expect(http.mock.calls[1][0]).not.toContain("_wamCheck");
 
         await manager.getOrCreateRoom(roomId);
         expect(http.mock.calls[3][0]).not.toBe(http.mock.calls[1][0]);

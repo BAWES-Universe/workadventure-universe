@@ -379,7 +379,7 @@ export class UploadController {
                         // TODO: create a "stream" version of this method to avoid loading the whole file in memory
                         if (ifNoneMatch === "*") {
                             if (
-                                mapsManager.getGameMap(virtualPath) ||
+                                (await mapsManager.hasResidentMap(virtualPath)) ||
                                 !(await this.fileSystem.writeStringAsFileIfAbsent(virtualPath, content))
                             ) {
                                 res.status(412).send("File already exists.");
@@ -421,6 +421,24 @@ export class UploadController {
         );
     }
 
+    // Deferred confirmation must not keep the HTTP request or response alive.
+    private patchNotifications(wamUrl: string, domain: string, filePath: string, wam: WAMFileFormat) {
+        const notify = () => {
+            uploadDetector.refresh(wamUrl).catch((err) => {
+                console.error(`[${new Date().toISOString()}]`, err);
+                Sentry.captureException(err);
+            });
+            return this.mapListService.updateWAMFileInCache(domain, filePath, wam);
+        };
+        const notifyLater = () => {
+            notify().catch((err) => {
+                console.error("Failed to update the map list after PATCH", err);
+                Sentry.captureException(err);
+            });
+        };
+        return { notify, notifyLater };
+    }
+
     private patch() {
         /**
          * This endpoint is used to patch aany WAM file using the JSON Patch notation.
@@ -446,6 +464,7 @@ export class UploadController {
                     // A PATCH is never a create, even if a cached copy outlived the file.
                     const version = {};
                     const stored = await this.fileSystem.readFileAsString(virtualPath, version);
+                    mapsManager.reconcilePendingPatch(virtualPath, stored);
                     const source =
                         mapsManager.getUnsavedWam(virtualPath, stored) ?? (JSON.parse(stored) as WAMFileFormat);
                     const operations = req.body as Operation[];
@@ -476,25 +495,35 @@ export class UploadController {
                         return;
                     }
 
-                    await this.fileSystem.writeStringAsFile(virtualPath, patchedContentString, version);
-                    mapsManager.clearAfterUpload(virtualPath);
+                    const { notify, notifyLater } = this.patchNotifications(
+                        this.getFullUrlFromRequest(req),
+                        req.hostname,
+                        filePath,
+                        result.value
+                    );
 
-                    uploadDetector.refresh(this.getFullUrlFromRequest(req)).catch((err) => {
-                        console.error(`[${new Date().toISOString()}]`, err);
-                        Sentry.captureException(err);
-                    });
+                    try {
+                        await this.fileSystem.writeStringAsFile(virtualPath, patchedContentString, version);
+                    } catch (error) {
+                        if (!("etag" in version)) throw error;
+                        // S3 may have committed the conditional write before the connection failed.
+                        // Confirm the exact bytes under the edit lock. Never repeat the write here.
+                        let current: string;
+                        try {
+                            current = await this.fileSystem.readFileAsString(virtualPath);
+                        } catch (readError) {
+                            mapsManager.markPendingPatch(virtualPath, patchedContentString, notifyLater);
+                            Sentry.captureException(readError);
+                            throw error;
+                        }
+                        if (current !== patchedContentString) throw error;
+                    }
+                    mapsManager.clearAfterUpload(virtualPath);
 
                     // A cache rebuild can outlast Orbit's timeout. Acknowledge a durable map switch
                     // immediately, while keeping refreshes ordered with the other writes.
-                    const refresh = this.mapListService.updateWAMFileInCache(req.hostname, filePath, result.value);
-                    if (!linkOnly) {
-                        await refresh;
-                    } else {
-                        refresh.catch((err) => {
-                            console.error("Failed to update the map list after PATCH", err);
-                            Sentry.captureException(err);
-                        });
-                    }
+                    if (linkOnly) notifyLater();
+                    else await notify();
                     res.json({ success: true });
                 });
             })().catch((e) => {
