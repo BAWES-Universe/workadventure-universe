@@ -24,7 +24,7 @@ import { EventStatus, RoomEvent } from "matrix-js-sdk";
 import type { ChatMessage } from "../../ChatConnection";
 import { selectedChatMessageToReply } from "../../../Stores/ChatStore";
 import { MatrixChatRoom } from "../MatrixChatRoom";
-import { startBrickHello } from "../../../Bricks/BrickFirstOpen";
+import { heldBrickWords, startBrickHello } from "../../../Bricks/BrickFirstOpen";
 
 function roomSending(sendMessage = vi.fn(() => Promise.resolve({ event_id: "$sent" }))) {
     const room = Object.create(MatrixChatRoom.prototype) as MatrixChatRoom;
@@ -98,6 +98,42 @@ describe("a message the chat server confirms (what was written while a Brick's c
         await opening;
         await sending;
         expect(sendMessage).toHaveBeenCalledTimes(1);
+    });
+
+    it("shows the words while they wait for the Brick's first words, and asks before the tab is closed", async () => {
+        const { room, sendMessage } = roomSending();
+        let release: (status: "saved") => void = () => undefined;
+        const opening = startBrickHello(
+            room,
+            "@me:chat",
+            "brick",
+            () =>
+                new Promise<"saved">((resolve) => {
+                    release = resolve;
+                })
+        );
+        const closing = () => {
+            const event = new Event("beforeunload", { cancelable: true });
+            window.dispatchEvent(event);
+            return event.defaultPrevented;
+        };
+        const words = () => get(heldBrickWords(room)).map((line) => line.words);
+        expect(closing()).toBe(false);
+        room.sendMessage("typed");
+        const tapped = room.sendMessageConfirmed("tapped");
+        await new Promise<void>((resolve) => {
+            setTimeout(resolve, 20);
+        });
+        expect(words()).toEqual(["typed", "tapped"]);
+        expect(closing()).toBe(true);
+        release("saved");
+        await opening;
+        await tapped;
+        expect(words()).toEqual([]);
+        expect(closing()).toBe(false);
+        expect((sendMessage.mock.calls as unknown as [string, { body: string }][]).map((call) => call[1].body)).toEqual(
+            ["typed", "tapped"]
+        );
     });
 
     it("counts as sent when the server's copy came back by sync before the request failed", async () => {

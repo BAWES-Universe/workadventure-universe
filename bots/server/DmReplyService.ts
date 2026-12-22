@@ -543,7 +543,7 @@ export class DmReplyService extends BaseBehavior {
                 memory.startConversation(botId, playerId);
             }
             if (memory.getMemory(botId, playerId)?.userUuid !== person.uuid) withUuid.setUserUuid?.(botId, playerId, person.uuid, true);
-            if (found) memory.restoreOpening(botId, playerId, found, DM_SPACE_NAME, after);
+            if (found) memory.restoreOpening(botId, playerId, found, DM_SPACE_NAME, after, chatId);
             memory.setOpening(botId, playerId, chatId, 'failed' in read ? 'owed' : 'settled', after);
         }
         // "See what I can do" under a Brick's hello (#1995): fixed words, so no model is asked and nothing is counted. Both

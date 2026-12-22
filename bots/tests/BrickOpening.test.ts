@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { BRICK_HELLO, readOpening, saveOpening, withdrawOpening } from '../matrix/BrickOpening';
+import { MemoryCarryStore } from '../matrix/CarryRecords';
 import { MatrixDmBridge } from '../matrix/MatrixDmBridge';
 import type { MatrixEvent } from '../matrix/MatrixAppServiceRouter';
 import { ConversationMemory } from '../memory/ConversationMemory';
@@ -592,10 +593,95 @@ describe('the first event in a Brick chat', () => {
             memory.setOpening('berry', -1, replacement, 'owed');
             vi.advanceTimersByTime(1000);
             memory.addMessage('berry', -1, 'new one', 'person', 'matrix-dm');
-            memory.restoreOpening('berry', -1, words, 'matrix-dm', memory.openingAfter('berry', -1, replacement));
+            memory.restoreOpening('berry', -1, words, 'matrix-dm', memory.openingAfter('berry', -1, replacement), replacement);
             expect(memory.getMemory('berry', -1)?.conversationHistory.map((line) => line.message)).toEqual(['old two', words, 'new one']);
         } finally {
             vi.useRealTimers();
         }
+    });
+
+    /** The shared store with its real rules, and a person who has left the first chat and opened another */
+    function sharedCarries(deps: ReturnType<typeof setup>['deps']) {
+        const store = new MemoryCarryStore();
+        Object.assign(deps.rooms, {
+            claimCarry: (key: string, room: string) => store.claimCarry(key, room),
+            releaseCarry: (key: string) => store.releaseCarry(key),
+            markCarried: (key: string) => store.markCarried(key),
+            getCarriedIn: (key: string) => store.getCarriedIn(key),
+        });
+    }
+    function leaveForReplacement(client: ReturnType<typeof setup>['client'], deps: ReturnType<typeof setup>['deps']) {
+        client.getJoinedMembers.mockImplementation(async (_user: string, room: string) => (room === replacement ? [bot, alice] : [bot]));
+        deps.rooms.getDmRoomOf = async () => replacement;
+    }
+    const answer = (status: number) => Object.assign(new Error(String(status)), { response: { status } });
+
+    it.each([403, 429])('a part Matrix refused (%i) is not held to that chat: it goes to the chat the person opens next', async (status) => {
+        const { client, deps, carry, anotherServer } = setup();
+        sharedCarries(deps);
+        client.sendMessage.mockRejectedValueOnce(answer(status));
+        await expect(carry()).rejects.toThrow(String(status));
+        leaveForReplacement(client, deps);
+        expect(await anotherServer().carryGuestChat('berry', alice, 'guest-one', lines)).toBe('sent');
+        expect(client.sendMessage.mock.calls.map((call) => call[1])).toEqual([roomId, replacement]);
+    });
+    it('a send that got no answer holds the part to its chat, whatever a later try is told', async () => {
+        const { client, deps, carry, anotherServer } = setup();
+        sharedCarries(deps);
+        client.sendMessage.mockRejectedValueOnce(new Error('connection lost')).mockRejectedValueOnce(answer(403));
+        await expect(carry()).rejects.toThrow('connection lost');
+        await expect(carry()).rejects.toThrow('403');
+        leaveForReplacement(client, deps);
+        expect(await anotherServer().carryGuestChat('berry', alice, 'guest-one', lines)).toBe('wait');
+        expect(client.sendMessage).toHaveBeenCalledTimes(2);
+    });
+    it('a part already written is done once the Brick is no longer in that room, and waits while that cannot be told', async () => {
+        const { client, carry, history, anotherServer } = setup();
+        const joinedRooms = vi.fn().mockResolvedValue([roomId]);
+        Object.assign(client, { getJoinedRooms: joinedRooms });
+        history.push(first);
+        client.redactEvent.mockRejectedValueOnce(new Error('429'));
+        expect(await carry()).toBe('wait');
+        client.getJoinedMembers.mockRejectedValue(answer(403));
+        const ask = () => anotherServer().carryGuestChat('berry', alice, 'guest-one', lines);
+        // The room's members could not be read, but the Brick is still in it: asked again
+        expect(await ask()).toBe('wait');
+        joinedRooms.mockResolvedValue([]);
+        expect(await ask()).toBe('sent');
+        expect(client.sendMessage).toHaveBeenCalledTimes(1);
+    });
+    it('remembers a chat’s greeting once, even when the note that it was settled is lost', () => {
+        const memory = new ConversationMemory();
+        const restore = (room: string) => memory.restoreOpening('berry', -1, words, 'matrix-dm', memory.openingAfter('berry', -1, room), room);
+        restore(roomId);
+        memory.addMessage('berry', -1, 'q', 'person', 'matrix-dm');
+        restore(roomId);
+        expect(memory.getMemory('berry', -1)?.conversationHistory.map((line) => line.message)).toEqual([words, 'q']);
+    });
+    it('never makes a reply wait long for the read-back, and reads only a few pages for it', async () => {
+        vi.useFakeTimers();
+        try {
+            const client = { getOldestMessages: vi.fn(() => new Promise<MatrixEvent[]>(() => undefined)) };
+            const read = readOpening(client, room);
+            await vi.advanceTimersByTimeAsync(2000);
+            expect(await read).toEqual({ failed: true });
+            expect(client.getOldestMessages).toHaveBeenCalledWith(bot, roomId, 8, expect.anything(), 3);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+    it('takes no late greeting back while the Brick’s chat is being cleared, and looks again later', async () => {
+        const { client, deps, bridge, history } = setup();
+        history.push(theirs, first);
+        const clearing = (bridge as unknown as { clearingRooms: Map<string, number> }).clearingRooms;
+        let read: unknown;
+        deps.reply.mockImplementation(async (...args: unknown[]) => {
+            clearing.set('berry', 1);
+            read = await (args[4] as { savedHello: () => Promise<unknown> }).savedHello();
+            return null;
+        });
+        await bridge.onEvent({ type: 'm.room.message', event_id: '$q', room_id: roomId, sender: alice, origin_server_ts: Date.now(), content: { msgtype: 'm.text', body: 'q' } });
+        await vi.waitFor(() => expect(read).toEqual({ failed: true }));
+        expect(client.redactEvent).not.toHaveBeenCalled();
     });
 });

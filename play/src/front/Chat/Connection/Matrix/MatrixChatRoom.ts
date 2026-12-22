@@ -54,7 +54,7 @@ import {
     STARTER_KEY,
     type BrickOffer,
 } from "../../Bricks/Brick";
-import { pendingBrickHello } from "../../Bricks/BrickFirstOpen";
+import { waitForBrickHello } from "../../Bricks/BrickFirstOpen";
 import { selectedRoomStore } from "../../Stores/SelectRoomStore";
 import { gameManager } from "../../../Phaser/Game/GameManager";
 import { localUserStore } from "../../../Connection/LocalUserStore";
@@ -1054,7 +1054,7 @@ export class MatrixChatRoom
      * starter it was, so the bot server answers that one with its fixed words instead of asking the AI.
      */
     async sendStarter(message: string, starter: string): Promise<void> {
-        const hello = pendingBrickHello(this);
+        const hello = waitForBrickHello(this, message);
         if (hello) await hello;
         await this.matrixRoom.client.sendMessage(this.matrixRoom.roomId, {
             body: message,
@@ -1110,14 +1110,14 @@ export class MatrixChatRoom
      * A Brick's saved first words go in before anything the person sends (a link from "Send to…" included). A deep link can select a
      * room and send in one turn, so the room's timeline gets one turn to start the opening before this looks for it.
      */
-    private async waitForBrickOpening(): Promise<void> {
+    private async waitForBrickOpening(words: string): Promise<void> {
         if (this.type === "direct") await tick();
-        const hello = pendingBrickHello(this);
+        const hello = waitForBrickHello(this, words);
         if (hello) await hello;
     }
 
     sendMessage(message: string) {
-        const hello = pendingBrickHello(this);
+        const hello = waitForBrickHello(this, message);
         // Snapshot the reply before waiting, so changing rooms cannot attach a later reply target.
         const reply = hello && get(selectedChatMessageToReply);
         const content = this.getMessageContent(message);
@@ -1151,7 +1151,7 @@ export class MatrixChatRoom
      * chat was still being made, which must go once and in order, and show as sent only when they did.
      */
     async sendMessageConfirmed(message: string, pick?: CardPick): Promise<void> {
-        await this.waitForBrickOpening();
+        await this.waitForBrickOpening(message);
         // Plain words: a reply picked in another chat (the composer's reply target is global) is not this message's
         // The send's own transaction id: the event the chat keeps for it is found by this, never by its words
         const txnId = this.matrixRoom.client.makeTxnId();
@@ -1205,7 +1205,7 @@ export class MatrixChatRoom
         const onEcho = (event: MatrixEvent) => {
             if (event.getTxnId() === txnId) local = event;
         };
-        await this.waitForBrickOpening();
+        await this.waitForBrickOpening(message);
         this.matrixRoom.on(RoomEvent.LocalEchoUpdated, onEcho);
         try {
             // Plain words: a reply picked in another chat (the composer's reply target is global) is not this message's
@@ -1435,7 +1435,7 @@ export class MatrixChatRoom
 
     /** One after the other, in the order given. A refused one is logged and the rest still go. */
     private async sendInOrder(contents: Record<string, unknown>[]): Promise<void> {
-        const hello = pendingBrickHello(this);
+        const hello = waitForBrickHello(this, contents.map((content) => String(content.body)).join("\n"));
         if (hello) await hello;
         for (const content of contents) {
             try {
@@ -1620,7 +1620,7 @@ export class MatrixChatRoom
      * the SDK refuses every later send in the room while one stands there), so it is sent again as it is, under its own id, and not made anew.
      */
     private async sendForwardEvent(content: RoomMessageEventContent, transactionId: string): Promise<void> {
-        const hello = pendingBrickHello(this);
+        const hello = waitForBrickHello(this, content.body);
         if (hello) await hello;
         const { client, roomId } = this.matrixRoom;
         const unsent = this.matrixRoom
@@ -1642,7 +1642,7 @@ export class MatrixChatRoom
     }
 
     private async postFile(file: File, voice?: VoiceNoteDetails, plain = false) {
-        const hello = pendingBrickHello(this);
+        const hello = waitForBrickHello(this, file.name);
         if (hello) await hello;
         return this.matrixRoom.client.sendMessage(
             this.matrixRoom.roomId,

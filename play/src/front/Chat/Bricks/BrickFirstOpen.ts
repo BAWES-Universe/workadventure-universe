@@ -1,3 +1,5 @@
+import { writable, type Readable, type Writable } from "svelte/store";
+
 export type BrickHelloStatus = "saved" | "existing" | "wait" | "unavailable";
 
 type Opening = {
@@ -70,6 +72,46 @@ export function startBrickHello(
 export function pendingBrickHello(room: object): Promise<void> | undefined {
     const opening = openings.get(room);
     return opening?.pending ? opening.done : undefined;
+}
+
+/** What the person said while the Brick's first words were on their way: shown as being sent until it really is. */
+export type HeldWords = { id: string; words: string; at: Date };
+
+const held = new WeakMap<object, Writable<HeldWords[]>>();
+let holding = 0;
+let made = 0;
+
+function heldIn(room: object): Writable<HeldWords[]> {
+    let lines = held.get(room);
+    if (!lines) {
+        lines = writable<HeldWords[]>([]);
+        held.set(room, lines);
+    }
+    return lines;
+}
+
+export function heldBrickWords(room: object): Readable<readonly HeldWords[]> {
+    return heldIn(room);
+}
+
+// The words are only on this page until they go, so closing it asks first
+function askBeforeLeaving(event: BeforeUnloadEvent): void {
+    event.preventDefault();
+    event.returnValue = "";
+}
+
+/** The barrier for one send: the words are kept where the chat shows them until the wait ends. Undefined when there is none. */
+export function waitForBrickHello(room: object, words: string): Promise<void> | undefined {
+    const hello = pendingBrickHello(room);
+    if (!hello) return undefined;
+    const lines = heldIn(room);
+    const line = { id: `brick-held:${++made}`, words, at: new Date() };
+    lines.update((all) => [...all, line]);
+    if (holding++ === 0) window.addEventListener("beforeunload", askBeforeLeaving);
+    return hello.then(() => {
+        lines.update((all) => all.filter((other) => other !== line));
+        if (--holding === 0) window.removeEventListener("beforeunload", askBeforeLeaving);
+    });
 }
 
 /** The sender comes from the original Matrix event, never a name or ID inside the message. */

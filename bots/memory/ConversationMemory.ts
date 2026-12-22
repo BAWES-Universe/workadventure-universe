@@ -42,6 +42,8 @@ export function joinOpenings(...copies: Array<Openings | undefined>): Openings |
 const DEFAULT_HISTORY_WINDOW = 20;
 
 export interface ConversationMessage {
+    /** On a Brick's saved greeting: the direct chat (room) it opened, so it is remembered once however often it is read. */
+    openingOf?: string;
     message: string;
     sender: 'bot' | 'person';
     timestamp: number;
@@ -1142,19 +1144,19 @@ export class ConversationMemory {
     /**
      * Puts a Brick's saved greeting in where it was said: after what had been said with this person before that chat's first turn
      * (`after`), and before everything since, without counting it as a conversation or a meeting (the turn that follows decides
-     * that). Like any line it drops off when the history is full of newer ones.
+     * that). The line names its chat, so the greeting is kept once even when the note that it was settled is lost (a stale copy
+     * saved by another server). Like any line it drops off when the history is full of newer ones.
      */
-    restoreOpening(botId: string, playerId: number, words: string, spaceName: string, after: number): void {
+    restoreOpening(botId: string, playerId: number, words: string, spaceName: string, after: number, roomId: string): void {
         const memory = this.getOrCreateMemory(botId, playerId);
-        const message = this.hiddenBotMessage(words);
         const history = memory.conversationHistory;
+        if (history.some((line) => line.openingOf === roomId)) return;
+        const message = this.hiddenBotMessage(words);
         const found = history.findIndex((line) => line.timestamp > after);
         const next = history[found];
-        // Kept once: it is already what was said first after that point
-        if (next && next.sender === 'bot' && next.spaceName === spaceName && next.message === message) return;
         const timestamp = Math.max(after + 1, next ? next.timestamp - 1 : Date.now());
         const heard = this.heardIn(botId, playerId, spaceName, 'bot');
-        history.splice(next ? found : history.length, 0, { message, sender: 'bot', timestamp, spaceName, ...(heard ? { heard } : {}) });
+        history.splice(next ? found : history.length, 0, { message, sender: 'bot', timestamp, spaceName, openingOf: roomId, ...(heard ? { heard } : {}) });
         const keep = this.historyLimit(botId);
         while (history.length > keep) history.shift();
         memory.lastUpdated = Date.now();

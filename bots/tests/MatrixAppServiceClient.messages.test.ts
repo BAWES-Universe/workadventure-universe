@@ -103,6 +103,13 @@ describe('MatrixAppServiceClient.getOldestMessages', () => {
         await expect(client.getOldestMessages(USER, ROOM, 1)).rejects.toThrow(/not read to its beginning/);
         expect(http.get.mock.calls.length).toBeLessThanOrEqual(40);
     });
+
+    it('reads no more pages than the caller allows', async () => {
+        let n = 0;
+        http.get.mockImplementation(async () => ({ data: { chunk: [], end: `tok${++n}` } }));
+        await expect(client.getOldestMessages(USER, ROOM, 1, undefined, 3)).rejects.toMatchObject({ name: 'HistoryTooLong' });
+        expect(http.get).toHaveBeenCalledTimes(3);
+    });
 });
 
 describe('MatrixAppServiceClient.sendMessage hides credentials', () => {

@@ -77,14 +77,35 @@ async function arrivedLate(client: Reader, room: Room, eventId: string, txn: str
     return true;
 }
 
+/** A reply waits for the read-back this long at most, and the read-back goes back through this many pages of the history at most. */
+const READ_BACK_MS = 2000;
+const READ_BACK_PAGES = 3;
+
+/**
+ * The saved greeting of a chat, for the reply that is about to be made: never a long wait for it. A read that takes too long counts
+ * as one that could not be made (asked again next turn); a history too long for its few pages has its greeting far behind what the
+ * Brick remembers, so it is settled as none.
+ */
+export async function readOpening(client: FirstReader, room: Room, withdraw?: Withdraw): Promise<OpeningRead> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<OpeningRead>((resolve) => {
+        timer = setTimeout(() => resolve({ failed: true }), READ_BACK_MS);
+    });
+    try {
+        return await Promise.race([lookForOpening(client, room, withdraw), late]);
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
 // Take the original event, never a later template or text supplied by the person.
 // A carried chat, a redaction, a message from another member or an edit is not an opening, and neither is a greeting that
 // something was said before (the same rule that takes it back, so the Brick never remembers a greeting the chat does not keep).
-export async function readOpening(client: FirstReader, room: Room, withdraw?: Withdraw): Promise<OpeningRead> {
+async function lookForOpening(client: FirstReader, room: Room, withdraw?: Withdraw): Promise<OpeningRead> {
     if (!room.alone()) return { words: undefined };
     try {
         // The room's very first words, wherever the history has got to since (the newest ones say nothing about what came first)
-        const oldest = await client.getOldestMessages(room.bot, room.roomId, 8, { types: SPOKEN_TYPES });
+        const oldest = await client.getOldestMessages(room.bot, room.roomId, 8, { types: SPOKEN_TYPES }, READ_BACK_PAGES);
         const first = oldest[0];
         const content = first?.content;
         if (!isGreeting(first, room.bot)) {

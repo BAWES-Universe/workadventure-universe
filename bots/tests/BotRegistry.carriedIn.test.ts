@@ -14,6 +14,19 @@ function fakeRedis() {
         hGet: async (key: string, field: string) => at(key).get(field),
         hGetAll: async (key: string) => Object.fromEntries(at(key)),
         pExpire: async (key: string, ms: number) => void lasting.set(key, ms),
+        // What the two scripts do (claim and release), each in one step as Redis runs a script
+        eval: async (script: string, { keys: [key], arguments: args }: { keys: string[]; arguments: string[] }) => {
+            const hash = at(key);
+            if (script.includes('HSETNX')) {
+                if (!hash.has('room')) hash.set('room', args[0]);
+                if (hash.get('room') === args[0]) hash.set('open', String(Number(hash.get('open') ?? 0) + 1));
+                lasting.set(key, Number(args[1]));
+                return hash.get('room');
+            }
+            hash.set('open', String(Number(hash.get('open') ?? 0) - 1));
+            if (Number(hash.get('open')) <= 0 && !hash.has('written')) hashes.delete(key);
+            return 0;
+        },
     };
 }
 
@@ -33,5 +46,24 @@ describe('where a part of a carried guest chat goes', () => {
         expect(await two.getCarriedIn('k')).toEqual({ roomId: '!first:x', written: true });
         // Longer than a device keeps an unacknowledged chat around
         expect([...redis.lasting.values()]).toEqual([365 * 24 * 60 * 60 * 1000]);
+    });
+
+    it.each([
+        ['the shared store', () => fakeRedis()],
+        ['no shared store', () => undefined],
+    ])('drops a claim only when every send made under it was certainly not taken, with %s', async (_name, store) => {
+        const registry = registryWith(store());
+        await registry.claimCarry('k', '!first:x');
+        await registry.claimCarry('k', '!first:x');
+        // Another chat is told where the part is, and nothing is counted for it
+        expect(await registry.claimCarry('k', '!second:x')).toBe('!first:x');
+        await registry.releaseCarry('k');
+        expect(await registry.getCarriedIn('k')).toEqual({ roomId: '!first:x', written: false });
+        await registry.releaseCarry('k');
+        expect(await registry.getCarriedIn('k')).toBeNull();
+        expect(await registry.claimCarry('k', '!second:x')).toBe('!second:x');
+        await registry.markCarried('k');
+        await registry.releaseCarry('k');
+        expect(await registry.getCarriedIn('k')).toEqual({ roomId: '!second:x', written: true });
     });
 });

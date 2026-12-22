@@ -278,13 +278,19 @@ export class MatrixAppServiceClient {
     /**
      * The first messages a room ever had, oldest first, read as a bot that is in it. `filter` as for `getRecentMessages` (also `not_senders`).
      * Not a forward read from the start (a homeserver may answer `dir=f` with no start token from the end of the room): the history is read backwards
-     * to its beginning, keeping only the oldest `limit` matching messages. A history that cannot be read to its beginning within `MESSAGES_PAGE_CAP`
+     * to its beginning, keeping only the oldest `limit` matching messages. A history that cannot be read to its beginning within `maxPages`
      * pages throws, so "not there" is never said about a read that did not finish.
      */
-    async getOldestMessages(userId: string, roomId: string, limit = 8, filter?: { types?: string[]; senders?: string[]; not_senders?: string[] }): Promise<MatrixEvent[]> {
+    async getOldestMessages(
+        userId: string,
+        roomId: string,
+        limit = 8,
+        filter?: { types?: string[]; senders?: string[]; not_senders?: string[] },
+        maxPages = MESSAGES_PAGE_CAP
+    ): Promise<MatrixEvent[]> {
         let found: MatrixEvent[] = [];
         let from: string | undefined;
-        for (let page = 0; page < MESSAGES_PAGE_CAP; page++) {
+        for (let page = 0; page < maxPages; page++) {
             // eslint-disable-next-line no-await-in-loop
             const response = await this.http.get(`/_matrix/client/v3/rooms/${encodeURIComponent(roomId)}/messages`, {
                 params: { user_id: userId, dir: 'b', limit: 100, ...(from ? { from } : {}), ...(filter ? { filter: JSON.stringify(filter) } : {}) },
@@ -297,7 +303,7 @@ export class MatrixAppServiceClient {
             from = end;
         }
         // Named, because asking again cannot change it: a caller that only tidies the start of a room may let it be
-        const tooLong = new Error(`Matrix history of ${roomId} was not read to its beginning in ${MESSAGES_PAGE_CAP} pages`);
+        const tooLong = new Error(`Matrix history of ${roomId} was not read to its beginning in ${maxPages} pages`);
         tooLong.name = 'HistoryTooLong';
         throw tooLong;
     }

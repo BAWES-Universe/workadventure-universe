@@ -129,9 +129,10 @@
         guestStartersCard,
     } from "../../Bricks/GuestBrick";
     import { guestChatCarrying } from "../../Bricks/GuestBrickCarry";
-    import { drawnGuestChats } from "../../Bricks/GuestBrickMessages";
+    import { drawnGuestChats, localMessage } from "../../Bricks/GuestBrickMessages";
     import { bringGuestChatInto, guestBrickShownAt } from "../../Bricks/GuestBrickStore";
     import { prepareBrickHello } from "../../Bricks/BrickChat";
+    import { heldBrickWords } from "../../Bricks/BrickFirstOpen";
     import { brickChatLinks } from "../../Bricks/BrickChatLink";
     import KeySheetHost from "../../Bricks/Apps/KeySheetHost.svelte";
     import { botApiService } from "../../../external-modules/bots/services/BotApiService";
@@ -673,6 +674,12 @@
     $: if (matrixRoom && room.type === "direct" && $members && !$messages.length && !$guestChatCarrying) {
         void prepareBrickHello(matrixRoom);
     }
+    // What the person says during that wait is shown as being sent, like any message on its way
+    $: heldWords = matrixRoom ? heldBrickWords(matrixRoom) : readable([]);
+    $: heldMessages = $heldWords.map((line) => ({
+        ...localMessage({ id: line.id, sender: undefined, mine: true, text: line.words, at: line.at }),
+        sending: readable(true),
+    }));
     // Keep the preview and starters while the server joins or is unavailable. The first Matrix event replaces it.
     $: brickChatEmpty =
         ownBrick !== undefined &&
@@ -1886,6 +1893,11 @@
                                 </div>
                             {/if}
                         {/if}
+                    </li>
+                {/each}
+                {#each heldMessages as message (message.id)}
+                    <li class="last:pb-3" data-testid="brickHeld">
+                        <Message {message} plain />
                     </li>
                 {/each}
                 {#if botLeftLine}
