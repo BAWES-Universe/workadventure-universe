@@ -8,7 +8,12 @@ import { hasS3Bucket } from "./S3Client";
  * The returned value never starts with "/".
  */
 export function mapPath(filePath: string, req: Request): string {
-    return mapPathUsingDomain(filePath, req.headers["x-forwarded-host"]?.toString() ?? req.hostname);
+    return mapPathUsingDomain(filePath, storageDomain(req));
+}
+
+/** The host component used to namespace both map files and their generated map list. */
+export function storageDomain(req: Request): string {
+    return req.headers["x-forwarded-host"]?.toString() ?? req.hostname;
 }
 
 export function mapPathUsingDomainWithPrefix(filePath: string, domain: string): string {

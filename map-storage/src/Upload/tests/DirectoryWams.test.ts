@@ -40,6 +40,7 @@ describe("folder changes and unsaved edits", () => {
     let server: Server;
     let directory: string;
     let disk: DiskFileSystem;
+    let mapList: MapListService;
     let url: string;
     const updateWAMFileInCache = vi.fn().mockResolvedValue(undefined);
     beforeEach(async () => {
@@ -51,7 +52,7 @@ describe("folder changes and unsaved edits", () => {
         vi.spyOn(fileSystem, "isFile").mockImplementation(disk.isFile.bind(disk));
         const app = express();
         app.use(express.json());
-        const mapList = new MapListService(disk, new WebHookService(undefined));
+        mapList = new MapListService(disk, new WebHookService(undefined));
         vi.spyOn(mapList, "updateWAMFileInCache").mockImplementation(updateWAMFileInCache);
         new UploadController(app, disk, mapList);
         server = app.listen(0, "127.0.0.1");
@@ -211,7 +212,16 @@ describe("folder changes and unsaved edits", () => {
         };
         const s3 = new S3FileSystem({ send } as unknown as S3, "bucket");
         vi.spyOn(disk, "deleteFiles").mockImplementationOnce(s3.deleteFiles.bind(s3));
-        expect((await fetch(url + "/rooms/a/", { method: "DELETE" })).status).toBe(500);
+        const queueRemovalRepairs = vi.spyOn(mapList, "queueRemovalRepairs");
+        expect(
+            (
+                await fetch(url + "/rooms/a/", {
+                    method: "DELETE",
+                    headers: { "X-Forwarded-Host": "maps.example.test" },
+                })
+            ).status
+        ).toBe(500);
+        expect(queueRemovalRepairs).toHaveBeenCalledWith("maps.example.test", [key]);
         expect(mapsManager.getLoadedMaps()).toEqual([retained]);
         vi.spyOn(disk, "writeStringAsFile").mockRejectedValueOnce(new Error("list offline"));
         const read = vi.spyOn(disk, "readFileAsString");

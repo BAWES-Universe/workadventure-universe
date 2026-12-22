@@ -20,7 +20,7 @@ import * as Sentry from "@sentry/node";
 import bodyParser from "body-parser";
 import type { ITiledMap } from "@workadventure/tiled-map-type-guard";
 import axios from "axios";
-import { mapPath } from "../Services/PathMapper";
+import { mapPath, storageDomain } from "../Services/PathMapper";
 import { atOrBelow, editionLocks, withDirectoryChange } from "../Services/EditionLocks";
 import { hasS3Bucket } from "../Services/S3Client";
 import { ENTITY_COLLECTION_URLS, MAX_UNCOMPRESSED_SIZE, WAM_TEMPLATE_URL } from "../Enum/EnvironmentVariable";
@@ -207,7 +207,7 @@ export class UploadController {
                         .map((zipEntry) => zipEntry.path);
 
                     // Delete all files in the given filesystem (disk or s3) with the exception of some .wam files
-                    await this.removeDirectory(virtualDirectory, req.hostname, filesPathsFromZip);
+                    await this.removeDirectory(virtualDirectory, storageDomain(req), filesPathsFromZip);
 
                     const promises: Promise<void>[] = [];
                     const wamToPurge: string[] = [];
@@ -254,7 +254,7 @@ export class UploadController {
                             Sentry.captureException(err);
                         });
                     }
-                    await this.mapListService.generateCacheFile(req.hostname);
+                    await this.mapListService.generateCacheFile(storageDomain(req));
 
                     res.send("File successfully uploaded.");
                 });
@@ -395,7 +395,7 @@ export class UploadController {
                                 console.error(`[${new Date().toISOString()}]`, err);
                                 Sentry.captureException(err);
                             });
-                            await this.mapListService.updateWAMFileInCache(req.hostname, filePath, wamFile);
+                            await this.mapListService.updateWAMFileInCache(storageDomain(req), filePath, wamFile);
                         }
 
                         res.send("File successfully uploaded.");
@@ -497,7 +497,7 @@ export class UploadController {
 
                     const { notify, notifyLater } = this.patchNotifications(
                         this.getFullUrlFromRequest(req),
-                        req.hostname,
+                        storageDomain(req),
                         filePath,
                         result.value
                     );
@@ -790,10 +790,10 @@ export class UploadController {
                         Sentry.captureException(err);
                     });
                 } else {
-                    await this.removeDirectory(virtualPath, req.hostname);
+                    await this.removeDirectory(virtualPath, storageDomain(req));
                 }
 
-                await this.mapListService.generateCacheFile(req.hostname);
+                await this.mapListService.generateCacheFile(storageDomain(req));
 
                 res.sendStatus(204);
             })().catch((e) => {
@@ -853,7 +853,7 @@ export class UploadController {
                     await this.fileSystem.move(virtualPath, newVirtualPath);
                 });
                 if (res.headersSent) return;
-                await this.mapListService.generateCacheFile(req.hostname);
+                await this.mapListService.generateCacheFile(storageDomain(req));
                 res.sendStatus(200);
             })().catch((e) => {
                 console.error(`[${new Date().toISOString()}]`, e);
@@ -895,7 +895,7 @@ export class UploadController {
                 }
 
                 await this.fileSystem.copy(virtualPath, newVirtualPath);
-                await this.mapListService.generateCacheFile(req.hostname);
+                await this.mapListService.generateCacheFile(storageDomain(req));
                 res.sendStatus(201);
             })().catch((e) => {
                 console.error(`[${new Date().toISOString()}]`, e);
@@ -940,15 +940,15 @@ export class UploadController {
         this.app.get("/maps", (req, res, next) => {
             (async () => {
                 try {
-                    const parsedCacheFile = await this.mapListService.readCacheFile(req.hostname);
+                    const parsedCacheFile = await this.mapListService.readCacheFile(storageDomain(req));
                     res.json(parsedCacheFile);
                     return;
                 } catch (e) {
                     if (e instanceof FileNotFoundError || e instanceof ZodError) {
                         // No cache file or invalid cache file? What the hell? Let's try to regenerate the cache file
-                        await this.mapListService.generateCacheFile(req.hostname);
+                        await this.mapListService.generateCacheFile(storageDomain(req));
                         // Now that the cache file is generated, let's retry serving the file.
-                        const parsedCacheFile = await this.mapListService.readCacheFile(req.hostname);
+                        const parsedCacheFile = await this.mapListService.readCacheFile(storageDomain(req));
                         res.json(parsedCacheFile);
                         return;
                     }
