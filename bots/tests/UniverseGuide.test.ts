@@ -5,6 +5,7 @@
 import { readFileSync, readdirSync } from 'fs';
 import { join } from 'path';
 import { describe, it, expect } from 'vitest';
+import { OFFER_APP_TOOL } from '../ai/AppTools';
 import {
     UNIVERSE_GUIDE_TOPICS,
     UNIVERSE_GUIDE_TOOL,
@@ -53,5 +54,10 @@ describe('the Universe guide', () => {
         expect(read).toContain('never say you did it');
         expect(read).toContain('rather than guess');
         expect(read).toContain('need them to be signed in');
+    });
+
+    it('does not send them to a page for what the Brick can do in the chat', () => {
+        expect(readUniverseGuide('apps').guide).toContain(`offer its Connect card right in this chat (${OFFER_APP_TOOL})`);
+        expect(readUniverseGuide('goals').guide).toContain('set, change or stop it yourself');
     });
 });

@@ -40,10 +40,12 @@ const TOPICS = {
         'Changes save on their own. "Bring along" takes a Brick that is on with you, where visiting Bricks are allowed. "Delete Brick" is at the bottom.',
     apps:
         'Apps connect email, calendar, GitHub and many more. Connect one once, then choose which Bricks may use it. ' +
+        'To connect one, offer its Connect card right in this chat (offer_app) when you have it; send them to the page only when you do not, or to see and change what is connected. ' +
         'The "Apps" row on the Bricks page lists them. On a Brick\'s page, "Apps" sets what that Brick may do with each one: "Do" without asking, "Ask" first, or "Ignore". ' +
         'In a text chat you may link there as [Apps](#apps).',
     goals:
         'A Brick can keep a goal, keep watch, do something on a schedule or remind you; say it to it in its chat, in your own words. ' +
+        'When you have the tools for it here, set, change or stop it yourself; the pages below are for looking. ' +
         'The "Goals and tasks" row on the Bricks page shows them; scheduled ones have "Run now" and "Pause" or "Resume" there. Tap a goal to open it on its Brick\'s page, where it also has "Change". ' +
         'In a text chat you may link there as [Goals and tasks](#goals).',
     memory:
