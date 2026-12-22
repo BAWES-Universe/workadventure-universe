@@ -62,6 +62,7 @@ describe("the fixed words of a person's own Brick", () => {
         expect(card.question?.choices.map((choice) => choice.label)).toEqual([
             "Brief you every morning",
             "Keep watch on a price",
+            "Do a form or a booking for you",
             "Work toward a goal with you",
             "Write something with you",
             "Read a web page for you",
@@ -72,13 +73,15 @@ describe("the fixed words of a person's own Brick", () => {
             expect(choice.line).toBeTruthy();
             expect(brickIdeaWords(choice.id, LL)).toBeTruthy();
         }
-        expect(card.question?.choices.slice(0, 3).map((choice) => choice.line)).toEqual([
+        expect(card.question?.choices.slice(0, 4).map((choice) => choice.line)).toEqual([
             "Your day and the weather, at 7:30 on workdays",
             "Tell me what, and I'll say when it drops",
+            "Tell me which, and I'll do it on my computer",
             "Like a visa sorted before your trip",
         ]);
         expect(brickIdeaWords("brief", LL)).toBe("Brief me every morning.");
         expect(brickIdeaWords("watch", LL)).toBe("Keep watch on a price for me.");
+        expect(brickIdeaWords("form", LL)).toBe("Do a form or a booking for me.");
         expect(brickIdeaWords("goal", LL)).toBe("Work toward a goal with me.");
         expect(brickIdeaWords("write", LL)).toBe("Help me write something.");
         expect(brickIdeaWords("web", LL)).toBe("Read a web page for me.");
