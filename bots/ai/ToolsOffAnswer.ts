@@ -96,6 +96,11 @@ const shortIntro = (intro: string) => intro.length <= INTRO_MAX && !/\n[ \t]*\n/
 /** A tool's definition and not a call: its "parameters" is a schema. A call carries values. */
 const SCHEMA_PARAMETERS = /"parameters"\s*:\s*\{\s*"type"\s*:\s*"object"/i;
 
+/** Words before a JSON value that introduce it as an example. "Here you go:" is not one. */
+const EXAMPLE_INTRO = /\b(?:examples?|for instance|e\.g\.|sample|looks? like|like this|shaped? like|format|structure)\b|مثال|مثلا/i;
+/** An explanation of the example's own keys ("the parameters object", `arguments`): an invented result does not talk about them. */
+const EXPLAINS_KEYS = /`(?:arguments|parameters|args|tool_calls)`|\b(?:arguments|parameters|args|tool_calls)\s+(?:field|key|object|property|array)\b/i;
+
 /** Where the JSON value that `text` opens with ends, or -1 when it never closes. A brace inside a string counts for nothing. */
 function jsonEnd(text: string): number {
     let depth = 0;
@@ -114,16 +119,22 @@ function jsonEnd(text: string): number {
 
 /**
  * A JSON example in a how-to answer, not a call: a tool's definition, or another App's tool (a name that can be an ordinary word, as
- * `search`) with a real explanation after it. Never when more call keys follow. A call to one of our own tools is held however much follows.
+ * `search`) with a real explanation after it, where the JSON sits in a code block, is introduced as an example, or has its keys explained.
+ * Length alone is not enough: models type a call and then invent its result. Never when more call keys follow. A call to one of our own
+ * tools is held however much follows.
  */
-function jsonExample(start: string): boolean {
+function jsonExample(intro: string, start: string): boolean {
     const end = jsonEnd(start);
     if (end === -1) return false;
     const value = start.slice(0, end);
-    const after = start.slice(end).replace(/^\s*```/, '').trim();
+    const rest = start.slice(end);
+    const after = rest.replace(/^\s*```/, '').trim();
     if (ARGUMENTS_KEY.test(after) || CALL_JSON_KEYS.test(after)) return false;
     if (SCHEMA_PARAMETERS.test(value)) return true;
-    return after.length > INTRO_MAX && ![...OWN_TOOLS].some((name) => value.includes(`"${name}"`));
+    if (after.length <= INTRO_MAX || [...OWN_TOOLS].some((name) => value.includes(`"${name}"`))) return false;
+    // An odd number of fences before the value's first bracket: it is inside a code block, which has to close after it
+    const fences = `${intro}${value.slice(0, value.search(/[[{]/))}`.split('```').length - 1;
+    return (fences % 2 === 1 && rest.includes('```')) || EXAMPLE_INTRO.test(intro) || EXPLAINS_KEYS.test(after);
 }
 
 /**
@@ -136,7 +147,7 @@ function jsonCall(text: string, toolNames: readonly string[]): boolean {
     const intro = text.slice(0, found.index);
     if (!shortIntro(intro)) return false;
     const start = text.slice(found.index);
-    if (jsonExample(start)) return false;
+    if (jsonExample(intro, start)) return false;
     // A known tool's name as a quoted value: a call to a tool this bot has. A JSON example of some other API's reply (an answer that
     // explains `tool_calls`) names no tool of ours and is an answer.
     const namesTool = (): boolean => {

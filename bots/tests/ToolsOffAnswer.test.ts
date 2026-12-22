@@ -109,6 +109,31 @@ describe("heldToolsOff", () => {
         }
     });
 
+    it("holds another App's call followed by a long invented result, and lets an example shown as one through", () => {
+        const names = [...NAMES, "search"];
+        const result = "Your track is ready: a bright 8-bit funk tune with a walking bass line and a short drum fill at the end. ".repeat(3);
+        const list = '{"tool_calls":[{"function":{"name":"generate_music","arguments":"{}"}}]}';
+        const call = '{"name":"generate_music","arguments":{"prompt":"funk"}}';
+        for (const text of [
+            `${call}\n\n${result}`,
+            `Here you go:\n${call}\n${result}`,
+            `${list}\n\n${result}`,
+            `${call}\n\n${result}\n\`\`\`\nnotes\n\`\`\``,
+            `\`\`\`json\n${call}\n${result}`,
+        ]) {
+            expect(heldToolsOff(text, names), text).toMatchObject({ reason: "written tool call" });
+        }
+        for (const text of [
+            `\`\`\`json\n${call}\n\`\`\`\n${result}`,
+            `\`\`\`json\n// the request\n${call}\n\`\`\`\n${result}`,
+            `A call looks like this:\n${list}\n\n${result}`,
+            `For example:\n${call}\n\n${result}`,
+            `${call}\n\nPut what you want made inside \`arguments\`. ${result}`,
+        ]) {
+            expect(heldToolsOff(text, names), text).toBeUndefined();
+        }
+    });
+
     it("holds what a continuation types or starts, and lets the rest of a page already under way through", () => {
         const page = "Here is your page:\n```html\n<!DOCTYPE html>\n<html>\n<head></head>\n";
         expect(heldContinuation(page, "<body>\n<h1>x</h1>\n</body>\n</html>\n```", NAMES)).toBeUndefined();
