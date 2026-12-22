@@ -4,9 +4,10 @@ import { botApiService } from "../../../external-modules/bots/services/BotApiSer
 import { localUserStore } from "../../../Connection/LocalUserStore";
 import { gameSceneStore } from "../../../Stores/GameSceneStore";
 import { setCallMicGate } from "../../../Space/CallMicGate";
-import { localVoiceIndicatorStore, requestedMicrophoneState } from "../../../Stores/MediaStore";
+import { localVoiceIndicatorStore } from "../../../Stores/MediaStore";
 import { botCallStore } from "./CallStore";
 import { createCallConnection, type CallSpaceLike } from "./CallConnection";
+import { callMicrophone } from "./CallMicrophone";
 import { createCallRuntime } from "./CallRuntime";
 import { nearbyNowFor } from "./NearbyNow";
 
@@ -48,11 +49,7 @@ export const callConnection = createCallConnection({
     },
     leaveSpace: (space) => (callScene ?? currentScene()).spaceRegistry.leaveSpace(space as never),
     setGate: setCallMicGate,
-    microphone: {
-        isOn: () => get(requestedMicrophoneState),
-        turnOn: () => requestedMicrophoneState.enableMicrophone(),
-        turnOff: () => requestedMicrophoneState.disableMicrophone(),
-    },
+    microphone: callMicrophone,
     now: () => Date.now(),
 });
 

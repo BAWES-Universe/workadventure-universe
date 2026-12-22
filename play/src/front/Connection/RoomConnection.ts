@@ -127,6 +127,7 @@ import {
 import { requestedScreenSharingState } from "../Stores/ScreenSharingStore";
 import { showWokaRefused } from "../Stores/WokaRefusedStore";
 import type { RefusedKind } from "../Stores/WokaRefusedStore";
+import { lookingInStore } from "../Home/LookIn";
 import { adminMessagesService } from "./AdminMessagesService";
 import { connectionManager } from "./ConnectionManager";
 import type {
@@ -138,7 +139,6 @@ import type {
     RoomJoinedMessageInterface,
     ViewportInterface,
 } from "./ConnexionModels";
-import { lookingInStore } from "../Home/LookIn";
 import { localUserStore } from "./LocalUserStore";
 import { ConnectionClosedError } from "./ConnectionClosedError";
 import { PingWatchdog } from "./PingWatchdog";

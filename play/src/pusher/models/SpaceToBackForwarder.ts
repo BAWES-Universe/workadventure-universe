@@ -5,8 +5,8 @@ import Debug from "debug";
 import { Color } from "@workadventure/shared-utils";
 
 import type { Socket } from "../services/SocketManager";
-import type { SocketData } from "./Websocket/SocketData";
 import { clientEventsEmitter } from "../services/ClientEventsEmitter";
+import type { SocketData } from "./Websocket/SocketData";
 import type { PartialSpaceUser, Space, SpaceUserExtended } from "./Space";
 
 const debug = Debug("space-to-back-forwarder");

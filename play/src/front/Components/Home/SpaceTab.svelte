@@ -3,6 +3,7 @@
     import type { UniverseRoomDescription, UniverseWorldDescription } from "@workadventure/messages";
     import LL from "../../../i18n/i18n-svelte";
     import { goToRoom } from "../../Home/HomeRooms";
+    import { openHomeTab } from "../../Home/HomeTabs";
     import { lookingInStore } from "../../Home/LookIn";
     import { openChat } from "../../Chat/openChat";
     import { navChat } from "../../Chat/Stores/ChatStore";
@@ -78,7 +79,7 @@
     function lineOf(room: UniverseRoomDescription, lookingIn: boolean): string | undefined {
         if (room.isCurrent) return lookingIn ? $LL.home.place.lookingIn() : $LL.home.place.youAreHere();
         if ((room.peopleNow ?? 0) > 0) return $LL.home.place.here(room.peopleNow ?? 0);
-        return room.description?.trim() || undefined;
+        return room.description?.trim() || (room.stars > 0 ? $LL.home.space.stars(room.stars) : undefined);
     }
 
     // One face for a person, however many tabs they have open.
@@ -98,6 +99,8 @@
 
     function editRoom() {
         analyticsClient.toggleMapEditor(true);
+        // The editor works on the map: nothing lies over it.
+        openHomeTab("map");
         mapEditorModeStore.switchMode(true);
     }
 
@@ -206,7 +209,7 @@
                                     {#if room.isCurrent || (room.peopleNow ?? 0) > 0}
                                         <span class="u-live-dot" aria-hidden="true" />
                                     {/if}
-                                    {lineOf(room, $lookingInStore) ?? $LL.home.space.stars(room.stars)}
+                                    {lineOf(room, $lookingInStore) ?? $LL.home.place.nobodyHere()}
                                 </svelte:fragment>
                                 <svelte:fragment slot="end">
                                     {#if !room.isCurrent || $lookingInStore}

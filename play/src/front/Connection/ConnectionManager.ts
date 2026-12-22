@@ -46,6 +46,7 @@ import LL from "../../i18n/i18n-svelte";
 import { errorScreenStore } from "../Stores/ErrorScreenStore";
 import { refusedOnLoad } from "../Stores/WokaRefusedStore";
 import { gameTokenToJoinWith } from "../external-modules/admin-api/orbitAccessToken";
+import { roomIdOfUrl } from "../Home/HomeStart";
 import { axiosToPusher, axiosWithRetry } from "./AxiosUtils";
 import { Room } from "./Room";
 import { LocalUser } from "./LocalUser";
@@ -57,7 +58,6 @@ import { watchConnectAttempt } from "./ConnectAttemptWatch";
 import { softReconnect } from "./SoftReconnect";
 import { HtmlUtils } from "./../WebRtc/HtmlUtils";
 import { hasCapability } from "./Capabilities";
-import { roomIdOfUrl } from "../Home/HomeStart";
 
 /** How a save of the WOKA or the companion ended: kept, refused for this place by the admin, or not saved at all. */
 export type SaveResult = "saved" | "notAllowed" | "failed";
