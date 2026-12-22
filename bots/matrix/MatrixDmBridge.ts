@@ -922,8 +922,6 @@ export class MatrixDmBridge implements MatrixEventHandler {
         // The line below is "from the system": the App's name in it is Orbit's own name for it, never words from the person's event (which can hold anything). Without Orbit's name it is the App's key
         const offered = `${event.room_id}|${event.sender}|${asked.app}`;
         const offer = this.appOfferSpoken.get(offered);
-        // Used once: the next offer of this App starts from how it is asked for then
-        this.appOfferSpoken.delete(offered);
         const connected = { app: asked.app, name: await this.trustedAppName(event, asked.app), ...(offer?.spoken === false ? { spoken: false as const, askedAt: offer.askedAt } : {}) };
         // The hook of the ORIGINAL event goes with the continuation: once the Brick has begun the paid turn that carries on, no other server is handed the event and answers it a second time
         await this.handledOnce(event.event_id, hooks, async (tracked) => {
@@ -965,6 +963,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 if (error instanceof PaidFenceError || (tracked && !paid)) throw error;
                 console.warn(`[MatrixDmBridge] Could not carry on after an App was connected in ${event.room_id}:`, error?.message ?? error);
             }
+            // Used once, and only when this did not go back to be tried again: the next offer of this App starts from how it is asked for then
+            if (this.appOfferSpoken.get(offered) === offer) this.appOfferSpoken.delete(offered);
         });
     }
 
@@ -3216,6 +3216,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 const offered = `${event.room_id}|${event.sender}|${app}`;
                 // Shown again for the same App: it stays as first asked, as a card does, and spoken once said
                 const held = this.appOfferSpoken.get(offered);
+                // Put back at the end, so the one just shown is the last to be dropped
+                this.appOfferSpoken.delete(offered);
                 this.appOfferSpoken.set(offered, { spoken: reply.askedOutLoud !== false || held?.spoken === true, askedAt: held ? held.askedAt : reply.askedAt });
                 if (this.appOfferSpoken.size > MAX_APP_OFFERS) this.appOfferSpoken.delete(this.appOfferSpoken.keys().next().value as string);
                 await out

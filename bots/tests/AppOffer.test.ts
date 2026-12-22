@@ -19,6 +19,7 @@ import { APP_CONNECTED_EVENT, APP_CONNECTED_KEY, APP_OFFER_KEY, MatrixDmBridge, 
 import { OFFER_APP_TOOL, appToolDefinitions, appsNote, isAppTool, runAppTool, topicOf } from '../ai/AppTools';
 import type { BrickNote } from '../ai/BrickTools';
 import type { MatrixEvent } from '../matrix/MatrixAppServiceRouter';
+import { PaidFenceError } from '../matrix/MatrixEventInbox';
 
 const request = axios.request as unknown as ReturnType<typeof vi.fn>;
 
@@ -449,6 +450,21 @@ describe('An App offer in a Brick\'s chat', () => {
             await bridge.onEvent(connected());
             const hooks = deps.reply.mock.calls.at(-1)[4];
             expect({ noteSpoken: hooks.noteSpoken, noteAskedAt: hooks.noteAskedAt }).toEqual({ noteSpoken: undefined, noteAskedAt: undefined, ...expected });
+        });
+
+        it('still knows the offer when the carried on turn goes back to be tried again', async () => {
+            const { bridge, deps } = makeBridge();
+            deps.reply.mockResolvedValueOnce({ text: 'Connect it once.', media: [], bricks: [offer], claimApp: vi.fn(async () => 'app google calendar'), askedOutLoud: false, askedAt: 1234 });
+            deps.reply.mockResolvedValue({ text: 'Done.', media: [] });
+            await bridge.onEvent(invite());
+            await bridge.onEvent(message("What's on my calendar tomorrow?"));
+            // The first try cannot write down that it is about to be paid for, so it goes back to the inbox
+            const hooks = { paid: vi.fn(async () => undefined).mockRejectedValueOnce(new PaidFenceError('store down')), durable: true };
+            await expect(bridge.onEvent(connected(), hooks)).rejects.toThrow(PaidFenceError);
+            expect(deps.reply).toHaveBeenCalledTimes(1);
+            await bridge.onEvent(connected(), hooks);
+            expect(deps.reply).toHaveBeenCalledTimes(2);
+            expect(deps.reply.mock.calls.at(-1)[4]).toMatchObject({ noteSpoken: false, noteAskedAt: 1234 });
         });
 
         it('keeps a typed request typed for a Brick that rested meanwhile', async () => {
