@@ -759,7 +759,12 @@ describe("audio playback on browsers that ignore element volume (iPhone)", () =>
             },
             1600,
             undefined,
-            () => context as unknown as AudioContext
+            () => context as unknown as AudioContext,
+            // The host has not answered the CORS check yet. Without this the check goes to the real network.
+            () =>
+                new Promise<boolean>(() => {
+                    // never settles
+                })
         );
         fresh.setControls(controls);
         fresh.setSource(source("https://nocors.example/a.mp3"));
