@@ -35,8 +35,12 @@
             if (asked === reads) instructions = now;
         } catch (error) {
             console.warn("Could not read a changed Brick", error);
-            if (asked === reads && tries > 1) retry = setTimeout(() => void read(mine, tries - 1), 3000);
+            if (asked === reads && tries > 1) readLater(mine, tries - 1);
         }
+    }
+
+    function readLater(mine: BrickCard, tries: number): void {
+        retry = setTimeout(() => void read(mine, tries), 3000);
     }
 
     onMount(() => {
