@@ -295,7 +295,8 @@ const chat: DeepPartial<Translation["chat"]> = {
                 stopped: "Gestopt. Tikken op Betalen toont daar “Betalingen niet beschikbaar”",
                 notTaking:
                     "Neemt geen betalingen aan. Vervang de sleutel of vraag je Brick om haar opnieuw in te stellen",
-                stopUnconfirmed: "Kon niet bevestigen dat de pagina is gestopt. Tik opnieuw op Stoppen.",
+                stopUnconfirmed:
+                    "Kon niet bevestigen dat de pagina is gestopt. Tik op Opnieuw proberen om te controleren.",
                 stopGone:
                     "Kon niet bevestigen dat de pagina is gestopt. Misschien gebruikt ze nu een andere App, controleer dus je andere Apps.",
                 waitsForPublish: "Bezoekers kunnen betalen nadat je haar publiceert",

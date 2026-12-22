@@ -127,11 +127,14 @@
             if (mine !== reading) return;
             if (parsed) page = parsed;
             loadFailed = !parsed;
+            // Until the pages are read again, the list from before is not shown as current
+            if (!parsed) pageUsesFailed = true;
             if (parsed?.app.kind === "direct") await loadPages(mine);
         } catch (error) {
             if (mine !== reading) return;
             console.warn("Could not read the app", error);
             loadFailed = true;
+            pageUsesFailed = true;
         }
     }
 
@@ -158,8 +161,10 @@
     $: listRead = !!pageUses && !pageUsesFailed && !loadFailed;
     $: listed = listRead ? activePages : [];
     $: livePages = listRead ? activePages.length : app?.pages ?? 0;
-    // Pages ever set up with this key, stopped ones included; an unread list cannot rule them out
-    $: hadPages = app?.kind === "direct" && (!listRead || (pageUses?.length ?? 0) > 0);
+    // Pages seen on this key, stopped ones included: a checkout they opened can still finish after the last Stop
+    $: hadPages = app?.kind === "direct" && (livePages > 0 || (pageUses?.length ?? 0) > 0);
+    // The key itself outlasts Disconnect. With the list unread, pages cannot be ruled out, so that much is still said
+    $: saysKey = hadPages || (app?.kind === "direct" && !listRead);
 
     /**
      * Stop one page. The list is read again whether or not the answer came: a Stop that reached Orbit is shown as stopped,
@@ -225,13 +230,14 @@
 
     /**
      * What disconnecting does, in the confirmation: who loses the app, and what happens to the pages. A checkout already
-     * opened and the key itself outlast the last Stop, so both are said while any page is listed or the list is unread.
+     * opened and the key itself outlast the last Stop.
      */
     function disconnectLines(
         of: MyApp,
         live: PageUse[],
         count: number,
-        hadPages: boolean
+        hadPages: boolean,
+        saysKey: boolean
     ): { text: string; bold: string[] }[] {
         const names = losers(of);
         const who =
@@ -242,14 +248,11 @@
                   })
                 : undefined;
         const after = [
-            { text: text.pages.disconnectOpen({ app: of.name }), bold: [] },
-            { text: text.pages.disconnectKey({ app: of.name }), bold: [] },
+            ...(hadPages ? [{ text: text.pages.disconnectOpen({ app: of.name }), bold: [] }] : []),
+            ...(saysKey ? [{ text: text.pages.disconnectKey({ app: of.name }), bold: [] }] : []),
         ];
         if (count === 0) {
-            return [
-                { text: who ?? text.directory.disconnectNoOne({ app: of.name }), bold: [] },
-                ...(hadPages ? after : []),
-            ];
+            return [{ text: who ?? text.directory.disconnectNoOne({ app: of.name }), bold: [] }, ...after];
         }
         // Without the list there are no titles to name, only how many
         const titles = live.map((one) => one.title);
@@ -718,7 +721,7 @@
                     {/each}
                     <PageNote>{text.pages.note({ app: app.name })}</PageNote>
                 {/if}
-                {#if pageUsesFailed}
+                {#if pageUsesFailed && !loadFailed}
                     <p class="pg-bad" data-testid="appPagesFailed">{text.pages.loadFailed()}</p>
                     <div class="pg-pad">
                         <PageButton tall testId="appPagesTryAgain" on:click={() => void load()}
@@ -911,7 +914,7 @@
 {:else if app && sheet?.kind === "disconnect"}
     <ConfirmSheet
         title={text.disconnectTitle({ app: app.name })}
-        lines={disconnectLines(app, listed, livePages, hadPages)}
+        lines={disconnectLines(app, listed, livePages, hadPages, saysKey)}
         cancelLabel={text.directory.keepIt()}
         confirmLabel={text.disconnectConfirm()}
         onCancel={() => (sheet = undefined)}

@@ -276,7 +276,7 @@ const chat: DeepPartial<Translation["chat"]> = {
                 notTaking:
                     "Nimmt keine Zahlungen an. Ersetze den Schlüssel oder bitte deinen Brick, sie neu einzurichten",
                 stopUnconfirmed:
-                    "Es ließ sich nicht bestätigen, dass die Seite gestoppt ist. Tippe erneut auf Stoppen.",
+                    "Es ließ sich nicht bestätigen, dass die Seite gestoppt ist. Tippe zum Prüfen auf „Erneut versuchen“.",
                 stopGone:
                     "Es ließ sich nicht bestätigen, dass die Seite gestoppt ist. Vielleicht nutzt sie jetzt eine andere App, prüfe also deine anderen Apps.",
                 waitsForPublish: "Besucher können bezahlen, nachdem du sie veröffentlicht hast",

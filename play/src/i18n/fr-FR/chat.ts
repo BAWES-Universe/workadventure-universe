@@ -680,7 +680,7 @@ const chat: DeepPartial<Translation["chat"]> = {
                 stopped: "Arrêtée. Appuyer sur Payer affiche « Paiements indisponibles »",
                 notTaking:
                     "N'accepte pas les paiements. Remplacez la clé, ou demandez à votre Brick de la configurer à nouveau",
-                stopUnconfirmed: "Impossible de confirmer l'arrêt de la page. Appuyez de nouveau sur Arrêter.",
+                stopUnconfirmed: "Impossible de confirmer l'arrêt de la page. Appuyez sur Réessayer pour vérifier.",
                 stopGone:
                     "Impossible de confirmer l'arrêt de la page. Elle utilise peut-être une autre App : vérifiez vos autres Apps.",
                 waitsForPublish: "Les visiteurs pourront payer après sa publication",

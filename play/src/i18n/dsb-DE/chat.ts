@@ -206,7 +206,8 @@ const chat: DeepPartial<Translation["chat"]> = {
                 testToday: "testowe płaśenja źinsa: {count}",
                 stopped: "Zastajony. Pótłocenje na Płaśiś tam pokazujo „Płaśenja njejsu k dispoziciji“",
                 notTaking: "Njepśiwzejo płaśenja. Wuměń kluc abo popšos swójogo Brick, aby ju znowego zarědował",
-                stopUnconfirmed: "Njejo se dało wobkšuśiś, až bok jo zastajony. Pótłoc znowego na Zastajiś.",
+                stopUnconfirmed:
+                    "Njejo se dało wobkšuśiś, až bok jo zastajony. Pótłoc na „Hyšći raz wopytaś“, aby pśekontrolěrował.",
                 stopGone:
                     "Njejo se dało wobkšuśiś, až bok jo zastajony. Snaź něnto drugu App wužywa, togodla pśeglědaj swóje druge Apps.",
                 waitsForPublish: "Woglědarje mógu płaśiś, za tym až sy ju wózjawił",

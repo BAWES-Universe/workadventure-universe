@@ -46,7 +46,7 @@ const chat: DeepPartial<Translation["chat"]> = {
                 testToday: "{count} pago(s) de prueba hoy",
                 stopped: "Detenida. Al pulsar Pagar allí aparece «Pagos no disponibles»",
                 notTaking: "No acepta pagos. Sustituye la clave o pide a tu Brick que la configure de nuevo",
-                stopUnconfirmed: "No se pudo confirmar que la página se detuvo. Pulsa Detener otra vez.",
+                stopUnconfirmed: "No se pudo confirmar que la página se detuvo. Pulsa Reintentar para comprobarlo.",
                 stopGone:
                     "No se pudo confirmar que la página se detuvo. Puede que ahora use otra App, así que revisa tus otras Apps.",
                 waitsForPublish: "Los visitantes podrán pagar cuando la publiques",

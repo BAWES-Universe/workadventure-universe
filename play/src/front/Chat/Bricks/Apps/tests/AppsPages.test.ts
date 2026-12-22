@@ -1116,7 +1116,7 @@ describe("the Apps pages (#2001)", () => {
             await open();
             game.getAppPages.mockRejectedValue(new Error("down"));
             await click("appPageStop", 0);
-            expect(game.warn).toHaveBeenCalledWith("Couldn't confirm the page stopped. Tap Stop again.");
+            expect(game.warn).toHaveBeenCalledWith("Couldn't confirm the page stopped. Tap Try again to check.");
             // Nor is the list from before shown again, with its Stop buttons
             expect(byId("appPageUse")).toBeNull();
             expect(byId("appPagesFailed")).not.toBeNull();
@@ -1187,6 +1187,28 @@ describe("the Apps pages (#2001)", () => {
             expect(sheet).toContain("Cookie box stays up, and tapping Pay there says “Payments unavailable”.");
             expect(sheet).toContain("A checkout someone already opened at Tap may still go through.");
             expect(sheet).toContain("Your key still works at Tap.");
+        });
+
+        it("does not bring the old list back while a retry is still reading it", async () => {
+            await open();
+            game.getMyApp.mockRejectedValueOnce(new Error("down"));
+            keySaves.update((count) => count + 1);
+            await settle();
+            expect(byId("appPageUse")).toBeNull();
+            game.getAppPages.mockImplementation(() => new Promise(() => {}));
+            await click("appTryAgain");
+            expect(byId("appLoadFailed")).toBeNull();
+            expect(byId("appPageUse")).toBeNull();
+        });
+
+        it("claims no open checkout for a key with no page it knows of", async () => {
+            game.getMyApp.mockResolvedValue(appPage({ app: { ...tap, pages: 0 } }));
+            game.getAppPages.mockRejectedValue(new Error("down"));
+            await open();
+            await click("appDisconnect");
+            const sheet = words(byId("appDisconnectSheet"));
+            expect(sheet).toContain("Your key still works at Tap.");
+            expect(sheet).not.toContain("checkout");
         });
 
         it("waits for the newest reading before it says whether a Stop went through", async () => {

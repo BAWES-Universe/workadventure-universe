@@ -350,7 +350,7 @@ const chat: DeepPartial<Translation["chat"]> = {
                 testToday: "今日のテスト支払い {count}件",
                 stopped: "停止済み。ここで「支払う」を押すと「お支払いは利用できません」と表示されます",
                 notTaking: "支払いを受け付けていません。キーを入れ替えるか、Brickにもう一度設定を頼んでください",
-                stopUnconfirmed: "ページが停止したことを確認できませんでした。もう一度「停止」を押してください。",
+                stopUnconfirmed: "ページが停止したことを確認できませんでした。「再試行」を押して確認してください。",
                 stopGone:
                     "ページが停止したことを確認できませんでした。別のAppを使っている可能性があるので、他のAppsを確認してください。",
                 waitsForPublish: "公開すると訪問者が支払えるようになります",

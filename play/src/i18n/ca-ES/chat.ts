@@ -46,7 +46,8 @@ const chat: DeepPartial<Translation["chat"]> = {
                 testToday: "{count} pagament(s) de prova avui",
                 stopped: "Aturada. En prémer Paga allà apareix «Pagaments no disponibles»",
                 notTaking: "No accepta pagaments. Substitueix la clau o demana al teu Brick que la torni a configurar",
-                stopUnconfirmed: "No s'ha pogut confirmar que la pàgina s'ha aturat. Torna a prémer Atura.",
+                stopUnconfirmed:
+                    "No s'ha pogut confirmar que la pàgina s'ha aturat. Prem Torna-ho a provar per comprovar-ho.",
                 stopGone:
                     "No s'ha pogut confirmar que la pàgina s'ha aturat. Potser ara fa servir una altra App, així que revisa les altres Apps.",
                 waitsForPublish: "Els visitants podran pagar quan la publiquis",

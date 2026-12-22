@@ -2405,7 +2405,7 @@ const chat: BaseTranslation = {
                 testToday: "{count:number} test payment{{s}} today",
                 stopped: "Stopped. Tapping Pay there says “Payments unavailable”",
                 notTaking: "Not taking payments. Replace the key, or ask your Brick to set it up again",
-                stopUnconfirmed: "Couldn't confirm the page stopped. Tap Stop again.",
+                stopUnconfirmed: "Couldn't confirm the page stopped. Tap Try again to check.",
                 stopGone: "Couldn't confirm the page stopped. It may use another App now, so check your other Apps.",
                 waitsForPublish: "Visitors can pay after you publish it",
                 stop: "Stop",

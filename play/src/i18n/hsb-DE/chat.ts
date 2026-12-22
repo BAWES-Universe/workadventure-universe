@@ -205,7 +205,8 @@ const chat: DeepPartial<Translation["chat"]> = {
                 testToday: "testowe płaćenja dźensa: {count}",
                 stopped: "Zastajena. Kliknjenje na Płaćić tam pokazuje „Płaćenja k dispoziciji njejsu“",
                 notTaking: "Njepřijimuje płaćenja. Wuměń kluč abo poproš swój Brick, zo by ju znowa zarjadował",
-                stopUnconfirmed: "Njeda so wobkrućić, zo je strona zastajena. Klikńće znowa na Zastajić.",
+                stopUnconfirmed:
+                    "Njeda so wobkrućić, zo je strona zastajena. Klikńće na „Hišće raz spytać“, zo byšće přepruwował.",
                 stopGone:
                     "Njeda so wobkrućić, zo je strona zastajena. Snano nětko druhu App wužiwa, tohodla přepruwuj swoje druhe Apps.",
                 waitsForPublish: "Wopytowarjo móža płaćić, po tym zo sy ju wozjewił",
