@@ -142,8 +142,9 @@
     $: activePages = (pageUses ?? []).filter((one) => one.active);
     // Until the pages are read, or when the latest reading failed, the app's own count says how many are live and no old
     // titles are named
-    $: listed = pageUses && !pageUsesFailed ? activePages : [];
-    $: livePages = pageUses && !pageUsesFailed ? activePages.length : app?.pages ?? 0;
+    $: listRead = !!pageUses && !pageUsesFailed && !loadFailed;
+    $: listed = listRead ? activePages : [];
+    $: livePages = listRead ? activePages.length : app?.pages ?? 0;
 
     /**
      * Stop one page. The list is read again whether or not the answer came: a Stop that reached Orbit is shown as stopped,
@@ -156,7 +157,10 @@
             let failed = false;
             try {
                 await botApiService.stopAppPage(jobId);
+                const wasLive = pageUses?.some((one) => one.id === jobId && one.active);
                 pageUses = pageUses?.map((one) => (one.id === jobId ? { ...one, active: false } : one));
+                // The app's own count drops with it, so a reading that fails next never counts the page just stopped
+                if (wasLive && page?.app.pages) page = { ...page, app: { ...page.app, pages: page.app.pages - 1 } };
             } catch (error) {
                 console.warn("Could not stop the page", error);
                 failed = true;
@@ -165,11 +169,12 @@
                 console.warn("Could not read the page again after a change", error)
             );
             if (!failed) return;
-            // A page that is gone from a fresh list takes nothing; with no fresh list, nobody can say either way
+            // With no fresh list nobody can say either way. A page gone from a fresh one may have been moved to another app,
+            // where it still takes payments
+            const row = pageUses?.find((one) => one.id === jobId);
             if (loadFailed || pageUsesFailed) warningMessageStore.addWarningMessage(text.pages.stopUnconfirmed());
-            else if (pageUses?.find((one) => one.id === jobId)?.active) {
-                warningMessageStore.addWarningMessage(text.workFailed());
-            }
+            else if (!row) warningMessageStore.addWarningMessage(text.pages.stopGone());
+            else if (row.active) warningMessageStore.addWarningMessage(text.workFailed());
         } finally {
             // eslint-disable-next-line require-atomic-updates
             busy = false;

@@ -2406,6 +2406,7 @@ const chat: BaseTranslation = {
                 stopped: "Stopped. Tapping Pay there says “Payments unavailable”",
                 notTaking: "Not taking payments. Replace the key, or ask your Brick to set it up again",
                 stopUnconfirmed: "Couldn't confirm the page stopped. Tap Stop again.",
+                stopGone: "Couldn't confirm the page stopped. It may use another App now, so check your other Apps.",
                 waitsForPublish: "Visitors can pay after you publish it",
                 stop: "Stop",
                 note: "A page never holds your key. Its Pay button asks Universe, and Universe opens the {app:string} checkout for that one sale. After Stop, tapping Pay there says “Payments unavailable”.",

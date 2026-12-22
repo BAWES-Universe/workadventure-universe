@@ -1121,12 +1121,22 @@ describe("the Apps pages (#2001)", () => {
             expect(words(byId("appDisconnectSheet"))).toContain("Your Bricks and your 2 pages stop using it at once.");
         });
 
-        it("says nothing when the page is gone from the fresh list", async () => {
-            game.stopAppPage.mockRejectedValue(new Error("gone"));
+        it("never takes a page that left this app's list for a stopped one", async () => {
+            game.stopAppPage.mockRejectedValue(new Error("lost"));
             await open();
             game.getAppPages.mockResolvedValue({ pages: [both[1]] });
             await click("appPageStop", 0);
-            expect(game.warn).not.toHaveBeenCalled();
+            expect(game.warn).toHaveBeenCalledWith(
+                "Couldn't confirm the page stopped. It may use another App now, so check your other Apps."
+            );
+        });
+
+        it("does not count a page just stopped when the next reading fails", async () => {
+            await open();
+            game.getMyApp.mockRejectedValue(new Error("down"));
+            await click("appPageStop", 0);
+            await click("appDisconnect");
+            expect(words(byId("appDisconnectSheet"))).toContain("Your Bricks and your page stop using it at once.");
         });
 
         it("never says a page opens checkout when it would refuse, or before its visitors can pay", async () => {
