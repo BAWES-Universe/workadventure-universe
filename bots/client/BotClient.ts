@@ -250,6 +250,14 @@ export class BotClient {
         if (userId) this.rememberPerson(spaceName, userId, user);
     }
 
+    /**
+     * Whether this space user is a bot that is in the space now. Told apart by the uuid its token gives it, not by its
+     * number, which repeats from room to room.
+     */
+    private isBotHere(spaceName: string, spaceUserId: string): boolean {
+        return this.audience.whoIs(spaceName, spaceUserId)?.startsWith('bot-') ?? false;
+    }
+
     /** The numeric player id in a space user id ("roomID_userID"), or 0. */
     private static playerIdOf(spaceUserId: string | undefined): number {
         // A call-only connection has no room number: what follows its "call_" is a random id, never a player
@@ -3980,9 +3988,15 @@ export class BotClient {
                         const noteForBot = await this.noteIsForMe(spaceName, senderId, spaceMessage);
                         // A reply to an artifact's card ("Ask <bot> to change it") speaks to the bot whose card it is
                         const repliedCard = repliedCardOfQuote(spaceMessage.replyTo?.message);
-                        const toMyCard = repliedCard !== undefined && spaceMessage.replyTo?.senderUserId === this.spaces.get(spaceName);
+                        // In a group, or with its bot here beside this one, another's card is that bot's to answer unless this one is named
+                        const cardBy = repliedCard ? spaceMessage.replyTo?.senderUserId : undefined;
+                        const toMyCard = cardBy !== undefined && cardBy === this.spaces.get(spaceName);
                         if (toMyCard) this.attention.repliedTo(spaceName, senderId);
-                        else if (repliedCard && this.attention.inGroup(spaceName, senderId) && !this.attention.isNamed(spaceMessage.message)) {
+                        else if (
+                            repliedCard &&
+                            !this.attention.isNamed(spaceMessage.message) &&
+                            (this.attention.inGroup(spaceName, senderId) || (cardBy !== undefined && this.isBotHere(spaceName, cardBy)))
+                        ) {
                             break;
                         }
                         if (!toMyCard && !noteForBot && !this.attention.hears(spaceName, senderId, spaceMessage.message)) {
