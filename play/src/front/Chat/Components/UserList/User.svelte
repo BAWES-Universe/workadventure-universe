@@ -264,7 +264,7 @@
             >
                 <div class="w-7 h-7 rounded-md overflow-hidden">
                     <div
-                        class="translate-y-[3px] -translate-x-[3px] group-hover/chatItem:translate-y-[0] transition-all"
+                        class="translate-y-[3px] -translate-x-[2px] group-hover/chatItem:translate-y-[0] transition-all"
                     >
                         <ImageWithFallback classes="w-8 h-8" src={$pictureStore} alt="Avatar" fallback={defaultWoka} />
                     </div>
