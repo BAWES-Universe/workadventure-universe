@@ -27,13 +27,9 @@ describe("the computer screens in Arabic", () => {
         }
     });
 
-    it("counts files in Arabic's own plural forms", () => {
+    it("says how many files without a counted noun, which would need a different word for two", () => {
         const words = i18nObject("ar-SA").chat.brick.computer;
-        expect(words.withFiles({ count: 1 })).toBe("مع 1 ملف");
-        expect(words.withFiles({ count: 2 })).toBe("مع 2 ملفين");
-        expect(words.withFiles({ count: 3 })).toBe("مع 3 ملفات");
-        expect(words.withFiles({ count: 11 })).toBe("مع 11 ملفًا");
-        expect(words.withFiles({ count: 100 })).toBe("مع 100 ملف");
+        for (const count of [1, 2, 11]) expect(words.withFiles({ count })).toBe(`الملفات المرفقة: ${count}`);
     });
 
     it("fills in the lines the bar and the end question are made of", () => {
@@ -43,6 +39,7 @@ describe("the computer screens in Arabic", () => {
         expect(LL.chat.brick.computer.barQueued({ count: 2 })).toBe("2 في الانتظار");
         expect(LL.chat.brick.computer.machine({ name: "Research Brick" })).toBe("حاسوب Research Brick");
         expect(LL.chat.brick.computer.stop()).toBe("إيقاف");
+        expect(LL.chat.brick.computer.waitingPay()).toBe("إتمام الدفع");
         expect(LL.chat.brick.memory.close()).toBe("إغلاق");
     });
 });
