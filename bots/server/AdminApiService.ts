@@ -2886,7 +2886,15 @@ export class AdminApiService {
     async recordMeterEvents(events: SpeechEvent[]): Promise<boolean> {
         try {
             const response = await axios.post(resolveAdminApiEndpoint(this.adminApiUrl, 'api/meter/events'), { events }, { headers: this.voiceHeaders(), timeout: 10_000, validateStatus: () => true });
-            return response.status === 200;
+            if (response.status !== 200) return false;
+            // A turned-down event is not sent again (it would be turned down again): it is at least written here, so the books' gap can be seen
+            const results: unknown = (response.data as { results?: unknown } | undefined)?.results;
+            for (const result of Array.isArray(results) ? (results as Array<{ eventId?: string; status?: string; error?: string }>) : []) {
+                if (result?.status === 'invalid' || result?.status === 'unknown_bot' || result?.status === 'conflict') {
+                    console.warn(`[AdminApiService] Orbit did not book event ${result.eventId ?? '(no id)'}: ${result.status}${result.error ? ` (${result.error})` : ''}`);
+                }
+            }
+            return true;
         } catch {
             return false;
         }

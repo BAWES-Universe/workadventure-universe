@@ -2,7 +2,7 @@
  * The bot server's calls to Orbit about a bot's voice (#1746): what the bot speaks with now, a provider's credentials
  * for one bot, the server's voice limits, and how a provider call went.
  */
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import http from 'http';
 import type { AddressInfo } from 'net';
 import { AdminApiService } from '../server/AdminApiService';
@@ -100,6 +100,18 @@ describe('booking what live calls used (POST /api/meter/events)', () => {
         answer.body = JSON.stringify({ results: [{ eventId: event.eventId, status: 'invalid', error: 'nope' }] });
         expect(await service.recordMeterEvents([event as never])).toBe(true);
         expect(asked).toMatchObject({ method: 'POST', url: '/api/meter/events', auth: 'Bearer service-token', body: { events: [event] } });
+    });
+
+    it('logs each event Orbit turned down, and nothing for the ones it took', async () => {
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        answer.body = JSON.stringify({ results: [{ eventId: 'a', status: 'recorded' }, { eventId: 'b', status: 'invalid', error: 'nope' }, { eventId: 'c', status: 'unknown_bot' }, { eventId: 'd', status: 'conflict' }, { eventId: 'e', status: 'duplicate' }] });
+        expect(await service.recordMeterEvents([event as never])).toBe(true);
+        expect(warn.mock.calls.map((call) => String(call[0]))).toEqual([
+            '[AdminApiService] Orbit did not book event b: invalid (nope)',
+            '[AdminApiService] Orbit did not book event c: unknown_bot',
+            '[AdminApiService] Orbit did not book event d: conflict',
+        ]);
+        warn.mockRestore();
     });
 
     it('says no, and throws nothing, when Orbit refused the token, failed, or could not be reached', async () => {
