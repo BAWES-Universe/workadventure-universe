@@ -18,6 +18,7 @@ import { permissionsFrom } from "@workadventure/shared-utils/src/Permissions/per
 import { reportFailure } from "@workadventure/shared-utils";
 import type { FetchMemberDataByUuidResponse } from "../services/AdminApi";
 import type { AdminSocketTokenData } from "../services/JWTTokenManager";
+import { jsonOrUndefined } from "../services/jsonOrUndefined";
 import { jwtTokenManager, tokenInvalidException } from "../services/JWTTokenManager";
 import type { Socket, SocketUpgradeFailed } from "../services/SocketManager";
 import { socketManager } from "../services/SocketManager";
@@ -113,7 +114,8 @@ export class IoSocketController {
                             console.error(err.issues);
                             Sentry.captureException(err.issues);
                         }
-                        Sentry.captureException(`Invalid message received. ${JSON.stringify(message)}`);
+                        // The message itself names rooms and people: it stays in the log
+                        reportFailure("play/pusher/controllers/IoSocketController", "Invalid admin message received");
                         console.error("Invalid message received.", message);
                         ws.send(
                             JSON.stringify({
@@ -821,10 +823,12 @@ export class IoSocketController {
                             case "updateSpaceMetadataMessage": {
                                 const isMetadata = z
                                     .record(z.string(), z.unknown())
-                                    .safeParse(JSON.parse(message.message.updateSpaceMetadataMessage.metadata));
+                                    .safeParse(jsonOrUndefined(message.message.updateSpaceMetadataMessage.metadata));
                                 if (!isMetadata.success) {
-                                    Sentry.captureException(
-                                        `Invalid metadata received. ${message.message.updateSpaceMetadataMessage.metadata}`
+                                    // The metadata is what the client sent: it stays in the log
+                                    reportFailure(
+                                        "play/pusher/controllers/IoSocketController",
+                                        "Invalid metadata received"
                                     );
                                     console.error(
                                         "Invalid metadata received.",

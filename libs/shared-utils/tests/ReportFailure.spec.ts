@@ -58,6 +58,6 @@ describe("the report of one of our own failures", () => {
         expect(failureCode({ code: "sk-live-abc123", name: "Error" })).toBe("Error");
         expect(failureCode({ code: "ERR_BAD_REQUEST", response: { status: 404 } })).toBe("http_404");
         expect(failureCode({ name: "Agent37Unreached" })).toBe("Agent37Unreached");
-        expect(failureCode({ code: "42P01" })).toBe("42P01");
+        for (const code of ["42P01", "3D000", "2BP01", "0A000", "XX000"]) expect(failureCode({ code })).toBe(code);
     });
 });

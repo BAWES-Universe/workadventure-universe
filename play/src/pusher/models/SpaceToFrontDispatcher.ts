@@ -15,6 +15,7 @@ import { applyFieldMask } from "protobuf-fieldmask";
 import { z } from "zod";
 import { Deferred } from "ts-deferred";
 import type { Socket } from "../services/SocketManager";
+import { jsonOrUndefined } from "../services/jsonOrUndefined";
 import { forgetSpeakInvitation, recordSpeakInvitation } from "./MegaphoneRights";
 import type { EventProcessor } from "./EventProcessor";
 import type { SpaceUserExtended, Space, PartialSpaceUser } from "./Space";
@@ -121,7 +122,7 @@ export class SpaceToFrontDispatcher implements SpaceToFrontDispatcherInterface {
 
                     const isMetadata = z
                         .record(z.string(), z.unknown())
-                        .safeParse(JSON.parse(updateSpaceMetadataMessage.metadata));
+                        .safeParse(jsonOrUndefined(updateSpaceMetadataMessage.metadata));
                     if (!isMetadata.success) {
                         // The metadata itself can hold what people wrote: it stays in the log
                         reportFailure("play/pusher/models/SpaceToFrontDispatcher", "Invalid metadata received");
@@ -319,7 +320,8 @@ export class SpaceToFrontDispatcher implements SpaceToFrontDispatcherInterface {
 
             if (!watcher) {
                 console.error(`Watcher ${watcherId} not found`);
-                Sentry.captureException(`Watcher ${watcherId} not found`);
+                // A watcher's id names a room and a person: it stays in the log
+                reportFailure("play/pusher/models/SpaceToFrontDispatcher", "A watcher was not found");
                 return;
             }
 
