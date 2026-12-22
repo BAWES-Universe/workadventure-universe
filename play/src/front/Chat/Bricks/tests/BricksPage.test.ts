@@ -689,6 +689,8 @@ describe("the Bricks page (#1995)", () => {
                 (group) => group.dataset.testid
             );
             expect(groups).toEqual([
+                // Share sits under the name, with what else is about the Brick itself
+                "bot-page-group-people",
                 "bot-page-group-mind",
                 "bot-page-group-vision",
                 "bot-page-group-say",

@@ -996,6 +996,8 @@ export type BotAiCredentialsAnswer =
           movedFromKey?: string;
           /** Orbit says the answer is for someone the Brick does not belong to (#2005): its owner's apps, files and computer stay out of the reply. */
           forOthers?: boolean;
+          /** Set with `forOthers` when the asker is someone the Brick is shared with: one of its team, not a stranger. */
+          member?: { part: 'runs' | 'uses'; holderName: string | null };
           /** Where the bot's images go, when that isn't left to its own model (the Vision row). Missing: as it always was. */
           vision?: BotVisionPlan;
       })
@@ -1562,6 +1564,20 @@ export class AdminApiService {
         const brick = brickCardOf(response.data?.brick);
         if (!brick) throw new Error('Orbit answered without a Brick');
         return { made: response.data?.made === true, brick };
+    }
+
+    /**
+     * The Bricks of the person writing to this Brick and the ones they are in; with `brickId`, who is in that one; with
+     * `find`, who could be added by that name. Orbit answers only for their own chat (their Brick, or one shared with them).
+     */
+    async readTeam(viaBotId: string, userId: string, ask: { brickId?: string | null; find?: string } = {}): Promise<unknown> {
+        const params = { userId, ...(ask.brickId ? { brickId: ask.brickId } : {}), ...(ask.find !== undefined ? { find: ask.find } : {}) };
+        return (await this.brickCall<unknown>('get', `api/bots/${encodeURIComponent(viaBotId)}/team`, undefined, params)).data;
+    }
+
+    /** The person tapped yes on a change to a shared Brick: Orbit does each step it lets them do, and says which. */
+    async changeTeam(viaBotId: string, userId: string, change: Record<string, unknown>): Promise<unknown> {
+        return (await this.brickCall<unknown>('post', `api/bots/${encodeURIComponent(viaBotId)}/team`, { userId, ...change })).data;
     }
 
     /** How often a job has to come back before a Brick is suggested for it, and every topic already suggested to this person (#1996). */

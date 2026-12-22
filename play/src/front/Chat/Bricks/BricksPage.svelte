@@ -9,6 +9,7 @@
     import PageButton from "../../external-modules/bots/components/page/PageButton.svelte";
     import PageGroup from "../../external-modules/bots/components/page/PageGroup.svelte";
     import { openNextOn } from "../../external-modules/bots/components/BotDetailView.svelte";
+    import { botApiService } from "../../external-modules/bots/services/BotApiService";
     import { shortDay, type BrickCard, type DeletedBrickCard } from "./Brick";
     import BrickPage from "./BrickPage.svelte";
     import { openBrickChat } from "./BrickChat";
@@ -20,10 +21,15 @@
         myBricksSettled,
         myBricksStore,
         myDeletedBricksStore,
+        myTeamBricksStore,
+        reloadAfterTeamChange,
         setMyBrickEnabled,
         undoMyBrick,
     } from "./MyBricksStore";
     import NewBrickDialog from "./NewBrickDialog.svelte";
+    import InviteCard from "./Team/InviteCard.svelte";
+    import SharedBrickPage from "./Team/SharedBrickPage.svelte";
+    import type { BrickInvite, SharedBrickCard } from "./Team/Team";
     import AppsPage from "./Apps/AppsPage.svelte";
     import { appsRowNames } from "./Apps/Apps";
     import { loadMyApps, myAppsStore } from "./Apps/AppsStore";
@@ -36,7 +42,7 @@
     import { myGoalsList, sayBrief } from "./BrickGoals";
     import GoalsPage from "./GoalsPage.svelte";
     import { goalsPageRequest, takeGoalsPageRequest } from "./OpenGoals";
-    import { IconApps, IconChartBar, IconChevronDown, IconPlus, IconTargetArrow } from "@wa-icons";
+    import { IconApps, IconChartBar, IconChevronDown, IconChevronRight, IconPlus, IconTargetArrow } from "@wa-icons";
 
     /**
      * The Bricks page (game #1995): the person's own Bricks, each with its switch. The Bricks button in the Chats footer
@@ -48,14 +54,17 @@
      *
      * Drawn like the bots list of the map editor (BotList and BotRow): the same header, sections, rows and switch.
      */
-    type Section = "active" | "inactive";
+    type Section = "active" | "inactive" | "mine";
 
     let loading = false;
     // Where each Brick is listed, fixed when it first shows: switching one does not move it from under the finger. It
     // is in the right section the next time the page opens.
     let placement = new Map<string, Section>();
     let switching = new Set<string>();
-    let collapsed: Record<Section, boolean> = { active: false, inactive: false };
+    let collapsed: Record<Section, boolean> = { active: false, inactive: false, mine: false };
+    // A Brick someone shares with the person, open over the list
+    let sharedOfId: string | undefined;
+    let answering = new Set<string>();
     // The Brick whose own page is open over the list
     let pageOfId: string | undefined;
     // Opened from the Brick's chat (its profile's Settings row): the page says "Chat with {name}" and Back returns there
@@ -110,11 +119,25 @@
         }
         placement = next;
     }
-    $: sections = (["active", "inactive"] as const).map((key) => ({
-        key,
-        title: key === "active" ? list.active() : list.inactive(),
-        bricks: (bricks ?? []).filter((brick) => placement.get(brick.id) === key),
-    }));
+    // Once anything is shared, the person's own Bricks are told apart from the team's: "Only yours" under them
+    $: team = $myTeamBricksStore;
+    $: teamText = $LL.chat.brick.team;
+    $: ownShared = (bricks ?? []).filter((brick) => team.ownShared.has(brick.id));
+    $: sharing = team.shared.length > 0 || ownShared.length > 0;
+    $: sections = sharing
+        ? [
+              {
+                  key: "mine" as const,
+                  title: teamText.onlyYours(),
+                  bricks: (bricks ?? []).filter((brick) => !team.ownShared.has(brick.id)),
+              },
+          ]
+        : (["active", "inactive"] as const).map((key) => ({
+              key,
+              title: key === "active" ? list.active() : list.inactive(),
+              bricks: (bricks ?? []).filter((brick) => placement.get(brick.id) === key),
+          }));
+    $: sharedOf = sharedOfId ? team.shared.find((brick) => brick.id === sharedOfId) : undefined;
 
     $: pageOf = pageOfId ? (bricks ?? []).find((brick) => brick.id === pageOfId) : undefined;
     $: pageBackTitle = pageOf && pageFromChat ? $LL.chat.brick.backToChat({ name: pageOf.name }) : undefined;
@@ -183,6 +206,31 @@
         bricksPageOpenStore.set(false);
     }
 
+    async function onAnswer(invite: BrickInvite, join: boolean) {
+        if (answering.has(invite.id)) return;
+        answering = new Set([...answering, invite.id]);
+        try {
+            await botApiService.answerBrickInvite(invite.id, join);
+            await reloadAfterTeamChange();
+        } catch (error) {
+            console.warn("Could not answer an invitation to a Brick", error);
+            warningMessageStore.addWarningMessage(teamText.saveFailed());
+        } finally {
+            answering = new Set([...answering].filter((id) => id !== invite.id));
+        }
+    }
+
+    function sharedLine(brick: SharedBrickCard): string {
+        const count = brick.people;
+        return brick.part === "runs" ? teamText.youRun({ count }) : teamText.youUse({ count });
+    }
+
+    function chatWith(brickId: string) {
+        sharedOfId = undefined;
+        bricksPageOpenStore.set(false);
+        openBrickChat(brickId).catch((error) => console.error(error));
+    }
+
     function load() {
         loading = true;
         // The Usage row's line; the row works without it
@@ -245,6 +293,12 @@
         onBack={backFromPage}
         onDeleted={() => (pageOfId = undefined)}
     />
+{:else if sharedOf}
+    <SharedBrickPage
+        brick={sharedOf}
+        onBack={() => (sharedOfId = undefined)}
+        onChat={() => chatWith(sharedOf?.id ?? "")}
+    />
 {:else if goalsOpen}
     <GoalsPage onBack={() => (goalsOpen = false)} onOpen={openGoalOn} looks={brickLooks} names={brickNames} />
 {:else}
@@ -273,10 +327,55 @@
                 <button type="button" class="bk-pill" data-testid="bricksTryAgain" on:click={load}>
                     {$LL.chat.brick.tryAgain()}
                 </button>
-            {:else if bricks.length === 0 && deletedBricks.length === 0}
+            {:else if bricks.length === 0 && deletedBricks.length === 0 && !sharing && team.invites.length === 0}
                 <p class="bk-note" data-testid="bricksNone">{$LL.chat.brick.none()}</p>
             {/if}
             <div class="bk-scroll">
+                {#each team.invites as invite (invite.id)}
+                    <InviteCard
+                        {invite}
+                        busy={answering.has(invite.id)}
+                        onAnswer={(join) => {
+                            onAnswer(invite, join).catch((error) => console.error(error));
+                        }}
+                    />
+                {/each}
+                {#if sharing}
+                    <div class="bk-sec bk-sec-plain" data-testid="bricksSharedTitle">
+                        <span>{teamText.sharedTitle()}</span>
+                    </div>
+                    {#each ownShared as brick (brick.id)}
+                        <button
+                            type="button"
+                            class="bk-row bk-team"
+                            data-testid="bricksSharedRow"
+                            on:click={() => open(brick)}
+                        >
+                            <span class="bk-pic"><BrickPicture look={brick.characterTextureId} /></span>
+                            <span class="bk-tx">
+                                <span class="bk-t">{brick.name}</span>
+                                <span class="bk-m">{teamText.youRun({ count: team.ownShared.get(brick.id) ?? 1 })}</span
+                                >
+                            </span>
+                            <span class="bk-go"><IconChevronRight font-size="18" /></span>
+                        </button>
+                    {/each}
+                    {#each team.shared as brick (brick.id)}
+                        <button
+                            type="button"
+                            class="bk-row bk-team"
+                            data-testid="bricksSharedRow"
+                            on:click={() => (sharedOfId = brick.id)}
+                        >
+                            <span class="bk-pic"><BrickPicture look={brick.characterTextureId} /></span>
+                            <span class="bk-tx">
+                                <span class="bk-t">{brick.name}</span>
+                                <span class="bk-m">{sharedLine(brick)}</span>
+                            </span>
+                            <span class="bk-go"><IconChevronRight font-size="18" /></span>
+                        </button>
+                    {/each}
+                {/if}
                 {#each sections as section (section.key)}
                     {#if section.bricks.length > 0}
                         <button
@@ -511,6 +610,24 @@
     }
     .bk-sec-plain {
         cursor: default;
+    }
+    .bk-team {
+        flex: none;
+        width: 100%;
+        margin: 0;
+        border: 0;
+        background: transparent;
+        font: inherit;
+        text-align: start;
+    }
+    .bk-go {
+        display: grid;
+        place-items: center;
+        flex: none;
+        color: rgba(244, 242, 250, 0.64);
+    }
+    :global([dir="rtl"]) .bk-go {
+        transform: scaleX(-1);
     }
     .bk-gone {
         cursor: default;

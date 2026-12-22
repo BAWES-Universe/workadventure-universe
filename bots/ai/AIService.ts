@@ -136,7 +136,7 @@ const sentrySetSpan: ((scope: any, span: any) => void) | undefined =
 import { captureAiGeneration, captureAiTrace, flushPostHog } from './PostHogClient';
 import { priceCall } from './pricing/costing';
 import { UsageLedger, priceMetadata, type TurnCost } from './pricing/ledger';
-import { buildRecentFilesLine, buildSystemPromptWithEnds, visitingRule } from './systemPrompt';
+import { buildRecentFilesLine, buildSystemPromptWithEnds, teamRule, visitingRule } from './systemPrompt';
 import type { FileStore, MadeWith } from '../services/ChatFiles';
 import { cutOffWriteProblem, replyProblem, refusalReason } from './replyProblem';
 import { KeyFailureRuns } from './keyFailureRuns';
@@ -183,6 +183,8 @@ import { NO_COMPUTER_NOTE, computerJobsNote, type ComputerJobsNow } from './Comp
 import { COMPUTER_TOOL, ConfirmationQueue, computerToolDefinitions, computerToolsNote, forgetSettledStarts, isComputerTool, reviewAppSteps, runComputerTool, withReviewNote, type AppStepReview } from './ComputerTools';
 import { pretendRunnerOn, runPretendJob } from './ComputerPretendRunner';
 import { OFFER_FILE_TOOL, offerFileToolDefinition, runOfferFileTool } from './ComputerFileJob';
+import { TEAM_CHANGE_ASK_TOOL, TEAM_NOTE, TEAM_READ_TOOL, isTeamTool, runTeamTool, teamToolDefinitions } from './TeamTools';
+import { teamEntry, teamVerdict } from '../mcp/TeamCard';
 import { fileJobEntry, fileJobVerdict } from '../mcp/ComputerFileCard';
 import { callKeyApp, loadKeyAppList } from '../mcp/KeyApps';
 import { ASK_FOR_KEY_TOOL, PAYMENT_TOOL, isKeyTool, keyAppsNote, keyToolDefinitions, runKeyTool } from './KeyTools';
@@ -349,8 +351,10 @@ type ImageReadFor = { botId: string; talker: UsageTalker };
 /** One describe call, as it ended: what it ran on, what the provider said (nothing when it failed), and when it was sent. */
 type DescribeCall = { config: AIProviderConfig; response: AIResponse | null; sentAt: Date };
 
+type TeamMember = { part: 'runs' | 'uses'; holderName: string | null };
+
 type ResolvedProvider =
-    | { resting: false; config: AIProviderConfig; source: 'provider' | 'universe-ai' | 'own-key'; forOthers?: boolean; vision?: ResolvedVision }
+    | { resting: false; config: AIProviderConfig; source: 'provider' | 'universe-ai' | 'own-key'; forOthers?: boolean; member?: TeamMember; vision?: ResolvedVision }
     | { resting: true; line: string };
 
 /** Where this bot's images go, when Orbit says (the Vision row): its own model, Universe AI, or a Vision model on the maker's key. */
@@ -1188,7 +1192,7 @@ export class AIService {
             // served to them (on a model a lend may have narrowed) says nothing about the Brick's own choice
             config.ownKey = { addressTyped: answer.keyAddressTyped !== false, ...(typeof answer.assignment === 'number' && !answer.forOthers ? { assignment: answer.assignment } : {}) };
         }
-        return { resting: false, config, source: answer.source, ...(answer.forOthers ? { forOthers: true } : {}), vision: this.visionFromAnswer(answer.vision) };
+        return { resting: false, config, source: answer.source, ...(answer.forOthers ? { forOthers: true } : {}), ...(answer.member ? { member: answer.member } : {}), vision: this.visionFromAnswer(answer.vision) };
     }
 
     /**
@@ -2233,12 +2237,16 @@ export class AIService {
 
             // Anyone but the owner, in a Brick standing in a room: nothing of the owner's Apps goes into what the model is told (#2005)
             const forOthers = visit?.forOthers === true || (resolved as { forOthers?: boolean }).forOthers === true;
+            // One of the team of a shared Brick (Orbit says): served as anyone but the owner, and told who they are talking as
+            const member = (resolved as { member?: TeamMember }).member;
             // Instant Apps, in the owner's own Brick's direct messages: only what Orbit offers this Brick now (Apps its owner switched on for it), never to a visitor
             const instantListing = !forOthers && !options?.onlyForThem && channel === 'dm' && botId && playerId !== undefined ? await this.instantFor(botId, playerId, botClient, adminApiService) : null;
 
             // A person's own Brick in its direct messages (not a guest's, not a visitor's, not an answer for one person alone): it is told it is
             // theirs and what it can do, and gets the rules of a helper instead of a map character's (ai/brickRules.ts)
             const brickChat = channel === 'dm' && !!botId && this.ownBricks.has(botId) && !forOthers && !options?.onlyForThem && talker.isGuest !== true;
+            // Sharing by asking: in the person's own chat with their Brick, or with one shared with them. Never a guest, a room, voice or a task
+            const teamChat = channel === 'dm' && !botClient && !options?.onlyForThem && talker.isGuest !== true && (brickChat || !!member) && this.teamToolsOn(botId, adminApiService);
             // The Apps this Brick has and can offer, read once for the Apps note and for what it is told it can do
             const brickApps = channel === 'dm' && botId && playerId !== undefined ? await this.appsForBrick(botId, playerId, botClient, adminApiService) : null;
 
@@ -2270,6 +2278,7 @@ export class AIService {
                     // "Try again" carries on the job that failed as ours or that we ended, only when the person asks for it (piece 8)
                     computerOn && !forOthers && !options?.onlyForThem && botId && playerId !== undefined ? await this.tryAgainNoteFor(botId, playerId, adminApiService) : '',
                     instantListing ? instantToolsNote(instantListing) : '',
+                    teamChat ? TEAM_NOTE : '',
                     // The owner, in their own Brick's direct messages: it can set reminders when they ask (#2002)
                     taskSettings ? taskToolsNote(taskSettings, Date.now()) : '',
                 ].filter(Boolean).join('\n\n') || undefined,
@@ -2326,6 +2335,8 @@ export class AIService {
                 }
                 for (const [name, entry] of [...toolServerMap]) if (!sharedForOthers(entry)) toolServerMap.delete(name);
             }
+            // After the visitor's cut above: a team member keeps these, and Orbit checks what they may do on every step
+            if (teamChat) tools.push(...teamToolDefinitions().filter((tool) => !toolServerMap.has(tool.function.name)));
             const canOffer = (name: string) => !brickChat || toolServerMap.has(name) || !unavailableForRequest(computerTurn, name, !!turnMemory?.computerRetry);
             const canAnnounce = (name: string) => canOffer(name) && (!brickChat || toolServerMap.has(name) || !computerTurn.readOnly || !isComputerTool(name) || name === COMPUTER_JOBS_TOOL);
             if (brickChat && (computerTurn.control || computerTurn.rejected || computerTurn.readOnly || computerTurn.carriesOn || computerTurn.conditionalControl || computerTurn.destination || computerTurn.assent || computerTurn.decline)) {
@@ -2362,7 +2373,9 @@ export class AIService {
                       canOffer: !!brickApps?.apps && this.appToolsOn(botId, botClient, adminApiService),
                   })
                 : '';
-            const systemPrompt = [basePrompt, brickAbilities, nearbyRule, neverAsk, forOthers || options?.onlyForThem ? '' : toolIssueNote(toolIssues ?? []), appsOff, visit || forOthers ? visitingRule(visit?.ownerName ?? null, forOthers, forOthers && tools.some((tool) => !!toolServerMap.get(tool?.function?.name ?? '')?.sharedJob)) : '', ...(options?.rules ?? [])].filter(Boolean).join('\n\n');
+            // Someone else is offered a job from an App its owner shared (#2006): the rule they are told names that exception
+            const sharesJobs = forOthers && tools.some((tool) => !!toolServerMap.get(tool?.function?.name ?? '')?.sharedJob);
+            const systemPrompt = [basePrompt, brickAbilities, nearbyRule, neverAsk, forOthers || options?.onlyForThem ? '' : toolIssueNote(toolIssues ?? []), appsOff, member ? teamRule(member.holderName, member.part === 'runs', sharesJobs) : visit || forOthers ? visitingRule(visit?.ownerName ?? null, forOthers, sharesJobs) : '', ...(options?.rules ?? [])].filter(Boolean).join('\n\n');
             if (turn) turn.artifactTools = tools.some((tool) => writesArtifact(tool?.function?.name ?? ''));
             if (turn) turn.fileTools = tools.some((tool) => tool?.function?.name === MAKE_FILE_TOOL);
 
@@ -5157,6 +5170,35 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         return result;
     }
 
+    private teamToolsOn(botId?: string, adminApiService?: AdminApiService): boolean {
+        const admin = adminApiService ?? this.adminApiService;
+        return !!botId && !!admin?.isConfigured?.() && !!this.approvals;
+    }
+
+    /**
+     * Runs one of the two tools about a shared Brick for the person in this direct message. Asking for a change shows a card and changes nothing: only its tap does (`runTeamChange`,
+     * wired in server/index.ts). Orbit answers only for their own chat, and checks what they may do.
+     */
+    private async runTeamToolCall(name: string, args: Record<string, unknown>, where: { adminApiService?: AdminApiService; botId?: string; playerId?: number }): Promise<Record<string, unknown>> {
+        const admin = where.adminApiService ?? this.adminApiService;
+        const memory = where.botId && where.playerId !== undefined ? this.conversationMemory?.getMemory(where.botId, where.playerId) : undefined;
+        const userId = memory?.userUuid;
+        const room = memory?.dmRoomId;
+        const approvals = this.approvals;
+        const botId = where.botId;
+        if (!admin || !botId || !userId || !room || !approvals || memory?.isGuest === true) return { error: "That can't be done in this chat right now." };
+        return runTeamTool(name, args, {
+            admin,
+            botId,
+            userId,
+            propose: async (toolName, shown) => {
+                const entry = teamEntry(botId);
+                const proposed = await approvals.propose({ botId, roomId: room, person: { uuid: userId, ...(memory?.playerName ? { name: memory.playerName } : {}) }, toolName, toolTitle: entry.title, entry, args: { ...shown }, decision: teamVerdict() });
+                return proposed.kind === 'run' ? { error: 'That could not be asked.' } : proposed.result;
+            },
+        });
+    }
+
     /** Whether this person's own Brick has a computer that could be turned on (it is not on now): as the last read of it said. */
     private computerCouldBeOn(botId: string, playerId: number): boolean {
         const userId = this.conversationMemory?.getMemory(botId, playerId)?.userUuid;
@@ -6136,7 +6178,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                     acceptedTask = request.offer ?? (isComputerTool(toolCall.name) && memory?.newJobAsked?.title.trim() ? memory.newJobAsked.title.trim() : undefined);
                     if (note) return { id: toolCall.id, name: toolCall.name, result: { success: false, outcome: 'not_sent', note }, endedAt: Date.now() };
                 }
-                switch ((forOthers && ownersOnly) ? '' : instantRun ? INSTANT_RUN_CASE : (isArtifactTool(toolCall.name) && !artifactsEnabled()) || (isFileTool(toolCall.name) && !this.filesOn(botId, adminApiService)) || (isMakeFileTool(toolCall.name) && (!this.makeFileOn() || !!toolServerMap?.has(toolCall.name))) || (isBrickTool(toolCall.name) && !this.brickToolsOn(botId, botClient, adminApiService)) || (isMemoryTool(toolCall.name) && (channel !== 'dm' || !this.memoryToolsOn(botId, botClient))) || (isAppTool(toolCall.name) && !this.appToolsOn(botId, botClient, adminApiService)) || (isKeyTool(toolCall.name) && !this.appToolsOn(botId, botClient, adminApiService)) || (isComputerTool(toolCall.name) && (!!botClient || !this.ownBricks.has(botId ?? ''))) || (isTaskTool(toolCall.name) && (!taskToolsOffered || !this.taskToolsOn(botId, playerId, botClient) || !!toolServerMap?.has(toolCall.name))) || (toolCall.name === OFFER_FILE_TOOL && (!!toolServerMap?.has(toolCall.name) || !reportSources?.offered.has(OFFER_FILE_TOOL))) || (isShowCardsTool(toolCall.name) && (channel !== 'dm' || !!botClient || forOthers || !this.cardsAllowedFor(botId) || !!toolServerMap?.has(toolCall.name))) ? '' : toolCall.name) {
+                switch ((forOthers && ownersOnly) ? '' : instantRun ? INSTANT_RUN_CASE : (isArtifactTool(toolCall.name) && !artifactsEnabled()) || (isFileTool(toolCall.name) && !this.filesOn(botId, adminApiService)) || (isMakeFileTool(toolCall.name) && (!this.makeFileOn() || !!toolServerMap?.has(toolCall.name))) || (isBrickTool(toolCall.name) && !this.brickToolsOn(botId, botClient, adminApiService)) || (isTeamTool(toolCall.name) && (channel !== 'dm' || !!botClient || !!toolServerMap?.has(toolCall.name))) || (isMemoryTool(toolCall.name) && (channel !== 'dm' || !this.memoryToolsOn(botId, botClient))) || (isAppTool(toolCall.name) && !this.appToolsOn(botId, botClient, adminApiService)) || (isKeyTool(toolCall.name) && !this.appToolsOn(botId, botClient, adminApiService)) || (isComputerTool(toolCall.name) && (!!botClient || !this.ownBricks.has(botId ?? ''))) || (isTaskTool(toolCall.name) && (!taskToolsOffered || !this.taskToolsOn(botId, playerId, botClient) || !!toolServerMap?.has(toolCall.name))) || (toolCall.name === OFFER_FILE_TOOL && (!!toolServerMap?.has(toolCall.name) || !reportSources?.offered.has(OFFER_FILE_TOOL))) || (isShowCardsTool(toolCall.name) && (channel !== 'dm' || !!botClient || forOthers || !this.cardsAllowedFor(botId) || !!toolServerMap?.has(toolCall.name))) ? '' : toolCall.name) {
                     case 'get_people_on_map':
                         if (botClient) {
                             const people = botClient.getAllPeople();
@@ -6481,6 +6523,15 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                     case CHANGE_TASK_TOOL:
                     case KEEP_WORKDAYS_TOOL:
                         result = await this.runTaskToolCall(
+                            toolCall.name,
+                            typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : toolCall.arguments || {},
+                            { adminApiService, botId, playerId }
+                        );
+                        break;
+
+                    case TEAM_READ_TOOL:
+                    case TEAM_CHANGE_ASK_TOOL:
+                        result = await this.runTeamToolCall(
                             toolCall.name,
                             typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : toolCall.arguments || {},
                             { adminApiService, botId, playerId }

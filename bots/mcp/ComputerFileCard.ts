@@ -98,7 +98,7 @@ export function readAsJoined(text: string): string {
     return fold(text.normalize('NFKC').replace(HIDDEN, ''));
 }
 
-const plain = (value: unknown, max: number, oneLine = true): string | null => {
+export const plain = (value: unknown, max: number, oneLine = true): string | null => {
     if (typeof value !== 'string') return null;
     // A name, a job or a place is one line of the card: a line break in it is a space
     const cleaned = (oneLine ? value.replace(/\s+/g, ' ') : value).replace(UNSAFE, ' ');

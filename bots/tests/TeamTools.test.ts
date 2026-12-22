@@ -1,0 +1,156 @@
+/**
+ * Sharing a Brick by asking: what goes on the card (only people the person could pick, only what their part lets them
+ * change, every row shown), and that the tap says done only what Orbit says was done.
+ */
+import { describe, expect, it, vi } from 'vitest';
+import { runTeamChange, runTeamTool, meant, TEAM_CHANGE_ASK_TOOL, TEAM_READ_TOOL, type TeamToolContext } from '../ai/TeamTools';
+import { TEAM_CHANGE_TOOL, TEAM_SERVER, teamArgsOf, teamCardWords, type TeamChangeArgs } from '../mcp/TeamCard';
+import { cardWords } from '../mcp/ApprovalCard';
+import { teamRule } from '../ai/systemPrompt';
+
+const SOCIAL = 'brick-social';
+const member = (name: string, over: Record<string, unknown> = {}) => ({ uuid: `u-${name.toLowerCase()}`, name, part: 'uses', holder: false, you: false, invited: false, ...over });
+const person = (name: string, over: Record<string, unknown> = {}) => ({ uuid: `u-${name.toLowerCase().replace(/ /g, '-')}`, name, friend: true, universe: null, ...over });
+
+/** Orbit, as far as these tools ask it. */
+function orbit(you: 'holder' | 'runs' | 'uses', people: unknown[], addable: ReturnType<typeof person>[] = []) {
+    return {
+        readTeam: vi.fn(async (_bot: string, _user: string, ask: { brickId?: string | null; find?: string } = {}) => ({
+            bricks: [{ id: SOCIAL, name: 'Social Brick', you }],
+            ...(ask.brickId ? { brick: { id: SOCIAL, name: 'Social Brick', you, description: 'Plans posts', chatInstructions: 'Post at 4 PM.', characterTextureId: 'brick-orange', people, teams: [] } } : {}),
+            ...(ask.find !== undefined ? { found: { people: addable.filter((one) => one.name.toLowerCase().includes(ask.find!.toLowerCase())), universes: [{ universeId: 'uni', name: 'Sunset Studio' }] } } : {}),
+        })),
+    };
+}
+
+async function propose(you: 'holder' | 'runs' | 'uses', args: Record<string, unknown>, people: unknown[], addable: ReturnType<typeof person>[] = []) {
+    let shown: TeamChangeArgs | undefined;
+    const context: TeamToolContext = {
+        admin: orbit(you, people, addable),
+        botId: SOCIAL,
+        userId: 'u-adam',
+        propose: async (_tool, value) => {
+            shown = value;
+            return { waiting: true };
+        },
+    };
+    const answer = await runTeamTool(TEAM_CHANGE_ASK_TOOL, args, context);
+    return { answer, shown };
+}
+
+const team = [member('Adam', { holder: true, you: true, part: 'runs' }), member('Sara', { part: 'runs' }), member('Omar')];
+
+describe('who a name means', () => {
+    it('takes the exact name first, then a whole word of it, never a piece of one', () => {
+        const among = [{ name: 'Sam' }, { name: 'Sam Lee' }, { name: 'Samira' }];
+        expect(meant('sam', among)).toEqual([{ name: 'Sam' }]);
+        expect(meant('Lee', among)).toEqual([{ name: 'Sam Lee' }]);
+        expect(meant('ami', among)).toEqual([]);
+    });
+});
+
+describe('asking to change a shared Brick', () => {
+    it('puts several changes on one card, with what each was', async () => {
+        const { shown } = await propose('holder', { change_part: [{ name: 'Omar', part: 'runs' }], instructions: 'Post at 6 PM.' }, team);
+        const words = teamCardWords(TEAM_CHANGE_TOOL, { ...shown })!;
+        expect(words.title).toBe('Make these two changes to Social Brick?');
+        expect(words.buttons).toEqual({ approve: 'Yes, change it', decline: 'Not now' });
+        expect(words.lines).toEqual([
+            { label: 'New instructions', text: '"Post at 6 PM."' },
+            { label: 'Omar', text: 'Runs it, used it before' },
+            { label: 'Running it', text: 'Omar can then change the Brick, and add and remove people' },
+        ]);
+    });
+
+    it('adds only someone the person could pick, and asks which when two have the name', async () => {
+        const two = [person('Lina'), person('Lina', { uuid: 'u-lina-2', friend: false, universe: 'Sunset Studio' })];
+        const both = await propose('holder', { add: [{ name: 'Lina', part: 'uses' }] }, team, two);
+        expect(both.shown).toBeUndefined();
+        expect(both.answer.error).toContain('Lina (friend), Lina (in Sunset Studio)');
+        const one = await propose('holder', { add: [{ name: 'Lina', part: 'uses', which: 'Sunset Studio' }] }, team, two);
+        expect(one.shown?.add).toEqual([{ uuid: 'u-lina-2', name: 'Lina', part: 'uses' }]);
+        const nobody = await propose('holder', { add: [{ name: 'Zed', part: 'uses' }] }, team, two);
+        expect(nobody.answer.error).toContain('Nobody called "Zed"');
+    });
+
+    it('makes a new Brick and invites people on one card', async () => {
+        const { shown } = await propose('holder', { new_brick: { name: 'Insta Brick', line: 'Drafts posts', instructions: 'You draft posts.' }, add: [{ name: 'Sara', part: 'runs' }, { name: 'Lina', part: 'uses' }] }, team, [person('Sara'), person('Lina')]);
+        const words = teamCardWords(TEAM_CHANGE_TOOL, { ...shown })!;
+        expect(words.title).toBe('Make Insta Brick and invite them?');
+        expect(words.lines.map((one) => `${one.label}: ${one.text}`)).toEqual([
+            'Name: Insta Brick',
+            'Job: Drafts posts',
+            'Instructions: "You draft posts."',
+            'Runs it: You, Sara',
+            'Uses it: Lina',
+            'Running it: Sara can then change the Brick, and add and remove people',
+        ]);
+    });
+
+    it('gives someone who only uses it nothing but leaving', async () => {
+        const mine = [member('Adam', { holder: true, part: 'runs' }), member('Omar', { you: true })];
+        for (const args of [{ add: [{ name: 'Lina', part: 'uses' }] }, { remove: ['Adam'] }, { name: 'Mine now' }, { change_part: [{ name: 'Adam', part: 'uses' }] }]) {
+            const tried = await propose('uses', args, mine, [person('Lina')]);
+            expect(tried.shown).toBeUndefined();
+            expect(tried.answer.error).toContain('only use');
+        }
+        const left = await propose('uses', { leave: true }, mine);
+        expect(left.shown?.leave).toEqual({ holder: false });
+    });
+
+    it('never takes the holder out, and has a leaving holder say who runs it next', async () => {
+        const alone = [member('Adam', { holder: true, you: true, part: 'runs' }), member('Omar')];
+        expect((await propose('holder', { leave: true }, alone)).answer.error).toContain('who runs Social Brick after them: Omar');
+        expect((await propose('holder', { leave: true, hand_to: 'Omar' }, alone)).shown?.leave).toEqual({ holder: true, handTo: { uuid: 'u-omar', name: 'Omar' } });
+        const asRunner = [member('Adam', { holder: true, part: 'runs' }), member('Sara', { you: true, part: 'runs' })];
+        expect((await propose('runs', { remove: ['Adam'] }, asRunner)).answer.error).toContain('Only Adam');
+    });
+
+    it('says who is in it', async () => {
+        const answer = await runTeamTool(TEAM_READ_TOOL, {}, { admin: orbit('holder', team), botId: SOCIAL, userId: 'u-adam', propose: vi.fn() });
+        expect(answer).toMatchObject({ brick: 'Social Brick', they: 'run it', people: [{ name: 'Adam (them)', part: 'runs it' }, { name: 'Sara', part: 'runs it' }, { name: 'Omar', part: 'uses it' }] });
+    });
+});
+
+describe('the card and its tap', () => {
+    const args: TeamChangeArgs = { brickId: SOCIAL, brick: 'Social Brick', add: [{ uuid: 'u-lina', name: 'Lina', part: 'uses' }], remove: [{ uuid: 'u-omar', name: 'Omar' }] };
+
+    it('reads strictly: anything it was not made of is not shown and not done', async () => {
+        expect(teamArgsOf(args)).toEqual(args);
+        expect(teamArgsOf({ ...args, extra: 1 })).toBeNull();
+        expect(teamArgsOf({ brickId: SOCIAL, brick: 'Social Brick' })).toBeNull();
+        // More rows than the game draws: never a card with a row left out
+        const many = (from: number, part: 'runs' | 'uses') => Array.from({ length: 12 }, (_, i) => ({ uuid: `u${from + i}`, name: `P${from + i}`, part }));
+        expect(teamArgsOf({ brickId: SOCIAL, brick: 'S', add: many(0, 'uses'), parts: many(20, 'uses') })).toBeNull();
+        const admin = { changeTeam: vi.fn() };
+        expect(await runTeamChange(admin, SOCIAL, 'u-adam', { ...args, extra: 1 })).toMatchObject({ outcome: 'not_sent' });
+        expect(admin.changeTeam).not.toHaveBeenCalled();
+    });
+
+    it('is worded as its own only when the saved action is ours', () => {
+        expect(cardWords(TEAM_CHANGE_TOOL, undefined, { ...args }, undefined, undefined, TEAM_SERVER).title).toBe('Make these two changes to Social Brick?');
+        expect(cardWords(TEAM_CHANGE_TOOL, undefined, { ...args }, undefined, undefined, 'someone-elses-server').title).not.toBe('Make these two changes to Social Brick?');
+    });
+
+    it('sends exactly what was shown, and says done only what Orbit did', async () => {
+        const admin = { changeTeam: vi.fn(async () => ({ brickId: SOCIAL, done: [{ step: 'invite' }], failed: [{ step: 'remove', uuid: 'u-omar', code: 'not_allowed' }] })) };
+        const said = await runTeamChange(admin, SOCIAL, 'u-adam', args);
+        expect(admin.changeTeam).toHaveBeenCalledWith(SOCIAL, 'u-adam', { brickId: SOCIAL, invite: { people: [{ uuid: 'u-lina', part: 'uses' }] }, remove: ['u-omar'] });
+        expect(said).toBe('Invited Lina. They answer on their Bricks page. Removing Omar was not done: only someone who runs it can do that.');
+    });
+
+    it('is not sent when Orbit refuses the whole call, and is left unknown when it did not answer', async () => {
+        const refused = { changeTeam: vi.fn(async () => Promise.reject(Object.assign(new Error('no'), { response: { status: 404 } }))) };
+        expect(await runTeamChange(refused, SOCIAL, 'u-adam', args)).toMatchObject({ outcome: 'not_sent' });
+        const silent = { changeTeam: vi.fn(async () => Promise.reject(new Error('timeout'))) };
+        await expect(runTeamChange(silent, SOCIAL, 'u-adam', args)).rejects.toThrow('timeout');
+    });
+});
+
+describe('what a shared Brick is told', () => {
+    it('says whose team it is and what this person may do', () => {
+        expect(teamRule('Adam', false)).toContain('Adam shared you with them');
+        expect(teamRule('Adam', false)).toContain('only someone who runs you');
+        expect(teamRule('Adam', true)).toContain('They run you too');
+    });
+});
