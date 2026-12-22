@@ -2419,7 +2419,7 @@ export class AIService {
             const playerMemory = this.conversationMemory.getMemory(botId, playerId);
             const playerUuid = playerMemory?.userUuid || `temp-${playerId}`;
             // Map to accumulate tool call arguments by ID (for streaming tool calls where arguments come in chunks)
-            const toolCallAccumulator: Map<string, { id: string; name: string; arguments: string; announced?: boolean }> = new Map();
+            const toolCallAccumulator: Map<string, { id: string; name: string; arguments: string; announced?: boolean; extra?: Record<string, unknown> }> = new Map();
             // Calls a provider said have begun (their arguments are still being written): the steps line started for them, and
             // their complete calls, when they come, are not announced again
             const begunCallIds = new Set<string>();
@@ -7897,7 +7897,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
      * complete carries the same steps and only fills in what they were about.
      */
     private beginSteps(
-        calls: Map<string, { id: string; name: string; arguments: string; announced?: boolean }>,
+        calls: Map<string, { id: string; name: string; arguments: string; announced?: boolean; extra?: Record<string, unknown> }>,
         toolServerMap: Map<string, { title?: string; serverName?: string }>,
         canAnnounce: (name: string) => boolean = () => true
     ): ToolStep[] {
