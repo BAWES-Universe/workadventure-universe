@@ -139,6 +139,7 @@ import { UsageLedger, priceMetadata, type TurnCost } from './pricing/ledger';
 import { buildRecentFilesLine, buildSystemPromptWithEnds, visitingRule } from './systemPrompt';
 import type { FileStore, MadeWith } from '../services/ChatFiles';
 import { cutOffWriteProblem, replyProblem, refusalReason } from './replyProblem';
+import { usageFailureOf, type FailedCall } from './usageFailure';
 import { KeyFailureRuns } from './keyFailureRuns';
 import { RefusalRuns, failReasonOf, isRefusal, modelNameOf, providerLabelOf, type KeyFailure } from './keyRefusal';
 import { providerErrorText } from './providers/ownKeyHttp';
@@ -307,7 +308,7 @@ interface SharedUsage {
     ledger: UsageLedger;
     /** Set once a second answer is known to follow: this answer's figures wait in `held` and are not recorded. */
     hold: boolean;
-    held?: { providerId: string; tokensUsed: number; promptTokens: number; completionTokens: number; cacheReadTokens: number; cacheWriteTokens: number; latency: number; error: boolean };
+    held?: { providerId: string; tokensUsed: number; promptTokens: number; completionTokens: number; cacheReadTokens: number; cacheWriteTokens: number; latency: number; error: boolean; failure?: import('./usageFailure').UsageFailure };
 }
 
 /** How one answer of a turn differs from an ordinary one (#1993). */
@@ -1386,6 +1387,7 @@ export class AIService {
                     completionTokens: response?.usage?.completionTokens ?? 0,
                     latency: response?.latency ?? Date.now() - sentAt.getTime(),
                     error: failed,
+                    ...(failed ? { failure: usageFailureOf(response as FailedCall | null, config.model) } : {}),
                 },
                 ledger.summary(),
                 { ...readFor.talker, greeting: false, imageRead: true }
@@ -1860,6 +1862,7 @@ export class AIService {
             ...(held.cacheReadTokens || held.cacheWriteTokens ? { cacheReadTokens: held.cacheReadTokens, cacheWriteTokens: held.cacheWriteTokens } : {}),
             latency: held.latency,
             error: held.error,
+            ...(held.failure ? { failure: held.failure } : {}),
         }, usage.ledger.summary(), this.usageTalker(botId, playerId, 'world', false)).catch(() => {});
     }
 
@@ -1962,6 +1965,8 @@ export class AIService {
         // flushed as final response if no tool calls.
         let preToolBuffer = '';
         let usageProviderId = providerId;
+        // The model the reply is asked of, named on a usage row that failed
+        let usageModel: string | undefined;
         // A reply through a person's own key tells Orbit how it went, so a key that keeps failing is marked Down
         let reportHealth = false;
         // A reply served to someone else (on a lend, or a guest in the Brick's room) must not touch the owner's run of refused replies
@@ -2004,6 +2009,7 @@ export class AIService {
             if (turn) turn.guard = (config.limits ?? BOT_LIMIT_DEFAULTS).guard;
             // Usage is recorded against the provider that really answered (Universe AI is its Default, a key is the key)
             usageProviderId = config.providerId;
+            usageModel = config.model;
             reportHealth = resolved.source === 'own-key';
             // Served to someone else on the lend of the universe it stood in, the model may be one the lend narrowed: the Brick's own run of refused
             // replies is the owner's, so such a reply names no model and leaves that run alone (it still counts for the key's health)
@@ -3909,6 +3915,8 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                     cacheReadTokens: cacheLedger.read + (before?.cacheReadTokens ?? 0),
                     cacheWriteTokens: cacheLedger.write + (before?.cacheWriteTokens ?? 0),
                     error,
+                    // A follow-up call that failed is told apart from the first: the ledger keeps how the last one ended
+                    ...(error ? { failure: usageFailureOf(ledger.lastOutcome()?.failed ? ledger.lastOutcome() : null, config.model) } : {}),
                 };
                 if (options?.usage?.hold) {
                     // A second answer follows: it records both
@@ -3922,6 +3930,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                         ...(figures.cacheReadTokens || figures.cacheWriteTokens ? { cacheReadTokens: figures.cacheReadTokens, cacheWriteTokens: figures.cacheWriteTokens } : {}),
                         latency,
                         error,
+                        ...(figures.failure ? { failure: figures.failure } : {}),
                     }, ledger.summary(), this.usageTalker(botId, playerId, channel, greeting)).catch(err => {
                         // Always log errors, even without debug mode
                         console.error('[AIService] Failed to track usage:', err);
@@ -3977,6 +3986,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                 tokensUsed: 0,
                 latency,
                 error: true,
+                failure: usageFailureOf(ledger.lastOutcome()?.failed ? ledger.lastOutcome() : null, usageModel),
             }, usageRecorded ? null : ledger.summary(), this.usageTalker(botId, playerId, channel, greeting)).catch(() => {});
 
             // Yield error chunk — content was already streamed word-by-word
@@ -4071,6 +4081,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                 },
                 latency: metadata.latency,
                 error: metadata.error || false,
+                ...(metadata.error && metadata.failure ? metadata.failure : {}),
                 timestamp: new Date().toISOString(),
                 ...(talker ?? {}),
             });
@@ -4111,7 +4122,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                 if (chunk.done && !chunk.metadata?.cancelled) {
                     ledger.add(priceMetadata(config, chunk.metadata, sentAt));
                     const meta = chunk.metadata;
-                    ledger.noteOutcome(meta?.error ? { failed: true, status: meta.errorStatus, errorText: meta.errorText, refusal: meta.refusal } : { failed: false });
+                    ledger.noteOutcome(meta?.error ? { failed: true, status: meta.errorStatus, errorText: meta.errorText, refusal: meta.refusal, tooLong: meta.tooLong } : { failed: false });
                 }
                 yield chunk;
             }
@@ -5361,6 +5372,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                     ...(meta?.cacheReadTokens || meta?.cacheWriteTokens ? { cacheReadTokens: meta.cacheReadTokens ?? 0, cacheWriteTokens: meta.cacheWriteTokens ?? 0 } : {}),
                     latency: Date.now() - startedAt,
                     error: errored,
+                    ...(errored ? { failure: usageFailureOf({ status: meta?.errorStatus, errorText: failed ?? meta?.errorText, refusal: meta?.refusal, tooLong: meta?.tooLong }, config.model) } : {}),
                 },
                 ledger.summary(),
                 { channel: 'task', runId: opts.usage.runId, eventId: `${opts.usage.attempt}.${round}`, ...(opts.usage.userId ? { userId: opts.usage.userId } : {}) }

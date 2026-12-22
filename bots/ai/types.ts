@@ -272,6 +272,8 @@ export interface AIUsageMetadata {
     durationSeconds?: number; // For voice AI
     cost?: number;
     error?: boolean;
+    /** Why a failed call failed and on which model (usageFailure.ts); sent with a failed row only. */
+    failure?: import('./usageFailure').UsageFailure;
 }
 
 /**
