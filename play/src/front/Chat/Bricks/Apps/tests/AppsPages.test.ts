@@ -131,6 +131,7 @@ import AppPage from "../AppPage.svelte";
 import AppsPage from "../AppsPage.svelte";
 import { appBrickStart, requestAppBrick, requestAppPage, takeAppBrickStart } from "../AppLink";
 import { forgetMyApps } from "../AppsStore";
+import { appsForBrickStart } from "../AppsSearch";
 import GitHubWaitingSheet from "../GitHubWaitingSheet.svelte";
 import LendSheet from "../LendSheet.svelte";
 import MoreApps from "../MoreApps.svelte";
@@ -459,6 +460,50 @@ describe("the Apps pages (#2001)", () => {
             expect(byId("addAppSheet")).toBeNull();
             expect(game.getMyApp).toHaveBeenCalledWith("zapier");
             expect(byId("appPage")).not.toBeNull();
+        });
+
+        it.each([
+            ["the close mark", () => document.querySelector<HTMLElement>('[data-testid="appSheetClose"]')],
+            ["a tap on the dimmed page", () => document.querySelector<HTMLElement>(".sh-scrim")],
+        ])("adds the Brick to a custom App connected for it when the sheet is closed with %s", async (_, closer) => {
+            game.discoverMcpOAuthEndpoints.mockResolvedValue({
+                discovered: true,
+                name: "Zapier",
+                signsInWith: "Zapier",
+                authorizeUrl: "https://zapier.com/authorize",
+                tokenUrl: "https://zapier.com/token",
+                clientId: "c1",
+                registrationStatus: "auto",
+            });
+            game.addMyApp.mockResolvedValue({ id: "zapier", name: "Zapier" });
+            game.getMyAppThings.mockResolvedValue({ things: ["Find Events"] });
+            appsForBrickStart.set({ botId: "b7", botName: "Linear Brick" });
+            page = new AppsPage({ target, props: { onBack: () => {} } });
+            await settle();
+            await click("appsDontSee");
+            await click("missingAddCustom");
+            const link = byId("addAppLink") as HTMLInputElement;
+            link.value = "https://mcp.zapier.com/api/mcp/mcp";
+            link.dispatchEvent(new InputEvent("input", { inputType: "insertFromPaste", bubbles: true }));
+            await settle();
+            await click("addAppSignIn");
+            expect(byId("addAppConnected")).not.toBeNull();
+            closer()?.click();
+            await settle();
+            expect(byId("addAppSheet")).toBeNull();
+            expect(game.letBrickUseApp.mock.calls).toEqual([["zapier", "b7"]]);
+        });
+
+        it("adds no Brick when the custom App sheet is closed before anything is connected", async () => {
+            appsForBrickStart.set({ botId: "b7", botName: "Linear Brick" });
+            page = new AppsPage({ target, props: { onBack: () => {} } });
+            await settle();
+            await click("appsDontSee");
+            await click("missingAddCustom");
+            document.querySelector<HTMLElement>('[data-testid="appSheetClose"]')?.click();
+            await settle();
+            expect(byId("addAppSheet")).toBeNull();
+            expect(game.letBrickUseApp).not.toHaveBeenCalled();
         });
 
         it("says so when no Brick uses an app yet, and when its sign-in ended", async () => {

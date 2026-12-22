@@ -459,6 +459,13 @@
         loadMyApps(true).catch((error) => console.error(error));
     }
 
+    /** The custom App sheet was closed without Done: an App it had connected is still added to the Brick the page is open for */
+    async function ownAppClosed(appId: string | undefined) {
+        addingOwn = false;
+        if (appId !== undefined) await addToBrick(appId);
+        loadMyApps(true).catch((error) => console.error(error));
+    }
+
     /** An App was connected: everything that shows the person's Apps reads again */
     function refreshConnections() {
         loadMyApps(true).catch((error) => console.error(error));
@@ -856,10 +863,7 @@
 
 {#if addingOwn}
     <AddAppSheet
-        onClose={() => {
-            addingOwn = false;
-            loadMyApps(true).catch((error) => console.error(error));
-        }}
+        onClose={(appId) => void ownAppClosed(appId)}
         onDone={(appId) => void ownAppAdded(appId)}
         onOpenListed={(listed) => {
             addingOwn = false;
