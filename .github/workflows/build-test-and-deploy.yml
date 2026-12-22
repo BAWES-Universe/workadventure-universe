@@ -24,7 +24,6 @@ on:
       - "docker-compose.discord.yaml"
       - "play/tests/**"
       - "back/tests/**"
-      - "map-storage/tests/**"
       - "uploader/tests/**"
       - "libs/*/tests/**"
       - "**/*.test.ts"
