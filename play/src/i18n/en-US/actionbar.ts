@@ -41,7 +41,7 @@ const actionbar: BaseTranslation = {
         chatInstructions: "Chat instructions",
         chatInstructionsHelp: "(What the Brick should say and how it should communicate)",
         chatInstructionsPlaceholder:
-            "Example: You are a friendly greeter Brick named 'WelcomeBot'. Your job is to welcome new visitors to the lobby. Be cheerful and helpful. Answer questions about the space. Don't repeat the same greeting to someone you've already greeted today.",
+            "Example: You are a friendly greeter Brick named 'WelcomeBrick'. Your job is to welcome new visitors to the lobby. Be cheerful and helpful. Answer questions about the space. Don't repeat the same greeting to someone you've already greeted today.",
         noChatInstructions: "No chat instructions set",
     },
     mapEditorMobileLocked: "Map editor is locked on mobile mode",

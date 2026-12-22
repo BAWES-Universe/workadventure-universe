@@ -42,7 +42,7 @@ const actionbar: DeepPartial<Translation["actionbar"]> = {
         chatInstructions: "Instructions de chat",
         chatInstructionsHelp: "(Ce que le Brick doit dire et comment il doit communiquer)",
         chatInstructionsPlaceholder:
-            "Exemple : vous êtes un Brick d'accueil amical nommé 'WelcomeBot'. Votre travail consiste à accueillir les nouveaux visiteurs dans le hall. Soyez joyeux et serviable. Répondez aux questions sur l'espace. Ne répétez pas le même salut à quelqu'un que vous avez déjà salué aujourd'hui.",
+            "Exemple : vous êtes un Brick d'accueil amical nommé 'WelcomeBrick'. Votre travail consiste à accueillir les nouveaux visiteurs dans le hall. Soyez joyeux et serviable. Répondez aux questions sur l'espace. Ne répétez pas le même salut à quelqu'un que vous avez déjà salué aujourd'hui.",
         noChatInstructions: "Aucune instruction de chat définie",
     },
     mapEditorMobileLocked: "L'éditeur de carte est verrouillé en mode mobile",

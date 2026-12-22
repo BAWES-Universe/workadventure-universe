@@ -44,7 +44,7 @@ const actionbar: BaseTranslation = {
         chatInstructions: "Instruções de chat",
         chatInstructionsHelp: "(O que o Brick deve dizer e como deve se comunicar)",
         chatInstructionsPlaceholder:
-            "Exemplo: você é um Brick de boas-vindas amigável chamado 'WelcomeBot'. Seu trabalho é receber novos visitantes no lobby. Seja alegre e prestativo. Responda perguntas sobre o espaço. Não repita a mesma saudação para alguém que você já saudou hoje.",
+            "Exemplo: você é um Brick de boas-vindas amigável chamado 'WelcomeBrick'. Seu trabalho é receber novos visitantes no lobby. Seja alegre e prestativo. Responda perguntas sobre o espaço. Não repita a mesma saudação para alguém que você já saudou hoje.",
         noChatInstructions: "Nenhuma instrução de chat definida",
     },
     mapEditorMobileLocked: "Editor de mapa está bloqueado no modo móvel",

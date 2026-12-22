@@ -26,7 +26,7 @@ const actionbar: DeepPartial<Translation["actionbar"]> = {
         chatInstructions: "Chatinstructies",
         chatInstructionsHelp: "(Wat de Brick moet zeggen en hoe hij moet communiceren)",
         chatInstructionsPlaceholder:
-            "Voorbeeld: je bent een vriendelijke begroetingsbot genaamd 'WelcomeBot'. Je taak is om nieuwe bezoekers in de lobby te verwelkomen. Wees vrolijk en behulpzaam. Beantwoord vragen over de ruimte. Herhaal niet dezelfde begroeting bij iemand die je vandaag al hebt begroet.",
+            "Voorbeeld: je bent een vriendelijke begroetingsbrick genaamd 'WelcomeBrick'. Je taak is om nieuwe bezoekers in de lobby te verwelkomen. Wees vrolijk en behulpzaam. Beantwoord vragen over de ruimte. Herhaal niet dezelfde begroeting bij iemand die je vandaag al hebt begroet.",
         noChatInstructions: "Geen chatinstructies ingesteld",
     },
     mapEditorMobileLocked: "Kaarteditor is vergrendeld in mobiele modus",

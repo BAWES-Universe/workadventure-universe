@@ -19,7 +19,7 @@ const actionbar: DeepPartial<Translation["actionbar"]> = {
         chatInstructions: "聊天指令",
         chatInstructionsHelp: "(Brick 应说什么以及如何沟通)",
         chatInstructionsPlaceholder:
-            "示例：你是一个名叫“WelcomeBot”的友好迎宾 Brick。你的工作是欢迎大厅里的新访客。保持愉快和乐于助人。回答有关空间的问题。不要对今天已经问候过的人重复相同的问候。",
+            "示例：你是一个名叫“WelcomeBrick”的友好迎宾 Brick。你的工作是欢迎大厅里的新访客。保持愉快和乐于助人。回答有关空间的问题。不要对今天已经问候过的人重复相同的问候。",
         noChatInstructions: "未设置聊天指令",
     },
     help: {

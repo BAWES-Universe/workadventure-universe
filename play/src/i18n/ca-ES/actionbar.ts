@@ -21,7 +21,7 @@ const actionbar: DeepPartial<Translation["actionbar"]> = {
         chatInstructions: "Instruccions de xat",
         chatInstructionsHelp: "(Què ha de dir el Brick i com s'ha de comunicar)",
         chatInstructionsPlaceholder:
-            "Exemple: ets un Brick d'acollida amable anomenat 'WelcomeBot'. La teva feina és donar la benvinguda als nous visitants del vestíbul. Sigues alegre i útil. Respon preguntes sobre l'espai. No repeteixis la mateixa salutació a algú a qui ja has saludat avui.",
+            "Exemple: ets un Brick d'acollida amable anomenat 'WelcomeBrick'. La teva feina és donar la benvinguda als nous visitants del vestíbul. Sigues alegre i útil. Respon preguntes sobre l'espai. No repeteixis la mateixa salutació a algú a qui ja has saludat avui.",
         noChatInstructions: "No s'han definit instruccions de xat",
     },
     help: {

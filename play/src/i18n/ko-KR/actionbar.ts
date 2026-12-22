@@ -40,7 +40,7 @@ const actionbar: DeepPartial<Translation["actionbar"]> = {
         chatInstructions: "채팅 지침",
         chatInstructionsHelp: "(Brick이 무엇을 말하고 어떻게 소통해야 하는지)",
         chatInstructionsPlaceholder:
-            "예: 당신은 'WelcomeBot'이라는 친근한 인사 Brick입니다. 로비에 새로 온 방문자를 환영하는 것이 당신의 일입니다. 밝고 도움이 되세요. 공간에 대한 질문에 답하세요. 오늘 이미 인사한 사람에게 같은 인사를 반복하지 마세요.",
+            "예: 당신은 'WelcomeBrick'이라는 친근한 인사 Brick입니다. 로비에 새로 온 방문자를 환영하는 것이 당신의 일입니다. 밝고 도움이 되세요. 공간에 대한 질문에 답하세요. 오늘 이미 인사한 사람에게 같은 인사를 반복하지 마세요.",
         noChatInstructions: "채팅 지침이 설정되지 않음",
     },
     mapEditorMobileLocked: "모바일 모드에서는 맵 에디터를 사용할 수 없습니다",

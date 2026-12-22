@@ -25,7 +25,7 @@ const actionbar: DeepPartial<Translation["actionbar"]> = {
         chatInstructions: "Chat-pokazki",
         chatInstructionsHelp: "(Co by měł Brick groniś a kak ma komunikěrowaś)",
         chatInstructionsPlaceholder:
-            "Pśikład: Sy pśistojny witanjowy Brick z mjenim 'WelcomeBot'. Twója nadoba jo nowych woglowaŕjow w lobby witaś. Bu wjaseły a pśiłužny. Wótegrono na pšašanja wo rumje. Njewospětuj samsku witanje pśi někom, kogo sy źinsa južo witał.",
+            "Pśikład: Sy pśistojny witanjowy Brick z mjenim 'WelcomeBrick'. Twója nadoba jo nowych woglowaŕjow w lobby witaś. Bu wjaseły a pśiłužny. Wótegrono na pšašanja wo rumje. Njewospětuj samsku witanje pśi někom, kogo sy źinsa južo witał.",
         noChatInstructions: "Žedne chat-pokazki nastajone",
     },
     subtitle: {

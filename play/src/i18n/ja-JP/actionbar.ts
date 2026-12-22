@@ -25,7 +25,7 @@ const actionbar: DeepPartial<Translation["actionbar"]> = {
         chatInstructions: "チャット指示",
         chatInstructionsHelp: "(Brickが何を言うべきか、どのようにコミュニケーションするか)",
         chatInstructionsPlaceholder:
-            "例: あなたは「WelcomeBot」という名前のフレンドリーな挨拶Brickです。あなたの仕事はロビーに新しく来た訪問者を歓迎することです。明るく親切に。スペースについての質問に答えてください。今日すでに挨拶した相手に同じ挨拶を繰り返さないでください。",
+            "例: あなたは「WelcomeBrick」という名前のフレンドリーな挨拶Brickです。あなたの仕事はロビーに新しく来た訪問者を歓迎することです。明るく親切に。スペースについての質問に答えてください。今日すでに挨拶した相手に同じ挨拶を繰り返さないでください。",
         noChatInstructions: "チャット指示が設定されていません",
     },
     mapEditorMobileLocked: "マップエディタ―はモバイルモードではロックされています",
