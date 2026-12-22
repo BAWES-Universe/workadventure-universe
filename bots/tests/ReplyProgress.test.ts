@@ -64,7 +64,8 @@ describe('the line while a reply is being made', () => {
         progress.moved();
         progress.build(build(2, 'unfinished'));
         progress.steps!.end();
-        expect(progress.steps!.field().line).toBe('Not finished · 2 of 8 done');
+        expect(progress.steps!.field().line).toMatch(/^Couldn't finish · /);
+        expect(progress.steps!.field().build).toMatchObject({ done: 2, total: 8, state: 'unfinished' });
     });
 
     it('keeps the finished parts of a stopped or failed reply, and shows no card before the first one', () => {
@@ -80,11 +81,12 @@ describe('the line while a reply is being made', () => {
         expect(early.progress.steps!.field().build).toBeUndefined();
     });
 
-    it('takes the card away once the file is saved', () => {
+    it('keeps saying which file was saved, so the chat drops an earlier card of it', () => {
         const { progress } = watch();
         progress.build(build(7));
         progress.build(build(0, 'done'));
-        expect(progress.steps!.field().build).toBeUndefined();
+        progress.steps!.end();
+        expect(progress.steps!.field().build).toMatchObject({ id: 'draft-1', state: 'done' });
     });
 
     it('shows nothing once the reply is over', () => {

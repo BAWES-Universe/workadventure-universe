@@ -94,7 +94,7 @@ export interface StepsNow {
 }
 
 /** A file written in parts, as far as it got: the one card that says it is still being built, or was not finished (#2346). */
-export type StepsBuild = Omit<DraftBuild, 'state'> & { state: 'building' | 'unfinished' };
+export type StepsBuild = DraftBuild;
 
 /** What the `universe.steps` field carries. */
 export interface StepsField {
@@ -116,7 +116,9 @@ export interface StepsField {
     /** The person who asked stopped the reply. */
     byPerson?: true;
     /** In nearby chat, which everyone there reads: the player who asked, the only one offered Stop. */
-    askedBy?: number;
+    askedBy?: number | string;
+    /** An artifact is being made or changed right now (#2346). */
+    making?: 'new' | 'change';
 }
 
 const DETAIL_MAX = 60;
@@ -335,9 +337,9 @@ export class ReplySteps {
         return true;
     }
 
-    /** How far a file written in parts has got; saved, and its card takes this one's place. */
+    /** How far a file written in parts has got. A saved one stays on the line, so the chat drops an earlier card of it. */
     building(build: DraftBuild): void {
-        this.build = build.state === 'done' ? undefined : { ...build, state: build.state };
+        this.build = { ...build };
     }
 
     start(steps: ToolStep[], now = Date.now()): void {
@@ -406,11 +408,14 @@ export class ReplySteps {
 
     /** A file still in parts when the reply is over is not finished; one with no part saved has nothing to show (#2346). */
     private settleBuild(): void {
-        if (!this.build) return;
+        if (!this.build || this.build.state === 'done') return;
         this.build = this.build.done > 0 ? { ...this.build, state: 'unfinished' } : undefined;
     }
 
     field(): StepsField {
+        // A file being written in one piece has no parts to count, but it is still the long work a person may want to stop
+        const running = this.state === 'working' && !this.now ? this.steps.filter((s) => s.state === 'running').at(-1) : undefined;
+        const making = running?.group === MAKE_ARTIFACT_TOOL ? ('new' as const) : running?.group === CHANGE_ARTIFACT_TOOL ? ('change' as const) : undefined;
         return {
             v: 1,
             state: this.state,
@@ -418,6 +423,7 @@ export class ReplySteps {
             startedAt: this.startedAt,
             ...(this.endedAt !== undefined && this.state !== 'working' ? { tookMs: msBetween(this.startedAt, this.endedAt) } : {}),
             ...(this.now ? { now: this.now } : {}),
+            ...(making ? { making } : {}),
             ...(this.build ? { build: { ...this.build, title: hideSecrets(this.build.title) } } : {}),
             ...(this.thoughtMs && this.state !== 'working' ? { thoughtMs: this.thoughtMs } : {}),
             ...(this.byPerson ? { byPerson: true as const } : {}),
@@ -466,7 +472,8 @@ export class ReplySteps {
     private foldedLine(): string {
         const took = duration(msBetween(this.startedAt, this.endedAt ?? this.startedAt));
         if (this.byPerson) return `Stopped after ${took}`;
-        if (this.build?.state === 'unfinished') return `Not finished · ${this.build.done} of ${this.build.total} done`;
+        // The card under the line says how far it got
+        if (this.build?.state === 'unfinished') return `Couldn't finish · ${took}`;
         if (this.steps.length) return summaryOf(this.steps);
         if (this.state === 'stopped') return `Couldn't finish · ${took}`;
         return this.thoughtMs ? `Thought for ${duration(this.thoughtMs)}` : `Worked for ${took}`;

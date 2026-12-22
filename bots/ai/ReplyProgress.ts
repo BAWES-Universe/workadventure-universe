@@ -45,8 +45,6 @@ export class ReplyProgress {
 
     build(build: DraftBuild): void {
         this.moved();
-        // Nothing to say about a saved file on a line that never showed it
-        if (build.state === 'done' && !this.steps) return;
         this.line().building(build);
         this.show();
     }

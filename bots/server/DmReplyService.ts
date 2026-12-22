@@ -710,7 +710,8 @@ export class DmReplyService extends BaseBehavior {
         let showSteps: boolean | undefined;
         const showStepsNow = async () => {
             // `usedReviewNotes` rides with the line: a step names what the Brick made or sent (a file made from a review's notes carries its name), so the chat holds it to the same room check
-            if (progress.steps && hooks.onSteps) await hooks.onSteps(progress.steps.field(), progress.steps.text(), usedReviewNotes);
+            // `askedBy`: in a chat with more than one person, only the one who asked is offered Stop and "Finish it" (#2346)
+            if (progress.steps && hooks.onSteps) await hooks.onSteps({ ...progress.steps.field(), askedBy: person.matrixUserId }, progress.steps.text(), usedReviewNotes);
         };
         // What the line says while no call runs: thinking, or how far a file written in parts has got (#2346)
         const progress = new ReplyProgress(() => void showStepsNow().catch(() => undefined));
