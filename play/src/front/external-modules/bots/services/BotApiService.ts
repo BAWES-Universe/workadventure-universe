@@ -1344,6 +1344,29 @@ export class BotApiService {
     }
 
     /**
+     * The universes someone owns, the worlds they are in and the worlds you are both members of, as Orbit lets you
+     * see them. Null when signed out, on no answer in time, or on any error: the profile then just doesn't say.
+     */
+    async getPersonPlaces(uuid: string): Promise<unknown> {
+        if (!this.adminUrl) return null;
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const late = new Promise<null>((resolve) => {
+            timer = setTimeout(() => resolve(null), DM_STATUS_TIMEOUT_MS);
+        });
+        const asking = (async () => {
+            try {
+                const response = await this.fetch(`/api/me/people/${encodeURIComponent(uuid)}/places`);
+                return (await response.json()) as unknown;
+            } catch {
+                return null;
+            }
+        })();
+        return Promise.race([asking, late]).finally(() => {
+            clearTimeout(timer);
+        });
+    }
+
+    /**
      * Someone's profile card as data (bio, links, passport stamps), asked of Orbit with your sign-in so a friends-only
      * passport shows to their friends (#1585). Null when they have no profile; undefined when signed out, on no answer
      * in time, or on any error, so a copy already shown stays as it is.

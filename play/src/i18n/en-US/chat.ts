@@ -477,6 +477,10 @@ const chat: BaseTranslation = {
             reportHint: "Tell the Universe team what happened.",
             settings: "Settings",
             settingsHint: "Mind, personality, apps and more",
+            ownsUniverses: "Owns {count:number} {{universe|universes}}",
+            memberOfWorlds: "Member of {count:number} {{world|worlds}}",
+            worldsInCommon: "Worlds in common",
+            bothMembers: "{universe:string} · you're both members",
         },
     },
     details: {
