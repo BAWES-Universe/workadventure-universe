@@ -140,17 +140,49 @@
         }
     }
     $: activePages = (pageUses ?? []).filter((one) => one.active);
+    // Until the pages are read (or when they cannot be), the app's own count says whether any are live
+    $: livePages = pageUses ? activePages.length : app?.pages ?? 0;
 
-    const stopPage = (jobId: string) => change(() => botApiService.stopAppPage(jobId));
+    /**
+     * Stop one page. The list is read again whether or not the answer came: a Stop that reached Orbit is shown as stopped,
+     * and only a page still taking payments is reported as not stopped.
+     */
+    async function stopPage(jobId: string) {
+        if (busy) return;
+        busy = true;
+        try {
+            let failed = false;
+            try {
+                await botApiService.stopAppPage(jobId);
+                pageUses = pageUses?.map((one) => (one.id === jobId ? { ...one, active: false } : one));
+            } catch (error) {
+                console.warn("Could not stop the page", error);
+                failed = true;
+            }
+            await Promise.all([load(), loadMyApps(true)]).catch((error: unknown) =>
+                console.warn("Could not read the page again after a change", error)
+            );
+            if (failed && pageUses?.find((one) => one.id === jobId)?.active !== false) {
+                warningMessageStore.addWarningMessage(text.workFailed());
+            }
+        } finally {
+            // eslint-disable-next-line require-atomic-updates
+            busy = false;
+        }
+    }
 
     function pageLine(one: PageUse): string {
-        if (!one.active) return text.pages.stopped();
-        const taken = one.paidToday
-            ? text.pages.paidToday({ count: one.paidToday })
-            : one.testPaidToday
-            ? text.pages.testToday({ count: one.testPaidToday })
-            : "";
-        return [text.pages.opens({ app: app?.name ?? "", amount: `${one.amount} ${one.currency}` }), taken]
+        const state = !one.active
+            ? text.pages.stopped()
+            : !one.takesPayments
+            ? text.pages.notTaking()
+            : text.pages.opens({ app: app?.name ?? "", amount: `${one.amount} ${one.currency}` });
+        return [
+            state,
+            one.active && one.takesPayments && one.waitsForPublish ? text.pages.waitsForPublish() : "",
+            one.paidToday ? text.pages.paidToday({ count: one.paidToday }) : "",
+            one.testPaidToday ? text.pages.testToday({ count: one.testPaidToday }) : "",
+        ]
             .filter(Boolean)
             .join(" · ");
     }
@@ -163,8 +195,8 @@
     }
 
     /** What disconnecting does, in the confirmation. With pages taking payments, it says what happens to them too. */
-    function disconnectLines(of: MyApp, live: PageUse[]): { text: string; bold: string[] }[] {
-        if (live.length === 0) {
+    function disconnectLines(of: MyApp, live: PageUse[], count: number): { text: string; bold: string[] }[] {
+        if (count === 0) {
             return [
                 {
                     text:
@@ -178,19 +210,23 @@
                 },
             ];
         }
+        // Without the list there are no titles to name, only how many
         const titles = live.map((one) => one.title);
-        const named = namesLine(titles, text.and(), (count) => text.more({ count }));
+        const pages =
+            count > 1
+                ? text.pages.pagesCount({ count })
+                : titles[0] !== undefined
+                ? text.pages.namedPage({ page: titles[0] })
+                : text.pages.onePage();
+        const stays = titles.length
+            ? text.pages.disconnectStays({
+                  pages: namesLine(titles, text.and(), (more) => text.more({ count: more })),
+                  count,
+              })
+            : text.pages.disconnectStaysUnnamed({ count });
         return [
-            {
-                text: text.pages.disconnectStop({
-                    pages:
-                        live.length === 1
-                            ? text.pages.namedPage({ page: titles[0] })
-                            : text.pages.pagesCount({ count: live.length }),
-                }),
-                bold: live.length === 1 ? [titles[0]] : [],
-            },
-            { text: text.pages.disconnectStays({ pages: named, count: live.length }), bold: [] },
+            { text: text.pages.disconnectStop({ pages }), bold: count === 1 && titles[0] ? [titles[0]] : [] },
+            { text: stays, bold: [] },
             { text: text.pages.disconnectOpen({ app: of.name }), bold: [] },
             { text: text.pages.disconnectKey({ app: of.name }), bold: [] },
         ];
@@ -752,7 +788,7 @@
                 <span class="pg-cn"
                     >{github
                         ? gitText.disconnectLine()
-                        : activePages.length > 0
+                        : livePages > 0
                         ? text.pages.disconnectFoot()
                         : text.disconnectLine({ app: app.name })}</span
                 >
@@ -832,7 +868,7 @@
 {:else if app && sheet?.kind === "disconnect"}
     <ConfirmSheet
         title={text.disconnectTitle({ app: app.name })}
-        lines={disconnectLines(app, activePages)}
+        lines={disconnectLines(app, activePages, livePages)}
         cancelLabel={text.directory.keepIt()}
         confirmLabel={text.disconnectConfirm()}
         onCancel={() => (sheet = undefined)}

@@ -2403,23 +2403,28 @@ const chat: BaseTranslation = {
                 opens: "Opens {app:string} checkout for {amount:string}",
                 paidToday: "{count:number} paid today",
                 testToday: "{count:number} test payment{{s}} today",
-                stopped: "Stopped. The page shows “Payments unavailable”.",
+                stopped: "Stopped. Tapping Pay there says “Payments unavailable”",
+                notTaking: "Not taking payments. Ask your Brick to set it up again",
+                waitsForPublish: "Visitors can pay after you publish it",
                 stop: "Stop",
-                note: "A page never holds your key. Its Pay button asks Universe, and Universe opens the {app:string} checkout for that one sale. Stop shows “Payments unavailable” on the page.",
+                note: "A page never holds your key. Its Pay button asks Universe, and Universe opens the {app:string} checkout for that one sale. After Stop, tapping Pay there says “Payments unavailable”.",
                 onList: "{count:number} page{{s}}",
                 loadFailed: "Couldn't load the pages that use it.",
                 disconnectStop: "Your Bricks and {pages:string} stop using it at once.",
                 disconnectStays:
-                    "{pages:string} {{count:number|stays|stay}} up and {{count:number|shows|show}} “Payments unavailable”.",
+                    "{pages:string} {{count:number|stays|stay}} up, and tapping Pay there says “Payments unavailable”.",
+                disconnectStaysUnnamed:
+                    "{count:number} page{{s}} {{count:number|stays|stay}} up, and tapping Pay there says “Payments unavailable”.",
                 disconnectOpen:
-                    "A checkout someone already opened at {app:string} may still go through. Universe tells you if it can confirm it.",
+                    "A checkout someone already opened at {app:string} may still go through. Universe can't confirm it once you disconnect, so check in {app:string}.",
                 disconnectKey: "Your key still works at {app:string}. Delete it there too if you no longer need it.",
                 disconnectFoot: "Your Bricks and pages stop using it at once.",
                 namedPage: "the {page:string} page",
                 pagesCount: "your {count:number} pages",
+                onePage: "your page",
                 keyStoppedTitle: "Key stopped working",
                 keyStoppedLine:
-                    "{app:string} refused it at {time:string}. Your Bricks and pages can't use {app:string} until you replace it.",
+                    "{app:string} refused it at {time:string}. Replace it so your Bricks and pages can use {app:string} again.",
             },
             directory: {
                 searchCount: "Search {count:string} Apps",

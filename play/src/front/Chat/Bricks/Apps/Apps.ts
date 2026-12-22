@@ -216,6 +216,10 @@ export interface PageUse {
     amount: string;
     currency: string;
     active: boolean;
+    /** False when whoever tried to pay now would be refused, though the page was not stopped */
+    takesPayments: boolean;
+    /** Visitors by its link can pay only after the person publishes the page again */
+    waitsForPublish: boolean;
     /** Paid since the start of the person's day: real payments, and test ones apart */
     paidToday: number;
     testPaidToday: number;
@@ -237,6 +241,9 @@ export function parsePageUses(value: unknown): PageUse[] | undefined {
             amount,
             currency,
             active: status === "active",
+            // An Orbit from before these says nothing about either
+            takesPayments: item.takesPayments !== false,
+            waitsForPublish: item.waitsForPublish === true,
             paidToday: count(item.paidSince) ?? 0,
             testPaidToday: count(item.testPaidSince) ?? 0,
         };

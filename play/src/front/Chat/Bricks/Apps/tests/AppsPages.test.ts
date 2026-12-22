@@ -1087,7 +1087,9 @@ describe("the Apps pages (#2001)", () => {
             await click("appPageStop", 0);
             expect(game.stopAppPage).toHaveBeenCalledWith("job-cookie");
             expect(game.disconnectMyApp).not.toHaveBeenCalled();
-            expect(words(allById("appPageUse")[0])).toBe("Cookie box Stopped. The page shows “Payments unavailable”.");
+            expect(words(allById("appPageUse")[0])).toBe(
+                "Cookie box Stopped. Tapping Pay there says “Payments unavailable” · 3 paid today"
+            );
             expect(allById("appPageStop")).toHaveLength(1);
         });
 
@@ -1097,6 +1099,39 @@ describe("the Apps pages (#2001)", () => {
             await click("appPageStop", 0);
             expect(game.warn).toHaveBeenCalled();
             expect(allById("appPageStop")).toHaveLength(2);
+        });
+
+        it("shows a Stop that went through but whose answer was lost as stopped, with no warning", async () => {
+            game.stopAppPage.mockRejectedValue(new Error("lost"));
+            await open();
+            game.getAppPages.mockResolvedValue({ pages: [pageUse({ status: "stopped" }), both[1]] });
+            await click("appPageStop", 0);
+            expect(game.warn).not.toHaveBeenCalled();
+            expect(allById("appPageStop")).toHaveLength(1);
+        });
+
+        it("never says a page opens checkout when it would refuse, or before its visitors can pay", async () => {
+            game.getAppPages.mockResolvedValue({
+                pages: [
+                    pageUse({ takesPayments: false, paidSince: 0 }),
+                    pageUse({ id: "job-tea", title: "Tea shop", waitsForPublish: true, testPaidSince: 1 }),
+                ],
+            });
+            await open();
+            const [cookie, tea] = allById("appPageUse").map((row) => words(row));
+            expect(cookie).toContain("Cookie box Not taking payments. Ask your Brick to set it up again");
+            expect(cookie).not.toContain("checkout");
+            expect(tea).toContain("Visitors can pay after you publish it · 3 paid today · 1 test payment today");
+        });
+
+        it("still says what happens to the pages when their list could not be read", async () => {
+            game.getAppPages.mockRejectedValue(new Error("down"));
+            await open();
+            await click("appDisconnect");
+            const sheet = words(byId("appDisconnectSheet"));
+            expect(sheet).toContain("Your Bricks and your 2 pages stop using it at once.");
+            expect(sheet).toContain("2 pages stay up, and tapping Pay there says “Payments unavailable”.");
+            expect(sheet).toContain("Universe can't confirm it once you disconnect");
         });
 
         it("says the pages could not be loaded, which is not the same as having none", async () => {
@@ -1112,7 +1147,7 @@ describe("the Apps pages (#2001)", () => {
             await click("appDisconnect");
             const sheet = words(byId("appDisconnectSheet"));
             expect(sheet).toContain("Your Bricks and the Cookie box page stop using it at once.");
-            expect(sheet).toContain("Cookie box stays up and shows “Payments unavailable”.");
+            expect(sheet).toContain("Cookie box stays up, and tapping Pay there says “Payments unavailable”.");
             expect(sheet).toContain("A checkout someone already opened at Tap may still go through.");
             expect(sheet).toContain("Your key still works at Tap.");
         });
