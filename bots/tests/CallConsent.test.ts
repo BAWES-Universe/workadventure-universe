@@ -229,6 +229,8 @@ describe('a tool the model calls on words said out loud', () => {
             ['set_goal', { text: 'x' }],
             ['change_task', { id: '1', action: 'run_now' }],
             ['change_task', { id: '1', action: 'resume' }],
+            // Deleting what is remembered has no card and cannot be undone
+            ['forget_memory', { about: 'my birthday' }],
         ] as const) {
             expect(await t.call(name, args)).toEqual({ success: false, outcome: 'not_sent', note: SPOKEN_NOT_RUN_NOTE });
         }

@@ -9,6 +9,7 @@
 import { CHANGE_TASK_TOOL, SET_BRIEFING_TOOL, SET_GOAL_TOOL, SET_WATCH_TOOL } from './BrickTasks';
 import { isInstantTool } from './InstantTools';
 import { PAYMENT_TOOL } from './KeyTools';
+import { FORGET_MEMORY_TOOL } from './MemoryTools';
 
 export const SPOKEN_NOT_RUN_NOTE =
     'Nothing was run: what is said out loud in a call does not spend or change anything here. Say in one short sentence, in their language, that they can type it in the chat.';
@@ -18,8 +19,8 @@ const RECURRING: readonly string[] = [SET_BRIEFING_TOOL, SET_WATCH_TOOL, SET_GOA
 /** What only quiets or ends something already kept: it spends nothing. */
 const QUIETING: readonly unknown[] = ['snooze', 'pause', 'cancel', 'close'];
 
-/** Whether one of the Brick's own tools that has no card waits for a typed line: it spends, or takes money, or starts spending later. */
+/** Whether one of the Brick's own tools that has no card waits for a typed line: it spends, takes money, starts spending later, or deletes for good. */
 export function waitsForTyping(name: string, args: Record<string, unknown> | null | undefined): boolean {
-    if (isInstantTool(name) || name === PAYMENT_TOOL || RECURRING.includes(name)) return true;
+    if (isInstantTool(name) || name === PAYMENT_TOOL || name === FORGET_MEMORY_TOOL || RECURRING.includes(name)) return true;
     return name === CHANGE_TASK_TOOL && !QUIETING.includes(args?.action);
 }
