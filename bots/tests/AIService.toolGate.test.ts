@@ -151,6 +151,8 @@ describe('a call that needs the OK, in a direct message (#1657)', () => {
             decision: ASK,
             // The person asked for themselves: a GitHub card from the approved call may be shown to them, as from a direct call
             ownersCard: true,
+            // Typed: the card keeps this for the line that says how it ended (#2004)
+            spoken: false,
         });
     });
 
