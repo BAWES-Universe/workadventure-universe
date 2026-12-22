@@ -42,6 +42,8 @@ export interface MyApp {
     bricks: AppBrick[];
     /** A super admin switched it off in Universe: its Bricks cannot use it for now. Absent until Orbit says. */
     switchedOff?: boolean;
+    /** How many of the person's pages take payments through it now. Absent until Orbit says. */
+    pages?: number;
 }
 
 export interface BrickChoice {
@@ -202,7 +204,43 @@ export function parseMyApp(value: unknown): MyApp | undefined {
         keyMode: value.keyMode === "test" || value.keyMode === "live" ? value.keyMode : null,
         bricks,
         switchedOff: value.switchedOff === true,
+        pages: count(value.pages) ?? 0,
     };
+}
+
+/** One page of the person's that takes payments through an app of theirs (game #2330). Never its key. */
+export interface PageUse {
+    id: string;
+    title: string;
+    /** "4.500", with the currency's own decimals */
+    amount: string;
+    currency: string;
+    active: boolean;
+    /** Paid since the start of the person's day: real payments, and test ones apart */
+    paidToday: number;
+    testPaidToday: number;
+}
+
+/** `/api/me/apps/pages`. Undefined when it is not that. */
+export function parsePageUses(value: unknown): PageUse[] | undefined {
+    if (!isRaw(value)) return undefined;
+    return list(value.pages, (item) => {
+        if (!isRaw(item)) return undefined;
+        const id = text(item.id);
+        const amount = text(item.amount);
+        const currency = text(item.currency);
+        const status = text(item.status);
+        if (!id || !amount || !currency || !status) return undefined;
+        return {
+            id,
+            title: text(item.title) ?? "",
+            amount,
+            currency,
+            active: status === "active",
+            paidToday: count(item.paidSince) ?? 0,
+            testPaidToday: count(item.testPaidSince) ?? 0,
+        };
+    });
 }
 
 /** `/api/me/apps`: the person's apps and the Bricks they have. Undefined when it is not that. */

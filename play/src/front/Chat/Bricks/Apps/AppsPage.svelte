@@ -231,7 +231,13 @@
             return names.length > 0
                 ? words.signInEndedLine({ names: namesLine(names, text.and(), (count) => text.more({ count })) })
                 : words.signInEndedNoBrick();
-        return [app.source === "link" ? text.addedByYou() : "", usedBy(names)].filter(Boolean).join(" · ");
+        return [
+            app.source === "link" ? text.addedByYou() : "",
+            usedBy(names),
+            app.pages ? text.pages.onList({ count: app.pages }) : "",
+        ]
+            .filter(Boolean)
+            .join(" · ");
     }
 
     function yourBadge(stands: Standing): { label: string; tone: "ok" | "warn" | "muted" } {

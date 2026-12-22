@@ -12,10 +12,12 @@
         dayOf,
         namesLine,
         parseMyAppPage,
+        parsePageUses,
         THINGS,
         type Lend,
         type MyApp,
         type MyAppPage,
+        type PageUse,
         type Thing,
     } from "./Apps";
     import AppBrickCard from "./AppBrickCard.svelte";
@@ -38,6 +40,7 @@
         IconAlertTriangle,
         IconBrandGithub,
         IconBuilding,
+        IconFileText,
         IconKey,
         IconLock,
         IconPlanet,
@@ -52,6 +55,8 @@
      * and, for an app added with a link and a key, "Lent to": the universes where bots may use it, with what they may do and how
      * many uses a day, and a way to lend it to another. An app signed in as the person says "Only for you" and has no
      * "Lent to" at all: nothing in it is safe to hand to other people. Disconnect stops every Brick and bot at once.
+     * An app with the person's own key also lists their pages that take payments through it, each with its own Stop, so one
+     * page can stop without disconnecting the app from everything else (game #2330).
      * GitHub (game #2041) also says where it works: the account and organizations it was added to, the ones waiting for an
      * owner's OK, and the person's own key as the way round a wait.
      */
@@ -109,11 +114,86 @@
             if (mine !== reading) return;
             if (parsed) page = parsed;
             loadFailed = !parsed;
+            if (parsed?.app.kind === "direct") await loadPages(mine);
         } catch (error) {
             if (mine !== reading) return;
             console.warn("Could not read the app", error);
             loadFailed = true;
         }
+    }
+
+    /** The person's pages that take payments through this app. A failed read says so: it never reads as "no pages". */
+    let pageUses: PageUse[] | undefined;
+    let pageUsesFailed = false;
+    async function loadPages(mine: number) {
+        const start = new Date();
+        start.setHours(0, 0, 0, 0);
+        try {
+            const parsed = parsePageUses(await botApiService.getAppPages(appId, start.toISOString()));
+            if (mine !== reading) return;
+            if (parsed) pageUses = parsed;
+            pageUsesFailed = !parsed;
+        } catch (error) {
+            if (mine !== reading) return;
+            console.warn("Could not read the pages that use this app", error);
+            pageUsesFailed = true;
+        }
+    }
+    $: activePages = (pageUses ?? []).filter((one) => one.active);
+
+    const stopPage = (jobId: string) => change(() => botApiService.stopAppPage(jobId));
+
+    function pageLine(one: PageUse): string {
+        if (!one.active) return text.pages.stopped();
+        const taken = one.paidToday
+            ? text.pages.paidToday({ count: one.paidToday })
+            : one.testPaidToday
+            ? text.pages.testToday({ count: one.testPaidToday })
+            : "";
+        return [text.pages.opens({ app: app?.name ?? "", amount: `${one.amount} ${one.currency}` }), taken]
+            .filter(Boolean)
+            .join(" · ");
+    }
+
+    /** "2:14 PM" for today, with the day in front of it for an earlier one */
+    function timeOf(at: string | null): string {
+        const date = at ? new Date(at) : new Date();
+        const time = date.toLocaleTimeString($locale, { hour: "numeric", minute: "2-digit" });
+        return date.toDateString() === new Date().toDateString() ? time : `${dayOf(at, $locale)}, ${time}`;
+    }
+
+    /** What disconnecting does, in the confirmation. With pages taking payments, it says what happens to them too. */
+    function disconnectLines(of: MyApp, live: PageUse[]): { text: string; bold: string[] }[] {
+        if (live.length === 0) {
+            return [
+                {
+                    text:
+                        losers(of).length > 0
+                            ? text.directory.disconnectWho({
+                                  names: namesLine(losers(of), text.and(), (count) => text.more({ count })),
+                                  app: of.name,
+                              })
+                            : text.directory.disconnectNoOne({ app: of.name }),
+                    bold: [],
+                },
+            ];
+        }
+        const titles = live.map((one) => one.title);
+        const named = namesLine(titles, text.and(), (count) => text.more({ count }));
+        return [
+            {
+                text: text.pages.disconnectStop({
+                    pages:
+                        live.length === 1
+                            ? text.pages.namedPage({ page: titles[0] })
+                            : text.pages.pagesCount({ count: live.length }),
+                }),
+                bold: live.length === 1 ? [titles[0]] : [],
+            },
+            { text: text.pages.disconnectStays({ pages: named, count: live.length }), bold: [] },
+            { text: text.pages.disconnectOpen({ app: of.name }), bold: [] },
+            { text: text.pages.disconnectKey({ app: of.name }), bold: [] },
+        ];
     }
 
     /**
@@ -367,13 +447,26 @@
                         class="pg-status"
                         class:bad={app.reconnectRequired}
                         data-testid={app.kind === "direct" ? "appKeyEnds" : "appStatus"}
-                        >● {app.reconnectRequired ? text.reconnectEndedTitle() : text.directory.connectedLine()} · {accountLine(
-                            app
-                        )}</span
+                        >● {app.reconnectRequired
+                            ? app.kind === "direct"
+                                ? text.pages.keyStoppedTitle()
+                                : text.reconnectEndedTitle()
+                            : text.directory.connectedLine()} · {accountLine(app)}</span
                     >
                 </div>
             </div>
             {#if app.kind === "direct"}
+                {#if app.reconnectRequired}
+                    <div class="pg-alert" data-testid="appKeyStopped">
+                        <IconAlertTriangle font-size="20" />
+                        <div class="pg-tx">
+                            <span class="pg-t">{text.pages.keyStoppedTitle()}</span>
+                            <span class="pg-cn"
+                                >{text.pages.keyStoppedLine({ app: app.name, time: timeOf(app.signInLostAt) })}</span
+                            >
+                        </div>
+                    </div>
+                {/if}
                 <div class="pg-pad pg-wide">
                     <PageButton tall disabled={openingKey} testId="appReplaceKey" on:click={() => void replaceTheKey()}
                         >{text.keyReplace()}</PageButton
@@ -529,6 +622,33 @@
                 >
             {/if}
 
+            {#if app.kind === "direct"}
+                {#if pageUses && pageUses.length > 0}
+                    <AppSection title={text.pages.title()} testId="appPages" />
+                    {#each pageUses as one (one.id)}
+                        <AppRow title={one.title} hint={pageLine(one)} icon={IconFileText} testId="appPageUse">
+                            {#if one.active}
+                                <PageButton
+                                    tall
+                                    disabled={busy}
+                                    testId="appPageStop"
+                                    on:click={() => void stopPage(one.id)}>{text.pages.stop()}</PageButton
+                                >
+                            {/if}
+                        </AppRow>
+                    {/each}
+                    <PageNote>{text.pages.note({ app: app.name })}</PageNote>
+                {/if}
+                {#if pageUsesFailed}
+                    <p class="pg-bad" data-testid="appPagesFailed">{text.pages.loadFailed()}</p>
+                    <div class="pg-pad">
+                        <PageButton tall testId="appPagesTryAgain" on:click={() => void load()}
+                            >{text.tryAgain()}</PageButton
+                        >
+                    </div>
+                {/if}
+            {/if}
+
             <AppSection title={text.otherPeople()} />
             {#if !app.lendable}
                 <AppRow
@@ -629,7 +749,13 @@
                     testId="appDisconnect"
                     on:click={() => (sheet = { kind: "disconnect" })}>{text.disconnect({ app: app.name })}</PageButton
                 >
-                <span class="pg-cn">{github ? gitText.disconnectLine() : text.disconnectLine({ app: app.name })}</span>
+                <span class="pg-cn"
+                    >{github
+                        ? gitText.disconnectLine()
+                        : activePages.length > 0
+                        ? text.pages.disconnectFoot()
+                        : text.disconnectLine({ app: app.name })}</span
+                >
             </div>
         {/if}
     </AppsShell>
@@ -706,18 +832,7 @@
 {:else if app && sheet?.kind === "disconnect"}
     <ConfirmSheet
         title={text.disconnectTitle({ app: app.name })}
-        lines={[
-            {
-                text:
-                    losers(app).length > 0
-                        ? text.directory.disconnectWho({
-                              names: namesLine(losers(app), text.and(), (count) => text.more({ count })),
-                              app: app.name,
-                          })
-                        : text.directory.disconnectNoOne({ app: app.name }),
-                bold: [],
-            },
-        ]}
+        lines={disconnectLines(app, activePages)}
         cancelLabel={text.directory.keepIt()}
         confirmLabel={text.disconnectConfirm()}
         onCancel={() => (sheet = undefined)}

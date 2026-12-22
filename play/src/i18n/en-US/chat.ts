@@ -2397,6 +2397,30 @@ const chat: BaseTranslation = {
             moreAppsNote:
                 "Apps people lent to this universe show here only to the person who lent them. The universe's own apps show to their managers.",
             // The Apps directory: every App, searched and grouped on Orbit
+            // The pages of the person's that take payments through an app with their key (game #2330)
+            pages: {
+                title: "Pages that use it",
+                opens: "Opens {app:string} checkout for {amount:string}",
+                paidToday: "{count:number} paid today",
+                testToday: "{count:number} test payment{{s}} today",
+                stopped: "Stopped. The page shows “Payments unavailable”.",
+                stop: "Stop",
+                note: "A page never holds your key. Its Pay button asks Universe, and Universe opens the {app:string} checkout for that one sale. Stop shows “Payments unavailable” on the page.",
+                onList: "{count:number} page{{s}}",
+                loadFailed: "Couldn't load the pages that use it.",
+                disconnectStop: "Your Bricks and {pages:string} stop using it at once.",
+                disconnectStays:
+                    "{pages:string} {{count:number|stays|stay}} up and {{count:number|shows|show}} “Payments unavailable”.",
+                disconnectOpen:
+                    "A checkout someone already opened at {app:string} may still go through. Universe tells you if it can confirm it.",
+                disconnectKey: "Your key still works at {app:string}. Delete it there too if you no longer need it.",
+                disconnectFoot: "Your Bricks and pages stop using it at once.",
+                namedPage: "the {page:string} page",
+                pagesCount: "your {count:number} pages",
+                keyStoppedTitle: "Key stopped working",
+                keyStoppedLine:
+                    "{app:string} refused it at {time:string}. Your Bricks and pages can't use {app:string} until you replace it.",
+            },
             directory: {
                 searchCount: "Search {count:string} Apps",
                 search: "Search Apps",

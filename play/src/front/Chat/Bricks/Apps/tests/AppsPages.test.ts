@@ -45,6 +45,8 @@ const game = vi.hoisted(() => ({
     startAppShare: vi.fn<(id: string, botId: string, start: unknown) => Promise<unknown>>(),
     changeAppShare: vi.fn<(id: string, botId: string, change: unknown) => Promise<unknown>>(),
     stopAppShare: vi.fn<(id: string, botId: string) => Promise<unknown>>(),
+    getAppPages: vi.fn<(id: string, since: string) => Promise<unknown>>(),
+    stopAppPage: vi.fn<(jobId: string) => Promise<unknown>>(),
     warn: vi.fn<(message: string) => void>(),
 }));
 // The tests run Svelte's server build, where onMount does nothing; the pages read on mount.
@@ -89,6 +91,8 @@ vi.mock("../../../../external-modules/bots/services/BotApiService", () => ({
         startAppShare: game.startAppShare,
         changeAppShare: game.changeAppShare,
         stopAppShare: game.stopAppShare,
+        getAppPages: game.getAppPages,
+        stopAppPage: game.stopAppPage,
     },
 }));
 // A Brick wearing a WOKA is drawn by the game's picture loader, which has nothing to do with these pages
@@ -321,6 +325,8 @@ describe("the Apps pages (#2001)", () => {
         game.startAppShare.mockResolvedValue(sharedView());
         game.changeAppShare.mockResolvedValue(sharedView());
         game.stopAppShare.mockResolvedValue(undefined);
+        game.getAppPages.mockResolvedValue({ pages: [] });
+        game.stopAppPage.mockResolvedValue({ stopped: true });
     });
 
     afterEach(() => {
@@ -1031,6 +1037,106 @@ describe("the Apps pages (#2001)", () => {
             expect(byId("appsPage")).not.toBeNull();
             expect(byId("appBrickScreen")).toBeNull();
             expect(get(appBrickStart)).toBeUndefined();
+        });
+    });
+
+    describe("pages that take payments through a key app (#2330)", () => {
+        const tap = tavily({ id: "tap", name: "Tap", kind: "direct", keyLast4: "9f2c", keyMode: "live", pages: 2 });
+        const pageUse = (over: Record<string, unknown> = {}) => ({
+            id: "job-cookie",
+            title: "Cookie box",
+            amount: "4.500",
+            currency: "KWD",
+            status: "active",
+            paidSince: 3,
+            testPaidSince: 0,
+            ...over,
+        });
+        const both = [
+            pageUse(),
+            pageUse({ id: "job-tea", title: "Tea shop", amount: "1.000", paidSince: 0, testPaidSince: 1 }),
+        ];
+        const open = async () => {
+            page = new AppPage({ target, props: { appId: "tap", onBack: () => {} } });
+            await settle();
+        };
+        beforeEach(() => {
+            game.getMyApp.mockResolvedValue(appPage({ app: tap }));
+            game.getAppPages.mockResolvedValue({ pages: both });
+        });
+
+        it("lists each page with its price and what it took today, and asks from the start of the person's day", async () => {
+            await open();
+            const [cookie, tea] = allById("appPageUse").map((row) => words(row));
+            expect(cookie).toContain("Cookie box Opens Tap checkout for 4.500 KWD · 3 paid today");
+            expect(tea).toContain("Tea shop Opens Tap checkout for 1.000 KWD · 1 test payment today");
+            expect(words(byId("appPage"))).toContain("A page never holds your key.");
+            const [appId, since] = game.getAppPages.mock.calls[0];
+            expect(appId).toBe("tap");
+            const asked = new Date(since);
+            expect([asked.getHours(), asked.getMinutes(), asked.toDateString()]).toEqual([
+                0,
+                0,
+                new Date().toDateString(),
+            ]);
+        });
+
+        it("stops one page and leaves the other taking payments", async () => {
+            await open();
+            game.getAppPages.mockResolvedValue({ pages: [pageUse({ status: "stopped" }), both[1]] });
+            await click("appPageStop", 0);
+            expect(game.stopAppPage).toHaveBeenCalledWith("job-cookie");
+            expect(game.disconnectMyApp).not.toHaveBeenCalled();
+            expect(words(allById("appPageUse")[0])).toBe("Cookie box Stopped. The page shows “Payments unavailable”.");
+            expect(allById("appPageStop")).toHaveLength(1);
+        });
+
+        it("keeps the page as it was and says so when Stop does not go through", async () => {
+            game.stopAppPage.mockRejectedValue(new Error("no"));
+            await open();
+            await click("appPageStop", 0);
+            expect(game.warn).toHaveBeenCalled();
+            expect(allById("appPageStop")).toHaveLength(2);
+        });
+
+        it("says the pages could not be loaded, which is not the same as having none", async () => {
+            game.getAppPages.mockRejectedValue(new Error("down"));
+            await open();
+            expect(words(byId("appPagesFailed"))).toContain("Couldn't load the pages that use it.");
+            expect(byId("appPageUse")).toBeNull();
+        });
+
+        it("says what disconnecting does to the pages that are still taking payments", async () => {
+            game.getAppPages.mockResolvedValue({ pages: [pageUse(), pageUse({ id: "old", status: "stopped" })] });
+            await open();
+            await click("appDisconnect");
+            const sheet = words(byId("appDisconnectSheet"));
+            expect(sheet).toContain("Your Bricks and the Cookie box page stop using it at once.");
+            expect(sheet).toContain("Cookie box stays up and shows “Payments unavailable”.");
+            expect(sheet).toContain("A checkout someone already opened at Tap may still go through.");
+            expect(sheet).toContain("Your key still works at Tap.");
+        });
+
+        it("says when the service stopped accepting the key", async () => {
+            game.getMyApp.mockResolvedValue(
+                appPage({ app: { ...tap, reconnectRequired: true, signInLostAt: new Date().toISOString() } })
+            );
+            await open();
+            expect(words(byId("appKeyStopped"))).toContain("Key stopped working Tap refused it at");
+        });
+
+        it("asks for no pages for an app that is not a key app", async () => {
+            game.getMyApp.mockResolvedValue(appPage());
+            page = new AppPage({ target, props: { appId: "tavily", onBack: () => {} } });
+            await settle();
+            expect(game.getAppPages).not.toHaveBeenCalled();
+        });
+
+        it("counts the pages on the app's row in the list", async () => {
+            game.getMyApps.mockResolvedValue({ apps: [tap], bricks: [] });
+            page = new AppsPage({ target, props: { onBack: () => {} } });
+            await settle();
+            expect(words(byId("appsRow"))).toContain("Used by Brick · 2 pages");
         });
     });
 
