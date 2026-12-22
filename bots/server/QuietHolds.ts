@@ -21,8 +21,14 @@ const TOUCH_EVERY_MS = 3600000;
 const IDLE_MS = 31 * 86400000;
 type Owed = { change: (state: State) => void; rank: number };
 type Items = (brickId: string, userId: string) => Promise<{ ok: true; items: Pick<BrickItemView, 'id' | 'lastRunAt'>[] } | { ok: false }>;
-// The night a time belongs to: nine hours back puts an evening and the morning after it on the same date
-const nightOf = (at: number, zone: string) => new Intl.DateTimeFormat('en-CA', { timeZone: zone }).format(at - 9 * 3600000);
+// The night a time belongs to, as a day number: nine hours back on the local clock puts an evening and the morning after it on the same date. It is taken from the
+// wall-clock date and hour, not from nine elapsed hours, which would name another night where the clocks change.
+function nightOf(at: number, zone: string): number {
+    const format = new Intl.DateTimeFormat('en-US', { timeZone: zone, year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', hourCycle: 'h23' });
+    const parts = format.formatToParts(at);
+    const part = (type: Intl.DateTimeFormatPartTypes) => Number(parts.find((one) => one.type === type)?.value);
+    return Math.floor(Date.UTC(part('year'), part('month') - 1, part('day'), part('hour') - 9) / 86400000);
+}
 /** One summary covers both: nothing admitted is dropped from it, and across nights it stops naming one time. */
 function cover(into: Fold, other: Fold) {
     if (other.several || nightOf(other.at, into.zone) !== nightOf(into.at, into.zone)) into.several = true;
@@ -73,14 +79,20 @@ export class QuietHolds {
         private ownerZone: (brickId: string, userId: string) => Promise<string | null>,
         private now = Date.now,
         private storeExpected: () => boolean = () => true,
-        private items: Items = async () => ({ ok: true, items: [] })
+        private items?: Items
     ) {}
 
     /** When Orbit says the item's check last ran, however it ended and whichever server ran it; 0 when never, undefined when that cannot be read. */
     private async lastRun(brickId: string, userId: string, itemId: string): Promise<number | undefined> {
+        // With no reader of Orbit's items there is nothing that could say the check ran
+        if (!this.items) return 0;
         const list = await this.items(brickId, userId).catch(() => undefined);
         if (!list?.ok) return;
-        return Date.parse(list.items.find((one) => one.id === itemId)?.lastRunAt ?? '') || 0;
+        const one = list.items.find((item) => item.id === itemId);
+        if (!one) return;
+        if (one.lastRunAt === null) return 0;
+        const at = Date.parse(one.lastRunAt);
+        return Number.isFinite(at) ? at : undefined;
     }
 
     /** `owe`: when the store does not take the change, it is kept under this name and made with the next update of this chat (a higher `rank` replaces a lower one). */
@@ -204,7 +216,7 @@ export class QuietHolds {
             delete state.next;
             const format = (options: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat('en-US', { timeZone: pending.zone, ...options }).format(pending.at);
             // A line can wait for weeks: only last night's may sound like last night
-            const recent = nightOf(pending.last ?? pending.at, pending.zone) >= nightOf(now - 86400000, pending.zone);
+            const recent = nightOf(pending.last ?? pending.at, pending.zone) >= nightOf(now, pending.zone) - 1;
             // A grouped wait has no original hold timestamp. Do not use the poll time as if it did.
             // It ends in a blank line, so a reply that starts with a list, a heading or a code block keeps its shape
             const tail = 'so I didn’t wake you.\n\n';

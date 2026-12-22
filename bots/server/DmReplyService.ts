@@ -417,6 +417,8 @@ export class DmReplyService extends BaseBehavior {
                 memory.addMessage(botId, playerId, answered, 'bot', DM_SPACE_NAME);
             })
             .catch((error) => console.warn(`[DmReplyService] Could not remember an answer of bot ${botId}:`, error));
+        // Words that come after this wait behind it, never in a batch from before it: they read the fixed answer as context
+        this.waiting?.delete(key);
         this.queues.set(key, next);
         void next.finally(() => {
             if (this.queues.get(key) === next) this.queues.delete(key);

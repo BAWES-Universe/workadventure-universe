@@ -740,3 +740,82 @@ describe('review round 6 (independent read of df479029)', () => {
         );
     });
 });
+
+describe('review round 7 (threads on 68f0a1c0)', () => {
+    it.each([
+        ['does not list the item', []],
+        ['gives a last run time nothing can read', [{ id: 'check', lastRunAt: 'not a time' }]],
+    ])('leaves a later wait to Orbit’s retry when Orbit %s', async (_name, list) => {
+        const w = world(at('13:00'));
+        const items = async () => ({ ok: true as const, items: list });
+        expect(await w.worker(items).before(notice('13:00'))).toBe('say');
+        w.set(at('14:00'));
+        expect(await w.worker(items).before(notice('14:00'))).toBe('retry');
+    });
+
+    /** The line told at `now` for pauses of different items at these moments, for an owner in New York. */
+    async function toldInNewYork(pauses: string[], now: string) {
+        let time = 0;
+        const db = new Map<string, string>();
+        const store = new HeldStore(() => ({
+            eval: async (_script: string, { keys: [k], arguments: a }: { keys: string[]; arguments: string[] }) => {
+                if (!a.length) return db.get(k) ?? '';
+                db.set(k, a[1]);
+                return 1;
+            },
+        }));
+        const quietHolds = new QuietHolds(store, async () => 'America/New_York', () => time);
+        for (const [index, pause] of pauses.entries()) {
+            time = Date.parse(pause);
+            await quietHolds.before({ ...notice('12:00', 'item-' + index), waitId: pause });
+        }
+        time = Date.parse(now);
+        return (await quietHolds.take(chat))?.line;
+    }
+
+    it('keeps one night one night where the clocks go back', async () => {
+        // 11 PM on Oct 31 (EDT) and 8:30 AM on Nov 1 (EST)
+        expect(await toldInNewYork(['2026-11-01T03:00:00Z', '2026-11-01T13:30:00Z'], '2026-11-01T15:00:00Z')).toBe(
+            'At 11:00 PM I had to pause checks, so I didn’t wake you.\n\n'
+        );
+    });
+
+    it('dates a pause of two nights ago at any hour after the clocks go forward', async () => {
+        // 2 AM on Mar 7 (EST), read at 9:30 AM and at 11 AM on Mar 8 (EDT)
+        for (const now of ['2026-03-08T13:30:00Z', '2026-03-08T15:00:00Z']) {
+            expect(await toldInNewYork(['2026-03-07T07:00:00Z'], now)).toContain('On Mar 7 at 2:00 AM');
+        }
+    });
+});
+
+describe('a held question and its fixed answer (review of 68f0a1c0)', () => {
+    it('is read by words that come after it, not overtaken by a batch that was already waiting', async () => {
+        const person = { matrixUserId: chat.matrixUserId, uuid: 'uuid-one', name: 'One', isGuest: false };
+        const order: string[] = [];
+        let release: () => void = () => undefined;
+        const service = Object.create(DmReplyService.prototype) as DmReplyService;
+        Object.assign(service, {
+            queues: new Map(),
+            waiting: new Map(),
+            playerIds: new Map(),
+            nextPlayerId: -1,
+            loadedBots: new Set(['brick']),
+            conversationMemory: new ConversationMemory(),
+            keepSaid: () => void order.push('exchange'),
+            replyNow: async (_bot: string, _person: unknown, text: string) => {
+                if (text === 'first') await new Promise<void>((resolve) => (release = resolve));
+                order.push(text);
+                return null;
+            },
+        });
+        const first = service.reply('brick', person, 'first');
+        const second = service.reply('brick', person, 'second');
+        service.keepExchange('brick', person, 'why didn’t it run?', 'My checks used up their share.');
+        const third = service.reply('brick', person, 'third');
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        release();
+        await Promise.all([first, second, third]);
+        expect(order).toEqual(['first', 'second', 'exchange', 'third']);
+    });
+});
+
