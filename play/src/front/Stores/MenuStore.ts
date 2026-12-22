@@ -17,6 +17,7 @@ import OrbitMenuItem from "../Components/ActionBar/MenuIcons/OrbitMenuItem.svelt
 import ExploreMenuItem from "../Components/ActionBar/MenuIcons/ExploreMenuItem.svelte";
 import CustomActionBarButton from "../Components/ActionBar/MenuIcons/CustomActionBarButton.svelte";
 import { analyticsClient } from "../Administration/AnalyticsClient";
+import { homePanelStore } from "../Home/HomePanelStore";
 import { userCanSendMessagesStore } from "./GameStore";
 import { megaphoneCanBeUsedStore } from "./MegaphoneStore";
 import { chatVisibilityStore, isMatrixChatEnabledStore } from "./ChatStore";
@@ -425,6 +426,18 @@ export const rightActionBarMenuItems: Readable<RightMenuItem<SvelteComponentType
     }
 );
 
+/** The bar's buttons that do not fit in it: the menu shows them instead. */
+export const barItemsInMenuStore: Readable<RightMenuItem<SvelteComponentTyped>[]> = derived(
+    rightActionBarMenuItems,
+    ($rightActionBarMenuItems, set) =>
+        // Followed even while no button is in the menu: the list changes when a button moves.
+        derived(
+            $rightActionBarMenuItems.map((item) => item.fallsInBurgerMenuStore),
+            ($inMenu) => $rightActionBarMenuItems.filter((_, index) => $inMenu[index])
+        ).subscribe(set),
+    [] as RightMenuItem<SvelteComponentTyped>[]
+);
+
 // It is ok to not unsubscribe to this store because it is a singleton.
 
 /*additionalButtonsMenu.subscribe((map) => {
@@ -525,6 +538,7 @@ export function showMenuItem(key: MenuKeys | string) {
     menuVisiblilityStore.set(true);
 
     chatVisibilityStore.set(false);
+    homePanelStore.set(undefined);
     modalVisibilityStore.set(false);
     modalIframeStore.set(null);
     broadcastPanelOpenStore.set(false);

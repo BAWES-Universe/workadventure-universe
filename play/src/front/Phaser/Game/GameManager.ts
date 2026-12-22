@@ -33,6 +33,8 @@ import { loginTokenErrorStore, isMatrixChatEnabledStore } from "../../Stores/Cha
 import { initializeChatVisibilitySubscription } from "../../Chat/Stores/ChatStore";
 import { keepOnlyProximityHistory } from "../../Chat/Stores/ProximitySessionStore";
 import { softReconnect } from "../../Connection/SoftReconnect";
+import { openChat } from "../../Chat/openChat";
+import { roomHasChatStore } from "../../Home/HomePanelStore";
 import { opensOnHome } from "../../Home/HomeStart";
 import { startLookingIn, walkedIntoRoom } from "../../Home/LookIn";
 import { GameScene } from "./GameScene";
@@ -97,6 +99,7 @@ export class GameManager {
         this.startRoom = result.room;
         this.loadNextScene = result.nextScene;
         this.loadMap(this.startRoom);
+        roomHasChatStore.set(this.startRoom.isChatEnabled);
 
         const preferredAudioInputDeviceId = localUserStore.getPreferredAudioInputDevice();
         const preferredVideoInputDeviceId = localUserStore.getPreferredVideoInputDevice();
@@ -135,6 +138,8 @@ export class GameManager {
                 })
             ) {
                 startLookingIn();
+                // The chats come first, with the room beside them, or above them on a phone.
+                openChat("home");
             }
             this.activeMenuSceneAndHelpCameraSettings();
             //TODO fix to return href with # saved in localstorage

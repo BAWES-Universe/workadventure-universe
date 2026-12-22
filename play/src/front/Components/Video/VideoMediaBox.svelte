@@ -18,6 +18,7 @@
     import { liveBroadcastStore } from "../../Stores/MegaphoneStore";
     import { chatSheetOpenStore } from "../../Chat/ChatSheetStore";
     import { chatVisibilityStore } from "../../Stores/ChatStore";
+    import { homePanelStore } from "../../Home/HomePanelStore";
     import { botFeeling } from "../../Chat/Bots/BotMood";
     import ActionMediaBox from "./ActionMediaBox.svelte";
     import BotMoodEmoji from "./BotMoodEmoji.svelte";
@@ -137,7 +138,10 @@
 
     function highlightPeer(videoBox: VideoBox) {
         // Over the phone's chat sheet there is no room to show a video big: the chat closes to make room.
-        if (get(chatSheetOpenStore)) chatVisibilityStore.set(false);
+        if (get(chatSheetOpenStore)) {
+            chatVisibilityStore.set(false);
+            homePanelStore.set(undefined);
+        }
         highlightedEmbedScreen.highlight(videoBox);
         analyticsClient.pinMeetingAction();
         window.focus();

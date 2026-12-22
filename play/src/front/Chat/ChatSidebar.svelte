@@ -16,6 +16,7 @@
         sheetFrameStyle,
     } from "../Components/Sheet/BottomSheet";
     import { openHereSheetUpStore } from "../Stores/OpenHereSheetStore";
+    import { homeRailWidthStore } from "../Home/HomeNavSize";
     import { chatFloatInsetStore, chatSidebarWidthStore, chatCarriesItsCloseStore } from "./ChatSidebarWidthStore";
     import Chat from "./Components/Chat.svelte";
     import { selectedRoomStore } from "./Stores/SelectRoomStore";
@@ -72,7 +73,7 @@
         const initialWidth = sideBarWidth;
 
         document.onmousemove = (e) => {
-            const vw = Math.max(document.documentElement.clientWidth, window.innerWidth || 0);
+            const vw = Math.max(document.documentElement.clientWidth, window.innerWidth || 0) - $homeRailWidthStore;
             const diff = e.clientX - dragX;
 
             const newWidth = isRTL ? initialWidth - diff : initialWidth + diff;
@@ -104,7 +105,7 @@
         let moved = false;
 
         function onTouchMove(e: TouchEvent) {
-            const vw = Math.max(document.documentElement.clientWidth, window.innerWidth || 0);
+            const vw = Math.max(document.documentElement.clientWidth, window.innerWidth || 0) - $homeRailWidthStore;
             const diff = e.targetTouches[0].pageX - dragX;
             const newWidth = Math.min(isRTL ? sideBarWidth - diff : sideBarWidth + diff, vw);
             const minWidth = 200;
@@ -151,8 +152,7 @@
             const initialWidth = isMediaBreakpointUp("md") ? INITIAL_SIDEBAR_WIDTH_MOBILE : INITIAL_SIDEBAR_WIDTH;
             sideBarWidth = initialWidth;
         } else {
-            const fullWidth = document.documentElement.clientWidth;
-            sideBarWidth = fullWidth;
+            sideBarWidth = fullWidth();
         }
         chatSidebarWidthStore.set(sideBarWidth);
         reposition();
@@ -160,19 +160,24 @@
 
     $: chatSidebarWidthStore.set(sideBarWidth);
 
+    // As wide as the chat gets: all of the screen beside the rail of tabs.
+    function fullWidth() {
+        return document.documentElement.clientWidth - $homeRailWidthStore;
+    }
+
     const onresize = () => {
         if (isChatSidebarLargerThanWindow() && container) {
-            sideBarWidth = document.documentElement.clientWidth;
+            sideBarWidth = fullWidth();
             chatSidebarWidthStore.set(sideBarWidth);
         }
     };
 
     const isChatSidebarLargerThanWindow = () => {
-        return sideBarWidth >= document.documentElement.clientWidth;
+        return sideBarWidth >= fullWidth();
     };
 
     const isChatBarInFullScreen = () => {
-        return sideBarWidth === document.documentElement.clientWidth;
+        return sideBarWidth === fullWidth();
     };
 
     // ---- Phones held upright: the chat is a sheet from the bottom (ChatSheetStore.ts) ----
@@ -427,7 +432,7 @@
 
     @include media-breakpoint-up(sm) {
         .chatWindow {
-            width: 100% !important;
+            width: calc(100% - var(--u-home-rail-w, 0px)) !important;
         }
     }
 

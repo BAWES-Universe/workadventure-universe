@@ -20,7 +20,15 @@
     import { screenSharingAvailableStore } from "../../Stores/ScreenSharingStore";
     import { isInRemoteConversation } from "../../Stores/StreamableCollectionStore";
     import { mobileLayoutStore } from "../../Stores/MobileLayoutStore";
-    import { chatSheetLayoutStore } from "../../Chat/ChatSheetStore";
+    import { chatSheetLayoutStore, roomStripHeightStore, tallestSheetHeightStore } from "../../Chat/ChatSheetStore";
+    import { homeNavPlaceStore } from "../../Home/HomeNavPlace";
+    import { chatOrPanelOpenStore, homeNavShownStore } from "../../Home/HomePanelStore";
+    import { lookingInStore } from "../../Home/LookIn";
+    import { windowSize } from "../../Stores/CoWebsiteStore";
+    import { mapEditorToolbarInUseStore } from "../../Stores/MapEditorStore";
+    import { openHereSheetUpStore } from "../../Stores/OpenHereSheetStore";
+    import RoomPill from "../Home/RoomPill.svelte";
+    import RoomDoor from "../Home/RoomDoor.svelte";
     import { deviceListOpenRequestStore } from "../../Stores/NewDeviceStore";
     import MediaSettingsList from "./MediaSettingsList.svelte";
     import CameraMenuItem from "./MenuIcons/CameraMenuItem.svelte";
@@ -49,6 +57,25 @@
     // On a phone held upright the chat rises from the bottom, so its button can sit under the right thumb, below
     // Express; the menu takes the bottom left corner. (While the chat is open the bar is hidden.)
     $: swapped = $chatSheetLayoutStore;
+
+    // With the tabs (HomeNav.svelte), chats, Explore and the menu are tabs: the bar holds the room (its name, who is
+    // here, Walk in or Leave) and the microphone and camera. On an upright phone it does not go when a sheet opens, but
+    // rides on top of it, as long as there is room left to see something of the map above.
+    const MIN_MAP_ABOVE_BAR = 48;
+    let barHeight = 0;
+    $: tabs = $homeNavShownStore;
+    $: phoneTabs = tabs && $homeNavPlaceStore === "bar";
+    $: ridesSheet =
+        phoneTabs &&
+        $chatOrPanelOpenStore &&
+        !$openHereSheetUpStore &&
+        !$mapEditorToolbarInUseStore &&
+        $windowSize.height - $tallestSheetHeightStore >= 72 + MIN_MAP_ABOVE_BAR;
+    $: roomStripHeightStore.set(ridesSheet ? barHeight : 0);
+    onDestroy(() => roomStripHeightStore.set(0));
+    $: rightItems = tabs
+        ? $rightActionBarMenuItems.filter((item) => item.id !== "explore" && !phoneTabs)
+        : $rightActionBarMenuItems;
 
     // "Choose device" on the new device card opens the list.
     $: if ($deviceListOpenRequestStore) {
@@ -79,7 +106,7 @@
         else exploreWidths.long = width;
     }
 
-    $: fitBar(freeWidth, foldedIds, $rightActionBarMenuItems, desktopBar);
+    $: fitBar(freeWidth, foldedIds, rightItems, desktopBar);
     // Shortening happens at once; giving room back waits until the bar has settled for GROW_DELAY ms, so the widths
     // read while buttons are still appearing (entering a meeting room) don't flip Explore's name back and forth.
     const GROW_DELAY = 150;
@@ -109,7 +136,7 @@
         } else if (growTimer === undefined) {
             growTimer = setTimeout(() => {
                 growTimer = undefined;
-                fitBar(freeWidth, foldedIds, get(rightActionBarMenuItems), desktopBar, true);
+                fitBar(freeWidth, foldedIds, rightItems, desktopBar, true);
             }, GROW_DELAY);
         }
     }
@@ -160,8 +187,8 @@
         if (isVisible && comingBack === button.id) comingBack = undefined;
 
         // Let's recompute the first visible item index
-        for (let i = 0; i < $rightActionBarMenuItems.length; i++) {
-            if (!get($rightActionBarMenuItems[i].fallsInBurgerMenuStore)) {
+        for (let i = 0; i < rightItems.length; i++) {
+            if (!get(rightItems[i].fallsInBurgerMenuStore)) {
                 firstVisibleItemIndex = i;
                 break;
             }
@@ -169,10 +196,24 @@
     }
 </script>
 
-{#if !$hideActionBarStoreBecauseOfChatBar}
-    <ResponsiveActionBar bind:rightDiv bind:actionBarWidth bind:freeWidth>
+{#if !$hideActionBarStoreBecauseOfChatBar || ridesSheet}
+    <ResponsiveActionBar
+        bind:rightDiv
+        bind:actionBarWidth
+        bind:freeWidth
+        bind:barHeight
+        centred={!tabs}
+        lift={ridesSheet ? $tallestSheetHeightStore : 0}
+    >
         <div slot="left" class="justify-start flex-none">
-            {#if swapped}
+            {#if phoneTabs}
+                <!-- What is left beside the microphone, the camera and the door, each 64px wide. -->
+                <div class="flex" style="max-width: {actionBarWidth - ($lookingInStore ? 132 : 212)}px">
+                    <RoomPill />
+                </div>
+            {:else if tabs}
+                <!-- The panels start here. -->
+            {:else if swapped}
                 <ProfileMenu />
             {:else}
                 <div class="flex relative transition-all duration-150 z-[2]" data-testid="chat-action">
@@ -190,7 +231,10 @@
 
         <div
             slot="center"
-            class="@xxs/actions:justify-center justify-end main-action pointer-events-auto min-w-32 @sm/actions:min-w-[192px]"
+            class="@xxs/actions:justify-center justify-end main-action pointer-events-auto {tabs
+                ? ''
+                : 'min-w-32 @sm/actions:min-w-[192px]'}"
+            class:hidden={tabs && $lookingInStore}
         >
             <div
                 class="flex justify-center relative gap-1 @md/actions:gap-2 @xl/actions:gap-4 z-[1] mx-1 @md/actions:mx-2 @xl/actions:mx-4"
@@ -267,7 +311,7 @@
         <div slot="right" id="action-wrapper" class="flex flex-1 justify-end gap-1 @md/actions:gap-2 @xl/actions:gap-4">
             <div class="flex flex-row flex-0 gap-0">
                 {#if rightDiv}
-                    {#each $rightActionBarMenuItems as button, index (button.id)}
+                    {#each rightItems as button, index (button.id)}
                         <VisibilityChecker
                             parent={rightDiv}
                             onVisibilityChange={(visibility) => onMenuItemVisibilityChange(visibility, button)}
@@ -278,7 +322,7 @@
                                 this={button.component}
                                 {...button.props}
                                 first={firstVisibleItemIndex === index}
-                                classList={button.props.last && index !== $rightActionBarMenuItems.length - 1
+                                classList={button.props.last && index !== rightItems.length - 1
                                     ? "me-1 @md/actions:me-2 @xl/actions:me-4"
                                     : ""}
                             />
@@ -288,7 +332,10 @@
             </div>
 
             <div class="flex justify-end gap-1 md:gap-2 xl:gap-4">
-                {#if swapped}
+                {#if tabs}
+                    {#if !phoneTabs}<RoomPill />{/if}
+                    <RoomDoor iconOnly={phoneTabs} />
+                {:else if swapped}
                     <div class="flex relative transition-all duration-150 z-[2]" data-testid="chat-action">
                         <ChatMenuItem chatEnabledInAdmin={showChatButton} last={true} />
                     </div>

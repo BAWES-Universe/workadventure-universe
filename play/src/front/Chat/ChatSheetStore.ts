@@ -47,10 +47,22 @@ export const chatOwnSheetHeightStore = writable(0);
 /** The same for the Open here window's sheet (files and links on a phone), which is built the same way. */
 export const openHereSheetHeightStore = writable(0);
 
-/** The height of the tallest sheet on screen, the chat's or the window's: the videos fit above it. */
+/** The same for the sheet of the Space, Discover and You tabs (HomePanel.svelte). */
+export const homeSheetHeightStore = writable(0);
+
+/** The strip that names the room above a sheet, with the microphone, the camera and Leave (RoomStrip.svelte). */
+export const roomStripHeightStore = writable(0);
+
+/** The height of the tallest sheet on screen, the chat's, a tab's or the window's. */
+export const tallestSheetHeightStore = derived(
+    [chatOwnSheetHeightStore, openHereSheetHeightStore, homeSheetHeightStore],
+    ([$chatHeight, $windowHeight, $homeHeight]) => Math.max($chatHeight, $windowHeight, $homeHeight)
+);
+
+/** What a sheet covers, with the room's strip on top of it: the videos fit above it. */
 export const chatSheetHeightStore = derived(
-    [chatOwnSheetHeightStore, openHereSheetHeightStore],
-    ([$chatHeight, $windowHeight]) => Math.max($chatHeight, $windowHeight)
+    [tallestSheetHeightStore, roomStripHeightStore],
+    ([$sheetHeight, $stripHeight]) => ($sheetHeight > 0 ? $sheetHeight + $stripHeight : 0)
 );
 
 /** A sheet is open: the videos share the space above it, with no room to show one of them big. */

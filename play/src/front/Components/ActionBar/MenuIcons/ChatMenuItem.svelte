@@ -1,5 +1,4 @@
 <script lang="ts">
-    import { derived, get } from "svelte/store";
     import { createEventDispatcher } from "svelte";
     import { navChat } from "../../../Chat/Stores/ChatStore";
     import { analyticsClient } from "../../../Administration/AnalyticsClient";
@@ -11,7 +10,7 @@
     import LL from "../../../../i18n/i18n-svelte";
     import { gameManager } from "../../../Phaser/Game/GameManager";
     import { selectedRoomStore } from "../../../Chat/Stores/SelectRoomStore";
-    import type { ChatRoom } from "../../../Chat/Connection/ChatConnection";
+    import { unreadCountOf } from "../../../Chat/Stores/UnreadCount";
     import { unopenedBrickCountOf } from "../../../Chat/Bricks/BrickChat";
     import { loadMyBricks, refreshMyChatId } from "../../../Chat/Bricks/MyBricksStore";
 
@@ -52,69 +51,7 @@
             console.error("Could not get chat", e);
         });
 
-    // Create derived stores that subscribe to all unreadNotificationCount stores for real-time updates
-    const nbUnreadRoomsMessages = derived(
-        gameManager.chatConnection.rooms,
-        (rooms, set) => {
-            // Subscribe to all room unreadNotificationCount stores
-            const unsubscribes = rooms.map((room) =>
-                room.unreadNotificationCount.subscribe(() => {
-                    const total = rooms.reduce((acc: number, r: ChatRoom) => acc + get(r.unreadNotificationCount), 0);
-                    set(total);
-                })
-            );
-            // Initial calculation
-            const total = rooms.reduce((acc: number, r: ChatRoom) => acc + get(r.unreadNotificationCount), 0);
-            set(total);
-            // Cleanup function
-            return () => unsubscribes.forEach((unsub) => unsub());
-        },
-        0
-    );
-
-    const nbUnreadDirectRoomsMessages = derived(
-        gameManager.chatConnection.directRooms,
-        (directRooms, set) => {
-            // Subscribe to all direct room unreadNotificationCount stores
-            const unsubscribes = directRooms.map((room) =>
-                room.unreadNotificationCount.subscribe(() => {
-                    const total = directRooms.reduce(
-                        (acc: number, r: ChatRoom) => acc + get(r.unreadNotificationCount),
-                        0
-                    );
-                    set(total);
-                })
-            );
-            // Initial calculation
-            const total = directRooms.reduce((acc: number, r: ChatRoom) => acc + get(r.unreadNotificationCount), 0);
-            set(total);
-            // Cleanup function
-            return () => unsubscribes.forEach((unsub) => unsub());
-        },
-        0
-    );
-
-    const nbUnreadInvitationsMessages = derived(
-        gameManager.chatConnection.invitations,
-        (invitations, set) => {
-            // Subscribe to all invitation unreadNotificationCount stores
-            const unsubscribes = invitations.map((room) =>
-                room.unreadNotificationCount.subscribe(() => {
-                    const total = invitations.reduce(
-                        (acc: number, r: ChatRoom) => acc + get(r.unreadNotificationCount),
-                        0
-                    );
-                    set(total);
-                })
-            );
-            // Initial calculation
-            const total = invitations.reduce((acc: number, r: ChatRoom) => acc + get(r.unreadNotificationCount), 0);
-            set(total);
-            // Cleanup function
-            return () => unsubscribes.forEach((unsub) => unsub());
-        },
-        0
-    );
+    const nbUnreadSavedMessages = unreadCountOf(gameManager.chatConnection);
 
     // Proximity chat room is already a store, so we can use it directly
     const nbUnreadProximityChatRoomMessages = proximityChatRoom.unreadNotificationCount;
@@ -129,12 +66,7 @@
     }
 
     // Calculate total unread count and format it (max 99+)
-    $: totalUnreadCount =
-        $nbUnopenedBricks +
-        $nbUnreadRoomsMessages +
-        $nbUnreadDirectRoomsMessages +
-        $nbUnreadInvitationsMessages +
-        $nbUnreadProximityChatRoomMessages;
+    $: totalUnreadCount = $nbUnopenedBricks + $nbUnreadSavedMessages + $nbUnreadProximityChatRoomMessages;
     $: displayCount = totalUnreadCount > 99 ? "99+" : totalUnreadCount.toString();
 </script>
 

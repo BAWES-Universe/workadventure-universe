@@ -220,6 +220,7 @@ import { raceTimeout } from "../../Utils/PromiseUtils";
 import { ConversationBubble } from "../Entity/ConversationBubble";
 import { DarkenOutsideAreaEffect } from "../Components/DarkenOutsideArea/DarkenOutsideAreaEffect";
 import { installRoomJoinedStore } from "../../Install/InstallRoomJoined";
+import { roomHasChatStore } from "../../Home/HomePanelStore";
 import { lookingInStore, startLookingIn, stopLookingIn } from "../../Home/LookIn";
 import { startObjectSounds } from "./objectSoundsForScene";
 import type { ObjectSounds } from "./ObjectSounds";
@@ -1036,6 +1037,7 @@ export class GameScene extends DirtyScene {
 
         //notify game manager can to create currentUser in map
         this.createCurrentPlayer();
+        roomHasChatStore.set(this.room.isChatEnabled);
         this._lookingIn = get(lookingInStore);
         if (this._lookingIn) {
             this.CurrentPlayer.setShown(false);

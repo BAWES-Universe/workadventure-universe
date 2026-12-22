@@ -18,6 +18,8 @@
     import ChatSidebar from "../Chat/ChatSidebar.svelte";
     import { isBanScreen } from "../Connection/BanApi";
     import { softReconnect, softReconnectGeneration } from "../Connection/SoftReconnect";
+    import { roomHasChatStore } from "../Home/HomePanelStore";
+    import { userIsConnected } from "../Stores/MenuStore";
     import LoginScene from "./Login/LoginScene.svelte";
     import MainLayout from "./MainLayout.svelte";
     import SelectCompanionScene from "./SelectCompanion/SelectCompanionScene.svelte";
@@ -36,6 +38,8 @@
     import WokaRefusedPopup from "./Woka/WokaRefusedPopup.svelte";
     import ReconnectRoomPicture from "./Reconnect/ReconnectRoomPicture.svelte";
     import ReconnectPill from "./Reconnect/ReconnectPill.svelte";
+    import HomeNav from "./Home/HomeNav.svelte";
+    import HomePanel from "./Home/HomePanel.svelte";
 
     export let game: Game;
 
@@ -48,6 +52,19 @@
     // Getting back in after the connection dropped, with the room kept on screen (#958): the chat stays up while the
     // game rebuilds the room, then starts again on it (a new generation) once it is back in.
     $: keepingRoom = $softReconnect?.picture !== undefined;
+
+    // The tabs are for people signed in, where there is a chat. Guests, and a room shown inside another page, keep the bar.
+    const embedded = window.self !== window.top;
+    $: tabs = $userIsConnected && $roomHasChatStore && !embedded;
+    // The tabs stay up from one room to the next, and step aside for a screen of its own (an error, choosing an avatar).
+    $: screenOfItsOwn =
+        $errorScreenStore !== undefined ||
+        ($errorStore.length > 0 && !keepingRoom) ||
+        $loginSceneVisibleStore ||
+        $wokaRefusedStore !== undefined ||
+        $selectCharacterSceneVisibleStore ||
+        $selectCompanionSceneVisibleStore ||
+        $enableCameraSceneVisibilityStore;
 </script>
 
 <!-- The loading screen is #boot-splash in index.html (BootSplash.ts, #981). -->
@@ -116,6 +133,10 @@
             {/if}
         {/if}
     {/key}
+{/if}
+{#if tabs && !screenOfItsOwn && ($gameSceneIsLoadedStore || keepingRoom)}
+    <HomePanel />
+    <HomeNav />
 {/if}
 <ReconnectPill />
 

@@ -1,6 +1,6 @@
 <script lang="ts">
     import debug from "debug";
-    import { onMount } from "svelte";
+    import { onDestroy, onMount } from "svelte";
     import { videoStreamElementsStore } from "../../Stores/PeerStore";
 
     import { highlightFullScreen } from "../../Stores/ActionsCamStore";
@@ -8,6 +8,7 @@
     import { modalFullScreenStore, modalIframeStore, modalVisibilityStore } from "../../Stores/ModalStore";
     import { openedMenuStore } from "../../Stores/MenuStore";
     import { mobileLayoutStore } from "../../Stores/MobileLayoutStore";
+    import { barButtonsWidthStore } from "../../Home/HomeNavSize";
 
     const logger = debug("responsive-action-bar");
 
@@ -26,6 +27,11 @@
     export let rightDiv: HTMLDivElement;
     let rightDivContent: HTMLDivElement;
     export let actionBarWidth: number;
+    /** The microphone and camera in the middle of the screen. With the tabs, everything sits at the end of the bar instead. */
+    export let centred = true;
+    /** How far up the bar sits, in px: with the tabs on a phone, it rides on top of the sheet that is open. */
+    export let lift = 0;
+    export let barHeight = 0;
     let centerDivWidth: number;
     let leftDivWidth: number;
     let leftToCenterWidth: number;
@@ -40,12 +46,11 @@
     // Not while the bar is hidden (its right side, which always holds the name button, has no size then).
     $: if (rightContentWidth > 0) freeWidth = actionBarWidth - leftDivWidth - centerDivWidth - rightContentWidth;
 
+    $: wideMinWidth = centred
+        ? Math.min(actionBarWidth * 0.5 + centerDivWidth * 0.5, actionBarWidth - leftDivWidth)
+        : 0;
     $: if (centerPlusRightDiv)
-        centerPlusRightDiv.style.minWidth = `${
-            mode === "wide"
-                ? Math.min(actionBarWidth * 0.5 + centerDivWidth * 0.5, actionBarWidth - leftDivWidth)
-                : actionBarWidth - leftDivWidth
-        }px`;
+        centerPlusRightDiv.style.minWidth = `${mode === "wide" ? wideMinWidth : actionBarWidth - leftDivWidth}px`;
     $: if (centerPlusRightDiv) centerPlusRightDiv.style.maxWidth = `${actionBarWidth - leftDivWidth}px`;
 
     // In "wide" mode, all buttons are displayed and there is space between left and center buttons
@@ -78,17 +83,15 @@
     $: if (
         mode === "shrunk" &&
         !$mobileLayoutStore &&
-        actionBarWidth -
-            leftDivWidth -
-            Math.max(
-                Math.min(actionBarWidth * 0.5 + centerDivWidth * 0.5, actionBarWidth - leftDivWidth),
-                centerDivWidth + rightContentWidth
-            ) >=
-            4
+        actionBarWidth - leftDivWidth - Math.max(wideMinWidth, centerDivWidth + rightContentWidth) >= 4
     ) {
         logger("Switching back to wide mode: everything fits centred");
         mode = "wide";
     }
+
+    // What a panel beside the rail of tabs must not lie over (HomeNav.svelte).
+    $: barButtonsWidthStore.set(centred ? 0 : centerDivWidth + rightContentWidth);
+    onDestroy(() => barButtonsWidthStore.set(0));
 
     let fullMenuVisible: boolean;
 
@@ -125,6 +128,8 @@
     $highlightFullScreen
         ? 'hidden'
         : ''}"
+    style={lift > 0 ? `transform: translateY(-${lift}px);` : undefined}
+    bind:offsetHeight={barHeight}
 >
     <div class="gap-1 @md/actions:gap-2 @xl/actions:gap-4 p-1 @md/actions:p-2 @xl/actions:p-4 screen-blocker">
         <!-- relative: what the overlay slot holds is placed against the whole bar, not one of its parts. -->

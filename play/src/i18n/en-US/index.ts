@@ -25,6 +25,7 @@ import externalModule from "./externalModule";
 import form from "./form";
 import messageScreen from "./messageScreen";
 import locate from "./locate";
+import home from "./home";
 import broadcast from "./broadcast";
 import install from "./install";
 
@@ -67,6 +68,7 @@ const en_US: BaseTranslation = {
         lookingAround: "Looking around",
         fullScreen: "Full screen",
     },
+    home,
 };
 
 export default en_US;

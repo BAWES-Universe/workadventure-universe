@@ -228,6 +228,10 @@
             right: 0;
         }
         &.left {
+            // Beside the rail of tabs, when there is one (HomeNav.svelte).
+            left: var(--u-home-rail-w, 0px);
+        }
+        &.fullscreened {
             left: 0;
         }
         // Where the panel meets the top of the screen (below the floating layout, and full screen), the installed app's
@@ -291,7 +295,7 @@
                 height: calc(100dvh - 112px - env(safe-area-inset-top, 0px));
             }
             &.left:not(.fullscreened) {
-                left: 16px;
+                left: calc(16px + var(--u-home-rail-w, 0px));
             }
         }
         &.center:not(.fullscreened) {

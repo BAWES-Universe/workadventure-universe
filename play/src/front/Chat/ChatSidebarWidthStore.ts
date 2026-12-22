@@ -1,10 +1,11 @@
 import { derived, writable } from "svelte/store";
-import { chatVisibilityStore } from "../Stores/ChatStore";
 import { windowSize } from "../Stores/CoWebsiteStore";
 import { localUserStore } from "../Connection/LocalUserStore";
 import { mapEditorToolbarInUseStore } from "../Stores/MapEditorStore";
 import { DESKTOP_LAYOUT_MIN_WIDTH } from "../Stores/BarInViewStore";
 import { openHereSheetUpStore } from "../Stores/OpenHereSheetStore";
+import { homeRailWidthStore } from "../Home/HomeNavSize";
+import { chatOrPanelOpenStore, homeNavShownStore } from "../Home/HomePanelStore";
 import { chatSheetLayoutStore } from "./ChatSheetStore";
 
 export const chatSidebarWidthStore = writable(localUserStore.getChatSideBarWidth());
@@ -18,9 +19,11 @@ chatSidebarWidthStore.subscribe((value) => {
 /** On a desktop (1024px and wider) the chat floats this far off the screen's edges (chat.scss). */
 export const CHAT_FLOAT_INSET = 16;
 
-/** How far the chat sits from the start edge: what sits beside it adds this to its width. */
-export const chatFloatInsetStore = derived(windowSize, ($windowSize) =>
-    $windowSize.width >= DESKTOP_LAYOUT_MIN_WIDTH ? CHAT_FLOAT_INSET : 0
+/** How far the chat sits from the start edge, the rail of tabs included: what sits beside it adds this to its width. */
+export const chatFloatInsetStore = derived(
+    [windowSize, homeRailWidthStore],
+    ([$windowSize, $homeRailWidth]) =>
+        $homeRailWidth + ($windowSize.width >= DESKTOP_LAYOUT_MIN_WIDTH ? CHAT_FLOAT_INSET : 0)
 );
 
 /** Below this much room beside the chat, the bar and the zoom column are hidden. */
@@ -53,7 +56,7 @@ export function chatLeavesNoRoomForBar(
 
 export const hideActionBarStoreBecauseOfChatBar = derived(
     [
-        chatVisibilityStore,
+        chatOrPanelOpenStore,
         chatSidebarWidthStore,
         windowSize,
         mapEditorToolbarInUseStore,
@@ -62,7 +65,7 @@ export const hideActionBarStoreBecauseOfChatBar = derived(
         openHereSheetUpStore,
     ],
     ([
-        $chatVisibilityStore,
+        $chatOrPanelOpen,
         $chatSidebarWidthStore,
         $windowSize,
         $mapEditorToolbarInUseStore,
@@ -70,14 +73,15 @@ export const hideActionBarStoreBecauseOfChatBar = derived(
         $chatSheetLayout,
         $openHereSheetUp,
     ]) => {
-        // On a phone held upright the chat is a sheet over the bottom of the screen: the bar goes while it is open,
-        // and comes back when it closes. Files and links open in a sheet of the same kind, which does the same.
-        if (($chatVisibilityStore && $chatSheetLayout) || $openHereSheetUp) {
+        // On a phone held upright the chat, or a tab's panel, is a sheet over the bottom of the screen: the bar goes
+        // while it is open, and comes back when it closes. Files and links open in a sheet of the same kind, which does
+        // the same. (With the tabs, the bar rides above the sheet instead: ActionBar.svelte.)
+        if (($chatOrPanelOpen && $chatSheetLayout) || $openHereSheetUp) {
             return true;
         }
         return chatLeavesNoRoomForBar(
             $windowSize.width,
-            $chatVisibilityStore,
+            $chatOrPanelOpen,
             $chatSidebarWidthStore,
             $chatFloatInsetStore,
             $mapEditorToolbarInUseStore
@@ -87,6 +91,10 @@ export const hideActionBarStoreBecauseOfChatBar = derived(
 
 /**
  * The chat shows its own close button when the bar is hidden because the chat leaves no room for it. On desktops the
- * chat opens under the bar, so the bar's own close stays in reach.
+ * chat opens under the bar, so the bar's own close stays in reach. With the tabs (HomeNav.svelte) the bar has no chat
+ * button at all, so the chat always has its own.
  */
-export const chatCarriesItsCloseStore = derived(hideActionBarStoreBecauseOfChatBar, ($hideActionBar) => $hideActionBar);
+export const chatCarriesItsCloseStore = derived(
+    [hideActionBarStoreBecauseOfChatBar, homeNavShownStore],
+    ([$hideActionBar, $homeNavShown]) => $hideActionBar || $homeNavShown
+);

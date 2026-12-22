@@ -1,11 +1,9 @@
 <script lang="ts">
     import { onDestroy, onMount, tick } from "svelte";
     import { fade } from "svelte/transition";
-    import type { Unsubscriber } from "svelte/store";
     import { derived, readable } from "svelte/store";
     import LL from "../../../i18n/i18n-svelte";
-    import { gameManager } from "../../Phaser/Game/GameManager";
-    import { gameSceneIsLoadedStore } from "../../Stores/GameSceneStore";
+    import { whoIsHereStore } from "../../Stores/WhoIsHereStore";
     import {
         adminDashboardActivatedStore,
         activeSubMenuStore,
@@ -21,14 +19,12 @@
     import InviteCard from "../../Chat/Components/InviteCard.svelte";
     import ImageWithFallback from "../../Chat/Components/UserList/ImageWithFallback.svelte";
     import { defaultColor, defaultWoka } from "../../Chat/Connection/Matrix/MatrixChatConnection";
-    import type { ChatUser } from "../../Chat/Connection/ChatConnection";
     import { openAdminModalFromMenu } from "../../external-modules/admin-api/index";
     import { analyticsClient } from "../../Administration/AnalyticsClient";
     import { localUserStore } from "../../Connection/LocalUserStore";
     import { titleBarGeometryStore } from "../../TitleBar/WindowControlsOverlay";
     import type { FitLevel } from "../../TitleBar/TitleBarFit";
     import { formatConversationTime, pickFitLevel } from "../../TitleBar/TitleBarFit";
-    import { countPeopleAndBots } from "../../Chat/UserProvider/WorldUserProvider";
     import { IconArrowsMaximize, IconUserPlus } from "@wa-icons";
 
     /**
@@ -47,58 +43,15 @@
     // theme-color), so no seam shows between them.
     const stripColor = document.querySelector('meta[name="theme-color"]')?.getAttribute("content") || "#14121E";
 
-    interface SceneInfo {
-        roomName: string | undefined;
-        here: { count: number; people: number; bots: number; faces: ChatUser[] } | undefined;
-    }
-
-    // The room's name, and who is in it: the same list as the People tab, so "3 people · 2 bots" and the tab's room row
-    // always agree.
-    const sceneInfo = readable<SceneInfo>({ roomName: undefined, here: undefined }, (set) => {
-        let stopUsers: Unsubscriber | undefined;
-        let generation = 0;
-        const stopScene = gameSceneIsLoadedStore.subscribe((loaded) => {
-            const mine = ++generation;
-            stopUsers?.();
-            stopUsers = undefined;
-            set({ roomName: undefined, here: undefined });
-            const scene = loaded ? gameManager.tryGetCurrentGameScene() : undefined;
-            if (!scene) return;
-            const roomName = scene.room.roomName?.trim() || undefined;
-            set({ roomName, here: undefined });
-            if (!scene.room.isChatOnlineListEnabled) return;
-            scene.userProviderMerger
-                .then((merger) => {
-                    if (mine !== generation) return;
-                    stopUsers = merger.usersByRoomStore.subscribe((byRoom) => {
-                        const users = byRoom.get(scene.roomUrl)?.users ?? [];
-                        set({
-                            roomName,
-                            here: {
-                                count: users.length,
-                                ...countPeopleAndBots(users),
-                                faces: users.filter((user) => !user.isBot).slice(0, FACES_SHOWN),
-                            },
-                        });
-                    });
-                })
-                .catch((error: unknown) => console.error("Could not read who is in the room", error));
-        });
-        return () => {
-            generation++;
-            stopUsers?.();
-            stopScene();
-        };
-    });
-
-    $: roomName = $sceneInfo.roomName;
-    $: here = $sceneInfo.here && $sceneInfo.here.count > 0 ? $sceneInfo.here : undefined;
+    $: roomName = $whoIsHereStore.roomName;
+    $: here = $whoIsHereStore.here && $whoIsHereStore.here.count > 0 ? $whoIsHereStore.here : undefined;
     // "6 people · 21 bots" (#1389); the bots part is left out when there are none, or when the strip is short of room.
     $: herePeople = here ? $LL.chat.peopleTab.countPeople({ count: here.people }) : "";
     $: hereBots = here && here.bots > 0 ? $LL.chat.peopleTab.countBots({ count: here.bots }) : "";
+    $: faces = here?.faces.slice(0, FACES_SHOWN) ?? [];
     // Their Wokas, as pictures (each face keeps its own store, so the row listens to all of them).
     $: facePictures = derived(
-        (here?.faces ?? []).map((face) => face.pictureStore ?? readable<string | undefined>(undefined)),
+        faces.map((face) => face.pictureStore ?? readable<string | undefined>(undefined)),
         (pictures) => pictures
     );
 
@@ -317,9 +270,9 @@
                         data-testid="titleBarHere"
                         on:click={openPeople}
                     >
-                        {#if level < 3 && here.faces.length > 0}
+                        {#if level < 3 && faces.length > 0}
                             <span class="u-title-bar-faces" aria-hidden="true">
-                                {#each here.faces as face, index (face.spaceUserId ?? face.chatId)}
+                                {#each faces as face, index (face.spaceUserId ?? face.chatId)}
                                     <span
                                         class="u-title-bar-face"
                                         style="background-color: {face.color ?? defaultColor}"

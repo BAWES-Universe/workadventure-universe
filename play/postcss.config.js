@@ -13,6 +13,22 @@ const underTitleBar = () => ({
 });
 underTitleBar.postcss = true;
 
+// The space for the phone's home bar (env(safe-area-inset-bottom)) is kept by whatever meets the bottom of the screen.
+// With the bar of tabs there (HomeNav.svelte), that is the bar: it sets --u-safe-bottom to 0 for the page above it.
+// Everywhere else the variable is unset and the value is the phone's, as before.
+const aboveHomeBar = () => ({
+    postcssPlugin: "above-home-bar",
+    Declaration(decl) {
+        if (decl.prop.startsWith("--u-") || decl.value.includes("--u-safe-bottom")) return;
+        const value = decl.value.replace(
+            /env\(\s*safe-area-inset-bottom\s*(?:,\s*0px\s*)?\)/g,
+            "var(--u-safe-bottom, env(safe-area-inset-bottom, 0px))"
+        );
+        if (value !== decl.value) decl.value = value;
+    },
+});
+aboveHomeBar.postcss = true;
+
 module.exports = {
-    plugins: [require("tailwindcss"), require("autoprefixer"), underTitleBar],
+    plugins: [require("tailwindcss"), require("autoprefixer"), underTitleBar, aboveHomeBar],
 };

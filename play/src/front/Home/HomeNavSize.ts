@@ -1,0 +1,15 @@
+import { writable } from "svelte/store";
+
+/**
+ * The room the five tabs take (HomeNav.svelte): a bar at the bottom of an upright phone, a rail down the start side
+ * everywhere else. Both are 0 while there are no tabs, and everything is then laid out as it always was.
+ */
+
+/** On an upright phone the page itself ends where the bar starts, as it starts below the installed app's title bar. */
+export const homeBarHeightStore = writable(0);
+
+/** The rail lies over the map, which keeps its size: the chat, the panels and the action bar start beside it. */
+export const homeRailWidthStore = writable(0);
+
+/** How much of the bar's end its buttons take. A panel that ends before them has the whole height of the screen. */
+export const barButtonsWidthStore = writable(0);
