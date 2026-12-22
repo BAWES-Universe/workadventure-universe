@@ -467,6 +467,20 @@ describe('An App offer in a Brick\'s chat', () => {
             expect(deps.reply.mock.calls.at(-1)[4]).toMatchObject({ noteSpoken: false, noteAskedAt: 1234 });
         });
 
+        it('starts a new offer from its own request once the App was connected from the last one', async () => {
+            const { bridge, deps } = makeBridge();
+            for (const askedOutLoud of [true, false]) {
+                deps.reply.mockResolvedValueOnce({ text: 'Connect it once.', media: [], bricks: [offer], claimApp: vi.fn(async () => 'app google calendar'), askedOutLoud, askedAt: 1234 });
+                deps.reply.mockResolvedValueOnce({ text: 'Done.', media: [] });
+            }
+            await bridge.onEvent(invite());
+            await bridge.onEvent(message("What's on my calendar tomorrow?"));
+            await bridge.onEvent(connected());
+            await bridge.onEvent(message('And the day after?'));
+            await bridge.onEvent(connected());
+            expect(deps.reply.mock.calls.at(-1)[4]).toMatchObject({ noteSpoken: false, noteAskedAt: 1234 });
+        });
+
         it('keeps a typed request typed for a Brick that rested meanwhile', async () => {
             expect(await connectAfter(false, true)).toMatchObject({ note: true, noteSpoken: false, noteAskedAt: 1234 });
         });
