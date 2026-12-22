@@ -863,22 +863,32 @@ describe('typing something else', () => {
         expect(ended.map((card) => card.answer)).toEqual([{ typed: true }, { typed: true }]);
     });
 
-    it('leaves the cards open for what is said in a call, unless it is a clear no (#2004)', async () => {
+    it('leaves an approval card open for what is said in a call, a spoken yes included (#2004)', async () => {
         await s.approvals.propose(input());
-        for (const words of ['Yes.', 'ok', 'what time is it', 'no wait, send it to Ali instead', 'cancel the meeting on Friday']) {
+        for (const words of ['Yes.', 'ok', 'Sounds good', 'Yes, send it', 'what time is it', 'تمام', 'نعم ارسله']) {
             await s.approvals.onPersonMessage('b1', ROOM, SARA, words);
         }
         expect(s.orbit.actions.get('act_1')!.closedReason).not.toBe('superseded');
         expect(s.run).not.toHaveBeenCalled();
-        await s.approvals.onPersonMessage('b1', ROOM, SARA, 'No, cancel it.');
+    });
+
+    it.each([
+        'no', 'Nope, thanks.', 'Cancel that', "Don't send it", 'never mind', 'No, make it 3 pm', 'No, wait', 'Actually no', "Please don't", "I don't want that",
+        'Wait, send it to Ali instead', 'Change the time first', 'Not yet', 'Hold on', 'لا', 'لا ترسل', 'ألغِ', 'لا، خليها الساعة ٣', 'استنى', 'غيّر الوقت', 'بدل الساعة', 'ما أبي', 'ولا ترسله', 'لحظة',
+    ])('closes an approval card on "%s" said out loud, and runs nothing', async (words) => {
+        await s.approvals.propose(input());
+        await s.approvals.onPersonMessage('b1', ROOM, SARA, words);
         expect(s.orbit.actions.get('act_1')!.closedReason).toBe('superseded');
         expect(s.run).not.toHaveBeenCalled();
     });
 
-    it.each(['no', 'Nope, thanks.', 'Cancel that', "Don't send it", 'never mind', 'لا', 'لا ترسل', 'ألغِ'])('takes "%s" said out loud as a no', async (words) => {
-        await s.approvals.propose(input());
-        await s.approvals.onPersonMessage('b1', ROOM, SARA, words);
-        expect(s.orbit.actions.get('act_1')!.closedReason).toBe('superseded');
+    it('asks again, on a card, for a card that words said out loud raised on a tool that runs right away (#2004)', async () => {
+        s = setup({ verdict: { kind: 'run', heading: 'changesThings', policyRevision: 4, fingerprint: 'fp-1' } });
+        await s.approvals.propose({ ...input(), cardOnly: true, spoken: true });
+        await s.approvals.onPersonMessage('b1', ROOM, SARA, 'No, wait');
+        await s.approvals.handleTap('b1', ROOM, SARA, tap('act_1', 2, { action: 'reviewAgain' }));
+        expect(s.orbit.actions.get('act_2')!.status).toBe('waiting');
+        expect(s.run).not.toHaveBeenCalled();
     });
 
     it('does not fold a repeated call into a card that is being closed because the person wrote again', async () => {

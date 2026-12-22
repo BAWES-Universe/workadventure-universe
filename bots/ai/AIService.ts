@@ -179,6 +179,7 @@ import type { StartKeyStore } from '../server/ComputerStartKeys';
 import { CANCEL_JOB_TOOL, COMPUTER_JOBS_TOOL, JOB_FIRST_TOOL, PAUSE_JOB_TOOL, RESUME_JOB_TOOL, STOP_COMPUTER_TOOL, TELL_JOB_TOOL, computerControlToolDefinitions, newControlState, runComputerControlTool, startControlTurn } from './ComputerControlTools';
 import { acceptedOfferArgs, askBeforeNewJob, blockedComputerCall, computerRequest, NEW_JOB_ASK_NOTE, NEW_JOB_CARD_NOTE, newJobAskSaid, settleCarryOn, READ_ONLY_NOTE, unavailableForRequest, type ComputerRequest } from './ComputerRequest';
 import { asksToTryAgain, offersTryAgain, tryAgainNote, type RetryJob } from './ComputerTryAgain';
+import { SPOKEN_NOT_RUN_NOTE, waitsForTyping } from './SpokenTurn';
 import { NO_COMPUTER_NOTE, computerJobsNote, type ComputerJobsNow } from './ComputerJobsNow';
 import { COMPUTER_TOOL, ConfirmationQueue, computerToolDefinitions, computerToolsNote, forgetSettledStarts, isComputerTool, reviewAppSteps, runComputerTool, withReviewNote, type AppStepReview } from './ComputerTools';
 import { pretendRunnerOn, runPretendJob } from './ComputerPretendRunner';
@@ -978,7 +979,12 @@ export class AIService {
         return `guest:${this.chatCallFor(botId, playerId, botClient, spaceName)?.person.identifier || (playerUuid && !playerUuid.startsWith('temp-') ? playerUuid : playerId)}`;
     }
 
-    private gateCallFor(botId: string, toolName: string, entry: ToolServerEntry, person: BotAccessPerson, botClient?: BotClient, args?: unknown): GateCall {
+    /** Whether the words of this turn were said out loud in a call (game #2004): only a direct message can carry them. */
+    private saidOutLoud(botId: string | undefined, playerId: number | undefined, botClient?: BotClient): boolean {
+        return !botClient && !!botId && playerId !== undefined && this.conversationMemory?.getMemory(botId, playerId)?.dmSpoken === true;
+    }
+
+    private gateCallFor(botId: string, toolName: string, entry: ToolServerEntry, person: BotAccessPerson, botClient?: BotClient, args?: unknown, spoken = false): GateCall {
         const botName = this.brickNameOf(botId, botClient);
         return {
             botId,
@@ -990,6 +996,7 @@ export class AIService {
             person,
             // A voice bot speaking in a bubble: servers that were never checked are not used by voice
             voice: !!botClient?.isVoiceBot?.(),
+            ...(spoken ? { spoken: true } : {}),
             // A ready-made App's batch call is judged by each action inside it (game "Ask, Do, Ignore" for Bricks)
             ...(args !== undefined ? { args } : {}),
             ...(entry.readyMade && entry.serverName ? { appName: entry.serverName } : {}),
@@ -6112,6 +6119,11 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                 // A visitor's turn never runs the owner's artifacts, files, made files, computer, Apps, Instant Apps or reminders, even if the model calls one it was not offered
                 const ownersOnly = isArtifactTool(toolCall.name) || isFileTool(toolCall.name) || isMakeFileTool(toolCall.name) || isComputerTool(toolCall.name) || isBrickTool(toolCall.name) || isAppTool(toolCall.name) || isKeyTool(toolCall.name) || isTaskTool(toolCall.name) || instantRun;
                 let acceptedTask: string | undefined;
+                // Said out loud in a call (game #2004): what spends and has no card of its own waits for a typed line (see SpokenTurn)
+                const saidOutLoud = this.saidOutLoud(botId, playerId, botClient);
+                if (saidOutLoud && !toolServerMap?.has(toolCall.name) && waitsForTyping(toolCall.name, typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : toolCall.arguments)) {
+                    return { id: toolCall.id, name: toolCall.name, result: { success: false, outcome: 'not_sent', note: SPOKEN_NOT_RUN_NOTE }, endedAt: Date.now() };
+                }
                 if (!forOthers && !botClient && this.ownBricks?.has(botId ?? '') && playerId !== undefined &&
                     (isComputerTool(toolCall.name) || toolCall.name === 'make_artifact' || toolCall.name === 'change_artifact')) {
                     const memory = this.conversationMemory?.getMemory(botId!, playerId);
@@ -6624,7 +6636,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                             // A ready-made App's batch call: each action inside it is judged on its own (game "Ask, Do, Ignore" for Bricks). What
                             // runs right away runs now, what asks first goes on one card, what is off is never sent. Someone else keeps today's rules.
                             if (botId && !forOthers && (mcpServerConfig.readyMade || mcpServerConfig.otherApps?.length) && isBatchTool(toolCall.name)) {
-                                const split = await this.splitAppBatch(botId, toolCall.name, mcpServerConfig, parsedArgs, playerId, botClient, spaceName);
+                                const split = await this.splitAppBatch(botId, toolCall.name, mcpServerConfig, parsedArgs, playerId, botClient, spaceName, saidOutLoud);
                                 if (split.kind === 'refuse') {
                                     result = this.toolNotRun(split.decision);
                                     break;
@@ -6647,7 +6659,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                             // Who the call runs for, as Orbit is told: the gate's own checks name the same person (GitHubWorkflowCheck)
                             const runsAs = botId ? this.requesterKeyOf(asker, forOthers, botId, playerId, playerUuid, botClient, spaceName) : undefined;
                             const verdict = botId
-                                ? await this.toolGate.decide({ ...this.gateCallFor(botId, toolCall.name, mcpServerConfig, asker, botClient, parsedArgs), ...(runsAs ? { runsAs } : {}) })
+                                ? await this.toolGate.decide({ ...this.gateCallFor(botId, toolCall.name, mcpServerConfig, asker, botClient, parsedArgs, saidOutLoud), ...(runsAs ? { runsAs } : {}) })
                                 : ({ kind: 'refuse', why: 'cannot_check', line: CANNOT_CHECK_TOOL_LINE } as GateDecision);
                             if (verdict.kind === 'refuse') {
                                 result = this.toolNotRun(verdict);
@@ -6657,6 +6669,11 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                             // reviewed, or has changed since, was not what the owner picked: nobody is asked about it and it is not run
                             if (verdict.kind === 'ask' && forOthers && verdict.notReviewed) {
                                 result = { error: appNotUsedLine('not_shared', this.appContextOf(mcpServerConfig, botId ?? '')), outcome: 'not_sent' };
+                                break;
+                            }
+                            // Someone else is shown no card, so a job of the owner's that does something is not run on what they said out loud
+                            if (verdict.kind === 'ask' && forOthers && saidOutLoud && verdict.heading !== 'looksUp') {
+                                result = { success: false, outcome: 'not_sent', note: SPOKEN_NOT_RUN_NOTE };
                                 break;
                             }
                             if (verdict.kind === 'ask' && !forOthers) {
@@ -6925,7 +6942,9 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         args: Record<string, unknown>,
         playerId?: number,
         botClient?: BotClient,
-        spaceName?: string
+        spaceName?: string,
+        /** The turn was said out loud: an action that does something asks on its card. */
+        spoken = false
     ): Promise<{ kind: 'whole' } | { kind: 'refuse'; decision: Extract<GateDecision, { kind: 'refuse' }> } | { kind: 'parts'; parts: AppPart[] }> {
         const person = this.gatePerson(botId, playerId, botClient, spaceName);
         const apps = appsOf(first);
@@ -6944,7 +6963,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
             });
             const rest = parts.filter((part) => !ownCopy.includes(part));
             if (rest.length === 0) return { kind: 'parts', parts: refusedParts };
-            const others = await this.splitAppBatch(botId, toolName, { ...first, ownCopyApps: undefined }, batchOf(args, rest), playerId, botClient, spaceName);
+            const others = await this.splitAppBatch(botId, toolName, { ...first, ownCopyApps: undefined }, batchOf(args, rest), playerId, botClient, spaceName, spoken);
             // The other actions are not judged one by one: the call is not sent at all, since part of it would go to the wrong App
             if (others.kind === 'whole') return { kind: 'refuse', decision: refusedParts[0].decision as Extract<GateDecision, { kind: 'refuse' }> };
             if (others.kind === 'refuse') return others;
@@ -6953,7 +6972,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
             return { kind: 'parts', parts: [...refusedParts, ...placed].sort((a, b) => a.index - b.index) };
         }
         if (apps.length === 1 || !parts) {
-            const split = await this.toolGate.split(this.gateCallFor(botId, toolName, first, person, botClient, args));
+            const split = await this.toolGate.split(this.gateCallFor(botId, toolName, first, person, botClient, args, spoken));
             return split.kind === 'parts' ? { kind: 'parts', parts: split.parts.map((part) => ({ ...part, entry: first })) } : split;
         }
         const policies = await Promise.all(apps.map((app) => this.toolGate.appPolicy(botId, app.serverId)));
@@ -6974,7 +6993,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
             byApp.set(app.serverId, group);
         }
         for (const { app, parts: own } of byApp.values()) {
-            const call = this.gateCallFor(botId, toolName, app, person, botClient, batchOf(args, own));
+            const call = this.gateCallFor(botId, toolName, app, person, botClient, batchOf(args, own), spoken);
             const split = await this.toolGate.split(call);
             if (split.kind === 'whole') {
                 // This App has no action list yet: its own actions are judged together as its one batch, as a single App's would be. The
@@ -7041,7 +7060,8 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         const actionEntry = (part: AppPart) => appActionEntry(part.entry, part.slug, part.title);
         // Several ask first: one that an "allow more" in this chat covers runs now, as it would alone
         let waiting = asking;
-        if (asking.length > 1 && this.approvals && playerId !== undefined) {
+        // (never for words said out loud: every card then waits for its own tap)
+        if (asking.length > 1 && this.approvals && playerId !== undefined && !this.saidOutLoud(botId, playerId, botClient)) {
             const chat = this.chatCallFor(botId, playerId, botClient, spaceName);
             if (chat?.person.signedIn && chat.person.identifier) {
                 const nearby = chat.chat.kind === 'nearby';
@@ -7270,6 +7290,8 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
             // A card is only ever asked for a call made for the Brick's own people (never forOthers): a GitHub card from the approved call
             // goes to them as it would from a direct call
             ownersCard: true,
+            // Said out loud: always a card to tap, also where an "allow more" would have covered it
+            ...(this.saidOutLoud(botId, playerId, botClient) ? { cardOnly: true, spoken: true } : {}),
         });
         if (proposed.kind === 'run') return { kind: 'run' };
         // The line everyone in the bubble reads travels with the result: it is the bot's whole reply (see the follow-up)

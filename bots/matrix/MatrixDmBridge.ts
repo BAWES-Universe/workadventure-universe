@@ -2740,7 +2740,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
         }
         if (!catchUp) {
             // It never throws; a slow Orbit holds the answer back only for a moment (the cards close with the next message)
-            // A line said in a call is handed on with its words: only a clear no closes a card with it (#2004)
+            // A line said in a call is handed on with its words: only a refusal or a change closes an approval card with it (#2004)
             const closing = callSpokenOf(content[CALL_SPOKEN_KEY])
                 ? this.deps.approvals?.onPersonMessage(botId, event.room_id, asker, String(content.body ?? ''))
                 : this.deps.approvals?.onPersonMessage(botId, event.room_id, asker);

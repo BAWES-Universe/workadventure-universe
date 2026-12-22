@@ -140,6 +140,8 @@ export interface ProposeInput {
     decision: Extract<GateDecision, { kind: 'ask' }>;
     /** Always show a card, even when a remembered approval covers the call (the person tapped Review again). */
     cardOnly?: boolean;
+    /** Asked by words said out loud (game #2004): the card stands even for a tool set to run right away. */
+    spoken?: boolean;
     /** The card is the one before making more than the bot's limit (#1662): its own words, and nothing is remembered from it. */
     batch?: BatchKind;
     /**
@@ -178,6 +180,8 @@ interface Card {
     nearby: boolean;
     /** A GitHub card from the approved call may be shown to this person (see ProposeInput.ownersCard). */
     ownersCard?: boolean;
+    /** Asked by words said out loud (see ProposeInput.spoken): asking again shows a card again. */
+    spoken?: boolean;
     /** The line for how it ended has been said, so no ending is said twice. */
     said?: boolean;
     /** Says "no answer" for a card nobody answered in a bubble. */
@@ -400,6 +404,7 @@ export class ToolApprovals {
                 waiting: true,
                 nearby,
                 ...(input.ownersCard ? { ownersCard: true } : {}),
+                ...(input.spoken ? { spoken: true } : {}),
                 ...(input.batch ? { batch: input.batch, lineTitle: cardTitle(toolName, input.toolTitle) } : {}),
             };
             if (nearby) {
@@ -744,7 +749,7 @@ export class ToolApprovals {
         // A goal's card for a step that makes, sends or deletes asks again too: its run never does those by itself
         const taskCard = !!taskItemOf(action.conversationKey);
         const decision: GateDecision | null =
-            checked?.kind === 'run' && checked.policyRevision !== undefined && checked.fingerprint && (card.batch ? checked.heading === 'makesNew' : taskCard && TASK_ALWAYS_ASK.includes(checked.heading))
+            checked?.kind === 'run' && checked.policyRevision !== undefined && checked.fingerprint && (card.spoken || (card.batch ? checked.heading === 'makesNew' : taskCard && TASK_ALWAYS_ASK.includes(checked.heading)))
                 ? { kind: 'ask', heading: checked.heading, notReviewed: false, policyRevision: checked.policyRevision, fingerprint: checked.fingerprint }
                 : checked;
         if (!entry || !decision || decision.kind !== 'ask') {
@@ -762,6 +767,7 @@ export class ToolApprovals {
             args: action.arguments,
             decision,
             cardOnly: true,
+            ...(card.spoken ? { spoken: true } : {}),
             ...(card.batch ? { batch: card.batch } : {}),
             ...(taskItemOf(action.conversationKey) ? { task: { itemId: taskItemOf(action.conversationKey)! } } : {}),
             // The card it replaces could show GitHub's card to this person, so the new one can too (a card rebuilt after a restart never can)
@@ -1139,14 +1145,15 @@ export class ToolApprovals {
     /**
      * The person sent a message to the bot in this chat: their remembered approvals last another stretch, and a card still
      * waiting for them closes ("You typed something else, so nothing was done"). Another person's message never calls this.
-     * `spoken`: the words of a message said in a call (game #2004). Speech is picked up by the way, so the cards stay
-     * open unless the words are a clear no.
+     * `spoken`: the words of a message said in a call (game #2004). A question card is answered by them as by any words.
+     * An approval card is tapped, never answered out loud: speech is picked up by the way, so it stays open, unless the
+     * words refuse or change something, which closes it (nothing runs then).
      * Never throws.
      */
     async onPersonMessage(botId: string, roomId: string, person: Asker, spoken?: string): Promise<void> {
-        const closes = spoken === undefined || isClearNo(spoken);
-        // A question card waiting for them is answered by what they wrote (#1661); their message goes on to the bot as it is
-        if (closes) await this.deps.questions?.onPersonMessage(botId, roomId, person, spoken === undefined ? 'typed' : 'spoken');
+        const closes = spoken === undefined || refusesOrChanges(spoken);
+        // A question card waiting for them is answered by what they wrote or said (#1661); their message goes on to the bot as it is
+        await this.deps.questions?.onPersonMessage(botId, roomId, person, spoken === undefined ? 'typed' : 'spoken');
         // The new message started a new request (`newRequest`) before this, by whoever got the message: it is not done here,
         // where a slow card redraw would clear the count of a reply that has already begun (#1662)
         const nearby = person.playerId !== undefined;
@@ -1178,9 +1185,22 @@ export class ToolApprovals {
 
 /* -------------------------------------- helpers -------------------------------------- */
 
-/** A whole line that only says no or cancel, in the words of plainWords (ComputerTryAgain). */
-const CLEAR_NO = /^(?:(?:oh|ah|um|uh) )?(?:no|nope|nah|cancel|stop|never mind|nevermind|forget it|don t|dont|do not|لا|الغ|الغي|الغه|الغيه|وقف|اوقف|بلاش)(?: (?:no|not now|thanks|thank you|please|pls|cancel|stop|don t|dont|it|that|this|the card|do it|do that|send it|send that|الغ|الغي|الغه|الغيه|شكرا|لو سمحت|ترسل|ترسله|ترسلها|تسوي|تسويه))*$/;
-const isClearNo = (words: string): boolean => CLEAR_NO.test(plainWords(words).trim());
+/**
+ * Words of refusing or changing, as plainWords leaves them (ComputerTryAgain), wherever they stand in a line said out loud. The
+ * list is wide on purpose: a card closed once too often only has to be asked again, and nothing runs.
+ */
+const REFUSING_OR_CHANGING = new RegExp(
+    ' (?:' +
+        [
+            'no|nope|nah|not|never|cancel|stop|abort|wait|hold on|hang on|actually|instead|rather|change|changed|make (?:it|that)|i meant|i mean',
+            'forget|scratch|undo|wrong|mistake|later|leave it|drop it|skip|don t|dont|won t|can t|doesn t|isn t|shouldn t',
+            '[وف]?(?:لا|مو|مش|مب|بلاش|لحظه|لحظة|استني|استنا|انتظر|اصبر|اوقف|وقف|وقفه|وقفها|الغ|الغي|الغه|الغها|الغيه|الغيها|الغاء)',
+            '[وف]?(?:غير|غيره|غيرها|غيري|بدل|بداله|بدالها|بدله|بدلها|خلها|خليها|خله|خليه|قصدي|اقصد|غلط|غلطت|بعدين|لاحقا)',
+            '[وف]?ما (?:ابي|ابغي|ابغا|اريد|بدي|ابيه|ابيها|تسوي|ترسل|ترسله|ترسلها|تدفع|تحجز|تشتري)',
+        ].join('|') +
+        ')(?= )'
+);
+const refusesOrChanges = (words: string): boolean => REFUSING_OR_CHANGING.test(plainWords(words));
 
 /** A direct message's room, or a bubble's space: a card belongs to one or the other, never both. */
 const conversationKeyOf = (roomId: string, nearby = false) => `${nearby ? 'near' : 'dm'}:${roomId}`;

@@ -66,6 +66,11 @@ export interface GateCall {
     /** A voice bot speaking: servers that were never checked are not used. */
     voice: boolean;
     /**
+     * The turn's words were said out loud (game #2004): speech is misheard and overheard, so a call that makes, changes, deletes
+     * or sends never runs by itself. It asks on its card, whatever the setting, and a server never checked is not used.
+     */
+    spoken?: boolean;
+    /**
      * What the call is asked with. A ready-made App's batch call is judged by each action inside it (game "Ask, Do, Ignore" for
      * Bricks): without them it is only offered, never judged as itself.
      */
@@ -111,6 +116,21 @@ const nameOf = (call: GateCall) => call.toolTitle || call.toolName;
 
 const refusal = (why: GateRefusal, line: string): GateDecision => ({ kind: 'refuse', why, line });
 
+const uncheckedLine = (call: GateCall) => `${nameOf(call)} can't be used by voice until this bot's tools have been reviewed.`;
+
+/**
+ * A call asked for by words said out loud that would run by itself: it asks on a card instead. Looking something up runs as it
+ * is, and so does the App link's own connections check (connecting is a tap on the link it gives), but not one that replaces a
+ * working link.
+ */
+function heldForATap(call: GateCall, decision: GateDecision): GateDecision {
+    if (decision.kind !== 'run' || !decision.heading || decision.heading === 'looksUp') return decision;
+    if (call.toolName.trim().toUpperCase() === 'COMPOSIO_MANAGE_CONNECTIONS' && !replacesConnection(call)) return decision;
+    // With nothing to hold a card to, it is not run at all
+    if (decision.policyRevision === undefined || !decision.fingerprint) return refusal('voice_unchecked', uncheckedLine(call));
+    return { kind: 'ask', heading: decision.heading, notReviewed: false, policyRevision: decision.policyRevision, fingerprint: decision.fingerprint };
+}
+
 /**
  * Whether a call on the App link's connections tool would replace the account link the App already works with (reinitiate_all), or
  * whose inputs can't be read to tell. Only offered (no inputs yet) or a plain check is not.
@@ -142,7 +162,9 @@ export class ToolGate {
     /** What should happen to this call. Never throws. */
     async decide(call: GateCall): Promise<GateDecision> {
         try {
-            return await this.decideNow(call);
+            const decision = await this.decideNow(call);
+            // Only a call being made (it has its inputs) is held: what is only offered to the model stays offered
+            return call.spoken && call.args !== undefined ? heldForATap(call, decision) : decision;
         } catch (error) {
             this.report(error);
             return refusal('cannot_check', CANNOT_CHECK_TOOL_LINE);
@@ -161,7 +183,7 @@ export class ToolGate {
         if (policy.kind === 'appActions') return this.decideApp(call, policy);
 
         if (policy.state === 'notCheckedYet') {
-            if (call.voice) return refusal('voice_unchecked', `${nameOf(call)} can't be used by voice until this bot's tools have been reviewed.`);
+            if (call.voice || call.spoken) return refusal('voice_unchecked', uncheckedLine(call));
             return { kind: 'run' };
         }
 
@@ -212,7 +234,10 @@ export class ToolGate {
             const parts = batchParts(call.args);
             if (!parts) return { kind: 'refuse', decision: refusal('off', NOTHING_TO_RUN_LINE) as Extract<GateDecision, { kind: 'refuse' }> };
             const judged: JudgedPart[] = [];
-            for (const part of parts) judged.push(await this.judgePart(call, policy, part));
+            for (const part of parts) {
+                const one = await this.judgePart(call, policy, part);
+                judged.push(call.spoken ? { ...one, decision: heldForATap(call, one.decision) } : one);
+            }
             return { kind: 'parts', parts: judged, policyRevision: policy.policyRevision };
         } catch (error) {
             this.report(error);
