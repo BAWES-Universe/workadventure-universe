@@ -253,7 +253,7 @@ export function askColumn(options: readonly string[]): Line {
 }
 
 /** Which of the rows that could be the column names holds them: each row with its number and the first things it says. */
-export function askHeaderRow(rows: ReadonlyArray<{ row: number; names: string[] }>): Line {
+export function askHeaderRow(rows: ReadonlyArray<{ row: number; names: string[] }>, of?: { tab: string; file: string }): Line {
     const shown = rows.slice(0, MAX_HEADER_CHOICES).map(({ row, names }) => {
         const some = names.slice(0, MAX_HEADER_NAMES).map(fileWord);
         const rest = names.length > some.length ? ', …' : '';
@@ -261,8 +261,8 @@ export function askHeaderRow(rows: ReadonlyArray<{ row: number; names: string[] 
     });
     const more = unlisted(Math.max(0, rows.length - shown.length));
     return {
-        en: `Which row has the column names: ${enList(shown.map((one) => one.en), 'or')}?${more.en}`,
-        ar: `أي صف فيه أسماء الأعمدة: ${arList(shown.map((one) => one.ar), 'أم')}؟${more.ar}`,
+        en: `${of ? `On ${of.tab} in ${of.file}, which` : 'Which'} row has the column names: ${enList(shown.map((one) => one.en), 'or')}?${more.en}`,
+        ar: `${of ? `في ${q(of.tab)} في ${q(of.file)}، ` : ''}أي صف فيه أسماء الأعمدة: ${arList(shown.map((one) => one.ar), 'أم')}؟${more.ar}`,
     };
 }
 
@@ -342,6 +342,10 @@ function why(problem: Problem, names: readonly string[]): Line {
         mismatch: notChecked(tab),
         merged_rows: { en: `${tab} has cells merged across rows, so I can’t split its rows apart.`, ar: `في ${q(tab)} خلايا مدمجة عبر عدة صفوف، لذلك لا أستطيع فصل صفوفها.` },
         unclear_key: { en: `${cell} on ${tab} holds an error where the ID should be. Fix it, then ask me again.`, ar: `الخلية ${cell} في ${q(tab)} فيها خطأ مكان المعرّف. صحّحه ثم اطلب مني مرة أخرى.` },
+        bad_header_row: {
+            en: `Row ${problem.row ?? ''} on ${tab} has no column names with rows under them. Tell me another row number.`,
+            ar: `الصف ${problem.row ?? ''} في ${q(tab)} ليس فيه أسماء أعمدة تحتها صفوف. أعطني رقم صف آخر.`,
+        },
         too_many_parts: { en: 'That would make more than 50 files, the most one split makes.', ar: 'سينتج عن ذلك أكثر من 50 ملفاً، وهو الحد الأقصى للتقسيم الواحد.' },
         too_many_cells: { en: 'Its filled area is bigger than one file can take.', ar: 'المساحة المستخدمة فيه أكبر مما يتسع له ملف واحد.' },
         too_many_tabs: { en: 'It has more than 50 tabs, the most one file takes.', ar: 'فيه أكثر من 50 ورقة، وهو الحد الأقصى للملف الواحد.' },

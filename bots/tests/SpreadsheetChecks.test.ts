@@ -455,7 +455,41 @@ describe('what a second read found', () => {
         const titled = workbook([{ name: 'Orders', rows: [['Report', 'Q3'], ['Project ID', 'Qty'], ['P1', 2]] }]);
         const asked = await check({ against: { otherFile: true }, key: 'Project ID' }, titled, titled.slice());
         expect(asked).toMatchObject({ status: 'ask', about: 'row', options: [{ row: 1 }, { row: 2 }] });
-        const told = (await check({ against: { otherFile: true }, key: 'Project ID', headerRow: 2 }, titled, titled.slice())) as SheetComparison;
+        // Each file's row is its own: the answer for one is never used for the other
+        const half = await check({ against: { otherFile: true }, key: 'Project ID', headerRow: 2 }, titled, titled.slice());
+        expect(half).toMatchObject({ status: 'ask', about: 'row', side: 'source', tab: 'Orders' });
+        const told = (await check({ against: { otherFile: true }, key: 'Project ID', headerRow: 2, againstHeaderRow: 2 }, titled, titled.slice())) as SheetComparison;
         expect(told.verdict).toBe('matched');
+    });
+
+    it('matches rows when only one of the two files has title lines', async () => {
+        const plain = workbook([{ name: 'Orders', rows: [['Project ID', 'Qty'], ['P1', 2], ['P2', 3]] }]);
+        const titled = workbook([{ name: 'Orders', rows: [['Report', 'Q3'], [null, null], ['Project ID', 'Qty'], ['P1', 2], ['P2', 3]] }]);
+        const asked = await check({ against: { otherFile: true }, key: 'Project ID' }, plain, titled);
+        expect(asked).toMatchObject({ status: 'ask', about: 'row', side: 'source', options: [{ row: 1 }, { row: 3 }] });
+        const told = (await check({ against: { otherFile: true }, key: 'Project ID', againstHeaderRow: 3 }, plain, titled)) as SheetComparison;
+        // What differs is the title above the column names, and no row of data
+        expect(told.status).toBe('compared');
+        expect(told.shown.every((one) => one.kind !== 'row_added' && one.kind !== 'row_removed')).toBe(true);
+        expect(await check({ against: { otherFile: true }, key: 'Project ID', againstHeaderRow: 9 }, plain, titled)).toMatchObject({
+            status: 'declined',
+            problems: [{ reason: 'bad_header_row', row: 9 }],
+        });
+        const said = words.askHeaderRow([{ row: 1, names: ['Report', 'Q3'] }, { row: 3, names: ['Project ID', 'Qty'] }], { tab: 'Orders', file: 'Orders.xlsx' });
+        expect(said.en).toBe('On Orders in Orders.xlsx, which row has the column names: row 1 (Report, Q3) or row 3 (Project ID, Qty)?');
+    });
+
+    it('mentions an empty tab that only one of the two files has', async () => {
+        const one = { name: 'Orders', rows: [['Project ID'], ['P1']] };
+        const { result, say } = await against(workbook([one, { name: 'Notes', rows: [] }]), workbook([one]));
+        notAMatch(result, say);
+        expect(result.shown).toEqual([{ kind: 'tab_added', tab: 'Notes' }]);
+    });
+
+    it('never denies an address on a host with no dot', async () => {
+        for (const address of ['see https://intranet/x', 'open http://localhost:3000']) {
+            const { result } = await counts(workbook([{ name: 'Orders', rows: [['Note'], [address]] }]), 'links');
+            expect(result.tabs[0].mentioned).toBe(1);
+        }
     });
 });

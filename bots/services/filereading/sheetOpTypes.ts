@@ -54,6 +54,7 @@ export type DeclineReason =
     | 'unreliable_read'
     | 'merged_rows'
     | 'unclear_key'
+    | 'bad_header_row'
     | 'too_many_parts'
     | 'too_many_cells'
     | 'too_many_tabs'
@@ -68,6 +69,8 @@ export interface Problem {
     reason: DeclineReason;
     tab?: string;
     cell?: string;
+    /** The row they said holds the column names. */
+    row?: number;
 }
 
 export interface TabFacts extends TabReceipt {
@@ -141,6 +144,8 @@ export interface SheetCheckOp {
     key?: string;
     /** With `key`: the row that holds the column names, once they were asked which. */
     headerRow?: number;
+    /** The same for the source, whose column names may be on another row. */
+    againstHeaderRow?: number;
     /** Cell addresses that were meant to differ. */
     expected?: string[];
     /** Where the second file's bytes start. Set by the bot server when it puts the two together. */
@@ -209,7 +214,7 @@ export type SheetCheckResult =
     | { status: 'ask'; about: 'tab'; side: 'file' | 'source'; options: string[] }
     | { status: 'ask'; about: 'column'; options: string[] }
     /** More than one row could hold the column names, in the file or the source. */
-    | { status: 'ask'; about: 'row'; side: 'file' | 'source'; options: Array<{ row: number; names: string[] }> }
+    | { status: 'ask'; about: 'row'; side: 'file' | 'source'; tab: string; options: Array<{ row: number; names: string[] }> }
     | { status: 'declined'; problems: Problem[]; tabs?: string[] }
     /** `tabCount` is every visible tab asked about; `tabs` holds the first of them. */
     | { status: 'counted'; tabs: TabCount[]; tabCount: number; hiddenTabs: number; uncheckedTabs: string[] }

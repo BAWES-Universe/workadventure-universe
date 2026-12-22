@@ -154,7 +154,7 @@ function inReadingOrder(refs: Iterable<string>): string[] {
 // ---------------------------------------------------------------------------------------------------------------- counting
 
 /** A web address somewhere in a longer text. Such a cell is not one "with a web address" as they are counted, and is said apart. */
-const ADDRESS_IN_TEXT = /(?:https?:\/\/|\bwww\.)[^\s/$.?#]+\.[^\s]+/i;
+const ADDRESS_IN_TEXT = /(?:https?:\/\/[^\s/$.?#][^\s]*|\bwww\.[^\s/$.?#]+\.[^\s]+)/i;
 
 function countTab(sheet: Sheet): TabCount {
     const rows = new Set<number>();
@@ -206,6 +206,8 @@ interface Pairing {
     pairs: Array<[number, number]>;
     /** Tabs with something on them that only one of the two files has, when whole files are compared. */
     only: Difference[];
+    /** Empty tabs only one file has: reported, and no reason to ask which tab is meant. */
+    extras?: Difference[];
 }
 
 /** The tabs hidden in either file, a name both hide counted once. */
@@ -252,13 +254,20 @@ function pairTabs(file: Loaded, source: Loaded, op: SheetCheckOp): Pairing | She
     }
 
     if (same) return data.file.length === 2 ? one(data.file[0], data.file[1]) : ask('file');
+    // Between two files, a tab with nothing on it that only one of them has is still a difference between them
+    const bare = (from: Side, to: Side, kind: 'tab_added' | 'tab_removed'): Difference[] =>
+        loaded[from].source.book.tabs.flatMap((tab, at) =>
+            tab.hidden || hidden.has(fold(tab.name)) || data[from].includes(at) || typeof findTab(loaded[to].source, tab.name) === 'number' ? [] : [{ kind, tab: oneLineName(tab.name) }]
+        );
+    const extras = [...bare('file', 'source', 'tab_added'), ...bare('source', 'file', 'tab_removed')];
     if (data.file.length === 1 && data.source.length === 1) {
         // A tab hidden in the other file is not swapped for the one tab that shows there: that would be another tab's cells
         for (const [from, to] of [['file', 'source'], ['source', 'file']] as const) {
             const twin = findTab(loaded[to].source, loaded[from].source.book.tabs[data[from][0]].name);
             if (typeof twin !== 'number' && twin.reason === 'hidden_tab') return { status: 'declined', problems: [{ reason: 'hidden_tab', tab: oneLineName(twin.tab ?? '') }] };
         }
-        return one(data.file[0], data.source[0]);
+        const paired = one(data.file[0], data.source[0]);
+        return 'status' in paired ? paired : { ...paired, extras };
     }
 
     // Whole files: tabs are paired by name. A tab with anything on it that has no partner is a difference
@@ -278,7 +287,7 @@ function pairTabs(file: Loaded, source: Loaded, op: SheetCheckOp): Pairing | She
         if (!partners.has(at) && !hidden.has(fold(name))) only.push({ kind: 'tab_removed', tab: oneLineName(name) });
     }
     if (!pairs.length) return data.source.length ? ask('source') : ask('file');
-    return { pairs, only };
+    return { pairs, only, extras };
 }
 
 // --------------------------------------------------------------------------------------------------------------- comparing
@@ -366,7 +375,11 @@ function keyed(sheet: Sheet, side: Side, wanted: string, headerRow?: number): Ke
     }
     const withContent: Rows = new Map([...rows].filter(([row]) => content.has(row)));
     const found = findColumn(withContent, wanted, headerRow);
-    if ('headers' in found) return { status: 'ask', about: 'row', side, options: found.headers.map((one) => ({ row: one.row, names: one.names.map((name) => oneLineName(name)) })) };
+    if ('badRow' in found) return { status: 'declined', problems: [{ reason: 'bad_header_row', tab: oneLineName(sheet.tab.name), row: found.badRow }] };
+    if ('headers' in found) {
+        const options = found.headers.map((one) => ({ row: one.row, names: one.names.map((name) => oneLineName(name)) }));
+        return { status: 'ask', about: 'row', side, tab: oneLineName(sheet.tab.name), options };
+    }
     if ('options' in found) return found.options.length ? { status: 'ask', about: 'column', options: found.options.map((one) => oneLineName(one)) } : { status: 'declined', problems: [{ reason: 'empty_tab', tab: oneLineName(sheet.tab.name) }] };
     const headerCells = rows.get(found.row)!;
     const titles = [...headerCells].filter(([, cell]) => hasContent(cell)).sort(([a], [b]) => a - b);
@@ -423,10 +436,10 @@ function repeats(sheet: Sheet, table: Keyed): number {
     return filled.size - table.rows.size;
 }
 
-function byKey(file: Sheet, source: Sheet, wanted: string, findings: Findings, headerRow?: number): SheetCheckResult | { column: string } {
-    const a = keyed(file, 'file', wanted, headerRow);
+function byKey(file: Sheet, source: Sheet, wanted: string, findings: Findings, headerRow: Partial<Record<Side, number>>): SheetCheckResult | { column: string } {
+    const a = keyed(file, 'file', wanted, headerRow.file);
     if (!isKeyed(a)) return a;
-    const b = keyed(source, 'source', wanted, headerRow);
+    const b = keyed(source, 'source', wanted, headerRow.source);
     if (!isKeyed(b)) return b;
     const heading = (sheet: Sheet, table: Keyed): string => String(sheet.tab.cells.get(address(table.header, table.keyColumn))?.v ?? '').trim();
     // Both must be matched by the column of the same name
@@ -494,7 +507,7 @@ function compare(file: Loaded, source: Loaded, op: SheetCheckOp, identical: bool
     }
 
     const findings = new Findings();
-    for (const difference of only) findings.add(difference);
+    for (const difference of [...only, ...(pairing.extras ?? [])]) findings.add(difference);
     const differed = new Set<string>();
     const names: SheetComparison['pairs'] = [];
     let keyColumn: string | undefined;
@@ -507,7 +520,7 @@ function compare(file: Loaded, source: Loaded, op: SheetCheckOp, identical: bool
             continue;
         }
         if (op.key) {
-            const result = byKey(one, other, op.key, findings, op.headerRow);
+            const result = byKey(one, other, op.key, findings, { file: op.headerRow, source: op.againstHeaderRow });
             if ('status' in result) return result;
             keyColumn = result.column;
         } else byPlace(one, other, inReadingOrder([...refsOf(one), ...refsOf(other)]), findings, differed);

@@ -7,7 +7,7 @@ import * as words from '../ai/SpreadsheetWords';
 import { MCPConnector } from '../mcp/MCPConnector';
 import { FileParser, type LoadedFiles } from '../services/FileParser';
 import { ParserPool } from '../services/filereading/ParserPool';
-import { runSheetOp } from '../services/filereading/SpreadsheetOps';
+import { findColumn, runSheetOp } from '../services/filereading/SpreadsheetOps';
 import type { SheetOp, SheetOpResult } from '../services/filereading/sheetOpTypes';
 import { openToolGate } from './helpers/openToolGate';
 import { partsOf, patched, secondRead, swap, workbook, type Rows } from './helpers/sheets';
@@ -48,11 +48,13 @@ describe('which row holds the column names', () => {
         expect(result.files).toHaveLength(3);
     });
 
-    it('is found under a title, which is then said to be in every file', async () => {
-        const close = made(await run(sheet([['Report', 'December'], ['Project ID', 'Item', 'Qty'], ['P1', 'Desk', 1], ['P2', 'Lamp', 2]]), split('Project ID')));
+    it('is asked about under a two-cell title, which is then said to be in every file', async () => {
+        const under = sheet([['Report', 'December'], ['Project ID', 'Item', 'Qty'], ['P1', 'Desk', 1], ['P2', 'Lamp', 2]]);
+        expect(await run(under, split('Project ID'))).toMatchObject({ status: 'ask', about: 'row', options: [{ row: 1 }, { row: 2 }] });
+        const close = made(await run(under, { op: 'split', column: 'Project ID', headerRow: 2 } as never));
         expect(close.facts).toMatchObject({ column: 'Project ID', titleRows: 1 });
         expect(words.splitDone(2, close.facts).en).toContain('The row above the column names is in every file.');
-        const apart = made(await run(sheet([['Report', 'December'], [null, null], ['Project ID', 'Item'], ['P1', 'Desk'], ['P2', 'Lamp']]), split('Project ID')));
+        const apart = made(await run(sheet([['Report', 'December'], [null, null], ['Project ID', 'Item'], ['P1', 'Desk'], ['P2', 'Lamp']]), { op: 'split', column: 'Project ID', headerRow: 3 } as never));
         expect(apart.facts).toMatchObject({ column: 'Project ID', titleRows: 1 });
     });
 
@@ -77,7 +79,7 @@ describe('which row holds the column names', () => {
     it('asks when a row of data is wider than the column names, and never offers data as column names', async () => {
         const unnamed = sheet([['Name', 'Type'], ['Acme', 'Client', 'x'], ['Beta', 'Partner', 'y'], ['Cee', 'Partner', 'z']]);
         expect(await run(unnamed, split('Client'))).toMatchObject(asksRows([1, 2]));
-        expect(await run(unnamed, split())).toEqual({ status: 'ask', about: 'column', options: ['Name', 'Type'] });
+        expect(await run(unnamed, split())).toMatchObject(asksRows([1, 2]));
         const chosen = made(await run(unnamed, at('Type', 1)));
         expect(chosen.facts).toMatchObject({ column: 'Type', rows: 3 });
     });
@@ -108,6 +110,101 @@ describe('which row holds the column names', () => {
         const said = words.askHeaderRow([{ row: 1, names: ['Report', 'Q3'] }, { row: 2, names: ['Project ID', 'Item', 'Qty', 'Due', 'Note'] }]);
         expect(said.en).toBe('Which row has the column names: row 1 (Report, Q3) or row 2 (Project ID, Item, Qty, Due, …)?');
         expect(said.ar).toContain('أي صف فيه أسماء الأعمدة');
+    });
+});
+
+/** Every shape an independent read found a data or title row taken as the column names, or the same question coming back. */
+describe('a table with more than one row that could be the column names', () => {
+    type Shape = [name: string, rows: Rows, column: string | undefined, asked: number[], answer: number];
+    const data: Rows = [['North', 1, 2], ['South', 3, 4]];
+    const orders: Rows = [['Order', 'Status', 'Qty'], ['O1', 'Open', 1], ['O2', 'Done', 2]];
+    const projects: Rows = [['Project ID', 'Item'], ['P1', 'Desk'], ['P2', 'Lamp']];
+    const shapes: Shape[] = [
+        ['year headings under a two-cell title', [['Sales by region', 'Dec 2026'], ['Region', 2024, 2025], ...data], 'Region', [1, 2], 2],
+        ['the same with a blank line', [['Sales by region', 'Dec 2026'], [null], ['Region', 2024, 2025], ...data], 'Region', [1, 3], 3],
+        ['four filter lines', [['Status', 'Open'], ['From', 'May'], ['To', 'June'], ['Exported by', 'Ann'], [null], ...orders], 'Status', [1, 6], 6],
+        ['a title as wide as the table, same column', [['Project ID', 'All'], ...projects], 'Project ID', [1, 2], 2],
+        ['a part of the name in such a title', [['Project report', 'December'], ...projects], 'Project', [1, 2], 2],
+        ['a filter line naming a longer heading', [['Status', 'Open'], ['Order Status', 'Qty'], ['O1', 1], ['O2', 2]], 'Status', [1, 2], 2],
+        ['a title of numbers and words', [['Acme Ltd', 'Dec 2026'], ['Region', 2024, 2025], ...data], 'Region', [1, 2], 2],
+        ['the same with a text heading between', [['Acme Ltd', 'Dec 2026'], ['Region', 'Owner', 2025], ['North', 'Ann', 1]], 'Region', [1, 2], 2],
+        ['a value asked for beside an unnamed column', [['Name', 'Type'], ['Acme', 'Client', 1], ['Beta', 'Partner', 2]], 'Client', [1, 2], 1],
+        ['a lone column under a title', [['Clients'], ['Client'], ['Acme'], ['Beta']], 'Client', [1, 2], 2],
+        ['a lone column with none named', [['Clients'], ['Client'], ['Acme'], ['Beta']], undefined, [1, 2], 2],
+        ['no column named, under a title', [['Report', 'Q3'], ...projects], undefined, [1, 2], 2],
+    ];
+
+    it.each(shapes)('asks which row: %s', async (_name, rows, column, asked, answer) => {
+        const book = sheet(rows);
+        expect(await run(book, split(column))).toMatchObject({ status: 'ask', about: 'row', options: asked.map((row) => expect.objectContaining({ row })) });
+        // The answer is used: a file, or which column of that row. Never the same question again
+        const after = await run(book, { op: 'split', headerRow: answer, ...(column ? { column } : {}) } as never);
+        expect(after.status === 'ok' || (after.status === 'ask' && after.about === 'column'), JSON.stringify(after).slice(0, 200)).toBe(true);
+    });
+
+    it('refuses a row with no names over rows, and says which', async () => {
+        const book = sheet([...projects]);
+        for (const headerRow of [3, 9]) {
+            expect(await run(book, { op: 'split', column: 'Project ID', headerRow } as never)).toMatchObject({ status: 'declined', problems: [{ reason: 'bad_header_row', row: headerRow }] });
+        }
+        expect(words.declinedLine([{ reason: 'bad_header_row', tab: 'Orders', row: 9 }], [], []).en).toBe('Row 9 on Orders has no column names with rows under them. Tell me another row number.');
+    });
+
+    it.each<[string, Rows, string]>([
+        ['a heading that is part of the name', [['Client name', 'Type', 'Fee'], ['Acme', 'Client', 100], ['Beta', 'Partner', 200]], 'Client'],
+        ['a note that holds the name', [['Project ID', 'Note'], ['P1', 'x'], ['P2', 'see Project ID 7']], 'Project'],
+        ['year headings', [['Region', 2024, 2025], ...data], 'Region'],
+        ['a one-cell title', [['Orders for May'], [null], ...projects], 'Project ID'],
+    ])('does not ask about %s', async (_name, rows, column) => {
+        expect((await run(sheet(rows), split(column))).status).toBe('ok');
+    });
+
+    it('never takes another row without asking, over made-up titles and tables', () => {
+        let seed = 7;
+        const random = (below: number): number => {
+            seed = (seed * 48271) % 2147483647;
+            return seed % below;
+        };
+        const pick = <T>(list: readonly T[]): T => list[random(list.length)];
+        const titles: Array<Array<string | number>> = [
+            ['Report', 'Q3'], ['Status', 'Open'], ['Client', 'Acme'], ['Project report', 'December'], ['Sales by region', 'Dec 2026'], ['Project ID', 'All'], ['Region', 'North'],
+            ['Made by', 'Ann'], ['Amount', 2026], ['Name', 'Client'], ['Orders'], ['Client list'], ['Qty total', 40], ['From', 'May'],
+        ];
+        const headings: Array<Array<string | number>> = [
+            ['Client', 'Type', 'Fee'], ['Project ID', 'Item', 'Qty'], ['Region', 2024, 2025], ['Region ID', 'Amount'], ['Client name', 'Status'], ['Order Status', 'Qty'], ['Name', 'Item'], ['Status', 'Owner', 'Due', 'Note'],
+        ];
+        const cell = (value: string | number) => (typeof value === 'number' ? { t: 'n', v: value, w: String(value) } : { t: 's', v: value });
+        let decided = 0;
+        for (let round = 0; round < 6000; round++) {
+            const heading = pick(headings);
+            const numeric = heading.map((_, column) => column > 0 && random(2) === 0);
+            const table: Array<Array<string | number>> = [];
+            const above = random(6);
+            for (let i = 0; i < above; i++) {
+                table.push(pick(titles));
+                if (random(5) === 0) table.push([]);
+            }
+            const real = table.length;
+            table.push(heading);
+            const count = 1 + random(6);
+            for (let i = 0; i < count; i++) table.push(heading.map((_, column) => (column === 0 ? `v${i}` : numeric[column] ? 10 + random(90) : `w${random(9)}`)));
+            const rows = new Map(table.flatMap((line, row) => (line.length ? [[row, new Map(line.map((value, column) => [column, cell(value) as never]))] as const] : [])));
+            const names = heading.filter((value): value is string => typeof value === 'string');
+            const named = pick(names);
+            const wanted = random(3) === 0 ? named.split(' ')[0] : named;
+            const shown = JSON.stringify({ table: table.slice(0, real + 2), wanted });
+            const result = findColumn(rows, wanted);
+            if ('row' in result) {
+                expect(result.row, shown).toBe(real);
+                decided += 1;
+            } else if ('options' in result) expect([...rows.keys()].find((row) => rows.get(row)!.size >= 2), shown).toBe(real);
+            // Their answer is always used
+            const answered = findColumn(rows, wanted, real + 1);
+            expect('row' in answered ? answered.row === real : 'options' in answered, shown).toBe(true);
+            // A plain table with its heading asked by its whole name is never asked about
+            if (!above && wanted === named) expect('row' in result || 'options' in result, shown).toBe(true);
+        }
+        expect(decided).toBeGreaterThan(500);
     });
 });
 
