@@ -772,12 +772,14 @@ export class MatrixChatRoom
             // on: its answer follows (#1646). (Only a notice can be one: a gallery of files never is.) A file review's
             // cards and its notes file are parts of an answer too: the answer's words are what is told.
             const content = event?.getContent();
+            // A finished review that came with no words of the Brick's is the answer itself: it is told
+            const review = readBotReview(senderID, content);
             const partOfAnAnswer =
                 content !== undefined &&
                 Boolean(
                     readBotSteps(senderID, content) ||
                         readNoteTranscript(senderID, content) ||
-                        readBotReview(senderID, content) ||
+                        (review && !review.alone) ||
                         (content[REVIEW_NOTES_FIELD] === true && botIdFromChatId(senderID))
                 );
             if (!partOfAnAnswer) {

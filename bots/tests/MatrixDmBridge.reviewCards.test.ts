@@ -102,6 +102,17 @@ describe('the review cards in a direct chat', () => {
         expect(client.sendText.mock.invocationCallOrder[0]).toBeLessThan(client.sendMessage.mock.invocationCallOrder[2]);
     });
 
+    it('marks the finished card to be told about when the Brick said no words with it, and not otherwise', async () => {
+        for (const words of ['', 'Done reviewing.']) {
+            const client = makeClient();
+            const deps = makeDeps();
+            deps.reply = vi.fn(async (...args: unknown[]) => ({ ...(await (reviewing(true) as (...all: unknown[]) => Promise<object>)(...args)), text: words }));
+            await new MatrixDmBridge(config, client, deps).onEvent(message('check all of these'));
+            const done = contents(client).find((content) => content['universe.review']?.card === 'finished');
+            expect(done['universe.review'].alone).toBe(words ? undefined : true);
+        }
+    });
+
     it('shows no card and no notes once someone else is in the chat', async () => {
         const client = makeClient([ALICE, BOT_USER, BOB]);
         const deps = makeDeps();

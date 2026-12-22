@@ -902,3 +902,38 @@ describe("the parts of a file review's answer", () => {
         ).not.toHaveBeenCalled();
     });
 });
+
+describe("a file review's card arriving", () => {
+    const BOT_ID = "@bot_0b7c1d2e-1111-4222-8333-944455556666:domain";
+    const card = (alone: boolean) => ({
+        msgtype: "m.notice",
+        body: "pack.zip 2 / 2",
+        "universe.review": {
+            v: 1,
+            card: "finished",
+            review: "rev-1",
+            file: { name: "pack.zip", bytes: 100, archive: true },
+            state: "finished",
+            found: 2,
+            readHere: 2,
+            reviewed: 2,
+            cantRead: [],
+            cantReadMore: 0,
+            notYet: [],
+            notYetMore: 0,
+            problems: [],
+            problemsMore: 0,
+            ...(alone ? { alone: true } : {}),
+        },
+    });
+
+    it("is told about only when no words came with it", () => {
+        for (const alone of [false, true]) {
+            const { room, notifyNewMessage } = roomHolding();
+            const message = { id: `$card${String(alone)}`, senderId: BOT_ID } as unknown as MatrixChatMessage;
+            const event = { getSender: () => BOT_ID, getContent: () => card(alone) } as unknown as MatrixEvent;
+            room["showLiveMessage"](message, true, true, event);
+            expect(notifyNewMessage).toHaveBeenCalledTimes(alone ? 1 : 0);
+        }
+    });
+});

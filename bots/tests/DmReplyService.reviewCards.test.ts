@@ -1,6 +1,6 @@
 /** What the review tools answered reaches the chat as cards: at once while the Brick works, and after its words once it is done. */
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { clearReviewStops, markReviewStopped, type ReviewCardUpdate, type ReviewNews } from '../ai/ReviewCards';
+import { clearReviewStops, markReviewStopped, reviewStopped, type ReviewCardUpdate, type ReviewNews } from '../ai/ReviewCards';
 import type { ReviewView } from '../ai/FileReviewTypes';
 // Loaded up front, so the first test is not timed on loading it
 import '../server/DmReplyService';
@@ -128,5 +128,39 @@ describe('the review cards of a direct-message reply', () => {
         expect(out.failed).toBe(true);
         expect(shown.at(-1)).toBe('finished:finished');
         expect(notes).toHaveLength(1);
+    });
+});
+
+describe('words from before and after a Stop', () => {
+    it('are not answered together, so "Continue review" is not held to the older words', async () => {
+        const answered: Array<{ text: string; stopped: boolean }> = [];
+        let release!: () => void;
+        const held = new Promise<void>((resolve) => (release = resolve));
+        const dm = await service(
+            async function* () {
+                yield { content: '', done: true };
+            },
+            {
+                queues: new Map(),
+                waiting: new Map(),
+                replyNow: vi.fn(async (_bot: string, _person: unknown, text: string) => {
+                    if (!answered.length) {
+                        answered.push({ text, stopped: false });
+                        await held;
+                    } else answered.push({ text, stopped: reviewStopped(BOT, person.uuid, 'rev-1') });
+                    return { text: 'ok', media: [] };
+                }),
+            }
+        );
+        const first = dm.reply(BOT, person, 'check these');
+        const older = dm.reply(BOT, person, 'and the totals');
+        markReviewStopped(BOT, person.uuid, ['rev-1']);
+        const newer = dm.reply(BOT, person, 'Continue review');
+        release();
+        await Promise.all([first, older, newer]);
+        expect(answered.slice(1)).toEqual([
+            { text: 'and the totals', stopped: true },
+            { text: 'Continue review', stopped: false },
+        ]);
     });
 });

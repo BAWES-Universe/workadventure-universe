@@ -79,6 +79,8 @@ export interface ReviewCard {
     ask?: true;
     /** The Brick has a computer, so an old format can be tried there. */
     computer?: true;
+    /** No words of the Brick's come with this card, so the app tells the person about it as it would about a message. */
+    alone?: true;
     /** When the bot server wrote this card (ms). */
     at?: number;
 }
@@ -212,6 +214,7 @@ export function parseReviewCard(value: unknown): ReviewCard | undefined {
         ...(STOPS.includes(field.stopReason as string) ? { stopReason: field.stopReason as ReviewStopReason } : {}),
         ...(field.ask === true ? { ask: true as const } : {}),
         ...(field.computer === true ? { computer: true as const } : {}),
+        ...(field.alone === true ? { alone: true as const } : {}),
         ...(typeof field.at === "number" && Number.isFinite(field.at) && field.at > 0 ? { at: field.at } : {}),
     };
 }

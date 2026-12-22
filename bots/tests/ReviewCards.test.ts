@@ -226,4 +226,22 @@ describe('what a card says is what happened', () => {
         reviews.heard({ kind: 'end', review: view({ status: 'finished', reviewed: 2, notYet: [] }) });
         expect(reviews.allRead()).toEqual([]);
     });
+
+    it('still closes one with nothing left when Stop was tapped after its last file, and never one that read no file', () => {
+        const reviews = new ReplyReviews(() => true);
+        reviews.heard({ kind: 'note', review: view({ reviewed: 2, notYet: [] }) });
+        expect(reviews.allRead()).toEqual(['rev-1']);
+        const none = new ReplyReviews();
+        none.heard({ kind: 'start', review: view({ reviewed: 0, notYet: [], cantRead: [{ name: 'a.pdf', reason: 'locked' }] }) });
+        expect(none.allRead()).toEqual([]);
+    });
+
+    it('an older Stop whose answer came late does not undo a newer one', () => {
+        const first = reviewMoment();
+        const carryOn = reviewMoment();
+        const second = reviewMoment();
+        markReviewStopped('b1', 'u1', ['rev-1'], second);
+        markReviewStopped('b1', 'u1', ['rev-1'], first);
+        expect(reviewStopped('b1', 'u1', 'rev-1', carryOn)).toBe(true);
+    });
 });

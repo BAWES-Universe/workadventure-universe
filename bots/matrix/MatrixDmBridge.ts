@@ -3318,7 +3318,10 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 await proveIfWhole();
             };
             // A review's cards come after the Brick's words: the finished review and its notes file (and "what was found", when no words came before)
-            for (const update of reply.reviewDone?.cards ?? []) await sendReviewCard(update);
+            // With no words from the Brick, the finished card is what tells the person
+            for (const update of reply.reviewDone?.cards ?? []) {
+                await sendReviewCard(!reply.text && update.card.card === 'finished' ? { ...update, card: { ...update.card, alone: true } } : update);
+            }
             if (reply.reviewDone?.notes) await this.sendReviewNotes(botId, botUserId, event.room_id, person.matrixUserId, reply.reviewDone.notes, out);
             for (const card of reply.artifacts ?? []) {
                 if (!alone()) {

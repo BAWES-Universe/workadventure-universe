@@ -205,10 +205,14 @@ export class ReplyReviews {
         return [...this.reviews.values()].flatMap((tracked) => this.release(tracked));
     }
 
-    /** Reviews with nothing left to read that were never ended (the model did not call finish): the record is closed before the cards are. */
+    /**
+     * Reviews with nothing left to read that were never ended (the model did not call finish): the record is closed before the cards are. A "Stop"
+     * tapped after the last file changes nothing about that: Orbit holds the review as finished, and asking it again answers so. A review that read
+     * no file at all is left as it was: there is nothing to call finished.
+     */
     allRead(): string[] {
         return [...this.reviews.values()]
-            .filter(({ review }) => review.status === 'running' && review.notYet.length === 0 && !this.tappedStop(review))
+            .filter(({ review }) => review.status === 'running' && review.notYet.length === 0 && review.reviewed > 0)
             .map(({ review }) => review.id);
     }
 
@@ -266,17 +270,30 @@ export const reviewMoment = (): number => ++moments;
 /** When the request that is being answered came in: read by the review tools and cards of that reply alone. */
 const request = new AsyncLocalStorage<number>();
 export const asReviewRequest = <T>(asked: number, run: () => T): T => request.run(asked, run);
+/** Where the request being answered came in (0 outside a request). */
+export const reviewAsked = (): number => request.getStore() ?? 0;
 
 /** `what` is a review's id or its file's short id (`f12`). `moment`: when the tap came in. */
 export function markReviewStopped(botId: string, userId: string, what: string[], moment = reviewMoment(), now = Date.now()): void {
     for (const [key, mark] of stops) if (now - mark.at > STOP_MARK_MS) stops.delete(key);
-    for (const one of what) stops.set(stopKey(botId, userId, one), { moment, at: now });
+    for (const one of what) {
+        const key = stopKey(botId, userId, one);
+        // An older tap whose Orbit answer came late must not undo a newer one
+        if ((stops.get(key)?.moment ?? 0) < moment) stops.set(key, { moment, at: now });
+    }
 }
 
 /** Whether "Stop" was tapped after the request being answered came in (outside a request: whether it was tapped at all). */
 export function reviewStopped(botId: string, userId: string, what: string, asked = request.getStore() ?? 0, now = Date.now()): boolean {
     const mark = stops.get(stopKey(botId, userId, what));
     return mark !== undefined && now - mark.at <= STOP_MARK_MS && mark.moment > asked;
+}
+
+/** Whether the person tapped a "Stop" in this Brick's chat between two places in the order: words from before it and words from after it are answered apart. */
+export function reviewStoppedBetween(botId: string, userId: string, after: number, before: number): boolean {
+    const prefix = stopKey(botId, userId, '');
+    for (const [key, mark] of stops) if (key.startsWith(prefix) && mark.moment > after && mark.moment < before) return true;
+    return false;
 }
 
 export function clearReviewStops(botId: string, userId: string): void {

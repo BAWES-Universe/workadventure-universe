@@ -313,5 +313,7 @@ describe("a review card in a message", () => {
         expect(readBotReview(bot, content)).toBeDefined();
         expect(readBotReview("@alice:matrix.test", content)).toBeUndefined();
         expect(readBotReview(bot, { ...content, msgtype: "m.text" })).toBeUndefined();
+        expect(readBotReview(bot, content)?.alone).toBeUndefined();
+        expect(readBotReview(bot, { ...content, "universe.review": { ...base, alone: true } })?.alone).toBe(true);
     });
 });
