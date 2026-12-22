@@ -10,6 +10,7 @@ import type { BotConfiguration } from '../server/AdminApiService';
 import type { KeyFailure } from '../ai/keyRefusal';
 import { STARTER_IDEAS, type DmAttachment, type DmPerson, type DmReply, type DmReplyHooks, type OfferedBrick } from '../server/DmReplyService';
 import { MAX_OUTGOING_MEDIA_BYTES, type PendingMedia } from '../memory/ConversationMemory';
+import { isSheetPart } from '../ai/SpreadsheetTools';
 import {
     availabilityOf,
     detectLanguage,
@@ -3060,7 +3061,9 @@ export class MatrixDmBridge implements MatrixEventHandler {
                     fileEvent = id;
                     await landed(id);
                 };
-                const sent = await this.say(botId, () => ((began = true), this.sendMedia(botUserId, event.room_id, item, accepted, alone, ready.has(item) ? filesSend : undefined, ready.get(item)))).then(
+                // A copy made for them alone from one of their spreadsheets goes only while the chat is still only theirs (#2200)
+                const mayItGo = isSheetPart(item) && item.sheetPart.forOne ? () => alone() && this.stillTheirs(event.room_id, botUserId, person.matrixUserId) : alone;
+                const sent = await this.say(botId, () => ((began = true), this.sendMedia(botUserId, event.room_id, item, accepted, mayItGo, ready.has(item) ? filesSend : undefined, ready.get(item)))).then(
                     // Nothing was sent when the Brick was already silenced
                     (copy) => (began ? { copy } : null),
                     (error) => {
@@ -4192,6 +4195,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
     /** Sends the file (made ready here unless it already is); returns the link of the copy on our uploader that the bot's list keeps, or null when there is none. */
     private async sendMedia(botUserId: string, roomId: string, item: PendingMedia, onSent?: (eventId: string) => void | Promise<void>, mayGo?: () => boolean, send?: { id: string; total: number }, prepared?: PreparedMedia): Promise<string | null> {
         const file = prepared ?? (await this.prepareMedia(botUserId, item))!;
+        // May they still use the file it was made from? Asked right before it goes; anything but a yes holds it back (#2200)
+        if (isSheetPart(item) && !(await item.sheetPart.stillAllowed())) throw new Error('Their access to the source changed, so the file was not sent');
         // The download and the upload take time: whether the chat is still only theirs is asked again right before the file's message goes
         if (mayGo && !mayGo()) throw new Error('Someone else joined the chat, so the file was not sent');
         const msgtype = { image: 'm.image', audio: 'm.audio', video: 'm.video', file: 'm.file' }[item.mediaType] ?? 'm.file';
@@ -4204,6 +4209,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
             ...(send ? { [SEND_GROUP_KEY]: send.id, [SEND_TOTAL_KEY]: send.total } : {}),
         });
         // The id Matrix gave the file's message: the proof that this part of an answer landed (finding 6), counted. Counting it never fails the send
+        if (typeof sentAs === 'string' && sentAs && isSheetPart(item)) item.sheetPart.sent();
         if (typeof sentAs === 'string' && sentAs) await Promise.resolve(onSent?.(sentAs)).catch(() => undefined);
         return this.keepCopy(item, file.data, file.mimeType, file.filename);
     }

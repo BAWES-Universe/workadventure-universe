@@ -7,9 +7,8 @@
  * Output: one JSON line: { ok: true, output } or { ok: false, outcome, message }.
  */
 import { readDocument } from './DocumentReaders';
-import { ReadRefusal, type ReadJob } from './types';
+import { MAX_JOB_BYTES, ReadRefusal, type ReadJob } from './types';
 
-const MAX_JOB_BYTES = 64 * 1024;
 const MAX_FILE_BYTES = 64 * 1024 * 1024;
 
 function done(answer: unknown): void {

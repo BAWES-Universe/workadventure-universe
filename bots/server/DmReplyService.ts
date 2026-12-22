@@ -25,6 +25,7 @@ import type { ParsedFile } from '../services/FileParser';
 import { cutWithNote } from './BrickAppAnswer';
 import { withoutNoteIds, type ChatUpload } from '../services/ChatFiles';
 import { chatFileKeeper, sentMediaJob } from '../services/ChatFileKeeper';
+import { takeSheetParts } from '../ai/SpreadsheetTools';
 import type { BotConfiguration } from './AdminApiService';
 import { BrickLimitReached } from '../ai/BrickLimit';
 import { BRICK_CHAT_LINK } from '../ai/BrickTools';
@@ -568,6 +569,7 @@ export class DmReplyService extends BaseBehavior {
         // failed, or was queued in a bubble: it is dropped, never sent with an answer it doesn't belong to. After the
         // uuid is set, because that restores the person's saved memory, queued media included.
         memory.getMemory(botId, playerId)?.pendingMedia?.splice(0);
+        takeSheetParts(memory.getMemory(botId, playerId));
 
         // Same attachment handling as a bubble: parsed text for the model, image URLs for vision.
         let augmented = text;
@@ -876,7 +878,8 @@ export class DmReplyService extends BaseBehavior {
 
         // Media the tools produced waits in memory; a DM delivers it as attachments right after the text.
         const playerMemory = memory.getMemory(botId, playerId);
-        const media = playerMemory?.pendingMedia?.splice(0) ?? [];
+        // A copy of one of their spreadsheets waits apart from the rest, with the checks to run as it goes (#2200)
+        const media = [...(playerMemory?.pendingMedia?.splice(0) ?? []), ...takeSheetParts(playerMemory)];
         const artifacts = playerMemory?.pendingArtifacts?.splice(0) ?? [];
         let bricks = playerMemory?.pendingBricks?.splice(0) ?? [];
         // Orbit refused to carry a job on: the button that starts it afresh (finding 6). Taken whatever the words are, and sent only with words of some kind (below)

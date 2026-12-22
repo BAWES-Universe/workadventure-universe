@@ -1,0 +1,801 @@
+/**
+ * Copy, split and change a workbook by code (#2200 steps 4 and 5). A Brick names the file and what to do; every cell is moved here,
+ * never retyped by a model.
+ *
+ * One operation, one run of the parser process, on bytes that were fetched once:
+ *
+ *  1. the source is read twice (the library, and its own parts) and the two must agree on every cell and link;
+ *  2. the result that is wanted is built from that and from the request, and frozen BEFORE anything is written;
+ *  3. the new file is written, opened again both ways, and compared with the frozen result. Anything different, and nothing is made.
+ *
+ * A file is read and never run: no formula or macro is evaluated, no link is followed, and nothing in a cell is acted on.
+ */
+import { createHash } from 'node:crypto';
+import type * as XLSXTypes from 'xlsx';
+import { MAX_MADE_FILE_BYTES, MAX_MADE_FILE_CELLS, MAX_MADE_FILE_TABS, MAX_SHEET_CELL_CHARS, fileNameFor, isWebAddressText, receiptOfSheet } from '../../ai/MakeFileTool';
+import { describeLink } from './LinkText';
+import { ByteBudget, meterOfficeFile } from './ZipInspector';
+import { READ_LIMITS } from './limits';
+import { columnLetters, readRawWorkbook, type RawSheet, type RawWorkbook } from './workbookParts';
+import { ReadRefusal, type ReadJob, type ReadOutput } from './types';
+import type { CellChange, Loss, Problem, SheetFacts, SheetFile, SheetOp, SheetOpResult, TabFacts } from './sheetOpTypes';
+
+type XLSXModule = typeof XLSXTypes;
+
+/** A cell as this module holds it: what it says, how its number is shown, its link and its notes. */
+interface Cell {
+    t: 's' | 'n' | 'b' | 'e' | 'z';
+    v?: string | number | boolean;
+    /** Number format, when it is not the ordinary one. */
+    z?: string;
+    /** The formula it had (the value is what is written). */
+    f?: string;
+    link?: { target: string; tip?: string };
+    notes?: Array<{ a: string; t: string }>;
+    /** The words a spreadsheet app shows for it. */
+    w?: string;
+}
+
+interface Tab {
+    name: string;
+    hidden: number;
+    /** By address. */
+    cells: Map<string, Cell>;
+    merges: string[];
+    rows: Map<number, { hidden?: boolean; height?: number }>;
+    cols: Array<Record<string, unknown> | undefined>;
+    filter?: string;
+    /** The page margins, as they were. */
+    margins?: Record<string, number>;
+}
+
+interface Book {
+    tabs: Tab[];
+    date1904: boolean;
+    rightToLeft: boolean;
+}
+
+/** The most columns and rows a sheet file has. */
+const LAST_COLUMN = 16_384;
+const LAST_ROW = 1_048_576;
+/** Rows looked at for the column names a split is asked by. */
+const HEADER_SEARCH_ROWS = 20;
+
+function address(row: number, column: number): string {
+    return `${columnLetters(column)}${row + 1}`;
+}
+
+function position(ref: string): { r: number; c: number } {
+    const match = /^([A-Z]{1,3})([1-9]\d{0,6})$/.exec(ref);
+    if (!match) throw new ReadRefusal('invalid', 'a cell has no usable address');
+    let c = 0;
+    for (const letter of match[1]) c = c * 26 + (letter.charCodeAt(0) - 64);
+    return { r: Number(match[2]) - 1, c: c - 1 };
+}
+
+function range(ref: string): { s: { r: number; c: number }; e: { r: number; c: number } } {
+    const [start, end] = ref.replace(/\$/g, '').split(':');
+    const s = position(start);
+    return { s, e: end ? position(end) : s };
+}
+
+const rangeText = (r: { s: { r: number; c: number }; e: { r: number; c: number } }): string => `${address(r.s.r, r.s.c)}:${address(r.e.r, r.e.c)}`;
+
+/** Something a person would see in the cell. */
+function hasContent(cell: Cell): boolean {
+    if (cell.link || cell.notes || cell.f) return true;
+    if (cell.t === 'z') return false;
+    return !(cell.t === 's' && String(cell.v ?? '').trim() === '');
+}
+
+/** The library's sheet as this module's tab. */
+function tabOf(sheet: any, name: string, hidden: number): Tab {
+    const cells = new Map<string, Cell>();
+    for (const key of Object.keys(sheet)) {
+        if (key.startsWith('!')) continue;
+        const source = sheet[key];
+        const notes = Array.isArray(source.c) && source.c.length ? source.c.map((one: any) => ({ a: String(one.a ?? ''), t: String(one.t ?? '') })) : undefined;
+        const target: string | undefined = typeof source.l?.Target === 'string' && source.l.Target ? source.l.Target : undefined;
+        const formula: string | undefined = typeof source.f === 'string' && source.f ? source.f : undefined;
+        const stub = source.t === 'z' || source.v === undefined || source.v === null;
+        if (stub && !notes && !target && !formula) continue;
+        const cell: Cell = stub ? { t: 'z' } : { t: source.t, v: source.v };
+        if (typeof source.z === 'string' && source.z && source.z !== 'General' && !stub) cell.z = source.z;
+        if (formula) cell.f = formula;
+        if (target) cell.link = { target, ...(source.l.Tooltip ? { tip: String(source.l.Tooltip) } : {}) };
+        if (notes) cell.notes = notes;
+        if (typeof source.w === 'string') cell.w = source.w;
+        cells.set(key, cell);
+    }
+    const rows = new Map<number, { hidden?: boolean; height?: number }>();
+    (sheet['!rows'] ?? []).forEach((row: any, index: number) => {
+        if (row && (row.hidden || row.hpt)) rows.set(index, { ...(row.hidden ? { hidden: true } : {}), ...(row.hpt ? { height: row.hpt } : {}) });
+    });
+    return {
+        name,
+        hidden,
+        cells,
+        merges: (sheet['!merges'] ?? []).map(rangeText),
+        rows,
+        cols: Array.from((sheet['!cols'] ?? []) as Array<Record<string, unknown> | undefined>, (col) => (col ? { ...col } : undefined)),
+        ...(sheet['!autofilter']?.ref ? { filter: String(sheet['!autofilter'].ref) } : {}),
+        ...(sheet['!margins'] ? { margins: { ...sheet['!margins'] } } : {}),
+    };
+}
+
+function loadBook(XLSX: XLSXModule, bytes: Uint8Array): XLSXTypes.WorkBook {
+    return XLSX.read(bytes, { type: 'array', cellFormula: true, cellNF: true, cellStyles: true, sheetStubs: true, cellDates: false, cellText: true, cellHTML: false });
+}
+
+function bookOf(workbook: XLSXTypes.WorkBook, raw: RawWorkbook): Book {
+    const states = (workbook as any).Workbook?.Sheets ?? [];
+    return {
+        tabs: workbook.SheetNames.map((name, index) => tabOf(workbook.Sheets[name], name, Number(states[index]?.Hidden ?? 0))),
+        date1904: raw.date1904,
+        rightToLeft: raw.sheets.some((sheet) => sheet.rightToLeft),
+    };
+}
+
+const sameText = (a: unknown, b: unknown): boolean => String(a).replace(/\r\n?/g, '\n') === String(b).replace(/\r\n?/g, '\n');
+
+/** Whether the library read every cell and link the file's own parts hold, and read them the same. */
+function readsAgree(raw: RawSheet, tab: Tab): boolean {
+    for (const [ref, one] of raw.cells) {
+        if (one.v === undefined && !one.formula) continue;
+        const cell = tab.cells.get(ref);
+        if (!cell) return false;
+        if (one.v === undefined) continue;
+        if (one.t === 's' || one.t === 'str' || one.t === 'inlineStr') {
+            if (cell.t !== 's' || !sameText(cell.v, one.v)) return false;
+        } else if (one.t === 'b') {
+            if (cell.t !== 'b' || Boolean(cell.v) !== (one.v === '1' || one.v === 'true')) return false;
+        } else if (one.t === 'e') {
+            if (cell.t !== 'e') return false;
+        } else if (one.t === 'n' && one.v !== '') {
+            if (cell.t !== 'n' || cell.v !== Number(one.v)) return false;
+        }
+    }
+    for (const link of raw.links) {
+        const area = range(link.ref);
+        const first = tab.cells.get(address(area.s.r, area.s.c));
+        if (first?.link?.target !== link.target) return false;
+        for (const [ref, one] of raw.cells) {
+            if (one.v === undefined) continue;
+            const at = position(ref);
+            if (at.r >= area.s.r && at.r <= area.e.r && at.c >= area.s.c && at.c <= area.e.c && tab.cells.get(ref)?.link?.target !== link.target) return false;
+        }
+    }
+    return true;
+}
+
+/** One tab written as one comparable text: every cell's type, value, number format, link target and note, and what is merged or hidden. */
+function canonical(tab: Tab): string {
+    const cells = [...tab.cells]
+        .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+        .map(([ref, cell]) => [ref, cell.t, cell.t === 'z' ? null : cell.v, cell.z ?? null, cell.link?.target ?? null, cell.link?.tip ?? null, cell.notes?.map((note) => [note.a, note.t]) ?? null]);
+    const hiddenRows = [...tab.rows].filter(([, row]) => row.hidden).map(([index]) => index).sort((a, b) => a - b);
+    const hiddenColumns = tab.cols.flatMap((col, index) => (col?.hidden ? [index] : []));
+    return JSON.stringify([tab.name, tab.hidden, cells, [...tab.merges].sort(), hiddenRows, hiddenColumns, tab.filter ?? null]);
+}
+
+function sheetFor(tab: Tab): XLSXTypes.WorkSheet {
+    const sheet: any = {};
+    let lastRow = -1;
+    let lastColumn = -1;
+    const reach = (r: number, c: number) => {
+        lastRow = Math.max(lastRow, r);
+        lastColumn = Math.max(lastColumn, c);
+    };
+    for (const [ref, cell] of tab.cells) {
+        const at = position(ref);
+        reach(at.r, at.c);
+        sheet[ref] = {
+            t: cell.t,
+            ...(cell.t === 'z' ? {} : { v: cell.v }),
+            ...(cell.z ? { z: cell.z } : {}),
+            ...(cell.link ? { l: { Target: cell.link.target, ...(cell.link.tip ? { Tooltip: cell.link.tip } : {}) } } : {}),
+            ...(cell.notes ? { c: cell.notes.map((note) => ({ ...note })) } : {}),
+        };
+    }
+    for (const merge of tab.merges) reach(range(merge).e.r, range(merge).e.c);
+    if (lastRow >= 0) sheet['!ref'] = rangeText({ s: { r: 0, c: 0 }, e: { r: lastRow, c: lastColumn } });
+    if (tab.merges.length) sheet['!merges'] = tab.merges.map(range);
+    if (tab.rows.size) {
+        const rows: any[] = [];
+        for (const [index, row] of tab.rows) rows[index] = { ...(row.hidden ? { hidden: true } : {}), ...(row.height ? { hpt: row.height } : {}) };
+        sheet['!rows'] = rows;
+    }
+    if (tab.cols.length) sheet['!cols'] = tab.cols.map((col) => (col ? { ...col } : {}));
+    if (tab.filter) sheet['!autofilter'] = { ref: tab.filter };
+    if (tab.margins) sheet['!margins'] = { ...tab.margins };
+    return sheet;
+}
+
+/**
+ * The library writes a tab by visiting every place between A1 and its last one, empty places too, so that is what is counted and
+ * bounded, as make_file does: two cells in far corners of the grid must not keep a parser busy until it is stopped. Each tab's used
+ * area is first drawn tight round what it holds, whatever the source file declared.
+ */
+function tooSpread(XLSX: XLSXModule, workbook: XLSXTypes.WorkBook): boolean {
+    let places = 0;
+    for (const name of workbook.SheetNames) {
+        const sheet: any = workbook.Sheets[name];
+        let lastRow = -1;
+        let lastColumn = -1;
+        for (const key of Object.keys(sheet)) {
+            if (key.startsWith('!')) continue;
+            const at = position(key);
+            lastRow = Math.max(lastRow, at.r);
+            lastColumn = Math.max(lastColumn, at.c);
+        }
+        for (const merge of sheet['!merges'] ?? []) {
+            lastRow = Math.max(lastRow, merge.e.r);
+            lastColumn = Math.max(lastColumn, merge.e.c);
+        }
+        if (lastRow < 0) continue;
+        sheet['!ref'] = XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: lastRow, c: lastColumn } });
+        places += (lastRow + 1) * (lastColumn + 1);
+    }
+    return places > MAX_MADE_FILE_CELLS;
+}
+
+/** A new workbook holding these tabs and nothing else. */
+function write(XLSX: XLSXModule, book: Book): Buffer | null {
+    const workbook = XLSX.utils.book_new();
+    for (const tab of book.tabs) XLSX.utils.book_append_sheet(workbook, sheetFor(tab), tab.name);
+    (workbook as any).Workbook = {
+        WBProps: { date1904: book.date1904 },
+        Sheets: book.tabs.map((tab) => ({ Hidden: tab.hidden })),
+        ...(book.rightToLeft ? { Views: [{ RTL: true }] } : {}),
+    };
+    return tooSpread(XLSX, workbook) ? null : writeBytes(XLSX, workbook);
+}
+
+function writeBytes(XLSX: XLSXModule, workbook: XLSXTypes.WorkBook): Buffer {
+    return Buffer.from(XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx', compression: true, cellStyles: true }) as Uint8Array);
+}
+
+function addressCells(tab: Tab): number {
+    let count = 0;
+    for (const cell of tab.cells.values()) {
+        if (describeLink(cell.link?.target)?.kind === 'web' || (cell.t === 's' && isWebAddressText(String(cell.v)))) count += 1;
+    }
+    return count;
+}
+
+/**
+ * Open the bytes that would be sent and compare them with what was wanted: every tab by the library, and the library by the file's
+ * own parts. When anything differs, the answer is the mismatch, naming the tab it is in.
+ */
+async function reopen(XLSX: XLSXModule, bytes: Buffer, names: readonly string[], wanted: readonly string[], rightToLeft: boolean, deadline: number): Promise<TabFacts[] | Problem> {
+    const raw = await readRawWorkbook(bytes, deadline);
+    const workbook = loadBook(XLSX, new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength));
+    const book = bookOf(workbook, raw);
+    if (book.tabs.length !== wanted.length || raw.sheets.length !== wanted.length) return { reason: 'mismatch' };
+    for (let i = 0; i < wanted.length; i++) {
+        if (canonical(book.tabs[i]) !== wanted[i] || !readsAgree(raw.sheets[i], book.tabs[i]) || raw.sheets[i].rightToLeft !== rightToLeft) return { reason: 'mismatch', tab: names[i] };
+    }
+    return book.tabs
+        .filter((tab) => !tab.hidden)
+        .map((tab) => ({ ...receiptOfSheet(XLSX, tab.name, workbook.Sheets[tab.name]), addressCells: addressCells(tab) }));
+}
+
+/** Makes one file of these tabs, or says why not. */
+async function makeFile(XLSX: XLSXModule, name: string, book: Book, deadline: number): Promise<SheetFile | Problem> {
+    if (book.tabs.some((tab) => [...tab.cells.values()].some((cell) => typeof cell.v === 'string' && cell.v.length > MAX_SHEET_CELL_CHARS))) return { reason: 'too_big' };
+    // Frozen before the writer is given anything: what is compared with the new file never comes from the writer
+    const wanted = book.tabs.map(canonical);
+    const bytes = write(XLSX, book);
+    if (!bytes) return { reason: 'too_many_cells' };
+    if (bytes.length > MAX_MADE_FILE_BYTES) return { reason: 'too_big' };
+    const tabs = await reopen(XLSX, bytes, book.tabs.map((tab) => tab.name), wanted, book.rightToLeft, deadline);
+    if (!Array.isArray(tabs)) return tabs;
+    return { name, base64: bytes.toString('base64'), tabs };
+}
+
+const isProblem = (made: SheetFile | Problem): made is Problem => 'reason' in made;
+
+const LINK_FORMULA = /HYPERLINK\s*\(/i;
+const PLAIN_LINK_FORMULA = /^\s*HYPERLINK\(\s*"((?:[^"]|"")*)"\s*(?:,[\s\S]*)?\)\s*$/i;
+
+/** Why a tab's formulas can't be copied as values, or null. A link written by a formula with its address in it becomes a real link. */
+function formulasToValues(tab: Tab, raw: RawSheet): Problem | null {
+    for (const [ref, one] of raw.cells) {
+        if (one.formula && one.v === undefined) return { reason: 'formula_without_value', tab: tab.name, cell: ref };
+    }
+    for (const [ref, cell] of tab.cells) {
+        if (!cell.f || !LINK_FORMULA.test(cell.f)) continue;
+        const plain = (cell.f.match(/HYPERLINK\s*\(/gi)?.length ?? 0) === 1 ? PLAIN_LINK_FORMULA.exec(cell.f) : null;
+        if (!plain) return { reason: 'link_formula', tab: tab.name, cell: ref };
+        if (!cell.link) cell.link = { target: plain[1].replace(/""/g, '"') };
+    }
+    return null;
+}
+
+const linkCount = (tabs: readonly Tab[]): number => tabs.reduce((sum, tab) => sum + [...tab.cells.values()].filter((cell) => cell.link).length, 0);
+const formulaCount = (tabs: readonly Tab[]): number => tabs.reduce((sum, tab) => sum + [...tab.cells.values()].filter((cell) => cell.f).length, 0);
+
+function lossesOf(raw: RawWorkbook, sheets: readonly RawSheet[]): Loss[] {
+    const all = new Set<Loss>(raw.losses);
+    for (const sheet of sheets) for (const loss of sheet.losses) all.add(loss);
+    return [...all];
+}
+
+interface Source {
+    raw: RawWorkbook;
+    workbook: XLSXTypes.WorkBook;
+    book: Book;
+}
+
+/** The tab a person named, among those that are not hidden; a problem when there is no one such tab. */
+function findTab(source: Source, wanted: string): number | Problem {
+    const names = source.book.tabs.map((tab) => tab.name);
+    let at = names.indexOf(wanted);
+    if (at < 0) {
+        const folded = names.flatMap((name, index) => (name.trim().toLowerCase() === wanted.trim().toLowerCase() ? [index] : []));
+        if (folded.length !== 1) return { reason: 'no_such_tab', tab: wanted };
+        at = folded[0];
+    }
+    // A hidden tab is named, never read or copied
+    return source.book.tabs[at].hidden ? { reason: 'hidden_tab', tab: names[at] } : at;
+}
+
+const visibleNames = (source: Source): string[] => source.book.tabs.filter((tab) => !tab.hidden).map((tab) => tab.name);
+
+function declined(problems: Problem[], otherTabs: string[] = [], tabs?: string[]): SheetOpResult {
+    return { status: 'declined', problems, otherTabs, ...(tabs ? { tabs } : {}) };
+}
+
+/** What stands in the way of copying these tabs. */
+function copyProblems(source: Source, indexes: readonly number[]): Problem[] {
+    const problems: Problem[] = [];
+    for (const index of indexes) {
+        const tab = source.book.tabs[index];
+        const problem = !readsAgree(source.raw.sheets[index], tab) ? ({ reason: 'unreliable_read', tab: tab.name } as Problem) : formulasToValues(tab, source.raw.sheets[index]);
+        if (problem) problems.push(problem);
+    }
+    return problems;
+}
+
+function factsOf(source: Source, indexes: readonly number[], tabs: readonly Tab[]): SheetFacts {
+    return {
+        links: linkCount(tabs),
+        savedFormulas: formulaCount(tabs),
+        notCarried: lossesOf(source.raw, indexes.map((index) => source.raw.sheets[index])),
+        hiddenTabsLeftOut: 0,
+    };
+}
+
+async function copyTabs(
+    XLSX: XLSXModule,
+    source: Source,
+    indexes: readonly number[],
+    name: string,
+    digest: string,
+    deadline: number
+): Promise<SheetOpResult> {
+    const tabs = indexes.map((index) => source.book.tabs[index]);
+    const rightToLeft = indexes.some((index) => source.raw.sheets[index].rightToLeft);
+    const mixed = new Set(indexes.map((index) => source.raw.sheets[index].rightToLeft)).size > 1;
+    const made = await makeFile(XLSX, fileNameFor(name, 'xlsx'), { tabs, date1904: source.book.date1904, rightToLeft }, deadline);
+    // Which other tabs can still be offered on their own, when one of several did not check out
+    if (isProblem(made)) return declined([made], made.tab ? tabs.map((tab) => tab.name).filter((one) => one !== made.tab) : []);
+    const facts = factsOf(source, indexes, tabs);
+    if (mixed && !facts.notCarried.includes('direction')) facts.notCarried.push('direction');
+    return { status: 'ok', digest, files: [made], facts };
+}
+
+async function copy(XLSX: XLSXModule, source: Source, op: Extract<SheetOp, { op: 'copy' }>, digest: string, deadline: number): Promise<SheetOpResult> {
+    let indexes: number[];
+    if (op.tabs?.length) {
+        const found = op.tabs.map((name) => findTab(source, name));
+        const missing = found.filter((one): one is Problem => typeof one !== 'number');
+        if (missing.length) return declined(missing, [], visibleNames(source));
+        // In the source's own order, each tab once
+        indexes = [...new Set(found as number[])].sort((a, b) => a - b);
+    } else indexes = source.book.tabs.flatMap((tab, index) => (tab.hidden ? [] : [index]));
+    if (indexes.length === 0) return declined([{ reason: 'empty_tab' }]);
+    if (indexes.length > MAX_MADE_FILE_TABS) return declined([{ reason: 'too_many_tabs' }]);
+    const problems = copyProblems(source, indexes);
+    if (problems.length) {
+        const bad = new Set(problems.map((problem) => problem.tab));
+        return declined(problems, indexes.map((index) => source.book.tabs[index].name).filter((name) => !bad.has(name)));
+    }
+    if (indexes.reduce((sum, index) => sum + source.book.tabs[index].cells.size, 0) > MAX_MADE_FILE_CELLS) return declined([{ reason: 'too_many_cells' }]);
+    const result = await copyTabs(XLSX, source, indexes, op.name?.trim() || `${op.base} (2)`, digest, deadline);
+    if (result.status === 'ok') result.facts.hiddenTabsLeftOut = op.tabs?.length ? 0 : source.book.tabs.filter((tab) => tab.hidden).length;
+    return result;
+}
+
+const fold = (text: unknown): string => String(text ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
+/** Headers that name what a row belongs to. */
+const ID_LIKE = /(^|[^a-z])(id|code|ref|key|no|number)([^a-z]|$)|#|رقم|معر|رمز|كود/i;
+
+interface Header {
+    row: number;
+    column: number;
+}
+
+type RowsOf = Map<number, Map<number, Cell>>;
+
+/** Where the column names are and which one to split by, or what to ask. */
+function findColumn(rows: RowsOf, wanted: string | undefined): Header | { options: string[] } {
+    const searched = [...rows].sort(([a], [b]) => a - b).slice(0, HEADER_SEARCH_ROWS);
+    const titles = (cells: Map<number, Cell>) => [...cells].sort(([a], [b]) => a - b).filter(([, cell]) => hasContent(cell));
+    const headerRows = searched.filter(([, cells]) => titles(cells).length >= 2);
+    const usable = headerRows.length ? headerRows : searched;
+    const labelled = (row: number, columns: number[]): string[] => {
+        const names = titles(rows.get(row) as Map<number, Cell>).map(([, cell]) => String(cell.w ?? cell.v ?? '').trim());
+        return columns.map((column) => {
+            const cell = rows.get(row)?.get(column);
+            const text = String(cell?.w ?? cell?.v ?? '').trim();
+            return names.filter((name) => fold(name) === fold(text)).length > 1 ? `${text} (column ${columnLetters(column)})` : text;
+        });
+    };
+    if (wanted?.trim()) {
+        const byLetter = /^(?:.*\(column )?([A-Z]{1,3})\)?$/i.exec(wanted.trim());
+        for (const exact of [true, false]) {
+            for (const [row, cells] of usable) {
+                const matches = titles(cells).filter(([, cell]) => {
+                    const text = fold(cell.w ?? cell.v);
+                    return exact ? text === fold(wanted) : text.includes(fold(wanted));
+                });
+                if (matches.length === 1) return { row, column: matches[0][0] };
+                if (matches.length > 1) return { options: labelled(row, matches.map(([column]) => column)) };
+            }
+        }
+        if (byLetter && usable.length) {
+            let column = 0;
+            for (const letter of byLetter[1].toUpperCase()) column = column * 26 + (letter.charCodeAt(0) - 64);
+            const [row, cells] = usable[0];
+            const cell = cells.get(column - 1);
+            if (cell && hasContent(cell)) return { row, column: column - 1 };
+        }
+    }
+    if (!usable.length) return { options: [] };
+    const [row, cells] = usable[0];
+    const columns = titles(cells).map(([column]) => column);
+    const likely = columns.filter((column) => ID_LIKE.test(String(cells.get(column)?.v ?? '')));
+    return { options: labelled(row, likely.length >= 2 ? likely : columns) };
+}
+
+/** A part's name: the key as it is shown, made unique without regard to case. */
+function uniqueName(wanted: string, taken: Set<string>): string {
+    let name = fileNameFor(wanted, 'xlsx');
+    for (let n = 2; taken.has(name.toLowerCase()); n++) name = `${fileNameFor(wanted, 'xlsx').slice(0, -'.xlsx'.length)} (${n}).xlsx`;
+    taken.add(name.toLowerCase());
+    return name;
+}
+
+async function split(XLSX: XLSXModule, source: Source, op: Extract<SheetOp, { op: 'split' }>, digest: string, deadline: number): Promise<SheetOpResult> {
+    let index: number;
+    if (op.tab?.trim()) {
+        const found = findTab(source, op.tab);
+        if (typeof found !== 'number') return declined([found], [], visibleNames(source));
+        index = found;
+    } else {
+        const withData = source.book.tabs.flatMap((tab, at) => (!tab.hidden && [...tab.cells.values()].some(hasContent) ? [at] : []));
+        if (withData.length === 0) return declined([{ reason: 'empty_tab' }]);
+        if (withData.length > 1) return { status: 'ask', about: 'tab', options: withData.map((at) => source.book.tabs[at].name) };
+        index = withData[0];
+    }
+    const tab = source.book.tabs[index];
+    const problems = copyProblems(source, [index]);
+    if (problems.length) return declined(problems);
+    if (tab.cells.size > MAX_MADE_FILE_CELLS) return declined([{ reason: 'too_many_cells', tab: tab.name }]);
+
+    const rows: RowsOf = new Map();
+    for (const [ref, cell] of tab.cells) {
+        const at = position(ref);
+        if (!rows.has(at.r)) rows.set(at.r, new Map());
+        rows.get(at.r)!.set(at.c, cell);
+    }
+    const withContent: RowsOf = new Map([...rows].filter(([, cells]) => [...cells.values()].some(hasContent)));
+    if (withContent.size === 0) return declined([{ reason: 'empty_tab', tab: tab.name }]);
+    const header = findColumn(withContent, op.column);
+    if ('options' in header) return { status: 'ask', about: 'column', options: header.options };
+
+    const headerCells = rows.get(header.row)!;
+    const columnName = String(headerCells.get(header.column)?.w ?? headerCells.get(header.column)?.v ?? '').trim();
+    const titles = [...headerCells].filter(([, cell]) => hasContent(cell));
+    const dataRows = [...withContent.keys()].filter((row) => row > header.row).sort((a, b) => a - b);
+    const groups = new Map<string, { shown: string; rows: number[] }>();
+    const blank: number[] = [];
+    let repeated = 0;
+    for (const row of dataRows) {
+        const cells = rows.get(row)!;
+        const isHeader =
+            [...cells].filter(([, cell]) => hasContent(cell)).length === titles.length && titles.every(([column, cell]) => cells.get(column)?.t === cell.t && cells.get(column)?.v === cell.v);
+        if (isHeader) {
+            repeated += 1;
+            continue;
+        }
+        const key = cells.get(header.column);
+        if (!key || key.t === 'z' || String(key.v).trim() === '') {
+            blank.push(row);
+            continue;
+        }
+        if (key.t === 'e') return declined([{ reason: 'unclear_key', tab: tab.name, cell: address(row, header.column) }]);
+        const identity = `${key.t}\u0000${String(key.v)}`;
+        const shown = key.t === 'n' ? key.w ?? String(key.v) : key.t === 'b' ? (key.v ? 'TRUE' : 'FALSE') : String(key.v);
+        if (!groups.has(identity)) groups.set(identity, { shown, rows: [] });
+        groups.get(identity)!.rows.push(row);
+    }
+
+    const merges = tab.merges.map(range);
+    // A block over several rows of data ties rows together: they can't be given to different files as they are
+    if (merges.some((merge) => merge.e.r > header.row && merge.s.r !== merge.e.r)) return declined([{ reason: 'merged_rows', tab: tab.name }]);
+    const parts: Array<{ shown: string | null; rows: number[] }> = [...groups.values(), ...(blank.length ? [{ shown: null, rows: blank }] : [])];
+    if (parts.length === 0) return declined([{ reason: 'empty_tab', tab: tab.name }]);
+    if (parts.length > MAX_MADE_FILE_TABS) return declined([{ reason: 'too_many_parts', tab: tab.name }]);
+
+    const taken = new Set<string>();
+    const files: SheetFile[] = [];
+    let blankPart: SheetFacts['blankPart'];
+    let links = 0;
+    let formulas = 0;
+    let total = 0;
+    for (const part of parts) {
+        if (Date.now() > deadline) throw new ReadRefusal('timeout', 'it took too long to read');
+        // Every row above the column names, and the names, stay where they are; this part's rows follow them in their order
+        const newRow = new Map<number, number>();
+        for (const row of rows.keys()) if (row <= header.row) newRow.set(row, row);
+        for (const row of tab.rows.keys()) if (row <= header.row) newRow.set(row, row);
+        part.rows.forEach((row, i) => newRow.set(row, header.row + 1 + i));
+        const cells = new Map<string, Cell>();
+        for (const [row, at] of newRow) for (const [column, cell] of rows.get(row) ?? []) cells.set(address(at, column), cell);
+        const heights = new Map<number, { hidden?: boolean; height?: number }>();
+        for (const [row, info] of tab.rows) if (newRow.has(row)) heights.set(newRow.get(row)!, info);
+        const lastRow = header.row + part.rows.length;
+        const filter = tab.filter ? range(tab.filter) : null;
+        const own: Tab = {
+            name: tab.name,
+            hidden: 0,
+            cells,
+            merges: merges.filter((merge) => newRow.has(merge.s.r) && newRow.has(merge.e.r)).map((merge) => rangeText({ s: { r: newRow.get(merge.s.r)!, c: merge.s.c }, e: { r: newRow.get(merge.e.r)!, c: merge.e.c } })),
+            rows: heights,
+            cols: tab.cols,
+            ...(tab.margins ? { margins: tab.margins } : {}),
+            ...(filter ? { filter: rangeText({ s: filter.s, e: { r: lastRow, c: filter.e.c } }) } : {}),
+        };
+        const label = part.shown ?? `${/[\u0600-\u06FF]/.test(columnName) ? 'بدون' : 'no'} ${columnName}`;
+        const made = await makeFile(XLSX, uniqueName(`${op.base} - ${label}`, taken), { tabs: [own], date1904: source.book.date1904, rightToLeft: source.raw.sheets[index].rightToLeft }, deadline);
+        if (isProblem(made)) return declined([{ ...made, tab: tab.name }]);
+        files.push(made);
+        total += made.base64.length;
+        if (total > READ_LIMITS.maxOutputBytes - MAX_MADE_FILE_BYTES) return declined([{ reason: 'too_big', tab: tab.name }]);
+        links += linkCount([own]);
+        formulas += formulaCount([own]);
+        if (part.shown === null) blankPart = { name: made.name, rows: part.rows.length };
+    }
+
+    // Each row of data is in exactly one part
+    const placed = parts.flatMap((part) => part.rows);
+    if (placed.length !== dataRows.length - repeated || new Set(placed).size !== placed.length) return declined([{ reason: 'mismatch', tab: tab.name }]);
+
+    const seen = new Map<string, string>();
+    const lookAlikes: Array<[string, string]> = [];
+    for (const group of groups.values()) {
+        const like = fold(group.shown);
+        const other = seen.get(like);
+        if (other !== undefined) lookAlikes.push([other, group.shown]);
+        else seen.set(like, group.shown);
+    }
+    const last = dataRows.length ? dataRows[dataRows.length - 1] : header.row;
+    return {
+        status: 'ok',
+        digest,
+        files,
+        facts: {
+            links,
+            savedFormulas: formulas,
+            notCarried: lossesOf(source.raw, [source.raw.sheets[index]]),
+            hiddenTabsLeftOut: 0,
+            column: columnName,
+            rows: placed.length,
+            blankRows: last - header.row - dataRows.length,
+            repeatedHeaders: repeated,
+            ...(blankPart ? { blankPart } : {}),
+            ...(lookAlikes.length ? { lookAlikes } : {}),
+        },
+    };
+}
+
+interface Edit {
+    tab: number;
+    ref: string;
+    /** The cell's new value, or null to clear it. */
+    value: { t: 's' | 'n' | 'b'; v: string | number | boolean } | null;
+}
+
+/** The changes asked for, each checked against the workbook; all of them or none. */
+function editsOf(source: Source, changes: readonly CellChange[]): Edit[] | Problem[] {
+    const edits: Edit[] = [];
+    const problems: Problem[] = [];
+    const seen = new Set<string>();
+    const withData = source.book.tabs.flatMap((tab, at) => (!tab.hidden && [...tab.cells.values()].some(hasContent) ? [at] : []));
+    for (const change of changes) {
+        const ref = String(change.cell ?? '').replace(/\$/g, '').trim().toUpperCase();
+        const found = change.tab?.trim() ? findTab(source, change.tab) : withData.length === 1 ? withData[0] : ({ reason: 'no_such_tab' } as Problem);
+        if (typeof found !== 'number') {
+            problems.push(found);
+            continue;
+        }
+        const tab = source.book.tabs[found];
+        const match = /^([A-Z]{1,3})([1-9]\d{0,6})$/.exec(ref);
+        const at = match ? position(ref) : null;
+        if (!at || at.c >= LAST_COLUMN || at.r >= LAST_ROW) {
+            problems.push({ reason: 'bad_cell', tab: tab.name, cell: ref });
+            continue;
+        }
+        if (seen.has(`${found}!${ref}`)) {
+            problems.push({ reason: 'duplicate_cell', tab: tab.name, cell: ref });
+            continue;
+        }
+        seen.add(`${found}!${ref}`);
+        // Inside a merged block only its first cell is shown: a value written elsewhere in it would not be seen
+        if (tab.merges.map(range).some((merge) => at.r >= merge.s.r && at.r <= merge.e.r && at.c >= merge.s.c && at.c <= merge.e.c && (at.r !== merge.s.r || at.c !== merge.s.c))) {
+            problems.push({ reason: 'merged_cell', tab: tab.name, cell: ref });
+            continue;
+        }
+        let value: Edit['value'] | undefined;
+        const text = change.value;
+        if (change.type === 'clear') value = null;
+        else if (change.type === 'text' && typeof text === 'string' && text.length <= MAX_SHEET_CELL_CHARS) value = { t: 's', v: text };
+        else if (change.type === 'number' && typeof text === 'string' && text.trim() !== '' && Number.isFinite(Number(text.trim()))) value = { t: 'n', v: Number(text.trim()) };
+        else if (change.type === 'yes_no' && /^\s*(true|false|yes|no)\s*$/i.test(text ?? '')) value = { t: 'b', v: /^\s*(true|yes)\s*$/i.test(text as string) };
+        if (value === undefined) problems.push({ reason: 'bad_value', tab: tab.name, cell: ref });
+        else edits.push({ tab: found, ref, value });
+    }
+    return problems.length ? problems : edits;
+}
+
+const holds = (cell: Cell | undefined, value: Edit['value']): boolean =>
+    value === null ? !cell || (cell.t === 'z' && !cell.link) : !!cell && !cell.f && cell.t === value.t && cell.v === value.v;
+
+/**
+ * What becomes of a cell's link when its value changes: a cell that showed its own address follows the new address, or loses the
+ * link when the new value is no address; a link under other words stays.
+ */
+function linkAfter(before: Cell | undefined, value: Edit['value']): { link?: Cell['link']; kept?: boolean; removed?: boolean } {
+    if (!before?.link) return {};
+    if (value === null) return { removed: true };
+    if (before.t === 's' && String(before.v).trim() === before.link.target) {
+        return value.t === 's' && isWebAddressText(String(value.v)) ? { link: { ...before.link, target: String(value.v).trim() } } : { removed: true };
+    }
+    return { link: before.link, kept: true };
+}
+
+function cellAfter(before: Cell | undefined, value: Edit['value']): Cell | undefined {
+    const { link } = linkAfter(before, value);
+    const notes = before?.notes;
+    if (value === null) return notes ? { t: 'z', notes } : undefined;
+    return { t: value.t, v: value.v, ...(value.t === 'n' && before?.t === 'n' && before.z ? { z: before.z } : {}), ...(link ? { link } : {}), ...(notes ? { notes } : {}) };
+}
+
+/** The source's tabs with the changes made: what the new file must be. */
+function withEdits(tabs: readonly Tab[], edits: readonly Edit[]): Tab[] {
+    const out = tabs.map((tab) => ({ ...tab, cells: new Map(tab.cells) }));
+    for (const edit of edits) {
+        const after = cellAfter(out[edit.tab].cells.get(edit.ref), edit.value);
+        if (after) out[edit.tab].cells.set(edit.ref, after);
+        else out[edit.tab].cells.delete(edit.ref);
+    }
+    return out;
+}
+
+/** The same changes made in the loaded workbook, so that what the library keeps of it is kept. */
+function changeWorkbook(XLSX: XLSXModule, workbook: XLSXTypes.WorkBook, source: Source, edits: readonly Edit[]): void {
+    for (const edit of edits) {
+        const sheet: any = workbook.Sheets[source.book.tabs[edit.tab].name];
+        const after = cellAfter(source.book.tabs[edit.tab].cells.get(edit.ref), edit.value);
+        if (!after) {
+            delete sheet[edit.ref];
+            continue;
+        }
+        const old = sheet[edit.ref];
+        sheet[edit.ref] = {
+            t: after.t,
+            ...(after.t === 'z' ? {} : { v: after.v }),
+            ...(after.z ? { z: after.z } : {}),
+            ...(after.link ? { l: { Target: after.link.target, ...(after.link.tip ? { Tooltip: after.link.tip } : {}) } } : {}),
+            ...(old?.c ? { c: old.c } : {}),
+        };
+    }
+}
+
+async function edit(
+    XLSX: XLSXModule,
+    source: Source,
+    op: Extract<SheetOp, { op: 'edit' }>,
+    digest: string,
+    deadline: number
+): Promise<SheetOpResult> {
+    const tabs = source.book.tabs;
+    const asked = editsOf(source, op.changes);
+    if (asked.length && 'reason' in asked[0]) return declined(asked as Problem[], [], visibleNames(source));
+    const edits = (asked as Edit[]).filter((one) => !holds(tabs[one.tab].cells.get(one.ref), one.value));
+    const where = (one: Edit) => ({ tab: tabs[one.tab].name, cell: one.ref });
+    const already = (asked as Edit[]).filter((one) => !edits.includes(one)).map(where);
+    if (edits.length === 0) return { status: 'unchanged', already };
+    for (let i = 0; i < tabs.length; i++) if (!readsAgree(source.raw.sheets[i], tabs[i])) return declined([{ reason: 'unreliable_read', tab: tabs[i].name }]);
+
+    const linksKept = edits.filter((one) => linkAfter(tabs[one.tab].cells.get(one.ref), one.value).kept).map((one) => one.ref);
+    const linksRemoved = edits.filter((one) => linkAfter(tabs[one.tab].cells.get(one.ref), one.value).removed).map((one) => one.ref);
+    const extra = { changed: edits.map(where), ...(already.length ? { already } : {}), ...(linksKept.length ? { linksKept } : {}), ...(linksRemoved.length ? { linksRemoved } : {}) };
+    const name = fileNameFor(`${op.base} (2)`, 'xlsx');
+    const after = withEdits(tabs, edits);
+    if (after.reduce((sum, tab) => sum + tab.cells.size, 0) > MAX_MADE_FILE_CELLS) return declined([{ reason: 'too_many_cells' }]);
+
+    if (op.valuesOnly) {
+        const indexes = tabs.flatMap((tab, index) => (tab.hidden ? [] : [index]));
+        if (indexes.length > MAX_MADE_FILE_TABS) return declined([{ reason: 'too_many_tabs' }]);
+        const values: Source = { ...source, book: { ...source.book, tabs: after } };
+        const problems = indexes.flatMap((index) => {
+            const problem = formulasToValues(after[index], source.raw.sheets[index]);
+            return problem ? [problem] : [];
+        });
+        if (problems.length) return declined(problems);
+        const result = await copyTabs(XLSX, values, indexes, name, digest, deadline);
+        // A change is all of it or none: no part of it is offered on its own
+        if (result.status === 'declined') result.otherTabs = [];
+        if (result.status === 'ok') result.facts = { ...result.facts, ...extra, hiddenTabsLeftOut: tabs.length - indexes.length };
+        return result;
+    }
+
+    if (tabs.length > MAX_MADE_FILE_TABS) return declined([{ reason: 'too_many_tabs' }]);
+    const wanted = after.map(canonical);
+    changeWorkbook(XLSX, source.workbook, source, edits);
+    if (tooSpread(XLSX, source.workbook)) return declined([{ reason: 'too_many_cells' }]);
+    const bytes = writeBytes(XLSX, source.workbook);
+    if (bytes.length > MAX_MADE_FILE_BYTES) return declined([{ reason: 'too_big' }]);
+    // Every cell, link, tab and tab order is as before, apart from the cells that were asked for
+    const facts = await reopen(XLSX, bytes, after.map((tab) => tab.name), wanted, source.book.rightToLeft, deadline);
+    if (!Array.isArray(facts)) return declined([facts]);
+    return {
+        status: 'ok',
+        digest,
+        files: [{ name, base64: bytes.toString('base64'), tabs: facts }],
+        facts: { links: linkCount(after), savedFormulas: 0, notCarried: [], hiddenTabsLeftOut: 0, ...extra },
+    };
+}
+
+async function operate(data: Buffer, bytes: Uint8Array, op: SheetOp, deadline: number): Promise<SheetOpResult> {
+    const spent = () => {
+        if (Date.now() > deadline) throw new ReadRefusal('timeout', 'it took too long to read');
+    };
+    const limits = READ_LIMITS.office;
+    await meterOfficeFile(data, { maxEntries: limits.maxEntries, maxEntryBytes: limits.maxEntryBytes, deadline }, new ByteBudget(limits.maxTotalBytes));
+    // The parts are looked at before the library is given the file: what a rewrite would lose is known without loading it
+    const raw = await readRawWorkbook(data, deadline);
+    const digest = createHash('sha256').update(data).digest('hex');
+    if (op.op === 'edit' && !op.valuesOnly) {
+        const losses = lossesOf(raw, raw.sheets);
+        if (losses.length) {
+            const valuesCopyPossible = raw.sheets.every((sheet) => sheet.state !== 'visible' || [...sheet.cells.values()].every((cell) => !cell.formula || cell.v !== undefined));
+            return { status: 'unsafe', losses, valuesCopyPossible };
+        }
+    }
+    spent();
+    const XLSX = await import('xlsx');
+    const workbook = loadBook(XLSX, bytes);
+    spent();
+    if (workbook.SheetNames.length !== raw.sheets.length) return declined([{ reason: 'unreliable_read' }]);
+    const source: Source = { raw, workbook, book: bookOf(workbook, raw) };
+    const result = op.op === 'copy' ? await copy(XLSX, source, op, digest, deadline) : op.op === 'split' ? await split(XLSX, source, op, digest, deadline) : await edit(XLSX, source, op, digest, deadline);
+    spent();
+    return result;
+}
+
+export async function runSheetOp(bytes: Uint8Array, job: ReadJob): Promise<ReadOutput> {
+    const op = job.op as SheetOp;
+    const answer = (result: SheetOpResult): ReadOutput => ({ type: 'document', summary: 'Spreadsheet operation', op: result });
+    // The old binary format and a locked workbook are the same kind of container, and neither has parts that can be checked
+    if (bytes[0] === 0xd0 && bytes[1] === 0xcf) {
+        const text = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('utf16le');
+        return answer(declined([{ reason: text.includes('EncryptedPackage') ? 'locked' : 'old_format' }]));
+    }
+    if (bytes.length < 4 || bytes[0] !== 0x50 || bytes[1] !== 0x4b) throw new ReadRefusal('invalid', 'it is not a workbook');
+    const deadline = Date.now() + job.timeLimitMs;
+    return answer(await operate(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength), bytes, op, deadline));
+}

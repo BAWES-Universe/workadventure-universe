@@ -31,6 +31,8 @@ import { extractWebContent } from './WebPageExtractor';
 import { zipReadingOn } from './filereading/limits';
 import { DOWNLOAD_CAP_BYTES, ParserPool, PoolRefusal, type Priority, type Ticket } from './filereading/ParserPool';
 import { READER_LABEL, ReadRefusal, type ReadOutcome, type ReaderKind } from './filereading/types';
+import type { SheetOp, SheetOpResult } from './filereading/sheetOpTypes';
+import { MAX_MADE_FILE_BYTES } from '../ai/MakeFileTool';
 
 /** How much of a file or page is read when the caller does not say: the recommended "Reads from a page or file" (Orbit #666). */
 const MAX_FILE_CHARS = 50_000;
@@ -227,6 +229,33 @@ export class FileParser {
             return { ...base, ...output };
         } catch (error: any) {
             return FileParser.unread(kind, error, base);
+        } finally {
+            ticket?.release();
+        }
+    }
+
+    /**
+     * Copy, split or change a workbook (#2200) through the same pool: the file is fetched once, and one run of the parser
+     * process does the whole operation on those bytes. Room is held for the file, what is made from it and the copy of that
+     * opened again to be checked, before anything is downloaded. Throws `PoolRefusal`; there is no other way to run it.
+     */
+    static async runSheetOp(url: string, op: SheetOp, options: ParseOptions = {}): Promise<SheetOpResult> {
+        const pool = ParserPool.shared();
+        const made = 2 * MAX_MADE_FILE_BYTES;
+        let ticket: Ticket | null = null;
+        try {
+            if (options.signal?.aborted) throw new PoolRefusal('cancelled', 'the read was cancelled');
+            await FileParser.validateUrl(url);
+            ticket = pool.admit({ owner: options.owner ?? 'shared', priority: options.priority ?? 'interactive', reserveBytes: DOWNLOAD_CAP_BYTES + made });
+            const buffer = await FileParser.fetchBuffer(url, undefined, options.signal, (arrived) => ticket?.setBytes(arrived + made));
+            ticket.setBytes(buffer.byteLength + made);
+            const output = await ticket.run(
+                { kind: 'spreadsheet', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', maxChars: 0, timeLimitMs: Math.floor(pool.config.timeoutMs * 0.8), op },
+                new Uint8Array(buffer),
+                options.signal
+            );
+            if (!output.op) throw new PoolRefusal('crashed', 'the file reader gave no usable answer');
+            return output.op;
         } finally {
             ticket?.release();
         }

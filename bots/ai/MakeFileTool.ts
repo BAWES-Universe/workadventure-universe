@@ -263,7 +263,7 @@ function buildCsv(rows: Cell[][]): Buffer {
 const WEB_ADDRESS_ONLY = /^https?:\/\/\S+$/i;
 
 /** A cell that is only a web address: the whole text, and one a URL parser reads with a host ("https://?" is not one). */
-function isWebAddressText(text: string): boolean {
+export function isWebAddressText(text: string): boolean {
     const trimmed = text.trim();
     if (!WEB_ADDRESS_ONLY.test(trimmed)) return false;
     try {
