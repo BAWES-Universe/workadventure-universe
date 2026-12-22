@@ -13,6 +13,7 @@ const login: DeepPartial<Translation["login"]> = {
     privacyPolicy: "隐私政策",
     cookiePolicy: "Cookie策略",
     continue: "继续",
+    hint: "房间里的所有人都能在你的虚拟形象上方看到这个名字。",
 };
 
 export default login;

@@ -2186,13 +2186,16 @@ export class BotApiService {
     }
 
     /** The look before creating a Brick from a template (`{ template }`). Rejects with status 404 when it is not there. */
-    async getTemplatePreview(templateId: string): Promise<unknown> {
-        return await this.brickWrite(`/api/brick-templates/${encodeURIComponent(templateId)}`, {});
+    async getTemplatePreview(templateId: string, fromDiscover = false): Promise<unknown> {
+        // From Discover, Orbit credits the maker by their public name only
+        const from = fromDiscover ? "?from=discover" : "";
+        return await this.brickWrite(`/api/brick-templates/${encodeURIComponent(templateId)}${from}`, {});
     }
 
     /** "Create Brick": the person's own new Brick from a template. Answers with its card and where it came from. */
-    async useTemplate(templateId: string, name?: string): Promise<unknown> {
-        return await this.brickWrite(`/api/brick-templates/${encodeURIComponent(templateId)}/use`, {
+    async useTemplate(templateId: string, name?: string, fromDiscover = false): Promise<unknown> {
+        const from = fromDiscover ? "?from=discover" : "";
+        return await this.brickWrite(`/api/brick-templates/${encodeURIComponent(templateId)}/use${from}`, {
             method: "POST",
             body: JSON.stringify(name ? { name } : {}),
         });

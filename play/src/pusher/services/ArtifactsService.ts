@@ -75,6 +75,8 @@ const ArtifactView = z.object({
     followsLatest: z.boolean().optional(),
     // When it last changed, for "Edited <time>" and "Published <time>" in the window's header
     updatedAt: z.string().optional(),
+    // The maker has not chosen a public name, and this person is not the owner or in the chat: no account name is sent
+    anonymousMaker: z.boolean().optional(),
 });
 
 const Rights = z.object({

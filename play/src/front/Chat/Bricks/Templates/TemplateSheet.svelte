@@ -3,6 +3,7 @@
     import { fly } from "svelte/transition";
     import { closeAllModals, closeModal } from "svelte-modals";
     import LL, { locale } from "../../../../i18n/i18n-svelte";
+    import { discoverWords } from "../../../../i18n/discover";
     import PageButton from "../../../external-modules/bots/components/page/PageButton.svelte";
     import { warningMessageStore } from "../../../Stores/ErrorStore";
     import { openBrickChat } from "../BrickChat";
@@ -10,6 +11,7 @@
     import { makeMyBrickFromTemplate } from "../MyBricksStore";
     import { newBricksLimitLine, newBricksLimitOf } from "../NewBrick";
     import { openBrickPage } from "./OpenBrick";
+    import type { DiscoverOpening } from "./OpenTemplates";
     import { missingNeeds, type TemplatePreview } from "./Template";
     import { readTemplatePreview, setTemplateStar } from "./Templates";
     import { IconBolt, IconCheck, IconLock, IconPlugConnectedX, IconStar, IconStarFilled, IconX } from "@wa-icons";
@@ -25,6 +27,7 @@
      */
     export let isOpen: boolean;
     export let templateId: string;
+    export let discover: DiscoverOpening | undefined = undefined;
 
     type Phase = "loading" | "ready" | "failed" | "gone";
 
@@ -40,13 +43,23 @@
     onDestroy(() => (dismissed = true));
 
     $: t = $LL.chat.brick.templates;
-    $: maker = preview?.makerName ?? "";
+    $: words = discoverWords($locale);
+    $: guest = discover?.guest;
+    $: maker = guest
+        ? guest.anonymous && guest.maker
+            ? words.member
+            : guest.maker
+        : preview?.anonymousMaker
+        ? words.member
+        : preview?.makerName ?? "";
+    // A guest tapped Create: they are asked to sign in
+    let asked = false;
     $: missing = preview ? missingNeeds(preview.needs) : [];
     $: ready = phase === "ready" && name.trim().length > 0 && !busy;
 
     async function load() {
         phase = "loading";
-        const read = await readTemplatePreview(templateId);
+        const read = await readTemplatePreview(templateId, !!discover);
         if (dismissed) return;
         if (!read.ok) {
             phase = read.why;
@@ -59,7 +72,7 @@
     }
 
     onMount(() => {
-        load().catch((error) => console.error(error));
+        if (!discover?.guest) load().catch((error) => console.error(error));
     });
 
     async function toggleStar() {
@@ -81,7 +94,9 @@
         if (!ready) return;
         busy = true;
         try {
-            const made = await makeMyBrickFromTemplate(templateId, name.trim());
+            const made = await (discover
+                ? makeMyBrickFromTemplate(templateId, name.trim(), true)
+                : makeMyBrickFromTemplate(templateId, name.trim()));
             if (!made) {
                 warningMessageStore.addWarningMessage($LL.chat.brick.makeFailed());
                 return;
@@ -134,7 +149,25 @@
             >
                 <IconX font-size="20" />
             </button>
-            {#if phase === "ready" && preview}
+            {#if guest}
+                <h2 id="template-sheet-title" class="u-display tp-title">{t.previewTitle({ name: guest.name })}</h2>
+                <p class="tp-sub">{maker ? t.previewSub({ maker }) : t.previewSubNoMaker()}</p>
+                <div class="tp-btns">
+                    <span class="tp-first" />
+                    <PageButton tall testId="templateCancel" on:click={closeModal}
+                        >{$LL.mapEditor.edit.bots.page.create.cancel()}</PageButton
+                    >
+                    {#if asked}
+                        <button type="button" class="tp-go" data-testid="templateSignIn" on:click={guest.signIn}
+                            >{words.signIn}</button
+                        >
+                    {:else}
+                        <button type="button" class="tp-go" data-testid="templateCreate" on:click={() => (asked = true)}
+                            >{t.create()}</button
+                        >
+                    {/if}
+                </div>
+            {:else if phase === "ready" && preview}
                 <h2 id="template-sheet-title" class="u-display tp-title">{t.previewTitle({ name: preview.name })}</h2>
                 <p class="tp-sub">
                     {maker ? t.previewSub({ maker }) : t.previewSubNoMaker()}

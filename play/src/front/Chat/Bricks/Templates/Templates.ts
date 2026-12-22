@@ -39,8 +39,14 @@ async function read<T>(ask: () => Promise<T | undefined>): Promise<Read<T>> {
 }
 
 /** A template's look before creating a Brick from it. */
-export function readTemplatePreview(templateId: string): Promise<Read<TemplatePreview>> {
-    return read(async () => parseTemplatePreview(await botApiService.getTemplatePreview(templateId)));
+export function readTemplatePreview(templateId: string, fromDiscover = false): Promise<Read<TemplatePreview>> {
+    return read(async () =>
+        parseTemplatePreview(
+            await (fromDiscover
+                ? botApiService.getTemplatePreview(templateId, true)
+                : botApiService.getTemplatePreview(templateId))
+        )
+    );
 }
 
 /** The three short lists under "Start from a template". */

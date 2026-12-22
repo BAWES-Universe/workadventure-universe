@@ -1,6 +1,6 @@
 import type en from "../en-US/dailyPublishing";
 const dailyPublishing: typeof en = {
-    discover: "استكشف",
+    discover: "اكتشف",
     library: "المكتبة",
     yours: "أعمالي",
     today: "انشر شيئًا اليوم",
@@ -27,8 +27,8 @@ const dailyPublishing: typeof en = {
     added: "تمت الإضافة إلى {team}",
     there: "اعرضه هناك",
     view: "اعرض نسخة الفريق",
-    checking: "جارٍ فحص العمل لعرضه في استكشف",
-    listed: "اعرضه في استكشف",
+    checking: "جارٍ فحص العمل لعرضه في «اكتشف»",
+    listed: "اعرضه في «اكتشف»",
     profile: "معاينة الملف العام",
     signedOut: "سجّل الدخول لحفظ سجل النشر.",
     choose: "اختر فريقًا",

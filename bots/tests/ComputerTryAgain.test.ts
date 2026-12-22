@@ -215,8 +215,8 @@ describe('Brick is told about "try again" only when the person asks for it', () 
         tryAgainNoteFor(botId: string, playerId: number, admin?: unknown): Promise<string>;
         runComputerToolCall(args: Record<string, unknown>, where: { adminApiService?: unknown; botId?: string; playerId?: number }): Promise<Record<string, unknown>>;
     };
-    function service(admin: Record<string, unknown>, lines: Array<{ message: string; at: number }>) {
-        const memory: Record<string, unknown> = { userUuid: 'uuid-alice', conversationHistory: lines.map((line) => ({ message: line.message, sender: 'person', timestamp: line.at })) };
+    function service(admin: Record<string, unknown>, lines: Array<{ message: string; at: number }>, eventTs?: number) {
+        const memory: Record<string, unknown> = { userUuid: 'uuid-alice', ...(eventTs === undefined ? {} : { dmEventTs: eventTs }), conversationHistory: lines.map((line) => ({ message: line.message, sender: 'person', timestamp: line.at })) };
         const ai = Object.create(AIService.prototype) as AIService;
         Object.assign(ai, {
             helperBricks: new Set<string>(),
@@ -244,7 +244,7 @@ describe('Brick is told about "try again" only when the person asks for it', () 
     });
 
     it('a plain "yes" as the first message since the report counts; the same "yes" after they wrote again does not', async () => {
-        const first = service({ computerState: vi.fn().mockResolvedValue(named) }, [{ message: 'do the visa form', at: TOLD - 600_000 }, { message: 'yes', at: TOLD + 30_000 }]);
+        const first = service({ computerState: vi.fn().mockResolvedValue(named) }, [{ message: 'do the visa form', at: TOLD - 600_000 }, { message: 'yes', at: TOLD + 30_000 }], TOLD + 30_000);
         first.ai.noteBrick(BRICK, { isDefault: false });
         await first.ai.computerOnFor(BRICK, 1);
         expect(await first.ai.tryAgainNoteFor(BRICK, 1)).not.toBe('');
@@ -253,6 +253,19 @@ describe('Brick is told about "try again" only when the person asks for it', () 
         await later.ai.computerOnFor(BRICK, 1);
         expect(await later.ai.tryAgainNoteFor(BRICK, 1)).toBe('');
         expect(later.memory.computerRetry).toBeUndefined();
+    });
+
+    it.each([
+        ['sent before the report (it waited in the room queue and was stored after it)', TOLD - 5_000],
+        ['sent at the very moment of the report', TOLD],
+        ['with no event time at all', undefined],
+        ['with an event time that is not a number', Number.NaN],
+    ])('a plain "yes" %s carries nothing on', async (_what, eventTs) => {
+        const stale = service({ computerState: vi.fn().mockResolvedValue(named) }, [{ message: 'do the visa form', at: TOLD - 600_000 }, { message: 'yes', at: TOLD + 30_000 }], eventTs);
+        stale.ai.noteBrick(BRICK, { isDefault: false });
+        await stale.ai.computerOnFor(BRICK, 1);
+        expect(await stale.ai.tryAgainNoteFor(BRICK, 1)).toBe('');
+        expect(stale.memory.computerRetry).toBeUndefined();
     });
 
     it('other words, or no job named by Orbit, say nothing and carry nothing on; a turn without the line forgets the last one', async () => {

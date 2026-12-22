@@ -261,6 +261,16 @@ describe("ArtifactsService", () => {
         expect(answer.version).not.toHaveProperty("urlHasMedia");
     });
 
+    it("passes on that Orbit sent the public credit in place of an account name", async () => {
+        const data = {
+            ...opened,
+            artifact: { ...opened.artifact, owner: { name: "A Universe member" }, anonymousMaker: true },
+        };
+        const http = { put: vi.fn(), post: vi.fn(() => Promise.resolve({ data })) };
+        const service = new ArtifactsService("https://orbit.test", "secret", http);
+        expect((await service.open(ID, viewer)).artifact.anonymousMaker).toBe(true);
+    });
+
     describe('a "Just you" artifact (game #1994)', () => {
         const NOW = Date.parse("2026-11-11T09:00:00.000Z");
         const privateUrl = "https://orbit.test/af/PASS/2/index.html";

@@ -27,8 +27,14 @@ import messageScreen from "./messageScreen";
 import locate from "./locate";
 import broadcast from "./broadcast";
 import install from "./install";
+import dailyPublishing from "./dailyPublishing";
+import discover from "./discover";
+import discoverShare from "./discoverShare";
 
 const en_US: BaseTranslation = {
+    discoverShare,
+    discover,
+    dailyPublishing,
     area,
     audio,
     camera,

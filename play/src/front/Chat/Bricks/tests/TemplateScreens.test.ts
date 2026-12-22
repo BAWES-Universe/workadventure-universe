@@ -205,6 +205,40 @@ describe("Brick templates, the game half (#2008)", () => {
             expect(all("templateNeed").map((row) => row.textContent)).toEqual([expect.stringContaining("ACE-Step")]);
         });
 
+        it("shows a guest the listed template and asks them to sign in on Create", async () => {
+            const signIn = vi.fn();
+            await open({
+                discover: { version: 2, guest: { name: "Melody", maker: "Sara", anonymous: false, signIn } },
+            });
+            expect(game.getTemplatePreview).not.toHaveBeenCalled();
+            expect(target.textContent).toContain("Melody");
+            expect(target.textContent).toContain("Sara");
+            expect(byId("templateSignIn")).toBeNull();
+            await click("templateCreate");
+            expect(signIn).not.toHaveBeenCalled();
+            await click("templateSignIn");
+            expect(signIn).toHaveBeenCalledOnce();
+            expect(game.makeFromTemplate).not.toHaveBeenCalled();
+        });
+
+        it("asks Orbit for the public credit when the template was opened from Discover", async () => {
+            game.getTemplatePreview.mockResolvedValue({
+                template: template({ maker: { name: "A Universe member", anonymous: true } }),
+            });
+            game.makeFromTemplate.mockResolvedValue(undefined);
+            await open({ discover: { version: 2 } });
+            expect(game.getTemplatePreview).toHaveBeenCalledWith("t1", true);
+            expect(target.textContent).toContain("A Universe member");
+            expect(target.textContent).not.toContain("Omar");
+            byId("templateCreate")?.click();
+            await settle();
+            byId("templateCreate")
+                ?.closest("form")
+                ?.dispatchEvent(new Event("submit", { cancelable: true }));
+            await settle();
+            expect(game.makeFromTemplate).toHaveBeenCalledWith("t1", "Melody", true);
+        });
+
         it("says nothing about setup when nothing is missing", async () => {
             game.getTemplatePreview.mockResolvedValue({
                 template: template({ needs: [{ ...APP_NEED, ready: true }], setupRequired: false }),

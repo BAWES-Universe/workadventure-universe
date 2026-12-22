@@ -13,6 +13,8 @@
     let format: Format;
     $: format = card.kind === "brick_template" ? "brick_template" : card.artifactKind ?? "page";
     $: credit = card.kind === "brick_template" && card.brickName === card.title ? null : card.brickName;
+    // Orbit sends no handle for a maker without a public name: that line is said in the person's language.
+    $: maker = card.makerName && card.makerHandle === null ? words.member : card.makerName;
     const icons = { app: IconApps, page: IconWorld, brick_template: IconRobot, markdown: IconFileText, svg: IconPhoto };
 
     function seen(node: HTMLElement) {
@@ -38,7 +40,7 @@
         <span class="sr">{words[format]}</span>
         {#if card.kind === "brick_template"}<small>{words.make}</small>{/if}
     </button>
-    {#if card.makerName || credit}
+    {#if maker || credit}
         <div class="credit">
             {#if card.makerHandle}
                 <button
@@ -48,8 +50,8 @@
                     on:click={() => card.makerHandle && requestedMaker.set(card.makerHandle)}
                     ><bdi>{card.makerName || card.makerHandle}</bdi></button
                 >
-            {:else if card.makerName}<bdi>{card.makerName}</bdi>{/if}
-            {#if card.makerName && credit}<span> · </span>{/if}
+            {:else if maker}<bdi>{maker}</bdi>{/if}
+            {#if maker && credit}<span> · </span>{/if}
             {#if credit}<bdi>{credit}</bdi>{/if}
         </div>
     {/if}

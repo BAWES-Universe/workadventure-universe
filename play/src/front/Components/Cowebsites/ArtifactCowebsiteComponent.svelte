@@ -1966,7 +1966,9 @@
                         on:click={() => setSharing("link")}
                     >
                         <span class="menu-text"
-                            ><b>{$LL.chat.artifacts.openLink()}</b><small>{discoverCopy.openHelp}</small></span
+                            ><b>{$LL.chat.artifacts.openLink()}</b><small
+                                >{ownerStatus?.on ? discoverCopy.openHelp : $LL.chat.artifacts.openLinkHelp()}</small
+                            ></span
                         >
                         <span class="radio" />
                     </button>
