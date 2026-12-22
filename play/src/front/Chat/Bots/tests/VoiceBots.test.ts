@@ -440,6 +440,15 @@ describe("a call's own space (game #2004)", () => {
         call.say(nora, { botId: "1", botName: "Nora", state: "connecting", followUpSeconds: 0 });
         expect(call.emitted).toEqual([]);
     });
+
+    it("gives the call no Voice button, whose choice and Stop do nothing there", () => {
+        const call = fakeSpace("call__62_6d65_31");
+        stop = trackVoiceSpace(call.space);
+        const nora = bot("b1", "1");
+        call.set(user("me"), nora);
+        call.say(nora, { botId: "1", botName: "Nora", state: "on", followUpSeconds: 0 });
+        expect(get(currentVoiceSpaceStore)).toBeUndefined();
+    });
 });
 
 describe("Stop speaking (round 8)", () => {

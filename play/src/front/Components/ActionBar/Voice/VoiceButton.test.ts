@@ -235,6 +235,38 @@ describe("the Voice button", () => {
         }
     });
 
+    it("in a call is there only while its sound is held back, whatever the saved choice, and the tap plays it (#2004)", async () => {
+        stop?.();
+        t = fakeSpace("call__62_75_63");
+        stop = trackVoiceSpace(t.space);
+        voiceChoiceStore.choose("text_only");
+        t.join(nora);
+        t.say("on");
+        await settle();
+        // Its choice and Stop do nothing in a call
+        expect(button().disabled).toBe(true);
+        const element = {
+            srcObject: {},
+            play: vi.fn().mockRejectedValue(Object.assign(new Error("blocked"), { name: "NotAllowedError" })),
+            addEventListener: vi.fn(),
+            removeEventListener: vi.fn(),
+        };
+        const unwatch = watchBotAudio("b1", element as unknown as HTMLMediaElement);
+        try {
+            await settle();
+            expect(label()).toBe("Voice with Nora: tap to hear");
+            element.play.mockClear();
+            element.play.mockResolvedValue(undefined);
+            button().click();
+            expect(element.play).toHaveBeenCalledTimes(1);
+            expect(target.querySelector("[data-testid=voice-menu]")).toBeNull();
+            await settle();
+            expect(button().disabled).toBe(true);
+        } finally {
+            unwatch();
+        }
+    });
+
     describe("its menu", () => {
         const menu = () => target.querySelector<HTMLElement>("[data-testid=voice-menu]");
         const row = (choice: string) =>
