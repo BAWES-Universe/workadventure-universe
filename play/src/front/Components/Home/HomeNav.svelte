@@ -5,9 +5,15 @@
     import type { HomeTab } from "../../Home/HomePanelStore";
     import { HOME_TABS, homeNavShownStore, homePanelStore, homeTabStore } from "../../Home/HomePanelStore";
     import { pressHomeTab } from "../../Home/HomeTabs";
-    import { barButtonsWidthStore, homeBarHeightStore, homeRailWidthStore } from "../../Home/HomeNavSize";
+    import {
+        barButtonsWidthStore,
+        homeBarHeightStore,
+        homeRailWidthStore,
+        mapCoveredBelowStore,
+    } from "../../Home/HomeNavSize";
     import { homeNavPlaceStore } from "../../Home/HomeNavPlace";
     import { homeUnreadCountStore } from "../../Home/HomeUnread";
+    import { tallestSheetHeightStore } from "../../Chat/ChatSheetStore";
     import { chatFloatInsetStore, chatSidebarWidthStore } from "../../Chat/ChatSidebarWidthStore";
     import { loadMyBricks, refreshMyChatId } from "../../Chat/Bricks/MyBricksStore";
     import { windowSize } from "../../Stores/CoWebsiteStore";
@@ -49,6 +55,7 @@
         $barButtonsWidthStore > 0 &&
         $chatFloatInsetStore + $chatSidebarWidthStore + 48 <= $windowSize.width - $barButtonsWidthStore;
     $: document.documentElement.classList.toggle("u-panel-beside-bar", besideBar);
+    $: mapCoveredBelowStore.set(place === "bar" ? $tallestSheetHeightStore : 0);
     // Measured, so it counts the room it keeps for the phone's home bar.
     let barHeight = 0;
     $: setBarHeight(place === "bar" ? Math.round(barHeight) : 0);
@@ -72,6 +79,7 @@
         stopChatStatus?.();
         setBarHeight(0);
         setRailWidth(0);
+        mapCoveredBelowStore.set(0);
         document.documentElement.classList.remove("u-panel-beside-bar");
         homePanelStore.set(undefined);
         homeNavShownStore.set(false);

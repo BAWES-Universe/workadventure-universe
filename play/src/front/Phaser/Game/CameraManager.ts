@@ -1,6 +1,8 @@
+import { get } from "svelte/store";
 import { mapEditorModeStore } from "../../Stores/MapEditorStore";
 import { Easing } from "../../types";
 import { HtmlUtils } from "../../WebRtc/HtmlUtils";
+import { mapCoveredBelowStore } from "../../Home/HomeNavSize";
 import { measureBiggestAvailableArea } from "../../Stores/BiggestAvailableAreaStore";
 import type { Box } from "../../WebRtc/LayoutManager";
 import type { Player } from "../Player/Player";
@@ -73,6 +75,7 @@ export class CameraManager extends Phaser.Events.EventEmitter {
     private readonly EDITOR_MODE_SCROLL_SPEED: number = 5;
 
     private unsubscribeMapEditorModeStore: () => void;
+    private unsubscribeMapCoveredBelowStore: () => void;
 
     // Whether a pan or tween effect is in progress
     private animationInProgress = false;
@@ -155,6 +158,11 @@ export class CameraManager extends Phaser.Events.EventEmitter {
             }
         });
 
+        this.coveredBelow = get(mapCoveredBelowStore);
+        this.unsubscribeMapCoveredBelowStore = mapCoveredBelowStore.subscribe((covered) =>
+            this.setCoveredBelow(covered)
+        );
+
         this.scene.cameras.main.on(Phaser.Cameras.Scene2D.Events.PAN_START, () => {
             this.animationInProgress = true;
         });
@@ -182,6 +190,7 @@ export class CameraManager extends Phaser.Events.EventEmitter {
         this.camera.off("followupdate", this.onFollowUpdate);
         this.scene.events.off(Phaser.Scenes.Events.POST_UPDATE, this.applyMapBounds);
         this.unsubscribeMapEditorModeStore();
+        this.unsubscribeMapCoveredBelowStore();
         super.destroy();
     }
 
@@ -624,6 +633,26 @@ export class CameraManager extends Phaser.Events.EventEmitter {
     private mapBoundsActive = false;
     // In the editor the camera may also scroll a map's width past the map's right edge, as it always could.
     private editorBounds = false;
+    /** How much of the canvas's lower part a sheet covers, in CSS pixels. */
+    private coveredBelow = 0;
+    private coveredBelowTween: Phaser.Tweens.Tween | undefined;
+    private setCoveredBelow(covered: number): void {
+        this.coveredBelowTween?.stop();
+        this.coveredBelowTween = undefined;
+        const from = this.coveredBelow;
+        if (covered === from) return;
+        // As long as the camera takes to make room for the sheet (updateCameraOffset).
+        this.coveredBelowTween = this.scene.tweens.addCounter({
+            from: 0,
+            to: 1,
+            duration: 500,
+            ease: Easing.QuadEaseOut,
+            onUpdate: (tween) => {
+                // The bounds follow on the scene's next update (applyMapBounds).
+                this.coveredBelow = from + (covered - from) * (tween.getValue() ?? 1);
+            },
+        });
+    }
     private mapBounds: { x: number; y: number; width: number; height: number } | undefined;
     private setMapBounds(): void {
         this.mapBoundsActive = true;
@@ -638,9 +667,13 @@ export class CameraManager extends Phaser.Events.EventEmitter {
         const fitsWidth = viewWidth >= this.mapSize.width;
         const width =
             fitsWidth || !this.editorBounds ? Math.max(this.mapSize.width, viewWidth) : this.mapSize.width * 2;
-        const height = Math.max(this.mapSize.height, viewHeight);
+        // What a sheet covers is not part of the view: the map's last row can come up above it, and a map smaller than
+        // what is left sits in the middle of that.
+        const covered = Math.min(this.coveredBelow / (this.scene.scale.zoom * zoom), viewHeight) || 0;
+        const freeHeight = viewHeight - covered;
+        const height = Math.max(this.mapSize.height, freeHeight) + covered;
         const x = fitsWidth ? (this.mapSize.width - width) / 2 : 0;
-        const y = (this.mapSize.height - height) / 2;
+        const y = Math.min((this.mapSize.height - freeHeight) / 2, 0);
         const last = this.mapBounds;
         if (
             last &&

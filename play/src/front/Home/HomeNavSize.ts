@@ -13,3 +13,6 @@ export const homeRailWidthStore = writable(0);
 
 /** How much of the bar's end its buttons take. A panel that ends before them has the whole height of the screen. */
 export const barButtonsWidthStore = writable(0);
+
+/** On an upright phone with tabs, how much of the map's lower part an open sheet covers: the map is centred above it. */
+export const mapCoveredBelowStore = writable(0);
