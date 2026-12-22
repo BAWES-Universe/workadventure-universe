@@ -393,6 +393,44 @@ describe("AIService – a call with no tools never shows a tool call or a page a
         expect(chunks.filter((chunk) => chunk.done)).toHaveLength(1);
     });
 
+    const cutOffSaying = (text: string) =>
+        async function* () {
+            yield { content: text, done: false };
+            yield { content: "", done: true, metadata: { ...META, truncated: true, finishReason: "length" } };
+        };
+
+    it("drops a typed call written by the continuation of a cut-off first reply, and lets a clean one through", async () => {
+        for (const [more, shown] of [
+            [` to start.\n\n${TYPED_CALL}\n\n${PAGE}`, "Here is the plan, step one is"],
+            [" to start.", "Here is the plan, step one is to start."],
+        ]) {
+            mockGenerateStream.mockReset();
+            const { admin, memory } = buildMocks();
+            mockGenerateStream.mockImplementationOnce(cutOffSaying("Here is the plan, step one is")).mockImplementationOnce(says(more));
+            const chunks = await reply(openToolGate(new AIService(memory, admin, "http://admin.local")), "plan");
+            expect(mockGenerateStream).toHaveBeenCalledTimes(2);
+            expect(said(chunks)).toBe(shown);
+            expect(chunks.filter((chunk) => chunk.done)).toHaveLength(1);
+        }
+    });
+
+    it("carries on a page the person was already being given by a call with tools", async () => {
+        const { admin, memory } = buildMocks();
+        const start = "```html\n<!DOCTYPE html>\n<html>\n<head></head>\n";
+        const rest = "<body>\n<h1>x</h1>\n</body>\n</html>\n```";
+        mockGenerateStream.mockImplementationOnce(cutOffSaying(start)).mockImplementationOnce(says(rest));
+        const chunks = await reply(openToolGate(new AIService(memory, admin, "http://admin.local")), "show me a page");
+        expect(said(chunks)).toBe(start + rest);
+    });
+
+    it("drops a typed call written by the continuation of a cut-off reply after a tool ran", async () => {
+        const { admin, memory } = buildMocks();
+        mockGenerateStream.mockImplementationOnce(callsMusic).mockImplementationOnce(cutOffSaying("Your song is ready, it is")).mockImplementationOnce(says(` upbeat.\n\n${TYPED_CALL}`));
+        const chunks = await reply(openToolGate(new AIService(memory, admin, "http://admin.local")));
+        expect(mockGenerateStream).toHaveBeenCalledTimes(3);
+        expect(said(chunks)).toBe("Your song is ready, it is");
+    });
+
     it("says \"No file was sent.\" for a written make_file call even when the words before it claim a save (the saved-artifact check adds its own line)", async () => {
         const { admin, memory } = buildMocks();
         async function* noName() {

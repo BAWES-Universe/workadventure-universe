@@ -54,8 +54,19 @@ const ARGUMENTS_KEY = /"(?:arguments|parameters|input|args)"\s*:/i;
 
 /** Past this many characters an opened style or script block is a page's worth, not a snippet. */
 const LARGE_BLOCK = 300;
-/** A page starts a line: the words "the <body> element" or "wrap it in <html>" in a sentence do not. */
-const PAGE_START = /(?:^|\n)[ \t]*(?:<!doctype\s+html|<html[\s>]|<body[\s>])/i;
+/** A document's doctype or root tag at the start of a line: the words "wrap it in <html>" in a sentence are not one. */
+const DOC_LINE = /(?:^|\n)[ \t]*<(!doctype\s+html|html)(?=[\s>])/i;
+/** The next part of a document, starting a line or straight after a tag: a how-to that quotes one root line has none. */
+const DOC_NEXT = /(?:\n|>)[ \t]*(?:<(?:head|body|meta|title|style)\b|<\/html\b)/i;
+const ROOT_NEXT = /(?:\n|>)[ \t]*<html\b/i;
+/** A body tag at the start of a line. */
+const BODY_LINE = /(?:^|\n)[ \t]*<body(?=[\s>])[^<>]*>/i;
+/** Markup that lays out content inside a body: an element written as markup, not named in a sentence. */
+const BODY_MARKUP = /(?:^|\n|>)[ \t]*<(?:div|section|main|header|nav|footer|article|aside|h[1-6]|p|button|form|table|ul|ol|canvas|img|style|script)\b/i;
+/** Nothing but a code fence comes before. */
+const ONLY_FENCE_BEFORE = /^\s*(?:```[\w-]*\s*)?$/;
+/** Nothing but the end of the page and its fence comes after. */
+const ONLY_END_AFTER = /^<\/body\s*>\s*(?:<\/html\s*>\s*)?(?:```\s*)?$/i;
 /** A document that starts after a line of introduction ("Here is your page: <!DOCTYPE html><html>"): its start tag is followed by the next part of a document. */
 const PAGE_MID = /<!doctype\s+html[^<>]*>\s*<(?:html|head|body)\b|<html[^<>]*>\s*<(?:head|body)\b/i;
 /** `[^<>]` so an opened tag that never closes cannot make every attempt run to the end of the text (a 1 MB answer took 42 s). */
@@ -81,6 +92,39 @@ function namedCall(text: string, toolNames: readonly string[]): string | undefin
 const JSON_LINE_START = /(?:^|\n)[ \t]*(?:```[a-z]*[ \t]*\n[ \t]*)?[[{]/i;
 /** What may come before a written call: one short line of introduction ("Here you go:"), never a paragraph of answer. */
 const INTRO_MAX = 200;
+const shortIntro = (intro: string) => intro.length <= INTRO_MAX && !/\n[ \t]*\n/.test(intro.trim());
+/** A tool's definition and not a call: its "parameters" is a schema. A call carries values. */
+const SCHEMA_PARAMETERS = /"parameters"\s*:\s*\{\s*"type"\s*:\s*"object"/i;
+
+/** Where the JSON value that `text` opens with ends, or -1 when it never closes. A brace inside a string counts for nothing. */
+function jsonEnd(text: string): number {
+    let depth = 0;
+    let inString = false;
+    for (let i = 0; i < text.length; i++) {
+        const char = text[i];
+        if (inString) {
+            if (char === '\\') i++;
+            else if (char === '"') inString = false;
+        } else if (char === '"') inString = true;
+        else if (char === '{' || char === '[') depth++;
+        else if ((char === '}' || char === ']') && --depth === 0) return i + 1;
+    }
+    return -1;
+}
+
+/**
+ * A JSON example in a how-to answer, not a call: a tool's definition, or another App's tool (a name that can be an ordinary word, as
+ * `search`) with a real explanation after it. Never when more call keys follow. A call to one of our own tools is held however much follows.
+ */
+function jsonExample(start: string): boolean {
+    const end = jsonEnd(start);
+    if (end === -1) return false;
+    const value = start.slice(0, end);
+    const after = start.slice(end).replace(/^\s*```/, '').trim();
+    if (ARGUMENTS_KEY.test(after) || CALL_JSON_KEYS.test(after)) return false;
+    if (SCHEMA_PARAMETERS.test(value)) return true;
+    return after.length > INTRO_MAX && ![...OWN_TOOLS].some((name) => value.includes(`"${name}"`));
+}
 
 /**
  * A JSON object (or a list of them) that is a call: its own keys, or a known tool's name with arguments. It starts the reply, or follows one
@@ -90,8 +134,9 @@ function jsonCall(text: string, toolNames: readonly string[]): boolean {
     const found = JSON_LINE_START.exec(text);
     if (!found) return false;
     const intro = text.slice(0, found.index);
-    if (intro.length > INTRO_MAX || /\n[ \t]*\n/.test(intro.trim())) return false;
+    if (!shortIntro(intro)) return false;
     const start = text.slice(found.index);
+    if (jsonExample(start)) return false;
     // A known tool's name as a quoted value: a call to a tool this bot has. A JSON example of some other API's reply (an answer that
     // explains `tool_calls`) names no tool of ours and is an answer.
     const namesTool = (): boolean => {
@@ -115,9 +160,30 @@ function closedCallTag(text: string, toolNames: readonly string[]): boolean {
     return body.includes('{') || /<\s*(?:invoke|parameter)\b/i.test(body) || toolNames.some((name) => !!name && body.includes(name));
 }
 
-/** A whole page: a document start at the start of a line, or a style or script block that runs on past a snippet in a page's markup. */
+/** A doctype or root tag that opens the reply, or that the rest of a document follows. */
+function documentStart(text: string): boolean {
+    const found = DOC_LINE.exec(text);
+    if (!found) return false;
+    if (ONLY_FENCE_BEFORE.test(text.slice(0, found.index))) return true;
+    const after = text.slice(found.index + found[0].length);
+    return DOC_NEXT.test(after) || (found[1].startsWith('!') && ROOT_NEXT.test(after));
+}
+
+/** A body with content that is long, or that is the answer itself bar a short line of introduction. A body tag quoted in a how-to is not. */
+function bodyPage(text: string): boolean {
+    const found = BODY_LINE.exec(text);
+    if (!found) return false;
+    const after = text.slice(found.index + found[0].length);
+    const close = after.search(/<\/body\s*>/i);
+    const inside = close === -1 ? after : after.slice(0, close);
+    if (!BODY_MARKUP.test(inside)) return false;
+    if (inside.length >= LARGE_BLOCK) return true;
+    return shortIntro(text.slice(0, found.index)) && (close === -1 || ONLY_END_AFTER.test(after.slice(close)));
+}
+
+/** A whole page: a document or a body with its content, or a style or script block that runs on past a snippet in a page's markup. */
 function wholePage(text: string): boolean {
-    if (PAGE_START.test(text) || PAGE_MID.test(text)) return true;
+    if (documentStart(text) || PAGE_MID.test(text) || bodyPage(text)) return true;
     if (!PAGE_MARKUP.test(text)) return false;
     for (const match of text.matchAll(BLOCK_START)) {
         const after = text.slice((match.index ?? 0) + match[0].length);
@@ -144,6 +210,17 @@ export function heldToolsOff(text: string, toolNames: readonly string[]): HeldTo
         return { reason: 'whole page', ...(tool ? { tool } : {}) };
     }
     return undefined;
+}
+
+/**
+ * The check of a cut-off reply's continuation, which is a call with no tools too. `before` is what was already said, `more` what the
+ * continuation wrote. A call typed in `more` is held, and so is a call or a page that begins across the cut. When `before` already reads
+ * as one (a page the person asked for from a call with tools, cut off part-way), the rest of it goes on.
+ */
+export function heldContinuation(before: string, more: string, toolNames: readonly string[]): HeldToolsOff | undefined {
+    const own = heldToolsOff(more, toolNames);
+    if (own?.reason === 'written tool call') return own;
+    return heldToolsOff(before, toolNames) ? undefined : heldToolsOff(`${before}${more}`, toolNames);
 }
 
 /**

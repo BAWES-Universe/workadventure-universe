@@ -49,7 +49,7 @@ import { appendStreamedChunk, parseEmotionsFromResponse } from './EmotionParser'
 import { mayUse, SOMEONE_UNKNOWN, viewFor } from '../memory/Heard';
 import { MarkerWatch, PrivateAnswers, answeredPrivatelyLine, continuedIn, emotionBlockOf, onlyForThemRule, othersHereRule, privateAnswerRule, privateBodyOf, type PrivateAnswerCopies } from './PrivateAnswers';
 import { describeStep, resultOf, showsAsStep, stepDetails, type ToolStep } from './ToolSteps';
-import { heldToolsOff, holdToolsOff, toolsOffClosing, type HeldToolsOff, type ToolsOffOutcome } from './ToolsOffAnswer';
+import { heldContinuation, holdToolsOff, toolsOffClosing, type HeldToolsOff, type ToolsOffOutcome } from './ToolsOffAnswer';
 import { jsonrepair } from 'jsonrepair';
 import { resolveVisionSupport } from './providers/visionModels';
 import { normalizeWebUrl } from '../utils/chatLinks';
@@ -158,7 +158,6 @@ import {
     writesArtifact,
     ARTIFACT_TOOL_NAMES,
     MAKE_ARTIFACT_TOOL,
-    CHANGE_ARTIFACT_TOOL,
     artifactCutOffResult,
     cutOffRetryMessage,
     fileCutOffRetryMessage,
@@ -3654,7 +3653,8 @@ ${toolsOffClosing()}`;
                                         promptTokens += prompt;
                                         completionTokens += completion;
                                         cachedPromptTokens = addCachedTokens(cachedPromptTokens, cached);
-                                    }
+                                    },
+                                    this.toolsOffNames(tools, toolServerMap)
                                 )) {
                                     yield {content: contText, done: false, metadata: undefined};
                                 }
@@ -3766,27 +3766,28 @@ ${toolsOffClosing()}`;
                         // mid-sentence. Auto-continue so the response completes
                         // instead of silently truncating.
                         if (chunk.metadata?.truncated && !abortSignal?.aborted && accumulatedContent) {
-                            const contTokens: { used: number; prompt: number; completion: number; cached?: number } = { used: 0, prompt: 0, completion: 0 };
-                            for await (const contChunk of this.continueTruncatedResponse(
+                            for await (const contText of this.runTruncationContinuation(
                                 providerId,
                                 systemPrompt,
                                 accumulatedContent,
                                 configWithParent,
                                 abortSignal,
-                                contTokens,
                                 ledger,
-                                visionImages
+                                visionImages,
+                                (text) => {
+                                    accumulatedContent += text;
+                                    firstCallContent += text;
+                                },
+                                (used, prompt, completion, cached) => {
+                                    tokensUsed += used;
+                                    promptTokens += prompt;
+                                    completionTokens += completion;
+                                    cachedPromptTokens = addCachedTokens(cachedPromptTokens, cached);
+                                },
+                                this.toolsOffNames(tools, toolServerMap)
                             )) {
-                                if (contChunk.content) {
-                                    accumulatedContent += contChunk.content;
-                                    firstCallContent += contChunk.content;
-                                    yield {content: contChunk.content, done: false, metadata: undefined};
-                                }
+                                yield {content: contText, done: false, metadata: undefined};
                             }
-                            tokensUsed += contTokens.used;
-                            promptTokens += contTokens.prompt;
-                            completionTokens += contTokens.completion;
-                            cachedPromptTokens = addCachedTokens(cachedPromptTokens, contTokens.cached);
                         }
                         // No tool calls seen — content was already streamed word-by-word
                         // via per-chunk yields above. Just yield the done signal.
@@ -4292,10 +4293,14 @@ ${toolsOffClosing()}`;
 
     /**
      * Run a truncation continuation and fold its output into the caller's
-     * accumulators. Shared by the three retry/truncated paths (empty-name
-     * retry, no-content follow-up retry, follow-up truncation) which used to
-     * duplicate this loop. The continuation is best-effort: provider errors
-     * are swallowed inside continueTruncatedResponse, so this never throws.
+     * accumulators. Shared by every cut-off path (first reply, empty-name
+     * retry, no-content follow-up retry, follow-up truncation). The
+     * continuation is best-effort: provider errors are swallowed inside
+     * continueTruncatedResponse, so this never throws.
+     *
+     * A continuation is a call with no tools, so its words are held until it
+     * is whole and checked: a written tool call or a page is dropped, and
+     * what was said before it stands.
      *
      * @param accumulateContent callback receiving each continuation content
      *        chunk so the caller can append it to its own accumulators
@@ -4313,11 +4318,9 @@ ${toolsOffClosing()}`;
         visionImages: string[] | undefined,
         accumulateContent: (text: string) => void,
         accumulateTokens: (used: number, prompt: number, completion: number, cached: number | undefined) => void,
-        toolsOffNames?: readonly string[]
+        toolsOffNames: readonly string[]
     ): AsyncGenerator<string> {
         const contTokens: { used: number; prompt: number; completion: number; cached?: number } = { used: 0, prompt: 0, completion: 0 };
-        // The continuation of a call that had no tools is a call with no tools too: it is held until it is whole and checked, and a written
-        // tool call or a page is dropped (what was said before it stands)
         let heldBack = '';
         for await (const contChunk of this.continueTruncatedResponse(
             providerId,
@@ -4329,23 +4332,17 @@ ${toolsOffClosing()}`;
             ledger,
             visionImages
         )) {
-            if (!contChunk.content) continue;
-            if (toolsOffNames) {
-                heldBack += contChunk.content;
-                continue;
-            }
-            accumulateContent(contChunk.content);
-            yield contChunk.content;
+            if (contChunk.content) heldBack += contChunk.content;
         }
         accumulateTokens(contTokens.used, contTokens.prompt, contTokens.completion, contTokens.cached);
-        if (toolsOffNames && heldBack && !abortSignal?.aborted) {
-            const held = heldToolsOff(`${partialContent}${heldBack}`, toolsOffNames);
-            if (held) console.warn(`[AIService] A continuation written without tools was held (${held.reason}); its words are not said`);
-            else {
-                accumulateContent(heldBack);
-                yield heldBack;
-            }
+        if (!heldBack || abortSignal?.aborted) return;
+        const held = heldContinuation(partialContent, heldBack, toolsOffNames);
+        if (held) {
+            console.warn(`[AIService] A continuation written without tools was held (${held.reason}); its words are not said`);
+            return;
         }
+        accumulateContent(heldBack);
+        yield heldBack;
     }
 
     /**

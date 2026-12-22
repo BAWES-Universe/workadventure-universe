@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { heldToolsOff, holdToolsOff, toolsOffClosing, TOOLS_OFF_LINE, type ToolsOffOutcome } from "../ai/ToolsOffAnswer";
+import { heldContinuation, heldToolsOff, holdToolsOff, toolsOffClosing, TOOLS_OFF_LINE, type ToolsOffOutcome } from "../ai/ToolsOffAnswer";
 
 const NAMES = ["make_artifact", "change_artifact", "make_file", "generate_music"];
 
@@ -64,6 +64,58 @@ describe("heldToolsOff", () => {
             expect(heldToolsOff(text, NAMES), text).toMatchObject({ reason: "whole page" });
         }
         expect(heldToolsOff("<!DOCTYPE html><html>make_artifact", NAMES)?.tool).toBe("make_artifact");
+    });
+
+    it("lets a how-to that quotes a body or root tag line through", () => {
+        for (const text of [
+            'Add a class to the body tag:\n<body class="dark">\nThen style it in your CSS.',
+            'Use this:\n\n```html\n<body class="dark">\n```\n\nand every <p> inherits it.',
+            '<body class="dark">\nputs the class on the `<div>` around everything.',
+            'In the template,\n\n```html\n<body class="dark">\n  <h1>Title</h1>\n</body>\n```\n\nthe class switches the colours.',
+            'For Arabic, set the direction:\n<html lang="ar" dir="rtl">\nThe <body> inherits it.',
+            "Every page begins with this line:\n<!DOCTYPE html>\nIt turns standards mode on.",
+        ]) {
+            expect(heldToolsOff(text, NAMES), text).toBeUndefined();
+        }
+    });
+
+    it("still holds a body-only page, small after one line or long after any introduction", () => {
+        for (const text of [
+            "Here you go:\n<body>\n<h1>Care grid</h1>\n</body>",
+            "```html\n<body>\n  <div>x</div>\n</body>\n```",
+            `Some words first.\n\nMore words.\n<body>\n${"<p>vet, store, groomer</p>\n".repeat(20)}</body>\nDone.`,
+        ]) {
+            expect(heldToolsOff(text, NAMES), text).toMatchObject({ reason: "whole page" });
+        }
+    });
+
+    it("lets a JSON example that names a tool through: a definition, or another App's tool with an explanation after it", () => {
+        const names = [...NAMES, "search"];
+        const why = "The name field picks the tool to run and the parameters object holds its inputs. ".repeat(3);
+        for (const text of [
+            `{"name": "search", "parameters": {"query": "cats"}}\n\n${why}`,
+            `A call looks like this:\n\`\`\`json\n{"name": "search", "parameters": {"query": "{a}"}}\n\`\`\`\n${why}`,
+            '{"name": "search", "description": "Finds pages", "parameters": {"type": "object", "properties": {"query": {"type": "string"}}}}\nThat defines it.',
+        ]) {
+            expect(heldToolsOff(text, names), text).toBeUndefined();
+        }
+        for (const text of [
+            '{"name": "search", "parameters": {"query": "cats"}}\n\nSearching now.',
+            `{"name": "make_artifact", "arguments": {"title": "x"}}\n\n${why}`,
+            `{"name": "search", "arguments": {"query": "a"}}\n${why}\n{"name": "search", "arguments": {"query": "b"}}`,
+            `{"name": "search", "arguments": {"query": "never closed"}\n${why}`,
+        ]) {
+            expect(heldToolsOff(text, names), text).toMatchObject({ reason: "written tool call" });
+        }
+    });
+
+    it("holds what a continuation types or starts, and lets the rest of a page already under way through", () => {
+        const page = "Here is your page:\n```html\n<!DOCTYPE html>\n<html>\n<head></head>\n";
+        expect(heldContinuation(page, "<body>\n<h1>x</h1>\n</body>\n</html>\n```", NAMES)).toBeUndefined();
+        expect(heldContinuation(page, '</html>\nmake_artifact: {"title":"x"}', NAMES)).toMatchObject({ reason: "written tool call" });
+        expect(heldContinuation("The plan is simple.", "\n<!DOCTYPE html><html><body>x</body></html>", NAMES)).toMatchObject({ reason: "whole page" });
+        expect(heldContinuation("Sure:\nmake_artifact", ': {"title":"x"}', NAMES)).toMatchObject({ reason: "written tool call" });
+        expect(heldContinuation("The plan is", " to start small.", NAMES)).toBeUndefined();
     });
 
     it("lets ordinary answers through", () => {
