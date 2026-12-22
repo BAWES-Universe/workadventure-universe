@@ -14,7 +14,7 @@ const game = vi.hoisted(() => ({
 vi.mock("../../../../external-modules/bots/services/BotApiService", () => ({
     botApiService: {
         adminOrigin: "https://orbit.test",
-        getMyApp: async (id: string) => ({ app: { id, connected: true } }),
+        getMyApp: (id: string) => Promise.resolve({ app: { id, connected: true } }),
         connectListedApp: game.connectListedApp,
         connectReadyMadeApp: game.connectReadyMadeApp,
         getMyApps: game.getMyApps,

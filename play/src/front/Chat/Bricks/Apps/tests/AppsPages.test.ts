@@ -117,7 +117,7 @@ vi.mock("../../../../Stores/MapEditorStore", async () => {
     const store = await import("svelte/store");
     return { mapEditorVisibilityStore: store.writable(false) };
 });
-vi.mock("../CheckApp", () => ({ checkApp: vi.fn(async () => ({ status: "connected", appId: "zapier" })) }));
+vi.mock("../CheckApp", () => ({ checkApp: vi.fn(() => Promise.resolve({ status: "connected", appId: "zapier" })) }));
 vi.mock("../Reconnect", () => ({
     reconnectApp: vi.fn(() => Promise.resolve("done")),
     signInInPopup: vi.fn(() => Promise.resolve("done")),

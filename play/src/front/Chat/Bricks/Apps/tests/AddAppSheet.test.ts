@@ -8,6 +8,8 @@ import { checkApp } from "../CheckApp";
 vi.hoisted(() => {
     (window as unknown as { env: Record<string, unknown> }).env = {};
 });
+// The tests run Svelte's server build, where onMount does nothing.
+// eslint-disable-next-line svelte/no-svelte-internal
 vi.mock("svelte", async () => await import("svelte/internal"));
 vi.mock("../CheckApp", () => ({ checkApp: vi.fn() }));
 vi.mock("../../../../Stores/MobileLayoutStore", async () => {
@@ -78,7 +80,8 @@ describe("review a custom App in Orbit", () => {
     });
 
     it("blocks a second tap and cancels unfinished review on close", async () => {
-        vi.mocked(checkApp).mockImplementation(() => new Promise(() => undefined));
+        // A review that never answers
+        vi.mocked(checkApp).mockReturnValue(new Promise<never>(Boolean));
         await paste("https://app.example/mcp");
         find("addAppReview").click();
         find("addAppReview").click();

@@ -357,7 +357,7 @@
                         hint={quick.renewsAt ? text.quickReset({ day: shortDay(quick.renewsAt, $locale) }) : undefined}
                     />
                     {#if quick.stops}<PageNote>{quick.stops}</PageNote>{/if}
-                    {#each quick.warnings as warning}
+                    {#each quick.warnings as warning, at (at)}
                         <p class="up-bad" data-testid="quickWarning">{warning}</p>
                     {/each}
                 {/if}
