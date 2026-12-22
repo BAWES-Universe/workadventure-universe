@@ -7,6 +7,27 @@ on:
     types: [created]
   pull_request:
     types: [labeled, synchronize, opened, reopened]
+    # No images and no end-to-end matrix when EVERY file in the pull request is one of these: none of them goes into
+    # the play, back, maps, map-storage or uploader images or the end-to-end run. Their own type checks, lint and unit
+    # tests still run (continuous_integration.yml and voice-worker-ci.yml are not filtered this way).
+    # Release pull requests always change VERSION, so they always run all of this. Keep VERSION off this list.
+    paths-ignore:
+      - "**/*.md"
+      - "docs/**"
+      - "bots/**"
+      - "voice-worker/**"
+      - "voice-vad-eval/**"
+      - "discord-bot/**"
+      - "desktop/**"
+      - "mobile/**"
+      - "docker-compose.bots.yaml"
+      - "docker-compose.discord.yaml"
+      - "play/tests/**"
+      - "back/tests/**"
+      - "map-storage/tests/**"
+      - "uploader/tests/**"
+      - "libs/*/tests/**"
+      - "**/*.test.ts"
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
