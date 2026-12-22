@@ -1,0 +1,105 @@
+import { readFileSync } from "node:fs";
+import type { AddressInfo } from "node:net";
+import { resolve } from "node:path";
+import * as Sentry from "@sentry/node";
+import { describe, expect, it, vi } from "vitest";
+import { withoutCredentials } from "@workadventure/shared-utils/src/Sentry/withoutCredentials";
+
+vi.mock("../../Enum/EnvironmentVariable", () => ({
+    ENV_VARS: { ENABLE_BEARER_AUTHENTICATION: true, AUTHENTICATION_TOKEN: "configured-secret-value" },
+}));
+
+const SECRETS = ["HEADERSECRET", "QUERYSECRET", "COOKIESECRET", "BODYSECRET", "PROTOCOLSECRET"];
+
+describe("what Sentry is sent", () => {
+    it("holds no header, cookie, body or address credential of the request an error happened in", async () => {
+        const sent: string[] = [];
+        const keep = <E extends object>(event: E): E | null => {
+            const clean = withoutCredentials(event) as E & { sdkProcessingMetadata?: unknown };
+            delete clean.sdkProcessingMetadata;
+            sent.push(JSON.stringify(clean));
+            return null;
+        };
+        Sentry.init({
+            dsn: "http://key@127.0.0.1:9/1",
+            tracesSampleRate: 1,
+            beforeSend: keep,
+            beforeSendTransaction: keep,
+        });
+        const { default: express } = await import("express");
+        const app = express();
+        app.use(express.json());
+        app.post("/files", (req, res) => {
+            Sentry.captureException(new Error(`upload failed for ${req.originalUrl}`));
+            res.send("ok");
+        });
+        const server = app.listen(0);
+        try {
+            const { port } = server.address() as AddressInfo;
+            await fetch(`http://127.0.0.1:${port}/files?token=QUERYSECRET&page=2`, {
+                method: "POST",
+                headers: {
+                    authorization: "Bearer HEADERSECRET",
+                    cookie: "session=COOKIESECRET",
+                    "content-type": "application/json",
+                    "x-api-key": "HEADERSECRET",
+                    "sec-websocket-protocol": "PROTOCOLSECRET",
+                },
+                body: JSON.stringify({ accessToken: "BODYSECRET", name: "a map" }),
+            });
+            await Sentry.flush(2000);
+        } finally {
+            server.close();
+            await Sentry.close(1000);
+        }
+
+        const all = sent.join("\n");
+        // The error and its trace were both built, so there is something to look through
+        expect(sent.length).toBeGreaterThanOrEqual(2);
+        for (const secret of SECRETS) expect(all).not.toContain(secret);
+        expect(all).toContain("page=2");
+        expect(all).toContain("upload failed");
+    });
+
+    it("is cleaned the same way by the uploader's copy", () => {
+        const code = (path: string) => {
+            const source = readFileSync(resolve(__dirname, path), "utf8");
+            return source.slice(source.indexOf("const FILTERED"));
+        };
+        expect(code("../../../../uploader/src/Service/withoutCredentials.ts")).toBe(
+            code("../../../../libs/shared-utils/src/Sentry/withoutCredentials.ts")
+        );
+    });
+});
+
+describe("the log of a bearer sign-in", () => {
+    it("never prints the token", async () => {
+        const lines: unknown[][] = [];
+        const spy = vi.spyOn(console, "info").mockImplementation((...args: unknown[]) => void lines.push(args));
+        const { passportStrategies } = await import("../Authentication");
+        const strategy = passportStrategies[0] as unknown as {
+            _verify: (request: unknown, token: string, done: () => void) => void;
+        };
+        strategy._verify({ headers: {}, hostname: "maps.example" }, "TOKEN-THAT-MUST-NOT-PRINT", () => undefined);
+        spy.mockRestore();
+
+        expect(lines.length).toBe(1);
+        expect(JSON.stringify(lines)).not.toContain("TOKEN-THAT-MUST-NOT-PRINT");
+    });
+
+    it("catches the other ways a credential is written, without stalling on a very long line", () => {
+        const event = {
+            message: [
+                "authorization: 'BARESECRET'",
+                JSON.stringify(JSON.stringify({ token: "ESCAPEDSECRET" })),
+                "next=%2Fx%3Ftoken%3DENCODEDSECRET%26page%3D2",
+            ].join(" "),
+        };
+        const clean = withoutCredentials(event).message;
+        for (const secret of ["BARESECRET", "ESCAPEDSECRET", "ENCODEDSECRET"]) expect(clean).not.toContain(secret);
+        expect(clean).toContain("page%3D2");
+        const started = Date.now();
+        withoutCredentials({ a: "a".repeat(100_000), b: "token".repeat(20_000), c: '"token'.repeat(2_000) });
+        expect(Date.now() - started).toBeLessThan(2_000);
+    });
+});

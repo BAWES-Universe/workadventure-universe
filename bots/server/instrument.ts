@@ -1,5 +1,7 @@
 import * as Sentry from "@sentry/node";
 import { withoutConsoleBreadcrumbs } from "../utils/sentryBreadcrumbs";
+import { withoutCredentials } from "../../libs/shared-utils/src/Sentry/withoutCredentials";
+import { logWithoutCredentials } from "./sentryLogs";
 
 const SENTRY_DSN = process.env.SENTRY_DSN_BOT;
 // "" must read as unset: the image default is ENV RELEASE_VERSION="", and an empty string
@@ -30,8 +32,11 @@ if (SENTRY_DSN) {
             attachStacktrace: true,
             // Console lines are not kept as breadcrumbs: they can hold what somebody said (#1841)
             beforeBreadcrumb: withoutConsoleBreadcrumbs,
+            beforeSend: withoutCredentials,
+            beforeSendTransaction: withoutCredentials,
             // Only capture warn/error logs to avoid spamming from debug logging
             enableLogs: true,
+            beforeSendLog: logWithoutCredentials,
             integrations: [
                 Sentry.consoleLoggingIntegration({ levels: ["warn", "error"] }),
             ],
