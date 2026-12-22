@@ -180,14 +180,31 @@ describe('a line from the system after something said in a call (#2004)', () => 
         expect(t.spoken()).toBe(false);
     });
 
-    it('stays not spoken in a chat that was only typed, and for a typed request after something said', async () => {
+    it('stays not spoken while the chat was only typed since the request', async () => {
         const t = await chat();
-        await t.say('add it to my calendar');
-        await t.say(note, { note: true, noteSpoken: false });
-        expect(t.spoken()).toBe(false);
         await t.say('what time is it', { outLoud: true });
-        await t.say(note, { note: true, noteSpoken: false });
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        const noteAskedAt = Date.now();
+        await t.say('hello');
+        await t.say(note, { note: true, noteSpoken: false, noteAskedAt });
         expect(t.spoken()).toBe(false);
+    });
+
+    it('is spoken when something was said after the typed request, whatever was typed since', async () => {
+        const t = await chat();
+        const noteAskedAt = Date.now();
+        await t.say('pay the invoice', { outLoud: true });
+        await t.say('hello');
+        await t.say(note, { note: true, noteSpoken: false, noteAskedAt });
+        expect(t.spoken()).toBe(true);
+    });
+
+    it('is spoken for a request from before this process began, or with no time kept', async () => {
+        const t = await chat();
+        await t.say(note, { note: true, noteSpoken: false, noteAskedAt: Date.now() - 60_000 });
+        expect(t.spoken()).toBe(true);
+        await t.say(note, { note: true, noteSpoken: false });
+        expect(t.spoken()).toBe(true);
     });
 
     it('is spoken when nothing knows (a restart, an older card)', async () => {
@@ -198,9 +215,13 @@ describe('a line from the system after something said in a call (#2004)', () => 
 
     it('is spoken for lines answered together when any of them carries on something said', async () => {
         const t = await chat({ queues: new Map(), waiting: new Map() });
-        const person2 = (text: string, noteSpoken?: boolean) => (t.dm as any).reply(BOT, person, text, [], { roomId: '!room', note: true, ...(noteSpoken === undefined ? {} : { noteSpoken }) });
+        let noteAskedAt = Date.now();
+        const person2 = (text: string, noteSpoken?: boolean) => (t.dm as any).reply(BOT, person, text, [], { roomId: '!room', note: true, ...(noteSpoken === undefined ? {} : { noteSpoken, noteAskedAt }) });
         await Promise.all([person2('first ran', false), person2('second ran', false), person2('third ran')]);
         expect(t.spoken()).toBe(true);
+        // Asked for after that
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        noteAskedAt = Date.now();
         await Promise.all([person2('first ran', false), person2('second ran', false), person2('third ran', false)]);
         expect(t.spoken()).toBe(false);
     });

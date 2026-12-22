@@ -407,7 +407,7 @@ describe('An App offer in a Brick\'s chat', () => {
         async function connectAfter(askedOutLoud: boolean, resting = false) {
             const made = makeBridge();
             const { bridge, deps, config } = made;
-            deps.reply.mockResolvedValueOnce({ text: 'Connect it once.', media: [], bricks: [offer], claimApp: vi.fn(async () => 'app google calendar'), askedOutLoud });
+            deps.reply.mockResolvedValueOnce({ text: 'Connect it once.', media: [], bricks: [offer], claimApp: vi.fn(async () => 'app google calendar'), askedOutLoud, askedAt: 1234 });
             deps.reply.mockResolvedValue({ text: 'Done.', media: [] });
             await bridge.onEvent(invite());
             await bridge.onEvent(message("What's on my calendar tomorrow?"));
@@ -425,7 +425,7 @@ describe('An App offer in a Brick\'s chat', () => {
         }
 
         it('does not ask a typed request to be typed again once the App is connected', async () => {
-            expect(await connectAfter(false)).toMatchObject({ note: true, noteSpoken: false });
+            expect(await connectAfter(false)).toMatchObject({ note: true, noteSpoken: false, noteAskedAt: 1234 });
         });
 
         it('keeps a spoken request spoken, however long the sign-in takes', async () => {
@@ -435,7 +435,7 @@ describe('An App offer in a Brick\'s chat', () => {
         });
 
         it('keeps a typed request typed for a Brick that rested meanwhile', async () => {
-            expect(await connectAfter(false, true)).toMatchObject({ note: true, noteSpoken: false });
+            expect(await connectAfter(false, true)).toMatchObject({ note: true, noteSpoken: false, noteAskedAt: 1234 });
         });
 
         it('takes it as spoken when the offer is not known (a restart)', async () => {

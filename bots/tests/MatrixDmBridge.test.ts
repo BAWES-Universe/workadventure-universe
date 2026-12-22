@@ -5238,8 +5238,8 @@ describe('MatrixDmBridge cards for tools that ask first (#1657)', () => {
 
     it('tells the follow-up that the card was asked for by typing, and names what waits also when the voice was not heard in time (#2004)', async () => {
         deps.reply.mockResolvedValue({ text: 'Done. One more needs your OK.', media: [], callAsk: 'Gmail: Send Email' });
-        await bridge.sayHowItEnded({ botId: BOT, roomId: ROOM, title: 'Create issue', state: 'done', spoken: false, person: { uuid: 'uuid-alice', matrixUserId: ALICE } });
-        expect(deps.reply.mock.calls.at(-1)[4]).toEqual({ roomId: ROOM, note: true, noteSpoken: false });
+        await bridge.sayHowItEnded({ botId: BOT, roomId: ROOM, title: 'Create issue', state: 'done', spoken: false, askedAt: 1234, person: { uuid: 'uuid-alice', matrixUserId: ALICE } });
+        expect(deps.reply.mock.calls.at(-1)[4]).toEqual({ roomId: ROOM, note: true, noteSpoken: false, noteAskedAt: 1234 });
         expect(client.sendMessage).toHaveBeenCalledWith(BOT_USER, ROOM, { msgtype: 'm.text', body: 'Done. One more needs your OK.', 'net.bawes.universe.call_ask': 'Gmail: Send Email' });
     });
 

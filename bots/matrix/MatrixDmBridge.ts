@@ -894,9 +894,9 @@ export class MatrixDmBridge implements MatrixEventHandler {
      * The App a continuation line from the system is about, and `spoken: false` when the request it carries on was typed (game #2004; absent: not known, which counts
      * as spoken). Only this bridge sets it, never the content of a message.
      */
-    private connectedNotes = new WeakMap<MatrixEvent, { app: string; name: string; spoken?: false }>();
-    /** Per Connect offer (chat and App): whether the request it was made for was said out loud. Kept with the offer, however long the sign-in takes. */
-    private readonly appOfferSpoken = new Map<string, boolean>();
+    private connectedNotes = new WeakMap<MatrixEvent, { app: string; name: string; spoken?: false; askedAt?: number }>();
+    /** Per Connect offer (chat and App): whether the request it was made for was said out loud, and when. Kept with the offer, however long the sign-in takes. */
+    private readonly appOfferSpoken = new Map<string, { spoken: boolean; askedAt?: number }>();
     /** When each person's asked-for Apps were last looked up (a ready App is said at a reply, never on every one) */
     private readonly readyChecks = new ReadyAppChecks();
 
@@ -920,8 +920,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
         const asked = connectedAppOf(event.content);
         if (!asked) return;
         // The line below is "from the system": the App's name in it is Orbit's own name for it, never words from the person's event (which can hold anything). Without Orbit's name it is the App's key
-        const typed = this.appOfferSpoken.get(`${event.room_id}|${event.sender}|${asked.app}`) === false;
-        const connected = { app: asked.app, name: await this.trustedAppName(event, asked.app), ...(typed ? { spoken: false as const } : {}) };
+        const offer = this.appOfferSpoken.get(`${event.room_id}|${event.sender}|${asked.app}`);
+        const connected = { app: asked.app, name: await this.trustedAppName(event, asked.app), ...(offer?.spoken === false ? { spoken: false as const, askedAt: offer.askedAt } : {}) };
         // The hook of the ORIGINAL event goes with the continuation: once the Brick has begun the paid turn that carries on, no other server is handed the event and answers it a second time
         await this.handledOnce(event.event_id, hooks, async (tracked) => {
             const note = `[The person signed in to ${connected.name} on its own page, and you may use ${connected.name} now. Start your answer with the one word “Connected.” in their language, then carry on with what they asked just before, using it. This line is from the system, not words they typed.]`;
@@ -1015,7 +1015,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 { matrixUserId: person.matrixUserId, uuid: person.uuid, name: person.name ?? null, isGuest: person.isGuest ?? false },
                 note,
                 [],
-                { roomId, note: true, ...(outcome.spoken === false ? { noteSpoken: false } : {}), ...(outcome.namesFile ? { namesFile: true } : {}) }
+                { roomId, note: true, ...(outcome.spoken === false ? { noteSpoken: false, noteAskedAt: outcome.askedAt } : {}), ...(outcome.namesFile ? { namesFile: true } : {}) }
             );
             if (reply?.text && !reply.failed) {
                 // The reply was written from a card title that names the person's file: asked again right before it goes (the check before it was written is not enough, someone may have joined while it was)
@@ -2964,7 +2964,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 // "Make it" tapped on the Brick's suggestion (#1996)
                 ...(!catchUp && offeredBrickOf(content[BRICK_MAKE_KEY]) ? { makeOffered: offeredBrickOf(content[BRICK_MAKE_KEY])! } : {}),
                 // An App was connected from a card (game #2001): a line from the system, nothing is learned about the person from it
-                ...(connectedApp ? { note: true, ...(connectedApp.spoken === false ? { noteSpoken: false } : {}), connectedApp: { app: connectedApp.app, name: connectedApp.name } } : {}),
+                ...(connectedApp ? { note: true, ...(connectedApp.spoken === false ? { noteSpoken: false, noteAskedAt: connectedApp.askedAt } : {}), connectedApp: { app: connectedApp.app, name: connectedApp.name } } : {}),
                 // "Start a new job" tapped on a card for a job Orbit would not carry on (finding 6): an ordinary new start of that job, never a continuation
                 ...(!catchUp && newJobOfferOf(content[COMPUTER_NEW_JOB_KEY]) ? { newJobAsked: newJobOfferOf(content[COMPUTER_NEW_JOB_KEY])! } : {}),
                 onInterimMessage: async (interim, fromReview) => {
@@ -3210,7 +3210,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 // The card carries its transaction id, so a card that got through while its answer was lost can be found in the room (Sentry on 21de3f046)
                 const content = { msgtype: 'm.text', body: ask || name, [APP_OFFER_KEY]: { topic: appTopic, app, name, connectKind, state, connectionId, ask, asked, other }, [NOTICE_TXN_KEY]: txnId };
                 // What this offer was made for stays with it, for the line that carries on once the App is connected
-                this.appOfferSpoken.set(`${event.room_id}|${event.sender}|${app}`, reply.askedOutLoud !== false);
+                this.appOfferSpoken.set(`${event.room_id}|${event.sender}|${app}`, { spoken: reply.askedOutLoud !== false, askedAt: reply.askedAt });
                 if (this.appOfferSpoken.size > MAX_APP_OFFERS) this.appOfferSpoken.delete(this.appOfferSpoken.keys().next().value as string);
                 await out
                     .sendMessage(botUserId, event.room_id, content, txnId)
@@ -4198,8 +4198,9 @@ export class MatrixDmBridge implements MatrixEventHandler {
             keptRecords.add(event);
             // Written by this bridge when it kept the message; never read from a live event
             const connected = connectedAppOf(event.unsigned?.universe_connected_app);
-            const typed = (event.unsigned?.universe_connected_app as { spoken?: unknown } | undefined)?.spoken === false;
-            if (connected) this.connectedNotes.set(event, { ...connected, ...(typed ? { spoken: false as const } : {}) });
+            const mark = event.unsigned?.universe_connected_app as { spoken?: unknown; askedAt?: unknown } | undefined;
+            const typed = mark?.spoken === false && typeof mark.askedAt === 'number' ? { spoken: false as const, askedAt: mark.askedAt } : {};
+            if (connected) this.connectedNotes.set(event, { ...connected, ...typed });
             const kept = newestByRoom.get(event.room_id);
             // Local copies come after the shared store's, so on a tie the later one (written last) wins.
             if (!kept || (event.origin_server_ts ?? 0) >= (kept.origin_server_ts ?? 0)) newestByRoom.set(event.room_id, event);

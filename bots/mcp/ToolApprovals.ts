@@ -95,6 +95,8 @@ export interface Outcome {
     namesFile?: boolean;
     /** Whether the card was asked for by words said out loud (game #2004). False only when known to be typed: a card rebuilt after a restart counts as spoken. */
     spoken?: boolean;
+    /** When the card was asked for: something said out loud since makes the line about it one that agrees to nothing. */
+    askedAt?: number;
 }
 
 export interface ApprovalDeps {
@@ -144,6 +146,8 @@ export interface ProposeInput {
     cardOnly?: boolean;
     /** Asked by words said out loud (game #2004): the card stands even for a tool set to run right away. False when known to be typed; absent: not known. */
     spoken?: boolean;
+    /** When it was first asked for. Only a card asked again passes it; absent: now. */
+    askedAt?: number;
     /** The card is the one before making more than the bot's limit (#1662): its own words, and nothing is remembered from it. */
     batch?: BatchKind;
     /**
@@ -184,6 +188,8 @@ interface Card {
     ownersCard?: boolean;
     /** Asked by words said out loud (see ProposeInput.spoken): asking again shows a card again. */
     spoken?: boolean;
+    /** See Outcome.askedAt. */
+    askedAt?: number;
     /** The line for how it ended has been said, so no ending is said twice. */
     said?: boolean;
     /** Says "no answer" for a card nobody answered in a bubble. */
@@ -409,6 +415,7 @@ export class ToolApprovals {
                 nearby,
                 ...(input.ownersCard ? { ownersCard: true } : {}),
                 ...(input.spoken !== undefined ? { spoken: input.spoken } : {}),
+                askedAt: input.askedAt ?? Date.now(),
                 ...(input.batch ? { batch: input.batch, lineTitle: cardTitle(toolName, input.toolTitle) } : {}),
             };
             if (nearby) {
@@ -772,6 +779,7 @@ export class ToolApprovals {
             decision,
             cardOnly: true,
             ...(card.spoken !== undefined ? { spoken: card.spoken } : {}),
+            askedAt: card.askedAt ?? 0,
             ...(card.batch ? { batch: card.batch } : {}),
             ...(taskItemOf(action.conversationKey) ? { task: { itemId: taskItemOf(action.conversationKey)! } } : {}),
             // The card it replaces could show GitHub's card to this person, so the new one can too (a card rebuilt after a restart never can)
@@ -976,7 +984,7 @@ export class ToolApprovals {
     private async afterRun(card: Card, outcome: Outcome): Promise<void> {
         // The follow-up reply is told the card's title, which names the file: for a file card it goes only while the chat is still only theirs
         if (!card.nearby && isFileCard(card) && !this.fileRoomIsTheirs(card)) return;
-        if (!card.nearby) return void (await this.deps.followUp?.({ ...outcome, ...(isFileCard(card) ? { namesFile: true } : {}), spoken: card.spoken !== false }).catch(() => undefined));
+        if (!card.nearby) return void (await this.deps.followUp?.({ ...outcome, ...(isFileCard(card) ? { namesFile: true } : {}), spoken: card.spoken !== false, ...(card.askedAt !== undefined ? { askedAt: card.askedAt } : {}) }).catch(() => undefined));
         // What the tool said stays on the card: the line holds only the title. A call that may have run says nothing it can't know.
         if (outcome.state === 'done') await this.endLine(card, 'sent');
         else if (outcome.state === 'failed') await this.endLine(card, 'notDone');
