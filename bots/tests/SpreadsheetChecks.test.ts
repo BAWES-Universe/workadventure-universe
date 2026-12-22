@@ -510,6 +510,40 @@ describe('what a second read found', () => {
         expect(result.shown.map((one) => one.kind)).toEqual(['added', 'added']);
     });
 
+    it.each<[string, Rows, string, string]>([
+        ['B beside a heading with a b in it', [['Number', 'City', 'Qty'], [1, 'Kuwait', 5], [2, 'Dubai', 6]], 'B', 'City'],
+        ['column B', [['Number', 'City', 'Qty'], [1, 'Kuwait', 5], [2, 'Dubai', 6]], 'column B', 'City'],
+        ['A beside headings with an a in them', [['Order', 'Date', 'Client', 'Amount'], ['O1', 'May', 'Acme', 5], ['O2', 'June', 'Beta', 6]], 'A', 'Order'],
+        ['a heading that is exactly the letter', [['Code', 'City', 'B'], ['x', 'Kuwait', 'u'], ['y', 'Dubai', 'v']], 'B', 'B'],
+    ])('matches by the column a letter means: %s', async (_name, rows, key, column) => {
+        const book = workbook([{ name: 'Orders', rows }]);
+        const { result, say } = await against(book, book.slice(), { key });
+        expect(result.verdict).toBe('matched');
+        expect(say.en).toContain(`matching rows by ${column}`);
+    });
+
+    const towns: Rows = [['Dubai', 'Sara'], ['Kuwait', 'Ann'], ['Cairo', 'Lee'], ['Kuwait', 'Tom']];
+    const contacts: Rows = [['Sara Ali', 'sara@example.test', 'Kuwait'], ['Ann Lee', 'ann@example.test', 'Dubai'], ['Tom Cole', 'tom@example.test', 'Cairo']];
+    it.each<[string, Rows, string]>([
+        ['B', towns, 'B'],
+        ['column B', towns, 'column B'],
+        ['C on contacts', contacts, 'C'],
+        ['column C on contacts', contacts, 'column C'],
+    ])('asks whether row 1 holds column names, asked for %s, and then matches', async (_name, rows, key) => {
+        const book = workbook([{ name: 'Orders', rows }]);
+        const op = { against: { otherFile: true }, key };
+        expect(await check(op, book, book.slice())).toMatchObject({ status: 'ask', about: 'row', side: 'file', none: true, options: [expect.objectContaining({ row: 1 })] });
+        expect(await check({ ...op, headerRow: 0 }, book, book.slice())).toMatchObject({ status: 'ask', about: 'row', side: 'source', none: true });
+        expect(await check({ ...op, headerRow: 0, againstHeaderRow: 0 }, book, book.slice())).toMatchObject({ status: 'compared', verdict: 'matched' });
+    });
+
+    it('moves on from the question for a letter whose values come twice', async () => {
+        const book = workbook([{ name: 'Orders', rows: towns }]);
+        const op = { against: { otherFile: true }, key: 'A' };
+        expect(await check(op, book, book.slice())).toMatchObject({ status: 'ask', about: 'row', none: true });
+        expect(await check({ ...op, headerRow: 0, againstHeaderRow: 0 }, book, book.slice())).toMatchObject({ status: 'unsupported', reason: 'duplicate_key', column: 'A', value: 'Kuwait' });
+    });
+
     it('mentions an empty tab that only one of the two files has', async () => {
         const one = { name: 'Orders', rows: [['Project ID'], ['P1']] };
         const { result, say } = await against(workbook([one, { name: 'Notes', rows: [] }]), workbook([one]));
