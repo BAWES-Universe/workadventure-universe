@@ -14,7 +14,7 @@ import {
 } from '../ai/UniverseGuide';
 
 /** Names the game's English texts do not hold: Orbit's own screens, and the Orbit button. */
-const NOT_GAME_TEXTS = ['Orbit', 'Universes', 'Worlds', 'Rooms', 'Your universes', 'New universe', 'Create a world', 'Create a room', 'Invite member', 'You', 'AI keys'];
+const NOT_GAME_TEXTS = ['Orbit', 'Universes', 'Worlds', 'Rooms', 'Your universes', 'Create universe', 'Create world', 'Create room', 'Invite member', 'You', 'Edit profile', 'AI keys'];
 
 const texts = join(__dirname, '../../play/src/i18n/en-US');
 const gameTexts = readdirSync(texts)
@@ -52,5 +52,6 @@ describe('the Universe guide', () => {
         expect(read).toContain('"Invite"');
         expect(read).toContain('never say you did it');
         expect(read).toContain('rather than guess');
+        expect(read).toContain('need them to be signed in');
     });
 });

@@ -6607,7 +6607,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                         const parsedArgs = typeof toolCall.arguments === 'string'
                             ? this.safeParseToolArgs(toolCall.arguments)
                             : toolCall.arguments || {};
-                        result = readUniverseGuide(parsedArgs.topic);
+                        result = readUniverseGuide(parsedArgs?.topic);
                         break;
                     }
 

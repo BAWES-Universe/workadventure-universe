@@ -13,53 +13,54 @@ export const UNIVERSE_GUIDE_TOOL = 'universe_guide';
 const TOPICS = {
     overview:
         'Universe is a place you walk around in. A universe holds worlds, a world holds rooms, and a room is a map with people and bots on it. ' +
-        'You talk by walking up to someone. The bar of buttons has the chat, your own menu (your avatar), and "Orbit". ' +
-        'Orbit opens beside the map and holds everything that is not the map itself: your profile, your universes and what is out there.',
+        'You talk by walking up to someone. The bar of buttons has the chat, your own menu (your avatar, or three lines on a small screen) and, once signed in, "Orbit". ' +
+        'Orbit opens beside the map and holds what is not the map itself: your profile, your universes and what is out there.',
     places:
-        'See the other rooms of the world you are in and go to one with the planet button, "Explore". ' +
-        'To find more places, open "Orbit" and its menu (top left): "Universes", "Worlds" and "Rooms" are under Discover. ' +
-        'To make your own: in Orbit\'s menu open "Your universes". "New universe" makes a universe, "Create a world" adds a world to it, and "Create a room" adds a room, from a ready-made map or your own. Only the owner of a universe adds worlds to it.',
+        'See every room of the universe you are in, world by world, with the planet button, "Explore" (in the bar it may be followed by the universe\'s name; on a phone it is the planet at the side of the map). A room can turn it off. ' +
+        'To find other places, open "Orbit" and its menu: "Universes", "Worlds" and "Rooms" are under Discover. ' +
+        'To make your own: in Orbit\'s menu open "Your universes" and press "Create universe". Open your universe and press "Create world", then open the world and press "Create room" and pick a ready-made map or your own. ' +
+        'Only a universe\'s owner adds worlds; its owner or a world\'s admin adds rooms. Orbit\'s menu button shows on its main pages, so go back until you see it.',
     invite:
-        'Press "Invite" at the bottom of the chats, or "Share" in the bar of buttons. It gives the invite link with "Copy link" and "Share". ' +
-        'Anyone with the link walks straight into the room, with no download and no account. Turn on "Arrive next to me" to have them appear beside you. ' +
-        'To make someone a member of a world, its owner or admin uses "Invite member" on that world in "Orbit".',
+        'Open the chats and press "Invite" at the bottom (it may read "Invite someone to join"). It shows the invite link with "Copy link", and "Share" where the browser can share. No such button means this room has invites turned off. ' +
+        'In a public room anyone with the link walks straight in, with no download and no account. A private room asks them to sign in and may not let them in. Turn on "Arrive next to me" to have them appear beside you. ' +
+        'To make someone a member of a world, someone allowed to invite uses "Invite member" on that world in "Orbit".',
     people:
-        'The chats have a "People" tab with who is in this room and who is elsewhere. Open someone\'s card, or the three dots beside their name, to message them or "Add friend". ' +
-        'Friend requests wait for "Accept" or "Not now". Friends can see where you are in Universe.',
+        'The chats have a "People" tab with who is in this room and who is elsewhere. The message button beside a name writes to them; the three dots beside it, or their card, have "Add friend" (for people, not bots). ' +
+        'Requests are under "Requests", with "Accept" or "Not now". Friends can see where you are unless you turn that off in "All settings", under "General".',
     meeting:
         'Walk up to someone and a bubble forms: you hear and see each other. Walk away to leave. ' +
-        'The camera and microphone buttons are in the bar. The arrow beside the camera button has "Devices" and "Background", where "Blur" blurs what is behind you. ' +
-        'Screen sharing is in the bar too. Your own menu sets your status: "Busy", "Do not disturb" or "Back in a moment".',
+        'The camera and microphone buttons are in the bar. The small arrow between them (it shows when you point at them, and always on a phone) has "Devices" and "Background", where "Blur" blurs what is behind you. ' +
+        'While you are talking with someone, screen sharing is in the bar, or in your own menu on a phone. Your own menu also sets your status, such as "Busy", "Do not disturb" or "Back in a moment"; it cannot be changed during a meeting or in a silent zone.',
     chats:
-        'The chat button opens your chats. "New message" writes to someone, "New group" starts a group and "Find a group" finds one. ' +
+        'The chat button opens your chats. Once signed in, the round + button at the bottom has "New message", "New group" and "Find a group". ' +
         'The nearby chat is seen only by the people who are there when you send.',
     bricks:
-        'A Brick is a person\'s own helper. Open the chats and press "Bricks" for the list; "New Brick" makes one and lets you pick its look. ' +
-        'A Brick\'s page changes its name and description right there, and its picture opens its looks. Below are "Mind", "Personality", "Voice", "Behavior", "Computer", "Apps", "Goals and tasks", "Memory", "Files", "Permissions" and "Companion". ' +
-        'Changes save on their own. "Bring along" takes a Brick with you on the map. "Delete Brick" is at the bottom.',
+        'A Brick is a person\'s own helper. Open the chats and press "Bricks" for the list; "New Brick" makes one and lets you pick its look. Tap a Brick to open its page. ' +
+        'The page changes its name and description right there, and its picture opens its looks. Below are sections such as "Mind", "Personality", "Voice", "Behavior", "Computer", "Apps", "Goals and tasks", "Memory", "Files" and "Companion". ' +
+        'Changes save on their own. "Bring along" takes a Brick that is on with you, where visiting Bricks are allowed. "Delete Brick" is at the bottom.',
     apps:
         'Apps connect email, calendar, GitHub and many more. Connect one once, then choose which Bricks may use it. ' +
         'The "Apps" row on the Bricks page lists them. On a Brick\'s page, "Apps" sets what that Brick may do with each one: "Do" without asking, "Ask" first, or "Ignore". ' +
         'In a text chat you may link there as [Apps](#apps).',
     goals:
         'A Brick can keep a goal, keep watch, do something on a schedule or remind you; say it to it in its chat, in your own words. ' +
-        'The "Goals and tasks" row on the Bricks page, and on each Brick\'s page, shows them, with "Pause", "Resume", "Change" and "Run now". ' +
+        'The "Goals and tasks" row on the Bricks page shows them; scheduled ones have "Run now" and "Pause" or "Resume" there. Tap a goal to open it on its Brick\'s page, where it also has "Change". ' +
         'In a text chat you may link there as [Goals and tasks](#goals).',
     memory:
         'A Brick\'s page has "Memory": what it remembers about you, which only you see. "Forget" removes one thing and "Forget everything" starts fresh. Saying “forget that” in its chat works too.',
     computer:
-        'A Brick can have its own computer for jobs on websites and files. Its page has "Computer", where you can "Watch", "Take over" or "Stop".',
+        'A Brick can have its own computer for jobs on websites and files. Its page has "Computer": it has to be turned on there first. While it works you can "Watch" or "Stop"; when it waits for you, "Take over".',
     pages_and_files:
-        'A Brick makes pages, mini apps, documents and drawings in chat; they are kept in "Your artifacts", where you choose who can open each one. ' +
-        'Files it made and files you sent it are under "Files" on its page.',
+        'A Brick makes pages, mini apps, documents and drawings in chat. They are kept in "Your artifacts": open "You" in "Orbit", or "All your artifacts" in a chat\'s details. Open one and press "Share" to choose who can open it. ' +
+        'Files a Brick made and files you sent it are under "Files" on its page.',
     profile:
-        'Your own menu (your avatar in the bar) has "Edit your name", "Customize your avatar" and "Add companion". ' +
-        'Your profile as others see it is on "You" in "Orbit", and you edit it there.',
+        'Your own menu (your avatar, or three lines on a small screen) has "Edit your name", "Customize your avatar" and "Add companion"; a room may fix your name. ' +
+        'Your profile as others see it is on "You" in "Orbit", with "Edit profile".',
     usage_and_keys:
-        'The "Usage" row on the Bricks page shows what your Bricks used, and "Ask for more" is there. ' +
-        'To use your own AI key, open "Orbit", then "AI keys" in its menu.',
+        'The "Usage" row on the Bricks page shows what your Bricks used. When computer or App use runs low, "Ask for more" may show there. ' +
+        'To use your own AI key, open "Orbit", then "AI keys" in its menu, and add it; then on the Brick\'s page open "Mind" and choose it under "Runs on".',
     settings:
-        'Your own menu has "All settings" ("General", "Sound and video", "Notifications", "Keyboard"), "Edit cam / mic", "Report an issue" and "Log out".',
+        'Your own menu has "All settings" ("General", "Sound and video", "Notifications", and "Keyboard" on a computer) and "Edit cam / mic". "Report an issue" is there where the room has it set up, and "Log out" once signed in.',
 } as const;
 
 export type UniverseGuideTopic = keyof typeof TOPICS;
@@ -77,6 +78,7 @@ export function formatUniverseGuide(result: { topic?: string; guide?: string }):
     return (
         `${UNIVERSE_GUIDE_TOOL} (${result.topic}):\n${result.guide}\n` +
         'Answer with the few steps they need, in their language, using these names (their screen may show them translated). ' +
+        '"Orbit", Bricks, saved chats and friends need them to be signed in: a guest first presses "Login" in their own menu, and gets no [Apps](#apps) or [Goals and tasks](#goals) link. ' +
         'When you have a tool that does it, do it for them. When you do not, give the steps and never say you did it. ' +
         'What this does not cover, you do not know: say so rather than guess a button or a page.'
     );
