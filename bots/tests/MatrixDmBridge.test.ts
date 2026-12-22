@@ -5122,6 +5122,27 @@ describe('MatrixDmBridge cards for tools that ask first (#1657)', () => {
         expect(approvals.onPersonMessage).toHaveBeenCalledWith(BOT, ROOM, { uuid: 'uuid-alice', name: 'Alice', matrixUserId: ALICE, isGuest: false });
     });
 
+    it('hands on the words of a line said in a call (#2004)', async () => {
+        const said = (body: string) => ({ ...message(body), content: { msgtype: 'm.text', body, 'universe.spoken': { v: 1, turnId: 't1' } } });
+        deps.reply.mockResolvedValue({ text: 'ok', media: [] });
+        await bridge.onEvent(said('that is nice'));
+        expect(approvals.onPersonMessage).toHaveBeenCalledWith(BOT, ROOM, { uuid: 'uuid-alice', name: 'Alice', matrixUserId: ALICE, isGuest: false }, 'that is nice');
+        expect(deps.reply.mock.calls[0][4].outLoud).toBe(true);
+    });
+
+    it('keeps the mark of a line said in a call while it waits for a resting bot (#2004)', async () => {
+        const said = (body: string) => ({ ...message(body), content: { msgtype: 'm.text', body, 'universe.spoken': { v: 1, turnId: 't1' } } });
+        deps.reply.mockResolvedValue({ text: 'ok', media: [] });
+        const resting = { botId: BOT, name: 'Guide', enabled: false, aiProviderRef: 'p' };
+        deps.getBotConfig.mockResolvedValue(resting as never);
+        await bridge.onEvent(said('yes'));
+        deps.getBotConfig.mockResolvedValue({ ...resting, enabled: true } as never);
+        await bridge.checkWaiting();
+        // Answered late: no call hears it any more, and it still agrees to nothing
+        expect(deps.reply.mock.calls[0][4]).toMatchObject({ outLoud: true });
+        expect(deps.reply.mock.calls[0][4].spoken).toBeUndefined();
+    });
+
     it('starts a new request for a message before the bot answers it', async () => {
         const order: string[] = [];
         approvals.newRequest.mockImplementation(() => void order.push('count'));

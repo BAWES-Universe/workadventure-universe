@@ -1944,7 +1944,7 @@ export class AIService {
             memory?.instantCalls?.clear();
             forgetSettledStarts(memory?.computerStarts);
             // A question Brick asked before cancelling or stopping a job is answered by this message only, and only when it is a clear yes (checked in code); this turn's controls start clean
-            startControlTurn(memory?.computerControls, message);
+            startControlTurn(memory?.computerControls, message, memory?.dmSpoken === true);
             memory?.sharedUncertain?.clear();
             memory?.sharedInFlight?.clear();
             memory?.sentAgain?.clear();
@@ -4972,7 +4972,8 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
             if (!retry || !offersTryAgain(retry, said, previousAt)) return '';
             // The first turn after a report can be a question. Only an answer to that offer may stand for retry.
             const request = computerRequest(memory);
-            if (request.readOnly) return '';
+            // Said in a call: neither a "yes" nor a "try again" carries a job on (see computerRequest)
+            if (request.readOnly || request.spoken) return '';
             if (!request.retry) {
                 const previous = memory.conversationHistory.at(-2);
                 const latest = people.at(-1);

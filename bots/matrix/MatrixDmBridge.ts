@@ -219,7 +219,7 @@ export interface MatrixDmApprovals {
     /** A tap on a card. Never throws. */
     handleTap(botId: string, roomId: string, person: Asker, tap: ParsedTap): Promise<void>;
     /** The person wrote to the bot: remembered approvals last longer and cards still waiting for them close. Never throws. */
-    onPersonMessage(botId: string, roomId: string, person: Asker): Promise<void>;
+    onPersonMessage(botId: string, roomId: string, person: Asker, spoken?: string): Promise<void>;
     /** The person's message starts a new request: what the last one made no longer counts against it (#1662). Never throws. */
     newRequest?(botId: string, roomId: string, person: Asker): void;
 }
@@ -2731,7 +2731,10 @@ export class MatrixDmBridge implements MatrixEventHandler {
         }
         if (!catchUp) {
             // It never throws; a slow Orbit holds the answer back only for a moment (the cards close with the next message)
-            const closing = this.deps.approvals?.onPersonMessage(botId, event.room_id, asker);
+            // A line said in a call is handed on with its words: only a clear no closes a card with it (#2004)
+            const closing = callSpokenOf(content[CALL_SPOKEN_KEY])
+                ? this.deps.approvals?.onPersonMessage(botId, event.room_id, asker, String(content.body ?? ''))
+                : this.deps.approvals?.onPersonMessage(botId, event.room_id, asker);
             if (closing) await withinMs(closing, APPROVALS_WAIT_MS);
         }
         // The purge began while the cards were closing: nothing more is answered or written for this Brick
@@ -2917,9 +2920,11 @@ export class MatrixDmBridge implements MatrixEventHandler {
             }
             paidBegun = true;
             // A line the person said in a call, sent by their game into this chat (#2004)
-            const spokenTurn = catchUp ? undefined : callSpokenOf(content[CALL_SPOKEN_KEY])?.turnId;
+            const saidInCall = callSpokenOf(content[CALL_SPOKEN_KEY]);
+            const spokenTurn = catchUp ? undefined : saidInCall?.turnId;
             const reply = await this.deps.reply(botId, person, text, attachments, {
                 ...(spokenTurn ? { spoken: { turnId: spokenTurn, words: String(content.body ?? '') } } : {}),
+                ...(saidInCall ? { outLoud: true } : {}),
                 roomId: event.room_id,
                 ...(event.event_id ? { eventId: event.event_id } : {}),
                 // The moment of consent a start key carries (GPT's seventh and eighth notes, A2): the event's own time, and nothing else. An event with no time of its own, or one kept for a
@@ -3640,6 +3645,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
         // A forwarded message stays forwarded when it waits for a resting Brick: its words are still material, not the person's own
         const forwarded = forwardedOf(content);
         if (forwarded) kept[FORWARDED_KEY] = forwardedForKeeping(forwarded, WAITING_BODY_MAX);
+        // Words said in a call stay marked while they wait: answered later, they still agree to nothing (#2004)
+        if (callSpokenOf(content[CALL_SPOKEN_KEY])) kept[CALL_SPOKEN_KEY] = { v: 1 };
         if (typeof content[SEND_GROUP_KEY] === 'string') kept[SEND_GROUP_KEY] = sendGroupOf(content[SEND_GROUP_KEY]);
         const mark = sendMarkOf(content);
         if (mark) kept[SEND_TOTAL_KEY] = mark.total;

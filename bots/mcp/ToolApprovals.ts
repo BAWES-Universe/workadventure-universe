@@ -16,6 +16,7 @@
  * The card and where it sits are kept in this process; after a restart the saved action still takes its tap, and the card
  * is shown again as a new notice instead of being edited.
  */
+import { plainWords } from '../ai/ComputerTryAgain';
 import { isMailTool } from '../server/BrickAppAnswer';
 import { askEdit, askNotice, buildAsk, cardTitle, cardWords, outcomeOf, rememberOffer, resultLine, resultText, type AskAnswer, type AskDecision, type AskField, type CardFacts, type ParsedTap } from './ApprovalCard';
 import { acceptLine, fallbackLine, nameForLine, WORDS_SYSTEM, wordsPrompt, type Moment } from './NearbyWords';
@@ -1138,16 +1139,20 @@ export class ToolApprovals {
     /**
      * The person sent a message to the bot in this chat: their remembered approvals last another stretch, and a card still
      * waiting for them closes ("You typed something else, so nothing was done"). Another person's message never calls this.
+     * `spoken`: the words of a message said in a call (game #2004). Speech is picked up by the way, so the cards stay
+     * open unless the words are a clear no.
      * Never throws.
      */
-    async onPersonMessage(botId: string, roomId: string, person: Asker): Promise<void> {
+    async onPersonMessage(botId: string, roomId: string, person: Asker, spoken?: string): Promise<void> {
+        const closes = spoken === undefined || isClearNo(spoken);
         // A question card waiting for them is answered by what they wrote (#1661); their message goes on to the bot as it is
-        await this.deps.questions?.onPersonMessage(botId, roomId, person, 'typed');
+        if (closes) await this.deps.questions?.onPersonMessage(botId, roomId, person, spoken === undefined ? 'typed' : 'spoken');
         // The new message started a new request (`newRequest`) before this, by whoever got the message: it is not done here,
         // where a slow card redraw would clear the count of a reply that has already begun (#1662)
         const nearby = person.playerId !== undefined;
         const conversationKey = conversationKeyOf(roomId, nearby);
         void this.deps.orbit.touchGrants(botId, { requesterKey: person.uuid, conversationKey }).catch(() => undefined);
+        if (!closes) return;
         const waiting = [...this.cards.entries()].filter(([, card]) => card.waiting && card.botId === botId && card.roomId === roomId && card.person.uuid === person.uuid);
         for (const [, card] of waiting) card.closing = true;
         try {
@@ -1172,6 +1177,10 @@ export class ToolApprovals {
 }
 
 /* -------------------------------------- helpers -------------------------------------- */
+
+/** A whole line that only says no or cancel, in the words of plainWords (ComputerTryAgain). */
+const CLEAR_NO = /^(?:(?:oh|ah|um|uh) )?(?:no|nope|nah|cancel|stop|never mind|nevermind|forget it|don t|dont|do not|لا|الغ|الغي|الغه|الغيه|وقف|اوقف|بلاش)(?: (?:no|not now|thanks|thank you|please|pls|cancel|stop|don t|dont|it|that|this|the card|do it|do that|send it|send that|الغ|الغي|الغه|الغيه|شكرا|لو سمحت|ترسل|ترسله|ترسلها|تسوي|تسويه))*$/;
+const isClearNo = (words: string): boolean => CLEAR_NO.test(plainWords(words).trim());
 
 /** A direct message's room, or a bubble's space: a card belongs to one or the other, never both. */
 const conversationKeyOf = (roomId: string, nearby = false) => `${nearby ? 'near' : 'dm'}:${roomId}`;

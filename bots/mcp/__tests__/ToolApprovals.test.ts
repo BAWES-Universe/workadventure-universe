@@ -863,6 +863,24 @@ describe('typing something else', () => {
         expect(ended.map((card) => card.answer)).toEqual([{ typed: true }, { typed: true }]);
     });
 
+    it('leaves the cards open for what is said in a call, unless it is a clear no (#2004)', async () => {
+        await s.approvals.propose(input());
+        for (const words of ['Yes.', 'ok', 'what time is it', 'no wait, send it to Ali instead', 'cancel the meeting on Friday']) {
+            await s.approvals.onPersonMessage('b1', ROOM, SARA, words);
+        }
+        expect(s.orbit.actions.get('act_1')!.closedReason).not.toBe('superseded');
+        expect(s.run).not.toHaveBeenCalled();
+        await s.approvals.onPersonMessage('b1', ROOM, SARA, 'No, cancel it.');
+        expect(s.orbit.actions.get('act_1')!.closedReason).toBe('superseded');
+        expect(s.run).not.toHaveBeenCalled();
+    });
+
+    it.each(['no', 'Nope, thanks.', 'Cancel that', "Don't send it", 'never mind', 'لا', 'لا ترسل', 'ألغِ'])('takes "%s" said out loud as a no', async (words) => {
+        await s.approvals.propose(input());
+        await s.approvals.onPersonMessage('b1', ROOM, SARA, words);
+        expect(s.orbit.actions.get('act_1')!.closedReason).toBe('superseded');
+    });
+
     it('does not fold a repeated call into a card that is being closed because the person wrote again', async () => {
         await s.approvals.propose(input());
         const real = s.orbit.supersede.bind(s.orbit);
