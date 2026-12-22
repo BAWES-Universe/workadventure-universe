@@ -24,6 +24,7 @@ import { tooLongOf, withStepsAsText, type ReplySteps } from '../replySteps';
 import { resolveVisionSupport } from './visionModels';
 import * as Sentry from '@sentry/node';
 import { providerFailureLine } from '../../utils/sanitizedError';
+import { endedWhole } from '../replyEnding';
 
 const ANTHROPIC_VERSION = '2023-06-01';
 
@@ -523,6 +524,7 @@ export class AnthropicProvider implements AIProvider {
                     // A refusal is Claude's answer to one message, not a problem with the key, so it is a 400 (not counted against the key)
                     ...(refused ? { errorStatus: 400 } : {}),
                     truncated: stopReason === 'max_tokens',
+                    whole: streamEnded && endedWhole(stopReason),
                 },
             };
         } catch (error: any) {

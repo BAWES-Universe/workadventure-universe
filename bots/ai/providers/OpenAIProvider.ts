@@ -17,6 +17,7 @@ import * as Sentry from '@sentry/node';
 import { providerFailureLine } from '../../utils/sanitizedError';
 import { asChatResponse, requiresResponses, responsesBody, responsesStream } from './openAIResponses';
 import { stepMessages, tooLongOf, type ReplySteps } from '../replySteps';
+import { endedWhole } from '../replyEnding';
 
 /**
  * True only for OpenAI's own API. The prompt-cache hints below are OpenAI
@@ -645,6 +646,7 @@ export class OpenAIProvider implements AIProvider {
                     latency,
                     error: !streamEnded && !finishReason,
                     truncated: finishReason === 'length',
+                    whole: endedWhole(finishReason),
                     ...(finishReason ? { finishReason } : {}),
                 },
             };

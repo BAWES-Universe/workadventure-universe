@@ -89,6 +89,17 @@ describe('Stop in a chat with a Brick', () => {
         expect(run.deps.reply).toHaveBeenCalledTimes(1);
     });
 
+    it('reaches the reply when the Stop arrives at another bot server', async () => {
+        const run = await started();
+        const other = makeBridge(async () => ({ text: '', media: [] }));
+        (other.deps as any).rooms.tellReplyStopped = vi.fn(async (roomId: string, sender: string) => void run.bridge.stopReply(roomId, sender));
+
+        other.bridge.seen(stop(ALICE));
+        expect(run.signal().aborted).toBe(true);
+        run.release({ text: '', media: [], stopped: true });
+        await run.done;
+    });
+
     it('does nothing once the reply is over', async () => {
         const run = await started();
         run.release({ text: 'Done.', media: [] });

@@ -139,7 +139,7 @@ import { UsageLedger, priceMetadata, type TurnCost } from './pricing/ledger';
 import { buildRecentFilesLine, buildSystemPromptWithEnds, visitingRule } from './systemPrompt';
 import type { FileStore, MadeWith } from '../services/ChatFiles';
 import { cutOffWriteProblem, replyProblem, refusalReason } from './replyProblem';
-import { draftIdIn, MemoryDraftStore, newDraftTurn, progressOf, unfinishedLine, unfinishedNote, withDraftLock, type DraftStore, type DraftTurn } from './ArtifactDrafts';
+import { draftIdIn, MemoryDraftStore, newDraftTurn, progressOf, unfinishedLine, unfinishedNote, withDraftLock, type DraftStore, type DraftTurn, mayNameTo } from './ArtifactDrafts';
 import { detectLanguage } from '../matrix/BotStatusNotes';
 import { KeyFailureRuns } from './keyFailureRuns';
 import { RefusalRuns, failReasonOf, isRefusal, modelNameOf, providerLabelOf, type KeyFailure } from './keyRefusal';
@@ -164,6 +164,7 @@ import {
     STILL_CUT_OFF_BOTH_SAID,
     STILL_CUT_OFF_FILE_SAID,
     STILL_CUT_OFF_SAID,
+    brokeOffSaid,
     NOTHING_SAVED_LINE,
     claimsArtifactSaved,
     nothingSavedRetryMessage,
@@ -173,6 +174,7 @@ import {
 import { MAX_OUTGOING_MEDIA_BYTES, type BotPlayerMemory, type PendingMedia } from '../memory/ConversationMemory';
 import { FINISH_REVIEW_TOOL, KEEP_NOTE_TOOL, READ_REVIEW_TOOL, START_REVIEW_TOOL } from './FileReviewTools';
 import { FIND_FILES_TOOL, OPEN_FILE_TOOL, SEND_AGAIN_TOOL, fileToolDefinitions, formatFileResult, isFileTool, runFileTool } from './FileTools';
+import { neededClosing } from './replyEnding';
 import { MAKE_FILE_CUT_OFF_MESSAGE, MAKE_FILE_TOOL, formatMakeFileResult, isMakeFileTool, makeFileToolDefinition, runMakeFile, type BuiltFile } from './MakeFileTool';
 import { uploadAttachmentWithLink } from '../matrix/uploadAttachment';
 import { appActionMakesFiles, appFileLinksOf, fileLinksOf } from './ToolFileLinks';
@@ -231,6 +233,8 @@ const PERSON_BACK_WAIT_MS = 1500;
  */
 interface OwedWrite {
     tool: 'make' | 'change' | 'file';
+    /** The reply broke off (or the provider did not finish it) rather than running out of room. */
+    broke?: boolean;
     id?: string;
     name?: string;
 }
@@ -261,6 +265,17 @@ function madeUpFor(owed: OwedWrite, saved: { tool: OwedWrite['tool']; ids: strin
 /** The provider's reply stopped before it was whole: the connection broke, or the provider ended it without the model finishing. */
 function brokeOff(meta: AIStreamChunk['metadata']): boolean {
     return !!meta && (meta.error === true || meta.finishReason === 'content_filter' || meta.finishReason === 'insufficient_system_resource');
+}
+
+/** Why a write (an artifact or a file) is not made from a call: cut off at the length limit (true), or its reply or arguments are not whole ('broke'). */
+function writeCutOf(args: unknown, replyCutOff: boolean | 'broke', replyNotWhole: boolean): boolean | 'broke' {
+    return replyCutOff || (replyNotWhole || neededClosing(args) ? 'broke' : false);
+}
+
+/** True when every write a turn still owes was lost to a reply that broke off, none to the length limit. */
+function brokeOnly(cut: { artifactOwed?: OwedWrite[]; fileOwed?: OwedWrite[] }): boolean {
+    const owed = [...(cut.artifactOwed ?? []), ...(cut.fileOwed ?? [])];
+    return owed.length > 0 && owed.every((one) => one.broke === true);
 }
 
 /** Which cut-off writes a turn ended with nothing to show for: an artifact, a file, or both. */
@@ -1577,6 +1592,14 @@ export class AIService {
         if (hearing && personSaid && !isRetry) this.privateAnswers.answered(botId, hearing.spaceName, playerId, false);
         // The reply that ended the turn was held back and dropped: it could only have been a success story for a file that was never saved
         // (the provider said it was cut off), so the person never reads it. One try in parts, and a plain line if that is not saved either.
+        // A reply that broke off (the provider did not finish it) is not made again on the person's behalf: that is another paid call nobody asked for. They are told, and can ask again.
+        if (cutOff.dropped && !abortSignal?.aborted && !done.metadata?.error && brokeOnly(cutOff)) {
+            console.warn(`[AIService] Bot ${botId}'s reply broke off while writing and nothing was saved; saying so`);
+            yield { content: `${said.trim() ? '\n\n' : ''}${brokeOffSaid(cutOff, arabic)}`, done: false };
+            hearing?.botClient.releaseSpeech(hearing.spaceName, playerId);
+            yield done;
+            return;
+        }
         if (cutOff.dropped && !abortSignal?.aborted && !done.metadata?.error) {
             const wrote = { artifact: cutOff.artifact ?? false, file: cutOff.file ?? false };
             console.warn(`[AIService] Bot ${botId} wrote ${wrote.artifact && wrote.file ? 'an artifact and a file' : wrote.file ? 'a file' : 'an artifact'} that was cut off and nothing came of it; making it again in parts once, whatever the reply said`);
@@ -1613,7 +1636,9 @@ export class AIService {
                     const lines = [missing.artifact ? NOTHING_SAVED_LINE : '', missing.file ? NO_FILE_SENT_LINE : ''].filter(Boolean).join(' ');
                     if ((missing.artifact || missing.file) && !chunk.metadata?.error && !abortSignal?.aborted) {
                         const sentence = missing.artifact && missing.file ? STILL_CUT_OFF_BOTH_SAID : missing.file ? STILL_CUT_OFF_FILE_SAID : STILL_CUT_OFF_SAID;
-                        yield { content: again.dropped ? `${sentence}\n\n${lines}` : `\n\n${lines}`, done: false };
+                        // A second try that broke off is not told as "too long for one reply"
+                        const brokeAgain = again.dropped && brokeOnly(again);
+                        yield { content: brokeAgain ? brokeOffSaid(missing, arabic) : again.dropped ? `${sentence}\n\n${lines}` : `\n\n${lines}`, done: false };
                     }
                     hearing?.botClient.releaseSpeech(hearing.spaceName, playerId);
                     // The second try's provider failed, but the first answer had already made something that waits to go with this reply (a file, a card, a computer job's line):
@@ -2284,7 +2309,7 @@ export class AIService {
                     // What waits from an earlier visit stays waiting while other people are here (#1993)
                     options?.shared || options?.onlyForThem ? '' : this.conversationMemory.getPendingMediaNotice(botId, playerId),
                     artifactsEnabled() ? turnMediaNotice(turnMedia) : '',
-                    artifactsEnabled() && !options?.onlyForThem ? await this.unfinishedNoteFor(botId, playerId, botClient, spaceName, options?.shared === true) : '',
+                    artifactsEnabled() && !options?.onlyForThem ? await this.unfinishedNoteFor(botId, playerId, botClient, spaceName, options?.shared ? options.present ?? [SOMEONE_UNKNOWN] : undefined) : '',
                     // A person's own first Brick, in their direct messages: it can make Bricks, and what it already suggested (#1996)
                     channel === 'dm' && botId && playerId !== undefined ? await this.brickNoteFor(botId, playerId, adminApiService) : '',
                     // A person's own Brick can lead them to connect an App (game #2001)
@@ -2941,7 +2966,7 @@ export class AIService {
                                 // A note to the Universe team says which of these steps it is about and how it ended (recorded as the round ends)
                                 apps: toolServerMap,
                                 offered: new Set((tools as Array<{ function?: { name?: string } }>).map((tool) => tool.function?.name ?? '').filter(Boolean)),
-                            }, computerTurn, turn ? (turn.drafts ??= newDraftTurn()) : undefined);
+                            }, computerTurn, turn ? (turn.drafts ??= newDraftTurn()) : undefined, roundMeta?.whole === false);
                             // Every write, saved or not, with what the call cost: never the file's text or the conversation (#2346)
                             for (const tr of toolResults) {
                                 if (!writesArtifact(tr.name) && tr.name !== MAKE_FILE_TOOL) continue;
@@ -3021,8 +3046,9 @@ export class AIService {
                                         else turn.artifactOwed = (turn.artifactOwed ?? []).filter((owed) => !madeUpFor(owed, saved));
                                     } else if (tr.result?.cutOff === true) {
                                         // A write cut off after an earlier save in the same turn still left that write undone
-                                        if (isFile) turn.fileOwed = [...(turn.fileOwed ?? []), owedOf(tool, args)];
-                                        else turn.artifactOwed = [...(turn.artifactOwed ?? []), owedOf(tool, args)];
+                                        const owed = { ...owedOf(tool, args), ...(tr.result.broke === true ? { broke: true } : {}) };
+                                        if (isFile) turn.fileOwed = [...(turn.fileOwed ?? []), owed];
+                                        else turn.artifactOwed = [...(turn.artifactOwed ?? []), owed];
                                     }
                                 }
                             }
@@ -4959,17 +4985,17 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
     }
 
     /** Whose draft a turn may reach: this person's, with this bot, in this kind of chat. */
-    private draftScope(botId: string, playerId: number, person: { identifier?: string | null }, chat: { kind: string }): string {
-        return `${botId}|${person.identifier || `player-${playerId}`}|${chat.kind}`;
+    private draftScope(botId: string, person: { identifier?: string | null }, chat: { kind: string }): string {
+        return `${botId}|${person.identifier}|${chat.kind}`;
     }
 
     /** The line about their unfinished files for the end of the prompt; empty when there are none, or they can't be read. */
-    private async unfinishedNoteFor(botId: string, playerId: number, botClient?: BotClient, spaceName?: string, others = false): Promise<string> {
+    private async unfinishedNoteFor(botId: string, playerId: number, botClient?: BotClient, spaceName?: string, present?: readonly string[]): Promise<string> {
         try {
             const who = this.chatCallFor(botId, playerId, botClient, spaceName);
-            if (!who) return '';
-            const drafts = await this.artifactDrafts.list(this.draftScope(botId, playerId, who.person, who.chat));
-            return unfinishedNote(others ? drafts.filter((draft) => draft.shared) : drafts);
+            if (!who?.person.identifier) return '';
+            const drafts = await this.artifactDrafts.list(this.draftScope(botId, who.person, who.chat));
+            return unfinishedNote(drafts.filter((draft) => mayNameTo(draft, present)));
         } catch {
             // Never in the way of the reply
             return '';
@@ -4980,13 +5006,14 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
      * A write that was cut off or broke off ends a draft's writing for this reply: the same call would only fail the same way.
      * True when a draft was being written, so what is written is kept and the model is told to stop rather than start over.
      */
-    private async stopDrafts(raw: unknown, turn: DraftTurn, where: { botClient?: BotClient; spaceName?: string; botId?: string; playerId?: number }): Promise<boolean> {
-        const { botId, playerId, botClient, spaceName } = where;
+    private async stopDrafts(raw: unknown, turn: DraftTurn, where: { botClient?: BotClient; spaceName?: string; botId?: string; playerId?: number; present?: readonly string[] }): Promise<boolean> {
+        const { botId, playerId, botClient, spaceName, present } = where;
         const id = draftIdIn(raw);
         if (id && !turn.open.has(id) && botId && playerId !== undefined) {
             const who = this.chatCallFor(botId, playerId, botClient, spaceName);
-            const draft = who ? (await this.artifactDrafts.list(this.draftScope(botId, playerId, who.person, who.chat)).catch(() => [])).find((one) => one.id === id) : undefined;
-            if (draft) turn.open.set(id, progressOf(draft));
+            const draft = who?.person.identifier ? (await this.artifactDrafts.list(this.draftScope(botId, who.person, who.chat)).catch(() => [])).find((one) => one.id === id) : undefined;
+            // Never named in front of someone who was not there when it was started
+            if (draft && mayNameTo(draft, present)) turn.open.set(id, progressOf(draft));
         }
         for (const open of turn.open.keys()) turn.stopped.add(open);
         return turn.open.size > 0;
@@ -6075,10 +6102,14 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         }
 
         const limits = this.limitsFor(botId);
-        const scope = this.draftScope(botId, playerId, person, chat);
+        const scope = this.draftScope(botId, person, chat);
+        // With nothing lasting to know them by (a player number is another person's tomorrow), nothing unfinished is kept
+        const known = !!person.identifier;
         // One draft step at a time: two parts written in one round must not overwrite each other
         const run = await withDraftLock(scope, () => runArtifactTool(name, args, {
-            ...(where.drafts ? { drafts: { store: this.artifactDrafts, scope, turn: where.drafts } } : {}),
+            ...(where.drafts && known ? { drafts: { store: this.artifactDrafts, scope, turn: where.drafts } } : {}),
+            ...(where.drafts && !known ? { noDrafts: true } : {}),
+            present,
             admin,
             botId,
             person,
@@ -6166,7 +6197,9 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         /** Where this reply's tools came from (its Apps, and the tools it was offered), to record each step for a note. */
         reportSources?: StepSources,
         computerTurn?: ComputerRequest,
-        draftTurn?: DraftTurn
+        draftTurn?: DraftTurn,
+        /** The provider did not end that reply the ordinary way (see endedWhole): no artifact or file is written from it. */
+        replyNotWhole = false
     ): Promise<Array<{ id: string; name: string; result: any; endedAt?: number; gitHubSent?: true }>> {
         // What this reply sends goes to its person alone unless other people read the reply (#1993)
         const only = present === undefined ? playerId : undefined;
@@ -6524,10 +6557,13 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                     case 'change_artifact':
                     case 'read_artifact':
                     case 'list_artifacts':
-                        if (replyCutOff && writesArtifact(toolCall.name)) {
-                            const drafting = draftTurn ? await this.stopDrafts(toolCall.arguments, draftTurn, { botClient, spaceName, botId, playerId }) : false;
-                            result = artifactCutOffResult(replyCutOff === 'broke', drafting);
-                            break;
+                        if (writesArtifact(toolCall.name)) {
+                            const cut = writeCutOf(toolCall.arguments, replyCutOff, replyNotWhole);
+                            if (cut) {
+                                const drafting = draftTurn ? await this.stopDrafts(toolCall.arguments, draftTurn, { botClient, spaceName, botId, playerId, present }) : false;
+                                result = artifactCutOffResult(cut === 'broke', drafting);
+                                break;
+                            }
                         }
                         result = await this.runArtifactToolCall(
                             toolCall.name,
@@ -6539,8 +6575,9 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                     case MAKE_FILE_TOOL:
                         // A reply cut off at its length cap can end inside the file's text, and the cut arguments are mended before they are read: a file
                         // that may be cut short is never sent as complete
-                        if (replyCutOff) {
-                            result = { error: MAKE_FILE_CUT_OFF_MESSAGE, cutOff: true, ...(replyCutOff === 'broke' ? { broke: true } : {}) };
+                        const fileCut = writeCutOf(toolCall.arguments, replyCutOff, replyNotWhole);
+                        if (fileCut) {
+                            result = { error: MAKE_FILE_CUT_OFF_MESSAGE, cutOff: true, ...(fileCut === 'broke' ? { broke: true } : {}) };
                             break;
                         }
                         result = await this.runMakeFileToolCall(

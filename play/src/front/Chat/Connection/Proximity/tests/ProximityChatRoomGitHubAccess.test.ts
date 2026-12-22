@@ -192,6 +192,17 @@ describe("ProximityChatRoom GitHub card (permission card, 7 Dec 2026)", () => {
         expect(cards()).toEqual([]);
     });
 
+    it("marks the Stop button's line, so the bot stops by the mark and never by the words (#2346)", async () => {
+        await room.sendBotStop("Stop");
+        room.sendMessage("Stop");
+        const ids = vi
+            .mocked(fake.space.emitPublicMessage)
+            .mock.calls.map(([sent]) => (sent as unknown as { spaceMessage: { id: string } }).spaceMessage.id);
+        expect(ids[0].startsWith("universe-stop-")).toBe(true);
+        // Typed by hand it is an ordinary line, judged as before
+        expect(ids[1].startsWith("universe-stop-")).toBe(false);
+    });
+
     it("sends a card's words only while a bubble is joined: with none they are refused, never shown as said", async () => {
         await expect(room.sendMessageTracked("Carry on")).resolves.toBeUndefined();
         expect(fake.space.emitPublicMessage).toHaveBeenCalledTimes(1);

@@ -1,6 +1,7 @@
 import type { AIStreamChunk, AIUsageDetail, ToolCall } from '../types';
 import { refusalReason } from '../replyProblem';
 import { tooLongOf } from '../replySteps';
+import { endedWhole } from '../replyEnding';
 
 // Inputs and outputs of the Responses wire adapter. AIService still sees its ordinary stream and ReplySteps.
 type Wire = Record<string, any>;
@@ -259,7 +260,7 @@ export async function* responsesStream(
                     ...(reason === 'tool_calls' ? { reasoning: replayOf(output) } : {}),
                     metadata: {
                         tokensUsed: usage.total_tokens, promptTokens: usage.prompt_tokens, completionTokens: usage.completion_tokens,
-                        ...readDetail(usage), latency: Date.now() - start, finishReason: reason, error: reason === 'error', truncated: reason === 'length',
+                        ...readDetail(usage), latency: Date.now() - start, finishReason: reason, error: reason === 'error', truncated: reason === 'length', whole: endedWhole(reason),
                         ...failure,
                     },
                 };

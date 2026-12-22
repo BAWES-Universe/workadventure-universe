@@ -419,3 +419,54 @@ describe('a reply the person stopped (#2346)', () => {
         expect(fields.at(-1)).toMatchObject({ state: 'stopped', byPerson: true });
     });
 });
+
+describe('a direct reply the person stopped (#2346)', () => {
+    async function stopped(during: (held: Record<string, unknown>) => void) {
+        const abort = new AbortController();
+        const fields: StepsField[] = [];
+        let dm: any;
+        dm = await service(async function* (...args: unknown[]) {
+            yield { content: '', done: false, reset: true, toolSteps: [start] };
+            during(dm.conversationMemory.getMemory(BOT, args[1] as number));
+            yield { content: 'Half of an ans', done: false };
+            abort.abort();
+        } as never);
+        const reply = await dm.replyNow(BOT, person, 'hello', [], {
+            roomId: '!room',
+            signal: abort.signal,
+            onSteps: async (field: StepsField) => void fields.push(JSON.parse(JSON.stringify(field))),
+        });
+        return { reply, field: fields.at(-1) as StepsField };
+    }
+
+    it('says nothing at all when nothing was done', async () => {
+        const { reply, field } = await stopped(() => undefined);
+        expect(reply).toMatchObject({ stopped: true, text: '', media: [] });
+        expect(field.state).toBe('stopped');
+    });
+
+    it('still tells of a computer job that is running, and confirms it only once those words are delivered', async () => {
+        const deliver = vi.fn(async () => undefined);
+        const { reply } = await stopped((held) => {
+            held.computerConfirmations = { tell: () => ['Still running: Book the flight.'], deliver, size: 1 };
+        });
+        expect(reply.stopped).toBe(true);
+        expect(reply.text).toBe('Still running: Book the flight.');
+        expect(deliver).not.toHaveBeenCalled();
+        reply.keep('$event');
+        expect(deliver).toHaveBeenCalledWith('$event');
+    });
+
+    it('still sends a saved file and the line for a Brick it made, and drops what was only suggested', async () => {
+        const made = { kind: 'made', id: 'b1', name: 'Scout', line: 'Finds things', look: [], made: true };
+        const { reply } = await stopped((held) => {
+            held.pendingArtifacts = [{ id: 'art-1', title: 'Board', kind: 'app', version: 1 }];
+            held.pendingBricks = [made, { kind: 'offer', topic: 'mail' }];
+            held.pendingNewJob = { title: 'Another job', ask: true };
+        });
+        expect(reply.text).toContain('Scout');
+        expect(reply.bricks).toEqual([made]);
+        expect(reply.artifacts).toHaveLength(1);
+        expect(reply.newJob).toBeUndefined();
+    });
+});

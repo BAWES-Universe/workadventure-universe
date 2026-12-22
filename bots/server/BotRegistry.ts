@@ -15,6 +15,7 @@ const SHUTDOWN_WAIT_MS = 3_000;
 
 /** Where bot servers tell each other that a Brick changed (#1996). */
 const BRICK_CHANGED_CHANNEL = 'bots:brick-changed';
+const REPLY_STOPPED_CHANNEL = 'bots:reply-stopped';
 
 /** Where the files of a send that was answered with what had come are noted: for ONE bot, chat, person and send, so another chat that happens to use the same send name is never touched. */
 function answeredKey(botId: string, roomId: string, sender: string, group: string): string {
@@ -373,15 +374,33 @@ export class BotRegistry {
     }
 
     /**
-     * Hear what other bot servers say about Bricks that changed. Messages come on a connection of their own, as Redis
+     * A Stop for a direct reply reached this server, which is not making that reply (#2346): told to the others, so the one that is
+     * can end it. Without Redis this is a no-op: this server is then the only one.
+     */
+    async tellReplyStopped(roomId: string, sender: string): Promise<void> {
+        if (!isUp(this.redis)) return;
+        await this.redis.publish(REPLY_STOPPED_CHANNEL, JSON.stringify({ roomId, sender, from: this.serverId }));
+    }
+
+    /**
+     * Hear what other bot servers say about Bricks that changed, and about replies that were stopped. Messages come on a connection of their own, as Redis
      * asks of one that listens; this server's own messages are skipped, as it already acted on them. Without Redis
      * there is nothing to hear.
      */
-    async onBrickChanged(heard: (botId: string, ownerId: string) => void): Promise<void> {
+    async onBrickChanged(heard: (botId: string, ownerId: string) => void, stopped?: (roomId: string, sender: string) => void): Promise<void> {
         if (!this.redis || this.brickListener) return;
         const listener = this.redis.duplicate();
         listener.on('error', (err) => console.error('[BotRegistry] Redis error (Brick changes):', err));
         this.brickListener = listener;
+        const onStop = (message: string) => {
+            try {
+                const said = JSON.parse(message) as { roomId?: unknown; sender?: unknown; from?: unknown };
+                if (said.from === this.serverId || typeof said.roomId !== 'string' || typeof said.sender !== 'string') return;
+                stopped?.(said.roomId, said.sender);
+            } catch (err) {
+                console.warn('[BotRegistry] Ignored a stopped reply that could not be read:', err);
+            }
+        };
         const onMessage = (message: string) => {
             try {
                 const said = JSON.parse(message) as { botId?: unknown; ownerId?: unknown; from?: unknown };
@@ -394,7 +413,11 @@ export class BotRegistry {
         try {
             // node-redis keeps trying to connect for as long as Redis is away, so an unbounded wait would hold up whoever starts this:
             // connecting and subscribing are held to one deadline (a SUBSCRIBE that is never answered would leave the listener set for good)
-            if (!(await inTime(listener.connect().then(() => listener.subscribe(BRICK_CHANGED_CHANNEL, onMessage)), this.brickListenerConnectMs))) {
+            const subscribed = listener
+                .connect()
+                .then(() => listener.subscribe(BRICK_CHANGED_CHANNEL, onMessage))
+                .then(() => (stopped ? listener.subscribe(REPLY_STOPPED_CHANNEL, onStop) : undefined));
+            if (!(await inTime(subscribed, this.brickListenerConnectMs))) {
                 throw new Error('Redis did not answer for the Brick changes in time');
             }
         } catch (err) {

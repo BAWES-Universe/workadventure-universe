@@ -4,6 +4,7 @@
  * versions and who may open or change each one (see docs/bots/ARTIFACTS.md in Orbit); the bot server only calls it and
  * puts a card in the chat. What a tool returns never holds the address of a file, so the media interceptors leave it alone.
  */
+import { createHash } from 'crypto';
 import type {
     AdminApiService,
     ArtifactCall,
@@ -17,6 +18,7 @@ import type {
 } from '../server/AdminApiService';
 import { ArtifactCallError, isUnknownField } from '../server/AdminApiService';
 import { ASK_IN_PRIVATE } from './PrivateAnswers';
+import { SOMEONE_UNKNOWN } from '../memory/Heard';
 import { MediaFetchError, fetchMedia, mediaFileName, type TurnMedia } from './ArtifactMedia';
 import { FIND_FILES_TOOL } from './FileTools';
 import {
@@ -30,6 +32,7 @@ import {
     type ArtifactDraft,
     type DraftStore,
     type DraftTurn,
+    mayNameTo,
 } from './ArtifactDrafts';
 
 export const MAKE_ARTIFACT_TOOL = 'make_artifact';
@@ -269,12 +272,18 @@ export interface ArtifactContext {
      * the chat shares with all of them. Never a "Just you", and nothing the person has in another chat.
      */
     everyoneHere?: boolean;
+    /** Who those other people are, for what a draft started among some of them may be named to. */
+    present?: readonly string[];
+    /** No draft can be kept for this person (there is nothing lasting to know them by), so a file is written in one call. */
+    noDrafts?: boolean;
     /** How long a make or a change may take to save, from the super admin's "Time to save" (Orbit #666). */
     saveTimeoutMs?: number;
     /** This turn's songs, images and videos the page may carry (#1510), and how much they may come to together. */
     media?: { turn: readonly TurnMedia[]; maxBytes: number; fetch?: typeof fetch };
     /** Files written in parts (#2346): where the unfinished ones are kept, whose they are, and what this reply did with them. */
     drafts?: { store: DraftStore; scope: string; turn: DraftTurn };
+    /** Told the text of a make or a change just before Orbit is asked to save it. */
+    sending?: (text: string) => Promise<void>;
 }
 
 export interface ArtifactToolRun {
@@ -438,6 +447,14 @@ export function cutOffStepDone(name: string): string {
 
 /** What the chat says when the second try, built in parts, was cut off too: the fixed words that stand in for whatever the model wrote. */
 export const STILL_CUT_OFF_SAID = "I couldn't finish it: it was too long for one reply, even in parts.";
+
+/** What the chat says when the reply broke off while writing and nothing was saved or sent: fixed words, in Arabic for an Arabic message. */
+export function brokeOffSaid(missing: { artifact?: boolean; file?: boolean }, arabic: boolean): string {
+    const lines = arabic
+        ? ['انقطع الرد قبل أن يكتمل.', missing.artifact ? 'لم يُحفظ إصدار جديد.' : '', missing.file ? 'لم يُرسل أي ملف.' : '']
+        : ['The reply broke off before it was finished.', missing.artifact ? NOTHING_SAVED_LINE : '', missing.file ? NO_FILE_SENT_LINE : ''];
+    return lines.filter(Boolean).join(' ');
+}
 
 /** The same for a file (make_file) cut off at the length limit: what the chat says, and the retry. Nothing was sent, so nothing is claimed. */
 export const NO_FILE_SENT_LINE = 'No file was sent.';
@@ -679,12 +696,90 @@ function missed(context: ArtifactContext, id: string, why: string): ArtifactTool
     return { result: { error: `${why} Stop writing this file now: the parts already written are kept. Say in one short line that it isn't finished.` } };
 }
 
+const hashOf = (text: string): string => createHash('sha256').update(text.replace(/\r\n/g, '\n').trim()).digest('hex');
+const titleOf = (title: string): string => title.replace(/\s+/g, ' ').trim().toLowerCase();
+
+/**
+ * The version a save that was never answered did make, if it did (Orbit takes no key that would make asking twice safe): the artifact
+ * the draft changes, or one in this chat with the same title and kind, holding the very text that was sent. 'unknown' when Orbit can't
+ * be asked: then nothing is saved again.
+ */
+async function savedAlready(draft: ArtifactDraft, context: ArtifactContext): Promise<{ artifact: ArtifactSummary; version: number } | null | 'unknown'> {
+    const { list, reach } = reachOf(context);
+    const same = async (id: string) => {
+        const read = await context.admin.readArtifact(id, reach);
+        return hashOf(read.content) === draft.sent!.text ? { artifact: read.artifact, version: read.version.number } : null;
+    };
+    try {
+        if (draft.of) {
+            const changed = await same(draft.of.id);
+            if (changed) return changed;
+        }
+        const listed = await context.admin.listArtifactsInChat(list);
+        const alike = listed.artifacts.filter(
+            (one) => one.kind === draft.kind && titleOf(one.title) === titleOf(draft.title) && (!draft.of || one.copiedFromId === draft.of.id)
+        );
+        for (const one of alike.slice(0, 5)) {
+            const found = await same(one.id);
+            if (found) return found;
+        }
+        return null;
+    } catch (error) {
+        console.warn('[ArtifactDrafts] Could not check whether a draft was already saved:', error instanceof Error ? error.message : error);
+        return 'unknown';
+    }
+}
+
+/** What a draft that changes an artifact is told when that artifact moved on while it was being written. */
+async function movedOn(draft: ArtifactDraft, context: ArtifactContext): Promise<string | undefined> {
+    if (!draft.of) return undefined;
+    try {
+        const now = (await context.admin.readArtifact(draft.of.id, reachOf(context).reach)).version.number;
+        if (now === draft.of.baseVersion) return undefined;
+        return `The artifact changed while this was being written and is on version ${now} now. Read it with read_artifact (id ${draft.of.id}), then send the whole file, with both changes in it, in content with baseVersion ${now} to id ${draft.id}.`;
+    } catch {
+        return undefined;
+    }
+}
+
 /** Saves a draft with no part left as one version, or keeps it for another try when Orbit says no. */
 async function saveDraft(draft: ArtifactDraft, context: ArtifactContext): Promise<ArtifactToolRun> {
     const drafts = context.drafts!;
+    const keep = async (why: string): Promise<ArtifactToolRun> => {
+        await drafts.store.save(drafts.scope, draft);
+        drafts.turn.open.set(draft.id, progressOf(draft));
+        return missed(context, draft.id, why);
+    };
+    const finished = async (run: ArtifactToolRun): Promise<ArtifactToolRun> => {
+        await drafts.store.remove(drafts.scope, draft.id);
+        drafts.turn.open.delete(draft.id);
+        return { result: { ...run.result, finishedDraft: draft.id }, card: run.card };
+    };
+    if (draft.sent) {
+        const landed = await savedAlready(draft, context);
+        if (landed === 'unknown') return keep("Couldn't check whether it is already saved, so it wasn't saved again.");
+        if (landed) {
+            const card = cardOf(landed.artifact, landed.version);
+            const changedSince = hashOf(draft.content) !== draft.sent.from;
+            return finished({
+                result: {
+                    success: true,
+                    id: card.id,
+                    title: card.title,
+                    version: card.version,
+                    ...(changedSince ? { note: `It was already saved, without what you just sent. Make that change with change_artifact on id ${card.id}.` } : {}),
+                },
+                card,
+            });
+        }
+    }
     const finishing: ArtifactContext = {
         ...context,
         drafts: undefined,
+        sending: async (text) => {
+            draft.sent = { text: hashOf(text), from: hashOf(draft.content) };
+            await drafts.store.save(drafts.scope, draft);
+        },
         media: { turn: [...draft.media, ...(context.media?.turn ?? [])], maxBytes: context.media?.maxBytes ?? 0, fetch: context.media?.fetch },
     };
     const media = draft.mediaNames.length ? { media: draft.mediaNames } : {};
@@ -695,14 +790,8 @@ async function saveDraft(draft: ArtifactDraft, context: ArtifactContext): Promis
               finishing
           )
         : await runArtifactTool(MAKE_ARTIFACT_TOOL, { title: draft.title, kind: draft.kind, content: draft.content, summary: draft.summary ?? undefined, ...media }, finishing);
-    if (!run.card) {
-        await drafts.store.save(drafts.scope, draft);
-        drafts.turn.open.set(draft.id, progressOf(draft));
-        return missed(context, draft.id, typeof run.result.error === 'string' ? run.result.error : "Couldn't save it just now.");
-    }
-    await drafts.store.remove(drafts.scope, draft.id);
-    drafts.turn.open.delete(draft.id);
-    return { result: { ...run.result, finishedDraft: draft.id }, card: run.card };
+    if (!run.card) return keep((await movedOn(draft, context)) ?? (typeof run.result.error === 'string' ? run.result.error : "Couldn't save it just now."));
+    return finished(run);
 }
 
 /**
@@ -711,8 +800,14 @@ async function saveDraft(draft: ArtifactDraft, context: ArtifactContext): Promis
  */
 async function draftStep(name: string, args: Record<string, unknown>, context: ArtifactContext): Promise<ArtifactToolRun | undefined> {
     const drafts = context.drafts;
-    if (!drafts) return undefined;
     const content = typeof args.content === 'string' ? args.content : undefined;
+    if (!drafts) {
+        // A skeleton must never be saved as the file itself
+        if (context.noDrafts && writesArtifact(name) && [content ?? '', ...(argEdits(args.edits)?.map((edit) => edit.new) ?? [])].some((text) => partsOf(text).length > 0)) {
+            return { result: { error: "A file can't be written in parts here. Write the whole file in one call. Nothing was saved." } };
+        }
+        return undefined;
+    }
     const open = async (start: Pick<ArtifactDraft, 'title' | 'kind' | 'content' | 'of'>): Promise<ArtifactToolRun> => {
         if (start.content.length > DRAFT_MAX_CHARS) return { result: { error: 'That is too large. Nothing was saved.' } };
         const draft: ArtifactDraft = {
@@ -722,7 +817,7 @@ async function draftStep(name: string, args: Record<string, unknown>, context: A
             media: [],
             mediaNames: [],
             done: 0,
-            shared: context.everyoneHere === true,
+            ...(context.everyoneHere ? { audience: [...(context.present ?? [])] } : {}),
             updatedAt: Date.now(),
         };
         keepMedia(args.media, draft, context);
@@ -760,7 +855,7 @@ async function draftStep(name: string, args: Record<string, unknown>, context: A
     }
 
     const draft = (await drafts.store.list(drafts.scope)).find((one) => one.id === id);
-    if (!draft || (context.everyoneHere && !draft.shared)) {
+    if (!draft || !mayNameTo(draft, context.everyoneHere ? context.present ?? [SOMEONE_UNKNOWN] : undefined)) {
         return { result: { error: "That unfinished file isn't here any more. Make it again with make_artifact, in parts." } };
     }
     if (name === READ_ARTIFACT_TOOL) {
@@ -770,11 +865,30 @@ async function draftStep(name: string, args: Record<string, unknown>, context: A
     if (drafts.turn.stopped.has(id)) {
         return { result: { error: "No more of this file can be written in this reply. The parts already written are kept. Say in one short line that it isn't finished." } };
     }
-    // Every part is written and only the save is owed
-    if (partsOf(draft.content).length === 0) return saveDraft(draft, context);
-
     const part = argString(args.part);
     const edits = argEdits(args.edits);
+    // Every part is written and only the save is owed. What this call changes goes in first (the save may have been turned down for what the
+    // file holds, or for the version it was made on); text sent for a part is never taken for the whole file
+    if (partsOf(draft.content).length === 0) {
+        const next: ArtifactDraft = { ...draft, media: [...draft.media], mediaNames: [...draft.mediaNames], updatedAt: Date.now() };
+        if (!part && content?.trim()) next.content = content;
+        else if (!part && edits) {
+            const edited = applyEdits(draft.content, edits);
+            if (edited === null) return missed(context, id, "An edit's old text isn't in the file exactly once.");
+            next.content = edited;
+        }
+        if (next.content.length > DRAFT_MAX_CHARS) return missed(context, id, 'That is too large.');
+        const baseVersion = argVersion(args.baseVersion);
+        if (next.of && baseVersion) next.of = { id: next.of.id, baseVersion };
+        const title = argString(args.title).trim().slice(0, ARTIFACT_TITLE_MAX);
+        if (title) next.title = title;
+        if (!part) keepMedia(args.media, next, context);
+        if (partsOf(next.content).length === 0) return saveDraft(next, context);
+        await drafts.store.save(drafts.scope, next);
+        drafts.turn.open.set(id, progressOf(next));
+        return draftResult(next);
+    }
+
     let written: string;
     let whole = false;
     if (part) {
@@ -815,12 +929,14 @@ export async function runArtifactTool(name: string, args: Record<string, unknown
                 if (!KINDS.includes(kind)) return { result: { error: 'kind must be app, page, markdown or svg.' } };
                 const media = await gatherMedia(args.media, context);
                 const pointed = new Set<string>();
+                const text = useSavedNames(argString(args.content), media.renames, pointed);
+                await context.sending?.(text);
                 const made = await context.admin.makeArtifact(
                     call,
                     {
                         title: argString(args.title),
                         kind,
-                        content: useSavedNames(argString(args.content), media.renames, pointed),
+                        content: text,
                         summary: argString(args.summary) || null,
                     },
                     context.saveTimeoutMs,
@@ -845,6 +961,7 @@ export async function runArtifactTool(name: string, args: Record<string, unknown
                     return { result: { error: 'Send edits (each with old and new), the whole new file in content, or media to add or drop.' } };
                 }
                 const pointed = new Set<string>();
+                if (!edits && hasContent) await context.sending?.(useSavedNames(args.content as string, media.renames, new Set<string>()));
                 const changed = await context.admin.changeArtifact(id, reach, {
                     ...(edits ? { edits: edits.map((edit) => ({ ...edit, new: useSavedNames(edit.new, media.renames, pointed) })) } : {}),
                     ...(!edits && hasContent ? { content: useSavedNames(args.content as string, media.renames, pointed) } : {}),

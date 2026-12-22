@@ -546,7 +546,10 @@ async function start() {
         const replies = dmReplies;
         if (replies) {
             // The stop is kept before the first try ends, so a shutdown meanwhile ends the retries too
-            const listening = listenForBrickChanges(botRegistry, (botId, ownerId) => void replies.forgetBrickOf(botId, ownerId));
+            const listening = listenForBrickChanges(botRegistry, (botId, ownerId) => void replies.forgetBrickOf(botId, ownerId), {
+                // A Stop that reached another bot server ends the reply being made here (#2346)
+                stopped: (roomId, sender) => matrixBridge?.stopReply(roomId, sender),
+            });
             stopBrickListening = listening.stop;
             await listening.firstTry;
         }

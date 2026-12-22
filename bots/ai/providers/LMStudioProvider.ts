@@ -17,6 +17,7 @@ import { providerFailureLine } from '../../utils/sanitizedError';
 import { stepMessages, tooLongOf, type ReplySteps } from '../replySteps';
 import { refusesStreamOptions, statedContext, statedOutputCeiling } from './OpenAIProvider';
 import { inlineImages } from './inlineImages';
+import { endedWhole } from '../replyEnding';
 
 export class LMStudioProvider implements AIProvider {
     private readonly DEFAULT_TIMEOUT = 30000; // 30 seconds
@@ -319,6 +320,7 @@ export class LMStudioProvider implements AIProvider {
                     latency,
                     error: !streamEnded && !finishReason,
                     truncated: finishReason === 'length',
+                    whole: endedWhole(finishReason),
                     ...(finishReason ? { finishReason } : {}),
                 },
             };

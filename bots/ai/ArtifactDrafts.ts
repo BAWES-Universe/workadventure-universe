@@ -5,6 +5,7 @@
  */
 import { randomUUID } from 'crypto';
 import type { TurnMedia } from './ArtifactMedia';
+import { SOMEONE_UNKNOWN } from '../memory/Heard';
 import type { ArtifactKind } from '../server/AdminApiService';
 
 export const DRAFT_ID_PREFIX = 'draft-';
@@ -30,8 +31,10 @@ export interface ArtifactDraft {
     mediaNames: Array<{ file: string; name: string }>;
     /** Parts written so far. */
     done: number;
-    /** It was started with other people reading (#1993): only such a draft is named when others are there. */
-    shared: boolean;
+    /** Set once a save was asked of Orbit: hashes of the text sent and of the draft it came from. A lost answer is looked up by them, never saved twice. */
+    sent?: { text: string; from: string };
+    /** Who else was reading when it was started (#1993): it is named again only where each of them now there was there then. Unset: the person was alone. */
+    audience?: string[];
     updatedAt: number;
 }
 
@@ -39,6 +42,16 @@ export interface DraftStore {
     list(scope: string): Promise<ArtifactDraft[]>;
     save(scope: string, draft: ArtifactDraft): Promise<void>;
     remove(scope: string, id: string): Promise<void>;
+}
+
+/**
+ * Whether a draft may be named to the others who read this reply (`present`; undefined when the person is alone): only where every one
+ * of them was there when it was started. Someone the bot cannot name can't be told apart from anyone, so nothing is named to them.
+ */
+export function mayNameTo(draft: Pick<ArtifactDraft, 'audience'>, present: readonly string[] | undefined): boolean {
+    if (present === undefined) return true;
+    const audience = draft.audience;
+    return !!audience && present.every((id) => id !== SOMEONE_UNKNOWN && audience.includes(id));
 }
 
 const newestFirst = (a: ArtifactDraft, b: ArtifactDraft) => b.updatedAt - a.updatedAt;
@@ -232,6 +245,7 @@ export function unfinishedNote(drafts: ArtifactDraft[]): string {
     if (drafts.length === 0) return '';
     const lines = drafts.map((draft) => {
         const left = partsOf(draft.content);
+        if (left.length === 0) return `"${draft.title}" (id ${draft.id}): every part is written but it is not saved yet; change_artifact with that id saves it`;
         return `"${draft.title}" (id ${draft.id}): ${draft.done} of ${draft.done + left.length} parts written; still to write: ${left.join(', ')}`;
     });
     return (

@@ -234,6 +234,44 @@ describe("AIService – a make cut off at the length limit is never reported as 
         expect(notes).toContain("The reply broke off. Nothing was saved");
     });
 
+    describe("only a reply the provider finished, with arguments that came whole, writes anything (#2346)", () => {
+        const round = (args: string, metadata: Record<string, unknown>) =>
+            async function* () {
+                yield { content: "", done: false, toolCalls: [{ id: "call_1", name: "make_artifact", arguments: args }] };
+                yield { content: "", done: true, metadata: { tokensUsed: 5, latency: 10, error: false, truncated: false, ...metadata } };
+            };
+
+        it.each([
+            ["the provider ends it with an error", SMALL, { finishReason: "error", whole: false }],
+            ["the provider gives a reason it doesn't know", SMALL, { finishReason: "other", whole: false }],
+            ["the stream ends with no reason at all", SMALL, { whole: false }],
+            ["the arguments only close by repair", '{"title":"Autonode","kind":"app","content":"<style>a{b:c}', { finishReason: "tool_calls", whole: true }],
+        ])("writes nothing when %s, makes no second call to write it, and says it broke off", async (_why, args, metadata) => {
+            const { admin, memory } = buildMocks();
+            mockGenerateStream.mockImplementationOnce(round(args, metadata)).mockImplementation(says("The page is ready."));
+            const chunks = await reply(new AIService(memory, admin, "http://admin.local"));
+            expect(admin.makeArtifact).not.toHaveBeenCalled();
+            expect(mockGenerateStream).toHaveBeenCalledTimes(2);
+            expect(said(chunks)).toBe("The reply broke off before it was finished. No new version was saved.");
+        });
+
+        it("says so in Arabic to an Arabic message", async () => {
+            const { admin, memory } = buildMocks();
+            mockGenerateStream.mockImplementationOnce(round(SMALL, { whole: false })).mockImplementation(says("تم."));
+            const chunks = await reply(new AIService(memory, admin, "http://admin.local"), "اصنع لي صفحة");
+            expect(said(chunks)).toBe("انقطع الرد قبل أن يكتمل. لم يُحفظ إصدار جديد.");
+        });
+
+        it("saves a whole file whose raw new lines a repair mends", async () => {
+            const { admin, memory } = buildMocks();
+            mockGenerateStream
+                .mockImplementationOnce(round('{"title":"Autonode","kind":"app","content":"<h1>one\ntwo</h1>"}', { finishReason: "tool_calls", whole: true }))
+                .mockImplementation(says("Done."));
+            await reply(new AIService(memory, admin, "http://admin.local"));
+            expect(admin.makeArtifact).toHaveBeenCalledTimes(1);
+        });
+    });
+
     it("logs every write with what the call cost, never the file", async () => {
         const { admin, memory } = buildMocks();
         const log = vi.spyOn(console, "log").mockImplementation(() => undefined);

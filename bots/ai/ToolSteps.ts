@@ -16,6 +16,9 @@ import { instantSlugOf, isInstantTool } from './InstantTools';
 import { hideSecrets } from '../server/hideSecretsInChat';
 import { actionName, batchExtras, describeBatch, plainLabel, plainWords, readsAsWords, withoutProvider } from '../mcp/AppBatch';
 
+/** How the game marks the chat line its Stop button sends in a bubble (play: botReply.ts): the bot stops by the mark, never by the words. */
+export const BOT_STOP_ID_PREFIX = 'universe-stop-';
+
 /** What a step is about, for the working emoji beside the bot's Woka (#1667): reading ("📖"), searching ("🔎") or writing ("✍️"). */
 export type StepKind = 'read' | 'search' | 'write';
 

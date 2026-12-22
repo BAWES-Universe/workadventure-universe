@@ -236,6 +236,8 @@ export interface AIStreamChunk {
         context?: { limit: number; asked: number };
         /** Why the provider ended the call ('stop', 'length', 'tool_calls', ...), when it said. */
         finishReason?: string;
+        /** A streamed reply the model finished the ordinary way (see endedWhole). False: nothing is written from its tool calls. */
+        whole?: boolean;
         /** What the provider said when the call failed, short and without logins (see providerErrorText). */
         errorText?: string;
         // MultiPromptAIService analysis metadata

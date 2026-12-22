@@ -223,7 +223,7 @@
     });
 
     // Stop and "Finish it" on a bot's steps line (#2346): a bubble sends both as the person's own words (the bot reads
-    // "Stop" there), a direct chat stops with an event of its own.
+    // "Stop" there, and stops by the mark on it), a direct chat stops with an event of its own.
     setContext<BotReplyActions>(BOT_REPLY_CONTEXT, {
         isMine: (askedBy) => {
             if (room instanceof ProximityChatRoom)
@@ -235,7 +235,7 @@
             );
         },
         stop: () => {
-            if (room instanceof ProximityChatRoom) return room.sendMessageTracked(get(LL).chat.botSteps.stop());
+            if (room instanceof ProximityChatRoom) return room.sendBotStop(get(LL).chat.botSteps.stop());
             return room instanceof MatrixChatRoom ? room.stopBotReply() : Promise.reject(new Error("no chat"));
         },
         say: (words) => room.sendMessageTracked?.(words) ?? Promise.reject(new Error("no chat")),

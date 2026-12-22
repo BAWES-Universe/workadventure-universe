@@ -14,6 +14,8 @@ export interface BotReplyActions {
 export const BOT_REPLY_CONTEXT = "botReplyActions";
 /** The event a direct chat sends for Stop; the bot server acts on the sender's own reply in that room. */
 export const BOT_STOP_EVENT = "universe.stop";
+/** In a bubble Stop is a chat line everyone reads; its id starts with this, and the bot stops by the mark, never by the words (bots: ToolSteps). */
+export const BOT_STOP_ID_PREFIX = "universe-stop-";
 
 /** By file written in parts: the start of the newest line about it, so only that line draws its card. */
 export const latestBuilds = writable<ReadonlyMap<string, number>>(new Map());

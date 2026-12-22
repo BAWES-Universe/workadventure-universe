@@ -278,6 +278,8 @@ export interface MatrixDmBridgeDeps {
         holdDirectChat?(botId: string, matrixUserId: string, forMs: number, token?: string, takeOver?: boolean): Promise<void>;
         /** Lets the claim go, only while it is still the invite's. */
         releaseDirectChat?(botId: string, matrixUserId: string, token?: string): Promise<void>;
+        /** Tells the other bot servers a Stop arrived that this one has no reply for (#2346). */
+        tellReplyStopped?(roomId: string, sender: string): Promise<void>;
     };
     /** The cards of tools that ask first (#1657). Without it taps are ignored and nothing waits. */
     approvals?: MatrixDmApprovals;
@@ -2263,6 +2265,13 @@ export class MatrixDmBridge implements MatrixEventHandler {
         return result;
     }
 
+    /** Ends the reply this server is making for that person in that room; false when it is making none. */
+    stopReply(roomId: string, sender: string): boolean {
+        const stopper = this.stoppable.get(`${roomId}|${sender}`);
+        stopper?.abort();
+        return !!stopper;
+    }
+
     /**
      * An event as the router takes it in, before it waits behind the earlier events of its room (CodeRabbit on db226c08): a join counts at once for who is in the room, so a
      * card meant for one person alone is not sent into a room someone has joined whose join is still queued. A leave counts only in its order (`onMembership`): until then the
@@ -2271,7 +2280,12 @@ export class MatrixDmBridge implements MatrixEventHandler {
     seen(event: MatrixEvent): void {
         // Stop can't wait its turn behind the reply it stops (#2346): only the sender's own reply in that room, so nothing else is asked
         if (event.type === STOP_EVENT) {
-            this.stoppable.get(`${event.room_id}|${event.sender}`)?.abort();
+            // The reply may be in the making on another bot server
+            if (!this.stopReply(event.room_id, event.sender)) {
+                void this.deps.rooms?.tellReplyStopped?.(event.room_id, event.sender)?.catch((error: any) =>
+                    console.warn(`[MatrixDmBridge] Could not tell the other bot servers about a stop in ${event.room_id}:`, error?.message ?? error)
+                );
+            }
             return;
         }
         if (event.type !== 'm.room.member' || typeof event.state_key !== 'string' || event.content?.membership !== 'join') return;
@@ -3027,8 +3041,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 if (typeof limitEvent === 'string' && limitEvent) await hooks?.answered?.(limitEvent);
                 return;
             }
-            // Stopped by the person with nothing saved to send: that is what they asked, so nothing is said and it is not asked again
-            if (reply?.stopped && !reply.media.length && !reply.artifacts?.length) {
+            // Stopped by the person with nothing done or saved to tell of: that is what they asked, so nothing is said and it is not asked again
+            if (reply?.stopped && !reply.text && !reply.media.length && !reply.artifacts?.length) {
                 answered = true;
                 return;
             }
