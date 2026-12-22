@@ -46,6 +46,7 @@ describe("walking in", () => {
             lookingIn: lookingIn || undefined,
             spaces: new Set<string>(),
             backConnection: { write },
+            recordVisit: vi.fn().mockResolvedValue(undefined),
         };
         return { socket: { getUserData: () => data } as unknown as Socket, data, write };
     }
@@ -63,9 +64,33 @@ describe("walking in", () => {
         expect(write).toHaveBeenCalledWith({ message: { $case: "walkInMessage", walkInMessage: walkIn } });
     });
 
+    it("counts as one visit, which looking in did not", () => {
+        const { socket, data } = makeSocket(true);
+        const socketManager = new SocketManager(mock<SpaceConnection>());
+        expect(data.recordVisit).not.toHaveBeenCalled();
+
+        socketManager.handleWalkIn(socket, walkIn);
+        socketManager.handleWalkIn(socket, walkIn);
+
+        expect(data.recordVisit).toHaveBeenCalledTimes(1);
+    });
+
+    it("still puts the player in the room when the visit cannot be saved", async () => {
+        const { socket, data, write } = makeSocket(true);
+        data.recordVisit.mockRejectedValue(new Error("Orbit is away"));
+        const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+
+        new SocketManager(mock<SpaceConnection>()).handleWalkIn(socket, walkIn);
+
+        expect(write).toHaveBeenCalledTimes(1);
+        await vi.waitFor(() => expect(logged).toHaveBeenCalledTimes(1));
+        logged.mockRestore();
+    });
+
     it("does nothing for someone who is already in the room", () => {
-        const { socket, write } = makeSocket(false);
+        const { socket, data, write } = makeSocket(false);
         new SocketManager(mock<SpaceConnection>()).handleWalkIn(socket, walkIn);
         expect(write).not.toHaveBeenCalled();
+        expect(data.recordVisit).not.toHaveBeenCalled();
     });
 });

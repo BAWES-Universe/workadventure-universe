@@ -63,6 +63,8 @@ export type SocketData = {
     callOnly?: boolean;
     /** The player only looks in: connected to the room, but not in it until they walk in (see handleWalkIn) */
     lookingIn?: boolean;
+    /** Tells Orbit about the visit of a player who only looked in so far, once they walk in */
+    recordVisit?: () => Promise<unknown>;
     listenedZones: Set<string>;
     pusherRoom: PusherRoom | undefined;
     spaces: Set<SpaceName>;

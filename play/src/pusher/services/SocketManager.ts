@@ -740,6 +740,10 @@ export class SocketManager implements ZoneEventListener {
         socketData.lookingIn = undefined;
         this.forwardMessageToBack(client, { $case: "walkInMessage", walkInMessage });
         this.friendsPresence.walkedIn(client);
+        socketData.recordVisit?.().catch((e) => {
+            console.error("Could not record the visit of a player who walked in", e);
+            Sentry.captureException(e);
+        });
 
         for (const spaceName of socketData.spaces) {
             const changed = this.spaces.get(spaceName)?.applyAndGetUpdatedPlace(client);

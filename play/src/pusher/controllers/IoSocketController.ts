@@ -394,22 +394,27 @@ export class IoSocketController {
                         let characterTextures: WokaDetail[];
                         let companionTexture: CompanionDetail | undefined;
 
+                        const askOrbit = (recordVisit: boolean): Promise<FetchMemberDataByUuidResponse> =>
+                            adminService.fetchMemberDataByUuid(
+                                userIdentifier,
+                                tokenData?.accessToken,
+                                roomId,
+                                ipAddress,
+                                characterTextureIds,
+                                companionTextureId,
+                                locale,
+                                tokenData?.tags ?? [],
+                                botChatID,
+                                // Only a guest's typed name goes to Orbit. A member's name comes from their
+                                // account, and a bot has its own.
+                                isLogged || botChatID ? undefined : name.trim().slice(0, 100) || undefined,
+                                undefined,
+                                recordVisit
+                            );
+
                         try {
                             try {
-                                userData = await adminService.fetchMemberDataByUuid(
-                                    userIdentifier,
-                                    tokenData?.accessToken,
-                                    roomId,
-                                    ipAddress,
-                                    characterTextureIds,
-                                    companionTextureId,
-                                    locale,
-                                    userData.tags,
-                                    botChatID,
-                                    // Only a guest's typed name goes to Orbit. A member's name comes from their
-                                    // account, and a bot has its own.
-                                    isLogged || botChatID ? undefined : name.trim().slice(0, 100) || undefined
-                                );
+                                userData = await askOrbit(!query.lookingIn);
 
                                 if (userData.status === "ok" && !userData.isCharacterTexturesValid) {
                                     return res.upgrade(
@@ -530,6 +535,8 @@ export class IoSocketController {
                             backConnection: undefined,
                             callOnly: query.callOnly || undefined,
                             lookingIn: query.lookingIn || undefined,
+                            // Looking in is no visit: Orbit hears of it when they walk in
+                            recordVisit: query.lookingIn ? () => askOrbit(true) : undefined,
                             listenedZones: new Set<string>(),
                             pusherRoom: undefined,
                             spaces: new Set<SpaceName>(),
