@@ -23,7 +23,7 @@ import type { CellChange, Loss, Problem, SheetFacts, SheetFile, SheetOp, SheetOp
 type XLSXModule = typeof XLSXTypes;
 
 /** A cell as this module holds it: what it says, how its number is shown, its link and its notes. */
-interface Cell {
+export interface Cell {
     t: 's' | 'n' | 'b' | 'e' | 'z';
     v?: string | number | boolean;
     /** Number format, when it is not the ordinary one. */
@@ -36,7 +36,7 @@ interface Cell {
     w?: string;
 }
 
-interface Tab {
+export interface Tab {
     name: string;
     hidden: number;
     /** By address. */
@@ -49,7 +49,7 @@ interface Tab {
     margins?: Record<string, number>;
 }
 
-interface Book {
+export interface Book {
     tabs: Tab[];
     date1904: boolean;
     rightToLeft: boolean;
@@ -61,11 +61,11 @@ const LAST_ROW = 1_048_576;
 /** Rows looked at for the column names a split is asked by. */
 const HEADER_SEARCH_ROWS = 20;
 
-function address(row: number, column: number): string {
+export function address(row: number, column: number): string {
     return `${columnLetters(column)}${row + 1}`;
 }
 
-function position(ref: string): { r: number; c: number } {
+export function position(ref: string): { r: number; c: number } {
     const match = /^([A-Z]{1,3})([1-9]\d{0,6})$/.exec(ref);
     if (!match) throw new ReadRefusal('invalid', 'a cell has no usable address');
     let c = 0;
@@ -73,7 +73,7 @@ function position(ref: string): { r: number; c: number } {
     return { r: Number(match[2]) - 1, c: c - 1 };
 }
 
-function range(ref: string): { s: { r: number; c: number }; e: { r: number; c: number } } {
+export function range(ref: string): { s: { r: number; c: number }; e: { r: number; c: number } } {
     const [start, end] = ref.replace(/\$/g, '').split(':');
     const s = position(start);
     return { s, e: end ? position(end) : s };
@@ -82,7 +82,7 @@ function range(ref: string): { s: { r: number; c: number }; e: { r: number; c: n
 const rangeText = (r: { s: { r: number; c: number }; e: { r: number; c: number } }): string => `${address(r.s.r, r.s.c)}:${address(r.e.r, r.e.c)}`;
 
 /** Something a person would see in the cell. */
-function hasContent(cell: Cell): boolean {
+export function hasContent(cell: Cell): boolean {
     if (cell.link || cell.notes || cell.f) return true;
     if (cell.t === 'z') return false;
     return !(cell.t === 's' && String(cell.v ?? '').trim() === '');
@@ -123,11 +123,11 @@ function tabOf(sheet: any, name: string, hidden: number): Tab {
     };
 }
 
-function loadBook(XLSX: XLSXModule, bytes: Uint8Array): XLSXTypes.WorkBook {
+export function loadBook(XLSX: XLSXModule, bytes: Uint8Array): XLSXTypes.WorkBook {
     return XLSX.read(bytes, { type: 'array', cellFormula: true, cellNF: true, cellStyles: true, sheetStubs: true, cellDates: false, cellText: true, cellHTML: false });
 }
 
-function bookOf(workbook: XLSXTypes.WorkBook, raw: RawWorkbook): Book {
+export function bookOf(workbook: XLSXTypes.WorkBook, raw: RawWorkbook): Book {
     const states = (workbook as any).Workbook?.Sheets ?? [];
     return {
         tabs: workbook.SheetNames.map((name, index) => tabOf(workbook.Sheets[name], name, Number(states[index]?.Hidden ?? 0))),
@@ -136,10 +136,10 @@ function bookOf(workbook: XLSXTypes.WorkBook, raw: RawWorkbook): Book {
     };
 }
 
-const sameText = (a: unknown, b: unknown): boolean => String(a).replace(/\r\n?/g, '\n') === String(b).replace(/\r\n?/g, '\n');
+export const sameText = (a: unknown, b: unknown): boolean => String(a).replace(/\r\n?/g, '\n') === String(b).replace(/\r\n?/g, '\n');
 
 /** Whether the library read every cell and link the file's own parts hold, and read them the same. */
-function readsAgree(raw: RawSheet, tab: Tab): boolean {
+export function readsAgree(raw: RawSheet, tab: Tab): boolean {
     for (const [ref, one] of raw.cells) {
         if (one.v === undefined && !one.formula) continue;
         const cell = tab.cells.get(ref);
@@ -295,8 +295,8 @@ async function makeFile(XLSX: XLSXModule, name: string, book: Book, deadline: nu
 
 const isProblem = (made: SheetFile | Problem): made is Problem => 'reason' in made;
 
-const LINK_FORMULA = /HYPERLINK\s*\(/i;
-const PLAIN_LINK_FORMULA = /^\s*HYPERLINK\(\s*"((?:[^"]|"")*)"\s*(?:,[\s\S]*)?\)\s*$/i;
+export const LINK_FORMULA = /HYPERLINK\s*\(/i;
+export const PLAIN_LINK_FORMULA = /^\s*HYPERLINK\(\s*"((?:[^"]|"")*)"\s*(?:,[\s\S]*)?\)\s*$/i;
 
 /** Why a tab's formulas can't be copied as values, or null. A link written by a formula with its address in it becomes a real link. */
 function formulasToValues(tab: Tab, raw: RawSheet): Problem | null {
@@ -321,14 +321,14 @@ function lossesOf(raw: RawWorkbook, sheets: readonly RawSheet[]): Loss[] {
     return [...all];
 }
 
-interface Source {
+export interface Source {
     raw: RawWorkbook;
     workbook: XLSXTypes.WorkBook;
     book: Book;
 }
 
 /** The tab a person named, among those that are not hidden; a problem when there is no one such tab. */
-function findTab(source: Source, wanted: string): number | Problem {
+export function findTab(source: Source, wanted: string): number | Problem {
     const names = source.book.tabs.map((tab) => tab.name);
     let at = names.indexOf(wanted);
     if (at < 0) {
@@ -340,7 +340,7 @@ function findTab(source: Source, wanted: string): number | Problem {
     return source.book.tabs[at].hidden ? { reason: 'hidden_tab', tab: names[at] } : at;
 }
 
-const visibleNames = (source: Source): string[] => source.book.tabs.filter((tab) => !tab.hidden).map((tab) => tab.name);
+export const visibleNames = (source: Source): string[] => source.book.tabs.filter((tab) => !tab.hidden).map((tab) => tab.name);
 
 function declined(problems: Problem[], otherTabs: string[] = [], tabs?: string[]): SheetOpResult {
     return { status: 'declined', problems, otherTabs, ...(tabs ? { tabs } : {}) };
@@ -407,7 +407,7 @@ async function copy(XLSX: XLSXModule, source: Source, op: Extract<SheetOp, { op:
     return result;
 }
 
-const fold = (text: unknown): string => String(text ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
+export const fold = (text: unknown): string => String(text ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
 /** Headers that name what a row belongs to. */
 const ID_LIKE = /(^|[^a-z])(id|code|ref|key|no|number)([^a-z]|$)|#|رقم|معر|رمز|كود/i;
 
@@ -419,7 +419,7 @@ interface Header {
 type RowsOf = Map<number, Map<number, Cell>>;
 
 /** Where the column names are and which one to split by, or what to ask. */
-function findColumn(rows: RowsOf, wanted: string | undefined): Header | { options: string[] } {
+export function findColumn(rows: RowsOf, wanted: string | undefined): Header | { options: string[] } {
     const searched = [...rows].sort(([a], [b]) => a - b).slice(0, HEADER_SEARCH_ROWS);
     const titles = (cells: Map<number, Cell>) => [...cells].sort(([a], [b]) => a - b).filter(([, cell]) => hasContent(cell));
     const headerRows = searched.filter(([, cells]) => titles(cells).length >= 2);

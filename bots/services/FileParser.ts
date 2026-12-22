@@ -31,7 +31,7 @@ import { extractWebContent } from './WebPageExtractor';
 import { zipReadingOn } from './filereading/limits';
 import { DOWNLOAD_CAP_BYTES, ParserPool, PoolRefusal, type Priority, type Ticket } from './filereading/ParserPool';
 import { READER_LABEL, ReadRefusal, type ReadOutcome, type ReaderKind } from './filereading/types';
-import type { SheetOp, SheetOpResult } from './filereading/sheetOpTypes';
+import type { SheetCheckOp, SheetCheckResult, SheetOp, SheetOpResult } from './filereading/sheetOpTypes';
 import { MAX_MADE_FILE_BYTES } from '../ai/MakeFileTool';
 
 /** How much of a file or page is read when the caller does not say: the recommended "Reads from a page or file" (Orbit #666). */
@@ -256,6 +256,43 @@ export class FileParser {
             );
             if (!output.op) throw new PoolRefusal('crashed', 'the file reader gave no usable answer');
             return output.op;
+        } finally {
+            ticket?.release();
+        }
+    }
+
+    /**
+     * Count a workbook, or compare it with a second one (#2200), in one run of the parser process on the bytes fetched here.
+     * Room is held for every file before anything is downloaded. Throws `PoolRefusal`; there is no other way to run it.
+     */
+    static async runSheetCheck(urls: readonly string[], check: SheetCheckOp, options: ParseOptions = {}): Promise<SheetCheckResult> {
+        const pool = ParserPool.shared();
+        let ticket: Ticket | null = null;
+        try {
+            if (options.signal?.aborted) throw new PoolRefusal('cancelled', 'the read was cancelled');
+            for (const url of urls) await FileParser.validateUrl(url);
+            ticket = pool.admit({ owner: options.owner ?? 'shared', priority: options.priority ?? 'interactive', reserveBytes: DOWNLOAD_CAP_BYTES * urls.length });
+            const files: Uint8Array[] = [];
+            let held = 0;
+            for (const url of urls) {
+                const buffer = await FileParser.fetchBuffer(url, undefined, options.signal, (arrived) => ticket?.setBytes(held + arrived));
+                files.push(new Uint8Array(buffer));
+                held += buffer.byteLength;
+                ticket.setBytes(held);
+            }
+            const output = await ticket.run(
+                {
+                    kind: 'spreadsheet',
+                    mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                    maxChars: 0,
+                    timeLimitMs: Math.floor(pool.config.timeoutMs * 0.8),
+                    check: { ...check, ...(files.length > 1 ? { secondAt: files[0].byteLength } : {}) },
+                },
+                files.length > 1 ? Buffer.concat(files) : files[0],
+                options.signal
+            );
+            if (!output.check) throw new PoolRefusal('crashed', 'the file reader gave no usable answer');
+            return output.check;
         } finally {
             ticket?.release();
         }
