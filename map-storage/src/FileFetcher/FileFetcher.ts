@@ -1,6 +1,6 @@
 import path from "node:path";
 import type { Request, Response, NextFunction } from "express";
-import { mapPath } from "../Services/PathMapper";
+import { mapPath, mapPathUsingDomainWithPrefix, storageDomain } from "../Services/PathMapper";
 import { passportAuthenticator } from "../Services/Authentication";
 import type { FileSystemInterface } from "../Upload/FileSystemInterface";
 import { CACHE_CONTROL } from "../Enum/EnvironmentVariable";
@@ -34,6 +34,12 @@ export function checkWam(fileSystem: FileSystemInterface) {
     };
 }
 
+// The editor's RPCs name a map by URL.hostname, which has no port: a forwarded host can carry one.
+function editorKey(req: Request): string {
+    const hostname = new URL(`http://${storageDomain(req)}`).hostname;
+    return mapPathUsingDomainWithPrefix(req.path, hostname);
+}
+
 /** A room's WAM: the editor copy while there is one, else the file. */
 export function serveWam(
     fileSystem: FileSystemInterface,
@@ -49,7 +55,7 @@ export function serveWam(
         res.setHeader("Cache-Control", "max-age=5");
 
         // Maybe the map is already in memory (in case this map is edited by the current map storage)
-        const wam = editorCopy(key);
+        const wam = editorCopy(editorKey(req));
         if (wam) {
             res.send(wam);
         } else {

@@ -142,6 +142,28 @@ export class S3FileSystem implements FileSystemInterface {
         return statusOf(error) === 404 || (this.missingIsForbidden && statusOf(error) === 403);
     }
 
+    /**
+     * Where a missing file answers 403, so do credentials revoked since the bucket check. Only believe "missing" while
+     * a file we have just written can still be read back.
+     */
+    private async confirmsMissing(error: unknown): Promise<boolean> {
+        if (statusOf(error) !== 403) return this.isMissing(error);
+        if (!this.missingIsForbidden) return false;
+        const target = { Bucket: this.bucketName, Key: `.access-probe-${randomUUID()}` };
+        try {
+            await this.s3.send(new PutObjectCommand({ ...target, Body: "{}" }));
+            await this.s3.send(new HeadObjectCommand(target));
+            return true;
+        } catch (probeError) {
+            console.warn("Cannot tell a missing file from a refused one", probeError);
+            return false;
+        } finally {
+            await this.s3.send(new DeleteObjectCommand(target)).catch((deleteError: unknown) => {
+                console.warn("Could not remove the access check's scratch key", target.Key, deleteError);
+            });
+        }
+    }
+
     async deleteFiles(path: string, removed?: (key?: string) => void): Promise<void> {
         if (!path.endsWith("/")) {
             // The path might be a single file
@@ -184,7 +206,7 @@ export class S3FileSystem implements FileSystemInterface {
             await this.s3.send(new HeadObjectCommand({ Bucket: this.bucketName, Key: path }));
             return true;
         } catch (e) {
-            if (e instanceof NoSuchKey || this.isMissing(e)) {
+            if (e instanceof NoSuchKey || (await this.confirmsMissing(e))) {
                 return false;
             }
             throw e;
@@ -298,7 +320,11 @@ export class S3FileSystem implements FileSystemInterface {
                         await this.s3.send(
                             new CopyObjectCommand({
                                 Bucket: this.bucketName,
-                                CopySource: `${this.bucketName}/${objectKey}`,
+                                // S3 URL-decodes this header: spaces and non-English letters must be encoded.
+                                CopySource: `${this.bucketName}/${objectKey
+                                    .split("/")
+                                    .map(encodeURIComponent)
+                                    .join("/")}`,
                                 Key: targetObjectKey,
                             })
                         );
@@ -418,7 +444,7 @@ export class S3FileSystem implements FileSystemInterface {
             if (version && this.ifMatch) version.etag = file.ETag;
             return file.Body.transformToString("utf-8");
         } catch (e) {
-            if (e instanceof NoSuchKey || this.isMissing(e)) {
+            if (e instanceof NoSuchKey || (await this.confirmsMissing(e))) {
                 throw new FileNotFoundError((e as Error).message, {
                     cause: e as Error,
                 });

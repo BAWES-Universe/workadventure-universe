@@ -3,6 +3,7 @@ import { mapsManager } from "../MapsManager";
 import { FileNotFoundError } from "../Upload/FileNotFoundError";
 import { fileSystem } from "../fileSystem";
 import type { FileSystemInterface } from "../Upload/FileSystemInterface";
+import { uploadDetector } from "../Services/UploadDetector";
 
 vi.hoisted(() => {
     process.env.API_URL = "localhost:50051";
@@ -95,6 +96,19 @@ describe("a map file written by another writer", () => {
         otherWriter({ entities: { peer: chair(1) } });
         await mapsManager.flushLoadedMaps();
         expect(Object.keys(saved().entities).sort()).toEqual(["first", "peer"]);
+    });
+
+    it("asks the people in the room to reload when the other writer's changes are merged in", async () => {
+        const refresh = vi.spyOn(uploadDetector, "refresh").mockResolvedValue(undefined);
+        const wamUrl = "http://localhost/universe/world/room/map.wam";
+        mapsManager.rememberWamUrl(key, wamUrl);
+        await place("first");
+        await vi.advanceTimersByTimeAsync(15_000);
+        expect(refresh).not.toHaveBeenCalled();
+        otherWriter({ entities: { ...saved().entities, peer: chair(1) } });
+        await place("later");
+        await vi.advanceTimersByTimeAsync(15_000);
+        expect(refresh.mock.calls).toEqual([[wamUrl]]);
     });
 
     it("keeps a copy of their version when both changed the same object", async () => {

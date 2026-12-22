@@ -1,6 +1,7 @@
 import { createHash } from "crypto";
 import { EventEmitter } from "events";
 import { Metadata } from "@grpc/grpc-js";
+import * as Sentry from "@sentry/node";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { WAMFileFormat } from "@workadventure/map-editor";
 import { mapFetcher } from "@workadventure/map-editor/src/MapFetcher";
@@ -44,6 +45,10 @@ function syncReply(
         return call;
     };
 }
+vi.mock("@sentry/node", async (importOriginal) => ({
+    ...(await importOriginal<object>()),
+    captureMessage: vi.fn(),
+}));
 vi.mock("../src/Services/MapStorageClient", () => ({
     getMapStorageClient: () => ({ handleUpdateMapToNewestMessage: sync }),
 }));
@@ -200,6 +205,27 @@ describe("GameRoom after a map-storage restart", () => {
         expect(first.wamUrl).toBe(restored.wamUrl);
         expect(details).toHaveBeenCalledTimes(1);
         expect(read).toHaveBeenCalledTimes(2);
+    });
+
+    it("reports a room still without its WAM at the 90-second retry", async () => {
+        vi.useFakeTimers();
+        const report = vi.mocked(Sentry.captureMessage);
+        report.mockClear();
+        const manager = new SocketManager();
+        vi.spyOn(adminApi, "fetchMapDetails").mockResolvedValue(bare);
+        const room = await manager.getOrCreateRoom(roomId);
+        const user = await room.join(
+            { write: vi.fn(), writable: true } as unknown as UserSocket,
+            JoinRoomMessage.fromPartial({ roomId, userUuid: "bot-1", tag: ["bot"], positionMessage: { x: 32, y: 32 } })
+        );
+        await vi.advanceTimersByTimeAsync(89_000);
+        expect(report).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(report).toHaveBeenCalledExactlyOnceWith("A room has no WAM address: its restricted areas stay closed", {
+            level: "error",
+            extra: { roomUrl: roomId },
+        });
+        room.leave(user);
     });
 
     it("restores a resident's areas after a long outage without another join", async () => {

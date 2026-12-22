@@ -264,7 +264,7 @@ export class GameRoom implements BrothersFinder {
                     ?.catch((error) => console.warn("Could not restore the room's WAM", error))
                     .finally(() => {
                         // Still closed after the first 90 seconds: someone has to hear about it.
-                        if (attempt === 6 && this.mayHaveMissingWam()) {
+                        if (attempt === 5 && this.mayHaveMissingWam()) {
                             Sentry.captureMessage("A room has no WAM address: its restricted areas stay closed", {
                                 level: "error",
                                 extra: { roomUrl: this._roomUrl },

@@ -13,9 +13,15 @@ vi.hoisted(() => {
     process.env.AUTHENTICATION_TOKEN = "test";
 });
 
-const { readFileAsString, getGameMap } = vi.hoisted(() => ({ readFileAsString: vi.fn(), getGameMap: vi.fn() }));
+const { readFileAsString, getGameMap, rememberWamUrl } = vi.hoisted(() => ({
+    readFileAsString: vi.fn(),
+    getGameMap: vi.fn(),
+    rememberWamUrl: vi.fn(),
+}));
 vi.mock("../fileSystem", () => ({ fileSystem: { readFileAsString } }));
-vi.mock("../MapsManager", () => ({ mapsManager: { getGameMap, getCommandsNewerThan: () => [] } }));
+vi.mock("../MapsManager", () => ({
+    mapsManager: { getGameMap, getCommandsNewerThan: () => [], rememberWamUrl },
+}));
 vi.mock("../Modules/HookManager", () => ({ hookManager: {} }));
 
 const wam = { version: "1.0.0", mapUrl: "./map.tmj", areas: [], entities: {}, entityCollections: [] };
@@ -46,6 +52,14 @@ describe("WAM recovery snapshot", () => {
         await expect(sync()).resolves.toEqual({ editMapCommands: [] });
         expect(readFileAsString).not.toHaveBeenCalled();
         expect(sendMetadata).not.toHaveBeenCalled();
+    });
+
+    it("notes the address the room is edited under, to ask for a reload if its file is replaced", async () => {
+        await sync();
+        expect(rememberWamUrl).toHaveBeenCalledWith(
+            "universe/world/room/map.wam",
+            "http://localhost/universe/world/room/map.wam"
+        );
     });
 
     it("accepts both the original JSON and the editor's migrated copy", async () => {

@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
+import { isDeepStrictEqual } from "node:util";
 import type { Command } from "@workadventure/map-editor";
 import { GameMap, WAMFileFormat } from "@workadventure/map-editor";
 import { wamFileMigration } from "@workadventure/map-editor/src/Migrations/WamFileMigration";
@@ -14,6 +15,7 @@ import { editionLocks } from "./Services/EditionLocks";
 import { FileNotFoundError } from "./Upload/FileNotFoundError";
 import type { FileVersion } from "./Upload/FileSystemInterface";
 import { mergeWam } from "./Services/WamMerge";
+import { uploadDetector } from "./Services/UploadDetector";
 
 function fingerprint(content: string): string {
     return createHash("sha256").update(content).digest("hex");
@@ -49,6 +51,9 @@ class MapsManager {
         GameMap,
         { editor: string; published: string; onConfirmed?: () => void }
     >();
+
+    // The address each map is edited under: the back servers know their rooms by it, not by the storage key.
+    private readonly wamUrls = new Map<string, string>();
 
     private saveMapIntervals: Map<string, NodeJS.Timeout>;
     private mapLastChangeTimestamp: Map<string, number>;
@@ -164,6 +169,10 @@ class MapsManager {
         this.pendingPatches.delete(map);
     }
 
+    public rememberWamUrl(key: string, wamUrl: string): void {
+        this.wamUrls.set(key, wamUrl);
+    }
+
     /** Brings the copy in memory up to date with what the file now holds. Must run under the edition lock. */
     private async syncWithStore(key: string, stored: string, version: FileVersion): Promise<void> {
         const map = this.getGameMap(key);
@@ -219,6 +228,14 @@ class MapsManager {
         const message = "Map file changed by another writer. Merged it into the editor copy.";
         console.warn(`[${new Date().toISOString()}] ${message}`, key, { clashed });
         Sentry.captureMessage(message, { level: "warning", extra: { key, clashed } });
+        // The command queue cannot describe the other writer's changes: ask the people in the room to reload.
+        const wamUrl = this.wamUrls.get(key);
+        if (wamUrl && !isDeepStrictEqual(next.getWam(), ours)) {
+            uploadDetector.refresh(wamUrl).catch((error) => {
+                console.error(`Could not ask the room to reload ${key}`, error);
+                Sentry.captureException(error);
+            });
+        }
         if (fingerprint(JSON.stringify(next.getWam())) !== fingerprint(theirs)) {
             this.mapLastChangeTimestamp.set(key, Date.now());
             if (!this.saveMapIntervals.has(key)) this.startSavingMapInterval(key, this.AUTO_SAVE_INTERVAL_MS);

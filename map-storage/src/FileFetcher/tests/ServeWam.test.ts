@@ -11,7 +11,7 @@ vi.hoisted(() => {
     process.env.USE_DOMAIN_NAME_IN_PATH = "true";
 });
 
-it("reads a WAM under the same key as uploads and the map list: the forwarded host first", async () => {
+it("reads the file under the forwarded host, as uploads do, and the editor copy under the editor's key", async () => {
     const app = express();
     app.set("trust proxy", true);
     const editorCopy = vi.fn().mockReturnValue(undefined);
@@ -27,7 +27,8 @@ it("reads a WAM under the same key as uploads and the map list: the forwarded ho
         await fetch(`http://127.0.0.1:${address.port}/a/map.wam`, {
             headers: { "X-Forwarded-Host": "maps.example.test:8443" },
         });
-        expect(editorCopy).toHaveBeenCalledWith("maps.example.test:8443/a/map.wam");
+        // Editor RPCs take the name from URL.hostname, without the port. The file keeps the forwarded host.
+        expect(editorCopy).toHaveBeenCalledWith("maps.example.test/a/map.wam");
         expect(serveStaticFile.mock.calls[0][0]).toBe("maps.example.test:8443/a/map.wam");
     } finally {
         server.close();

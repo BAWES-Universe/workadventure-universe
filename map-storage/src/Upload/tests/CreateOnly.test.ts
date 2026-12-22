@@ -319,3 +319,43 @@ describe("S3 conditional write", () => {
         }
     });
 });
+
+it("moves a room whose address has spaces and non-English letters aside on S3", async () => {
+    const folder = "rooms/my room é ساحة 100%+1";
+    const objects = new Set([`${folder}/map.wam`]);
+    const app = express();
+    app.use((req, res) => {
+        if (req.method === "GET") {
+            return void res
+                .type("application/xml")
+                .send(
+                    `<ListBucketResult><IsTruncated>false</IsTruncated>${[...objects]
+                        .map((object) => `<Contents><Key>${object}</Key></Contents>`)
+                        .join("")}</ListBucketResult>`
+                );
+        }
+        const target = decodeURIComponent(req.path.replace("/bucket/", ""));
+        if (req.method === "DELETE") {
+            objects.delete(target);
+            return void res.status(204).end();
+        }
+        // S3 URL-decodes the copy source before looking it up.
+        const source = decodeURIComponent(String(req.headers["x-amz-copy-source"])).replace(/^bucket\//, "");
+        if (!objects.has(source)) return void res.status(404).end();
+        objects.add(target);
+        res.type("application/xml").send("<CopyObjectResult><ETag>x</ETag></CopyObjectResult>");
+    });
+    const s3 = new S3({
+        endpoint: await listen(app),
+        region: "us-east-1",
+        credentials: { accessKeyId: "test", secretAccessKey: "test" },
+        forcePathStyle: true,
+        maxAttempts: 1,
+    });
+    try {
+        await new S3FileSystem(s3, "bucket").move(`${folder}/map.wam`, `${folder}/map.wam.deleted-1`);
+        expect([...objects]).toEqual([`${folder}/map.wam.deleted-1`]);
+    } finally {
+        s3.destroy();
+    }
+});

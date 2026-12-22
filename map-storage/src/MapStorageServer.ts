@@ -188,6 +188,7 @@ const mapStorageServer: MapStorageServer = {
         try {
             const mapUrl = new URL(call.request.mapKey);
             const mapKey = mapPathUsingDomainWithPrefix(mapUrl.pathname, mapUrl.hostname);
+            mapsManager.rememberWamUrl(mapKey, call.request.mapKey);
             const updateMapToNewestMessage = call.request.updateMapToNewestMessage;
             if (!updateMapToNewestMessage) {
                 callback({ name: "MapStorageError", message: "UpdateMapToNewest message does not exist" }, null);
@@ -279,6 +280,7 @@ const mapStorageServer: MapStorageServer = {
             // The mapKey is the complete URL to the map. Let's map it to our virtual path.
             const mapUrl = new URL(call.request.mapKey);
             const mapKey = mapPathUsingDomainWithPrefix(mapUrl.pathname, mapUrl.hostname);
+            mapsManager.rememberWamUrl(mapKey, call.request.mapKey);
 
             // Extract universe/world from pathname - REQUIRED (throws if invalid)
             let universeWorldPath: string;

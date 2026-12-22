@@ -143,11 +143,33 @@ describe("the startup bucket check", () => {
         failing = false;
     });
 
+    it("does not take 403 for missing once credentials are revoked after the check", async () => {
+        const files = await bucket("403 if missing");
+        await files.checkBucket();
+        objects.set("map.wam", '"current"');
+        s3.middlewareStack.add(
+            () => () =>
+                Promise.reject(
+                    new S3ServiceException({
+                        name: "Forbidden",
+                        $fault: "client",
+                        $metadata: { httpStatusCode: 403 },
+                    })
+                ),
+            { step: "initialize" }
+        );
+        vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        await expect(files.isFile("map.wam")).rejects.toMatchObject({ name: "Forbidden" });
+        await expect(files.readFileAsString("map.wam")).rejects.toMatchObject({ name: "Forbidden" });
+    });
+
     it("reads 403 as missing when that is how the bucket answers for a missing key", async () => {
         const files = await bucket("403 if missing");
         await files.checkBucket();
         await expect(files.isFile("absent.wam")).resolves.toBe(false);
         await expect(files.readFileAsString("absent.wam")).rejects.toBeInstanceOf(FileNotFoundError);
         await expect(files.writeStringAsFileIfAbsent("absent.wam", "{}")).resolves.toBe(true);
+        // The keys written to tell a missing file from a refused one are removed again.
+        expect([...objects.keys()]).toEqual(["absent.wam"]);
     });
 });
