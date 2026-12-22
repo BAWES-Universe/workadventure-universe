@@ -1834,6 +1834,7 @@ const chat: BaseTranslation = {
             activityTimeAfter: "{line:string} · {time:string} so far",
             activityMinutes: "{count:number} {{minute|minutes}}",
             activityHours: "{count:number} {{hour|hours}}",
+            activityHoursMinutes: "{hours:string} {minutes:string}",
             activityFailed: "What it has done couldn't be read just now.",
             activityRetry: "Try again",
             // Asked first: Stop that would end several jobs, and Cancel of a job that has run (steering mock, approved 23 Nov)

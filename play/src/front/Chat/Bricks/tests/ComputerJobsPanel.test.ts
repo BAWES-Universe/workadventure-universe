@@ -451,6 +451,16 @@ describe("the job controls on a Brick's computer", () => {
         expect(words(inSheet("computerJobActivity"))).not.toMatch(/reached the site/i);
     });
 
+    it("says an hour and a half as that, never rounded to two hours", async () => {
+        game.getBrickComputerJobActivity.mockResolvedValue({ steps: [] });
+        await openJobs(computer({ machine: "resting", queued: [{ ...visaPaused, pausedSeconds: 5400 }] }));
+        row("visa")?.querySelector<HTMLElement>('[data-testid="computerJobOpen"]')?.click();
+        await settle();
+        expect(words(inSheet("computerJobActivity")?.querySelector<HTMLElement>(".ja-sub") ?? null)).toBe(
+            "Paused · 1 hour 30 minutes so far"
+        );
+    });
+
     it("keeps the reason before the time for a job this month's time paused", async () => {
         game.getBrickComputerJobActivity.mockResolvedValue({ steps: [] });
         await openJobs(

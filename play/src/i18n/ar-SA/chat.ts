@@ -814,6 +814,7 @@ const chat: DeepPartial<Translation["chat"]> = {
             activityTimeAfter: "{line} · {time} حتى الآن",
             activityMinutes: "{count} {{دقيقة|دقيقة|دقيقتان|دقائق|دقيقة|دقيقة}}",
             activityHours: "{count} {{ساعة|ساعة|ساعتان|ساعات|ساعة|ساعة}}",
+            activityHoursMinutes: "{hours} و{minutes}",
             screenInControl: "أنت المتحكم · {name} ينتظر",
             lastStepLine: "ادفع وأرسل، ثم أعد التحكم. {name} ينتظر حتى تنتهي.",
             trustTitle: "{name} يستخدم هذا الحاسوب بالكامل",

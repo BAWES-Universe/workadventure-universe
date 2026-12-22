@@ -69,17 +69,25 @@ export function rowLine(texts: TranslationFunctions, view: BrickComputerView, jo
 
 /**
  * The line under a job's title in its Activity. A paused job says the computer time it used so far (steering mock, picture 22), counted
- * as its receipt counts it: whole minutes, at least one, and whole hours from an hour on. Without a recorded time it is the row's line.
+ * as its receipt counts it: whole minutes, at least one, with the hours said apart from an hour on. Without a recorded time it is the row's line.
  */
 export function activityLine(texts: TranslationFunctions, view: BrickComputerView, job: ComputerJob): string {
     const line = rowLine(texts, view, job);
     const seconds = job.pausedSeconds;
     if (!seconds || jobRowState(view, job) !== "paused") return line;
     const words = texts.chat.brick.computer;
+    const minutes = Math.max(1, Math.round(seconds / 60));
+    const hours = Math.floor(minutes / 60);
+    const rest = minutes % 60;
     const time =
-        seconds >= 3600
-            ? words.activityHours({ count: Math.round(seconds / 3600) })
-            : words.activityMinutes({ count: Math.max(1, Math.round(seconds / 60)) });
+        hours === 0
+            ? words.activityMinutes({ count: minutes })
+            : rest === 0
+            ? words.activityHours({ count: hours })
+            : words.activityHoursMinutes({
+                  hours: words.activityHours({ count: hours }),
+                  minutes: words.activityMinutes({ count: rest }),
+              });
     // The person's own pause needs no reason; a month or a limit keeps its reason in front of the time
     return job.pausedWhy === "allowance" || job.pausedWhy === "rule"
         ? words.activityTimeAfter({ line, time })
