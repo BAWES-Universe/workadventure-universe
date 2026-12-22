@@ -71,7 +71,7 @@ export function canSendSessionTo(adminApiUrl: URL, nodeEnv: string | undefined =
 
 // ---- Live artifacts (game #1422, Orbit #622) -----------------------------------------------------------------------
 
-export type ArtifactKind = 'app' | 'page' | 'markdown' | 'svg';
+export type ArtifactKind = 'app' | 'page' | 'markdown' | 'svg' | 'music';
 
 /** A chat by the id the game uses for it: the bubble's space name, or the direct chat's Matrix room. */
 export interface ArtifactChat {
