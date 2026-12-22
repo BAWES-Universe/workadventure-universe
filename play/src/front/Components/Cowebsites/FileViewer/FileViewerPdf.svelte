@@ -238,6 +238,8 @@
         if (view?.rotation) pdfViewer.pagesRotation = view.rotation;
         pdfViewer.currentScaleValue = view?.zoom !== undefined ? String(view.zoom) : "auto";
         pages.set({ page: 1, count: pdfViewer.pagesCount });
+        // Opened at a page: the reader's own jump, past the last page is the last page
+        if (view?.page !== undefined) pdfViewer.currentPageNumber = Math.min(view.page, pdfViewer.pagesCount);
         restoreScroll();
         // With a place to go back to, the file has its place once that is put back (see `onPagesLoaded`).
         if (view?.scrollY === undefined) placed = true;

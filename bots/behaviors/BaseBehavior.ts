@@ -2,6 +2,7 @@
  * BaseBehavior - Abstract base class for all bot behaviors
  */
 
+import type { ReviewNews } from '../ai/ReviewCards';
 import { BotClient } from '../client/BotClient';
 import type { PositionInterface } from '../../play/src/front/Connection/ConnexionModels';
 import type { SpaceUser } from '@workadventure/messages';
@@ -1821,7 +1822,7 @@ export abstract class BaseBehavior {
          * answer (an attempt may make cards of its own), and `restore` puts them back into what the checks gave. Without it the checks see the text as it is.
          */
         shieldReplacement?: (replacement: string) => { text: string; restore: (checked: string) => string };
-    }): Promise<{ processed: ProcessedResponse; processedMessage: string; responseId: string; githubAccess?: GitHubAccessCard; toolsRan?: boolean; usedReviewNotes?: boolean }> {
+    }): Promise<{ processed: ProcessedResponse; processedMessage: string; responseId: string; githubAccess?: GitHubAccessCard; toolsRan?: boolean; usedReviewNotes?: boolean; reviewNews?: ReviewNews[] }> {
         const {
             botId,
             playerId,
@@ -1862,6 +1863,8 @@ export abstract class BaseBehavior {
         let toolsRan = false;
         // A retry's own tool rounds read a file review's notes: the reply that is sent is made from them, so it is checked again right before it goes (the first try's flag does not cover it)
         let usedReviewNotes = false;
+        // What a retry's own tools did to a long review, for its cards
+        const reviewNews: ReviewNews[] = [];
         const maxRegenerationAttempts = 3;
         const repetitionThreshold = 0.85; // Block at 85% similarity, not just exact duplicates
         let currentRepetitionScore = initialProcessed.metrics.repetitionScore;
@@ -1911,6 +1914,10 @@ export abstract class BaseBehavior {
                 ), spaceName, botId, playerId, abortSignal)) {
                     if (chunk.usedReviewNotes) {
                         usedReviewNotes = true;
+                        continue;
+                    }
+                    if (chunk.reviewNews) {
+                        reviewNews.push(chunk.reviewNews);
                         continue;
                     }
                     if (chunk.githubAccess) {
@@ -2078,7 +2085,7 @@ export abstract class BaseBehavior {
             }
         }
 
-        return { processed, processedMessage, responseId, ...(githubAccess ? { githubAccess } : {}), ...(toolsRan ? { toolsRan } : {}), ...(usedReviewNotes ? { usedReviewNotes } : {}) };
+        return { processed, processedMessage, responseId, ...(githubAccess ? { githubAccess } : {}), ...(toolsRan ? { toolsRan } : {}), ...(usedReviewNotes ? { usedReviewNotes } : {}), ...(reviewNews.length ? { reviewNews } : {}) };
     }
 
     /**

@@ -1,0 +1,98 @@
+/** What the review tools answered reaches the chat as cards: at once while the Brick works, and after its words once it is done. */
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { clearReviewStops, markReviewStopped, type ReviewCardUpdate, type ReviewNews } from '../ai/ReviewCards';
+import type { ReviewView } from '../ai/FileReviewTypes';
+// Loaded up front, so the first test is not timed on loading it
+import '../server/DmReplyService';
+import '../memory/ConversationMemory';
+
+const BOT = '0b7c1d2e-1111-4222-8333-944455556666';
+const person = { matrixUserId: '@alice:matrix.test', uuid: 'uuid-alice', name: 'Alice', isGuest: false };
+
+type Chunk = Record<string, unknown>;
+
+async function service(stream: () => AsyncGenerator<Chunk>, extra: Record<string, unknown> = {}) {
+    const { DmReplyService } = await import('../server/DmReplyService');
+    const { ConversationMemory } = await import('../memory/ConversationMemory');
+    const dm = Object.create(DmReplyService.prototype) as InstanceType<typeof DmReplyService>;
+    Object.assign(dm, {
+        playerIds: new Map(),
+        nextPlayerId: -1,
+        loadedBots: new Set([BOT]),
+        botManager: { getBot: () => null },
+        getBotConfig: async () => ({ botId: BOT, name: 'Guide', aiProviderRef: 'p' }),
+        shouldShowToolCalls: async () => true,
+        aiService: { generateBotResponseStream: vi.fn(stream), botLimitsFor: () => ({ fileTextChars: 2_000_000 }), readCharsFor: () => 50_000 },
+        conversationMemory: new ConversationMemory(),
+        conversationStorage: { startConversation: vi.fn(), addMessage: vi.fn(async () => undefined) },
+        collectImageUrls: async () => [],
+        ...extra,
+    });
+    return dm;
+}
+
+const view = (over: Partial<ReviewView> = {}): ReviewView => ({
+    id: 'rev-1',
+    title: 'Review pack.zip',
+    file: { ref: 'f12', name: 'pack.zip', bytes: 100 },
+    status: 'running',
+    stopReason: null,
+    found: 2,
+    readHere: 2,
+    reviewed: 1,
+    notYet: ['b.pdf'],
+    cantRead: [],
+    findings: 0,
+    items: [{ name: 'a.pdf', state: 'reviewed', reason: null, note: 'Checked', findings: 0, problems: [] }],
+    ...over,
+});
+
+const news = (reviewNews: ReviewNews): Chunk => ({ content: '', done: false, reviewNews });
+const finished = view({ status: 'finished', reviewed: 2, notYet: [] });
+
+async function reply(stream: () => AsyncGenerator<Chunk>) {
+    const dm = await service(stream);
+    const shown: string[] = [];
+    const out = await (dm as any).replyNow(BOT, person, 'check these', [], {
+        roomId: '!room',
+        onInterimMessage: async () => void shown.push('words'),
+        onReviewCard: async (update: ReviewCardUpdate) => void shown.push(`${update.card.card}:${update.card.state}${update.card.ask ? ':ask' : ''}`),
+    });
+    return { out, shown };
+}
+
+afterEach(() => clearReviewStops(BOT, person.uuid));
+
+describe('the review cards of a direct-message reply', () => {
+    it('shows what was found under the first words, then the progress, and keeps the finished card and notes for after the words', async () => {
+        const { out, shown } = await reply(async function* () {
+            yield news({ kind: 'start', review: view({ reviewed: 0 }) });
+            yield { content: 'I found 2 files.', done: false };
+            yield { content: '', done: false, reset: true };
+            yield news({ kind: 'note', review: view() });
+            yield news({ kind: 'end', review: finished });
+            yield { content: 'Done.', done: true };
+        });
+        expect(shown).toEqual(['words', 'found:running', 'progress:running', 'found:finished', 'progress:finished']);
+        expect(out.reviewDone.cards.map((update: ReviewCardUpdate) => update.card.card)).toEqual(['finished']);
+        expect(out.reviewDone.notes).toContain('# pack.zip');
+    });
+
+    it('leaves no card working when the reply fails part-way', async () => {
+        const { shown } = await reply(async function* () {
+            yield news({ kind: 'note', review: view() });
+            throw new Error('provider down');
+        });
+        expect(shown.at(-1)).toBe('progress:stopped:ask');
+    });
+
+    it('shows a review stopped by a tap as stopped, whatever was still on its way', async () => {
+        const { shown } = await reply(async function* () {
+            yield news({ kind: 'note', review: view() });
+            markReviewStopped(BOT, person.uuid, ['f12']);
+            yield news({ kind: 'note', review: view({ reviewed: 2 }) });
+            yield { content: 'Stopped.', done: true };
+        });
+        expect(shown).toEqual(['progress:running', 'progress:stopped:ask']);
+    });
+});

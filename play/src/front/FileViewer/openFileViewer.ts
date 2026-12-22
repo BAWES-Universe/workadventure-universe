@@ -97,6 +97,8 @@ export interface ChatFileToOpen {
     inChat?: FileViewerAudio["inChat"];
     startPlaying?: boolean;
     startAt?: number;
+    /** Opens at this place: a PDF's page (from 1), or a workbook's sheet (from 0). */
+    start?: { page?: number; sheet?: number };
 }
 
 /**
@@ -110,7 +112,9 @@ export function openChatFileInViewer(file: ChatFileToOpen): void {
     const existing = get(coWebsites).find(
         (coWebsite) => coWebsite instanceof FileViewerCoWebsite && coWebsite.source.key === key
     );
-    if (existing && !(existing instanceof FileViewerCoWebsite && existing.source.audio && file.startPlaying)) {
+    // Asked for a page or a sheet: a panel that is open is read afresh, so it opens there
+    if (existing && file.start) coWebsites.remove(existing);
+    else if (existing && !(existing instanceof FileViewerCoWebsite && existing.source.audio && file.startPlaying)) {
         // Already open: with other panels open, it moves to the end, where the container shows the newest panel.
         if (get(coWebsites).length > 1) {
             coWebsites.remove(existing);
@@ -132,6 +136,7 @@ export function openChatFileInViewer(file: ChatFileToOpen): void {
         name: file.name,
         senderName: file.senderName,
         sentByMe: file.sentByMe,
+        ...(file.start ? { start: file.start } : {}),
         audio: isAudio
             ? {
                   url: file.url,

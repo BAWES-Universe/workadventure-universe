@@ -70,6 +70,17 @@ describe("opening a chat file in the viewer", () => {
         expect(opened()).toHaveLength(1);
     });
 
+    it("asked for a page, reads an open file afresh so it opens there", () => {
+        const file = { url: "blob:http://play/abc", name: "plan.pdf" };
+        openChatFileInViewer(file);
+        const [first] = opened();
+        openChatFileInViewer({ ...file, start: { page: 4 } });
+
+        expect(opened()).toHaveLength(1);
+        expect(opened()[0]).not.toBe(first);
+        expect(opened()[0].source.start).toEqual({ page: 4 });
+    });
+
     it("lets the card of the open file show as open, and not once it is closed", () => {
         openChatFileInViewer({ url: "blob:http://play/abc", name: "plan.pdf" });
         expect(get(openFileViewerKeys).has("chat:blob:http://play/abc")).toBe(true);

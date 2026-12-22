@@ -1,3 +1,4 @@
+import { REVIEW_STOP_EVENT, reviewLine, reviewStopContent } from "@workadventure/shared-utils/src/ReviewCard";
 import type {
     IContent,
     IPushRule,
@@ -42,6 +43,7 @@ import type {
     memberTypingInformation,
 } from "../ChatConnection";
 import { ChatPermissionLevel, InvitationNoLongerAvailableError } from "../ChatConnection";
+import type { ReviewedFile } from "../../Bots/openReviewPlace";
 import { isAChatRoomIsVisible, navChat, selectedChatMessageToReply, botsChatIds } from "../../Stores/ChatStore";
 import { readBotSteps } from "../../Bots/BotSteps";
 import { readNoteTranscript, type NoteTranscriptNotice } from "../../Bots/BotTranscript";
@@ -82,7 +84,7 @@ import { MatrixChatMessageReaction } from "./MatrixChatMessageReaction";
 import { matrixSecurity } from "./MatrixSecurity";
 import { MatrixChatRoomMember } from "./MatrixChatRoomMember";
 import { isInvitationGoneError } from "./isInvitationGoneError";
-import { changingMatrixAvatarStore, holdMatrixMedia, type MatrixMediaHold } from "./MatrixMedia";
+import { changingMatrixAvatarStore, holdMatrixMedia, resolveMatrixMediaUrl, type MatrixMediaHold } from "./MatrixMedia";
 import { lastMessageTimestamp } from "./lastMessageTimestamp";
 import { currentDeleteState, setDeleteState } from "./MatrixDeleteState";
 import { saveDirectRooms } from "./directRooms";
@@ -861,6 +863,7 @@ export class MatrixChatRoom
                 else edited?.modifyContent(newBody);
                 // A bot's steps line (#1545) is one notice the bot server keeps updating
                 this.messages.get(event_id)?.modifySteps(event.getSender(), newContent);
+                this.messages.get(event_id)?.modifyReview(event.getSender(), newContent);
                 this.messages.get(event_id)?.modifyAsk(event.getSender(), newContent, event.localTimestamp);
                 // What a bot heard in a voice note: the notice that points at it is edited as the hearing goes
                 const notice = this.messages.get(event_id);
@@ -1045,6 +1048,42 @@ export class MatrixChatRoom
             BOT_ASK_ANSWER_EVENT as never,
             botAskAnswerContent(ask, tap) as never
         );
+    }
+
+    /** "Stop" on a review's card: only the review and the card are sent; the bot server checks who tapped. */
+    async stopReview(review: string, cardEventId: string): Promise<void> {
+        await this.matrixRoom.client.sendEvent(
+            this.matrixRoom.roomId,
+            REVIEW_STOP_EVENT as never,
+            reviewStopContent(review, cardEventId) as never
+        );
+    }
+
+    /**
+     * The newest file of this chat with that name (and size), ready to open: what a review card's links read. Undefined when
+     * it is not among the messages loaded here.
+     */
+    async reviewedFile(name: string, bytes: number): Promise<ReviewedFile | undefined> {
+        const events = this.matrixRoom.getLiveTimeline().getEvents();
+        const named = events.filter((event) => {
+            if (event.getType() !== "m.room.message" || event.isRedacted()) return false;
+            const content = event.getOriginalContent();
+            const filename: unknown = content.filename ?? content.body;
+            return (content.url || content.file) && typeof filename === "string" && reviewLine(filename) === name;
+        });
+        const found =
+            [...named].reverse().find((event) => event.getOriginalContent().info?.size === bytes) ??
+            named[named.length - 1];
+        if (!found) return undefined;
+        const content = found.getOriginalContent();
+        const url = await resolveMatrixMediaUrl(this.matrixRoom.client, content.url ?? content.file);
+        if (!url) return undefined;
+        const sender = found.getSender();
+        return {
+            url,
+            sentByMe: sender === this.matrixRoom.client.getUserId(),
+            senderName: sender ? this.matrixRoom.getMember(sender)?.name : undefined,
+        };
     }
 
     /**

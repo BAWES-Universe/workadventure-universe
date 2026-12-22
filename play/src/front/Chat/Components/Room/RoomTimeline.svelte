@@ -230,6 +230,12 @@
             room instanceof MatrixChatRoom
                 ? room.sendMessageConfirmed(words, pick)
                 : Promise.reject(new Error("no chat")),
+        stopReview: (review, cardEventId) =>
+            room instanceof MatrixChatRoom
+                ? room.stopReview(review, cardEventId)
+                : Promise.reject(new Error("no chat")),
+        reviewedFile: (name, bytes) =>
+            room instanceof MatrixChatRoom ? room.reviewedFile(name, bytes) : Promise.resolve(undefined),
         holdPicture: (reference) =>
             room instanceof MatrixChatRoom
                 ? room.holdCardPicture(reference)

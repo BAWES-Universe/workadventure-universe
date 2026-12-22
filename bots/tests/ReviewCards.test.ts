@@ -1,0 +1,180 @@
+/**
+ * The cards of a long review (mock "File handoff", pictures 1, 3, 4 and 6): made from Orbit's record only, shown under the Brick's words,
+ * updated in place with Stop, and ending as a finished card with a notes file, or as not finished.
+ */
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ReplyReviews, clearReviewStops, markReviewStopped, reviewCardBody, reviewCardOf, reviewNewsOf, reviewNotesFile, reviewStopped, withReviewNews, type ReviewNews } from '../ai/ReviewCards';
+import { KEEP_NOTE_TOOL, START_REVIEW_TOOL, runReviewTool, type ReviewToolContext } from '../ai/FileReviewTools';
+import type { ReviewView } from '../ai/FileReviewTypes';
+import { parseReviewCard } from '../../libs/shared-utils/src/ReviewCard';
+
+const item = (name: string, over: Partial<ReviewView['items'][number]> = {}): ReviewView['items'][number] => ({ name, state: 'pending', reason: null, note: null, findings: 0, problems: [], ...over });
+
+const view = (over: Partial<ReviewView> = {}): ReviewView => ({
+    id: 'rev-1',
+    title: 'Review review-pack.zip',
+    file: { ref: 'f12', name: 'review-pack.zip', bytes: 2_400_000 },
+    status: 'running',
+    stopReason: null,
+    found: 12,
+    readHere: 10,
+    reviewed: 0,
+    notYet: ['docs/a.docx', 'b.pdf'],
+    cantRead: [{ name: 'Salaries.xlsx', reason: 'locked' }],
+    findings: 0,
+    items: [item('docs/a.docx'), item('b.pdf')],
+    ...over,
+});
+
+const finished = view({
+    status: 'finished',
+    reviewed: 10,
+    notYet: [],
+    findings: 2,
+    items: [item('contracts/b.pdf', { state: 'reviewed', note: 'No date', findings: 1, problems: [{ text: 'no sign-off date', page: 4, tab: null, onComputer: false }] }), item('Prices.xlsx', { state: 'reviewed', findings: 1, problems: [{ text: 'tab Q3 is empty', page: null, tab: 3, onComputer: true }] })],
+});
+
+afterEach(() => clearReviewStops('b1', 'u1'));
+
+describe('a card made from the record', () => {
+    it('shows found, read here and reviewed apart, the file it is on, and what cannot be read', () => {
+        const card = reviewCardOf(view(), 'progress', { computer: true });
+        expect(card).toMatchObject({ found: 12, readHere: 10, reviewed: 0, now: 'a.docx', computer: true, file: { name: 'review-pack.zip', archive: true }, cantRead: [{ name: 'Salaries.xlsx', reason: 'locked' }] });
+        expect(card.problems).toEqual([]);
+        expect(parseReviewCard(JSON.parse(JSON.stringify(card)))).toEqual(card);
+    });
+
+    it('lists each problem with its page or tab on the finished card, keeps the path that opens it, and says how many more there are', () => {
+        const card = reviewCardOf(finished, 'finished');
+        expect(card.problems).toEqual([
+            { file: 'b.pdf', path: 'contracts/b.pdf', text: 'no sign-off date', page: 4 },
+            { file: 'Prices.xlsx', path: 'Prices.xlsx', text: 'tab Q3 is empty', tab: 3, onComputer: true },
+        ]);
+        expect(card.problemsMore).toBe(0);
+        const many = view({ status: 'finished', items: [item('a.pdf', { state: 'reviewed', findings: 40, problems: Array.from({ length: 25 }, (_, i) => ({ text: `p${i}`, page: null, tab: null, onComputer: false })) })] });
+        expect(reviewCardOf(many, 'finished')).toMatchObject({ problemsMore: 15 });
+        expect(reviewCardBody(card)).toBe('✓ review-pack.zip · 10 / 12\n• b.pdf · no sign-off date · p. 4\n• Prices.xlsx · tab Q3 is empty · #3');
+    });
+
+    it('never shows a password that was in a note or a problem', () => {
+        const leaked = view({ status: 'finished', items: [item('a.pdf', { state: 'reviewed', note: 'password: hunter2secret', findings: 1, problems: [{ text: 'password: hunter2secret is written on it', page: 1, tab: null, onComputer: false }] })] });
+        expect(JSON.stringify(reviewCardOf(leaked, 'finished'))).not.toContain('hunter2secret');
+        expect(reviewNotesFile(leaked)).not.toContain('hunter2secret');
+    });
+
+    it('writes the notes file from the record, file by file', () => {
+        expect(reviewNotesFile(finished)).toBe(['# review-pack.zip', '', '✓ 10 / 12', '', '## contracts/b.pdf', '', 'No date', '', '- no sign-off date (p. 4)', '', '## Prices.xlsx', '', '- tab Q3 is empty (#3)', '', '## ✗ Salaries.xlsx', ''].join('\n'));
+    });
+});
+
+describe('the cards of one reply', () => {
+    const kinds = (updates: Array<{ card: { card: string; state: string; ask?: true; stopReason?: string } }>) => updates.map((u) => `${u.card.card}:${u.card.state}${u.card.ask ? ':ask' : ''}${u.card.stopReason ? `:${u.card.stopReason}` : ''}`);
+
+    it('shows what was found under the first words, then how far it is, then the finished card with the notes', () => {
+        const reviews = new ReplyReviews();
+        expect(reviews.heard({ kind: 'start', review: view() })).toEqual([]);
+        expect(kinds(reviews.spoke())).toEqual(['found:running']);
+        expect(reviews.spoke()).toEqual([]);
+        expect(kinds(reviews.heard({ kind: 'note', review: view({ reviewed: 1 }) }))).toEqual(['progress:running']);
+        reviews.heard({ kind: 'end', review: finished });
+        const ended = reviews.end();
+        expect(kinds(ended.updates)).toEqual(['found:finished', 'progress:finished']);
+        expect(kinds(ended.done?.cards ?? [])).toEqual(['finished:finished']);
+        expect(ended.done?.notes).toContain('# review-pack.zip');
+    });
+
+    it('with no words before the first note, the found card still comes first', () => {
+        const reviews = new ReplyReviews();
+        reviews.heard({ kind: 'start', review: view() });
+        expect(kinds(reviews.heard({ kind: 'note', review: view({ reviewed: 1 }) }))).toEqual(['found:running', 'progress:running']);
+    });
+
+    it('carrying on shows how far it already is, not what was found again', () => {
+        const reviews = new ReplyReviews();
+        expect(kinds(reviews.heard({ kind: 'start', resumed: true, review: view({ reviewed: 6 }) }))).toEqual(['progress:running']);
+    });
+
+    it('a reply that ends part-way leaves no card saying it is working, and offers to carry on only when no question card did', () => {
+        const alone = new ReplyReviews();
+        alone.heard({ kind: 'note', review: view({ reviewed: 6 }) });
+        expect(kinds(alone.end().updates)).toEqual(['progress:stopped:ask:unfinished']);
+        const failed = new ReplyReviews();
+        failed.heard({ kind: 'note', review: view({ reviewed: 6 }) });
+        expect(kinds(failed.end(true).updates)).toEqual(['progress:stopped:ask:connection']);
+        const asked = new ReplyReviews();
+        asked.heard({ kind: 'note', review: view({ reviewed: 6 }) });
+        asked.heard({ kind: 'end', asked: true, review: view({ reviewed: 6, status: 'stopped', stopReason: 'allowance' }) });
+        const ended = asked.end();
+        expect(kinds(ended.updates)).toEqual(['progress:stopped:allowance']);
+        expect(ended.done).toBeUndefined();
+    });
+
+    it('after a tap on Stop, a note still on its way does not set the card running again', () => {
+        let tapped = false;
+        const reviews = new ReplyReviews(() => tapped);
+        reviews.heard({ kind: 'note', review: view({ reviewed: 1 }) });
+        tapped = true;
+        expect(reviews.heard({ kind: 'note', review: view({ reviewed: 2 }) })).toEqual([]);
+        expect(kinds(reviews.end().updates)).toEqual(['progress:stopped:ask:you_stopped']);
+    });
+
+    it('the news rides on a tool result without the model seeing it', () => {
+        const news: ReviewNews = { kind: 'note', review: view() };
+        const result = withReviewNews({ ok: true }, [news]);
+        expect(reviewNewsOf(result)).toEqual([news]);
+        expect(JSON.stringify(result)).toBe('{"ok":true}');
+        expect(reviewNewsOf(null)).toEqual([]);
+    });
+});
+
+describe('the tools and the cards', () => {
+    const call = { botId: 'b1', person: { signedIn: true, identifier: 'u1', name: 'Sara' }, chat: { kind: 'dm' as const, ref: '!dm:x' } };
+    function context() {
+        const heard: ReviewNews[] = [];
+        const admin = {
+            beginFileReview: vi.fn(async () => ({ ok: true as const, review: view(), resumed: false })),
+            keepReviewItem: vi.fn(async () => ({ ok: true as const, review: view({ reviewed: 1 }) })),
+            endFileReview: vi.fn(),
+            readFileReview: vi.fn(),
+        };
+        const ctx = { admin: admin as never, call: call as never, hasComputer: async () => true, onReview: (news: ReviewNews) => void heard.push(news) } as ReviewToolContext;
+        return { ctx, admin, heard };
+    }
+
+    it('tell the cards what Orbit answered at each step', async () => {
+        const { ctx, heard } = context();
+        await runReviewTool(START_REVIEW_TOOL, { file: 'f12', job: 'x', members: [{ name: 'a.docx' }] }, ctx);
+        await runReviewTool(KEEP_NOTE_TOOL, { review: 'rev-1', name: 'a.docx', problems: [] }, ctx);
+        expect(heard.map((news) => news.kind)).toEqual(['start', 'note']);
+        expect(heard[0].computer).toBe(true);
+    });
+
+    it('keep a page only for a PDF and a tab only for a spreadsheet: a place is never guessed for another kind of file', async () => {
+        const { ctx, admin } = context();
+        const problems = [{ text: 'no date', page: 4, tab: 2 }, { text: '' }, { text: 'bad page', page: 0 }];
+        const sent = async (name: string) => {
+            await runReviewTool(KEEP_NOTE_TOOL, { review: 'rev-1', name, problems }, ctx);
+            return (admin.keepReviewItem.mock.calls.at(-1) as unknown[])[3];
+        };
+        expect(await sent('a.pdf')).toMatchObject({ findings: 2, problems: [{ text: 'no date', page: 4 }, { text: 'bad page' }] });
+        expect(await sent('a.xlsx')).toMatchObject({ problems: [{ text: 'no date', tab: 2 }, { text: 'bad page' }] });
+        expect(await sent('a.docx')).toMatchObject({ problems: [{ text: 'no date' }, { text: 'bad page' }] });
+    });
+
+    it('after a tap on Stop read nothing more and do not begin that review again', async () => {
+        const { ctx, admin } = context();
+        markReviewStopped('b1', 'u1', ['rev-1', 'f12']);
+        expect(await runReviewTool(KEEP_NOTE_TOOL, { review: 'rev-1', name: 'a.docx' }, ctx)).toMatchObject({ reviewed: false });
+        expect(await runReviewTool(START_REVIEW_TOOL, { file: 'f12', job: 'x', members: [{ name: 'a.docx' }] }, ctx)).toHaveProperty('error');
+        expect(admin.keepReviewItem).not.toHaveBeenCalled();
+        expect(admin.beginFileReview).not.toHaveBeenCalled();
+        clearReviewStops('b1', 'u1');
+        expect(reviewStopped('b1', 'u1', 'f12')).toBe(false);
+    });
+
+    it('a Stop mark is let go after ten minutes', () => {
+        markReviewStopped('b1', 'u1', ['rev-1'], 1_000);
+        expect(reviewStopped('b1', 'u1', 'rev-1', 1_000 + 9 * 60_000)).toBe(true);
+        expect(reviewStopped('b1', 'u1', 'rev-1', 1_000 + 11 * 60_000)).toBe(false);
+    });
+});

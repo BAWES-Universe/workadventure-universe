@@ -9,6 +9,7 @@
  * It reuses BaseBehavior's helpers (attachment parsing, vision images, regenerate-on-repetition) by extending it with
  * no BotClient attached, so the bubble path itself is untouched. One instance serves every bot in the process.
  */
+import { ReplyReviews, reviewStopped, type ReviewCardUpdate, type ReviewDone } from '../ai/ReviewCards';
 import { hideSecrets } from './hideSecretsInChat';
 import type { GitHubAccessCard } from '../mcp/GitHubAccessCard';
 import { BaseBehavior } from '../behaviors/BaseBehavior';
@@ -138,6 +139,8 @@ export interface DmReplyHooks {
      * sends the line, later ones update that same message. `text` is the line for chat apps that can't draw it.
      */
     onSteps?: (field: StepsField, text: string, fromReview?: boolean) => Promise<void>;
+    /** A card of a long review to show or update (see `ReviewCards`): one message per review and kind, updated in place. Never throws. */
+    onReviewCard?: (update: ReviewCardUpdate) => Promise<void>;
     /** The Matrix room the message came in. Live artifacts made in this chat belong to it. */
     roomId?: string;
     /** The Matrix event of the message (its id): the key of a computer start made for it is made from it, so the same event delivered again makes no second job. */
@@ -220,6 +223,8 @@ export interface DmReply {
     toolSignIn?: ToolSignInCard;
     /** The reply was made from a file review's notes: it must not go where anyone else has joined the chat. */
     usedReviewNotes?: boolean;
+    /** The review cards (and the notes of a finished review) that come after the words. */
+    reviewDone?: ReviewDone;
     /** Says how the Reconnect card's send went (see AIStreamChunk.toolSignInDelivery) */
     toolSignInDelivery?: ToolSignInDelivery;
     /** GitHub said no to the Brick: the owner's card to send after the reply (permission card, 7 Dec 2026). */
@@ -690,6 +695,16 @@ export class DmReplyService extends BaseBehavior {
         let usedReviewNotes = hooks.namesFile === true || memory.holdsReviewWords?.(botId, playerId) === true;
         let toolSignInDelivery: ToolSignInDelivery | undefined;
         let githubAccess: GitHubAccessCard | undefined;
+        // The cards of a long review this reply works on
+        const reviews = new ReplyReviews((review) => reviewStopped(botId, person.uuid, review.id) || reviewStopped(botId, person.uuid, review.file.ref));
+        const showReviews = async (updates: ReviewCardUpdate[]) => {
+            for (const update of updates) await hooks.onReviewCard?.(update);
+        };
+        const endReviews = async (failed: boolean): Promise<ReviewDone | undefined> => {
+            const ended = reviews.end(failed);
+            await showReviews(ended.updates);
+            return ended.done;
+        };
         // The bot's own "Show tool calls" switch (#742) decides whether this reply shows its steps line (#1545)
         let steps: ReplySteps | undefined;
         let showSteps: boolean | undefined;
@@ -738,7 +753,10 @@ export class DmReplyService extends BaseBehavior {
                     // only began (their arguments are still coming in) say it now too, so the chat shows the work from the
                     // first second instead of after a minute; the reset that follows adds nothing to say.
                     const interim = withoutRoomCardMark(parseEmotionsFromResponse(fullMessage).cleanedResponse);
-                    if (interim) await hooks.onInterimMessage?.(interim, usedReviewNotes);
+                    if (interim) {
+                        await hooks.onInterimMessage?.(interim, usedReviewNotes);
+                        await showReviews(reviews.spoke());
+                    }
                     if (chunk.toolSteps?.length) {
                         showSteps ??= await this.shouldShowToolCalls(botId);
                         if (showSteps) {
@@ -758,6 +776,10 @@ export class DmReplyService extends BaseBehavior {
                     usedReviewNotes = true;
                     continue;
                 }
+                if (chunk.reviewNews) {
+                    await showReviews(reviews.heard(chunk.reviewNews));
+                    continue;
+                }
                 if (chunk.githubAccess) {
                     // The newest refusal of this reply is the card: one card per reply
                     githubAccess = chunk.githubAccess;
@@ -771,6 +793,7 @@ export class DmReplyService extends BaseBehavior {
                 // A reply limit: nothing was said and nothing is remembered as said
                 if (chunk.replyLimit) {
                     await stopSteps();
+                    await endReviews(true);
                     toolSignInDelivery?.(false);
                     return { text: '', media: [], replyLimit: chunk.replyLimit };
                 }
@@ -786,6 +809,7 @@ export class DmReplyService extends BaseBehavior {
         } catch (error) {
             console.error(`[DmReplyService] AI error for bot ${botId}:`, error);
             await stopSteps();
+            await endReviews(true);
             // The reply failed before the card could go with it: it is shown at a later reply
             toolSignInDelivery?.(false);
             return { text: '', media: [], failed: true, ...this.keyFailureField(botId, playerId) };
@@ -793,6 +817,7 @@ export class DmReplyService extends BaseBehavior {
         if (providerFailed) {
             console.error(`[DmReplyService] AI provider failed for bot ${botId}; the answer so far is dropped`);
             await stopSteps();
+            await endReviews(true);
             toolSignInDelivery?.(false);
             return { text: '', media: [], failed: true, ...this.keyFailureField(botId, playerId) };
         }
@@ -882,6 +907,7 @@ export class DmReplyService extends BaseBehavior {
                 if (regenerated.toolsRan || regenerated.githubAccess) githubAccess = regenerated.githubAccess;
                 // Notes of a file review read only by the retry count too: the first try's flag and the retry's are one
                 usedReviewNotes = usedReviewNotes || regenerated.usedReviewNotes === true;
+                for (const news of regenerated.reviewNews ?? []) await showReviews(reviews.heard(news));
             }
 
             // The bot marks a reply that answers where it is: the person asked, so it always gets the card. Read from the
@@ -893,6 +919,7 @@ export class DmReplyService extends BaseBehavior {
             replyText = hideSecrets(withoutRoomCardMark(replyText));
         } catch (error) {
             await stopSteps();
+            await endReviews(true);
             toolSignInDelivery?.(false);
             throw error;
         }
@@ -916,6 +943,9 @@ export class DmReplyService extends BaseBehavior {
             kept = true;
             memory.addMessage(botId, playerId, words, 'bot', DM_SPACE_NAME);
         };
+
+        // No review card is left saying it is still working
+        const reviewDone = await endReviews(false);
 
         // The line folds into its summary as the answer arrives
         if (steps) {
@@ -1015,6 +1045,7 @@ export class DmReplyService extends BaseBehavior {
             ...(toolSignIn ? { toolSignIn, ...(toolSignInDelivery ? { toolSignInDelivery } : {}) } : {}),
             ...(usedReviewNotes ? { usedReviewNotes: true } : {}),
             ...(githubAccess ? { githubAccess } : {}),
+            ...(reviewDone ? { reviewDone } : {}),
         };
     }
 
