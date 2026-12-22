@@ -9,7 +9,7 @@ import type { BotFeeling } from "../../../Bots/BotMood";
 const BOT = { spaceUserId: "call_abc", uuid: "bot-b1", name: "Brick" };
 const ME = { spaceUserId: "room_7", uuid: "me", name: "Sam" };
 
-function setup() {
+function setup(chat: { room?: CallRoom | undefined } = {}) {
     let now = 1_000_000;
     const store = createCallStore(() => now);
     store.start("b1", "Brick");
@@ -36,7 +36,7 @@ function setup() {
     const stop = carryCall({
         botId: "b1",
         space,
-        room,
+        room: "room" in chat ? chat.room : room,
         store,
         stopSpeaking,
         feeling,
@@ -234,6 +234,20 @@ describe("a call that can no longer be heard or answered", () => {
         t.status("on");
         t.status("connecting");
         expect(t.choices().map((choice) => choice.mode)).toEqual(["talk", "talk", "off", "off"]);
+        t.stop();
+    });
+
+    it.each([
+        ["no direct chat", undefined],
+        ["a chat nothing can be written in", { id: "!dm", messages: writable([]) } as unknown as CallRoom],
+    ])("ends as unavailable with %s, instead of hearing words it would drop", async (_name, room) => {
+        const t = setup({ room });
+        t.connect();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(get(t.store)?.state).toMatchObject({ phase: "ended", endedBy: "unavailable" });
+        t.draft("t1", "final", "what time is it");
+        await vi.advanceTimersByTimeAsync(0);
+        expect(t.sendSpoken).not.toHaveBeenCalled();
         t.stop();
     });
 

@@ -417,6 +417,31 @@ describe("sound the browser will not start", () => {
     });
 });
 
+describe("a call's own space (game #2004)", () => {
+    let stop: (() => void) | undefined;
+    beforeEach(() => {
+        localStorage.clear();
+        voiceChoiceStore.choose("talk");
+        blocked.clear();
+    });
+    afterEach(() => {
+        stop?.();
+        stop = undefined;
+    });
+
+    it("never tells the call's bot the saved Voice choice, on arriving or when it is changed mid-call", () => {
+        const call = fakeSpace("call__62_6d65_31");
+        stop = trackVoiceSpace(call.space);
+        const nora = bot("b1", "1");
+        call.set(user("me"), nora);
+        call.say(nora, { botId: "1", botName: "Nora", state: "on", followUpSeconds: 0 });
+        voiceChoiceStore.choose("text_only");
+        voiceChoiceStore.choose("speak_and_read");
+        call.say(nora, { botId: "1", botName: "Nora", state: "connecting", followUpSeconds: 0 });
+        expect(call.emitted).toEqual([]);
+    });
+});
+
 describe("Stop speaking (round 8)", () => {
     let stop: (() => void) | undefined;
     beforeEach(() => {

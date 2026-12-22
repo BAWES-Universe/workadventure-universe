@@ -284,7 +284,8 @@ class VoiceSpaceWatcher {
     }
 
     private sendChoice(botSpaceUserId: string, listen: "" | "keep" | "stop" = "", stopSpeaking = ""): void {
-        if (this.destroyed || this.space.destroyed) return;
+        // A call (#2004) tells its bot itself what to do (CallChat): the saved choice is about bubbles and meetings
+        if (this.destroyed || this.space.destroyed || isCallSpaceName(this.space.getName())) return;
         this.space.emitPrivateMessage(
             {
                 $case: "voiceModeChoice",

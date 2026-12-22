@@ -89,6 +89,12 @@ export function carryCall(deps: CallChatDeps): () => void {
         store.send({ type: "end", by: "unavailable" });
     };
 
+    // With no direct chat to write in, nothing said could be answered: the call ends before anything is heard. A turn later,
+    // once whoever started this holds the way to stop it
+    if (!room?.sendSpoken) {
+        void Promise.resolve().then(unavailable);
+    }
+
     const sent = new Set<string>();
     // One after the other, so the chat keeps the order they were said in
     let sending: Promise<unknown> = Promise.resolve();
@@ -101,8 +107,8 @@ export function carryCall(deps: CallChatDeps): () => void {
         sending = sending
             .then(async () => {
                 if (over) return;
-                // False: someone else is in the chat now, so the words were not sent
-                if ((await room?.sendSpoken?.(draft.text, draft.turnId)) === false) unavailable();
+                // False: someone else is in the chat now, so the words were not sent. No chat to send to is the same
+                if (!room?.sendSpoken || (await room.sendSpoken(draft.text, draft.turnId)) === false) unavailable();
             })
             .catch((error: unknown) => console.error("Could not send what was said in the call:", error));
     });
@@ -129,8 +135,8 @@ export function carryCall(deps: CallChatDeps): () => void {
         }
         clearTimeout(gone);
         gone = undefined;
-        // The bot is sent our saved Voice choice as it connects (VoiceBots), which may be one that takes no microphone or
-        // says nothing. A call is both, so the call says so after it
+        // The bot is told as it connects that this person talks and is talked to. Our saved Voice choice, which may be one
+        // that takes no microphone or says nothing, is never sent in a call (VoiceBots): a call is both
         if (before === undefined || (before !== "connecting" && state === "connecting")) tell(held ? "off" : "talk");
     });
 
