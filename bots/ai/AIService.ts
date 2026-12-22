@@ -174,7 +174,7 @@ import {
 import { MAX_OUTGOING_MEDIA_BYTES, type BotPlayerMemory, type PendingMedia } from '../memory/ConversationMemory';
 import { FINISH_REVIEW_TOOL, KEEP_NOTE_TOOL, READ_REVIEW_TOOL, START_REVIEW_TOOL } from './FileReviewTools';
 import { FIND_FILES_TOOL, OPEN_FILE_TOOL, SEND_AGAIN_TOOL, fileToolDefinitions, formatFileResult, isFileTool, runFileTool } from './FileTools';
-import { neededClosing } from './replyEnding';
+import { neededClosing, readsAsItCame } from './replyEnding';
 import { MAKE_FILE_CUT_OFF_MESSAGE, MAKE_FILE_TOOL, formatMakeFileResult, isMakeFileTool, makeFileToolDefinition, runMakeFile, type BuiltFile } from './MakeFileTool';
 import { uploadAttachmentWithLink } from '../matrix/uploadAttachment';
 import { appActionMakesFiles, appFileLinksOf, fileLinksOf } from './ToolFileLinks';
@@ -267,9 +267,15 @@ function brokeOff(meta: AIStreamChunk['metadata']): boolean {
     return !!meta && (meta.error === true || meta.finishReason === 'content_filter' || meta.finishReason === 'insufficient_system_resource');
 }
 
+/** How the provider ended the reply a call came in: the ordinary way, by closing the stream without saying why, or not at all. */
+type ReplyEnd = 'finished' | 'unsaid' | 'unfinished';
+
+const replyEndOf = (meta: AIStreamChunk['metadata']): ReplyEnd => (meta?.whole !== false ? 'finished' : meta.noReason ? 'unsaid' : 'unfinished');
+
 /** Why a write (an artifact or a file) is not made from a call: cut off at the length limit (true), or its reply or arguments are not whole ('broke'). */
-function writeCutOf(args: unknown, replyCutOff: boolean | 'broke', replyNotWhole: boolean): boolean | 'broke' {
-    return replyCutOff || (replyNotWhole || neededClosing(args) ? 'broke' : false);
+function writeCutOf(args: unknown, replyCutOff: boolean | 'broke', replyEnd: ReplyEnd): boolean | 'broke' {
+    const whole = replyEnd === 'finished' ? !neededClosing(args) : replyEnd === 'unsaid' && readsAsItCame(args);
+    return replyCutOff || (whole ? false : 'broke');
 }
 
 /** True when every write a turn still owes was lost to a reply that broke off, none to the length limit. */
@@ -2966,7 +2972,7 @@ export class AIService {
                                 // A note to the Universe team says which of these steps it is about and how it ended (recorded as the round ends)
                                 apps: toolServerMap,
                                 offered: new Set((tools as Array<{ function?: { name?: string } }>).map((tool) => tool.function?.name ?? '').filter(Boolean)),
-                            }, computerTurn, turn ? (turn.drafts ??= newDraftTurn()) : undefined, roundMeta?.whole === false);
+                            }, computerTurn, turn ? (turn.drafts ??= newDraftTurn()) : undefined, replyEndOf(roundMeta));
                             // Every write, saved or not, with what the call cost: never the file's text or the conversation (#2346)
                             for (const tr of toolResults) {
                                 if (!writesArtifact(tr.name) && tr.name !== MAKE_FILE_TOOL) continue;
@@ -6198,8 +6204,8 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         reportSources?: StepSources,
         computerTurn?: ComputerRequest,
         draftTurn?: DraftTurn,
-        /** The provider did not end that reply the ordinary way (see endedWhole): no artifact or file is written from it. */
-        replyNotWhole = false
+        /** How the provider ended that reply: what it takes to write an artifact or a file from it (see writeCutOf). */
+        replyEnd: ReplyEnd = 'finished'
     ): Promise<Array<{ id: string; name: string; result: any; endedAt?: number; gitHubSent?: true }>> {
         // What this reply sends goes to its person alone unless other people read the reply (#1993)
         const only = present === undefined ? playerId : undefined;
@@ -6558,7 +6564,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                     case 'read_artifact':
                     case 'list_artifacts':
                         if (writesArtifact(toolCall.name)) {
-                            const cut = writeCutOf(toolCall.arguments, replyCutOff, replyNotWhole);
+                            const cut = writeCutOf(toolCall.arguments, replyCutOff, replyEnd);
                             if (cut) {
                                 const drafting = draftTurn ? await this.stopDrafts(toolCall.arguments, draftTurn, { botClient, spaceName, botId, playerId, present }) : false;
                                 result = artifactCutOffResult(cut === 'broke', drafting);
@@ -6575,7 +6581,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                     case MAKE_FILE_TOOL:
                         // A reply cut off at its length cap can end inside the file's text, and the cut arguments are mended before they are read: a file
                         // that may be cut short is never sent as complete
-                        const fileCut = writeCutOf(toolCall.arguments, replyCutOff, replyNotWhole);
+                        const fileCut = writeCutOf(toolCall.arguments, replyCutOff, replyEnd);
                         if (fileCut) {
                             result = { error: MAKE_FILE_CUT_OFF_MESSAGE, cutOff: true, ...(fileCut === 'broke' ? { broke: true } : {}) };
                             break;

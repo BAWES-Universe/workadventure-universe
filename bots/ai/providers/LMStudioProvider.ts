@@ -321,6 +321,7 @@ export class LMStudioProvider implements AIProvider {
                     error: !streamEnded && !finishReason,
                     truncated: finishReason === 'length',
                     whole: endedWhole(finishReason),
+                    ...(streamEnded && !finishReason ? { noReason: true } : {}),
                     ...(finishReason ? { finishReason } : {}),
                 },
             };

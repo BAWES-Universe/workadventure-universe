@@ -255,6 +255,23 @@ describe("AIService – a make cut off at the length limit is never reported as 
             expect(said(chunks)).toBe("The reply broke off before it was finished. No new version was saved.");
         });
 
+        it("saves from a provider that never says why it ended, when the stream closed and the arguments read as they came", async () => {
+            const { admin, memory } = buildMocks();
+            mockGenerateStream.mockImplementationOnce(round(SMALL, { whole: false, noReason: true })).mockImplementation(says("Done."));
+            await reply(new AIService(memory, admin, "http://admin.local"));
+            expect(admin.makeArtifact).toHaveBeenCalledTimes(1);
+        });
+
+        it.each([
+            ["are cut short", '{"title":"Autonode","kind":"app","content":"<h1>half'],
+            ["would need any repair", '{"title":"Autonode","kind":"app","content":"<h1>one\ntwo</h1>"}'],
+        ])("writes nothing from that provider when the arguments %s", async (_why, args) => {
+            const { admin, memory } = buildMocks();
+            mockGenerateStream.mockImplementationOnce(round(args, { whole: false, noReason: true })).mockImplementation(says("Done."));
+            await reply(new AIService(memory, admin, "http://admin.local"));
+            expect(admin.makeArtifact).not.toHaveBeenCalled();
+        });
+
         it("says so in Arabic to an Arabic message", async () => {
             const { admin, memory } = buildMocks();
             mockGenerateStream.mockImplementationOnce(round(SMALL, { whole: false })).mockImplementation(says("تم."));

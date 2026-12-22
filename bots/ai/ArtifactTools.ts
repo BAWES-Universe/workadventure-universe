@@ -719,7 +719,8 @@ async function savedAlready(draft: ArtifactDraft, context: ArtifactContext): Pro
         const alike = listed.artifacts.filter(
             (one) => one.kind === draft.kind && titleOf(one.title) === titleOf(draft.title) && (!draft.of || one.copiedFromId === draft.of.id)
         );
-        for (const one of alike.slice(0, 5)) {
+        // Every one of them, the newest first: a save that landed is never missed for being one of many with its title
+        for (const one of alike) {
             const found = await same(one.id);
             if (found) return found;
         }

@@ -11,6 +11,20 @@ export function endedWhole(reason: string | null | undefined): boolean {
 }
 
 /**
+ * True when a call's arguments are complete JSON just as they came. The start of a JSON object is never one itself, so this alone shows
+ * nothing is missing: what is asked of a reply whose provider closed the stream without ever saying why.
+ */
+export function readsAsItCame(raw: unknown): boolean {
+    if (typeof raw !== 'string') return true;
+    try {
+        JSON.parse(raw);
+        return true;
+    } catch {
+        return false;
+    }
+}
+
+/**
  * True when a call's arguments stop inside a string or before their last closing bracket, so that only a repair would make them readable.
  * Other small faults a repair mends (a raw new line in a string, a trailing comma, code fences) are not this: nothing is missing from them.
  */

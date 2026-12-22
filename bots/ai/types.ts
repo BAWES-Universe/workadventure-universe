@@ -238,6 +238,8 @@ export interface AIStreamChunk {
         finishReason?: string;
         /** A streamed reply the model finished the ordinary way (see endedWhole). False: nothing is written from its tool calls. */
         whole?: boolean;
+        /** The stream was closed the ordinary way but the provider never said why: a call is written only if its arguments read as they came. */
+        noReason?: boolean;
         /** What the provider said when the call failed, short and without logins (see providerErrorText). */
         errorText?: string;
         // MultiPromptAIService analysis metadata
