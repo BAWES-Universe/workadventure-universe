@@ -14,7 +14,9 @@ import { loadMyBricks } from "../Bricks/MyBricksStore";
 import { GUEST_BRICK_ID } from "../Bricks/GuestBrick";
 import { guestBrickRoom } from "../Bricks/GuestBrickStore";
 import { showRoom } from "../Utils";
-import type { Contact } from "./link";
+import { draftMessageService } from "../Services/DraftMessageService";
+import { wordsAsComposerHtml } from "../Components/Room/ComposerWords";
+import { keepFirstWords, keptFirstWords, type Contact } from "./link";
 
 function joined(room: ChatRoom | undefined): room is ChatRoom & ChatRoomMembershipManagement {
     return (
@@ -31,6 +33,22 @@ export type Destination =
     | "signin"
     | "unavailable";
 
+// Words typed before there was a chat with this person go into its message box, unless something is already there.
+async function handOverFirstWords(roomId: string, myId: string, address: string) {
+    const words = keptFirstWords(myId, address);
+    if (!words) return;
+    const id = `${roomId}-${myId}`;
+    try {
+        if (!(await draftMessageService.loadDraft(id))?.message) {
+            draftMessageService.saveDraft({ id, roomId, userId: myId, message: wordsAsComposerHtml(words) });
+        }
+        keepFirstWords(myId, address, "");
+    } catch (error) {
+        // The words stay kept, and the chat opens all the same.
+        console.warn("Could not put the typed words into the chat", error);
+    }
+}
+
 export async function resolveContact(link: Contact): Promise<Destination> {
     const world = gameManager.currentStartedRoom;
     if (!world.isChatEnabled || (world.expireOn && new Date() > world.expireOn)) return "unavailable";
@@ -40,6 +58,12 @@ export async function resolveContact(link: Contact): Promise<Destination> {
     if (!guest && !signedIn) return "signin";
     if (guest && signedIn) return "unavailable";
     botApiService.initialize(localUserStore.getAuthToken(), ADMIN_URL, world.key, getBotServerUrl());
+    // As the map does: Orbit hears that this tab is in front and which chat it shows, so it sends no notification for it.
+    if (signedIn) {
+        import("../../Notification/Push/PushActivity")
+            .then(({ startPushActivity }) => startPushActivity())
+            .catch((error) => console.warn("Notifications: could not start reporting this tab", error));
+    }
     const connection = await gameManager.getChatConnection(true);
     if (guest) {
         const room = guestBrickRoom();
@@ -60,7 +84,11 @@ export async function resolveContact(link: Contact): Promise<Destination> {
     const address = link.kind === "brick" ? brickChatId(link.id, myId) : link.id;
     if (!address || address === myId) return "unavailable";
     const existing = connection.getDirectRoomFor(address);
-    if (existing) return joined(existing) ? { room: existing } : "unavailable";
+    if (existing) {
+        if (!joined(existing)) return "unavailable";
+        await handOverFirstWords(existing.id, myId, address);
+        return { room: existing };
+    }
 
     // Merely loading an external URL must never create a DM or invite someone. Only the first Send does that.
     async function startDirect(id: string) {

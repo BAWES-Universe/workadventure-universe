@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { get } from "svelte/store";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { beforeMap, contactOf, launchContact, rememberContact, waitForMapTap } from "./link";
+import { beforeMap, contactOf, launchContact, rememberContact, showContactBeforeMap, waitForMapTap } from "./link";
 const address = (suffix = "") => new URL("https://play.test/@/u/room" + suffix);
 describe("Conversation before the map", () => {
     afterEach(() => {
@@ -47,6 +47,19 @@ describe("Conversation before the map", () => {
         expect(launchContact(address(), true)).toBeUndefined();
         rememberContact({ kind: "brick", id: "/invalid" });
         expect(launchContact(address(), true)).toBeUndefined();
+    });
+    it("keeps the chat on screen in the address until the map is asked for, so a reload comes back to it", async () => {
+        history.replaceState(null, "", "/_/room/map.json?x=1");
+        const waiting = waitForMapTap({ kind: "brick", id: "example" });
+        expect(launchContact(new URL(window.location.href), false)).toEqual({ kind: "brick", id: "example" });
+        // Another chat asked for on the same screen is the one a reload opens.
+        showContactBeforeMap({ kind: "room", id: "!b:chat" });
+        expect(launchContact(new URL(window.location.href), false)).toEqual({ kind: "room", id: "!b:chat" });
+        expect(get(beforeMap)?.contact).toEqual({ kind: "room", id: "!b:chat" });
+        get(beforeMap)?.go();
+        await waiting;
+        expect(window.location.hash).toBe("");
+        expect(window.location.search).toBe("?x=1");
     });
     it("does not load the map or request media until a single handoff", async () => {
         const launch = vi.fn();

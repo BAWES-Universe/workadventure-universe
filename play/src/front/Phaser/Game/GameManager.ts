@@ -101,11 +101,7 @@ export class GameManager {
         this.startRoom = result.room;
         this.loadNextScene = result.nextScene;
         // Authentication and room policy are known. Hold map assets, the room socket and media until requested.
-        if (contact) {
-            if (url.hash && window.location.hash === url.hash)
-                history.replaceState(history.state, "", window.location.pathname + window.location.search);
-            await waitForMapTap(contact);
-        }
+        if (contact) await waitForMapTap(contact);
         this.loadMap(this.startRoom);
 
         const preferredAudioInputDeviceId = localUserStore.getPreferredAudioInputDevice();

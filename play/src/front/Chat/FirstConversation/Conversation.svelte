@@ -4,11 +4,14 @@
     import { connectionManager } from "../../Connection/ConnectionManager";
     import { gameManager } from "../../Phaser/Game/GameManager";
     import type { Game } from "../../Phaser/Game/Game";
+    import { localUserStore } from "../../Connection/LocalUserStore";
     import LoginScene from "../../Components/Login/LoginScene.svelte";
+    import MainModal from "../../Components/Modal/MainModal.svelte";
     import RoomTimeline from "../Components/Room/RoomTimeline.svelte";
     import { wordsAsComposerHtml } from "../Components/Room/ComposerWords";
     import { selectedRoomStore } from "../Stores/SelectRoomStore";
-    import { rememberContact, type Contact } from "./link";
+    import { looksLikeAKeyPastedWords } from "../Bricks/Apps/KeyShapes";
+    import { keepFirstWords, keptFirstWords, rememberContact, type Contact } from "./link";
     import { continueChat, resolveContact, type Destination } from "./open";
     import { IconX } from "@wa-icons";
 
@@ -29,6 +32,8 @@
     async function open() {
         named = true;
         result = undefined;
+        // Nothing is on screen until this resolves, also when the screen has just been showing another chat.
+        selectedRoomStore.set(undefined);
         try {
             const found = await resolveContact(contact);
             if (left) {
@@ -37,23 +42,34 @@
             }
             result = found;
             if (typeof found === "object" && "room" in found) selectedRoomStore.set(found.room);
+            else if (typeof found === "object") words = keptFirstWords(myChatId(), found.address);
         } catch {
             if (!left) result = "unavailable";
         }
     }
     if (named) void open();
 
+    const myChatId = () => localUserStore.getChatId() ?? "";
+    // Kept as typed, so leaving for the map or a reload loses nothing. A key is never kept (game #2044).
+    function keepWords() {
+        if (!result || typeof result !== "object" || !("start" in result)) return;
+        keepFirstWords(myChatId(), result.address, looksLikeAKeyPastedWords(words) ? "" : words);
+    }
+
     async function firstSend() {
         if (busy || !words.trim() || !result || typeof result !== "object" || !("start" in result)) return;
         busy = true;
         failed = false;
         const message = wordsAsComposerHtml(words.trim());
+        const { address } = result;
         try {
             const room = await result.start();
             if (!room?.sendMessageTracked) {
                 failed = true;
                 return;
             }
+            // The chat holds the message from here.
+            keepFirstWords(myChatId(), address, "");
             if (!left) {
                 selectedRoomStore.set(room);
                 // eslint-disable-next-line require-atomic-updates -- only this view sets it, and `busy` blocks a second send
@@ -78,6 +94,9 @@
         go();
     }
 </script>
+
+<!-- The map's own dialog host is not up yet: dialogs opened from this screen show here. -->
+<MainModal />
 
 <div class="first-chat ph-no-capture" dir={ar ? "rtl" : "ltr"}>
     {#if !named}
@@ -116,6 +135,7 @@
                 <form on:submit|preventDefault={firstSend}>
                     <input
                         bind:value={words}
+                        on:input={keepWords}
                         disabled={busy}
                         dir="auto"
                         aria-label={ar ? "رسالة" : "Message"}

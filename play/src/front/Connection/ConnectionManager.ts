@@ -42,6 +42,7 @@ import { setCurrentLocale } from "../Utils/locales";
 import { raceTimeout } from "../Utils/PromiseUtils";
 import { ABSOLUTE_PUSHER_URL } from "../Enum/ComputedConst";
 import { openChatRoom } from "../Chat/Utils";
+import { isContactHash } from "../Chat/FirstConversation/link";
 import LL from "../../i18n/i18n-svelte";
 import { errorScreenStore } from "../Stores/ErrorScreenStore";
 import { refusedOnLoad } from "../Stores/WokaRefusedStore";
@@ -410,7 +411,8 @@ class ConnectionManager {
             }
 
             const roomPathUrl = new URL(roomPath);
-            if (chatFirst) roomPathUrl.hash = "";
+            // Only a chat link's fragment goes. "/" opens the last room, whose saved start point stays.
+            if (chatFirst && isContactHash(roomPathUrl.hash)) roomPathUrl.hash = "";
 
             //get detail map for anonymous login and set texture in local storage
             //before set token of user we must load room and all information. For example the mandatory authentication could be require on current room

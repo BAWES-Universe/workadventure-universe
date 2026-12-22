@@ -45,6 +45,7 @@
     import ChatDoneToast from "../Chat/Components/ChatDoneToast.svelte";
     import SendToHost from "../Artifacts/SendToHost.svelte";
     import { beforeMap } from "../Chat/FirstConversation/link";
+    import ConversationLoader from "../Chat/FirstConversation/ConversationLoader.svelte";
     import BrowserNotSupported from "./BrowserNotSupported/BrowserNotSupported.svelte";
     import OpenHereWindow from "./EmbedScreens/OpenHereWindow.svelte";
     import OpenHereChatButton from "./EmbedScreens/OpenHereChatButton.svelte";
@@ -320,16 +321,7 @@
     <BrowserNotSupported />
 {:else}
     {#if $beforeMap}
-        {#await import("../Chat/FirstConversation/Conversation.svelte") then view}
-            <svelte:component this={view.default} {game} contact={$beforeMap.contact} go={$beforeMap.go} />
-        {:catch}
-            <button
-                type="button"
-                class="fixed inset-0 z-50 pointer-events-auto bg-black text-white"
-                on:click={$beforeMap.go}
-                >{document.documentElement.dir === "rtl" ? "اذهب إلى الخريطة" : "Go to the map"}</button
-            >
-        {/await}
+        <ConversationLoader {game} contact={$beforeMap.contact} go={$beforeMap.go} />
     {/if}
     <ClosedItemsToast />
     <LinkCopiedToast />

@@ -22,15 +22,21 @@ export function contactOf(url: URL): Contact | undefined {
     return;
 }
 
+/** A chat link's own fragment. Any other fragment is a start point on the map. */
+export function isContactHash(hash: string): boolean {
+    return /^#(chatRoomId|chatId|brickId)=/.test(hash);
+}
+
+function contactHash(link: Contact): string {
+    const name = link.kind === "room" ? "chatRoomId" : link.kind === "brick" ? "brickId" : "chatId";
+    return "#" + name + "=" + encodeURIComponent(link.id);
+}
+
 const resumeKey = "universe.resumeConversation";
 // The sign-in redirect returns to the room's key without its fragment. Carry only the destination in this tab.
 export function rememberContact(link: Contact) {
-    const name = link.kind === "room" ? "chatRoomId" : link.kind === "brick" ? "brickId" : "chatId";
     try {
-        sessionStorage.setItem(
-            resumeKey,
-            JSON.stringify({ hash: "#" + name + "=" + encodeURIComponent(link.id), at: Date.now() })
-        );
+        sessionStorage.setItem(resumeKey, JSON.stringify({ hash: contactHash(link), at: Date.now() }));
     } catch {
         /* Private storage may be unavailable. */
     }
@@ -52,17 +58,55 @@ export function launchContact(url: URL, returning: boolean): Contact | undefined
 }
 
 export const beforeMap = writable<{ contact: Contact; go: () => void } | undefined>(undefined);
+
+// The address says which chat is on screen until the map is asked for, so a reload (a phone may do one in the
+// background) comes back to it.
+function keepInAddress(hash: string) {
+    history.replaceState(history.state, "", window.location.pathname + window.location.search + hash);
+}
+
 export function waitForMapTap(contact: Contact): Promise<void> {
     return new Promise((resolve) => {
         let left = false;
+        keepInAddress(contactHash(contact));
         beforeMap.set({
             contact,
             go: () => {
                 if (left) return;
                 left = true;
+                keepInAddress("");
                 beforeMap.set(undefined);
                 resolve();
             },
         });
     });
+}
+
+/** Another chat asked for while the conversation screen is open (a second notification tap): the screen shows it. */
+export function showContactBeforeMap(contact: Contact): void {
+    beforeMap.update((screen) => {
+        if (!screen) return screen;
+        keepInAddress(contactHash(contact));
+        return { ...screen, contact };
+    });
+}
+
+// What was typed to someone before there is a chat with them, kept on this device for this account, as drafts are.
+const wordsKey = (myChatId: string, address: string) => "universe.firstWords." + myChatId + " " + address;
+
+export function keepFirstWords(myChatId: string, address: string, words: string) {
+    try {
+        if (words.trim()) localStorage.setItem(wordsKey(myChatId, address), words);
+        else localStorage.removeItem(wordsKey(myChatId, address));
+    } catch {
+        /* Private storage may be unavailable. */
+    }
+}
+
+export function keptFirstWords(myChatId: string, address: string): string {
+    try {
+        return localStorage.getItem(wordsKey(myChatId, address)) ?? "";
+    } catch {
+        return "";
+    }
 }

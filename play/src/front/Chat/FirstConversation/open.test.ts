@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { get, writable } from "svelte/store";
 import { userIsConnected } from "../../Stores/MenuStore";
 import { continueChat, resolveContact } from "./open";
+import { keepFirstWords, keptFirstWords } from "./link";
 const mock = vi.hoisted(() => ({
     init: vi.fn(),
     connect: vi.fn(),
@@ -10,6 +11,9 @@ const mock = vi.hoisted(() => ({
     direct: vi.fn(),
     show: vi.fn(),
     refresh: vi.fn(),
+    report: vi.fn(),
+    loadDraft: vi.fn(),
+    saveDraft: vi.fn(),
     world: { key: "https://game.test", isChatEnabled: true, isMatrixChatEnabled: true },
 }));
 vi.mock("../../Phaser/Game/GameManager", () => ({
@@ -32,6 +36,10 @@ vi.mock("../Bricks/Brick", () => ({ brickChatId: () => "@bot_a:chat" }));
 vi.mock("../Bricks/MyBricksStore", () => ({ loadMyBricks: vi.fn() }));
 vi.mock("../Bricks/GuestBrickStore", () => ({ guestBrickRoom: () => ({ id: "guest-brick", refresh: mock.refresh }) }));
 vi.mock("../Utils", () => ({ showRoom: mock.show }));
+vi.mock("../../Notification/Push/PushActivity", () => ({ startPushActivity: mock.report }));
+vi.mock("../Services/DraftMessageService", () => ({
+    draftMessageService: { loadDraft: mock.loadDraft, saveDraft: mock.saveDraft },
+}));
 const room = { id: "!a:chat", type: "direct", myMembership: writable("join"), sendMessage: vi.fn() };
 beforeEach(() => {
     vi.clearAllMocks();
@@ -47,6 +55,8 @@ beforeEach(() => {
     mock.lookup.mockResolvedValue(room);
     mock.direct.mockReturnValue(undefined);
     mock.create.mockResolvedValue(room);
+    mock.loadDraft.mockResolvedValue(null);
+    localStorage.clear();
 });
 describe("contact access and handoff", () => {
     it("respects the room's chat rules before connecting", async () => {
@@ -82,5 +92,36 @@ describe("contact access and handoff", () => {
         await result.start();
         expect(mock.create).toHaveBeenCalledWith("@a:chat");
         expect(get(userIsConnected)).toBe(true);
+    });
+    it("tells Orbit this tab is in front, as the map does, and never for a guest", async () => {
+        userIsConnected.set(false);
+        await resolveContact({ kind: "brick", id: "guest-brick" });
+        await new Promise((resolve) => {
+            setTimeout(resolve, 0);
+        });
+        expect(mock.report).not.toHaveBeenCalled();
+        userIsConnected.set(true);
+        mock.direct.mockReturnValue(room);
+        await resolveContact({ kind: "person", id: "@a:chat" });
+        await vi.waitFor(() => expect(mock.report).toHaveBeenCalled());
+    });
+    it("puts words typed before the chat existed into its message box", async () => {
+        mock.direct.mockReturnValue(room);
+        keepFirstWords("@me:chat", "@a:chat", "see <you>");
+        await resolveContact({ kind: "person", id: "@a:chat" });
+        expect(mock.saveDraft).toHaveBeenCalledWith({
+            id: "!a:chat-@me:chat",
+            roomId: "!a:chat",
+            userId: "@me:chat",
+            message: "see &lt;you&gt;",
+        });
+        expect(keptFirstWords("@me:chat", "@a:chat")).toBe("");
+    });
+    it("never puts them over words already in that box", async () => {
+        mock.direct.mockReturnValue(room);
+        mock.loadDraft.mockResolvedValue({ message: "newer" });
+        keepFirstWords("@me:chat", "@a:chat", "older");
+        await resolveContact({ kind: "person", id: "@a:chat" });
+        expect(mock.saveDraft).not.toHaveBeenCalled();
     });
 });
