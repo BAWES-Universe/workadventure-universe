@@ -342,6 +342,10 @@ function why(problem: Problem, names: readonly string[]): Line {
         mismatch: notChecked(tab),
         merged_rows: { en: `${tab} has cells merged across rows, so I can’t split its rows apart.`, ar: `في ${q(tab)} خلايا مدمجة عبر عدة صفوف، لذلك لا أستطيع فصل صفوفها.` },
         unclear_key: { en: `${cell} on ${tab} holds an error where the ID should be. Fix it, then ask me again.`, ar: `الخلية ${cell} في ${q(tab)} فيها خطأ مكان المعرّف. صحّحه ثم اطلب مني مرة أخرى.` },
+        bad_header_row: {
+            en: `Row ${problem.row ?? ''} on ${tab} has no column names with rows under them. Tell me another row number.`,
+            ar: `الصف ${problem.row ?? ''} في ${q(tab)} ليس فيه أسماء أعمدة تحتها صفوف. أعطني رقم صف آخر.`,
+        },
         too_many_parts: { en: 'That would make more than 50 files, the most one split makes.', ar: 'سينتج عن ذلك أكثر من 50 ملفاً، وهو الحد الأقصى للتقسيم الواحد.' },
         too_many_cells: { en: 'Its filled area is bigger than one file can take.', ar: 'المساحة المستخدمة فيه أكبر مما يتسع له ملف واحد.' },
         too_many_tabs: { en: 'It has more than 50 tabs, the most one file takes.', ar: 'فيه أكثر من 50 ورقة، وهو الحد الأقصى للملف الواحد.' },

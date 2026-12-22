@@ -54,6 +54,7 @@ export type DeclineReason =
     | 'unreliable_read'
     | 'merged_rows'
     | 'unclear_key'
+    | 'bad_header_row'
     | 'too_many_parts'
     | 'too_many_cells'
     | 'too_many_tabs'
@@ -68,6 +69,8 @@ export interface Problem {
     reason: DeclineReason;
     tab?: string;
     cell?: string;
+    /** The row they said holds the column names. */
+    row?: number;
 }
 
 export interface TabFacts extends TabReceipt {

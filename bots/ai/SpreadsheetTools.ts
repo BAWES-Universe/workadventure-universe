@@ -61,7 +61,7 @@ export function spreadsheetToolDefinitions(): Array<{ type: 'function'; function
                             properties: {
                                 tab: { type: 'string', description: 'The tab to split. Leave out when the file has one tab with data.' },
                                 column: { type: 'string', description: 'The column name whose values make the files, like "Project ID".' },
-                                header_row: { type: 'integer', description: 'The row that has the column names. Only when this tool asked which row and they answered.' },
+                                header_row: { type: 'integer', description: 'The row that has the column names. Only when this tool asked which row and they answered; then give it in every later call for this split.' },
                             },
                         },
                         name: { type: 'string', description: 'For a copy: the new file\'s name, if they asked for one.' },
