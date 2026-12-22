@@ -35,7 +35,11 @@ const InChatBody = z.object({
     /** The bot of a direct chat: its list also holds what that bot made for this person in other chats. */
     botId: z.string().min(1).max(255).optional(),
 });
-const OwnedBody = z.object({ offset: z.number().int().min(0).max(1_000_000).optional() });
+const OwnedBody = z.object({
+    offset: z.number().int().min(0).max(1_000_000).optional(),
+    /** Only the songs: the music player's "Your music" list (game #1643). */
+    kind: z.literal("music").optional(),
+});
 const RestoreBody = z.object({ chat: Chat.optional(), number: z.number().int().min(1) });
 const PayBody = z
     .object({
@@ -215,7 +219,8 @@ export class ArtifactController extends BaseHttpController {
                 async (viewer) => {
                     const body = OwnedBody.safeParse(req.body ?? {});
                     if (!body.success) throw new ArtifactsError("invalid_request", 400);
-                    return artifactsService.listOwned(viewer(undefined).person, body.data.offset ?? 0);
+                    const { offset, kind } = body.data;
+                    return artifactsService.listOwned(viewer(undefined).person, offset ?? 0, kind);
                 },
                 true
             );

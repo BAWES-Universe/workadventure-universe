@@ -30,6 +30,8 @@ export interface ArtifactVersionInfo {
     urlLifeMs?: number;
     /** The page has songs, pictures or videos beside it, which it may fetch from that address at any moment. */
     urlHasMedia?: boolean;
+    /** A Music artifact's song, the file beside its page (game #1643): told when it is opened. */
+    song?: { name: string; contentType: string; sizeBytes: number };
 }
 
 /** The version the owner published: people who open the artifact only by its link see this one. */
@@ -82,6 +84,8 @@ export interface ChatArtifact {
     openScope?: string;
     published?: ArtifactPublished | null;
     followsLatest?: boolean;
+    /** The size of a song's file, told in the list of your songs (game #1643). */
+    songBytes?: number;
 }
 
 /** One page of a chat's artifacts: `total` in all, and where the next page starts (null at the end). */
@@ -143,8 +147,8 @@ export function fetchChatArtifacts(chat: ArtifactChat, offset = 0, botId?: strin
 }
 
 /** Every artifact this person owns, from every chat and bot, newest change first, from `offset` on (game #1609). */
-export async function fetchYourArtifacts(offset = 0): Promise<ChatArtifactPage> {
-    const page = await post<ChatArtifactPage>("owned", { offset });
+export async function fetchYourArtifacts(offset = 0, kind?: "music"): Promise<ChatArtifactPage> {
+    const page = await post<ChatArtifactPage>("owned", { offset, ...(kind ? { kind } : {}) });
     return { ...page, artifacts: page.artifacts.map((artifact) => ({ ...artifact, yours: true })) };
 }
 

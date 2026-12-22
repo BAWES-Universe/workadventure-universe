@@ -4,9 +4,10 @@
     import { ArtifactCoWebsite } from "../../../../WebRtc/CoWebsite/ArtifactCoWebsite";
     import type { ArtifactChat, ChatArtifact } from "../../../../Artifacts/ArtifactApi";
     import { artifactBadge, artifactKindName } from "../../../../Artifacts/artifactBadge";
-    import { artifactKindOf } from "../../../../Artifacts/artifactCard";
+    import { artifactKindOf, songKey } from "../../../../Artifacts/artifactCard";
     import { publishLineOf } from "../../../../Artifacts/publishState";
     import { openArtifactFromCard } from "../../../../Artifacts/openArtifact";
+    import { FileViewerCoWebsite } from "../../../../WebRtc/CoWebsite/FileViewerCoWebsite";
     import { sentLabel } from "./SharedItems";
 
     /**
@@ -50,14 +51,19 @@
           ]
               .filter(Boolean)
               .join(" · ");
+    // A song is open in the music player, every other kind in its own window
     $: isOpen = $coWebsites.some(
-        (coWebsite) => coWebsite instanceof ArtifactCoWebsite && coWebsite.artifactId === artifact.id
+        (coWebsite) =>
+            (coWebsite instanceof ArtifactCoWebsite && coWebsite.artifactId === artifact.id) ||
+            (coWebsite instanceof FileViewerCoWebsite && coWebsite.source.key === songKey(artifact.id))
     );
 
     function open() {
         openArtifactFromCard(
             { id: artifact.id, version: artifact.version, title: artifact.title, kind, maker: artifact.makerName },
-            chat
+            chat,
+            undefined,
+            showMaker
         );
     }
 </script>
