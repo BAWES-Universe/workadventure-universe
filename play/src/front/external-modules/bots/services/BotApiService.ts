@@ -1526,7 +1526,7 @@ export class BotApiService {
      * asked first (`{ asked }`). `holder` is what the person was told they are, so a leave that would now mean something
      * else is refused.
      */
-    async leaveBrick(brickId: string, leave: { holder: boolean; handTo?: string }): Promise<unknown> {
+    async leaveBrick(brickId: string, leave: { holder: boolean; handTo?: string; ask?: boolean }): Promise<unknown> {
         return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/leave`, {
             method: "POST",
             body: JSON.stringify(leave),

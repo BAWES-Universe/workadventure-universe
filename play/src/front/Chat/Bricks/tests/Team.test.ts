@@ -181,7 +181,7 @@ describe("a Brick a team shares: its people", () => {
         api.leaveBrick.mockResolvedValue({ ok: true, asked: "Lina" });
         api.getBrickPeople.mockResolvedValue(view("holder", [holder, person("Lina", { askedToHold: true })]));
         await click("brickLeaveAskYes");
-        expect(api.leaveBrick).toHaveBeenCalledWith(BRICK, { holder: true, handTo: "u-lina" });
+        expect(api.leaveBrick).toHaveBeenCalledWith(BRICK, { holder: true, handTo: "u-lina", ask: true });
         expect(onLeft).not.toHaveBeenCalled();
         expect(byId("brickHandOverWaiting").textContent).toContain("Waiting for Lina");
         api.keepBrick.mockResolvedValue({ ok: true });
@@ -197,7 +197,7 @@ describe("a Brick a team shares: its people", () => {
         expect(byId("brickLeaveAsk").textContent).toContain("Sara keeps running it");
         api.leaveBrick.mockRejectedValue(Object.assign(new Error("refused"), { code: "changed" }));
         await click("brickLeaveAskYes");
-        expect(api.leaveBrick).toHaveBeenCalledWith(BRICK, { holder: true, handTo: "u-sara" });
+        expect(api.leaveBrick).toHaveBeenCalledWith(BRICK, { holder: true, handTo: "u-sara", ask: false });
         expect(byId("brickLeaveAsk")).toBeUndefined();
         expect(target.textContent).toContain("This changed since you looked");
         expect(onLeft).not.toHaveBeenCalled();

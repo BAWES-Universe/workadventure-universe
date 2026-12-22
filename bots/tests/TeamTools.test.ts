@@ -4,7 +4,7 @@
  */
 import { describe, expect, it, vi } from 'vitest';
 import { runTeamChange, runTeamTool, meant, TEAM_CHANGE_ASK_TOOL, TEAM_READ_TOOL, type TeamToolContext } from '../ai/TeamTools';
-import { TEAM_CHANGE_TOOL, TEAM_SERVER, teamArgsOf, teamCardWords, type TeamChangeArgs } from '../mcp/TeamCard';
+import { TEAM_CHANGE_TOOL, TEAM_SERVER, teamArgsOf, teamCardWords, type TeamChangeArgs, instructionsSeen } from '../mcp/TeamCard';
 import { cardWords } from '../mcp/ApprovalCard';
 import { teamRule } from '../ai/systemPrompt';
 
@@ -136,10 +136,10 @@ describe('asking to change a shared Brick', () => {
 
     it('shows the instructions being replaced, keeps their lines, and refuses when they are too long to show', async () => {
         const { shown } = await propose('holder', { instructions: 'Post at 4 PM.\nNever on Fridays.' }, team);
-        expect(shown?.settings?.instructions).toEqual({ to: 'Post at 4 PM.\nNever on Fridays.', was: 'Post at 4 PM.' });
+        expect(shown?.settings?.instructions).toEqual({ to: 'Post at 4 PM.\nNever on Fridays.', was: 'Post at 4 PM.', seen: instructionsSeen('Post at 4 PM.') });
         const admin = { changeTeam: vi.fn(async () => ({ brickId: SOCIAL, done: [], failed: [{ step: 'settings', code: 'changed' }] })) };
         expect(await runTeamChange(admin, SOCIAL, 'u-adam', shown)).toMatchObject({ error: 'The change to it was not done: it changed since this card was made, so ask again.' });
-        expect(admin.changeTeam).toHaveBeenCalledWith(SOCIAL, 'u-adam', { brickId: SOCIAL, settings: { chatInstructions: 'Post at 4 PM.\nNever on Fridays.', instructionsWas: 'Post at 4 PM.' } });
+        expect(admin.changeTeam).toHaveBeenCalledWith(SOCIAL, 'u-adam', { brickId: SOCIAL, settings: { chatInstructions: 'Post at 4 PM.\nNever on Fridays.', instructionsSeen: instructionsSeen('Post at 4 PM.') } });
         const long = orbit('holder', team);
         long.readTeam.mockImplementation(async (_bot, _user, ask = {}) => ({
             bricks: [{ id: SOCIAL, name: 'Social Brick', you: 'holder' }],
@@ -203,5 +203,33 @@ describe('what a shared Brick is told', () => {
         expect(teamRule('Adam', false)).toContain('Adam shared you with them');
         expect(teamRule('Adam', false)).toContain('only someone who runs you');
         expect(teamRule('Adam', true)).toContain('They run you too');
+    });
+
+    it('keeps what ordinary writing carries in instructions, and stands for the old ones exactly', async () => {
+        // A family emoji (joiners) and a right-to-left mark, as Arabic text pasted from a page has it
+        const old = 'Post \u{1F468}\u200d\u{1F469}\u200d\u{1F467} at 4 PM\u200f.\u200b';
+        const admin = orbit('holder', team);
+        admin.readTeam.mockImplementation(async (_bot, _user, ask = {}) => ({
+            bricks: [{ id: SOCIAL, name: 'Social Brick', you: 'holder' as const }],
+            ...(ask.brickId ? { brick: { id: SOCIAL, name: 'Social Brick', you: 'holder' as const, description: '', chatInstructions: old, characterTextureId: 'brick-orange', people: team, teams: [] } } : {}),
+        }));
+        let shown: TeamChangeArgs | undefined;
+        await runTeamTool(TEAM_CHANGE_ASK_TOOL, { instructions: `${old}\nNever on Fridays\u202e.` }, { admin, botId: SOCIAL, userId: 'u-adam', propose: async (_tool, value) => ({ waiting: !!(shown = value) }) });
+        // The override comes out, the joiners and the mark stay
+        expect(shown?.settings?.instructions?.to).toBe('Post \u{1F468}\u200d\u{1F469}\u200d\u{1F467} at 4 PM\u200f. \nNever on Fridays .');
+        const changeTeam = vi.fn(async () => ({ brickId: SOCIAL, done: [{ step: 'settings' }], failed: [] }));
+        await runTeamChange({ changeTeam }, SOCIAL, 'u-adam', shown);
+        expect(changeTeam).toHaveBeenCalledWith(SOCIAL, 'u-adam', expect.objectContaining({ settings: expect.objectContaining({ instructionsSeen: instructionsSeen(old) }) }));
+    });
+
+    it('holds a hand-over to what the card said, and never changes that person on the same card', async () => {
+        const now = (await propose('holder', { leave: true }, team)).shown!;
+        const changeTeam = vi.fn(async () => ({ brickId: SOCIAL, done: [{ step: 'leave' }], failed: [] }));
+        await runTeamChange({ changeTeam }, SOCIAL, 'u-adam', now);
+        expect(changeTeam).toHaveBeenCalledWith(SOCIAL, 'u-adam', { brickId: SOCIAL, leave: { holder: true, handTo: 'u-sara', ask: false } });
+        const both = await propose('holder', { leave: true, hand_to: 'Sara', change_part: [{ name: 'Sara', part: 'uses' }] }, team);
+        expect(both.shown).toBeUndefined();
+        expect(both.answer.error).toContain('two cards');
+        expect((await propose('holder', { leave: true, hand_to: 'Sara', remove: ['Sara'] }, team)).answer.error).toContain('two cards');
     });
 });

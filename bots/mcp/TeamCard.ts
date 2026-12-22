@@ -6,8 +6,9 @@
  * proposes (see `ai/TeamTools.ts`); the people on the card were found by the bot server, and Orbit checks the person who
  * tapped on every step, as the People page does.
  */
+import { createHash } from 'node:crypto';
 import type { AskLine, CardWords } from './ApprovalCard';
-import { plain, quoted, BRIEF_MAX } from './ComputerFileCard';
+import { plain, written, quoted, BRIEF_MAX } from './ComputerFileCard';
 import type { ToolServerEntry } from './MCPConnector';
 import type { GateDecision } from './ToolGate';
 
@@ -51,7 +52,8 @@ export interface TeamChangeArgs {
     settings?: {
         name?: { to: string; was: string };
         line?: { to: string; was: string };
-        instructions?: { to: string; was: string };
+        /** `seen` stands for the old text exactly as it was read (the card's words are cleaned, so they cannot be compared). */
+        instructions?: { to: string; was: string; seen: string };
         look?: { to: TeamLook; was: TeamLook | null };
     };
 }
@@ -106,7 +108,10 @@ const change = (value: unknown, max: number): { to: string; was: string } | null
 };
 
 /** A text the card shows whole and the tap saves with its lines: never longer than what the card holds. */
-const whole = (value: unknown): string | null => plain(typeof value === 'string' ? value.replace(/\r\n?/g, '\n') : value, BRIEF_MAX, false);
+const whole = (value: unknown): string | null => written(typeof value === 'string' ? value.replace(/\r\n?/g, '\n') : value, BRIEF_MAX);
+
+/** Orbit works out the same of what it holds at the tap: line ends and outer space aside, any other change is a change. */
+export const instructionsSeen = (text: string): string => createHash('sha256').update(text.replace(/\r\n/g, '\n').trim()).digest('hex');
 
 /** The arguments of a saved action, or null when they are not exactly what this card is made of. Strict: nothing else is read. */
 export function teamArgsOf(value: unknown): TeamChangeArgs | null {
@@ -142,6 +147,8 @@ export function teamArgsOf(value: unknown): TeamChangeArgs | null {
         if (handTo === null || (leave.ask !== undefined && (leave.ask !== true || !handTo))) return null;
         // A holder's card always says who it goes to
         if (leave.holder && !handTo) return null;
+        // Who it goes to is not also given another part or taken out on the same card: what happens would depend on the order
+        if (handTo && [...(args.parts ?? []), ...(args.remove ?? [])].some((one) => one.uuid === handTo.uuid)) return null;
         args.leave = { holder: leave.holder, ...(handTo ? { handTo } : {}), ...(leave.ask ? { ask: true } : {}) };
     }
 
@@ -174,11 +181,12 @@ export function teamArgsOf(value: unknown): TeamChangeArgs | null {
         }
         if (row.instructions !== undefined) {
             const text = row.instructions;
-            if (!isRec(text) || !only(text, ['to', 'was'])) return null;
+            if (!isRec(text) || !only(text, ['to', 'was', 'seen'])) return null;
             const to = whole(text.to);
             const was = typeof text.was === 'string' && !text.was.trim() ? '' : whole(text.was);
-            if (!to || was === null) return null;
-            settings.instructions = { to, was };
+            const seen = typeof text.seen === 'string' && /^[0-9a-f]{64}$/.test(text.seen) ? text.seen : null;
+            if (!to || was === null || !seen) return null;
+            settings.instructions = { to, was, seen };
         }
         if (row.look !== undefined) {
             const look = row.look;

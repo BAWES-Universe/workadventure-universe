@@ -95,7 +95,9 @@
 
     function leaveNow() {
         const handTo = holder ? keeper?.uuid : undefined;
-        return change(() => botApiService.leaveBrick(brickId, { holder, ...(handTo ? { handTo } : {}) }), true);
+        // A holder's yes was to "theirs at once": Orbit refuses it when they would now have to be asked
+        const ask = holder ? { ask: false } : {};
+        return change(() => botApiService.leaveBrick(brickId, { holder, ...(handTo ? { handTo } : {}), ...ask }), true);
     }
 
     /** Nobody else runs it: the one picked only uses it, so they are asked and the holder stays until they say yes. */
@@ -103,7 +105,7 @@
         const handTo = successor;
         if (!handTo) return;
         return change(async () => {
-            await botApiService.leaveBrick(brickId, { holder: true, handTo });
+            await botApiService.leaveBrick(brickId, { holder: true, handTo, ask: true });
             await load();
         });
     }

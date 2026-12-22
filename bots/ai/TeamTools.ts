@@ -8,7 +8,7 @@
  */
 import type { AdminApiService } from '../server/AdminApiService';
 import { BRIEF_MAX, quoted } from '../mcp/ComputerFileCard';
-import { PEOPLE_MAX, TEAM_CHANGE_TOOL, TEAM_LOOKS, teamArgsOf, type TeamChangeArgs, type TeamLook, type TeamPart } from '../mcp/TeamCard';
+import { PEOPLE_MAX, TEAM_CHANGE_TOOL, TEAM_LOOKS, teamArgsOf, type TeamChangeArgs, type TeamLook, type TeamPart, instructionsSeen } from '../mcp/TeamCard';
 
 export const TEAM_READ_TOOL = 'shared_brick_people';
 export const TEAM_CHANGE_ASK_TOOL = 'change_shared_brick';
@@ -273,7 +273,7 @@ async function shownFor(args: Raw, context: TeamToolContext): Promise<TeamChange
     if (typeof args.line === 'string' && str(args.line) !== brick.description) settings.line = { to: str(args.line), was: brick.description };
     if (str(args.instructions) && str(args.instructions) !== brick.chatInstructions) {
         if (quoted(brick.chatInstructions).length > BRIEF_MAX) say(`${brick.name}'s instructions are too long to show on a card, so they are changed on its own page, not from the chat. Tell them that.`);
-        settings.instructions = { to: str(args.instructions), was: brick.chatInstructions };
+        settings.instructions = { to: str(args.instructions), was: brick.chatInstructions, seen: instructionsSeen(brick.chatInstructions) };
     }
     const look = TEAM_LOOKS.find((one) => one === str(args.look));
     if (look && look !== brick.look) settings.look = { to: look, was: brick.look };
@@ -337,6 +337,9 @@ async function shownFor(args: Raw, context: TeamToolContext): Promise<TeamChange
             if (!next) {
                 say(`Somebody always runs a Brick. ${joined.length ? `Ask them who runs ${brick.name} after them: ${joined.map((person) => person.name).join(', ')}.` : 'Nobody else has joined it, so they cannot leave it: they can delete it from its page.'}`);
             }
+        }
+        if (next && (parts.some((one) => one.uuid === next!.uuid) || removing.some((name) => inIt(name).uuid === next!.uuid))) {
+            say(`Changing ${next.name}'s part and handing ${brick.name} to them go on two cards. Ask which they want first.`);
         }
         shown.leave = { holder, ...(next ? { handTo: { uuid: next.uuid, name: next.name }, ...(next.part === 'runs' ? {} : { ask: true }) } : {}) };
     }
@@ -413,12 +416,13 @@ export async function runTeamChange(admin: Pick<AdminApiService, 'changeTeam'>, 
     const body = {
         ...(args.brickId ? { brickId: args.brickId } : {}),
         ...(args.newBrick ? { newBrick: { name: args.brick, description: args.newBrick.line, chatInstructions: args.newBrick.instructions } } : {}),
-        ...(s ? { settings: { ...(s.name ? { name: s.name.to } : {}), ...(s.line ? { description: s.line.to } : {}), ...(s.instructions ? { chatInstructions: s.instructions.to, instructionsWas: s.instructions.was } : {}), ...(s.look ? { characterTextureId: `brick-${s.look.to}` } : {}) } } : {}),
+        ...(s ? { settings: { ...(s.name ? { name: s.name.to } : {}), ...(s.line ? { description: s.line.to } : {}), ...(s.instructions ? { chatInstructions: s.instructions.to, instructionsSeen: s.instructions.seen } : {}), ...(s.look ? { characterTextureId: `brick-${s.look.to}` } : {}) } } : {}),
         ...(args.add || args.everyone ? { invite: { people: (args.add ?? []).map(({ uuid, part }) => ({ uuid, part })), ...(args.everyone ? { universeId: args.everyone.id } : {}) } } : {}),
         ...(args.parts ? { parts: args.parts.map(({ uuid, part }) => ({ uuid, part })) } : {}),
         ...(args.remove ? { remove: args.remove.map((one) => one.uuid) } : {}),
         ...(args.stop ? { stopUniverses: [args.stop.id] } : {}),
-        ...(args.leave ? { leave: { holder: args.leave.holder, ...(args.leave.handTo ? { handTo: args.leave.handTo.uuid } : {}) } } : {}),
+        // `ask` is what the card said of a hand-over, asked first or theirs at once: Orbit holds the tap to it
+        ...(args.leave ? { leave: { holder: args.leave.holder, ...(args.leave.handTo ? { handTo: args.leave.handTo.uuid } : {}), ...(args.leave.holder ? { ask: !!args.leave.ask } : {}) } } : {}),
         ...(args.takeOver ? { takeOver: args.takeOver.take } : {}),
         ...(args.stay ? { stay: true } : {}),
     };
