@@ -22,8 +22,10 @@ import form from "./form";
 import say from "./say";
 import externalModule from "./externalModule";
 import locate from "./locate";
+import dailyPublishing from "./dailyPublishing";
 
 const dsb_DE = merge(en_US, {
+    dailyPublishing,
     audio,
     camera,
     chat,

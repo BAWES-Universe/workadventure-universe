@@ -1,12 +1,27 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { tick } from "svelte";
+import type * as SvelteRuntime from "svelte";
 import { readable } from "svelte/store";
 import { wordsFor } from "../../../i18n/dailyPublishing";
+import { locales } from "../../../i18n/i18n-util";
+import { loadLocale } from "../../../i18n/i18n-util.sync";
 import { type Personal, loadPersonal, loadTeam } from "./api";
 import { monthGrid, moveMonth, weekFor, receipt } from "./calendar";
 import { mount } from "./window";
 import DailyPublishing from "./DailyPublishing.svelte";
 
+// The tests run Svelte's server build, where onMount does nothing: the view reloads on return from onMount.
+vi.mock("svelte", async (importOriginal) => {
+    const actual = await importOriginal<typeof SvelteRuntime>();
+    // eslint-disable-next-line svelte/no-svelte-internal
+    const internal = await import("svelte/internal");
+    return {
+        ...actual,
+        onMount: (run: () => unknown) => {
+            internal.get_current_component().$$.on_mount.push(run);
+        },
+    };
+});
 vi.mock("../../../i18n/i18n-svelte", () => ({ locale: readable("en-US") }));
 vi.mock("../../Connection/LocalUserStore", () => ({ localUserStore: { isLogged: () => true } }));
 vi.mock("../../Stores/CoWebsiteStore", () => ({ activeCoWebsiteStore: readable({ artifactId: "quiz" }) }));
@@ -115,6 +130,71 @@ describe("Sara’s week", () => {
         await vi.waitFor(() => expect(text()).toContain(words.failed));
         expect(text()).not.toContain("Tuesday quiz");
         expect(text()).not.toContain("Monday quiz");
+    });
+
+    it("keeps an unsaved note and the last view when a reload on return fails or the panel is hidden", async () => {
+        vi.mocked(loadPersonal).mockResolvedValue(sara);
+        shell = new DailyPublishing({ target: document.body, props: { visible: true } });
+        await vi.waitFor(() => expect(document.querySelectorAll("button.published")).toHaveLength(1));
+        document.querySelector<HTMLButtonElement>("button.published")?.click();
+        await tick();
+        const field = document.querySelector("textarea");
+        if (!field) throw new Error("Missing note");
+        field.value = "Half a thought";
+        field.dispatchEvent(new Event("input"));
+        await tick();
+
+        vi.mocked(loadPersonal).mockRejectedValue(new Error("offline"));
+        window.dispatchEvent(new Event("focus"));
+        await vi.waitFor(() => expect(text()).toContain(words.failed));
+        expect(document.querySelector("textarea")).toBe(field);
+        expect(field.value).toBe("Half a thought");
+
+        shell.$set({ visible: false });
+        await tick();
+        shell.$set({ visible: true });
+        await tick();
+        expect(document.querySelector("textarea")).toBe(field);
+        expect(field.value).toBe("Half a thought");
+    });
+
+    it("keeps an unsaved note on screen across midnight", async () => {
+        vi.useFakeTimers({ now: new Date(2026, 11, 15, 23, 59, 0) });
+        try {
+            vi.mocked(loadPersonal).mockResolvedValue(sara);
+            shell = new DailyPublishing({ target: document.body, props: { visible: true } });
+            await vi.advanceTimersByTimeAsync(0);
+            document.querySelector<HTMLButtonElement>("button.published")?.click();
+            await tick();
+            const field = document.querySelector("textarea");
+            if (!field) throw new Error("Missing note");
+            field.value = "Half a thought";
+            field.dispatchEvent(new Event("input"));
+            await tick();
+            await vi.advanceTimersByTimeAsync(2 * 60 * 1000);
+            expect(loadPersonal).toHaveBeenCalledTimes(2);
+            expect(document.querySelector("textarea")).toBe(field);
+            expect(field.value).toBe("Half a thought");
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it("shows no Discover tab until something fills it", async () => {
+        vi.mocked(loadPersonal).mockResolvedValue(sara);
+        shell = new DailyPublishing({ target: document.body, props: { visible: true } });
+        await tick();
+        const tabs = Array.from(document.querySelectorAll("nav button")).map((b) => b.textContent?.trim());
+        expect(tabs).toEqual([words.library, words.yours]);
+    });
+
+    it("speaks the loaded language in every locale the game ships", () => {
+        for (const locale of locales) {
+            loadLocale(locale);
+            const spoken = wordsFor(locale);
+            expect(Object.keys(spoken).sort()).toEqual(Object.keys(words).sort());
+            if (locale !== "en-US") expect(spoken.retry, locale).not.toBe(words.retry);
+        }
     });
 
     it("never announces completion from a different project or a previous award", async () => {

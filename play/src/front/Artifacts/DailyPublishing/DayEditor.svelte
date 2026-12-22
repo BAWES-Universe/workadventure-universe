@@ -12,6 +12,8 @@
     export let onNote: (date: string, note: string) => void;
     export let onPins: (pins: Pin[]) => void;
     export let onOpen: (item: Item) => void;
+    // Tells the view around the editor that there is writing it must not throw away.
+    export let onDraft: (unsaved: boolean) => void = () => {};
 
     type SaveState = "idle" | "saving" | "saved" | "failed";
     let note = day.note ?? "";
@@ -35,7 +37,10 @@
         editing = undefined;
         explanation = "";
     }
-    onDestroy(() => generation++);
+    onDestroy(() => {
+        generation++;
+        onDraft(false);
+    });
 
     function sameVersion(a: Item, b: Item): boolean {
         return a.artifactId === b.artifactId && a.version === b.version;
@@ -92,6 +97,14 @@
             pins.some((pin) => editing && sameVersion(pin, editing)))
             ? editing
             : undefined;
+
+    function savedReason(item: Item) {
+        return pins.find((pin) => sameVersion(pin, item))?.why ?? "";
+    }
+    $: onDraft(
+        note !== (day.note ?? "") ||
+            (!!available && explanation.trim() !== "" && explanation !== savedReason(available))
+    );
 </script>
 
 <div class="day-editor">
