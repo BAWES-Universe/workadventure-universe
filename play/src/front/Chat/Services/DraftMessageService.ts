@@ -10,12 +10,16 @@ export type DraftMessage = {
 
 class DraftMessageService {
     private db: IDBDatabase | null = null;
+    private readonly opened: Promise<IDBDatabase>;
 
     constructor() {
-        this.initDatabase();
+        this.opened = new Promise((resolve, reject) => {
+            this.initDatabase(resolve, reject);
+        });
+        this.opened.catch((error) => console.error("Error while opening IndexedDB :", error));
     }
 
-    private initDatabase() {
+    private initDatabase(resolve: (db: IDBDatabase) => void, reject: (error: Error) => void) {
         const request = indexedDB.open("ChatDraftsDB", 1);
 
         request.onupgradeneeded = (event) => {
@@ -27,29 +31,40 @@ class DraftMessageService {
 
         request.onsuccess = (event) => {
             this.db = (event.target as IDBOpenDBRequest).result;
+            resolve(this.db);
         };
 
-        request.onerror = (event) => {
-            console.error("Error while opening IndexedDB :", event);
-        };
+        request.onerror = (event) => reject(asError(event));
     }
 
-    public saveDraft(draft: DraftMessage) {
-        if (!this.db) return;
-        const transaction = this.db.transaction("drafts", "readwrite");
-        const store = transaction.objectStore("drafts");
-
-        store.put(draft);
+    /**
+     * Resolves once the draft is committed, and rejects when it could not be kept: await it before giving up the only
+     * other copy of the words. A caller that does not wait loses nothing more than the draft.
+     */
+    public saveDraft(draft: DraftMessage): Promise<void> {
+        const write = (db: IDBDatabase) =>
+            new Promise<void>((resolve, reject) => {
+                const transaction = db.transaction("drafts", "readwrite");
+                transaction.oncomplete = () => resolve();
+                transaction.onerror = (event) => reject(asError(event));
+                transaction.onabort = (event) => reject(asError(event));
+                transaction.objectStore("drafts").put(draft);
+            });
+        // An open database is written to at once, so that saves and deletes keep their order.
+        const saved = this.db ? write(this.db) : this.opened.then(write);
+        saved.catch((error) => console.warn("Could not save the draft:", error));
+        return saved;
     }
 
     public async loadDraft(id: string): Promise<DraftMessage | null> {
+        const db = this.db ?? (await this.opened.catch(() => null));
         return new Promise((resolve, reject) => {
-            if (!this.db) {
+            if (!db) {
                 resolve(null);
                 return;
             }
 
-            const transaction = this.db.transaction("drafts", "readonly");
+            const transaction = db.transaction("drafts", "readonly");
             const store = transaction.objectStore("drafts");
 
             const request = store.get(id);

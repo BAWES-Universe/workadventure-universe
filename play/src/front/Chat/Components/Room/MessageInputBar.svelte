@@ -32,6 +32,7 @@
     import { emoteMenuStore } from "../../../Stores/EmoteStore";
     import LazyEmote from "../../../Components/EmoteMenu/LazyEmote.svelte";
     import { composerDraftStore } from "../../Stores/ComposerDraftStore";
+    import { leaveAttachments, takeAttachments } from "../../Stores/CarriedAttachments";
     import { draftMessageService } from "../../Services/DraftMessageService";
     import { GUEST_BRICK_ID } from "../../Bricks/GuestBrick";
     import { localUserStore } from "../../../Connection/LocalUserStore";
@@ -123,6 +124,8 @@
     let fileAttachementEnabled = false;
     let voiceUploadEnabled = false;
     let isUploading = false;
+    // The files being sent right now: never offered again by the next box of this chat.
+    let sendingFiles: { id: string; file: File }[] = [];
     let uploadError: string | null = null;
     // The files an upload failed for, each with why, so the line can be rebuilt when one of them is removed.
     let failedFiles: Map<string, UploadFailure> = new Map();
@@ -440,6 +443,7 @@
                 const sentFiles = files;
                 clearUploadError();
                 isUploading = true;
+                sendingFiles = sentFiles;
                 if (destination.room instanceof MatrixChatRoom && messageToSend.trim().length !== 0) {
                     // Files with words in a chat room (a Brick's chat too): ONE message, the words as the first file's caption.
                     // Sent apart, the Brick would answer the file alone before it ever read the question.
@@ -484,6 +488,7 @@
                         reportUploadFailure(failures, sentFiles.length);
                     } finally {
                         isUploading = false;
+                        sendingFiles = [];
                     }
                     // The words went with the file, or stay in the box: either way none is sent on their own below.
                     return;
@@ -513,6 +518,7 @@
                     })
                     .finally(() => {
                         isUploading = false;
+                        sendingFiles = [];
                     });
             }
         }
@@ -634,6 +640,10 @@
     onMount(async () => {
         // A request made before this box existed: the subscription ran before the input did.
         focusOnRequest(get(chatComposerFocusRequestStore));
+        // Attached on the conversation screen before the map, and not sent yet
+        const carried = takeAttachments(room.id).map((file) => ({ id: uuid(), file }));
+        files = [...files, ...carried];
+        addToPreviews(carried);
         checkedTextOnly = textOnly;
         await checkUploads(textOnly);
         const draft = !keepsDraft
@@ -671,7 +681,7 @@
                 spaceGeneration: spaceGenerationOf(room),
             });
         } else if (keepsDraft) {
-            draftMessageService.saveDraft({
+            void draftMessageService.saveDraft({
                 id: draftId,
                 roomId: room.id,
                 userId: localUserStore.getChatId(),
@@ -684,6 +694,10 @@
     $: if (keyHeld && draftLoaded) forgetSavedDraft();
 
     onDestroy(() => {
+        leaveAttachments(
+            room.id,
+            files.filter((one) => !sendingFiles.includes(one)).map(({ file }) => file)
+        );
         unsubscribeComposerFocusRequest();
         // Leaving the conversation ends the typing status there.
         typingSignal.stop();
@@ -719,7 +733,7 @@
                 spaceGeneration: spaceGenerationOf(room),
             });
         } else if (keepsDraft) {
-            draftMessageService.saveDraft({
+            void draftMessageService.saveDraft({
                 id: draftId,
                 roomId: room.id,
                 userId: localUserStore.getChatId(),

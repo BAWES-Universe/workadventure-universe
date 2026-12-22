@@ -15,6 +15,8 @@ import { GUEST_BRICK_ID } from "../Bricks/GuestBrick";
 import { guestBrickRoom } from "../Bricks/GuestBrickStore";
 import { showRoom } from "../Utils";
 import { draftMessageService } from "../Services/DraftMessageService";
+import { openAppsPage } from "../Bricks/Apps/OpenApps";
+import { chatVisibilityStore } from "../../Stores/ChatStore";
 import { wordsAsComposerHtml } from "../Components/Room/ComposerWords";
 import { keepFirstWords, keptFirstWords, type Contact } from "./link";
 
@@ -40,7 +42,7 @@ async function handOverFirstWords(roomId: string, myId: string, address: string)
     const id = `${roomId}-${myId}`;
     try {
         if (!(await draftMessageService.loadDraft(id))?.message) {
-            draftMessageService.saveDraft({ id, roomId, userId: myId, message: wordsAsComposerHtml(words) });
+            await draftMessageService.saveDraft({ id, roomId, userId: myId, message: wordsAsComposerHtml(words) });
         }
         keepFirstWords(myId, address, "");
     } catch (error) {
@@ -123,6 +125,13 @@ export async function resolveContact(link: Contact): Promise<Destination> {
                 now: Date.now,
             }),
     };
+}
+
+/** "Open Apps" on the key warning: the Apps page is part of the map's chat panel. */
+export async function continueToApps() {
+    await waitForStoreValue(gameSceneIsLoadedStore);
+    openAppsPage();
+    chatVisibilityStore.set(true);
 }
 
 export async function continueChat(room: ChatRoom) {

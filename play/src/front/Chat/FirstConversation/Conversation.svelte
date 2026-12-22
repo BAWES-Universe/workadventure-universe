@@ -10,9 +10,12 @@
     import RoomTimeline from "../Components/Room/RoomTimeline.svelte";
     import { wordsAsComposerHtml } from "../Components/Room/ComposerWords";
     import { selectedRoomStore } from "../Stores/SelectRoomStore";
+    import { carryAttachmentsOf } from "../Stores/CarriedAttachments";
+    import { holdsKeys } from "../Components/Room/ComposerRules";
+    import KeyPasteStrip from "../Bricks/Apps/KeyPasteStrip.svelte";
     import { looksLikeAKeyPastedWords } from "../Bricks/Apps/KeyShapes";
     import { keepFirstWords, keptFirstWords, rememberContact, type Contact } from "./link";
-    import { continueChat, resolveContact, type Destination } from "./open";
+    import { continueChat, continueToApps, resolveContact, type Destination } from "./open";
     import { IconX } from "@wa-icons";
 
     export let game: Game;
@@ -27,7 +30,23 @@
     let left = false;
     let carryToMap = false;
     $: ar = $locale.startsWith("ar");
-    onDestroy(() => (left = true));
+    // The message box's own rule: something that looks like a key is never sent to a Brick (game #2044).
+    $: keyHeld =
+        !!result &&
+        typeof result === "object" &&
+        "start" in result &&
+        holdsKeys({ chatId: result.address }, false) &&
+        looksLikeAKeyPastedWords(words);
+    // The chat's own menu and timeline change the selection: deleting or leaving the chat clears it.
+    const stopFollowing = selectedRoomStore.subscribe((selected) => {
+        if (left || !result || typeof result !== "object" || !("room" in result) || selected === result.room) return;
+        if (selected) result = { room: selected };
+        else enterMap(false);
+    });
+    onDestroy(() => {
+        left = true;
+        stopFollowing();
+    });
 
     async function open() {
         named = true;
@@ -57,7 +76,7 @@
     }
 
     async function firstSend() {
-        if (busy || !words.trim() || !result || typeof result !== "object" || !("start" in result)) return;
+        if (busy || keyHeld || !words.trim() || !result || typeof result !== "object" || !("start" in result)) return;
         busy = true;
         failed = false;
         const message = wordsAsComposerHtml(words.trim());
@@ -84,11 +103,20 @@
             busy = false;
         }
     }
+    function clearKey() {
+        words = "";
+        keepWords();
+    }
+    function openApps() {
+        void continueToApps();
+        enterMap(false);
+    }
     function enterMap(keep: boolean) {
         if (left) return;
         left = true;
         carryToMap = keep;
         if (keep && result && typeof result === "object" && "room" in result) {
+            carryAttachmentsOf(result.room.id);
             void continueChat(result.room);
         } else selectedRoomStore.set(undefined);
         go();
@@ -129,10 +157,15 @@
                     >
                 </div>
             {:else if "room" in result}
-                <RoomTimeline room={result.room} onLeave={() => enterMap(false)} />
+                {#key result.room.id}
+                    <RoomTimeline room={result.room} onLeave={() => enterMap(false)} />
+                {/key}
             {:else}
                 <bdi class="target">{result.address}</bdi>
                 <form on:submit|preventDefault={firstSend}>
+                    {#if keyHeld}
+                        <div class="held"><KeyPasteStrip onClear={clearKey} onApps={openApps} /></div>
+                    {/if}
                     <input
                         bind:value={words}
                         on:input={keepWords}
@@ -141,7 +174,7 @@
                         aria-label={ar ? "رسالة" : "Message"}
                         placeholder={ar ? "اكتب رسالتك…" : "Enter your message…"}
                     />
-                    <button type="submit" disabled={busy || !words.trim()}>{ar ? "إرسال" : "Send"}</button>
+                    <button type="submit" disabled={busy || keyHeld || !words.trim()}>{ar ? "إرسال" : "Send"}</button>
                 </form>
             {/if}
             {#if failed}<p role="alert">{ar ? "تعذّر تأكيد الإرسال." : "Couldn’t confirm delivery."}</p>{/if}
@@ -248,7 +281,11 @@
     form {
         margin-top: auto;
         display: flex;
+        flex-wrap: wrap;
         gap: 8px;
+    }
+    .held {
+        flex-basis: 100%;
     }
     input {
         flex: auto;

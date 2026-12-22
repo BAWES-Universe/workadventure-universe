@@ -149,7 +149,10 @@ function coldChatUrl(address, chatRoomId) {
     const url = new URL(address);
     // Leave Visit, map positions and invites to their existing startup path.
     if (url.pathname !== "/" && !/^\/[_*@~]\//.test(url.pathname)) return;
-    if (url.searchParams.has("invite") || (url.hash && !/^#chatRoomId=[^&]*$/.test(url.hash))) return;
+    // The same query keys the page's chat-link reader refuses (FirstConversation/link.ts).
+    const onMap = ["invite", "inviteId", "moveToUser", "moveToAvatar", "visit"];
+    if (onMap.some((name) => url.searchParams.has(name))) return;
+    if (url.hash && !/^#chatRoomId=[^&]*$/.test(url.hash)) return;
     url.hash = "chatRoomId=" + encodeURIComponent(chatRoomId);
     return url.href;
 }

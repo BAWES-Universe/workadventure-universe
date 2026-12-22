@@ -3,12 +3,17 @@ import { closeAllModals, openModal } from "svelte-modals";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Game } from "../../Phaser/Game/Game";
 import Empty from "../../../../tests/front/Chat/stubs/Empty.svelte";
+import { selectedRoomStore } from "../Stores/SelectRoomStore";
+import { leaveAttachments, takeAttachments } from "../Stores/CarriedAttachments";
 import Conversation from "./Conversation.svelte";
 import ConversationLoader from "./ConversationLoader.svelte";
 import type { Contact } from "./link";
 
 const mock = vi.hoisted(() => ({ resolve: vi.fn() }));
-vi.mock("./open", () => ({ resolveContact: mock.resolve, continueChat: vi.fn() }));
+vi.mock("./open", () => ({ resolveContact: mock.resolve, continueChat: vi.fn(), continueToApps: vi.fn() }));
+vi.mock("../Bricks/Apps/KeyPasteStrip.svelte", async () => ({
+    default: (await import("../../../../tests/front/Chat/stubs/Empty.svelte")).default,
+}));
 vi.mock("../../Connection/ConnectionManager", () => ({ connectionManager: {} }));
 vi.mock("../../Connection/LocalUserStore", () => ({ localUserStore: { getChatId: () => "@me:chat" } }));
 vi.mock("../../Phaser/Game/GameManager", () => ({ gameManager: { getPlayerName: () => "Me" } }));
@@ -82,6 +87,38 @@ describe("the conversation screen", () => {
         show();
         await settle();
         expect(input()?.value).toBe("hello Sara");
+    });
+
+    it("never sends a key to a Brick as the first message", async () => {
+        const start = vi.fn();
+        mock.resolve.mockResolvedValue({ address: "@bot_a:chat", start });
+        show();
+        await settle();
+        type("sk-proj-" + "a1B2c3D4".repeat(6));
+        await settle();
+        document.querySelector("form")?.dispatchEvent(new Event("submit", { cancelable: true }));
+        await settle();
+        expect(start).not.toHaveBeenCalled();
+    });
+
+    it("goes to the map when the chat on screen is left or deleted", async () => {
+        mock.resolve.mockResolvedValue({ room: { id: "!a:chat" } });
+        const go = vi.fn();
+        components.push(new Conversation({ target: document.body, props: { game, contact: sara, go } }));
+        await settle();
+        expect(go).not.toHaveBeenCalled();
+        selectedRoomStore.set(undefined);
+        await settle();
+        expect(go).toHaveBeenCalledOnce();
+    });
+
+    it("asks the chat's message box to keep its attachments on the way to the map", async () => {
+        mock.resolve.mockResolvedValue({ room: { id: "!a:chat" } });
+        show();
+        await settle();
+        toMap()?.click();
+        leaveAttachments("!a:chat", [new File(["x"], "notes.txt")]);
+        expect(takeAttachments("!a:chat")).toHaveLength(1);
     });
 
     it("never keeps a key", async () => {

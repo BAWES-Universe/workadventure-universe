@@ -36,6 +36,8 @@ vi.mock("../Bricks/Brick", () => ({ brickChatId: () => "@bot_a:chat" }));
 vi.mock("../Bricks/MyBricksStore", () => ({ loadMyBricks: vi.fn() }));
 vi.mock("../Bricks/GuestBrickStore", () => ({ guestBrickRoom: () => ({ id: "guest-brick", refresh: mock.refresh }) }));
 vi.mock("../Utils", () => ({ showRoom: mock.show }));
+vi.mock("../Bricks/Apps/OpenApps", () => ({ openAppsPage: vi.fn() }));
+vi.mock("../../Stores/ChatStore", () => ({ chatVisibilityStore: { set: vi.fn() } }));
 vi.mock("../../Notification/Push/PushActivity", () => ({ startPushActivity: mock.report }));
 vi.mock("../Services/DraftMessageService", () => ({
     draftMessageService: { loadDraft: mock.loadDraft, saveDraft: mock.saveDraft },
@@ -116,6 +118,14 @@ describe("contact access and handoff", () => {
             message: "see &lt;you&gt;",
         });
         expect(keptFirstWords("@me:chat", "@a:chat")).toBe("");
+    });
+    it("keeps the typed words when the draft could not be saved", async () => {
+        mock.direct.mockReturnValue(room);
+        mock.saveDraft.mockRejectedValueOnce(new Error("no storage"));
+        keepFirstWords("@me:chat", "@a:chat", "see you");
+        const result = await resolveContact({ kind: "person", id: "@a:chat" });
+        expect(result).toEqual({ room });
+        expect(keptFirstWords("@me:chat", "@a:chat")).toBe("see you");
     });
     it("never puts them over words already in that box", async () => {
         mock.direct.mockReturnValue(room);

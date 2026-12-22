@@ -79,15 +79,21 @@ describe("service worker: tapping a chat notification", () => {
         expect(openWindow).toHaveBeenCalledWith(`${ROOM}?lang=ar#chatRoomId=${encodeURIComponent(chatRoomId)}`);
     });
 
-    it.each([ROOM + "#moveToUser=123", ROOM + "#start", ROOM + "?invite=abc", ORIGIN + "/register/abc"])(
-        "keeps an explicit map or invite destination %s",
-        async (tabUrl) => {
-            const opened = fakeWindow(tabUrl);
-            const { openWindow } = await tap([], { chatRoomId: "!dm:chat", tabUrl }, opened);
-            expect(openWindow).toHaveBeenCalledWith(tabUrl);
-            expect(opened.postMessage).toHaveBeenCalledWith(openChat("!dm:chat"));
-        }
-    );
+    it.each([
+        ROOM + "#moveToUser=123",
+        ROOM + "#start",
+        ROOM + "?invite=abc",
+        ROOM + "?inviteId=abc",
+        ROOM + "?visit=1",
+        ROOM + "?moveToUser=123",
+        ROOM + "?moveToAvatar=1",
+        ORIGIN + "/register/abc",
+    ])("keeps an explicit map or invite destination %s", async (tabUrl) => {
+        const opened = fakeWindow(tabUrl);
+        const { openWindow } = await tap([], { chatRoomId: "!dm:chat", tabUrl }, opened);
+        expect(openWindow).toHaveBeenCalledWith(tabUrl);
+        expect(opened.postMessage).toHaveBeenCalledWith(openChat("!dm:chat"));
+    });
 
     it.each(["", "!", "!bad id", "not-a-chat"])("never makes a contact link from %s", async (chatRoomId) => {
         const { openWindow } = await tap([], { chatRoomId, tabUrl: ROOM });
