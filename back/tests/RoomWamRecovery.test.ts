@@ -12,7 +12,7 @@ import type {
 import { JoinRoomMessage } from "@workadventure/messages";
 import type { ITiledMap } from "@workadventure/tiled-map-type-guard";
 import axios from "axios";
-import type * as EnvironmentVariable from "../src/Enum/EnvironmentVariable";
+import * as EnvironmentVariable from "../src/Enum/EnvironmentVariable";
 import type { UserSocket } from "../src/Model/User";
 import { adminApi } from "../src/Services/AdminApi";
 import { socketManager, SocketManager } from "../src/Services/SocketManager";
@@ -51,8 +51,12 @@ vi.mock("../src/Services/MapStorageClient", () => ({
 vi.mock("../src/Enum/EnvironmentVariable", async (importOriginal) => ({
     ...(await importOriginal<typeof EnvironmentVariable>()),
     ADMIN_API_URL: "https://admin.example.test/",
-    PUBLIC_MAP_STORAGE_URL: "https://maps.example.test",
-    INTERNAL_MAP_STORAGE_URL: "http://storage:3000",
+    get PUBLIC_MAP_STORAGE_URL() {
+        return "https://maps.example.test";
+    },
+    get INTERNAL_MAP_STORAGE_URL() {
+        return "http://storage:3000";
+    },
     PUBLIC_MAP_STORAGE_PREFIX: "/files",
 }));
 
@@ -434,6 +438,18 @@ describe("GameRoom after a map-storage restart", () => {
         await expect(manager.getOrCreateRoom(roomId)).rejects.toThrow("503");
         expect(manager.getWorlds().has(roomId)).toBe(false);
         expect((await manager.getOrCreateRoom(roomId)).wamUrl).toBe(restored.wamUrl);
+    });
+
+    it("keeps a grouped standalone map usable when storage is not configured", async () => {
+        vi.spyOn(EnvironmentVariable, "PUBLIC_MAP_STORAGE_URL", "get").mockReturnValue(undefined);
+        vi.spyOn(EnvironmentVariable, "INTERNAL_MAP_STORAGE_URL", "get").mockReturnValue(undefined);
+        const manager = new SocketManager();
+        const details = vi.spyOn(adminApi, "fetchMapDetails").mockResolvedValue(bare);
+        const room = await manager.getOrCreateRoom(roomId);
+        const policy = await room.getAreaSpacePolicyFor({ uuid: "visitor", tags: [], canEdit: false });
+        expect(policy.areaSpacesUnknown).toBe(false);
+        expect(await manager.getOrCreateRoom(roomId)).toBe(room);
+        expect(details).toHaveBeenCalledTimes(1);
     });
 
     it("leaves a bare start or sign-in map alone", async () => {

@@ -169,6 +169,20 @@ export class MapListService {
         if (this.repairs.size) throw new Error("Could not repair all map list entries before shutdown");
     }
 
+    /** A failed batch skips the normal rebuild. Verify these keys on the next read or shutdown. */
+    public queueRemovalRepairs(domain: string, removedKeys: string[]): Promise<void> {
+        const prefix = mapPathUsingDomain("/", domain);
+        const key = mapPathUsingDomain("/" + MapListService.CACHE_NAME, domain);
+        return this.limit(domain, () => {
+            const repair = this.repairs.get(key) ?? { domain, domainsByPath: new Map<string, string>() };
+            for (const removed of removedKeys) {
+                if (removed.startsWith(prefix)) repair.domainsByPath.set(removed.slice(prefix.length), domain);
+            }
+            if (repair.domainsByPath.size) this.repairs.set(key, repair);
+            return Promise.resolve();
+        });
+    }
+
     private refresh(domain: string, path: string, update: () => Promise<void>): Promise<void> {
         const key = mapPathUsingDomain("/" + MapListService.CACHE_NAME, domain);
         return this.limit(domain, async () => {

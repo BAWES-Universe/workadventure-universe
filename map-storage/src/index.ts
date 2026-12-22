@@ -10,10 +10,10 @@ import { setErrorHandler } from "@workadventure/shared-utils/src/ErrorHandler";
 import { mapStorageServer } from "./MapStorageServer";
 import { mapsManager } from "./MapsManager";
 import { registerShutdown } from "./Shutdown";
-import { noStoreOnError, noStoreWhenNotServed, proxyFiles } from "./FileFetcher/FileFetcher";
+import { checkWam, noStoreOnError, noStoreWhenNotServed, proxyFiles } from "./FileFetcher/FileFetcher";
 import { UploadController } from "./Upload/UploadController";
 import { fileSystem } from "./fileSystem";
-import { passportAuthenticator, passportStrategies } from "./Services/Authentication";
+import { passportStrategies } from "./Services/Authentication";
 import { mapPathUsingDomain } from "./Services/PathMapper";
 import { ValidatorController } from "./Upload/ValidatorController";
 import {
@@ -97,26 +97,9 @@ for (const passportStrategy of passportStrategies) {
 }
 app.use(passport.initialize());
 
-app.get(/.*\.wam$/, (req, res, next) => {
-    const wamPath = req.path;
-    const domain = req.hostname;
-    if (wamPath.includes("..") || domain.includes("..")) {
-        res.status(400).send("Invalid request");
-        return;
-    }
-    const key = mapPathUsingDomain(wamPath, domain);
+app.get(/.*\.wam$/, checkWam(fileSystem), (req, res, next) => {
+    const key = mapPathUsingDomain(req.path, req.hostname);
 
-    res.setHeader("Content-Type", "application/json");
-    // Only a caller with upload rights (Orbit) can demand a durable read after a lost
-    // PATCH reply. Ordinary requests, including public cache busters, use the editor copy.
-    if (req.query._wamCheck !== undefined && req.headers.authorization) {
-        passportAuthenticator(req, res, (error?: unknown) => {
-            if (error) return next(error);
-            res.setHeader("Cache-Control", "no-store");
-            fileSystem.serveStaticFile(key, res, next);
-        });
-        return;
-    }
     // Let's disable any kind of cache (we allow for a 5 seconds cache just to avoid spamming the server and
     // to allow a CDN to take over the load). 5 seconds is ok, because it is lower than the 30 seconds of
     // the command queue.

@@ -7,7 +7,7 @@ import archiver from "archiver";
 import express from "express";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { S3 } from "@aws-sdk/client-s3";
-import { CopyObjectCommand, DeleteObjectCommand, ListObjectsV2Command } from "@aws-sdk/client-s3";
+import { CopyObjectCommand, DeleteObjectCommand, DeleteObjectsCommand, ListObjectsV2Command } from "@aws-sdk/client-s3";
 
 vi.hoisted(() => {
     process.env.API_URL = "localhost:50051";
@@ -21,10 +21,12 @@ vi.mock("../../Services/Authentication", () => ({
 }));
 vi.mock("../../Services/UploadDetector", () => ({ uploadDetector: { refresh: () => Promise.resolve() } }));
 
+import { MapsCacheFileFormat } from "@workadventure/map-editor";
 import { fileSystem } from "../../fileSystem";
 import { mapsManager } from "../../MapsManager";
 import { editionLocks, editionLocksFor, withDirectoryChange, withEditionLocks } from "../../Services/EditionLocks";
-import type { MapListService } from "../../Services/MapListService";
+import { MapListService } from "../../Services/MapListService";
+import { WebHookService } from "../../Services/WebHookService";
 import { UploadController } from "../UploadController";
 import { DiskFileSystem } from "../DiskFileSystem";
 import type { FileSystemInterface } from "../FileSystemInterface";
@@ -49,10 +51,9 @@ describe("folder changes and unsaved edits", () => {
         vi.spyOn(fileSystem, "isFile").mockImplementation(disk.isFile.bind(disk));
         const app = express();
         app.use(express.json());
-        new UploadController(app, disk, {
-            updateWAMFileInCache,
-            generateCacheFile: vi.fn().mockResolvedValue(undefined),
-        } as unknown as MapListService);
+        const mapList = new MapListService(disk, new WebHookService(undefined));
+        vi.spyOn(mapList, "updateWAMFileInCache").mockImplementation(updateWAMFileInCache);
+        new UploadController(app, disk, mapList);
         server = app.listen(0, "127.0.0.1");
         await once(server, "listening");
         const address = server.address();
@@ -186,6 +187,37 @@ describe("folder changes and unsaved edits", () => {
         await mapsManager.flushLoadedMaps();
         expect(await disk.exist("rooms/a")).toBe(false);
         expect(await disk.readFileAsString(sibling)).toContain("unsaved");
+    });
+
+    it("repairs only confirmed WAM removals after a partial S3 batch failure", async () => {
+        const retained = "rooms/a/retained.wam";
+        await edit(retained);
+        await disk.writeStringAsFile(key, blank);
+        const list = async () => {
+            const response = await fetch(url + "/maps");
+            expect(response.status).toBe(200);
+            return Object.keys(MapsCacheFileFormat.parse(await response.json()).maps).sort();
+        };
+        expect(await list()).toEqual([key, retained]);
+
+        const remove = disk.deleteFiles.bind(disk);
+        const send = async (command: unknown) => {
+            if (command instanceof ListObjectsV2Command) return { Contents: [{ Key: key }, { Key: retained }] };
+            if (command instanceof DeleteObjectsCommand) {
+                await remove(key);
+                return { Deleted: [{ Key: key }], Errors: [{ Key: retained, Code: "AccessDenied" }] };
+            }
+            throw new Error("Unexpected S3 command");
+        };
+        const s3 = new S3FileSystem({ send } as unknown as S3, "bucket");
+        vi.spyOn(disk, "deleteFiles").mockImplementationOnce(s3.deleteFiles.bind(s3));
+        expect((await fetch(url + "/rooms/a/", { method: "DELETE" })).status).toBe(500);
+        expect(mapsManager.getLoadedMaps()).toEqual([retained]);
+        vi.spyOn(disk, "writeStringAsFile").mockRejectedValueOnce(new Error("list offline"));
+        const read = vi.spyOn(disk, "readFileAsString");
+        expect(await list()).toEqual([key, retained]);
+        expect(await list()).toEqual([retained]);
+        expect(read.mock.calls.map(([path]) => path)).not.toContain(retained);
     });
 
     it.each([

@@ -1,6 +1,7 @@
 import path from "node:path";
 import type { Request, Response, NextFunction } from "express";
 import { mapPath } from "../Services/PathMapper";
+import { passportAuthenticator } from "../Services/Authentication";
 import type { FileSystemInterface } from "../Upload/FileSystemInterface";
 import { CACHE_CONTROL } from "../Enum/EnvironmentVariable";
 
@@ -9,6 +10,29 @@ const staticFileExtensions = ["png", "css", "js", "jpg", "jpeg", "ico", "svg", "
 // An SVG opened as a page (a map's "Open file", a new tab) could run code on this address. This rule only stops code:
 // the picture draws the same, and browsers ignore it where an SVG is used as a picture.
 export const SVG_NO_CODE_POLICY = "script-src 'none'; object-src 'none'";
+
+export function checkWam(fileSystem: FileSystemInterface) {
+    return (req: Request, res: Response, next: NextFunction) => {
+        if (req.path.includes("..") || req.hostname.includes("..")) {
+            res.status(400).send("Invalid request");
+            return;
+        }
+        res.set("Content-Type", "application/json");
+        // Only callers with upload rights can bypass the editor after a lost PATCH reply.
+        if (req.query._wamCheck === undefined || !req.headers.authorization) return next();
+
+        res.set("Cache-Control", "no-store");
+        const key = mapPath(req.path, req); // Use the same raw path and forwarded host as PATCH.
+        passportAuthenticator(req, res, (error?: unknown) => {
+            if (error) return next(error);
+            fileSystem.serveStaticFile(key, res, (readError?: unknown) => {
+                if (readError) return next(readError);
+                // A miss is final. proxyFiles would decode the path and try a different key.
+                res.status(404).end();
+            });
+        });
+    };
+}
 
 export function proxyFiles(fileSystem: FileSystemInterface) {
     return (req: Request, res: Response, next: NextFunction) => {

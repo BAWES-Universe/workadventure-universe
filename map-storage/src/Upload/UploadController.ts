@@ -207,7 +207,7 @@ export class UploadController {
                         .map((zipEntry) => zipEntry.path);
 
                     // Delete all files in the given filesystem (disk or s3) with the exception of some .wam files
-                    await this.removeDirectory(virtualDirectory, filesPathsFromZip);
+                    await this.removeDirectory(virtualDirectory, req.hostname, filesPathsFromZip);
 
                     const promises: Promise<void>[] = [];
                     const wamToPurge: string[] = [];
@@ -694,22 +694,27 @@ export class UploadController {
         });
     }
 
-    private async removeDirectory(directory: string, keep?: string[]): Promise<void> {
+    private async removeDirectory(directory: string, domain: string, keep?: string[]): Promise<void> {
         const root = directoryRoot(directory);
         const matches = (key: string) => atOrBelow(root, key);
         await withDirectoryChange([root], async () => {
             // Retire confirmed removals only. ZIP uploads can preserve an edited WAM paired with a TMJ.
+            const removedWams: string[] = [];
             const removed = (key?: string) => {
                 if (key === undefined) {
                     for (const loaded of mapsManager.getLoadedMaps().filter(matches))
                         mapsManager.clearAfterUpload(loaded);
                 } else if (key.endsWith(".wam")) {
+                    removedWams.push(key);
                     mapsManager.clearAfterUpload(key);
                 }
             };
             try {
                 if (keep) await this.fileSystem.deleteFilesExceptWAM(directory, keep, removed);
                 else await this.fileSystem.deleteFiles(directory, removed);
+            } catch (error) {
+                if (removedWams.length) await this.mapListService.queueRemovalRepairs(domain, removedWams);
+                throw error;
             } finally {
                 // A lost reply or an empty retry can leave a loaded map without a removal callback.
                 // Only recheck affected keys still in memory, excluding WAMs preserved by the ZIP.
@@ -785,7 +790,7 @@ export class UploadController {
                         Sentry.captureException(err);
                     });
                 } else {
-                    await this.removeDirectory(virtualPath);
+                    await this.removeDirectory(virtualPath, req.hostname);
                 }
 
                 await this.mapListService.generateCacheFile(req.hostname);
