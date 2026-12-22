@@ -4,7 +4,7 @@
  */
 import { describe, expect, it, vi } from 'vitest';
 import { BotClient } from '../client/BotClient';
-import { sayingCallReplies } from '../server/CallReplies';
+import { CALL_ASK_KEY, rememberingAsks, sayingCallReplies } from '../server/CallReplies';
 import type { DmPerson, DmReply } from '../server/DmReplyService';
 import { callSpaceName, callSpokenOf } from '../../libs/shared-utils/src/Space/callSpaceName';
 
@@ -132,5 +132,39 @@ describe('the mark on a line of a call', () => {
         expect(callSpokenOf({ v: 1 })).toEqual({});
         expect(callSpokenOf({ turnId: 't1' })).toBeUndefined();
         expect(callSpokenOf('t1')).toBeUndefined();
+    });
+});
+
+describe('an answer that waits for the person\'s OK', () => {
+    const ask = { kind: 'approval', title: 'Gmail: Send Email', lines: [{ label: 'to', text: 'Fahad' }, { text: 'Running 15 minutes late' }] };
+    const surface = () => ({ send: vi.fn().mockResolvedValue('$card'), say: vi.fn() });
+
+    it('keeps what a new approval card asks, and not a change to it or a question', async () => {
+        const cards = surface();
+        const asks = rememberingAsks(cards, () => 100);
+        await asks.cards.send('b1', '!a', { msgtype: 'm.notice', 'universe.ask': ask });
+        await asks.cards.send('b1', '!b', { 'universe.ask': ask, 'm.relates_to': { rel_type: 'm.replace' } });
+        await asks.cards.send('b1', '!c', { 'universe.ask': { ...ask, kind: 'question' } });
+        expect(asks.since('!a', 100)).toBe('Gmail: Send Email · to Fahad, Running 15 minutes late');
+        expect(asks.since('!a', 101)).toBeUndefined();
+        expect(asks.since('!b', 0)).toBeUndefined();
+        expect(asks.since('!c', 0)).toBeUndefined();
+        expect(cards.send).toHaveBeenCalledTimes(3);
+    });
+
+    it('puts it on the answer said in the call, for the card of this turn only', async () => {
+        const { reply, client, answer } = setup();
+        const asks = rememberingAsks(surface());
+        const calls = { callOf: () => ({ client, spaceName: 'space-1' }) };
+        const run = sayingCallReplies(calls as never, reply, asks.since);
+        reply.mockImplementationOnce(async () => {
+            await asks.cards.send('b1', '!a', { 'universe.ask': ask });
+            return answer;
+        });
+        expect((await run('b1', person, 'send it', [], { spoken, roomId: '!a' }))?.callAsk).toContain('Gmail: Send Email');
+        reply.mockResolvedValueOnce({ text: 'Sure.', media: [] });
+        await new Promise((resolve) => setTimeout(resolve, 2));
+        expect((await run('b1', person, 'thanks', [], { spoken, roomId: '!a' }))?.callAsk).toBeUndefined();
+        expect(CALL_ASK_KEY).toBe('net.bawes.universe.call_ask');
     });
 });

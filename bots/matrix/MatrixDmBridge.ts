@@ -1,5 +1,6 @@
 import { createHash } from 'crypto';
 import { CALL_SPOKEN_KEY, callSpokenOf } from '../../libs/shared-utils/src/Space/callSpaceName';
+import { CALL_ASK_KEY } from '../server/CallReplies';
 import { isOurFileAddress, ourFetch } from '../services/OurAddresses';
 import axios from 'axios';
 import * as Sentry from '@sentry/node';
@@ -1013,7 +1014,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 }
                 const sent = await this.say(botId, () =>
                     reply.spokenInCall
-                        ? this.client.sendMessage(botUserId, roomId, { msgtype: 'm.text', body: words, [CALL_SPOKEN_KEY]: { v: 1 } })
+                        ? this.client.sendMessage(botUserId, roomId, { msgtype: 'm.text', body: words, [CALL_SPOKEN_KEY]: { v: 1 }, ...(reply.callAsk ? { [CALL_ASK_KEY]: reply.callAsk } : {}) })
                         : this.client.sendText(botUserId, roomId, words)
                 );
                 if (!sent) return;
@@ -3081,7 +3082,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
             const reportsHere = reports.length > 0 && this.stillTheirs(event.room_id, botUserId, person.matrixUserId) ? reports : [];
             const reportField = reportsHere.length > 0 ? { [BRICK_REPORTS_KEY]: reportsHere } : {};
             // Said in the person's call: the mic mark shows beside it (#2004)
-            const spokenField = reply.spokenInCall ? { [CALL_SPOKEN_KEY]: { v: 1 } } : {};
+            const spokenField = reply.spokenInCall ? { [CALL_SPOKEN_KEY]: { v: 1 }, ...(reply.callAsk ? { [CALL_ASK_KEY]: reply.callAsk } : {}) } : {};
             if (reply.roomLink && reply.text) {
                 // A reply that names the bot's room carries it, so the game shows a card to go there.
                 wordsEvent = await out.sendMessage(botUserId, event.room_id, {

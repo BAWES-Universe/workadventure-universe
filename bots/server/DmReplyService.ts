@@ -173,6 +173,8 @@ export interface DmReply {
     mood?: string;
     /** It was said in the person's live call: the chat shows the mic mark beside it. */
     spokenInCall?: boolean;
+    /** Said in a call and waiting for the person's OK: what for, in one line (see CALL_ASK_KEY) */
+    callAsk?: string;
     /** Media the bot's tools produced, to send after the text. */
     media: PendingMedia[];
     /** The AI provider failed on this message, so there is no answer; the person can send it again. */

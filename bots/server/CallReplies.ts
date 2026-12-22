@@ -1,7 +1,41 @@
+import type { AskField } from '../mcp/ApprovalCard';
+import { ASK_KEY } from '../mcp/ApprovalCard';
+import type { CardSurface } from '../mcp/ToolApprovals';
 import type { BotManager } from './BotManager';
 import type { DmAttachment, DmPerson, DmReply, DmReplyHooks } from './DmReplyService';
 
 type Reply = (botId: string, person: DmPerson, text: string, attachments: DmAttachment[], hooks: DmReplyHooks) => Promise<DmReply | null>;
+
+/**
+ * On the words a Brick said in a call that wait for the person's OK: what is to be OK'd, in one line. Orbit words the
+ * notification of a locked phone from it (its push gateway reads this exact key).
+ */
+export const CALL_ASK_KEY = 'net.bawes.universe.call_ask';
+
+/** The approval cards just put into direct chats, so a call's answer can say what it waits for. */
+export function rememberingAsks(cards: CardSurface, now: () => number = Date.now) {
+    const last = new Map<string, { at: number; line: string }>();
+    return {
+        cards: {
+            say: (botId, roomId, text) => cards.say(botId, roomId, text),
+            send: async (botId, roomId, content) => {
+                const sent = await cards.send(botId, roomId, content);
+                const ask = content[ASK_KEY] as AskField | undefined;
+                // A new card only: a change to a card already there asks nothing new
+                if (ask?.kind === 'approval' && !content['m.relates_to']) {
+                    const details = ask.lines.map((line) => (line.label ? `${line.label} ${line.text}` : line.text)).join(', ');
+                    last.set(roomId, { at: now(), line: details ? `${ask.title} · ${details}` : ask.title });
+                    if (last.size > 500) last.delete(last.keys().next().value as string);
+                }
+                return sent;
+            },
+        } satisfies CardSurface,
+        since: (roomId: string, at: number): string | undefined => {
+            const card = last.get(roomId);
+            return card && card.at >= at ? card.line : undefined;
+        },
+    };
+}
 
 /**
  * A call with a bot is the person's direct chat with it, out loud (game #2004). While the call is live, the answer to a line
@@ -9,7 +43,7 @@ type Reply = (botId: string, person: DmPerson, text: string, attachments: DmAtta
  * the reply limits and what is remembered are those of direct messages: nothing here changes them. A typed message is
  * answered in the chat only.
  */
-export function sayingCallReplies(calls: Pick<BotManager, 'callOf'>, reply: Reply): Reply {
+export function sayingCallReplies(calls: Pick<BotManager, 'callOf'>, reply: Reply, askedSince?: (roomId: string, at: number) => string | undefined): Reply {
     return async (botId, person, text, attachments, hooks) => {
         const call = calls.callOf(botId, person.uuid);
         const spoken = hooks.spoken;
@@ -17,10 +51,15 @@ export function sayingCallReplies(calls: Pick<BotManager, 'callOf'>, reply: Repl
             return reply(botId, person, text, attachments, hooks);
         }
         const turn = call.client.startCallReply(call.spaceName);
+        const startedAt = Date.now();
         const answer = await reply(botId, person, text, attachments, { ...hooks, onMoreWords: () => turn?.moreWords() });
         // The call may be over by now: a new one hears nothing of what was asked in the old one
         const stillOn = calls.callOf(botId, person.uuid)?.spaceName === call.spaceName;
-        if (answer?.text && !answer.failed && stillOn && turn?.say(answer.text, answer.mood)) answer.spokenInCall = true;
+        if (answer?.text && !answer.failed && stillOn && turn?.say(answer.text, answer.mood)) {
+            answer.spokenInCall = true;
+            const waitsFor = hooks.roomId ? askedSince?.(hooks.roomId, startedAt) : undefined;
+            if (waitsFor) answer.callAsk = waitsFor;
+        }
         return answer;
     };
 }

@@ -21,7 +21,7 @@ import { brickChangedEverywhere, listenForBrickChanges } from './brickChanges';
 import { BrickRunner } from './BrickRunner';
 import { ComputerReports } from './ComputerReports';
 import { movementLogger } from '../utils/MovementLogger';
-import { sayingCallReplies } from './CallReplies';
+import { rememberingAsks, sayingCallReplies } from './CallReplies';
 import { DmReplyService, instructionsFor, type DmRoomLink } from './DmReplyService';
 import { ModelTaskRunner } from './BrickTaskModel';
 import { TaskApps } from './BrickTaskApps';
@@ -192,9 +192,11 @@ const questions = new QuestionCards({
         void matrixBridge?.carryOnWith(roomId, person, text);
     },
 });
+// The approval cards pass through here, so an answer said in a call can say what waits for the person's OK (#2004)
+const approvalAsks = rememberingAsks(cardSurface);
 const approvals = new ToolApprovals({
     orbit: orbitActions,
-    cards: cardSurface,
+    cards: approvalAsks.cards,
     nearby: nearbyAsks,
     questions,
     // The two cards of a chat file going to the Brick's computer are asked and run here, never through a tool server: the gate always says "ask" for them
@@ -334,7 +336,7 @@ async function setupMatrix(): Promise<void> {
         confirmReadyApps: (botId, userUuid, keys) => adminApiService.confirmReadyAppAsks(botId, userUuid, keys),
         releaseReadyApps: (botId, userUuid, keys) => adminApiService.releaseReadyAppAsks(botId, userUuid, keys),
         // A line said in a live call is answered out loud there too (#2004)
-        reply: sayingCallReplies(botManager, (botId, person, text, attachments, hooks) => dmReplyService.reply(botId, person, text, attachments, hooks)),
+        reply: sayingCallReplies(botManager, (botId, person, text, attachments, hooks) => dmReplyService.reply(botId, person, text, attachments, hooks), approvalAsks.since),
         rooms: botRegistry,
         uploadAttachment,
         noteHearing: (noteHearing = sharedNoteHearing(adminApiService)) ?? undefined,
