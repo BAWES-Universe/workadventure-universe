@@ -3,7 +3,7 @@
  * updated in place with Stop, and ending as a finished card with a notes file, or as not finished.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ReplyReviews, asReviewRequest, reviewMoment, clearReviewStops, markReviewStopped, reviewCardBody, reviewCardOf, reviewNewsOf, reviewNotesFile, reviewStopped, withReviewNews, type ReviewNews } from '../ai/ReviewCards';
+import { ReplyReviews, asReviewRequest, reviewMoment, clearReviewStops, markReviewStopped, reviewStoppedBetween, reviewCardBody, reviewCardOf, reviewNewsOf, reviewNotesFile, reviewStopped, withReviewNews, type ReviewNews } from '../ai/ReviewCards';
 import { KEEP_NOTE_TOOL, START_REVIEW_TOOL, runReviewTool, type ReviewToolContext } from '../ai/FileReviewTools';
 import type { ReviewView } from '../ai/FileReviewTypes';
 import { parseReviewCard } from '../../libs/shared-utils/src/ReviewCard';
@@ -188,6 +188,23 @@ describe('the tools and the cards', () => {
 });
 
 describe('what a card says is what happened', () => {
+    it('sees a Stop between two requests whichever of them is named first', () => {
+        const older = reviewMoment();
+        markReviewStopped('b1', 'u1', ['rev-1']);
+        const newer = reviewMoment();
+        expect(reviewStoppedBetween('b1', 'u1', older, newer)).toBe(true);
+        expect(reviewStoppedBetween('b1', 'u1', newer, older)).toBe(true);
+        expect(reviewStoppedBetween('b1', 'u1', newer, reviewMoment())).toBe(false);
+    });
+
+    it('offers nothing to continue when no file was read and none is left', () => {
+        const reviews = new ReplyReviews();
+        reviews.heard({ kind: 'note', review: view({ reviewed: 0, notYet: [], cantRead: [{ name: 'a.pdf', reason: 'locked' }] }) });
+        const [update] = reviews.end().updates;
+        expect(update.card).toMatchObject({ state: 'stopped' });
+        expect(update.card.ask).toBeUndefined();
+    });
+
     it('a Stop holds for what came in before the tap, however it was started, and for nothing that came in after', async () => {
         const before = reviewMoment();
         markReviewStopped('b1', 'u1', ['rev-1']);

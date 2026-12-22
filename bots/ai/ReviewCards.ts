@@ -230,7 +230,9 @@ export class ReplyReviews {
             if (tracked.foundWaits && !failed) cards.push(this.update(review, 'found', tracked.computer));
             if (tracked.found) updates.push(this.update(review, 'found', tracked.computer));
             // With no question card, a review that did not finish offers "Continue review" and "Report so far" itself
-            if (tracked.progress) updates.push(this.update(review, 'progress', false, review.status === 'stopped' && !tracked.asked));
+            // Nothing to continue or report when no file was read and none is left (every one of them can't be read)
+            const more = review.notYet.length > 0 || review.reviewed > 0;
+            if (tracked.progress) updates.push(this.update(review, 'progress', false, review.status === 'stopped' && !tracked.asked && more));
             // A review Orbit holds as finished is shown as such even when the Brick's last words failed: the findings are not lost with them
             if (review.status === 'finished') {
                 cards.push(this.update(review, 'finished'));
@@ -292,7 +294,9 @@ export function reviewStopped(botId: string, userId: string, what: string, asked
 /** Whether the person tapped a "Stop" in this Brick's chat between two places in the order: words from before it and words from after it are answered apart. */
 export function reviewStoppedBetween(botId: string, userId: string, after: number, before: number): boolean {
     const prefix = stopKey(botId, userId, '');
-    for (const [key, mark] of stops) if (key.startsWith(prefix) && mark.moment > after && mark.moment < before) return true;
+    // Either way round: a message kept or read back late can be older than the one already waiting
+    const [from, to] = after < before ? [after, before] : [before, after];
+    for (const [key, mark] of stops) if (key.startsWith(prefix) && mark.moment > from && mark.moment < to) return true;
     return false;
 }
 

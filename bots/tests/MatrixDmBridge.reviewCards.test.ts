@@ -113,6 +113,31 @@ describe('the review cards in a direct chat', () => {
         }
     });
 
+    it('with no words and only what was found, tells the person once, and a reply of only cards is proved answered', async () => {
+        const found = (await (async () => {
+            const reviews = new ReplyReviews();
+            reviews.heard({ kind: 'start', review: view({ reviewed: 0 }) });
+            return reviews.end().done;
+        })())!;
+        const whole = (await (async () => {
+            const reviews = new ReplyReviews();
+            reviews.heard({ kind: 'note', review: view() });
+            reviews.heard({ kind: 'end', review: view({ status: 'finished', reviewed: 2, notYet: [] }) });
+            return reviews.end().done;
+        })())!;
+        for (const reviewDone of [found, whole]) {
+            const client = makeClient();
+            const deps = makeDeps();
+            deps.reply = vi.fn(async () => ({ text: '', media: [], reviewDone }));
+            const bridge = new MatrixDmBridge(config, client, deps);
+            const answered = vi.fn(async () => undefined);
+            await (bridge as any).onEvent(message('check all of these'), { answered, paid: async () => undefined });
+            const told = contents(client).filter((content) => content['universe.review']?.alone);
+            expect(told.map((content) => content['universe.review'].card)).toEqual([reviewDone.cards.at(-1)!.card.card]);
+            expect(answered).toHaveBeenCalledTimes(1);
+        }
+    });
+
     it('shows no card and no notes once someone else is in the chat', async () => {
         const client = makeClient([ALICE, BOT_USER, BOB]);
         const deps = makeDeps();

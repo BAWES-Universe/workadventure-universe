@@ -2971,7 +2971,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
         // The cards of a long review: sent once each, then updated in place, in order
         let reviewCardsSent: Promise<void> = Promise.resolve();
         const reviewCardIds = new Map<string, string>();
-        const sendReviewCard = ({ card, body }: ReviewCardUpdate): Promise<void> => {
+        const sendReviewCard = ({ card, body }: ReviewCardUpdate): Promise<string | undefined> => {
+            let eventId: string | undefined;
             reviewCardsSent = reviewCardsSent
                 .then(async () => {
                     // Names and problems from the person's own file: only while the room is still theirs alone (asked right before each send)
@@ -2981,17 +2982,19 @@ export class MatrixDmBridge implements MatrixEventHandler {
                     const sent = reviewCardIds.get(key);
                     if (sent) {
                         await out.sendMessage(botUserId, event.room_id, { msgtype: 'm.notice', body: `* ${body}`, 'm.new_content': content, 'm.relates_to': { rel_type: 'm.replace', event_id: sent } });
+                        eventId = sent;
                         return;
                     }
                     const id = await out.sendMessage(botUserId, event.room_id, content);
                     if (typeof id !== 'string' || !id) return;
+                    eventId = id;
                     reviewCardIds.set(key, id);
                     if (card.card !== 'progress') return;
                     this.reviewCardEvents.set(card.review, id);
                     if (this.reviewCardEvents.size > NOTE_TIMES_MAX) this.reviewCardEvents.delete(this.reviewCardEvents.keys().next().value!);
                 })
                 .catch((error: any) => console.warn(`[MatrixDmBridge] Could not show a review card in ${event.room_id}:`, error?.message ?? error));
-            return reviewCardsSent;
+            return reviewCardsSent.then(() => eventId);
         };
         // Where this request came in among the messages and "Stop" taps (a pick on a card is not `seen`: it came in now)
         const askedAt = this.askedMoments.get(event.event_id) ?? reviewMoment();
@@ -3075,7 +3078,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
                     return stepsSent;
                 },
                 askedAt,
-                onReviewNotes: (notes) => this.sendReviewNotes(botId, botUserId, event.room_id, person.matrixUserId, notes, out),
+                onReviewNotes: async (notes) => void (await this.sendReviewNotes(botId, botUserId, event.room_id, person.matrixUserId, notes, out)),
                 onReviewCard: async (update) => {
                     await sendReviewCard(update);
                     if (typing) startTyping();
@@ -3305,7 +3308,9 @@ export class MatrixDmBridge implements MatrixEventHandler {
             // A reply with no words (only artifacts or files) is proved by its parts (CodeRabbit on 68379005, finding 6): the ids Matrix gave each one that got through. Only when every
             // part landed is the answer proved; one that failed, was suppressed, or gave no id leaves it unproved (a server that takes the event over then tells the person)
             // A reply WITH words is proved only by the event of its words (CodeRabbit on ea88b4c1, finding 7): a card or a file that landed never proves words that were not confirmed
-            const parts = { due: reply.text ? 0 : (reply.artifacts?.length ?? 0) + (reply.media?.length ?? 0), landed: [] as string[], missed: false, proved: false };
+            const reviewCards = reply.reviewDone?.cards ?? [];
+            const reviewParts = reviewCards.length + (reply.reviewDone?.notes ? 1 : 0);
+            const parts = { due: reply.text ? 0 : (reply.artifacts?.length ?? 0) + (reply.media?.length ?? 0) + reviewParts, landed: [] as string[], missed: false, proved: false };
             // Kept the moment the last part landed (finding 8): before the copy of a file is awaited, so a server that stops during that copy has the proof already
             const proveIfWhole = async (): Promise<void> => {
                 if (parts.proved || parts.due === 0 || parts.missed || parts.landed.length !== parts.due) return;
@@ -3318,11 +3323,12 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 await proveIfWhole();
             };
             // A review's cards come after the Brick's words: the finished review and its notes file (and "what was found", when no words came before)
-            // With no words from the Brick, the finished card is what tells the person
-            for (const update of reply.reviewDone?.cards ?? []) {
-                await sendReviewCard(!reply.text && update.card.card === 'finished' ? { ...update, card: { ...update.card, alone: true } } : update);
+            // With no words from the Brick, the last of these cards (the finished one, or "what was found") is what tells the person, once
+            for (const [index, update] of reviewCards.entries()) {
+                const tells = !reply.text && index === reviewCards.length - 1;
+                await landed(await sendReviewCard(tells ? { ...update, card: { ...update.card, alone: true } } : update));
             }
-            if (reply.reviewDone?.notes) await this.sendReviewNotes(botId, botUserId, event.room_id, person.matrixUserId, reply.reviewDone.notes, out);
+            if (reply.reviewDone?.notes) await landed(await this.sendReviewNotes(botId, botUserId, event.room_id, person.matrixUserId, reply.reviewDone.notes, out));
             for (const card of reply.artifacts ?? []) {
                 if (!alone()) {
                     parts.missed = true;
@@ -3439,14 +3445,15 @@ export class MatrixDmBridge implements MatrixEventHandler {
         matrixUserId: string,
         notes: string,
         out: { sendMessage(user: string, room: string, content: Record<string, unknown>): Promise<unknown> }
-    ): Promise<void> {
+    ): Promise<string | undefined> {
         try {
             if (this.saysNothing(botId) || !this.stillTheirs(roomId, botUserId, matrixUserId)) return;
             const data = Buffer.from(notes, 'utf8');
             const url = await this.client.uploadMedia(botUserId, data, 'text/markdown', REVIEW_NOTES_FILE);
             // The upload took a while: asked again right before the file goes
             if (!url || !this.stillTheirs(roomId, botUserId, matrixUserId)) return;
-            await out.sendMessage(botUserId, roomId, { msgtype: 'm.file', body: REVIEW_NOTES_FILE, filename: REVIEW_NOTES_FILE, url, info: { mimetype: 'text/markdown', size: data.length }, [REVIEW_NOTES_FIELD]: true });
+            const id = await out.sendMessage(botUserId, roomId, { msgtype: 'm.file', body: REVIEW_NOTES_FILE, filename: REVIEW_NOTES_FILE, url, info: { mimetype: 'text/markdown', size: data.length }, [REVIEW_NOTES_FIELD]: true });
+            return typeof id === 'string' ? id : undefined;
         } catch (error) {
             console.warn(`[MatrixDmBridge] Could not send the review notes from bot ${botId}:`, error instanceof Error ? error.message : error);
         }
