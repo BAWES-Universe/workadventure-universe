@@ -343,6 +343,20 @@
                 {#if "unavailable" in quick}
                     <PageNote>{text.amountUnavailable()}</PageNote>
                 {:else}
+                    {#if quick.availableMicros !== null && quick.totalMicros}
+                        <div
+                            class="meter"
+                            class:low={quick.availableMicros / quick.totalMicros < 0.2}
+                            aria-hidden="true"
+                        >
+                            <span
+                                data-testid="usageQuickBar"
+                                style="width:{Math.round(
+                                    Math.min(1, quick.availableMicros / quick.totalMicros) * 100
+                                )}%"
+                            />
+                        </div>
+                    {/if}
                     <PageRow
                         title={text.quickRemaining({
                             available:
