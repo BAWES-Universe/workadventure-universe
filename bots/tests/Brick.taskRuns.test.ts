@@ -96,6 +96,19 @@ describe('how a check ends', () => {
         expect(readFinish({ result: 'explode' }, 'goal')).toMatchObject({ ok: false });
     });
 
+    it('keeps a few words on what a message was, and what a goal that asks is about, with keys hidden and cut to size', () => {
+        const told = readFinish({ result: 'tell_them', message: "Today: standup at 10", headline: "Sent you today's plan." }, 'schedule');
+        expect(told).toMatchObject({ ok: true, result: { headline: "Sent you today's plan" } });
+        expect(readFinish({ result: 'reached', message: 'Approved', evidence: 'The PDF is there', headline: 'Told you it is approved' }, 'goal')).toMatchObject({ result: { headline: 'Told you it is approved' } });
+        expect(readFinish({ result: 'ask_them', ask: 'unsure', message: 'Is it done?', topic: 'visa' }, 'goal')).toMatchObject({ result: { topic: 'visa' } });
+        const hidden = readFinish({ result: 'tell_them', message: 'x', headline: 'Sent key re_XWcA8Yvo1234abcdefghij' }, 'watch');
+        expect(JSON.stringify(hidden)).not.toContain('re_XWcA8Yvo1234abcdefghij');
+        const long = readFinish({ result: 'ask_them', ask: 'unsure', message: 'x', topic: 'a'.repeat(200) }, 'goal');
+        expect(long.ok && long.result.kind === 'ask' && long.result.topic?.length).toBe(30);
+        const bare = readFinish({ result: 'tell_them', message: 'x' }, 'watch');
+        expect(bare.ok && 'headline' in bare.result).toBe(false);
+    });
+
     it('lets only a goal ask its person once, and only with what it found and which question it is', () => {
         expect(readFinish({ result: 'ask_them', ask: 'unsure', message: 'Is it done?' }, 'watch')).toMatchObject({ ok: false });
         expect(readFinish({ result: 'ask_them', ask: 'unsure' }, 'goal')).toMatchObject({ ok: false });

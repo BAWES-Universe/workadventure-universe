@@ -61,6 +61,8 @@ export interface RunReport {
     state: 'done' | 'failed';
     outcome?: 'quiet' | 'spoke' | 'waiting';
     result?: string;
+    /** What the run's message is, in a few words, for its row in "Everything Brick did". */
+    headline?: string;
     error?: string;
     /** A goal's progress after this run. */
     progress?: { statusLine?: string | null; steps?: { text: string; state: 'todo' | 'doing' | 'done' }[]; waitingFor?: string | null };
@@ -77,7 +79,7 @@ export interface RunReport {
 }
 
 /** How a run that said something was to be reported, kept with where its message went so a run handed out again after a restart reports that. */
-export type KeptReport = Pick<RunReport, 'outcome' | 'result' | 'progress' | 'reached' | 'raised'>;
+export type KeptReport = Pick<RunReport, 'outcome' | 'result' | 'headline' | 'progress' | 'reached' | 'raised'>;
 
 /** What a run says about the things it saw, as the report carries it (nothing when it said none). */
 function recordsOfReport(records: CheckRecords | undefined): Pick<RunReport, 'raised' | 'held' | 'complete'> {
@@ -211,7 +213,7 @@ function keptReportOf(raw: unknown): KeptReport | null {
     if ((kept.outcome !== 'spoke' && kept.outcome !== 'waiting') || typeof kept.result !== 'string' || kept.result.length === 0) return null;
     const progress = typeof kept.progress === 'object' && kept.progress !== null ? (kept.progress as NonNullable<KeptReport['progress']>) : undefined;
     const raised = refsOf(kept.raised);
-    return { outcome: kept.outcome, result: hideSecrets(kept.result).slice(0, RESULT_MAX), ...(progress ? { progress } : {}), ...(kept.reached === true ? { reached: true } : {}), ...(raised.length > 0 ? { raised } : {}) };
+    return { outcome: kept.outcome, result: hideSecrets(kept.result).slice(0, RESULT_MAX), ...(typeof kept.headline === 'string' && kept.headline ? { headline: hideSecrets(kept.headline).slice(0, 120) } : {}), ...(progress ? { progress } : {}), ...(kept.reached === true ? { reached: true } : {}), ...(raised.length > 0 ? { raised } : {}) };
 }
 
 /** One held notice of Orbit's answer, kept only when it has what saying it needs. */
@@ -592,13 +594,14 @@ export class BrickRunner {
             outcome: !reached && result.needsYou ? 'waiting' : 'spoke',
             // A goal that reached its outcome says what shows it; anything else, what was said
             result: (reached ? result.evidence : result.message).slice(0, RESULT_MAX),
+            ...(result.headline ? { headline: result.headline } : {}),
             ...(reached ? { reached: true } : {}),
             ...(Object.keys(result.progress).length > 0 ? { progress: result.progress } : {}),
             ...recordsOfReport(result.records),
         };
         // Kept with where the message went, so a run handed out again after a restart is reported as this, not as a plain "said". What the message carried
         // (its things, by id) is TOLD from the moment it was delivered: Orbit keeps that with the delivery, whatever the run does afterwards
-        const said = await this.say(run, result.message, transactionIdOfRun(run.runId), true, { outcome: report.outcome, result: report.result, progress: report.progress, reached: report.reached, ...(report.raised?.length ? { raised: report.raised } : {}) }, result.names);
+        const said = await this.say(run, result.message, transactionIdOfRun(run.runId), true, { outcome: report.outcome, result: report.result, ...(report.headline ? { headline: report.headline } : {}), progress: report.progress, reached: report.reached, ...(report.raised?.length ? { raised: report.raised } : {}) }, result.names);
         if (said === 'left') {
             // What the run meant to report goes with the receipt: it is reported when Orbit has the delivery
             const pending = this.receipts.get(run.runId);
@@ -631,7 +634,7 @@ export class BrickRunner {
         if (!run.matrixUserId) return;
         const check = checkMessage(run, result.records?.raised, result.names);
         // The answers are the card's own buttons under this message, so the words carry only what it found
-        const goalAsk: GoalAskField = { v: 1, itemId: run.itemId, ask: answer.askPerson, words: hideSecrets(run.words).slice(0, ASK_WORDS_MAX) };
+        const goalAsk: GoalAskField = { v: 1, itemId: run.itemId, ask: answer.askPerson, words: hideSecrets(run.words).slice(0, ASK_WORDS_MAX), ...(result.topic ? { topic: result.topic } : {}) };
         const spoke = await this.speaker.say(run.brickId, run.matrixUserId, result.message.trim(), transactionIdOfRun(run.runId), { ...(check ? { check } : {}), goalAsk });
         if (!('eventId' in spoke)) {
             this.log.warn(`[BrickRunner] Could not ask the person of run ${run.runId} just now (${spoke.reason}); the next check that asks will ask`);

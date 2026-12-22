@@ -77,6 +77,7 @@ describe("a goal's question as a card", () => {
     const text = () => target.textContent?.replace(/\s+/g, " ").trim() ?? "";
     async function show(over: Record<string, unknown> = {}) {
         const goalAsk = readGoalAsk(SENDER, { msgtype: "m.text", "universe.goal_ask": { ...field, ...over } });
+        if (!goalAsk) throw new Error("the test's own question did not read");
         card = new GoalAskCard({ target, props: { goalAsk, name: "Brick", cardKey: `test:${++keys}`, onChange } });
         await settle();
     }
@@ -151,5 +152,13 @@ describe("a goal's question as a card", () => {
         target.querySelector<HTMLButtonElement>('[data-testid="botAskClose"]')?.click();
         await settle();
         expect(all("goalAskCard")).toHaveLength(0);
+    });
+
+    it("names the goal in the title when the Brick said what it is about, and after Keep going", async () => {
+        await show({ topic: "visa" });
+        expect(text()).toContain("Is your visa goal done?");
+        expect(text()).not.toContain("Visa in hand before 12 Dec");
+        await pick("keep");
+        expect(all("goalAskKept")[0]?.textContent).toContain("until your visa goal is done");
     });
 });

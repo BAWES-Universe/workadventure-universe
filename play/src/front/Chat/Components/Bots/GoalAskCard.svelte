@@ -44,12 +44,17 @@
 
     function cardOf(picked: Choice | undefined): BotAsk {
         const g = $LL.chat.brick.goals;
-        const card = ownCard("brick.goal_ask", goalAsk.ask === "unsure" ? g.cardTitle() : g.cardDateTitle(), [
+        const { topic, ask } = goalAsk;
+        let title: string;
+        if (topic) title = ask === "unsure" ? g.cardTitleTopic({ topic }) : g.cardDateTitleTopic({ topic });
+        else title = ask === "unsure" ? g.cardTitle() : g.cardDateTitle();
+        const card = ownCard("brick.goal_ask", title, [
             { id: "close", label: g.askClose(), line: g.cardCloseLine() },
             { id: "keep", label: g.keepGoing(), line: g.cardKeepLine() },
             { id: "change", label: g.askChange(), line: g.cardChangeLine() },
         ]);
-        const lines = [{ text: goalAsk.words }];
+        // A title that names the goal needs no line under it
+        const lines = topic ? [] : [{ text: goalAsk.words }];
         return picked ? { ...card, lines, revision: 1, answer: { picked: [picked] } } : { ...card, lines };
     }
 
@@ -86,16 +91,22 @@
     <div data-testid="goalAskCard">
         <BotAskCard docked={answered === undefined} ask={card} botName={name} {compact} {onOpen} onTap={tap} />
         {#if answered === "keep"}
-            <p class="kept" role="status" data-testid="goalAskKept">{$LL.chat.brick.goals.cardKept()}</p>
+            <p class="kept bg-contrast rounded-md" role="status" data-testid="goalAskKept">
+                {goalAsk.topic
+                    ? $LL.chat.brick.goals.cardKeptTopic({ topic: goalAsk.topic })
+                    : $LL.chat.brick.goals.cardKept()}
+            </p>
         {/if}
     </div>
 {/if}
 
 <style>
     .kept {
-        margin: 0 16px 12px;
-        font-size: 13.5px;
-        line-height: 1.4;
-        color: rgba(244, 242, 250, 0.86);
+        width: fit-content;
+        max-width: 85%;
+        margin: 4px 16px 12px;
+        padding: 10px 12px;
+        font-size: 14px;
+        line-height: 1.5;
     }
 </style>

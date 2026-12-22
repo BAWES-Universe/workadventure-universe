@@ -26,6 +26,8 @@ export interface DidRun {
     outcome: RunOutcome | null;
     /** The report or failure reason may span several paragraphs. */
     result: string | null;
+    /** What the run's message was, in a few words ("Sent you today's plan"), when it was kept. */
+    headline: string | null;
     /** Run now: the person asked for this run; the clock did not set it off. */
     manual: boolean;
     /** It ran after it was due (after an outage), and when it was due. */
@@ -69,6 +71,7 @@ function readRun(value: unknown): DidRun | null {
         state,
         outcome,
         result,
+        headline: text(one.headline),
         manual: one.manual === true,
         late: one.late === true,
         dueAt: time(one.dueAt),
@@ -120,7 +123,7 @@ export function sayRun(run: DidRun, now: number, ll: TranslationFunctions, local
         if (run.told) what = `${what}. ${g.runTold()}`;
     } else if (run.state === "claimed") what = g.runRunning();
     else if (run.state === "dropped") what = g.runSkipped();
-    else if (run.outcome === "spoke") what = run.kind === "reminder" ? g.runReminded() : g.runSpoke();
+    else if (run.outcome === "spoke") what = run.kind === "reminder" ? g.runReminded() : run.headline ?? g.runSpoke();
     else if (run.outcome === "waiting") what = g.runWaiting();
     else what = run.outcome !== "quiet" && run.result ? g.done() : g.runQuiet();
     let late = "";

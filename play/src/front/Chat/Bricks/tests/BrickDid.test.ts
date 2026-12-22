@@ -197,3 +197,18 @@ describe("Everything Brick did (#2002)", () => {
         });
     });
 });
+
+describe("a run's own few words", () => {
+    it("says what was sent in place of Told you, but not on a reminder or a failure", () => {
+        const say = (over: Record<string, unknown>) => {
+            const [one] = parseDidPage({
+                runs: [run({ outcome: "spoke", headline: "Sent you today's plan", ...over })],
+                next: null,
+            }).runs;
+            return plain(sayRun(one, NOW, get(LL), "en-US"));
+        };
+        expect(say({ kind: "schedule" })).toBe("7:31 AM · Sent you today's plan");
+        expect(say({ kind: "reminder" })).toBe("7:31 AM · Reminded you");
+        expect(say({ state: "failed", error: "No answer" })).not.toContain("today's plan");
+    });
+});
