@@ -688,7 +688,8 @@ export class DmReplyService extends BaseBehavior {
             turnMemory.dmRoomId = hooks.roomId;
             turnMemory.dmEventId = hooks.eventId;
             turnMemory.dmEventTs = hooks.eventTs;
-            turnMemory.dmSpoken = hooks.outLoud === true;
+            // A line the system wrote (an App was connected, a card ran) carries on the request before it: if that was spoken, so is this.
+            turnMemory.dmSpoken = hooks.note ? turnMemory.dmSpoken === true : hooks.outLoud === true;
             // Only this turn's reply: a card pointed at earlier is not pointed at again by the next message
             turnMemory.pointedArtifacts = hooks.pointedArtifactIds ?? [];
             turnMemory.pendingArtifacts = [];

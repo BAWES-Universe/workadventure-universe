@@ -16,8 +16,8 @@ export const SPOKEN_NOT_RUN_NOTE =
 
 /** Briefings, watches and goals run again and again on a schedule, at a cost each time. */
 const RECURRING: readonly string[] = [SET_BRIEFING_TOOL, SET_WATCH_TOOL, SET_GOAL_TOOL];
-/** What only quiets or ends something already kept: it spends nothing. */
-const QUIETING: readonly unknown[] = ['snooze', 'pause', 'cancel', 'close'];
+/** What only quiets or ends something already kept: it spends nothing. Cancel is not one: it deletes, and there is no undo. */
+const QUIETING: readonly unknown[] = ['snooze', 'pause', 'close'];
 
 /** Whether one of the Brick's own tools that has no card waits for a typed line: it spends, takes money, starts spending later, or deletes for good. */
 export function waitsForTyping(name: string, args: Record<string, unknown> | null | undefined): boolean {

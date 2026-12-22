@@ -238,7 +238,9 @@ describe('a tool the model calls on words said out loud', () => {
         expect(t.key).not.toHaveBeenCalled();
         expect(t.task).not.toHaveBeenCalled();
         await t.call('set_reminder', { text: 'Call Ali', in_minutes: 20 });
-        await t.call('change_task', { id: '1', action: 'cancel' });
+        await t.call('change_task', { id: '1', action: 'pause' });
+        expect(t.task).toHaveBeenCalledTimes(2);
+        expect(await t.call('change_task', { id: '1', action: 'cancel' })).toEqual({ success: false, outcome: 'not_sent', note: SPOKEN_NOT_RUN_NOTE });
         expect(t.task).toHaveBeenCalledTimes(2);
         const typed = turn('search hotels', [], false);
         await typed.call('instant_app_exa_search', { query: 'hotels' });

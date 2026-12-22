@@ -156,6 +156,21 @@ describe('a line from the system about a card (CodeRabbit on #2209)', () => {
     });
 });
 
+describe('a line from the system after something said in a call (#2004)', () => {
+    it('is still treated as spoken, until the person types', async () => {
+        const dm = await service(async function* (): AsyncGenerator<Chunk> {
+            yield answer;
+        });
+        const spoken = () => (dm as any).conversationMemory.getMemory(BOT, (dm as any).playerIds.values().next().value)?.dmSpoken;
+        await (dm as any).replyNow(BOT, person, 'book me a hotel', [], { roomId: '!room', outLoud: true });
+        expect(spoken()).toBe(true);
+        await (dm as any).replyNow(BOT, person, '[Gmail is connected now.]', [], { roomId: '!room', note: true });
+        expect(spoken()).toBe(true);
+        await (dm as any).replyNow(BOT, person, 'go on', [], { roomId: '!room' });
+        expect(spoken()).toBe(false);
+    });
+});
+
 describe('a line from the system about a card, when the reply is a repeat and is written again (CodeRabbit on #2209, pass 2)', () => {
     const retryInstructions = (dm: unknown) => ((dm as { regenerateOnRepetition: ReturnType<typeof vi.fn> }).regenerateOnRepetition.mock.calls[0] ?? [])[0]?.chatInstructions as string;
 
