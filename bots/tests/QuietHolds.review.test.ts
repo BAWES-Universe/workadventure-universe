@@ -436,10 +436,15 @@ describe('review round 4 (CodeRabbit 6431106648)', () => {
 
     it('does not say a result of a run that was paused or changed while the summary line was being taken (architecture 2)', async () => {
         const finish = vi.fn(async () => undefined);
-        const quietHolds = { take: vi.fn(async () => ({ line: 'A line. ', finish })), completed: vi.fn(async () => undefined), before: vi.fn() };
+        // Fine when the run was claimed, paused while the line is being taken
+        let paused = false;
+        const take = vi.fn(async () => {
+            paused = true;
+            return { line: 'A line. ', finish };
+        });
+        const quietHolds = { take, completed: vi.fn(async () => undefined), before: vi.fn() };
         const reminder = { ...base, kind: 'reminder' } as unknown as DueRun;
-        // Fine when the run was claimed and before the line was taken, paused afterwards
-        const checkRun = vi.fn().mockResolvedValueOnce({ ok: true }).mockResolvedValue({ ok: false });
+        const checkRun = vi.fn(async () => ({ ok: !paused }));
         const api = {
             quietHolds,
             claimDue: async () => ({ held: [], runs: [reminder] }),
@@ -454,7 +459,7 @@ describe('review round 4 (CodeRabbit 6431106648)', () => {
         expect(finish).toHaveBeenCalledWith(false);
     });
 
-    it('does not ask again when no line was taken (the recheck is only for a run that took one)', async () => {
+    it('asks Orbit once whether the run may speak (no second check)', async () => {
         const quietHolds = { take: vi.fn(async () => undefined), completed: vi.fn(async () => undefined), before: vi.fn() };
         const reminder = { ...base, kind: 'reminder' } as unknown as DueRun;
         const checkRun = vi.fn(async () => ({ ok: true }));
@@ -469,5 +474,122 @@ describe('review round 4 (CodeRabbit 6431106648)', () => {
         await new BrickRunner(api, { say }, { warn: () => undefined }).tick();
         expect(say).toHaveBeenCalledTimes(1);
         expect(checkRun).toHaveBeenCalledTimes(1);
+    });
+});
+
+describe('review round 5 (CodeRabbit 6431765334)', () => {
+    const LINE = 'At 2:10 AM I had to pause checks, so I didn’t wake you. ';
+    const SEVERAL = 'I had to pause checks overnight, so I didn’t wake you. ';
+    const base = {
+        ...chat,
+        itemId: 'check',
+        userId: 'owner',
+        words: 'drink water',
+        late: false,
+        dueAt: new Date(at('09:00')).toISOString(),
+        timeZone: 'Asia/Kuwait',
+        runId: 'run-1',
+        attempt: 1,
+        deliveredEventId: null,
+        deliveredReport: null,
+    };
+    const reminder = () => ({ ...base, kind: 'reminder' } as unknown as DueRun);
+    const goal = () => ({ ...base, kind: 'goal', condition: 'It is done', outcome: null, steps: [], statusLine: null, fresh: false } as unknown as DueRun);
+
+    for (const [name, work, outcome] of [
+        ['a reminder', reminder, undefined],
+        ['a result', goal, { kind: 'message', message: 'Found it', progress: {} }],
+        ['a goal question', goal, { kind: 'ask', ask: 'unsure', message: 'Is it done?', progress: {} }],
+    ] as const) {
+        it(`does not say ${name} of a run paused while the store was asked and had no line (inline and architecture 1)`, async () => {
+            let paused = false;
+            const take = vi.fn(async () => {
+                paused = true;
+                return undefined;
+            });
+            const api = {
+                quietHolds: { take, completed: vi.fn(async () => undefined), before: vi.fn() },
+                claimDue: async () => ({ held: [], runs: [work()] }),
+                checkRun: vi.fn(async () => ({ ok: !paused })),
+                report: vi.fn(async () => ({ askPerson: true })),
+                keepDelivered: vi.fn(async () => true),
+                keepAsked: vi.fn(async () => true),
+            } as unknown as BrickRunnerApi;
+            const say = vi.fn(async () => ({ ok: true, eventId: '$e' }));
+            const model = { run: async () => ({ kind: 'result', result: outcome }) };
+            const runner = new BrickRunner(api, { say } as never, { warn: () => undefined }, model as never);
+            await runner.tick();
+            await runner.idle();
+            expect(take).toHaveBeenCalledTimes(1);
+            expect(say).not.toHaveBeenCalled();
+            expect(api.report).not.toHaveBeenCalled();
+        });
+    }
+
+    it('keeps the receipt without waiting for the store to clear the item’s own notice', async () => {
+        let release: () => void = () => undefined;
+        const completed = vi.fn(() => new Promise<void>((resolve) => (release = resolve)));
+        const api = {
+            quietHolds: { take: vi.fn(async () => undefined), completed, before: vi.fn() },
+            claimDue: async () => ({ held: [], runs: [reminder()] }),
+            checkRun: async () => ({ ok: true }),
+            report: vi.fn(async () => ({})),
+            keepDelivered: vi.fn(async () => true),
+        } as unknown as BrickRunnerApi;
+        const say = vi.fn().mockResolvedValue({ ok: true, eventId: '$e' });
+        const ticking = new BrickRunner(api, { say }, { warn: () => undefined }).tick();
+        await vi.waitFor(() => expect(api.report).toHaveBeenCalled());
+        expect(api.keepDelivered).toHaveBeenCalledWith('run-1', '$e');
+        expect(completed).toHaveBeenCalled();
+        release();
+        await ticking;
+    });
+
+    /** A summary of one night is held by a sender, and a pause of the next night is admitted meanwhile. */
+    async function twoNights() {
+        const w = world(at('02:10'));
+        await w.worker().before(notice('02:10'));
+        w.set(at('09:02'));
+        const leased = (await w.worker().take(chat))!;
+        expect(leased.line).toBe(LINE);
+        w.set(at('03:00', 1));
+        expect(await w.worker().before(notice('03:00', 'other', 1))).toBe('quiet');
+        w.set(at('09:02', 1));
+        return { w, leased };
+    }
+    async function toldOnce(w: ReturnType<typeof world>) {
+        const both = await w.worker().take(chat);
+        expect(both?.line).toBe(SEVERAL);
+        await both!.finish(true);
+        expect(await w.worker().take(chat)).toBeUndefined();
+    }
+
+    it('covers a later night’s pause when the sender gave the summary back (architecture 2)', async () => {
+        const { w, leased } = await twoNights();
+        await leased.finish(false);
+        await toldOnce(w);
+    });
+
+    it('covers a later night’s pause when the sender’s lease ran out (architecture 2)', async () => {
+        const { w } = await twoNights();
+        await toldOnce(w);
+    });
+
+    it('names no single time for pauses of two nights nobody has been told of', async () => {
+        const w = world(at('02:10'));
+        await w.worker().before(notice('02:10'));
+        w.set(at('03:00', 1));
+        await w.worker().before(notice('03:00', 'other', 1));
+        w.set(at('09:02', 1));
+        await toldOnce(w);
+    });
+
+    it('keeps the first time for an evening and the morning after it, which are one night', async () => {
+        const w = world(at('23:00'));
+        await w.worker().before(notice('23:00'));
+        w.set(at('08:00', 1));
+        await w.worker().before(notice('08:00', 'other', 1));
+        w.set(at('09:02', 1));
+        expect((await w.worker().take(chat))?.line).toContain('At 11:00 PM');
     });
 });

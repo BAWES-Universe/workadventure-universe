@@ -449,9 +449,7 @@ export class BrickRunner {
         let eventId = run.deliveredEventId;
         if (!eventId) {
             // The run may have been paused, finished, deleted or changed since it was claimed, or its Brick switched off or deleted
-            const check = await this.api.checkRun(run.runId, run.attempt);
-            if (!check.ok) return false;
-            const said = await this.say(run, text, transactionIdOfRun(run.runId));
+            const said = await this.say(run, text, transactionIdOfRun(run.runId), async () => (await this.api.checkRun(run.runId, run.attempt)).ok);
             if (said === 'left') return false;
             if (said === 'failed') return true;
             eventId = said;
@@ -461,27 +459,16 @@ export class BrickRunner {
     }
 
     /**
-     * Says it in the owner's own chat under the run's own transaction id and keeps where it went. 'left' when it could not be told whether it
-     * could be said (nothing is reported: the lease hands the run out again, and the same transaction id keeps it one message), 'failed' when
-     * it never can be (reported failed), else the event id.
+     * Says it in the owner's own chat under the run's own transaction id and keeps where it went, if `may` still allows the run. 'left' when
+     * it does not, or when it could not be told whether it could be said (nothing is reported: the lease hands the run out again, and the same
+     * transaction id keeps it one message), 'failed' when it never can be (reported failed), else the event id.
      */
-    private async say(run: DueRun, text: string, transactionId: string, keep = true, report?: KeptReport, names?: (string | null)[]): Promise<string> {
+    private async say(run: DueRun, text: string, transactionId: string, may: () => Promise<boolean>, keep = true, report?: KeptReport, names?: (string | null)[]): Promise<string> {
+        const ready = await this.prepareLine(run, transactionId, may);
+        if (!ready) return 'left';
         if (!run.matrixUserId) return this.fail(run, 'no_chat').then(() => 'failed');
-        // Under the message's own transaction id: a retry gets the first message back whatever its words, so a line is never added to one that was tried before
-        const fold = await this.api.quietHolds?.take(run, transactionId);
-        if (fold) {
-            // The wait for the shared store can be long: a run paused, finished, deleted or changed during it must not still say its result (given
-            // back, not consumed). Asked only when a line was taken; with no line the wait is the store's one round trip, the same window as between
-            // the check and the send without this feature.
-            let still = false;
-            try {
-                still = (await this.api.checkRun(run.runId, run.attempt)).ok;
-            } finally {
-                if (!still) await fold.finish(false);
-            }
-            if (!still) return 'left';
-            text = fold.line + text;
-        }
+        const { fold } = ready;
+        if (fold) text = fold.line + text;
         const check = checkMessage(run, report?.raised, names);
         let spoke: SpokeAnswer;
         try {
@@ -496,7 +483,7 @@ export class BrickRunner {
         // Settled in the shared store while Orbit is told what happened: the receipt and the report never wait for it
         this.settle(fold, 'eventId' in spoke);
         if ('eventId' in spoke) {
-            await this.api.quietHolds?.completed(run);
+            this.settleLater(this.api.quietHolds?.completed(run));
             // Right after the send and before the report; a crash between the two leaves the same transaction id to say it again as one message
             const tracked = keep && (report?.raised?.length ?? 0) > 0;
             if (keep && !(await (report ? this.api.keepDelivered(run.runId, spoke.eventId, report) : this.api.keepDelivered(run.runId, spoke.eventId)))) {
@@ -516,6 +503,23 @@ export class BrickRunner {
         }
         await this.fail(run, spoke.reason);
         return 'failed';
+    }
+
+    /**
+     * The overnight line for a run's message is got ready FIRST, and only then is the run's permission asked: the wait for the shared store
+     * never stands between that permission and the message, so a run paused, finished, deleted or changed during it says nothing. Nothing
+     * comes back when the run may no longer speak (a line taken is given back). Under the message's own transaction id: a retry gets the
+     * first message back whatever its words, so a line is never added to one that was tried before.
+     */
+    private async prepareLine(run: DueRun, transactionId: string, may: () => Promise<boolean>) {
+        const fold = run.matrixUserId ? await this.api.quietHolds?.take(run, transactionId) : undefined;
+        let allowed = false;
+        try {
+            allowed = await may();
+        } finally {
+            if (!allowed) this.settle(fold, false);
+        }
+        return allowed ? { fold } : undefined;
     }
 
     private async fail(run: DueRun, reason: 'no_chat' | 'not_allowed'): Promise<boolean> {
@@ -572,7 +576,7 @@ export class BrickRunner {
         if (!this.model) return;
         // Said before and handed out again: it is not said (or run) a second time
         if (run.deliveredEventId) {
-            await this.api.quietHolds?.completed(run);
+            this.settleLater(this.api.quietHolds?.completed(run));
             this.receipts.delete(run.runId);
         }
         if (run.deliveredEventId) {
@@ -623,10 +627,9 @@ export class BrickRunner {
             if (recorded) await this.api.quietHolds?.completed(run);
             return;
         }
-        // Something to say: nothing goes out for a run that was changed while the model worked
-        if (!(await permit())) return;
+        // Something to say: nothing goes out for a run that was changed while the model worked (`permit`, asked in `prepareLine`)
         if (result.kind === 'ask') {
-            await this.askPerson(run, result);
+            await this.askPerson(run, result, permit);
             return;
         }
         const reached = result.kind === 'reached';
@@ -642,7 +645,7 @@ export class BrickRunner {
         };
         // Kept with where the message went, so a run handed out again after a restart is reported as this, not as a plain "said". What the message carried
         // (its things, by id) is TOLD from the moment it was delivered: Orbit keeps that with the delivery, whatever the run does afterwards
-        const said = await this.say(run, result.message, transactionIdOfRun(run.runId), true, { outcome: report.outcome, result: report.result, progress: report.progress, reached: report.reached, ...(report.raised?.length ? { raised: report.raised } : {}) }, result.names);
+        const said = await this.say(run, result.message, transactionIdOfRun(run.runId), permit, true, { outcome: report.outcome, result: report.result, progress: report.progress, reached: report.reached, ...(report.raised?.length ? { raised: report.raised } : {}) }, result.names);
         if (said === 'left') {
             // What the run meant to report goes with the receipt: it is reported when Orbit has the delivery
             const pending = this.receipts.get(run.runId);
@@ -659,11 +662,13 @@ export class BrickRunner {
      * asks (one question is open at a time, and "keep going" is never asked again), and only then is it said, so a goal never asks twice.
      * Confirmed to Orbit only after it went out; one that did not is asked for again by the next run that asks the same thing.
      */
-    private async askPerson(run: DueRun, result: Extract<TaskResult, { kind: 'ask' }>): Promise<void> {
+    private async askPerson(run: DueRun, result: Extract<TaskResult, { kind: 'ask' }>, may: () => Promise<boolean>): Promise<void> {
         // The summary line is taken BEFORE Orbit is asked: once Orbit has granted the question nothing waits on the shared store between that grant
         // and the send (a worker stopped in that wait would leave a granted question unsent). Taken for a question that is not granted, it is given
         // back at once; its transaction id still counts as tried, so a later ask of this run goes out without a line (the safe side).
-        const fold = run.matrixUserId ? await this.api.quietHolds?.take(run, transactionIdOfRun(run.runId)) : undefined;
+        const ready = await this.prepareLine(run, transactionIdOfRun(run.runId), may);
+        if (!ready) return;
+        const { fold } = ready;
         let answer: Awaited<ReturnType<typeof this.api.report>>;
         try {
             answer = await this.api.report(run.runId, {

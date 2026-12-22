@@ -643,6 +643,8 @@ const DIRECT_ROOMS_MAX = 5000;
  */
 /** How long a message waits for the person's waiting cards to be closed before the bot answers anyway. */
 const APPROVALS_WAIT_MS = 2_000;
+/** How long a finished reply waits to hear who is in the room before it goes without the overnight line */
+const LINE_ROOM_LOOK_MS = 750;
 
 /** Waits for a promise, but no longer than `ms`. The promise keeps going; what it settles with is not used. */
 async function withinMs(work: Promise<unknown>, ms: number): Promise<void> {
@@ -1146,6 +1148,25 @@ export class MatrixDmBridge implements MatrixEventHandler {
         if (!joined || signal?.aborted) return null;
         this.roomMembers.set(roomId, joined);
         return joined.size === 2 && joined.has(botUserId) && joined.has(matrixUserId);
+    }
+
+    /** `isOnlyTheTwoOf` for words that must not be kept waiting: null when the homeserver has not answered within `LINE_ROOM_LOOK_MS`. */
+    private async isOnlyTheTwoOfSoon(botId: string, matrixUserId: string, roomId: string): Promise<boolean | null> {
+        const giveUp = new AbortController();
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        try {
+            return await Promise.race([
+                this.isOnlyTheTwoOf(botId, matrixUserId, roomId, giveUp.signal),
+                new Promise<null>((resolve) => {
+                    timer = setTimeout(() => {
+                        giveUp.abort();
+                        resolve(null);
+                    }, LINE_ROOM_LOOK_MS);
+                }),
+            ]);
+        } finally {
+            clearTimeout(timer);
+        }
     }
 
     private async noteDirectRoom(botId: string, matrixUserId: string, roomId: string): Promise<void> {
@@ -2887,9 +2908,14 @@ export class MatrixDmBridge implements MatrixEventHandler {
         let stepsEventId: string | undefined;
         const sentAt = event.origin_server_ts ?? Date.now();
         if (!catchUp) this.answeringLive.set(event.room_id, sentAt);
+        // The overnight line this turn's answer may carry, and its settlement in the shared store once it is decided
+        let fold: Awaited<ReturnType<NonNullable<MatrixDmBridgeDeps['quietHolds']>['take']>>;
         let settling: Promise<unknown> | undefined;
         try {
             const pointedArtifactIds = await this.repliedArtifactIds(botUserId, event);
+            // Taken from the shared store BEFORE anything is paid for or written, and settled only after the words went: the store is never waited for between a
+            // finished reply and its send, so a worker stopped there cannot lose the reply for the sake of the line
+            if (config.brick && this.stillTheirs(event.room_id, botUserId, event.sender)) fold = await this.deps.quietHolds?.take({ brickId: botId, matrixUserId: event.sender });
             // A send put together here leaves the parked place only now. When it is not there any more, the wait has answered it already: nothing more is answered here
             const tookCompleted = completedHeld;
             if (!(await releaseCompleted())) return;
@@ -3040,38 +3066,29 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 }
                 return;
             }
-            // Take a single overnight line only for a real answer in this same direct chat.
-            let fold = config.brick && reply.text && this.stillTheirs(event.room_id, botUserId, event.sender)
-                ? await this.deps.quietHolds?.take({ brickId: botId, matrixUserId: event.sender })
-                : undefined;
-            // The line tells when the checks were paused: only into a room the homeserver says is still the two of them (what the bridge knows can be behind a member who has just joined).
-            // When that cannot be read, the line stays for the next answer.
-            if (fold && (await this.isOnlyTheTwoOf(botId, event.sender, event.room_id)) !== true) {
-                await fold.finish(false);
-                fold = undefined;
-            }
-            let includeFold = fold && this.stillTheirs(event.room_id, botUserId, event.sender);
+            // The line goes only with a real answer. It tells when the checks were paused: only into a room the homeserver says is still the two of them (what the
+            // bridge knows can be behind a member who has just joined). That one read has to come after the reply was made, so it is waited for only briefly;
+            // unanswered or unreadable, the words go now and the line stays for the next answer
+            let included = fold && reply.text && this.stillTheirs(event.room_id, botUserId, event.sender) && (await this.isOnlyTheTwoOfSoon(botId, event.sender, event.room_id)) === true && this.stillTheirs(event.room_id, botUserId, event.sender) ? fold : undefined;
             // The line counts in the cards' size limits (the words and the pieces together): when it alone would push a reply's cards out of them, the line
             // is not added to this message but kept for the next answer (the cards are the answer; the limits themselves are the shared ones, unchanged)
             let withCards: ReplyCardsToSend | undefined;
-            if (includeFold && reply.cards) {
+            if (included && reply.cards) {
                 withCards = {
-                    blocks: { ...reply.cards.blocks, segments: [{ text: fold.line }, ...reply.cards.blocks.segments] },
+                    blocks: { ...reply.cards.blocks, segments: [{ text: included.line }, ...reply.cards.blocks.segments] },
                     wanted: reply.cards.wanted.map((one) => ({ ...one, segment: one.segment + 1 })),
                 };
                 const without = parseReplyBlocks(reply.text, reply.cards.blocks);
-                const within = parseReplyBlocks(fold.line + reply.text, withCards.blocks);
+                const within = parseReplyBlocks(included.line + reply.text, withCards.blocks);
                 if (without.hasCards && !within.hasCards) {
-                    await fold.finish(false);
-                    fold = undefined;
-                    includeFold = undefined;
+                    included = undefined;
                     withCards = undefined;
                 }
             }
             // Whether the line is in the words that go: the fixed line of a held-back review answer replaces them
-            let foldIn = !!includeFold;
-            if (includeFold) {
-                reply.text = fold.line + reply.text;
+            let foldIn = !!included;
+            if (included) {
+                reply.text = included.line + reply.text;
                 // The cards' pieces make the words to the letter, or no card is drawn: the line goes in as one more piece in front, and the places the pictures are looked for move up by one
                 if (withCards) reply.cards = withCards;
             }
@@ -3348,7 +3365,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
             console.error(`[MatrixDmBridge] Bot ${botId} could not answer in ${event.room_id}:`, error?.message ?? error);
             await couldNotAnswer(config);
         } finally {
-            await settling;
+            // A turn that ended before its words were sent gives the line back
+            await (settling ?? fold?.finish(false));
             clearTimeout(typingTimer);
             clearInterval(typingRefresh);
             typingTimer = undefined;

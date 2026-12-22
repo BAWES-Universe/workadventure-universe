@@ -118,6 +118,61 @@ describe('held-check notices in a Brick’s direct chat', () => {
         expect(finish).toHaveBeenCalledWith(false);
     });
 
+    it('asks the shared store for the line before anything is paid for, never between the reply and its send (round 5, architecture 4)', async () => {
+        const order: string[] = [];
+        // From the moment the reply is made the shared store no longer answers: a worker stopped waiting for it would lose the reply
+        let made = false;
+        take.mockImplementationOnce(async () => {
+            order.push('take');
+            return made ? new Promise<never>(() => undefined) : { line: 'A line. ', finish };
+        });
+        deps.reply = vi.fn(async () => {
+            order.push('reply');
+            made = true;
+            return { text: 'Hello Alice!', media: [] };
+        });
+        client.sendText = vi.fn(async () => {
+            order.push('send');
+            return '$words';
+        });
+        bridge = new MatrixDmBridge(config, client as never, deps);
+        const hooks = { paid: vi.fn(async () => void order.push('paid')), answered: vi.fn(async () => undefined), durable: true };
+        await bridge.onEvent(invite());
+        await bridge.onEvent(message('hello'), hooks);
+        expect(order).toEqual(['take', 'paid', 'reply', 'send']);
+        expect(client.sendText.mock.calls[0][2]).toBe('A line. Hello Alice!');
+        expect(finish).toHaveBeenCalledTimes(1);
+        expect(finish).toHaveBeenCalledWith(true);
+    });
+
+    it('sends a finished reply without the line when the homeserver is slow to say who is in the room, and gives the line back afterwards (round 5, architecture 4)', async () => {
+        // The store is slow to take the line back too: the words must not wait for that either
+        let release: () => void = () => undefined;
+        finish.mockImplementationOnce(() => new Promise<undefined>((resolve) => (release = () => resolve(undefined))));
+        deps.reply = vi.fn(async () => {
+            client.getJoinedMembers = vi.fn(() => new Promise<string[]>(() => undefined));
+            return { text: 'Hello Alice!', media: [] };
+        });
+        await bridge.onEvent(invite());
+        const turn = bridge.onEvent(message('hello'));
+        await vi.waitFor(() => expect(client.sendText).toHaveBeenCalled(), { timeout: 3000 });
+        expect(client.sendText.mock.calls[0][2]).toBe('Hello Alice!');
+        await vi.waitFor(() => expect(finish).toHaveBeenCalledWith(false));
+        release();
+        await turn;
+        expect(finish).toHaveBeenCalledTimes(1);
+    });
+
+    it('gives the line back, once, when the turn ends with no words to carry it', async () => {
+        deps.reply = vi.fn(async () => {
+            throw new Error('the model failed');
+        });
+        await bridge.onEvent(invite());
+        await bridge.onEvent(message('hello'));
+        expect(finish).toHaveBeenCalledTimes(1);
+        expect(finish).toHaveBeenCalledWith(false);
+    });
+
     it('does not retire the summary when the words that went are not the ones that carry it', async () => {
         // A review answer is held back when someone joined while it was made: its fixed line replaces the words, summary line and all
         const members = (bridge as unknown as { roomMembers: Map<string, Set<string>> }).roomMembers;

@@ -5,8 +5,9 @@ import type { EvidenceRedis } from './ComputerEvidenceStore';
 type Chat = { brickId: string; matrixUserId: string | null };
 // `at` is when the pause began (what the message tells); `touched` is when this marker was last visited (what 31 idle days counts from).
 type Seen = { wait: string; quiet: boolean; at: number; touched?: number };
-type Fold = { grouped?: boolean; zone: string; at: number; lease?: string; until?: number };
-// `next` is a pause admitted while a sender held `fold` leased: the sender may already have prepared its words, so `fold` is all it can retire.
+// `several`: it covers pauses of more than one night, so no single time is true for it.
+type Fold = { grouped?: boolean; several?: boolean; zone: string; at: number; lease?: string; until?: number };
+// `next` holds what was admitted while a sender held `fold` leased: the sender may already have prepared its words, so `fold` is all it can retire.
 // `tried` holds the transactions a line was already asked for (the client reuses a transaction id, so a retry returns the first message, whatever its words).
 type State = { seen: Record<string, Seen>; fold?: Fold; next?: Fold; tried?: string[] };
 type Store = { update<T>(key: string, change: (state: State) => T): Promise<T> };
@@ -18,6 +19,12 @@ const HOLD_MAX_MS = 600000;
 const TOUCH_EVERY_MS = 3600000;
 const IDLE_MS = 31 * 86400000;
 type Owed = { change: (state: State) => void; rank: number };
+// The night a time belongs to: nine hours back puts an evening and the morning after it on the same date
+const nightOf = (at: number, zone: string) => new Intl.DateTimeFormat('en-CA', { timeZone: zone }).format(at - 9 * 3600000);
+/** One summary covers both: nothing admitted is dropped from it, and across nights it stops naming one time. */
+function cover(into: Fold, other: Fold) {
+    if (other.several || nightOf(other.at, into.zone) !== nightOf(into.at, into.zone)) into.several = true;
+}
 const key = (chat: Chat) => 'bots:held:' + digest(chat.brickId, chat.matrixUserId!);
 
 // Only delivery metadata, scoped to one direct chat. A concurrent worker retries with the winning state.
@@ -126,11 +133,15 @@ export class QuietHolds {
             const start = group ? now : Date.parse(n.waitId);
             const quiet = quietAt(start, zone) || quietAt(now, zone);
             state.seen[item] = { wait: n.waitId, quiet, at: start, touched: now };
+            if (!quiet) return 'say';
             // Coalesce overnight holds. A retry must not replace the first pause with a later timestamp.
-            if (quiet && !state.fold) state.fold = { zone, at: start, grouped: !!group };
+            const pause = { zone, at: start, grouped: !!group };
+            if (!state.fold) state.fold = pause;
+            else if (!state.fold.lease) cover(state.fold, pause);
             // A sender holds the summary leased and may have its words ready already: this pause is kept apart, for the next summary
-            else if (quiet && state.fold.lease && !state.next) state.next = { zone, at: start, grouped: !!group };
-            return quiet ? 'quiet' : 'say';
+            else if (!state.next) state.next = pause;
+            else cover(state.next, pause);
+            return 'quiet';
         });
         return decision ?? 'retry';
     }
@@ -170,10 +181,11 @@ export class QuietHolds {
             const at = new Intl.DateTimeFormat('en-US', { timeZone: pending.zone, hour: 'numeric', minute: '2-digit' }).format(pending.at);
             pending.lease = lease;
             pending.until = now + LEASE_MS;
-            // What came in before this snapshot is in its words; only what comes after is kept apart
+            // What was kept apart from a sender that gave the summary back (or went away) is part of this one; only what comes after it is kept apart
+            if (state.next) cover(pending, state.next);
             delete state.next;
             // A grouped wait has no original hold timestamp. Do not use the poll time as if it did.
-            if (pending.grouped) return { line: 'I had to pause checks overnight, so I didn’t wake you. ' };
+            if (pending.grouped || pending.several) return { line: 'I had to pause checks overnight, so I didn’t wake you. ' };
             return { line: `At ${at} I had to pause checks, so I didn’t wake you. ` };
         });
         if (!taken && tag) {
