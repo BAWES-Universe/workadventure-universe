@@ -599,6 +599,19 @@ describe('one Instant run', () => {
         }
     });
 
+    it('says it is checking once, only when an answer did not come', async () => {
+        for (const first of [{ status: 'unreachable', retry: true }, { status: 'checking' }] as InstantRunAnswer[]) {
+            const onChecking = vi.fn();
+            await go(answers(first, first, { status: 'done', data: 1, chargedMicros: 1 }), { onChecking });
+            expect(onChecking).toHaveBeenCalledTimes(1);
+        }
+        const quiet = vi.fn();
+        await go(answers({ status: 'done', data: 1, chargedMicros: 1 }), { onChecking: quiet });
+        // Nothing is asked again after an answer that cannot be retried, so nothing is being checked
+        await go(answers({ status: 'unreachable', retry: false }), { onChecking: quiet });
+        expect(quiet).not.toHaveBeenCalled();
+    });
+
     it('sends nothing after the deadline: a wait that used the time up ends as unsure, without another asking', async () => {
         for (const first of [{ status: 'unreachable', retry: true }, { status: 'checking' }] as InstantRunAnswer[]) {
             const instantRun = answers(first, { status: 'done', data: 1, chargedMicros: 1 });
