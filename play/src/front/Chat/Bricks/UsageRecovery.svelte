@@ -43,7 +43,7 @@
     {#if line}<p>{line}</p>{/if}
     <div class="actions">
         {#if state !== "sent"}
-            <button class="primary" type="button" disabled={state === "pending"} on:click|stopPropagation={ask}
+            <button class="u-cta" type="button" disabled={state === "pending"} on:click|stopPropagation={ask}
                 >{state === "pending" ? words.recoveryPending() : words.askForMore()}</button
             >
         {/if}
@@ -57,7 +57,7 @@
     </div>
     {#if guide}
         <p>{ai ? words.recoveryGuideKey() : words.recoveryGuideApp()}</p>
-        <button class="primary" type="button" on:click|stopPropagation={connect}
+        <button class="u-cta" type="button" on:click|stopPropagation={connect}
             >{ai ? words.recoveryAddKey() : words.recoveryConnect()}</button
         >
         {#if failedToOpen}<p role="alert">{ai ? words.recoveryNoKeys() : words.recoveryFailed()}</p>{/if}
@@ -80,18 +80,20 @@
         margin: 0.5rem 0;
     }
     button {
-        border: 1px solid currentColor;
-        border-radius: 0.625rem;
+        border: 1px solid transparent;
+        border-radius: 9999px;
         min-height: 2.5rem;
-        padding: 0.5rem 0.75rem;
+        margin: 0;
+        padding: 0.5rem 1rem;
         cursor: pointer;
         font: inherit;
-        font-weight: 600;
+        font-weight: 700;
     }
-    button.primary {
+    /* The main button takes the app's own call-to-action look, which a background set here would hide */
+    button:not(.u-cta) {
+        border-color: rgba(255, 255, 255, 0.14);
+        background: rgba(255, 255, 255, 0.06);
         color: white;
-        background: #076858;
-        border-color: #076858;
     }
     button:focus-visible {
         outline: 2px solid currentColor;
