@@ -112,7 +112,8 @@ self.addEventListener("notificationclick", (event) => {
     event.waitUntil(openFromNotification(chatRoomId, tabUrl));
 });
 
-// The tap brings one Universe window forward, or opens one when none is left, and only that window opens the chat.
+// The tap brings one Universe window forward, or opens one when none is left, and only that window opens the chat
+// or goes to the room the notification names.
 async function openFromNotification(chatRoomId, tabUrl) {
     const url = sameSiteUrl(tabUrl);
     const windows = await clients.matchAll({ type: "window", includeUncontrolled: true });
@@ -125,6 +126,9 @@ async function openFromNotification(chatRoomId, tabUrl) {
             focused.postMessage(openChatMessage(chatRoomId));
             // A window still on the release before this worker listens here instead, until it reloads.
             new BroadcastChannel("message").postMessage(openChatMessage(chatRoomId));
+        } else if (isRoomAddress(url)) {
+            // "Ali is in your Lobby": the window goes there itself, so nothing reloads (NotificationManager).
+            focused.postMessage({ type: "openRoom", data: { url } });
         }
         return;
     }
@@ -139,6 +143,10 @@ async function openFromNotification(chatRoomId, tabUrl) {
 
 function openChatMessage(chatRoomId) {
     return { type: "openChat", data: { chatRoomId } };
+}
+
+function isRoomAddress(url) {
+    return new URL(url).pathname.startsWith("/@/");
 }
 
 // Only an address on this site is opened; anything else opens the site itself.

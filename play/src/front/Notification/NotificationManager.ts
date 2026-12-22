@@ -72,6 +72,14 @@ class NotificationManager {
                 .catch(() => port.postMessage(false));
             return;
         }
+        const openRoom = OpenRoomSchema.safeParse(event.data);
+        if (openRoom.success) {
+            this.goToNotificationRoom(openRoom.data.data.url).catch((error) => {
+                Sentry.captureException(error);
+                console.error("Could not go to the room of a notification:", error);
+            });
+            return;
+        }
         const result = NotificationSchema.safeParse(event.data);
         if (!result.success) {
             return;
@@ -99,6 +107,15 @@ class NotificationManager {
             .finally(() => clearPendingChat(chatRoomId));
     }
 
+    private async goToNotificationRoom(url: string) {
+        const target = new URL(url, window.location.href);
+        if (target.origin !== window.location.origin) return;
+        await waitForStoreValue(gameSceneIsLoadedStore);
+        // Already there: going again would put the player back at the entrance.
+        if (target.pathname === window.location.pathname) return;
+        gameManager.tryGetCurrentGameScene()?.goToRoom(target.href);
+    }
+
     private async handleMessageNotification(chatRoomId: string) {
         // A window the tap just opened is still getting in: its chat is ready once the room is.
         await waitForStoreValue(gameSceneIsLoadedStore);
@@ -122,6 +139,13 @@ const NotificationSchema = z.object({
     type: z.literal("openChat"),
     data: z.object({
         chatRoomId: z.string(),
+    }),
+});
+
+const OpenRoomSchema = z.object({
+    type: z.literal("openRoom"),
+    data: z.object({
+        url: z.string(),
     }),
 });
 

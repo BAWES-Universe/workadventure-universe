@@ -128,4 +128,21 @@ describe("service worker: tapping a chat notification", () => {
 
         expect(openWindow).toHaveBeenCalledWith(`${ORIGIN}/`);
     });
+
+    it("asks the window it brings forward to go to the room a notification names", async () => {
+        const open = fakeWindow(`${ORIGIN}/@/universe/world/other`);
+        const { openWindow } = await tap([open], { tabUrl: "/@/universe/world/room" });
+
+        expect(openWindow).not.toHaveBeenCalled();
+        expect(open.focus).toHaveBeenCalled();
+        expect(open.postMessage).toHaveBeenCalledWith({ type: "openRoom", data: { url: ROOM } });
+    });
+
+    it("leaves an open window where it is when the notification names no room", async () => {
+        const open = fakeWindow(ROOM);
+        await tap([open], {});
+
+        expect(open.focus).toHaveBeenCalled();
+        expect(open.postMessage).not.toHaveBeenCalled();
+    });
 });
