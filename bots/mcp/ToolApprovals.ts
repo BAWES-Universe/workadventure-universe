@@ -971,7 +971,7 @@ export class ToolApprovals {
     private async afterRun(card: Card, outcome: Outcome): Promise<void> {
         // The follow-up reply is told the card's title, which names the file: for a file card it goes only while the chat is still only theirs
         if (!card.nearby && isPrivateCard(card) && !this.fileRoomIsTheirs(card)) return;
-        if (!card.nearby) return void (await this.deps.followUp?.(isFileCard(card) ? { ...outcome, namesFile: true } : outcome).catch(() => undefined));
+        if (!card.nearby) return void (await this.deps.followUp?.(isPrivateCard(card) ? { ...outcome, namesFile: true } : outcome).catch(() => undefined));
         // What the tool said stays on the card: the line holds only the title. A call that may have run says nothing it can't know.
         if (outcome.state === 'done') await this.endLine(card, 'sent');
         else if (outcome.state === 'failed') await this.endLine(card, 'notDone');

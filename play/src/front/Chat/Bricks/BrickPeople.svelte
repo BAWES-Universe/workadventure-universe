@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { onDestroy } from "svelte";
     import LL from "../../../i18n/i18n-svelte";
     import FriendAvatar from "../Components/UserList/FriendAvatar.svelte";
     import { createLayerPictures } from "../Components/UserList/LayerPictures";
@@ -13,18 +14,44 @@
     /** "Ask to meet": sends the person's own words. */
     export let onAsk: (person: PersonProfile) => Promise<unknown>;
     export let onMessage: (person: PersonProfile) => void;
+    /** "Say yes" to a request of theirs, also one answered "Not now" that no list shows any more. Resolves to why not. */
+    export let onAccept: (person: PersonProfile) => Promise<string | undefined>;
 
     const pictureOf = createLayerPictures();
     let asked = new Set<string>();
+    // The card that follows can be turned down, so the button comes back after the same wait a card gives a tap
+    const ASK_AGAIN_MS = 10_000;
+    const timers: ReturnType<typeof setTimeout>[] = [];
+    onDestroy(() => timers.forEach(clearTimeout));
+    let accepting = new Set<string>();
+    let problems = new Map<string, string>();
+
+    async function accept(person: PersonProfile) {
+        accepting = new Set(accepting).add(person.uuid);
+        problems.delete(person.uuid);
+        const problem = await onAccept(person).catch((error) => {
+            console.error("Could not say yes", error);
+            return undefined;
+        });
+        if (problem) problems.set(person.uuid, problem);
+        problems = new Map(problems);
+        accepting.delete(person.uuid);
+        accepting = new Set(accepting);
+    }
+
+    function again(uuid: string) {
+        asked.delete(uuid);
+        asked = new Set(asked);
+    }
 
     async function ask(person: PersonProfile) {
         asked = new Set(asked).add(person.uuid);
         try {
             await onAsk(person);
+            timers.push(setTimeout(() => again(person.uuid), ASK_AGAIN_MS));
         } catch (error) {
             console.error("Could not ask to meet", error);
-            asked.delete(person.uuid);
-            asked = new Set(asked);
+            again(person.uuid);
         }
     }
 </script>
@@ -71,6 +98,16 @@
                 <span class="small state">{$LL.chat.meet.sent()}</span>
             {:else if relationship === "request_received"}
                 <span class="small state" dir="auto">{$LL.chat.meet.askedYou({ name: person.name })}</span>
+                {#if problems.has(person.uuid)}
+                    <span class="small state" role="alert" dir="auto">{problems.get(person.uuid)}</span>
+                {/if}
+                <button
+                    type="button"
+                    class="act u-cta"
+                    disabled={accepting.has(person.uuid)}
+                    data-testid="brickPersonSayYes"
+                    on:click={() => accept(person)}>{$LL.chat.meet.sayYes()}</button
+                >
             {:else if relationship === "none" && person.canAsk}
                 <button
                     type="button"

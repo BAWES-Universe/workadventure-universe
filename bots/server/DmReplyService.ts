@@ -720,7 +720,8 @@ export class DmReplyService extends BaseBehavior {
         };
 
         try {
-            for await (const chunk of this.aiService.generateBotResponseStream(
+            // Their own words saved on the send card: the next card is made without asking a model
+            for await (const chunk of hooks.meet?.hello ? this.aiService.generateTappedMeetReply(botId, playerId, this.adminApiService ?? undefined) : this.aiService.generateBotResponseStream(
                 botId,
                 playerId,
                 augmented,

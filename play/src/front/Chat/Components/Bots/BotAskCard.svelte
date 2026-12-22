@@ -101,9 +101,13 @@
             sending = false;
             failed = true;
         };
+        const edited = ask;
         onEditMeet({ ...meet, hello })
             .then((sent) => {
+                if (edited !== ask) return;
                 if (!sent) notSent();
+                // As for a tap: with no new card, this one lets the person try again rather than staying shut
+                else editTimer = setTimeout(notSent, EDIT_WAIT_MS);
             })
             .catch(notSent);
     }

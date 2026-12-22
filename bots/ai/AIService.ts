@@ -209,7 +209,7 @@ import {
 import { brickFollowUpRules } from './brickRules';
 import { brickAbilitiesNote } from './BrickYou';
 import { MAKE_BRICK_TOOL, SUGGEST_BRICK_TOOL, brickToolDefinitions, brickToolsNote, isBrickTool, runBrickTool, type BrickNote } from './BrickTools';
-import { FIND_PERSON_TOOL, PROPOSE_MEET_TOOL, isPeopleTool, peopleToolDefinitions, runFindPerson, runProposeMeet } from './PeopleTools';
+import { FIND_PERSON_TOOL, PROPOSE_MEET_TOOL, formatPeopleResult, isPeopleTool, peopleToolDefinitions, runFindPerson, runProposeMeet, tappedMeetReply } from './PeopleTools';
 import { ASK_TO_MEET_TOOL, askToMeetEntry, askToMeetVerdict } from '../mcp/PeopleCard';
 import { CHANGE_TASK_TOOL, KEEP_WORKDAYS_TOOL, MY_TASKS_TOOL, SET_BRIEFING_TOOL, SET_GOAL_TOOL, SET_REMINDER_TOOL, SET_WATCH_TOOL, isTaskTool, runTaskTool, taskSettingsFor, taskToolDefinitions, taskToolsNote, tasksAreOn, type TaskSettings } from './BrickTasks';
 import { linkOfStore } from '../services/ChatFiles';
@@ -5499,7 +5499,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         if (!admin || !where.botId || !memory || !userId || !room || !approvals || userId.startsWith('temp-') || memory.isGuest === true) return { error: "That can't be done in this chat right now." };
         const botId = where.botId;
         const context = {
-            find: (query: string) => admin.findPeople(botId, userId, query),
+            find: (query: string, uuid?: string) => admin.findPeople(botId, userId, query, uuid),
             notes: (memory.pendingBricks ??= []),
             met: (memory.metPeople ??= []),
         };
@@ -5513,6 +5513,17 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                 return proposed.kind === 'run' ? { error: 'That could not be asked.' } : proposed.result;
             },
         });
+    }
+
+    /**
+     * Save on the send card: the words are the person's own, so the next card is made here and no model is asked. It could answer
+     * in words and leave no card. Yields like a reply, so the turn around it is the same.
+     */
+    async *generateTappedMeetReply(botId: string, playerId: number, adminApiService?: AdminApiService): AsyncGenerator<AIStreamChunk> {
+        const result = this.peopleToolsOn(botId, undefined, adminApiService)
+            ? await this.runPeopleToolCall(PROPOSE_MEET_TOOL, {}, { botId, playerId, ...(adminApiService ? { adminApiService } : {}) })
+            : { say: "That can't be done in this chat right now." };
+        yield { content: tappedMeetReply(result), done: true };
     }
 
     /** Whether this reply has offer_app: any of a person's own Bricks (one that lives in no room), in a direct message, with Orbit to ask. */
@@ -8004,6 +8015,8 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         if (isFileTool(r.name) && r.result && this.keepsFiles(botId)) {
             return formatFileResult(r.name, r.result);
         }
+        // What other people wrote on their profiles is fenced, as a web page is
+        if (isPeopleTool(r.name) && !fromToolServer && r.result && typeof r.result === 'object') return formatPeopleResult(r.name, r.result);
         // Only what an Instant App's own run answered: a tool server's tool that happens to have such a name is read as any other
         if (isInstantTool(r.name) && !fromToolServer && r.result && typeof r.result === 'object') {
             return formatInstantResult(r.name, r.result);

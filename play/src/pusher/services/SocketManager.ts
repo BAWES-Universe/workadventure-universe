@@ -1609,6 +1609,13 @@ export class SocketManager implements ZoneEventListener {
         }
     }
 
+    /** Two people's lists changed outside the game (a Brick sent a request): whoever of them is online loads theirs again. */
+    tellFriendsChanged(userUuids: string[]): void {
+        for (const socket of userUuids.flatMap((userUuid) => this.friendsPresence.socketsOf(userUuid))) {
+            this.sendFriendsUpdate(socket, { update: { $case: "listChanged", listChanged: {} } });
+        }
+    }
+
     async handleFriendSearchQuery(client: Socket, query: FriendSearchQuery): Promise<AnswerMessage["answer"]> {
         const refused = this.refuseFriendsQuery(client);
         if (refused) {

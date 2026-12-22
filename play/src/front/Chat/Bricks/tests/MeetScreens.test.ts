@@ -13,12 +13,16 @@ const game = vi.hoisted(() => ({
     runFriendAction: vi.fn<(uuid: string, name: string, action: string) => Promise<boolean>>(),
     openChatWithFriend: vi.fn<(uuid: string) => Promise<void>>(),
     getProfileCard: vi.fn<(uuid: string) => Promise<unknown>>(),
+    notice: "Too many tries just now. Wait a moment.",
     openBrickChat: vi.fn<(brickId: string) => Promise<unknown>>(),
 }));
 // eslint-disable-next-line svelte/no-svelte-internal
 vi.mock("svelte", async () => await import("svelte/internal"));
 vi.mock("../../../external-modules/bots/services/BotApiService", () => ({ botApiService: game }));
-vi.mock("../../Components/UserList/FriendActions", () => ({ runFriendAction: game.runFriendAction }));
+vi.mock("../../Components/UserList/FriendActions", async () => {
+    const store = await import("svelte/store");
+    return { runFriendAction: game.runFriendAction, friendNoticeStore: store.readable(game.notice) };
+});
 vi.mock("../MeetActions", () => ({ openChatWithFriend: game.openChatWithFriend }));
 vi.mock("../../Stores/FriendsStore", async () => {
     const store = await import("svelte/store");
@@ -110,9 +114,21 @@ afterEach(() => {
 });
 
 describe("the profile under the answer", () => {
+    it('offers "Say yes" when they asked first, and says why when it did not go through', async () => {
+        const onAccept = vi.fn(() => Promise.resolve<string | undefined>("That did not work."));
+        const person = lina({ relationship: "request_received", canAsk: false });
+        const target = show(BrickPeople, { people: [person], onAsk: vi.fn(), onMessage: vi.fn(), onAccept });
+        expect(target.textContent).toContain("Lina asked to be your friend");
+        by("brickPersonSayYes")?.click();
+        await settle();
+        expect(onAccept).toHaveBeenCalledWith(person);
+        expect(target.textContent).toContain("That did not work.");
+        expect((by("brickPersonSayYes") as HTMLButtonElement).disabled).toBe(false);
+    });
+
     it("shows what they share and asks to meet with one tap", async () => {
         const onAsk = vi.fn(() => Promise.resolve());
-        const target = show(BrickPeople, { people: [lina()], onAsk, onMessage: vi.fn() });
+        const target = show(BrickPeople, { people: [lina()], onAsk, onMessage: vi.fn(), onAccept: vi.fn() });
         expect(target.textContent).toContain("Also in Sunset Studio");
         expect(target.textContent).toContain("Lighting designer.");
         expect(target.textContent).toContain("Harbour Hall");
@@ -123,12 +139,22 @@ describe("the profile under the answer", () => {
     });
 
     it("never offers to ask someone who takes no requests, or a friend", () => {
-        const closed = show(BrickPeople, { people: [lina({ canAsk: false })], onAsk: vi.fn(), onMessage: vi.fn() });
+        const closed = show(BrickPeople, {
+            people: [lina({ canAsk: false })],
+            onAsk: vi.fn(),
+            onMessage: vi.fn(),
+            onAccept: vi.fn(),
+        });
         expect(closed.textContent).toContain("Lina isn't taking friend requests.");
         expect(by("brickPersonAsk")).toBeNull();
         pieces.splice(0).forEach((piece) => piece.$destroy());
         document.body.innerHTML = "";
-        show(BrickPeople, { people: [lina({ relationship: "friends" })], onAsk: vi.fn(), onMessage: vi.fn() });
+        show(BrickPeople, {
+            people: [lina({ relationship: "friends" })],
+            onAsk: vi.fn(),
+            onMessage: vi.fn(),
+            onAccept: vi.fn(),
+        });
         expect(by("brickPersonAsk")).toBeNull();
         expect(by("brickPersonMessage")).not.toBeNull();
     });
@@ -175,6 +201,24 @@ describe("the send card", () => {
         expect(onTap).not.toHaveBeenCalled();
     });
 
+    it("lets the person save again when no new card follows", async () => {
+        vi.useFakeTimers();
+        const onEditMeet = vi.fn(() => Promise.resolve(true));
+        show(BotAskCard, { ask: sendCard(), botName: "Brick", now: NOW, onTap: vi.fn(), onEditMeet });
+        by("botAskMeetEdit")?.click();
+        await tick();
+        const draft = by("botAskMeetDraft") as HTMLTextAreaElement;
+        draft.value = "New words";
+        draft.dispatchEvent(new Event("input"));
+        await tick();
+        by("botAskMeetSave")?.click();
+        await vi.advanceTimersByTimeAsync(0);
+        expect((by("botAskMeetSave") as HTMLButtonElement).disabled).toBe(true);
+        await vi.advanceTimersByTimeAsync(10_000);
+        expect((by("botAskMeetSave") as HTMLButtonElement).disabled).toBe(false);
+        vi.useRealTimers();
+    });
+
     it("says when they said yes, and opens the chat", () => {
         const onOpenFriend = vi.fn();
         const sent = sendCard({ answer: { option: "approve", result: "Sent to Lina." } });
@@ -204,6 +248,29 @@ const listWith = (incoming: unknown[]) => ({
 });
 
 describe("what the asked person sees", () => {
+    it("never lets a second tap reach the next person, and says why a tap did not go through", async () => {
+        const clock = vi.spyOn(Date, "now").mockReturnValue(1_000_000);
+        const sara = { ...adam, uuid: "uuid-sara", name: "Sara" };
+        friends.set(listWith([adam, sara]));
+        const target = show(MeetRequests, {});
+        by("meetBlock")?.click();
+        await settle();
+        // Sara takes Adam's place before the list has reloaded, and the block is still said
+        expect(target.textContent).toContain("Sara would like to meet you");
+        expect(by("meetBlocked")?.textContent).toContain("Adam can't ask you again");
+        by("meetBlock")?.click();
+        await settle();
+        expect(game.runFriendAction).toHaveBeenCalledTimes(1);
+        clock.mockReturnValue(1_000_600);
+        game.runFriendAction.mockResolvedValue(false);
+        by("meetSayYes")?.click();
+        await settle();
+        expect(game.runFriendAction).toHaveBeenLastCalledWith("uuid-sara", "Sara", "accept");
+        expect(by("meetProblem")?.textContent).toContain(game.notice);
+        expect(target.textContent).toContain("Sara would like to meet you");
+        clock.mockRestore();
+    });
+
     it("shows their words, and nothing opens until Say yes", async () => {
         friends.set(listWith([adam]));
         const target = show(MeetRequests, {});

@@ -121,6 +121,7 @@
     import { friendsStore } from "../../Stores/FriendsStore";
     import type { PersonProfile } from "../../Bricks/Meet";
     import { openChatWithFriend } from "../../Bricks/MeetActions";
+    import { friendNoticeStore, runFriendAction } from "../UserList/FriendActions";
     import BrickReportLine from "../../Bricks/BrickReportLine.svelte";
     import { GuestBrickChatRoom } from "../../Bricks/GuestBrickChatRoom";
     import { PendingBrickChatRoom } from "../../Bricks/PendingBrickChat";
@@ -686,6 +687,12 @@
             console.error("Could not send the new note", error);
             return false;
         }
+    }
+    /** "Say yes" on their profile card, then the chat opens. Resolves to why it did not go through. */
+    async function acceptMeet(person: PersonProfile): Promise<string | undefined> {
+        if (!(await runFriendAction(person.uuid, person.name, "accept"))) return get(friendNoticeStore);
+        messageFriend(person);
+        return undefined;
     }
     function messageFriend(person: { uuid: string }): void {
         openChatWithFriend(person.uuid).catch((error) => console.error("Could not open the chat", error));
@@ -1767,7 +1774,7 @@
                                 <Message message={shownHello.message} plain />
                             </li>
                         {/key}
-                    {:else if !showLoading}
+                    {:else if !showLoading && !helloFriend}
                         <li class="text-center px-3 max-w-md relative">
                             <IconMailBox font-size="40" />
                             <div class="text-lg font-bold text-center">{$LL.chat.noMessage()}</div>
@@ -1891,6 +1898,7 @@
                                     people={entry.message.people}
                                     onAsk={askToMeet}
                                     onMessage={messageFriend}
+                                    onAccept={acceptMeet}
                                 />
                             {/if}
                             {#if entry.message.brickReports?.length}

@@ -25,13 +25,22 @@ export const HELLO_MAX = 300;
 /** Whether a saved action is this card: the name AND the server are ours. Never the name alone. */
 export const isAskToMeetAction = (toolName: string, serverId: string | null | undefined): boolean => serverId === PEOPLE_SERVER && toolName === ASK_TO_MEET_TOOL;
 
-/** Invisible direction and break marks: they can make words read differently from what was approved. The same set Orbit removes. */
-const UNSAFE = new RegExp('[\\u0000-\\u001f\\u007f-\\u009f\\u061c\\u200b\\u200e\\u200f\\u2028-\\u202e\\u2066-\\u2069\\ufeff]', 'g');
+/**
+ * Invisible marks (controls, direction marks, breaks, word joiners, and tag characters outside a flag emoji): they can make words
+ * read differently from what was approved. Joiners that Arabic and emoji need (U+200C, U+200D) stay. The same set Orbit removes.
+ */
+const UNSAFE = new RegExp(
+    '[\\u0000-\\u001f\\u007f-\\u009f\\u061c\\u200b\\u200e\\u200f\\u2028-\\u202e\\u2060-\\u2064\\u2066-\\u206f\\ufeff]|(?<!\\u{1f3f4}[\\u{e0020}-\\u{e007e}]*)[\\u{e0000}-\\u{e007f}]',
+    'gu'
+);
+
+/** One line without invisible marks. Spaces are folded again after the marks go, so cleaning twice gives the same words. */
+const oneLine = (value: string): string => value.replace(/\s+/g, ' ').replace(UNSAFE, '').replace(/\s+/g, ' ').trim();
 
 /** The hello as it is shown, saved and sent: one line, exactly as Orbit keeps it. Null when empty or too long (never cut). */
 export function cleanHello(value: unknown): string | null {
     if (typeof value !== 'string') return null;
-    const text = value.replace(/\s+/g, ' ').replace(UNSAFE, '').trim();
+    const text = oneLine(value);
     return text && [...text].length <= HELLO_MAX ? text : null;
 }
 
@@ -48,7 +57,7 @@ export function askToMeetArgsOf(value: unknown): AskToMeetArgs | null {
     const row = value as Record<string, unknown>;
     if (Object.keys(row).some((key) => key !== 'targetUuid' && key !== 'name' && key !== 'hello')) return null;
     const targetUuid = typeof row.targetUuid === 'string' && row.targetUuid ? row.targetUuid : null;
-    const name = typeof row.name === 'string' ? row.name.replace(/\s+/g, ' ').replace(UNSAFE, '').trim().slice(0, 100) : '';
+    const name = typeof row.name === 'string' ? oneLine(row.name).slice(0, 100) : '';
     const hello = cleanHello(row.hello);
     // Saved words that cleaning would change are not the words the card showed
     if (!targetUuid || !name || hello === null || hello !== row.hello) return null;

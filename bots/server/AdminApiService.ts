@@ -1045,6 +1045,7 @@ function foundPersonOf(value: unknown): FoundPerson | null {
         places: Array.isArray(row.places) ? row.places.filter((place): place is string => typeof place === 'string') : [],
         relationship,
         canAsk: row.canAsk === true,
+        noteSent: row.noteSent === true,
     };
 }
 
@@ -1586,8 +1587,8 @@ export class AdminApiService {
     }
 
     /** Who the person asking can find by this name, with only what each shows them (Orbit decides). Throws when Orbit cannot answer. */
-    async findPeople(viaBotId: string, userId: string, name: string): Promise<PeopleFound> {
-        const response = await this.brickCall<{ people?: unknown; more?: unknown }>('get', `api/bots/${encodeURIComponent(viaBotId)}/people`, undefined, { userId, q: name });
+    async findPeople(viaBotId: string, userId: string, name: string, uuid?: string): Promise<PeopleFound> {
+        const response = await this.brickCall<{ people?: unknown; more?: unknown }>('get', `api/bots/${encodeURIComponent(viaBotId)}/people`, undefined, { userId, q: name, ...(uuid ? { uuid } : {}) });
         const people = Array.isArray(response.data?.people) ? response.data.people : [];
         return { people: people.flatMap((row) => foundPersonOf(row) ?? []), more: response.data?.more === true };
     }

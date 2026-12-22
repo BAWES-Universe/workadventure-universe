@@ -1,10 +1,10 @@
 <script lang="ts">
-    import { readable } from "svelte/store";
+    import { get, readable } from "svelte/store";
     import LL from "../../../i18n/i18n-svelte";
     import ProfileCard from "../../Components/VisitCard/ProfileCard.svelte";
     import { profileCardStore, type ProfileCardState } from "../../Components/VisitCard/ProfileCard";
     import { botApiService } from "../../external-modules/bots/services/BotApiService";
-    import { runFriendAction } from "../Components/UserList/FriendActions";
+    import { friendNoticeStore, runFriendAction } from "../Components/UserList/FriendActions";
     import { waitingMeetRequests } from "./MeetStores";
     import { openChatWithFriend } from "./MeetActions";
 
@@ -16,18 +16,33 @@
     let profileFor: string | undefined;
     // Said after a block, when the request itself has left the list
     let blocked: string | undefined;
+    // Why the last tap did not go through, in the words the People list uses
+    let problem: string | undefined;
+    // Answered here and not yet gone from the list, which reloads a moment later
+    let answered = new Set<string>();
+    // When one card takes another's place, taps are ignored for a double click's time (500 ms, the Windows default),
+    // so a second tap never answers or blocks the next person
+    const SWAP_GUARD_MS = 500;
+    let shownFor: string | undefined;
+    let swappedAt = 0;
 
-    $: request = $waitingMeetRequests[0];
+    $: request = $waitingMeetRequests.find((one) => !answered.has(one.uuid));
+    $: if (request && request.uuid !== shownFor) {
+        if (shownFor !== undefined) swappedAt = Date.now();
+        shownFor = request.uuid;
+        problem = undefined;
+    }
     $: card =
         request && profileFor === request.uuid
             ? profileCardStore(request.uuid, (uuid) => botApiService.getProfileCard(uuid))
             : readable<ProfileCardState | undefined>(undefined);
 
     function act(action: "accept" | "ignore" | "block") {
-        if (!request || busy) return;
+        if (!request || busy || Date.now() - swappedAt < SWAP_GUARD_MS) return;
         const { uuid, name } = request;
         busy = true;
         blocked = undefined;
+        problem = undefined;
         answer(uuid, name, action)
             .catch((error) => console.error("Could not answer a request to meet", error))
             .finally(() => {
@@ -36,56 +51,66 @@
     }
 
     async function answer(uuid: string, name: string, action: "accept" | "ignore" | "block") {
-        if (!(await runFriendAction(uuid, name, action))) return;
+        if (!(await runFriendAction(uuid, name, action))) {
+            problem = get(friendNoticeStore);
+            return;
+        }
+        answered = new Set(answered).add(uuid);
         if (action === "block") blocked = name;
         if (action === "accept") await openChatWithFriend(uuid);
     }
 </script>
 
-{#if request}
-    <section class="meet mx-4 mb-2 flex flex-col" data-testid="meetRequest">
-        {#if request.sharedWorld}
-            <span class="eyebrow" dir="auto">{$LL.chat.meet.alsoIn({ world: request.sharedWorld })}</span>
-        {/if}
-        <b class="title" dir="auto">{$LL.chat.meet.wantsToMeet({ name: request.name })}</b>
-        <span class="small" dir="auto">{$LL.chat.meet.ownWords({ name: request.name })}</span>
-        <blockquote class="words" dir="auto">{request.reason}</blockquote>
-        {#if profileFor === request.uuid}
-            {#if $card?.kind === "card" && $card.card}
-                <ProfileCard card={$card.card} />
-            {:else if $card?.kind === "card"}
-                <span class="small" dir="auto">{$LL.chat.meet.nothingOnProfile({ name: request.name })}</span>
-            {/if}
-        {/if}
-        <p class="small" dir="auto">{$LL.chat.meet.sayYesMeans({ name: request.name })}</p>
-        <button
-            type="button"
-            class="option main"
-            disabled={busy}
-            data-testid="meetSayYes"
-            on:click={() => act("accept")}>{$LL.chat.meet.sayYes()}</button
-        >
-        <button type="button" class="option" disabled={busy} data-testid="meetNotNow" on:click={() => act("ignore")}
-            >{$LL.chat.meet.notNow()}</button
-        >
-        <button
-            type="button"
-            class="quiet"
-            aria-expanded={profileFor === request.uuid}
-            data-testid="meetProfile"
-            on:click={() => (profileFor = profileFor === request?.uuid ? undefined : request?.uuid)}
-            >{profileFor === request.uuid
-                ? $LL.chat.meet.hideProfile()
-                : $LL.chat.meet.seeProfile({ name: request.name })}</button
-        >
-        <button type="button" class="quiet" disabled={busy} data-testid="meetBlock" on:click={() => act("block")}
-            >{$LL.chat.meet.block({ name: request.name })}</button
-        >
-    </section>
-{:else if blocked}
+{#if blocked}
     <p class="small mx-4 mb-2 text-center" dir="auto" data-testid="meetBlocked">
         {$LL.chat.meet.blocked({ name: blocked })}
     </p>
+{/if}
+{#if request}
+    {#key request.uuid}
+        <section class="meet mx-4 mb-2 flex flex-col" data-testid="meetRequest">
+            {#if request.sharedWorld}
+                <span class="eyebrow" dir="auto">{$LL.chat.meet.alsoIn({ world: request.sharedWorld })}</span>
+            {/if}
+            <b class="title" dir="auto">{$LL.chat.meet.wantsToMeet({ name: request.name })}</b>
+            <span class="small" dir="auto">{$LL.chat.meet.ownWords({ name: request.name })}</span>
+            <blockquote class="words" dir="auto">{request.reason}</blockquote>
+            {#if profileFor === request.uuid}
+                {#if $card?.kind === "card" && $card.card}
+                    <ProfileCard card={$card.card} />
+                {:else if $card?.kind === "card"}
+                    <span class="small" dir="auto">{$LL.chat.meet.nothingOnProfile({ name: request.name })}</span>
+                {/if}
+            {/if}
+            <p class="small" dir="auto">{$LL.chat.meet.sayYesMeans({ name: request.name })}</p>
+            {#if problem}
+                <p class="small problem" role="alert" dir="auto" data-testid="meetProblem">{problem}</p>
+            {/if}
+            <button
+                type="button"
+                class="option main"
+                disabled={busy}
+                data-testid="meetSayYes"
+                on:click={() => act("accept")}>{$LL.chat.meet.sayYes()}</button
+            >
+            <button type="button" class="option" disabled={busy} data-testid="meetNotNow" on:click={() => act("ignore")}
+                >{$LL.chat.meet.notNow()}</button
+            >
+            <button
+                type="button"
+                class="quiet"
+                aria-expanded={profileFor === request.uuid}
+                data-testid="meetProfile"
+                on:click={() => (profileFor = profileFor === request?.uuid ? undefined : request?.uuid)}
+                >{profileFor === request.uuid
+                    ? $LL.chat.meet.hideProfile()
+                    : $LL.chat.meet.seeProfile({ name: request.name })}</button
+            >
+            <button type="button" class="quiet" disabled={busy} data-testid="meetBlock" on:click={() => act("block")}
+                >{$LL.chat.meet.block({ name: request.name })}</button
+            >
+        </section>
+    {/key}
 {/if}
 
 <style>
@@ -118,6 +143,9 @@
         font-size: 12px;
         line-height: 17px;
         color: rgba(255, 255, 255, 0.66);
+    }
+    .problem {
+        color: #fca5a5;
     }
     .words {
         margin: 0;
