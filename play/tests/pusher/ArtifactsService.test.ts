@@ -453,6 +453,26 @@ describe("ArtifactsService", () => {
         expect((await old.publish(ID, undefined, viewer)).artifact.published).toBeUndefined();
     });
 
+    it("still publishes on an Orbit that does not take a time zone yet, and passes every other refusal on", async () => {
+        const refusal = (status: number) =>
+            Object.assign(new Error("refused"), { isAxiosError: true, response: { status, data: {} } });
+        const post = vi
+            .fn()
+            .mockRejectedValueOnce(refusal(400))
+            .mockResolvedValueOnce({ data: { artifact: opened.artifact } })
+            .mockRejectedValueOnce(refusal(403));
+        const service = new ArtifactsService("https://orbit.test", "secret", { put: vi.fn(), post });
+        await service.publish(ID, 2, viewer, "Asia/Kuwait");
+        expect(post).toHaveBeenNthCalledWith(
+            2,
+            `https://orbit.test/api/artifacts/${ID}/publish`,
+            { viewer, version: 2 },
+            { headers: { Authorization: "secret" } }
+        );
+        await expect(service.publish(ID, 2, viewer, "Asia/Kuwait")).rejects.toMatchObject({ status: 403 });
+        expect(post).toHaveBeenCalledTimes(3);
+    });
+
     it("unpublishes as the viewer with a POST, and passes on the new fields of an Orbit that says them (Publish round 2)", async () => {
         const http = {
             put: vi.fn(),

@@ -131,6 +131,38 @@ describe("a team copy's window", () => {
         expect(text()).not.toContain("Ship on Sunday");
         expect(text()).not.toContain("Launch plan");
     });
+
+    it("takes a text document down after an hour, though it has no address that runs out", async () => {
+        vi.mocked(fetchTeams).mockResolvedValue({ teams: [falcon], left: [] });
+        vi.mocked(openItem).mockResolvedValue(openedItem);
+        vi.useFakeTimers();
+        try {
+            openCopy();
+            await vi.advanceTimersByTimeAsync(59 * 60_000);
+            expect(text()).toContain("Ship on Sunday");
+            await vi.advanceTimersByTimeAsync(2 * 60_000);
+            expect(text()).not.toContain("Ship on Sunday");
+            expect(text()).toContain(words.reopen);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it("takes the page down when coming back to it and membership cannot be checked", async () => {
+        vi.mocked(fetchTeams).mockResolvedValueOnce({ teams: [falcon], left: [] });
+        vi.mocked(openItem).mockResolvedValue(openedItem);
+        openCopy();
+        await settle();
+        vi.mocked(fetchTeams).mockRejectedValueOnce(new Error("offline"));
+        window.dispatchEvent(new Event("focus"));
+        await settle();
+        expect(text()).not.toContain("Ship on Sunday");
+        // Trying again brings it back once the server answers
+        vi.mocked(fetchTeams).mockResolvedValue({ teams: [falcon], left: [] });
+        document.querySelector<HTMLButtonElement>(".state button")?.click();
+        await settle();
+        expect(text()).toContain("Ship on Sunday");
+    });
 });
 
 function openShare() {

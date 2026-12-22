@@ -96,17 +96,20 @@
         }
     }
 
-    /** The address was for an hour. The page goes, so nothing of the team's stays on a screen left open. */
+    /**
+     * An opening is for an hour: a page's address runs out then, and a text document, which has none, goes at the same time.
+     * Nothing of the team's stays on a screen left open.
+     */
     function expire(at: string | undefined) {
         clearTimeout(timer);
-        if (!at) return;
+        const left = at ? Date.parse(at) - Date.now() : 60 * 60_000;
         timer = setTimeout(() => {
             opened = opened && { ...opened, version: { ...opened.version, url: null, content: null } };
             state = "closed";
-        }, Math.max(0, Date.parse(at) - Date.now()));
+        }, Math.max(0, left));
     }
 
-    /** Coming back to the window: someone removed a moment ago stops seeing it. */
+    /** Coming back to the window: someone removed a moment ago stops seeing it. If that cannot be asked, it comes down too. */
     function recheck() {
         if (document.hidden || !visible || state !== "ready") return;
         const request = turn;
@@ -114,7 +117,11 @@
             .then((still) => {
                 if (request === turn && !still) refuse();
             })
-            .catch(() => undefined);
+            .catch(() => {
+                if (request !== turn) return;
+                close();
+                state = "offline";
+            });
     }
     let wasVisible = visible;
     $: if (visible !== wasVisible) {
