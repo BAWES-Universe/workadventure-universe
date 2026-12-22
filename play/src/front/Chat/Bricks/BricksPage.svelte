@@ -1,6 +1,7 @@
 <script lang="ts">
     import { onMount } from "svelte";
     import { get } from "svelte/store";
+    import type { Readable } from "svelte/store";
     import { openModal } from "svelte-modals";
     import LL, { locale } from "../../../i18n/i18n-svelte";
     import PanelHeader from "../../Components/MapEditor/EditMode/PanelHeader.svelte";
@@ -8,10 +9,12 @@
     import { warningMessageStore } from "../../Stores/ErrorStore";
     import { bricksPageOpenStore } from "../Stores/ChatStore";
     import { selectedRoomStore } from "../Stores/SelectRoomStore";
+    import { leaveChat } from "../ChatBack";
+    import { localUserStore } from "../../Connection/LocalUserStore";
     import PageButton from "../../external-modules/bots/components/page/PageButton.svelte";
     import PageGroup from "../../external-modules/bots/components/page/PageGroup.svelte";
     import { openNextOn } from "../../external-modules/bots/components/BotDetailView.svelte";
-    import { shortDay, type BrickCard, type DeletedBrickCard } from "./Brick";
+    import { brickChatId, shortDay, type BrickCard, type DeletedBrickCard } from "./Brick";
     import BrickPage from "./BrickPage.svelte";
     import { openBrickChat } from "./BrickChat";
     import BrickPicture from "./BrickPicture.svelte";
@@ -228,6 +231,19 @@
         openBrickChat(brickId).catch((error) => console.error(error));
     }
 
+    /**
+     * The Brick was deleted: its page closes, and so does its chat when that stands open beside the page (a wide panel),
+     * as the chat is out of Chats until Undo. Any other chat stays.
+     */
+    function onBrickDeleted(brickId: string) {
+        pageOfId = undefined;
+        const open = get(selectedRoomStore);
+        const chatId = brickChatId(brickId, localUserStore.getChatId());
+        const members = (open as Partial<{ members: Readable<{ id: string }[]> }> | undefined)?.members;
+        if (open?.type !== "direct" || !chatId || !members) return;
+        if (get(members).some((member) => member.id === chatId)) leaveChat();
+    }
+
     function onRowKey(event: KeyboardEvent, brick: BrickCard) {
         // Only the row itself: Space on the switch inside it switches, and opens nothing.
         if (event.target !== event.currentTarget || (event.key !== "Enter" && event.key !== " ")) return;
@@ -249,12 +265,7 @@
         looks={brickLooks}
     />
 {:else if pageOf}
-    <BrickPage
-        brick={pageOf}
-        backTitle={pageBackTitle}
-        onBack={backFromPage}
-        onDeleted={() => (pageOfId = undefined)}
-    />
+    <BrickPage brick={pageOf} backTitle={pageBackTitle} onBack={backFromPage} onDeleted={onBrickDeleted} />
 {:else if goalsOpen}
     <GoalsPage onBack={() => (goalsOpen = false)} onOpen={openGoalOn} looks={brickLooks} names={brickNames} />
 {:else}
