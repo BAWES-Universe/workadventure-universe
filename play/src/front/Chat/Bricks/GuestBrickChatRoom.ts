@@ -581,6 +581,7 @@ export class GuestBrickChatRoom implements ChatRoom {
                     mine: false,
                     text: "",
                     at: new Date(now),
+                    brickDirect: true,
                     replyLimit: {
                         // The guest's own allowance, or the universe's shared pool for guests
                         limit: answer.limit === "guest" ? "guest" : "guests",
@@ -600,6 +601,7 @@ export class GuestBrickChatRoom implements ChatRoom {
                 mine: false,
                 text: this.failureWords(answer),
                 at: new Date(now),
+                brickDirect: true,
             })
         );
     }

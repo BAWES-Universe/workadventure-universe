@@ -29,6 +29,7 @@ import type { Readable, Writable } from "svelte/store";
 import { derived, get, readable, writable } from "svelte/store";
 import type { MediaEventContent, MediaEventInfo } from "matrix-js-sdk/lib/@types/media";
 import { MapStore, SearchableArrayStore } from "@workadventure/store-utils";
+import { CARD_PICTURES_EVENT } from "@workadventure/shared-utils/src/ReplyCards";
 import type { RoomMessageEventContent } from "matrix-js-sdk/lib/@types/events";
 import type {
     ChatRoom,
@@ -62,6 +63,7 @@ import type { PictureStore } from "../../../Stores/PictureStore";
 import LL from "../../../../i18n/i18n-svelte";
 import { previewLine } from "../../Components/Room/MessageActions/messageActions";
 import { toMatrixWaveform, VOICE_NOTE_NAME, type VoiceNoteDetails } from "../../VoiceNote/VoiceNote";
+import { CARD_PICK_KEY, type CardPick } from "../../Bots/ReplyCards/replyCardsContext";
 import {
     FORWARDED_KEY,
     cleanNote,
@@ -72,6 +74,7 @@ import {
     PartialForwardError,
 } from "../../Forward/forwardWire";
 import { fileFromAddress } from "../../../Artifacts/fileFromAddress";
+import { dropFailedSend } from "./dropFailedSend";
 import { MatrixChatMessage } from "./MatrixChatMessage";
 import { SEND_GROUP_KEY, SEND_TOTAL_KEY } from "./MatrixMediaGroup";
 import { MediaGroupAssembler } from "./MatrixMediaGroupAssembler";
@@ -79,7 +82,7 @@ import { MatrixChatMessageReaction } from "./MatrixChatMessageReaction";
 import { matrixSecurity } from "./MatrixSecurity";
 import { MatrixChatRoomMember } from "./MatrixChatRoomMember";
 import { isInvitationGoneError } from "./isInvitationGoneError";
-import { changingMatrixAvatarStore } from "./MatrixMedia";
+import { changingMatrixAvatarStore, holdMatrixMedia, type MatrixMediaHold } from "./MatrixMedia";
 import { lastMessageTimestamp } from "./lastMessageTimestamp";
 import { currentDeleteState, setDeleteState } from "./MatrixDeleteState";
 import { saveDirectRooms } from "./directRooms";
@@ -586,7 +589,17 @@ export class MatrixChatRoom
             if (event.getType() === "m.reaction") {
                 this.handleNewMessageReaction(event, this.messages);
             }
+            // The pictures of a Brick's card reply: an event of its own that points at the words (never an edit of them). A message
+            // read from history finds its own in the timeline's relations when it is built
+            if (event.getType() === CARD_PICTURES_EVENT) this.handleCardPictures(event);
         });
+    }
+
+    /** A pictures event of a Brick's card reply came in live: the message it points at (if the list holds it) takes it when it passes the rule. */
+    private handleCardPictures(event: MatrixEvent) {
+        // The message checks the kind of relation itself, and that the event is its Brick's own
+        const target = event.getRelation()?.event_id;
+        if (target) this.messages.get(target)?.takePicturesEvent(event);
     }
 
     private enqueueListWork(work: () => Promise<void>): void {
@@ -873,6 +886,10 @@ export class MatrixChatRoom
                     case "m.reaction":
                         this.handleReactionDeletion(redactionEvent, sourceEventId);
                         break;
+                    case CARD_PICTURES_EVENT:
+                        // A removed pictures event has no content left to say which message it was for: the cards that hold one read again
+                        this.messages.forEach((message) => message.refreshPictures());
+                        break;
                 }
             }
         }
@@ -1096,17 +1113,63 @@ export class MatrixChatRoom
             });
     }
 
+    /** The account this chat is open for: a card acts only for the account it was drawn for. */
+    accountId(): string | null {
+        return this.matrixRoom.client.getUserId();
+    }
+
+    /** Whether this account is still in the chat (not left, not removed): what a card's button needs before it sends. */
+    stillJoined(): boolean {
+        return this.matrixRoom.getMyMembership() === "join";
+    }
+
+    /** A picture a Brick's card names (a media reference on this chat's own server), held while it is shown. */
+    holdCardPicture(reference: string): MatrixMediaHold {
+        return holdMatrixMedia(this.matrixRoom.client, reference, "image/jpeg");
+    }
+
     /**
      * Sends the words and answers once the chat server has them; rejects when it did not. For words written while a Brick's
      * chat was still being made, which must go once and in order, and show as sent only when they did.
      */
-    async sendMessageConfirmed(message: string): Promise<void> {
+    async sendMessageConfirmed(message: string, pick?: CardPick): Promise<void> {
         // Plain words: a reply picked in another chat (the composer's reply target is global) is not this message's
-        await this.matrixRoom.client.sendMessage(this.matrixRoom.roomId, {
-            body: message,
-            msgtype: MsgType.Text,
-            formatted_body: message,
-        });
+        // The send's own transaction id: the event the chat keeps for it is found by this, never by its words
+        const txnId = this.matrixRoom.client.makeTxnId();
+        // The local copy of these words, seen while the request is out: the server can take them (its copy comes back by sync) before the
+        // request itself fails, and then they were sent, not lost
+        let local: MatrixEvent | undefined;
+        const onEcho = (event: MatrixEvent) => {
+            if (event.getTxnId() === txnId) local = event;
+        };
+        this.matrixRoom.on(RoomEvent.LocalEchoUpdated, onEcho);
+        try {
+            await this.matrixRoom.client.sendMessage(
+                this.matrixRoom.roomId,
+                {
+                    body: message,
+                    msgtype: MsgType.Text,
+                    formatted_body: message,
+                    // A tap on a card says which card and item it was about (the words are all the person saw and said)
+                    ...(pick ? { [CARD_PICK_KEY]: { v: 1, ...pick } } : {}),
+                },
+                txnId
+            );
+        } catch (error) {
+            // The event the chat kept for a try again is dropped: only the person's own next try may send these words
+            const dropped = dropFailedSend(this.matrixRoom, this.matrixRoom.client, txnId);
+            for (const eventId of dropped) {
+                this.notSentEvents.delete(eventId);
+            }
+            // Left as is, on purpose: when the answer was lost and sync has not shown the copy yet, a new tap is a new transaction and the Brick can read the same
+            // choice twice. The SDK (32.4.0, Room.addPendingEvent) refuses a transaction id it has seen, even after the event was cancelled, so the old one cannot be used
+            // again; keeping the unsent copy for the chat's own Retry would show a second, not-sent message beside the card. The words are the same plain sentence.
+            // Nothing was left to drop and the server's copy replaced the local one (or says sent): the words went, so this is not a failure
+            if (dropped.length === 0 && local && (local.status === null || local.status === EventStatus.SENT)) return;
+            throw error;
+        } finally {
+            this.matrixRoom.off(RoomEvent.LocalEchoUpdated, onEcho);
+        }
     }
 
     /**
