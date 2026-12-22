@@ -228,6 +228,8 @@ export interface MatrixDmBridgeDeps {
     checkAccess(botId: string, chatId: string): Promise<DmAccessResult>;
     quietHolds?: Pick<import('../server/QuietHolds').QuietHolds, 'take'>;
     heldQuestion?(brick: string, owner: string, words: string): Promise<string | undefined>;
+    /** Keeps a question and the fixed answer it got without a turn in the chat's history. */
+    keepExchange?(botId: string, person: DmPerson, said: string, answered: string): void;
     /**
      * Whether this person really has this App connected for this Brick (game #2001), asked before the Brick carries on as if they had.
      * Without it, or when Orbit cannot say, the continuation is not carried on.
@@ -2947,7 +2949,10 @@ export class MatrixDmBridge implements MatrixEventHandler {
                         const sent = await out.sendMessage(botUserId, event.room_id, { msgtype: 'm.text', body: reason }, `held-question:${event.event_id}`);
                         // The proof that the person was answered, as for any other answer: without the link a server that takes the event over after the paid fence tells the person it was not answered.
                         // A send that was suppressed (no id) proves nothing.
-                        if (sent) await hooks?.answered?.(sent);
+                        if (sent) {
+                            this.deps.keepExchange?.(botId, person, text, reason);
+                            await hooks?.answered?.(sent);
+                        }
                         answered = !!sent;
                         return;
                     }
@@ -3069,7 +3074,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
             // The line goes only with a real answer. It tells when the checks were paused: only into a room the homeserver says is still the two of them (what the
             // bridge knows can be behind a member who has just joined). That one read has to come after the reply was made, so it is waited for only briefly;
             // unanswered or unreadable, the words go now and the line stays for the next answer
-            let included = fold && reply.text && this.stillTheirs(event.room_id, botUserId, event.sender) && (await this.isOnlyTheTwoOfSoon(botId, event.sender, event.room_id)) === true && this.stillTheirs(event.room_id, botUserId, event.sender) ? fold : undefined;
+            // Never on a Brick's fixed "what I can do": the game shows its own translated sentence in place of these words, so a line in them would never be seen
+            let included = fold && reply.text && !reply.ideas && this.stillTheirs(event.room_id, botUserId, event.sender) && (await this.isOnlyTheTwoOfSoon(botId, event.sender, event.room_id)) === true && this.stillTheirs(event.room_id, botUserId, event.sender) ? fold : undefined;
             // The line counts in the cards' size limits (the words and the pieces together): when it alone would push a reply's cards out of them, the line
             // is not added to this message but kept for the next answer (the cards are the answer; the limits themselves are the shared ones, unchanged)
             let withCards: ReplyCardsToSend | undefined;

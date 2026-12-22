@@ -4,6 +4,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HeldStore, QuietHolds } from '../server/QuietHolds';
 import { BrickRunner, type BrickRunnerApi, type DueRun, type HeldNotice } from '../server/BrickRunner';
+import { DmReplyService } from '../server/DmReplyService';
+import { ConversationMemory } from '../memory/ConversationMemory';
 
 const chat = { brickId: 'brick', matrixUserId: '@one:matrix.test' };
 const DAY = 86400000;
@@ -38,7 +40,8 @@ function world(start: number, systemClock = false) {
         }),
     };
     return {
-        worker: () => new QuietHolds(new HeldStore(() => redis), async () => 'Asia/Kuwait', systemClock ? () => Date.now() : () => now),
+        worker: (items?: ConstructorParameters<typeof QuietHolds>[4]) =>
+            new QuietHolds(new HeldStore(() => redis), async () => 'Asia/Kuwait', systemClock ? () => Date.now() : () => now, () => true, items),
         set: (time: number) => {
             now = time;
         },
@@ -478,8 +481,8 @@ describe('review round 4 (CodeRabbit 6431106648)', () => {
 });
 
 describe('review round 5 (CodeRabbit 6431765334)', () => {
-    const LINE = 'At 2:10 AM I had to pause checks, so I didn’t wake you. ';
-    const SEVERAL = 'I had to pause checks overnight, so I didn’t wake you. ';
+    const LINE = 'At 2:10 AM I had to pause checks, so I didn’t wake you.\n\n';
+    const SEVERAL = 'I had to pause checks overnight, so I didn’t wake you.\n\n';
     const base = {
         ...chat,
         itemId: 'check',
@@ -591,5 +594,149 @@ describe('review round 5 (CodeRabbit 6431765334)', () => {
         await w.worker().before(notice('08:00', 'other', 1));
         w.set(at('09:02', 1));
         expect((await w.worker().take(chat))?.line).toContain('At 11:00 PM');
+    });
+});
+
+describe('review round 6 (independent read of df479029)', () => {
+    type Outcome = 'failed' | 'quiet';
+    /** Orbit's items as the list gives them: `lastRunAt` moves when a run is reported, whichever server ran it. */
+    function orbit(start: number) {
+        const w = world(start);
+        let now = start;
+        const item = { id: 'check', lastRunAt: null as string | null };
+        const items = vi.fn(async () => ({ ok: true as const, items: [item] }));
+        const worker = () => w.worker(items);
+        return {
+            worker,
+            items,
+            ran: (time: number) => void (item.lastRunAt = new Date(time).toISOString()),
+            set: (time: number) => {
+                now = time;
+                w.set(time);
+            },
+            now: () => now,
+        };
+    }
+    const due = (extra: Partial<DueRun> = {}) =>
+        ({
+            ...run('17:00'),
+            userId: 'owner',
+            words: 'watch it',
+            condition: 'something',
+            outcome: null,
+            steps: [],
+            statusLine: null,
+            timeZone: 'Asia/Kuwait',
+            late: false,
+            fresh: false,
+            runId: 'run-1',
+            attempt: 1,
+            deliveredEventId: null,
+            deliveredReport: null,
+            ...extra,
+        } as DueRun);
+
+    it.each<[string, Outcome]>([
+        ['failed', 'failed'],
+        ['found nothing new, on a server that never touches the store', 'quiet'],
+    ])('tells the next pause after a recovery run that %s (finding 1)', async (_name, outcome) => {
+        const o = orbit(at('13:00'));
+        const quietHolds = o.worker();
+        expect(await quietHolds.before(notice('13:00'))).toBe('say');
+        o.set(at('17:00'));
+        const report = vi.fn(async () => {
+            o.ran(o.now());
+            return { tellPerson: false };
+        });
+        const api = {
+            // An older server has no store of held notices at all: only Orbit hears of its run
+            ...(outcome === 'failed' ? { quietHolds } : {}),
+            claimDue: async () => ({ held: [], runs: [due()] }),
+            checkRun: async () => ({ ok: true }),
+            report,
+        } as unknown as BrickRunnerApi;
+        const result = outcome === 'failed' ? { kind: 'failed', error: 'The AI provider did not answer' } : { kind: 'result', result: { kind: 'nothing_new', progress: {} } };
+        const runner = new BrickRunner(api, { say: vi.fn() } as never, { warn: () => undefined }, { run: async () => result } as never);
+        await runner.tick();
+        await runner.idle();
+        expect(report).toHaveBeenCalledTimes(1);
+        o.set(at('13:00', 1));
+        expect(await o.worker().before(notice('13:00', 'check', 1))).toBe('say');
+        // And that newer pause is one pause again until the check next runs
+        o.set(at('14:00', 1));
+        expect(await o.worker().before(notice('14:00', 'check', 1))).toBe('quiet');
+    });
+
+    it('stays one pause while the check has not run since it began (finding 1)', async () => {
+        const o = orbit(at('13:00'));
+        o.ran(at('12:00'));
+        expect(await o.worker().before(notice('13:00'))).toBe('say');
+        o.set(at('14:00'));
+        expect(await o.worker().before(notice('14:00'))).toBe('quiet');
+    });
+
+    it('leaves a later wait to Orbit’s retry while the last run time cannot be read, and never holds back a first one (finding 1)', async () => {
+        const o = orbit(at('13:00'));
+        o.items.mockRejectedValue(new Error('Orbit is down'));
+        expect(await o.worker().before(notice('13:00'))).toBe('say');
+        o.set(at('14:00'));
+        expect(await o.worker().before(notice('14:00'))).toBe('retry');
+        o.items.mockResolvedValue({ ok: false } as never);
+        expect(await o.worker().before(notice('14:00'))).toBe('retry');
+    });
+
+    async function toldAt(pauses: [string, number][], now: number) {
+        const w = world(now);
+        for (const [time, day] of pauses) {
+            w.set(at(time, day));
+            await w.worker().before(notice(time, `check-${day}-${time}`, day));
+        }
+        w.set(now);
+        return (await w.worker().take(chat))?.line;
+    }
+
+    it('ends the line in a blank line, so the reply under it keeps its layout (finding 3)', async () => {
+        expect(await toldAt([['02:10', 0]], at('09:02'))).toBe('At 2:10 AM I had to pause checks, so I didn’t wake you.\n\n');
+    });
+
+    it('dates a pause that is not last night’s (finding 4)', async () => {
+        expect(await toldAt([['02:10', 0]], at('10:00', 3))).toBe('On Dec 19 at 2:10 AM I had to pause checks, so I didn’t wake you.\n\n');
+        expect(await toldAt([['23:00', 0]], at('10:00', 1))).toContain('At 11:00 PM');
+        expect(await toldAt([['23:00', 0]], at('10:00', 2))).toContain('On Dec 19 at 11:00 PM');
+        expect(
+            await toldAt(
+                [
+                    ['02:10', 0],
+                    ['03:00', 1],
+                ],
+                at('10:00', 4)
+            )
+        ).toBe('I had to pause checks on earlier nights, so I didn’t wake you.\n\n');
+    });
+
+    it('remembers a held question and its answer for the follow-up, behind a reply under way (finding 5)', async () => {
+        const person = { matrixUserId: chat.matrixUserId, uuid: 'uuid-one', name: 'One', isGuest: false };
+        const memory = new ConversationMemory();
+        let release: () => void = () => undefined;
+        const service = Object.create(DmReplyService.prototype) as DmReplyService;
+        Object.assign(service, {
+            queues: new Map([['brick|' + person.matrixUserId, new Promise<void>((resolve) => (release = resolve))]]),
+            playerIds: new Map(),
+            nextPlayerId: -1,
+            loadedBots: new Set(['brick']),
+            conversationMemory: memory,
+        });
+        const history = () =>
+            (memory.getMemory('brick', service.playerIdFor(person.matrixUserId))?.conversationHistory ?? []).map((entry) => [entry.sender, entry.message]);
+        service.keepExchange('brick', person, 'why didn’t it run?', 'My checks used up their share.');
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(history()).toEqual([]);
+        release();
+        await vi.waitFor(() =>
+            expect(history()).toEqual([
+                ['person', 'why didn’t it run?'],
+                ['bot', 'My checks used up their share.'],
+            ])
+        );
     });
 });

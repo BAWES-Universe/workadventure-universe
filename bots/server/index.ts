@@ -333,7 +333,8 @@ async function setupMatrix(): Promise<void> {
         },
         Date.now,
         // A server that was never given a shared store sends its notices as before, without a summary line; one that has a store that is down waits for it
-        () => botRegistry.sharedStoreExpected()
+        () => botRegistry.sharedStoreExpected(),
+        (brick, owner) => adminApiService.listBrickItems(brick, owner)
     );
     matrixBridge = new MatrixDmBridge(matrixConfig, matrixClient, {
         approvals,
@@ -347,6 +348,7 @@ async function setupMatrix(): Promise<void> {
         confirmReadyApps: (botId, userUuid, keys) => adminApiService.confirmReadyAppAsks(botId, userUuid, keys),
         releaseReadyApps: (botId, userUuid, keys) => adminApiService.releaseReadyAppAsks(botId, userUuid, keys),
         reply: (botId, person, text, attachments, hooks) => dmReplyService.reply(botId, person, text, attachments, hooks),
+        keepExchange: (botId, person, said, answered) => dmReplyService.keepExchange(botId, person, said, answered),
         rooms: botRegistry,
         uploadAttachment,
         noteHearing: (noteHearing = sharedNoteHearing(adminApiService)) ?? undefined,

@@ -330,4 +330,45 @@ describe('held-check notices in a Brick’s direct chat', () => {
         expect(sent.join('\n')).not.toContain('share of Universe AI');
         expect(deps.reply).toHaveBeenCalledTimes(1);
     });
+
+    it('keeps the summary for the next answer when the reply is the fixed "what I can do", whose words the game replaces (round 6)', async () => {
+        deps.reply = vi.fn(async () => ({ text: 'A few things I could take off your plate.', media: [], ideas: true }));
+        await bridge.onEvent(invite());
+        await bridge.onEvent(message('what can you do?'));
+        const sent = client.sendMessage.mock.calls.map((call: unknown[]) => (call[2] as { body?: string }).body);
+        expect(sent).toEqual(['A few things I could take off your plate.']);
+        expect(finish).toHaveBeenCalledTimes(1);
+        expect(finish).toHaveBeenCalledWith(false);
+    });
+
+    it('hands a held question and the answer that went to the chat’s memory (round 6)', async () => {
+        deps.heldQuestion = vi.fn(async () => 'My checks used up their share of Universe AI.');
+        deps.keepExchange = vi.fn();
+        bridge = new MatrixDmBridge(config, client as never, deps);
+        await bridge.onEvent(invite());
+        await bridge.onEvent(message('why didn’t it run?'));
+        expect(deps.keepExchange).toHaveBeenCalledWith(BOT, expect.objectContaining({ matrixUserId: ALICE }), 'why didn’t it run?', 'My checks used up their share of Universe AI.');
+        // An answer that never went is not something they were told
+        deps.keepExchange.mockClear();
+        client.sendMessage.mockResolvedValue(undefined);
+        await bridge.onEvent(message('why didn’t it run?'));
+        expect(deps.keepExchange).not.toHaveBeenCalled();
+    });
+
+    it('keeps the cards when the line ends in the blank line it is now given (round 6)', async () => {
+        take.mockResolvedValueOnce({ line: 'At 2:10 AM I had to pause checks, so I didn’t wake you.\n\n', finish });
+        const bare = JSON.parse(JSON.stringify(lampShortlist)) as ReplyCard;
+        if (bare.kind === 'shortlist') for (const item of bare.items) delete item.picture;
+        const built = buildReplyBlocks([{ text: '- Three warm lamps.' }, { card: bare }]);
+        if (!built.ok) throw new Error('fixture does not build');
+        deps.reply = vi.fn(async () => ({ text: built.reply.body, media: [], cards: { blocks: built.reply.blocks, wanted: [] } }));
+        await bridge.onEvent(invite());
+        await bridge.onEvent(message('lamps?'));
+        const sent = client.sendMessage.mock.calls.map((call: unknown[]) => call[2] as Record<string, unknown>).find((content) => content['universe.blocks']);
+        const body = String(sent?.body);
+        expect(body).toContain('wake you.\n\n- Three warm lamps.');
+        const read = parseReplyBlocks(body, sent?.['universe.blocks']);
+        expect(read.dropped).toEqual([]);
+        expect(read.hasCards).toBe(true);
+    });
 });

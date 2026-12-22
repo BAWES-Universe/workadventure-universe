@@ -1,12 +1,13 @@
 import { createHash, randomUUID } from 'node:crypto';
+import type { BrickItemView } from './AdminApiService';
 import type { DueRun, HeldNotice } from './BrickRunner';
 import type { EvidenceRedis } from './ComputerEvidenceStore';
 
 type Chat = { brickId: string; matrixUserId: string | null };
 // `at` is when the pause began (what the message tells); `touched` is when this marker was last visited (what 31 idle days counts from).
 type Seen = { wait: string; quiet: boolean; at: number; touched?: number };
-// `several`: it covers pauses of more than one night, so no single time is true for it.
-type Fold = { grouped?: boolean; several?: boolean; zone: string; at: number; lease?: string; until?: number };
+// `several`: it covers pauses of more than one night, so no single time is true for it. `last`: the newest pause it covers, when that is not `at`.
+type Fold = { grouped?: boolean; several?: boolean; zone: string; at: number; last?: number; lease?: string; until?: number };
 // `next` holds what was admitted while a sender held `fold` leased: the sender may already have prepared its words, so `fold` is all it can retire.
 // `tried` holds the transactions a line was already asked for (the client reuses a transaction id, so a retry returns the first message, whatever its words).
 type State = { seen: Record<string, Seen>; fold?: Fold; next?: Fold; tried?: string[] };
@@ -19,11 +20,13 @@ const HOLD_MAX_MS = 600000;
 const TOUCH_EVERY_MS = 3600000;
 const IDLE_MS = 31 * 86400000;
 type Owed = { change: (state: State) => void; rank: number };
+type Items = (brickId: string, userId: string) => Promise<{ ok: true; items: Pick<BrickItemView, 'id' | 'lastRunAt'>[] } | { ok: false }>;
 // The night a time belongs to: nine hours back puts an evening and the morning after it on the same date
 const nightOf = (at: number, zone: string) => new Intl.DateTimeFormat('en-CA', { timeZone: zone }).format(at - 9 * 3600000);
 /** One summary covers both: nothing admitted is dropped from it, and across nights it stops naming one time. */
 function cover(into: Fold, other: Fold) {
     if (other.several || nightOf(other.at, into.zone) !== nightOf(into.at, into.zone)) into.several = true;
+    into.last = Math.max(into.last ?? into.at, other.last ?? other.at);
 }
 const key = (chat: Chat) => 'bots:held:' + digest(chat.brickId, chat.matrixUserId!);
 
@@ -69,8 +72,16 @@ export class QuietHolds {
         private store: Store,
         private ownerZone: (brickId: string, userId: string) => Promise<string | null>,
         private now = Date.now,
-        private storeExpected: () => boolean = () => true
+        private storeExpected: () => boolean = () => true,
+        private items: Items = async () => ({ ok: true, items: [] })
     ) {}
+
+    /** When Orbit says the item's check last ran, however it ended and whichever server ran it; 0 when never, undefined when that cannot be read. */
+    private async lastRun(brickId: string, userId: string, itemId: string): Promise<number | undefined> {
+        const list = await this.items(brickId, userId).catch(() => undefined);
+        if (!list?.ok) return;
+        return Date.parse(list.items.find((one) => one.id === itemId)?.lastRunAt ?? '') || 0;
+    }
 
     /** `owe`: when the store does not take the change, it is kept under this name and made with the next update of this chat (a higher `rank` replaces a lower one). */
     private async edit<T>(chat: Chat, change: (state: State) => T, owe?: { id: string; rank?: number }): Promise<T | undefined> {
@@ -120,13 +131,21 @@ export class QuietHolds {
         if (!zone) return 'retry';
         const now = this.now();
         const item = digest(group ? 'group' : 'item', group?.[2] ?? n.itemId);
-        const decision = await this.edit(n, (state) => {
+        // Asked before the store is, so nothing waits on Orbit inside a change
+        const ran = group ? 0 : await this.lastRun(n.brickId, n.userId, n.itemId);
+        const decision = await this.edit(n, (state): 'say' | 'quiet' | 'retry' => {
             // A marker goes after 31 days nobody visited it, not 31 days after its pause began: a pause that goes on keeps being counted. The visit time is written
             // at most once an hour, so it can be that much older than the last visit: the marker waits that hour longer
             for (const [id, prior] of Object.entries(state.seen)) {
                 if ((prior.touched ?? prior.at) < now - IDLE_MS - TOUCH_EVERY_MS) delete state.seen[id];
             }
-            const seen = state.seen[item];
+            let seen: Seen | undefined = state.seen[item];
+            // Another wait of an item is the same pause only while its check has not run since. Orbit's own last run time says that, so a check that
+            // failed, one an older server ran and one whose reset never reached the store all count
+            if (!group && seen && seen.wait !== n.waitId) {
+                if (ran === undefined) return 'retry';
+                if (ran >= seen.at) seen = undefined;
+            }
             if (seen && now - (seen.touched ?? seen.at) >= TOUCH_EVERY_MS) seen.touched = now;
             if (group && seen?.quiet) return 'quiet';
             if (!group && seen && (seen.quiet || seen.wait !== n.waitId)) return 'quiet';
@@ -178,15 +197,23 @@ export class QuietHolds {
             }
             const pending = state.fold;
             if (!pending || (pending.until ?? 0) > now || quietAt(now, pending.zone)) return {};
-            const at = new Intl.DateTimeFormat('en-US', { timeZone: pending.zone, hour: 'numeric', minute: '2-digit' }).format(pending.at);
             pending.lease = lease;
             pending.until = now + LEASE_MS;
             // What was kept apart from a sender that gave the summary back (or went away) is part of this one; only what comes after it is kept apart
             if (state.next) cover(pending, state.next);
             delete state.next;
+            const format = (options: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat('en-US', { timeZone: pending.zone, ...options }).format(pending.at);
+            // A line can wait for weeks: only last night's may sound like last night
+            const recent = nightOf(pending.last ?? pending.at, pending.zone) >= nightOf(now - 86400000, pending.zone);
             // A grouped wait has no original hold timestamp. Do not use the poll time as if it did.
-            if (pending.grouped || pending.several) return { line: 'I had to pause checks overnight, so I didn’t wake you. ' };
-            return { line: `At ${at} I had to pause checks, so I didn’t wake you. ` };
+            // It ends in a blank line, so a reply that starts with a list, a heading or a code block keeps its shape
+            const tail = 'so I didn’t wake you.\n\n';
+            if (pending.grouped || pending.several) {
+                const nights = recent ? 'overnight' : pending.several ? 'on earlier nights' : 'on an earlier night';
+                return { line: `I had to pause checks ${nights}, ${tail}` };
+            }
+            const date = recent ? '' : `On ${format({ month: 'short', day: 'numeric' })} `;
+            return { line: `${date}${recent ? 'At' : 'at'} ${format({ hour: 'numeric', minute: '2-digit' })} I had to pause checks, ${tail}` };
         });
         if (!taken && tag) {
             this.unrecorded.add(tag);
