@@ -206,6 +206,41 @@ describe('a table with more than one row that could be the column names', () => 
         }
         expect(decided).toBeGreaterThan(500);
     });
+
+    it('never takes another row without asking, asked by letter, over made-up tables of text alone', () => {
+        let seed = 11;
+        const random = (below: number): number => {
+            seed = (seed * 48271) % 2147483647;
+            return seed % below;
+        };
+        const pick = <T>(list: readonly T[]): T => list[random(list.length)];
+        const titles = [['Report', 'Q3 draft'], ['Status', 'Open'], ['Project ID', 'All'], ['Made by', 'Ann'], ['Orders'], ['Client list']];
+        const headings = [['Client', 'Type', 'City'], ['Project ID', 'Item', 'Owner'], ['Number', 'City'], ['Order', 'Date', 'Client', 'Amount'], ['Name', 'Email', 'City']];
+        const values = ['Basra', 'Ann', 'Cairo', 'Dubai', 'A', 'B', 'N/A'];
+        let decided = 0;
+        for (let round = 0; round < 3000; round++) {
+            const heading = pick(headings);
+            const table: string[][] = [];
+            for (let i = random(3) === 0 ? 1 + random(3) : 0; i > 0; i--) table.push(pick(titles));
+            const real = table.length;
+            table.push(heading);
+            const count = 2 + random(5);
+            for (let i = 0; i < count; i++) table.push(heading.map((_, column) => (column === 0 ? `v${i}` : pick(values))));
+            const rows = new Map(table.map((line, row) => [row, new Map(line.map((value, column) => [column, { t: 's', v: value } as never]))]));
+            const column = random(heading.length);
+            const letter = String.fromCharCode(65 + column);
+            const wanted = random(2) === 0 ? letter : `column ${letter}`;
+            const shownTable = JSON.stringify({ table: table.slice(0, real + 3), wanted });
+            const result = findColumn(rows, wanted);
+            if ('row' in result) {
+                expect({ row: result.row, column: result.column }, shownTable).toEqual({ row: real, column });
+                decided += 1;
+            }
+            // Their answer is always used
+            expect(findColumn(rows, wanted, real + 1), shownTable).toEqual({ row: real, column });
+        }
+        expect(decided).toBeGreaterThan(300);
+    });
 });
 
 describe('a sheet with no row of column names', () => {
@@ -249,6 +284,79 @@ describe('a sheet with no row of column names', () => {
             const rows = new Map(table.map((line, row) => [row, new Map(line.map((value, column) => [column, (typeof value === 'number' ? { t: 'n', v: value, w: String(value) } : { t: 's', v: value }) as never]))]));
             for (const wanted of ['A', 'B', String(table[0][0]), undefined]) expect(findColumn(rows, wanted), JSON.stringify(table.slice(0, 3))).toMatchObject({ none: true });
         }
+    });
+
+    it('never takes a row of data as the column names, asked by letter, over made-up sheets of text alone', () => {
+        let seed = 9;
+        const random = (below: number): number => {
+            seed = (seed * 48271) % 2147483647;
+            return seed % below;
+        };
+        const values = ['Kuwait', 'Dubai', 'Basra', 'Sara', 'sara@example.test', 'Team A', 'Block B', 'N/A', 'open', 'B', 'C'];
+        for (let round = 0; round < 1000; round++) {
+            const width = 2 + random(4);
+            const table = Array.from({ length: 2 + random(8) }, () => Array.from({ length: width }, () => values[random(values.length)]));
+            const rows = new Map(table.map((line, row) => [row, new Map(line.map((value, column) => [column, { t: 's', v: value } as never]))]));
+            const column = random(width);
+            const letter = String.fromCharCode(65 + column);
+            const shownTable = JSON.stringify({ table, letter });
+            for (const wanted of [letter, letter.toLowerCase(), `column ${letter}`]) {
+                const result = findColumn(rows, wanted);
+                // A row 1 holding the letter itself is a heading of that name, or is asked about
+                if (table[0].includes(letter)) continue;
+                expect(result, shownTable).toMatchObject({ none: true });
+                expect(findColumn(rows, wanted, 0), shownTable).toEqual({ row: -1, column });
+            }
+        }
+    });
+});
+
+describe('a column asked by its letter', () => {
+    const by = async (rows: Rows, column: string) => made(await run(sheet(rows), split(column))).facts.column;
+
+    it.each(['B', 'b', 'column B', 'Column  B'])('is that column, not a heading with the letter in it: %s', async (column) => {
+        expect(await by([['Number', 'City', 'Qty'], [1, 'Kuwait', 5], [2, 'Dubai', 6]], column)).toBe('City');
+    });
+
+    it.each(['A', 'column A'])('is that column, with no question about the headings that have the letter: %s', async (column) => {
+        expect(await by([['Order', 'Date', 'Client', 'Amount'], ['O1', 'May', 'Acme', 5], ['O2', 'June', 'Beta', 6]], column)).toBe('Order');
+    });
+
+    it('gives way to a heading that is exactly the letter', async () => {
+        for (const column of ['B', 'b']) expect(await by([['Code', 'City', 'B'], ['x', 'Kuwait', 'u'], ['y', 'Dubai', 'v']], column)).toBe('B');
+    });
+
+    const towns: Rows = [['Dubai', 'Sara'], ['Kuwait', 'Ann'], ['Cairo', 'Lee'], ['Kuwait', 'Tom']];
+    const contacts: Rows = [['Sara Ali', 'sara@example.test', 'Kuwait'], ['Ann Lee', 'ann@example.test', 'Dubai'], ['Tom Cole', 'tom@example.test', 'Cairo']];
+    const addresses: Rows = [['Sara Ali', 'Flat No 4', 'Kuwait'], ['Ann Lee', 'Flat No 9', 'Dubai'], ['Tom Cole', 'Villa', 'Cairo']];
+
+    it.each<[string, Rows, string, string]>([
+        ['text alone', towns, 'B', 'B'],
+        ['text alone', towns, 'column B', 'B'],
+        ['text alone', towns, 'A', 'A'],
+        ['contacts', contacts, 'C', 'C'],
+        ['contacts', contacts, 'column C', 'C'],
+        ['an address with a number in it', addresses, 'C', 'C'],
+    ])('asks about row 1 when there are no column names: %s, %s', async (_name, rows, column, letter) => {
+        const book = sheet(rows);
+        expect(await run(book, split(column))).toMatchObject({ status: 'ask', about: 'row', none: true, options: [expect.objectContaining({ row: 1 })] });
+        const without = made(await run(book, { op: 'split', column, headerRow: 0 } as never));
+        expect(without.facts).toMatchObject({ column: letter, noHeadings: true });
+        // Saying row 1 has the names is used too
+        const at = letter.charCodeAt(0) - 65;
+        expect(made(await run(book, { op: 'split', column, headerRow: 1 } as never)).facts.column).toBe(rows[0][at]);
+    });
+
+    it('is not looked for inside the words further down', async () => {
+        expect(await by([['Item code', 'City'], ['i1', 'Beirut'], ['i2', 'Basra']], 'B')).toBe('City');
+    });
+
+    it('is not a column name where it is a grade that comes again', async () => {
+        expect(await by([['Student ID', 'Grade'], ['s1', 'B'], ['s2', 'A'], ['s3', 'B']], 'B')).toBe('Grade');
+    });
+
+    it('asks which row under a title over a lone column', async () => {
+        expect(await run(sheet([['Clients'], ['Client'], ['Acme'], ['Beta']]), split('A'))).toMatchObject({ status: 'ask', about: 'row', options: [{ row: 1 }, { row: 2 }] });
     });
 });
 

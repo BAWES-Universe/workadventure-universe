@@ -570,8 +570,14 @@ export function findColumn(
     const exactly = (row: number) => matching(row, (text, asked) => text === asked);
     const partly = (row: number) => matching(row, (text, asked) => text.includes(asked));
     const found = (row: number, columns: number[]): Header | { options: string[] } => (columns.length === 1 ? { row, column: columns[0] } : { options: labelled(row, columns) });
+    const asked = wanted?.trim() ?? '';
+    /**
+     * One bare letter, or letters said with the word "column", means the column of that letter and never a part of a heading's
+     * words ("b" is in "Number"). Two or three bare letters may well be such words ("Qty"), so they are looked for as words first.
+     */
+    const meansLetter = /^(?:[A-Z]|column\s+[A-Z]{1,3})$/i.test(asked);
     const letterColumn = (): number | null => {
-        const letters = /^(?:.*\(column |column )?([A-Z]{1,3})\)?$/i.exec(wanted?.trim() ?? '');
+        const letters = /^(?:.*\(column\s+|column\s+)?([A-Z]{1,3})\)?$/i.exec(asked);
         if (!letters) return null;
         let column = 0;
         for (const letter of letters[1].toUpperCase()) column = column * 26 + (letter.charCodeAt(0) - 64);
@@ -582,11 +588,18 @@ export function findColumn(
         const cell = column === null ? undefined : rows.get(row)?.get(column);
         return column !== null && cell && hasContent(cell) ? { row, column } : null;
     };
+    /** The columns of this row the asked words point to: a heading that is exactly those words always wins. */
+    const askedIn = (row: number): number[] => {
+        const exact = exactly(row);
+        if (exact.length) return exact;
+        if (!meansLetter) return partly(row);
+        const at = byLetter(row);
+        return at ? [at.column] : [];
+    };
     /** The column asked for, in the one row that holds the column names. */
     const inRow = (row: number): Header | { options: string[] } => {
-        if (!wanted?.trim()) return columnsOf(row);
-        const exact = exactly(row);
-        const columns = exact.length ? exact : partly(row);
+        if (!asked) return columnsOf(row);
+        const columns = askedIn(row);
         return columns.length ? found(row, columns) : byLetter(row) ?? columnsOf(row);
     };
 
@@ -646,6 +659,8 @@ export function findColumn(
         return answer;
     };
     const hasFigure = (row: number): boolean => filled(row).some(([, cell]) => isFigure(cell));
+    /** A cell of this row names an ID, a code and the like. With a digit in it, it is one ("Ref 12") and names nothing. */
+    const idName = (row: number): boolean => filled(row).some(([, cell]) => cell.t === 's' && ID_LIKE.test(shown(cell)) && !/\d/.test(shown(cell)));
     /**
      * This row reads like the rows under it: no word of it names a column of numbers, and it holds a figure above a column of
      * figures, or a word that comes again further down its own column.
@@ -685,7 +700,6 @@ export function findColumn(
     }
     if (second !== undefined && width(second) >= 2 && !same(second) && !hasFigure(second)) {
         const namesAColumnOfNumbers = filled(second).some(([column, cell]) => cell.t === 's' && !isPlaceholder(cell) && typedBelow(second, column));
-        const idName = (row: number): boolean => filled(row).some(([, cell]) => cell.t === 's' && ID_LIKE.test(shown(cell)) && !/\d/.test(shown(cell)));
         if (namesAColumnOfNumbers || (idName(second) && !idName(first))) shape.push(second);
     }
 
@@ -695,31 +709,50 @@ export function findColumn(
             .map((row) => ({ row: row + 1, names: names(row) })),
     });
 
-    // The first row may be data itself: they say whether it holds the column names, or that nothing does
-    const letter = letterColumn() !== null && /^[A-Z]{1,3}$/i.test(wanted?.trim() ?? '');
-    const namesShow = filled(first).some(([column, cell]) => cell.t === 's' && (ID_LIKE.test(shown(cell)) || typedBelow(first, column)));
-    const byLetterOnly = letter && !namesShow && !exactly(first).length && !partly(first).length;
+    /**
+     * A bare letter is also a common value (a grade, a block): a row holding it could be the column names only when none of its
+     * words stands anywhere else in its column, above or below, other than in a repeat of that row.
+     */
+    const mayBeNames = (row: number): boolean => {
+        if (!meansLetter) return true;
+        const cells = filled(row);
+        const repeats = (other: number): boolean => width(other) === cells.length && cells.every(([column, cell]) => rows.get(other)?.get(column)?.v === cell.v);
+        return !hasFigure(row) && !cells.some(([column, cell]) => cell.t === 's' && !isPlaceholder(cell) && all.some(([other, line]) => other !== row && line.get(column)?.v === cell.v && !repeats(other)));
+    };
+
+    // The first row may be data itself: they say whether it holds the column names, or that nothing does. A letter names no
+    // heading, so unless row 1 shows that it is column names, a column asked by letter is such a case
+    const namesShow = idName(first) || filled(first).some(([column, cell]) => cell.t === 's' && typedBelow(first, column));
+    const byLetterOnly = !namesShow && !exactly(first).length && (meansLetter || (/^[A-Z]{2,3}$/i.test(asked) && !partly(first).length));
     if (searched.length > 1 && !single && (readsAsData(first) || byLetterOnly)) {
-        const others = [...shape, ...(wanted?.trim() ? after.filter((row) => exactly(row).length > 0 && !hasFigure(row)) : [])];
+        const others = [...shape, ...(asked ? after.filter((row) => exactly(row).length > 0 && !hasFigure(row) && mayBeNames(row)) : [])];
         return { ...ask(others), none: true };
     }
 
-    if (!wanted?.trim()) {
+    if (!asked) {
         // A lone column may sit under a one-line title
         if (single && searched.length >= 3 && !same(second)) return ask([second]);
         return shape.length ? ask(shape) : columnsOf(first);
     }
 
     const exact = exactly(first);
-    const mine = exact.length ? exact : partly(first);
+    const mine = askedIn(first);
     // A wide first row that names a column of numbers is the headings: a row holding such a number is data, whatever words it has
     const firstIsSure = width(first) >= 3 && covers(first) && filled(first).some(([column]) => typedBelow(first, column));
     const isData = (row: number): boolean => firstIsSure && filled(row).some(([column, cell]) => cell.t !== 's' && !isYear(cell) && typedBelow(first, column));
     const others = after.filter((row) => !same(row) && (single || width(row) >= 2) && !isData(row));
-    const named = others.filter((row) => exactly(row).length > 0);
+    const named = others.filter((row) => exactly(row).length > 0 && mayBeNames(row));
     // The word inside a longer name further down. When the first row has the exact name, only near the top or after a blank line
     const holding = (row: number) => matching(row, (text, asked) => startsAWord(text, asked) && readsLikeHeading(text));
-    const holders = new Map(others.map((row) => [row, holding(row)] as const).filter(([, columns]) => columns.length > 0));
+    // A letter is no word to look for inside longer names
+    const holders = new Map((meansLetter ? [] : others).map((row) => [row, holding(row)] as const).filter(([, columns]) => columns.length > 0));
+    // A lone column asked by letter may sit under a one-line title, as when no column is named
+    if (meansLetter && !exact.length && single && searched.length >= 3 && !same(second) && !hasFigure(second)) shape.push(second);
+    // Nor is there a name to find under a narrow title, so an ID name just under it is asked about even when row 1 has one too
+    if (meansLetter && !exact.length && width(first) <= 2) {
+        const below = after.slice(0, TITLE_WINDOW).find((row) => width(row) >= 2 && !same(row) && idName(row) && mayBeNames(row));
+        if (below !== undefined) shape.push(below);
+    }
     const times = new Map<number, number>();
     for (const columns of holders.values()) for (const column of columns) times.set(column, (times.get(column) ?? 0) + 1);
     const headingish = (row: number): boolean => filled(row).every(([, cell]) => isYear(cell) || (cell.t === 's' && readsLikeHeading(shown(cell)) && !/\d/.test(shown(cell))));
