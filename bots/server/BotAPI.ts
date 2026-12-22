@@ -269,7 +269,15 @@ export interface BotAPIOptions {
      * Brings a guest's chat with the Brick for guests into the signed-in person's own Brick (game #1997): `chatId` is the
      * person's chat address, already checked to be theirs, and `botId` already checked to be their own Brick.
      */
-    carryGuestChat?: (botId: string, chatId: string, carryId: string, lines: GuestChatNote[], part?: CarriedPart | null) => Promise<'sent' | 'already' | 'wait' | 'not_brick'>;
+    carryGuestChat?: (
+        botId: string,
+        chatId: string,
+        carryId: string,
+        lines: GuestChatNote[],
+        part?: CarriedPart | null,
+        /** Whether Orbit handed this guest's chat to this person: a saved greeting is taken back only then. */
+        handed?: () => Promise<boolean>
+    ) => Promise<'sent' | 'already' | 'wait' | 'not_brick'>;
     /** Whether a guest's chat may be brought into this bot (the one Brick everyone gets, not deleted): asked before anything is copied. */
     carryBrick?: (botId: string) => Promise<boolean>;
     /**
@@ -1276,7 +1284,10 @@ export class BotAPI {
                 const kept = copy
                     ? await copyCarriedMedia(carryId, read, copy)
                     : read.map((line) => (line.media ? { ...line, media: line.media.map(({ receipt: _r, ...one }) => ({ ...one, gone: true as const })) } : line));
-                const result = await this.carryGuestChat(botId, chatId, carryId, kept, part);
+                // The words are taken on the session alone; taking a saved greeting back for them needs Orbit's hand-over too
+                const userUuid = req.sessionUuid;
+                const handed = copy ? copy.handed : () => this.adminApiService.guestChatHandedTo(carryId, userUuid);
+                const result = await this.carryGuestChat(botId, chatId, carryId, kept, part, handed);
                 if (result === 'not_brick') {
                     res.status(403).json({ error: 'Not your Brick', code: 'not_allowed' });
                     return;

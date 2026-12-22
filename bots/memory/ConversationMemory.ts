@@ -17,8 +17,26 @@ import { birthdayDateIn, birthdayIsToday, DISLIKE_LABEL, dislikeLabel, nameIn, p
 const MAX_DISLIKES = 10;
 import { copyHeard, heardAlso, heardByBoth, mayUse, nothingSaid, type Heard, type MemoryView } from './Heard';
 
-/** Most direct chats whose greeting is remembered as settled, per person. */
+/** Most direct chats whose greeting is remembered, per person. */
 const OPENING_ROOMS_KEPT = 8;
+
+/**
+ * What is known of each direct chat's saved greeting, by room: `after` is the time of the last line said with this person before
+ * the chat's first turn (where its greeting belongs), and `done` that nothing more is to be looked up. Only ever added to, so any
+ * two copies of a person's memory join the same way in any order (`joinOpenings`), and none of them can undo what another knows.
+ */
+export type Openings = Record<string, { after: number; done?: true }>;
+
+export function joinOpenings(...copies: Array<Openings | undefined>): Openings | undefined {
+    const joined = new Map<string, Openings[string]>();
+    for (const copy of copies) {
+        for (const [roomId, one] of Object.entries(copy ?? {})) {
+            const seen = joined.get(roomId);
+            joined.set(roomId, { after: Math.min(seen?.after ?? one.after, one.after), ...(seen?.done || one.done ? { done: true as const } : {}) });
+        }
+    }
+    return joined.size ? Object.fromEntries([...joined].slice(-OPENING_ROOMS_KEPT)) : undefined;
+}
 
 /** Recent messages a reply reads until Orbit serves the bot's own number: the recommended "Messages it remembers". */
 const DEFAULT_HISTORY_WINDOW = 20;
@@ -94,10 +112,8 @@ export interface RelationshipContext {
     firstMet: number;           // Timestamp of first conversation
     lastMet: number;            // Timestamp of last conversation
     totalConversations: number; // Number of conversations
-    /** Direct chats (rooms) whose saved greeting is settled: it was put in, or the chat was seen to have none. A chat the person replaced by another is not settled by its predecessor. */
-    openingRooms?: string[];
-    /** The direct chat whose saved greeting could not be looked up when its message came: that chat looks it up again until it is known. */
-    helloOwedRoom?: string;
+    /** The saved greeting of each direct chat (room). A chat the person replaced by another has its own entry. */
+    openings?: Openings;
     totalMessages: number;      // Total messages exchanged
     importantEvents: Array<{    // Significant events in relationship
         event: string;
@@ -1124,22 +1140,21 @@ export class ConversationMemory {
     }
 
     /**
-     * Puts a Brick's saved greeting in as the first line of its direct chat, before anything the person said, without counting it as a
-     * conversation or a meeting (the turn that follows decides that). Kept once; skipped when it is already the first line, or when it
-     * would be older than anything a reply reads.
+     * Puts a Brick's saved greeting in where it was said: after what had been said with this person before that chat's first turn
+     * (`after`), and before everything since, without counting it as a conversation or a meeting (the turn that follows decides
+     * that). Like any line it drops off when the history is full of newer ones.
      */
-    restoreOpening(botId: string, playerId: number, words: string, spaceName: string, atEnd = false): void {
+    restoreOpening(botId: string, playerId: number, words: string, spaceName: string, after: number): void {
         const memory = this.getOrCreateMemory(botId, playerId);
         const message = this.hiddenBotMessage(words);
         const history = memory.conversationHistory;
-        const first = atEnd ? -1 : history.findIndex((line) => line.spaceName === spaceName);
-        if (first >= 0 && history[first].sender === 'bot' && history[first].message === message) return;
-        if (first >= 0 && history.length >= this.historyLimit(botId)) return;
-        // `atEnd`: a chat that came after other talk with this person (a replacement for a closed one): its greeting is the newest line, not the oldest
-        const at = first >= 0 ? first : history.length;
-        const timestamp = first >= 0 ? history[first].timestamp - 1 : Date.now();
+        const found = history.findIndex((line) => line.timestamp > after);
+        const next = history[found];
+        // Kept once: it is already what was said first after that point
+        if (next && next.sender === 'bot' && next.spaceName === spaceName && next.message === message) return;
+        const timestamp = Math.max(after + 1, next ? next.timestamp - 1 : Date.now());
         const heard = this.heardIn(botId, playerId, spaceName, 'bot');
-        history.splice(at, 0, { message, sender: 'bot', timestamp, spaceName, ...(heard ? { heard } : {}) });
+        history.splice(next ? found : history.length, 0, { message, sender: 'bot', timestamp, spaceName, ...(heard ? { heard } : {}) });
         const keep = this.historyLimit(botId);
         while (history.length > keep) history.shift();
         memory.lastUpdated = Date.now();
@@ -1147,26 +1162,26 @@ export class ConversationMemory {
 
     /** Whether the saved greeting of this direct chat (room) is settled. A chat's greeting is only ever settled by a look at that chat. */
     openingSettled(botId: string, playerId: number, roomId: string): boolean {
-        return this.getMemory(botId, playerId)?.relationship?.openingRooms?.includes(roomId) === true;
+        return this.getMemory(botId, playerId)?.relationship?.openings?.[roomId]?.done === true;
     }
 
-    /** Whether this chat's own look-up failed before (its greeting goes in before the person's first words, not after the chat before it). */
+    /** Whether this chat's own look-up failed before, so it is still to be made. */
     helloOwedIn(botId: string, playerId: number, roomId: string): boolean {
-        return this.getMemory(botId, playerId)?.relationship?.helloOwedRoom === roomId;
+        const known = this.getMemory(botId, playerId)?.relationship?.openings?.[roomId];
+        return !!known && !known.done;
+    }
+
+    /** Where this chat's greeting belongs: as noted at its first turn, or after everything said so far when this is that turn. */
+    openingAfter(botId: string, playerId: number, roomId: string): number {
+        const memory = this.getMemory(botId, playerId);
+        return memory?.relationship?.openings?.[roomId]?.after ?? memory?.conversationHistory?.at(-1)?.timestamp ?? 0;
     }
 
     /** What a look at this chat's saved greeting came to: settled (put in, or none there) or owed (the look could not be made, so it is made again). */
-    setOpening(botId: string, playerId: number, roomId: string, state: 'settled' | 'owed'): void {
-        const memory = this.getOrCreateMemory(botId, playerId);
-        const relationship = memory.relationship;
-        if (state === 'owed') {
-            relationship.helloOwedRoom = roomId;
-            return;
-        }
-        if (relationship.helloOwedRoom === roomId) delete relationship.helloOwedRoom;
-        const rooms = (relationship.openingRooms ?? []).filter((one) => one !== roomId);
-        rooms.push(roomId);
-        relationship.openingRooms = rooms.slice(-OPENING_ROOMS_KEPT);
+    setOpening(botId: string, playerId: number, roomId: string, state: 'settled' | 'owed', after = this.openingAfter(botId, playerId, roomId)): void {
+        const relationship = this.getOrCreateMemory(botId, playerId).relationship;
+        // A new object, never changed in place: copies of a memory share it
+        relationship.openings = joinOpenings(relationship.openings, { [roomId]: state === 'settled' ? { after, done: true } : { after } });
     }
 
     /**

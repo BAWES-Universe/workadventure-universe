@@ -505,7 +505,7 @@ describe("A guest's chat, brought along when they sign in", () => {
 
     describe('POST /api/bots/:botId/carried-chat', () => {
         const SESSION = `orb_sess_v2_${'a'.repeat(64)}`;
-        const adminApiService = { validateSessionToken: vi.fn(), checkDmAccess: vi.fn() };
+        const adminApiService = { validateSessionToken: vi.fn(), checkDmAccess: vi.fn(), guestChatHandedTo: vi.fn() };
         const carryGuestChat = vi.fn();
         let server: Server;
         let base: string;
@@ -545,13 +545,24 @@ describe("A guest's chat, brought along when they sign in", () => {
             expect(response.status).toBe(200);
             expect(await response.json()).toEqual({ result: 'sent' });
             expect(adminApiService.checkDmAccess).toHaveBeenCalledWith(BRICK, ALICE);
-            expect(carryGuestChat).toHaveBeenCalledWith(BRICK, ALICE, GUEST, [...LINES], null);
+            expect(carryGuestChat).toHaveBeenCalledWith(BRICK, ALICE, GUEST, [...LINES], null, expect.any(Function));
+        });
+
+        it("hands on Orbit's own answer about whose guest chat this is, asked only when it is needed", async () => {
+            vi.stubEnv('SECRET_KEY', '');
+            adminApiService.guestChatHandedTo.mockResolvedValue(false);
+            await carry(body);
+            expect(adminApiService.guestChatHandedTo).not.toHaveBeenCalled();
+            const handed = carryGuestChat.mock.calls[0][5] as () => Promise<boolean>;
+            expect(await handed()).toBe(false);
+            expect(adminApiService.guestChatHandedTo).toHaveBeenCalledWith(GUEST, 'uuid-alice');
+            vi.unstubAllEnvs();
         });
 
         it('brings a part of a chat carried in parts with its place, and refuses a part that is not one', async () => {
             const named = LINES.map((line, index) => ({ ...line, id: `1.${index}` }));
             expect((await carry({ ...body, lines: named, part: { from: 0, to: 2, last: true } })).status).toBe(200);
-            expect(carryGuestChat).toHaveBeenLastCalledWith(BRICK, ALICE, GUEST, named, { from: 0, to: 2, last: true });
+            expect(carryGuestChat).toHaveBeenLastCalledWith(BRICK, ALICE, GUEST, named, { from: 0, to: 2, last: true }, expect.any(Function));
             for (const part of [{ from: 2, to: 2, last: true }, { from: -1, to: 2, last: true }, { from: 0, to: 2 }, 'all']) {
                 expect((await carry({ ...body, part })).status).toBe(400);
             }

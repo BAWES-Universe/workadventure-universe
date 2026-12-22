@@ -278,12 +278,12 @@ export interface MatrixDmBridgeDeps {
         /** Lets the claim go, only while it is still the invite's. */
         releaseDirectChat?(botId: string, matrixUserId: string, token?: string): Promise<void>;
         /**
-         * Where a part of a carried guest chat was written, shared by every bot server and kept past a restart, so a retry finishes in that room and
-         * never writes the part into another one. Strict: throws while the store is down.
+         * Where a part of a carried guest chat goes, shared by every bot server and kept past a restart, so a retry finishes in that room and
+         * never writes the part into another one. Only ever added to (see `BotRegistry.claimCarry`). Strict: throws while the store is down.
          */
-        rememberCarriedIn?(key: string, roomId: string, phase: 'sending' | 'written'): Promise<void>;
-        getCarriedIn?(key: string): Promise<{ roomId: string; phase: 'sending' | 'written' } | null>;
-        forgetCarriedIn?(key: string): Promise<void>;
+        claimCarry?(key: string, roomId: string): Promise<string>;
+        markCarried?(key: string): Promise<void>;
+        getCarriedIn?(key: string): Promise<CarryRecord | null>;
     };
     /** The cards of tools that ask first (#1657). Without it taps are ignored and nothing waits. */
     approvals?: MatrixDmApprovals;
@@ -636,6 +636,8 @@ export function carriedWords(line: GuestChatNote): string {
 
 /** How many hand-overs of a guest's chat are remembered as brought, so one is never brought twice. */
 const CARRIED_CHATS_MAX = 5000;
+/** The room a part of a carried chat goes to, and whether it is known to be in it. */
+type CarryRecord = { roomId: string; written: boolean };
 /** An answer made in nearby chat waits this long for its person's direct chat to be known, and no more than these at once (#1993). */
 const NEARBY_ANSWER_WAIT_MS = 2 * 60 * 60 * 1000;
 const NEARBY_ANSWERS_PER_CHAT = 10;
@@ -785,8 +787,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
     private directChatClaims = new Map<string, { until: number; token: string }>();
     /** The hand-overs of a guest's chat already brought into a chat (#1997), so one is never brought twice. */
     private carriedChats = new Set<string>();
-    /** Parts of a carried chat that went (or are going) to a room and are not finished: the room, until the greeting clean-up is done. Also kept in the shared store when there is one. */
-    private carriedIn = new Map<string, { roomId: string; phase: 'sending' | 'written' }>();
+    /** Where the parts of carried chats went (or were going): the same records as the shared store's, and the only ones without it. */
+    private carriedIn = new Map<string, CarryRecord>();
     /** The hand-overs being brought right now, so an ask that comes meanwhile waits for how that ends. */
     private carrying = new Map<string, Promise<'sent' | 'wait'>>();
     /** Bots Orbit last said don't exist: how many times in a row, and when that was last counted. */
@@ -1269,7 +1271,15 @@ export class MatrixDmBridge implements MatrixEventHandler {
      * person's and that the bot is their own Brick. `carryId` is the guest id Orbit handed over, so one hand-over is brought once
      * however many times a device asks. `wait` when the chat is not there yet: the device asks again in a moment.
      */
-    async carryGuestChat(botId: string, matrixUserId: string, carryId: string, lines: GuestChatNote[], part?: CarriedPart | null): Promise<'sent' | 'already' | 'wait'> {
+    async carryGuestChat(
+        botId: string,
+        matrixUserId: string,
+        carryId: string,
+        lines: GuestChatNote[],
+        part?: CarriedPart | null,
+        /** Whether Orbit handed this guest's chat to this person: asked only before a saved greeting is taken back for it. */
+        handed?: () => Promise<boolean>
+    ): Promise<'sent' | 'already' | 'wait'> {
         if (botIdFromMatrixId(this.config.domain, matrixUserId)) return 'wait';
         // A chat carried in parts (plan v3 section 7): each part is its own message, said once however often it is asked
         const key = `${MatrixDmBridge.pair(botId, matrixUserId)}|${carryId}${part ? `|${part.from}-${part.to}` : ''}`;
@@ -1278,7 +1288,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
         // and says "already" only if it was sent (a device is told to drop its copy on "already", so it must be there)
         const inFlight = this.carrying.get(key);
         if (inFlight) return (await inFlight) === 'sent' ? 'already' : 'wait';
-        const sending = this.sendCarried(botId, matrixUserId, carryId, lines, part ?? null, key);
+        const sending = this.sendCarried(botId, matrixUserId, carryId, lines, part ?? null, key, handed);
         this.carrying.set(key, sending);
         try {
             const result = await sending;
@@ -1292,32 +1302,33 @@ export class MatrixDmBridge implements MatrixEventHandler {
         }
     }
 
-    private async sendCarried(botId: string, matrixUserId: string, carryId: string, lines: GuestChatNote[], part: CarriedPart | null, key: string): Promise<'sent' | 'wait'> {
+    private async sendCarried(
+        botId: string,
+        matrixUserId: string,
+        carryId: string,
+        lines: GuestChatNote[],
+        part: CarriedPart | null,
+        key: string,
+        handed?: () => Promise<boolean>
+    ): Promise<'sent' | 'wait'> {
         const bot = this.botUserId(botId);
         // A part that already went to a room finishes in THAT room, never anywhere else: if the person has opened another chat with this Brick
         // since, the part is not written to it (that would be a hand-over nobody decided on). The room is kept in the shared store, so this holds
         // on another bot server and after a restart too. A store that cannot be read says nothing about it: the device asks again.
-        let bound: { roomId: string; phase: 'sending' | 'written' } | null;
+        let bound: CarryRecord | null;
         try {
             bound = await this.carriedRoom(key);
         } catch {
             return 'wait';
         }
-        let roomId: string | undefined;
+        let roomId = bound?.roomId;
         if (bound) {
             const theirs = await this.isOnlyTheTwoOf(botId, matrixUserId, bound.roomId);
             if (theirs === null) return 'wait';
-            if (theirs) {
-                if (bound.phase === 'written') return this.finishCarry(botId, matrixUserId, bound.roomId, key);
-                roomId = bound.roomId;
-            } else if (bound.phase === 'written') {
-                // Accepted there, and that chat is closed or no longer theirs alone: nothing left to clean up, and it is not moved to another chat
-                await this.unbindCarry(key);
-                return 'sent';
-            } else {
-                // Never written: a chat that is no longer theirs is not where it goes now
-                await this.unbindCarry(key);
-            }
+            // Known to be in that chat, which is closed or no longer theirs alone: done, and it is not moved to another chat. Not known:
+            // the homeserver may still have taken it (a lost answer, a record that could not be updated), so it is neither dropped nor moved
+            if (!theirs) return bound.written ? 'sent' : 'wait';
+            if (bound.written) return this.finishCarry(botId, matrixUserId, bound.roomId, handed);
         }
         if (!roomId) {
             const known = await this.lookUpDirectRoom(botId, matrixUserId);
@@ -1328,14 +1339,6 @@ export class MatrixDmBridge implements MatrixEventHandler {
         // The same transaction id for every try of this hand-over (of this part): a try that failed after the homeserver had taken
         // the message is not sent twice. Past the homeserver's memory of it, the game still draws a named line once
         const txnId = createHash('sha256').update(`guest-chat|${botId}|${matrixUserId}|${carryId}${part ? `|${part.from}-${part.to}` : ''}`).digest('hex');
-        // Who is in the room is looked at again right before each part goes: someone may have joined since it was looked at
-        if (!this.stillTheirs(roomId, bot, matrixUserId)) return 'wait';
-        // The room is written down BEFORE the part goes: whatever happens next (a restart, another server taking the retry), the retry knows where it was going
-        try {
-            await this.bindCarry(key, roomId, 'sending');
-        } catch {
-            return 'wait';
-        }
         const chat = roomId;
         // The receipt names the upload for the bot server only; it never goes into the chat
         const carried = lines.map((line) => (line.media ? { ...line, media: line.media.map(({ receipt: _receipt, ...one }) => one) } : line));
@@ -1345,40 +1348,45 @@ export class MatrixDmBridge implements MatrixEventHandler {
         let written = false;
         await this.say(botId, async () => {
             if (!this.stillTheirs(chat, bot, matrixUserId)) return;
+            // Written down as the request starts, so a record means the homeserver may have the part. A store that cannot take it, or
+            // another bot server that claimed a different chat first, sends nothing here: the next ask reads the record
+            const claimed = await this.claimCarry(key, chat).catch(() => null);
+            if (claimed !== chat || !this.stillTheirs(chat, bot, matrixUserId)) return;
             await this.client.sendMessage(bot, chat, content, txnId);
             written = true;
         });
-        if (!written) {
-            await this.unbindCarry(key);
-            return 'wait';
-        }
+        if (!written) return 'wait';
         try {
-            await this.bindCarry(key, chat, 'written');
+            await this.markCarried(key, chat);
         } catch {
-            // The part is in; the record still says "sending", so a retry writes it again to the same room under the same transaction id (nothing twice)
+            // The part is in; the record does not say so yet, so a retry writes it again to the same room under the same transaction id (nothing twice)
             return 'wait';
         }
-        return this.finishCarry(botId, matrixUserId, chat, key);
+        return this.finishCarry(botId, matrixUserId, chat, handed);
     }
 
-    private async carriedRoom(key: string): Promise<{ roomId: string; phase: 'sending' | 'written' } | null> {
+    private async carriedRoom(key: string): Promise<CarryRecord | null> {
         const here = this.carriedIn.get(key);
-        if (here) return here;
-        const kept = (await this.deps.rooms?.getCarriedIn?.(key)) ?? null;
-        if (kept) this.carriedIn.set(key, kept);
-        return kept;
+        if (here?.written) return here;
+        // Not known to be written here: another bot server may have got further
+        return (await this.deps.rooms?.getCarriedIn?.(key)) ?? here ?? null;
     }
 
-    private async bindCarry(key: string, roomId: string, phase: 'sending' | 'written'): Promise<void> {
-        await this.deps.rooms?.rememberCarriedIn?.(key, roomId, phase);
-        this.carriedIn.set(key, { roomId, phase });
+    /** The room this part belongs to: the one given, unless one was claimed before. */
+    private async claimCarry(key: string, roomId: string): Promise<string> {
+        const claimed = (await this.deps.rooms?.claimCarry?.(key, roomId)) ?? this.carriedIn.get(key)?.roomId ?? roomId;
+        if (!this.carriedIn.has(key)) this.keepCarry(key, { roomId: claimed, written: false });
+        return claimed;
+    }
+
+    private async markCarried(key: string, roomId: string): Promise<void> {
+        await this.deps.rooms?.markCarried?.(key);
+        this.keepCarry(key, { roomId, written: true });
+    }
+
+    private keepCarry(key: string, record: CarryRecord): void {
+        this.carriedIn.set(key, record);
         if (this.carriedIn.size > CARRIED_CHATS_MAX) this.carriedIn.delete(this.carriedIn.keys().next().value!);
-    }
-
-    private async unbindCarry(key: string): Promise<void> {
-        this.carriedIn.delete(key);
-        // Left in the store at worst: it runs out by itself, and a part that is still unfinished finishes in the same room
-        await this.deps.rooms?.forgetCarriedIn?.(key).catch(() => undefined);
     }
 
     /**
@@ -1387,19 +1395,21 @@ export class MatrixDmBridge implements MatrixEventHandler {
      * A greeting that commits after this read finds the carried words ahead of it and takes itself back (`saveOpening`). If this cannot
      * be done the part is not acknowledged: the device asks again, and this finishes in the same room (the same transaction id sends nothing twice).
      */
-    private async finishCarry(botId: string, matrixUserId: string, roomId: string, key: string): Promise<'sent' | 'wait'> {
+    private async finishCarry(botId: string, matrixUserId: string, roomId: string, handed?: () => Promise<boolean>): Promise<'sent' | 'wait'> {
         const bot = this.botUserId(botId);
         // A room that is no longer theirs alone (closed, joined by someone, cleared) has nothing left to clean up, and the part is not moved to another room
         if (this.stillTheirs(roomId, bot, matrixUserId)) {
             try {
-                await withdrawOpening(this.client, { bot, roomId, alone: () => this.stillTheirs(roomId, bot, matrixUserId) }, (eventId, txn) =>
-                    this.client.redactEvent(bot, roomId, eventId, txn, 'The chat from before signing in comes first')
+                await withdrawOpening(
+                    this.client,
+                    { bot, roomId, alone: () => this.stillTheirs(roomId, bot, matrixUserId) },
+                    (eventId, txn) => this.client.redactEvent(bot, roomId, eventId, txn, 'The chat from before signing in comes first'),
+                    handed
                 );
             } catch {
                 return 'wait';
             }
         }
-        await this.unbindCarry(key);
         return 'sent';
     }
 
@@ -3044,7 +3054,12 @@ export class MatrixDmBridge implements MatrixEventHandler {
             const reply = await this.deps.reply(botId, person, text, attachments, {
                 roomId: event.room_id,
                 savedHello: config.brick && !user.isGuest && (!config.brick.ownerUuid || config.brick.ownerUuid === user.uuid)
-                    ? () => readOpening(this.client, { bot: botUserId, roomId: event.room_id, alone: () => this.stillTheirs(event.room_id, botUserId, event.sender) })
+                    ? () =>
+                          readOpening(
+                              this.client,
+                              { bot: botUserId, roomId: event.room_id, alone: () => this.stillTheirs(event.room_id, botUserId, event.sender) },
+                              (eventId, txn) => this.client.redactEvent(botUserId, event.room_id, eventId, txn, 'The first message was already there')
+                          )
                     : undefined,
                 ...(event.event_id ? { eventId: event.event_id } : {}),
                 // The moment of consent a start key carries (GPT's seventh and eighth notes, A2): the event's own time, and nothing else. An event with no time of its own, or one kept for a

@@ -20,6 +20,9 @@ const BRICK_CHANGED_CHANNEL = 'bots:brick-changed';
 function answeredKey(botId: string, roomId: string, sender: string, group: string): string {
     return `bots:matrix:dm-send-answered:${botId}:${roomId}:${sender}:${sendGroupOf(group) ?? ''}`;
 }
+/** How long the record of where a carried part went is kept. */
+const CARRY_KEPT_MS = 365 * 24 * 60 * 60 * 1000;
+
 /**
  * Whether the connection can take a command now. `isOpen` stays true while node-redis reconnects, and a command sent then waits
  * in its queue (and so does whoever awaits it) until Redis is back, so only a connection that is ready counts as up.
@@ -313,38 +316,43 @@ export class BotRegistry {
     }
 
     /**
-     * Where a part of a carried guest chat was (or is being) written, kept for a week so a retry that reaches another bot server, or one that
-     * comes after a restart, finishes in that same room and never writes the part into a chat the person opened since. `phase`: `sending` (the
-     * write may or may not have happened: a retry writes it again under the same transaction id) or `written`. Strict: throws while a store that
-     * was in use is down, so the part is not written without this being written down. Without any shared store the bridge keeps it in memory only.
+     * Which room a part of a carried guest chat goes to, and whether it is known to have got there, so a retry that reaches another bot server,
+     * or one that comes after a restart, finishes in that same room and never writes the part into a chat the person opened since. Only ever added
+     * to: the first room claimed is the part's room for as long as the record is kept, nothing unclaims or moves it, and `written` is never taken
+     * away. So two servers finishing the same part at once cannot undo each other. Kept a year: a device keeps an unacknowledged chat that long
+     * and longer, and a record holds only a room id. Strict: throws while a store that was in use is down. Without any shared store the bridge
+     * keeps it in memory only.
      */
-    async rememberCarriedIn(key: string, roomId: string, phase: 'sending' | 'written'): Promise<void> {
+    async claimCarry(key: string, roomId: string): Promise<string> {
+        if (!isUp(this.redis)) {
+            if (this.sharedStoreSeen) throw new Error('The shared store is down');
+            return roomId;
+        }
+        const at = `bots:matrix:carried-in:${key}`;
+        await this.redis.hSetNX(at, 'room', roomId);
+        await this.redis.pExpire(at, CARRY_KEPT_MS);
+        return (await this.redis.hGet(at, 'room')) ?? roomId;
+    }
+
+    /** The part is in the room it was claimed for. */
+    async markCarried(key: string): Promise<void> {
         if (!isUp(this.redis)) {
             if (this.sharedStoreSeen) throw new Error('The shared store is down');
             return;
         }
-        await this.redis.set(`bots:matrix:carried-in:${key}`, `${phase}|${roomId}`, { PX: 7 * 24 * 60 * 60 * 1000 });
+        const at = `bots:matrix:carried-in:${key}`;
+        await this.redis.hSet(at, 'written', '1');
+        await this.redis.pExpire(at, CARRY_KEPT_MS);
     }
 
-    /** The room a part was written to and how far it got, or null when nothing is kept. Throws while a store that was in use is down: "none" would be a guess. */
-    async getCarriedIn(key: string): Promise<{ roomId: string; phase: 'sending' | 'written' } | null> {
+    /** The record of a part, or null when nothing is kept. Throws while a store that was in use is down: "none" would be a guess. */
+    async getCarriedIn(key: string): Promise<{ roomId: string; written: boolean } | null> {
         if (!isUp(this.redis)) {
             if (this.sharedStoreSeen) throw new Error('The shared store is down');
             return null;
         }
-        const kept = await this.redis.get(`bots:matrix:carried-in:${key}`);
-        const cut = kept?.indexOf('|') ?? -1;
-        if (!kept || cut < 0) return null;
-        const phase = kept.slice(0, cut);
-        return phase === 'sending' || phase === 'written' ? { roomId: kept.slice(cut + 1), phase } : null;
-    }
-
-    async forgetCarriedIn(key: string): Promise<void> {
-        if (!isUp(this.redis)) {
-            if (this.sharedStoreSeen) throw new Error('The shared store is down');
-            return;
-        }
-        await this.redis.del(`bots:matrix:carried-in:${key}`);
+        const kept = await this.redis.hGetAll(`bots:matrix:carried-in:${key}`);
+        return kept?.room ? { roomId: kept.room, written: kept.written === '1' } : null;
     }
 
     /**

@@ -237,7 +237,7 @@ let dmRoom: ((botId: string) => Promise<DmRoomLink | undefined>) | undefined;
 let saveBrickHello: ((botId: string, chatId: string, roomId: string, words: string, ownerUuid: string) => Promise<import('../matrix/BrickOpening').OpeningStatus>) | undefined;
 let directChat: ((botId: string, chatId: string) => Promise<DirectChatAnswer>) | undefined;
 let brickChanged: ((botId: string, ownerId: string) => boolean) | undefined;
-let carryGuestChat: ((botId: string, chatId: string, carryId: string, lines: GuestChatNote[], part?: CarriedPart | null) => Promise<'sent' | 'already' | 'wait' | 'not_brick'>) | undefined;
+let carryGuestChat: ((botId: string, chatId: string, carryId: string, lines: GuestChatNote[], part?: CarriedPart | null, handed?: () => Promise<boolean>) => Promise<'sent' | 'already' | 'wait' | 'not_brick'>) | undefined;
 let carryBrick: ((botId: string) => Promise<boolean>) | undefined;
 /** How often Orbit is asked to remove deleted Bricks whose days are over (#1996). Nothing depends on when it runs. */
 const BRICK_SWEEP_EVERY_MS = 60 * 60 * 1000;
@@ -380,9 +380,9 @@ async function setupMatrix(): Promise<void> {
         const config = await dmReplyService.getBotConfig(botId);
         return Boolean(config?.brick?.isDefault && !config.brick.deleted);
     };
-    carryGuestChat = async (botId, chatId, carryId, lines, part) => {
+    carryGuestChat = async (botId, chatId, carryId, lines, part, handed) => {
         if (!(await carryBrick!(botId))) return 'not_brick';
-        return bridge.carryGuestChat(botId, chatId, carryId, lines, part);
+        return bridge.carryGuestChat(botId, chatId, carryId, lines, part, handed);
     };
     brickSweepInterval = setInterval(() => void adminApiService.sweepBricks(), BRICK_SWEEP_EVERY_MS);
     brickSweepInterval.unref?.();

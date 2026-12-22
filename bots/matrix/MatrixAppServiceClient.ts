@@ -296,7 +296,10 @@ export class MatrixAppServiceClient {
             if (typeof end !== 'string' || end === '' || end === from) return found.reverse();
             from = end;
         }
-        throw new Error(`Matrix history of ${roomId} was not read to its beginning in ${MESSAGES_PAGE_CAP} pages`);
+        // Named, because asking again cannot change it: a caller that only tidies the start of a room may let it be
+        const tooLong = new Error(`Matrix history of ${roomId} was not read to its beginning in ${MESSAGES_PAGE_CAP} pages`);
+        tooLong.name = 'HistoryTooLong';
+        throw tooLong;
     }
 
     /** Upload bytes to the homeserver's media repository and return the mxc:// URI. */

@@ -59,4 +59,38 @@ describe('PersistentMemory: the greeting a chat still owes', () => {
         expect(memory.helloOwedIn(BOT, DM, '!other:matrix.test')).toBe(true);
         expect(memory.openingSettled(BOT, DM, ROOM)).toBe(true);
     });
+
+    it('keeps what a chat’s look came to when a fresher memory of the person (their chat on the map) is restored into it', () => {
+        const MAP = 7;
+        memory.setUserUuid(BOT, MAP, UUID, true);
+        memory.addMessage(BOT, MAP, 'on the map', 'person', 'world');
+        memory.setUserUuid(BOT, DM, UUID, true);
+        memory.addMessage(BOT, DM, 'hello there', 'person', 'matrix-dm');
+        // The map memory was there before the chat's greeting was settled, and is the fresher of the two afterwards
+        vi.advanceTimersByTime(1000);
+        memory.setOpening(BOT, DM, ROOM, 'settled');
+        memory.setOpening(BOT, DM, '!owed:matrix.test', 'owed');
+        vi.advanceTimersByTime(1000);
+        memory.addMessage(BOT, MAP, 'still on the map', 'person', 'world');
+        memory.setUserUuid(BOT, DM, UUID, true);
+        expect(memory.openingSettled(BOT, DM, ROOM)).toBe(true);
+        expect(memory.helloOwedIn(BOT, DM, '!owed:matrix.test')).toBe(true);
+        // The map chat's copy knows it too, so saving that one does not lose it
+        expect(memory.openingSettled(BOT, MAP, ROOM)).toBe(true);
+    });
+
+    it('keeps it when the only copy that knows is the one being restored into', () => {
+        const MAP = 7;
+        memory.setUserUuid(BOT, DM, UUID, true);
+        memory.addMessage(BOT, DM, 'hello there', 'person', 'matrix-dm');
+        memory.setOpening(BOT, DM, ROOM, 'settled');
+        vi.advanceTimersByTime(1000);
+        memory.setUserUuid(BOT, MAP, UUID, true);
+        memory.addMessage(BOT, MAP, 'on the map', 'person', 'world');
+        // A map copy and a snapshot that never heard of it
+        delete memory.getMemory(BOT, MAP)!.relationship.openings;
+        (memory as unknown as { loadedMemoriesByUuid: Map<string, unknown> }).loadedMemoriesByUuid.clear();
+        memory.setUserUuid(BOT, DM, UUID, true);
+        expect(memory.openingSettled(BOT, DM, ROOM)).toBe(true);
+    });
 });
