@@ -20,6 +20,8 @@
     let picks: DiscoverCard[] = [];
     let loading = false;
     let error: "offline" | "gone" | undefined;
+    // The card that did not open, so that Try again opens it rather than loading something else
+    let failedCard: DiscoverCard | undefined;
     let pages = 1;
     let scroll = 0;
     let turn = 0;
@@ -75,6 +77,7 @@
         const depth = more ? 1 : pages;
         loading = true;
         error = undefined;
+        failedCard = undefined;
         if (!more) {
             page = emptyPage();
             picks = [];
@@ -117,6 +120,11 @@
         scroll = 0;
         void read(false);
     }
+    function retry() {
+        if (error === "gone") select(fresh());
+        else if (failedCard) void open(failedCard);
+        else void read(!!page.next);
+    }
     function search() {
         select({ ...fresh(), search: input.trim() });
     }
@@ -128,6 +136,7 @@
         const request = turn;
         opening = true;
         error = undefined;
+        failedCard = undefined;
         remember();
         try {
             await openCard(card);
@@ -137,7 +146,10 @@
                 page.items = page.items.filter((item) => item.listingId !== card.listingId);
                 picks = picks.filter((item) => item.listingId !== card.listingId);
                 error = "gone";
-            } else error = "offline";
+            } else {
+                error = "offline";
+                failedCard = card;
+            }
         } finally {
             // eslint-disable-next-line require-atomic-updates -- A second tap returns until this open finishes.
             opening = false;
@@ -182,9 +194,7 @@
     {#if error}
         <div class="notice" role="alert">
             {words[error]}
-            <button type="button" on:click={() => (error === "gone" ? select(fresh()) : read(!!page.next))}
-                >{words.retry}</button
-            >
+            <button type="button" on:click={retry}>{words.retry}</button>
         </div>
     {/if}
     {#if home(query) && picks.length}

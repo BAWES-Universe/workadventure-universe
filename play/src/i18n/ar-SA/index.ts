@@ -27,8 +27,12 @@ import messageScreen from "./messageScreen";
 import say from "./say";
 import locate from "./locate";
 import dailyPublishing from "./dailyPublishing";
+import discover from "./discover";
+import discoverShare from "./discoverShare";
 
 const ar_SA = merge(en_US, {
+    discoverShare,
+    discover,
     dailyPublishing,
     area,
     audio,

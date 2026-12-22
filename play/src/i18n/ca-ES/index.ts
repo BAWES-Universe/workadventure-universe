@@ -22,8 +22,12 @@ import mapEditor from "./mapEditor";
 import externalModule from "./externalModule";
 import locate from "./locate";
 import dailyPublishing from "./dailyPublishing";
+import discover from "./discover";
+import discoverShare from "./discoverShare";
 
 const ca_ES = merge(en_US, {
+    discoverShare,
+    discover,
     dailyPublishing,
     audio,
     camera,

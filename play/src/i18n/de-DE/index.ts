@@ -26,8 +26,12 @@ import say from "./say";
 import externalModule from "./externalModule";
 import locate from "./locate";
 import dailyPublishing from "./dailyPublishing";
+import discover from "./discover";
+import discoverShare from "./discoverShare";
 
 const de_DE = merge(en_US, {
+    discoverShare,
+    discover,
     dailyPublishing,
     area,
     audio,

@@ -27,8 +27,12 @@ import statusModal from "./statusModal";
 import say from "./say";
 import locate from "./locate";
 import dailyPublishing from "./dailyPublishing";
+import discover from "./discover";
+import discoverShare from "./discoverShare";
 
 const pt_BR = merge(en_US, {
+    discoverShare,
+    discover,
     dailyPublishing,
     audio,
     camera,

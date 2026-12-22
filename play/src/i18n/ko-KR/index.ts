@@ -27,8 +27,12 @@ import say from "./say";
 import messageScreen from "./messageScreen";
 import locate from "./locate";
 import dailyPublishing from "./dailyPublishing";
+import discover from "./discover";
+import discoverShare from "./discoverShare";
 
 const ko_KR = merge(en_US, {
+    discoverShare,
+    discover,
     dailyPublishing,
     area,
     audio,
