@@ -90,8 +90,7 @@
     function said(item: GoalItem, all: GoalItem[], ll: TranslationFunctions, lang: string): string[] {
         const g = ll.chat.brick.goals;
         if (item.group === "done") return [sayDone(item, ll, lang)];
-        const waits =
-            item.state === "on" && isHeld(item, all) ? sayCarriesOn(item, Date.now(), ll, lang, all) : "";
+        const waits = item.state === "on" && isHeld(item, all) ? sayCarriesOn(item, Date.now(), ll, lang, all) : "";
         if (item.group === "progress") {
             // What needs the person comes before what waits
             return [waits && !item.asking ? g.pageGoalHeld({ when: waits }) : sayStatus(item, ll, lang, all)];

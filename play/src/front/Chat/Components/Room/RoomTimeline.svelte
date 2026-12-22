@@ -42,6 +42,8 @@
     import VoiceDraftCard from "../Bots/VoiceDraftCard.svelte";
     import VoiceListeningRow from "../Bots/VoiceListeningRow.svelte";
     import BotAskCard from "../Bots/BotAskCard.svelte";
+    import GoalAskCard from "../Bots/GoalAskCard.svelte";
+    import { askComposerToType } from "../../Stores/ComposerWordsStore";
     import BotToolSignInCard from "../Bots/BotToolSignInCard.svelte";
     import { closeToolSignIn, isToolSignInClosed } from "../../Bots/BotToolSignIn";
     import BotGitHubAccessCard from "../Bots/BotGitHubAccessCard.svelte";
@@ -945,12 +947,26 @@
         const direct = await openDirectChatRoom(botChatId);
         if (direct) nearby?.continuedPrivately(reply, direct.id);
     }
+    // A goal's question is a card while it is the newest message in the owner's own chat with the Brick that asked
+    $: goalAsk =
+        matrixRoom &&
+        partner &&
+        ownBrick &&
+        brickAnswers &&
+        !showLoading &&
+        $members.every((member) => member.id === myChatID || member.id === partner?.id) &&
+        newestLive?.goalAsk?.botId === ownBrick.id &&
+        newestLive.sender?.chatId === partner.id
+            ? newestLive.goalAsk
+            : undefined;
+    let goalAskWaiting = false;
+    $: if (!goalAsk) goalAskWaiting = false;
     $: botPlaceholder = shownAsk
         ? // A question only picks a direction, so what the person types is their answer (#1661); an approval card's is something else
           shownAsk.ask.question
             ? $LL.chat.botAsk.typeYourOwnAnswer()
             : $LL.chat.botAsk.typeSomethingElse()
-        : brickCard
+        : brickCard || goalAskWaiting
         ? $LL.chat.botAsk.typeYourOwnAnswer()
         : botState === "resting"
         ? $LL.chat.botStatus.restingPlaceholder()
@@ -1955,6 +1971,20 @@
                                 closeGitHubAccess(gitHubMessageId);
                                 gitHubClosedCount += 1;
                             }}
+                        />
+                    {/key}
+                {/if}
+                {#if matrixRoom && goalAsk && ownBrick && newestLive && !brickCard && !shownAsk && !dockedSignIn && !dockedGitHub}
+                    {@const askRoomId = matrixRoom.id}
+                    {#key newestLive.id}
+                        <GoalAskCard
+                            {goalAsk}
+                            name={ownBrick.name}
+                            cardKey={`goal_ask:${newestLive.id}`}
+                            onChange={(words) => askComposerToType(askRoomId, words)}
+                            compact={askCompact}
+                            onOpen={() => chatSheetSnapStore.set("full")}
+                            bind:waiting={goalAskWaiting}
                         />
                     {/key}
                 {/if}

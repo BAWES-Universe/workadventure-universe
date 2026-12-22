@@ -128,7 +128,8 @@ describe("Everything Brick did page (#2002, mock t-5-closed)", () => {
         const yesterday = new Date(today);
         yesterday.setDate(yesterday.getDate() - 1);
         yesterday.setHours(7, 30, 0, 0);
-        const long = "The calendar server closed the connection before it sent anything back, three times in a row today";
+        const long =
+            "The calendar server closed the connection before it sent anything back, three times in a row today";
         await show({
             runs: [
                 run({

@@ -33,6 +33,15 @@ export type TaskResult =
 
 /** What a goal can ask its person once: it is not sure it reached the outcome, or the date it cared about has passed. */
 export type GoalAsk = 'unsure' | 'date_passed';
+/** The field on a goal's question in chat: the game draws the card under it (Close it, Keep going, Change it) from this. */
+export const GOAL_ASK_KEY = 'universe.goal_ask';
+export interface GoalAskField {
+    v: 1;
+    itemId: string;
+    ask: GoalAsk;
+    /** The goal in the person's own words. */
+    words: string;
+}
 export const GOAL_ASKS: readonly GoalAsk[] = ['unsure', 'date_passed'];
 
 export interface TaskProgress {

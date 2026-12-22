@@ -351,7 +351,13 @@ describe("goals and tasks on a Brick's page (#2002)", () => {
                 brief([
                     row({ id: "a" }),
                     row({ id: "b" }),
-                    row({ id: "w", kind: "watch", state: "done", doneAt: new Date(NOW).toISOString(), result: "KWD 86" }),
+                    row({
+                        id: "w",
+                        kind: "watch",
+                        state: "done",
+                        doneAt: new Date(NOW).toISOString(),
+                        result: "KWD 86",
+                    }),
                 ])
             ).toBe("2 scheduled · 1 watch met");
         });

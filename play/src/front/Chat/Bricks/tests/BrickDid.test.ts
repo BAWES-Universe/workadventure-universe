@@ -45,9 +45,7 @@ describe("Everything Brick did (#2002)", () => {
         it("says a run the person asked for, and reads one from an Orbit that does not say as one the clock set off", () => {
             const page = parseDidPage({ runs: [run({ manual: true }), run({ runId: "r2" })] });
             expect(page.runs.map((one) => one.manual)).toEqual([true, false]);
-            expect(plain(sayRun(page.runs[0], NOW, get(LL), "en-US"))).toBe(
-                "7:31 AM · You asked for it · Told you"
-            );
+            expect(plain(sayRun(page.runs[0], NOW, get(LL), "en-US"))).toBe("7:31 AM · You asked for it · Told you");
             expect(plain(sayRun(page.runs[1], NOW, get(LL), "en-US"))).toBe("7:31 AM · Told you");
         });
 
@@ -84,9 +82,7 @@ describe("Everything Brick did (#2002)", () => {
         it("says when it ran, then what came of it", () => {
             expect(say({ result: "Sent you the briefing" })).toBe("7:31 AM · Told you");
             expect(say({ outcome: "quiet", result: "Long report" })).toBe("7:31 AM · No change, nothing sent");
-            expect(say({ outcome: "waiting", result: "More details" })).toBe(
-                "7:31 AM · Needed something from you"
-            );
+            expect(say({ outcome: "waiting", result: "More details" })).toBe("7:31 AM · Needed something from you");
             expect(say({ outcome: "spoke" })).toBe("7:31 AM · Told you");
             expect(say({ outcome: "quiet" })).toBe("7:31 AM · No change, nothing sent");
             expect(say({ outcome: "waiting" })).toBe("7:31 AM · Needed something from you");
@@ -94,16 +90,16 @@ describe("Everything Brick did (#2002)", () => {
         });
 
         it("keeps a failure reason out of the summary", () => {
-            expect(say({ state: "failed", error: "The site did not answer" })).toBe("7:31 AM · Didn't work: The site did not answer");
+            expect(say({ state: "failed", error: "The site did not answer" })).toBe(
+                "7:31 AM · Didn't work: The site did not answer"
+            );
             expect(say({ state: "failed", error: null })).toBe("7:31 AM · Didn't work");
         });
 
         it("says a run that is going or was skipped", () => {
             expect(say({ state: "claimed", finishedAt: null, outcome: null })).toBe("7:30 AM · Running now");
             expect(say({ state: "dropped", outcome: null })).toBe("7:31 AM · Skipped");
-            expect(say({ state: "dropped", outcome: null, result: "Paused before it ran" })).toBe(
-                "7:31 AM · Skipped"
-            );
+            expect(say({ state: "dropped", outcome: null, result: "Paused before it ran" })).toBe("7:31 AM · Skipped");
         });
     });
 

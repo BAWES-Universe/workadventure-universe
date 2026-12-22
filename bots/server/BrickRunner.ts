@@ -16,7 +16,7 @@
  * call asks only for the kinds run here (RUNNABLE_KINDS), so Orbit never hands out, and never burns tries of, a run nothing here will try.
  */
 
-import type { GoalAsk, TaskResult } from './BrickTaskRun';
+import type { GoalAsk, GoalAskField, TaskResult } from './BrickTaskRun';
 import type { StepsField } from '../ai/ToolSteps';
 import { itemReminder } from './BrickCheckDecision';
 import { hideSecrets } from './hideSecretsInChat';
@@ -155,7 +155,7 @@ export type SpokeAnswer = { ok: true; eventId: string } | { ok: false; reason: '
 
 /** Says something in a person's own chat with a Brick. */
 export interface BrickSpeaker {
-    say(brickId: string, matrixUserId: string, text: string, transactionId: string, extra?: { check?: CheckMessage; steps?: { field: StepsField; text: string } }): Promise<SpokeAnswer>;
+    say(brickId: string, matrixUserId: string, text: string, transactionId: string, extra?: { check?: CheckMessage; steps?: { field: StepsField; text: string }; goalAsk?: GoalAskField }): Promise<SpokeAnswer>;
 }
 
 /** The kinds of run this server can run, asked of Orbit's due list so it never hands out (and burns) what nothing here will try. Without a model, only reminders. */
@@ -284,6 +284,8 @@ function checkMessage(run: DueRun, raised?: RaisedRef[], names?: (string | null)
 }
 
 const ERROR_MAX = 300;
+/** The goal's words as the question's card holds them. */
+const ASK_WORDS_MAX = 500;
 /** Runs on a model at once on this server (a model call takes a while, and a reminder never waits behind them). Infrastructure, not a product limit. */
 const MODEL_RUNS_AT_ONCE = 3;
 /** How many said-but-unreported results are kept in memory to be reported whole when the run is handed out again. */
@@ -316,9 +318,6 @@ export function failedText(run: Pick<DueRun, 'words'> & { kind?: DueRun['kind'] 
 }
 
 /** The goal's one question, as the person reads it: what the goal found, and the three answers. */
-export function askedText(message: string): string {
-    return `${message.trim()}\n\nYou can tell me: close it, keep going, or change it.`;
-}
 
 export const transactionIdOfTold = (runId: string) => `brick-told:${runId}`;
 export const transactionIdOfHeld = (itemId: string, waitId: string) => `brick-held:${itemId}:${waitId}`;
@@ -631,9 +630,9 @@ export class BrickRunner {
         // Said straight, not through say(): the run is already reported, and a question nobody could be asked is not a failure of the run
         if (!run.matrixUserId) return;
         const check = checkMessage(run, result.records?.raised, result.names);
-        const spoke = check
-            ? await this.speaker.say(run.brickId, run.matrixUserId, askedText(result.message), transactionIdOfRun(run.runId), { check })
-            : await this.speaker.say(run.brickId, run.matrixUserId, askedText(result.message), transactionIdOfRun(run.runId));
+        // The answers are the card's own buttons under this message, so the words carry only what it found
+        const goalAsk: GoalAskField = { v: 1, itemId: run.itemId, ask: answer.askPerson, words: hideSecrets(run.words).slice(0, ASK_WORDS_MAX) };
+        const spoke = await this.speaker.say(run.brickId, run.matrixUserId, result.message.trim(), transactionIdOfRun(run.runId), { ...(check ? { check } : {}), goalAsk });
         if (!('eventId' in spoke)) {
             this.log.warn(`[BrickRunner] Could not ask the person of run ${run.runId} just now (${spoke.reason}); the next check that asks will ask`);
             return;

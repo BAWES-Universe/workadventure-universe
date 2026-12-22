@@ -194,8 +194,7 @@
                                     <PageButton
                                         disabled={busy.has(item.id)}
                                         testId="goalClose"
-                                        on:click={() => tap(item, "done")}
-                                        >{$LL.chat.brick.goals.askClose()}</PageButton
+                                        on:click={() => tap(item, "done")}>{$LL.chat.brick.goals.askClose()}</PageButton
                                     >
                                     <PageButton
                                         disabled={busy.has(item.id)}
