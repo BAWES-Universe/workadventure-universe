@@ -99,7 +99,16 @@ export interface SheetFacts {
     repeatedHeaders?: number;
     /** Split: the part holding the rows with no value in the column. */
     blankPart?: { name: string; rows: number };
-    /** Split: values that differ only in spaces or letter case, kept apart. */
+    /** Split: which tab and column it was, so a set sent in part is told from another split of the same file. */
+    splitOf?: string;
+    /** Split: rows above the column names, copied into every file. */
+    titleRows?: number;
+    /** Split: the tab's hidden columns, which are in every file, and hidden rows, which are in their files. */
+    hiddenColumns?: boolean;
+    hiddenRows?: boolean;
+    /** Links that point to a tab that is not in the new file. */
+    linksToLeftOut?: number;
+    /** Split: values that differ only in spaces, letter case or kind (the number 7 and the text "7"), kept apart. */
     lookAlikes?: Array<[string, string]>;
     /** Edit: the cells changed, those that already held the asked value, and those whose link was kept or removed. */
     changed?: Array<{ tab: string; cell: string }>;

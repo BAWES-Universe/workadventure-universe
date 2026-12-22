@@ -1,7 +1,10 @@
 /**
  * Every sentence a Brick is given to say about copying, splitting and changing a spreadsheet (#2200), in one file, in English and
  * Arabic. The sentence is built here from what the check of the made file really found, never from what the model meant to do.
- * The tests read the words from here; a change of wording is a change of this file, and needs the owner's yes.
+ * The tests read the words from here; a change of wording is a change of this file.
+ *
+ * A tab, column or file name is the file's own words. Each one goes through `fileWord` before it is put in a sentence, so that a
+ * cell can't end the sentence, start an instruction of its own or turn the letters around.
  */
 import type { DeclineReason, Loss, Problem, SheetFacts } from '../services/filereading/sheetOpTypes';
 
@@ -9,6 +12,27 @@ export interface Line {
     en: string;
     ar: string;
 }
+
+/** The longest a word from a file is said, and the most of them listed in one sentence. */
+const MAX_WORD_CHARS = 100;
+const MAX_LISTED = 10;
+
+export function fileWord(text: string): string {
+    const clean = text
+        .replace(/[\u061C\u200B\u200E\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/g, '')
+        .replace(/[\s\u0000-\u001F\u007F-\u009F]+/g, ' ')
+        .replace(/["“”„‟«»＂`]/g, "'")
+        .trim();
+    const letters = [...clean.slice(0, MAX_WORD_CHARS * 2 + 2)];
+    return letters.length > MAX_WORD_CHARS ? `${letters.slice(0, MAX_WORD_CHARS - 1).join('')}…` : clean;
+}
+
+/** The first of a long list, and how many are not said. */
+function few(items: readonly string[]): { shown: string[]; more: number } {
+    return { shown: items.slice(0, MAX_LISTED).map(fileWord), more: Math.max(0, items.length - MAX_LISTED) };
+}
+
+const unlisted = (more: number): Line => (more ? { en: ` (${more} more not listed.)`, ar: ` (وهناك ${more} غير مذكورة.)` } : { en: '', ar: '' });
 
 const join = (lines: Line[]): Line => ({ en: lines.map((line) => line.en).join(' '), ar: lines.map((line) => line.ar).join(' ') });
 
@@ -60,8 +84,24 @@ function inSentence(column: string): string {
     return /^[A-Z][a-z]/.test(column) ? column[0].toLowerCase() + column.slice(1) : column;
 }
 
+/** What a split puts in its files beyond the rows that were asked for: said whenever any of the files go. */
+export function inEveryFile(facts: SheetFacts): Line[] {
+    const lines: Line[] = [];
+    if (facts.titleRows) {
+        const n = facts.titleRows;
+        lines.push(
+            n === 1
+                ? { en: 'The row above the column names is in every file.', ar: 'الصف الذي فوق أسماء الأعمدة موجود في كل ملف.' }
+                : { en: `The ${n} rows above the column names are in every file.`, ar: `الصفوف التي فوق أسماء الأعمدة (${n}) موجودة في كل ملف.` }
+        );
+    }
+    if (facts.hiddenColumns) lines.push({ en: 'Hidden columns are in every file too.', ar: 'الأعمدة المخفية موجودة في كل ملف أيضاً.' });
+    if (facts.hiddenRows) lines.push({ en: 'Hidden rows are in their files, still hidden.', ar: 'الصفوف المخفية موجودة في ملفاتها، وما زالت مخفية.' });
+    return lines;
+}
+
 export function splitDone(files: number, facts: SheetFacts): Line {
-    const column = facts.column ?? '';
+    const column = fileWord(facts.column ?? '');
     const withKey = files - (facts.blankPart ? 1 : 0);
     const thing = thingOf(column);
     const noun = `${thing ? `${thing} ` : ''}${withKey === 1 ? 'file' : 'files'}`;
@@ -77,7 +117,7 @@ export function splitDone(files: number, facts: SheetFacts): Line {
             ar: `يوجد ${arRows(n)} بدون ${q(column)}، فوضعتها في ملف إضافي.`,
         });
     }
-    return join([...lines, ...extras(facts)]);
+    return join([...lines, ...inEveryFile(facts), ...extras(facts)]);
 }
 
 /** What the person should know beyond the headline, only when it applies. */
@@ -88,7 +128,23 @@ function extras(facts: SheetFacts): Line[] {
         lines.push({ en: `I left out ${n} repeated heading ${n === 1 ? 'row' : 'rows'}.`, ar: `لم أنسخ صفوف العناوين المكررة (${n}).` });
     }
     for (const [a, b] of (facts.lookAlikes ?? []).slice(0, 3)) {
-        lines.push({ en: `“${a}” and “${b}” look alike; I kept them in separate files.`, ar: `${q(a)} و${q(b)} متشابهان، فأبقيتهما في ملفين منفصلين.` });
+        const [first, second] = [fileWord(a), fileWord(b)];
+        if (a === b) {
+            // Written the same, held differently: the number 7 and the text "7"
+            lines.push({
+                en: `“${first}” is in the file as two different kinds of value, such as a number and a text; I kept them in separate files.`,
+                ar: `${q(first)} موجود في الملف بنوعين مختلفين من القيم، مثل رقم ونص، فأبقيتهما في ملفين منفصلين.`,
+            });
+        } else if (first === second) {
+            lines.push({ en: `“${first}” is written two ways that differ only in spacing; I kept them in separate files.`, ar: `${q(first)} مكتوب بطريقتين تختلفان في المسافات فقط، فأبقيتهما في ملفين منفصلين.` });
+        } else lines.push({ en: `“${first}” and “${second}” look alike; I kept them in separate files.`, ar: `${q(first)} و${q(second)} متشابهان، فأبقيتهما في ملفين منفصلين.` });
+    }
+    if (facts.linksToLeftOut) {
+        const n = facts.linksToLeftOut;
+        lines.push({
+            en: `${n} ${n === 1 ? 'link points' : 'links point'} to a tab that isn’t in the new ${facts.column ? 'files' : 'file'}, so ${n === 1 ? 'it' : 'they'} won’t work there.`,
+            ar: `لن تعمل الروابط التي تشير إلى أوراق ليست في ${facts.column ? 'الملفات الجديدة' : 'الملف الجديد'} (${n}).`,
+        });
     }
     if (facts.savedFormulas > 0) lines.push({ en: 'Formulas are now their saved values, not recalculated.', ar: 'الصيغ أصبحت قيمها المحفوظة دون إعادة حساب.' });
     const lost = facts.notCarried.filter((loss) => loss !== 'formulas');
@@ -118,8 +174,8 @@ function places(cells: ReadonlyArray<{ tab: string; cell: string }>): Line {
     const byTab = new Map<string, string[]>();
     for (const one of cells) byTab.set(one.tab, [...(byTab.get(one.tab) ?? []), one.cell]);
     return {
-        en: enList([...byTab].map(([tab, list]) => `${enList(list)} on ${tab}`)),
-        ar: arList([...byTab].map(([tab, list]) => `${arList(list)} في ورقة ${q(tab)}`)),
+        en: enList([...byTab].map(([tab, list]) => `${enList(list)} on ${fileWord(tab)}`)),
+        ar: arList([...byTab].map(([tab, list]) => `${arList(list)} في ورقة ${q(fileWord(tab))}`)),
     };
 }
 
@@ -180,25 +236,46 @@ export function editRefused(losses: readonly Loss[], valuesCopyPossible: boolean
 }
 
 export function askColumn(options: readonly string[]): Line {
+    const { shown, more } = few(options);
     return {
-        en: `Should I split by ${enList([...options], 'or')}?`,
-        ar: `هل أقسّم حسب ${arList(options.map(q), 'أم')}؟`,
+        en: `Should I split by ${enList(shown, 'or')}?${unlisted(more).en}`,
+        ar: `هل أقسّم حسب ${arList(shown.map(q), 'أم')}؟${unlisted(more).ar}`,
     };
 }
 
 export function askTab(options: readonly string[]): Line {
-    return { en: `Which tab should I split: ${enList([...options], 'or')}?`, ar: `أي ورقة أقسّم: ${arList(options.map(q), 'أم')}؟` };
+    const { shown, more } = few(options);
+    return { en: `Which tab should I split: ${enList(shown, 'or')}?${unlisted(more).en}`, ar: `أي ورقة أقسّم: ${arList(shown.map(q), 'أم')}؟${unlisted(more).ar}` };
 }
 
 /** Some files of a set went with this reply and the others wait. */
 export function partsWaiting(total: number, going: readonly string[], waiting: readonly string[]): Line {
+    const { shown, more } = few(waiting);
     return {
-        en: `I made and checked ${total} files. ${going.length} ${going.length === 1 ? 'is' : 'are'} with this message. Still to go: ${waiting.join(', ')}. Say “send the rest” and I’ll send them.`,
-        ar: `أعددت ${arFiles(total)} وتحققت منها. المرفق مع هذه الرسالة: ${going.length}. المتبقي: ${waiting.map(whole).join('، ')}. قل «أرسل الباقي» وسأرسلها.`,
+        en: `I made and checked ${total} files. ${going.length} ${going.length === 1 ? 'is' : 'are'} with this message. Still to go: ${shown.join(', ')}${more ? `, and ${more} more` : ''}. Say “send the rest” and I’ll send them.`,
+        ar: `أعددت ${arFiles(total)} وتحققت منها. المرفق مع هذه الرسالة: ${going.length}. المتبقي: ${shown.map(whole).join('، ')}${more ? `، و${more} غيرها` : ''}. قل «أرسل الباقي» وسأرسلها.`,
     };
 }
 
-export const NOTHING_SENT: Record<'full' | 'joined' | 'access' | 'failed' | 'stale', Line> = {
+/** The last files of a set whose first ones went before. */
+export function restDone(total: number, going: number): Line {
+    return {
+        en: `${going} more ${going === 1 ? 'file is' : 'files are'} with this message, so that’s all ${total}.`,
+        ar: `المرفق مع هذه الرسالة: ${going}. وبذلك تكتمل الملفات كلها: ${total}.`,
+    };
+}
+
+/** Said after the words, when a direct message's file did not go after all. */
+export function notSentAfterAll(count: number, joined: boolean): Line {
+    if (joined) return { en: 'Someone else joined this chat, so I didn’t send your files.', ar: 'انضم شخص آخر إلى هذه المحادثة، لذلك لم أرسل ملفاتك.' };
+    return {
+        en: `${count} of those files didn’t go through. Say “send the rest” and I’ll try again.`,
+        ar: `لم تُرسل بعض الملفات (${count}). قل «أرسل الباقي» وسأحاول مرة أخرى.`,
+    };
+}
+
+export const NOTHING_SENT: Record<'full' | 'joined' | 'access' | 'failed' | 'stale' | 'stopped', Line> = {
+    stopped: { en: 'I stopped, so I didn’t send the rest.', ar: 'توقفت، لذلك لم أرسل الباقي.' },
     full: {
         en: 'This message already carries as many files as it can. Say “send the rest” and I’ll send them.',
         ar: 'هذه الرسالة تحمل أقصى عدد من الملفات. قل «أرسل الباقي» وسأرسلها.',
@@ -220,15 +297,16 @@ function notChecked(tab: string): Line {
 }
 
 /** Why one thing could not be done, naming the tab and cell. */
-function why(problem: Problem, tabs: readonly string[]): Line {
-    const tab = problem.tab ?? '';
-    const cell = problem.cell ?? '';
+function why(problem: Problem, names: readonly string[]): Line {
+    const tab = fileWord(problem.tab ?? '');
+    const cell = fileWord(problem.cell ?? '');
+    const { shown: tabs, more } = few(names);
     const reasons: Record<DeclineReason, Line> = {
         old_format: { en: 'This is the old spreadsheet format (.xls). Save it as .xlsx and send it again.', ar: 'هذا بصيغة الجداول القديمة (‎.xls). احفظه بصيغة ‎.xlsx وأرسله مرة أخرى.' },
         locked: { en: 'This file is password-protected. Send me an unprotected copy.', ar: 'هذا الملف محمي بكلمة مرور. أرسل لي نسخة غير محمية.' },
         no_such_tab: {
-            en: `${tab ? `There’s no tab called ${tab}.` : 'Tell me which tab.'}${tabs.length ? ` The tabs are ${enList([...tabs])}.` : ''}`,
-            ar: `${tab ? `لا توجد ورقة باسم ${q(tab)}.` : 'حدّد الورقة.'}${tabs.length ? ` الأوراق هي: ${arList(tabs.map(q))}.` : ''}`,
+            en: `${tab ? `There’s no tab called ${tab}.` : 'Tell me which tab.'}${tabs.length ? ` The tabs are ${enList(tabs)}.${unlisted(more).en}` : ''}`,
+            ar: `${tab ? `لا توجد ورقة باسم ${q(tab)}.` : 'حدّد الورقة.'}${tabs.length ? ` الأوراق هي: ${arList(tabs.map(q))}.${unlisted(more).ar}` : ''}`,
         },
         hidden_tab: { en: `${tab} is a hidden tab, so I don’t read or copy it.`, ar: `${q(tab)} ورقة مخفية، لذلك لا أقرؤها ولا أنسخها.` },
         empty_tab: { en: `There’s nothing in ${tab || 'it'} to copy.`, ar: tab ? `لا يوجد في ${q(tab)} ما أنسخه.` : 'لا يوجد فيه ما أنسخه.' },

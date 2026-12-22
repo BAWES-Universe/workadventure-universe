@@ -11,6 +11,7 @@ import type { KeyFailure } from '../ai/keyRefusal';
 import { STARTER_IDEAS, type DmAttachment, type DmPerson, type DmReply, type DmReplyHooks, type OfferedBrick } from '../server/DmReplyService';
 import { MAX_OUTGOING_MEDIA_BYTES, type PendingMedia } from '../memory/ConversationMemory';
 import { isSheetPart } from '../ai/SpreadsheetTools';
+import { notSentAfterAll } from '../ai/SpreadsheetWords';
 import {
     availabilityOf,
     detectLanguage,
@@ -3047,6 +3048,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 }
             }
             const filesSend = ready.size >= 2 && ready.size <= SEND_TOTAL_MAX ? { id: `brick-${randomUUID()}`, total: ready.size } : undefined;
+            const reached = new Set<PendingMedia>();
             for (const item of files) {
                 if (files.length >= 2 && !ready.has(item) && !later.has(item)) continue;
                 if (!alone()) {
@@ -3075,6 +3077,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 // The list keeps our own copy (#1572), so a tool link that expires or is signed cannot lose the file.
                 // A file Matrix did not accept (or gave no id for) leaves the answer unproved; one it accepted was counted already
                 if (!fileEvent) parts.missed = true;
+                else reached.add(item);
                 if (sent) {
                     try {
                         reply.mediaSent?.(sent.copy ? { ...item, originalUrl: item.originalUrl ?? item.url, url: sent.copy } : item);
@@ -3082,6 +3085,16 @@ export class MatrixDmBridge implements MatrixEventHandler {
                         // nothing to undo: the file was sent
                     }
                 }
+            }
+            // The words of a spreadsheet copy or split were said before its files went: one that was held back or did not go through is said too,
+            // so the person is never left thinking it came (#2200). It names no file, so it is safe to say to whoever is in the chat now
+            const unsent = files.filter((item) => isSheetPart(item) && !reached.has(item));
+            if (unsent.length > 0) {
+                const joined = unsent.some((item) => isSheetPart(item) && item.sheetPart.forOne) && !this.stillTheirs(event.room_id, botUserId, person.matrixUserId);
+                const line = notSentAfterAll(unsent.length, joined);
+                await out
+                    .sendText(botUserId, event.room_id, language === 'ar' ? line.ar : line.en)
+                    .catch((error) => console.warn(`[MatrixDmBridge] Could not say that bot ${botId} did not send a file:`, error?.message ?? error));
             }
             await proveIfWhole();
             answered = true;

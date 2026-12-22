@@ -16,7 +16,7 @@ import { MAX_MADE_FILE_BYTES, MAX_MADE_FILE_CELLS, MAX_MADE_FILE_TABS, MAX_SHEET
 import { describeLink } from './LinkText';
 import { ByteBudget, meterOfficeFile } from './ZipInspector';
 import { READ_LIMITS } from './limits';
-import { columnLetters, readRawWorkbook, type RawSheet, type RawWorkbook } from './workbookParts';
+import { columnLetters, readRawWorkbook, type DefaultFont, type RawSheet, type RawWorkbook } from './workbookParts';
 import { ReadRefusal, type ReadJob, type ReadOutput } from './types';
 import type { CellChange, Loss, Problem, SheetFacts, SheetFile, SheetOp, SheetOpResult, TabFacts } from './sheetOpTypes';
 
@@ -60,6 +60,8 @@ const LAST_COLUMN = 16_384;
 const LAST_ROW = 1_048_576;
 /** Rows looked at for the column names a split is asked by. */
 const HEADER_SEARCH_ROWS = 20;
+/** The most rows of two cells or more that a title above the column names takes. */
+const MAX_TITLE_ROWS = 3;
 
 function address(row: number, column: number): string {
     return `${columnLetters(column)}${row + 1}`;
@@ -155,14 +157,25 @@ function readsAgree(raw: RawSheet, tab: Tab): boolean {
             if (cell.t !== 'n' || cell.v !== Number(one.v)) return false;
         }
     }
+    if (raw.links.length === 0) return true;
+    // Cells with a value by row, so a link is compared with the cells it covers and not with every cell of the tab
+    const byRow = new Map<number, Array<[number, string]>>();
+    for (const [ref, one] of raw.cells) {
+        if (one.v === undefined) continue;
+        const at = position(ref);
+        const row = byRow.get(at.r);
+        if (row) row.push([at.c, ref]);
+        else byRow.set(at.r, [[at.c, ref]]);
+    }
+    const covered = (ref: string, target: string) => tab.cells.get(ref)?.link?.target === target;
     for (const link of raw.links) {
         const area = range(link.ref);
-        const first = tab.cells.get(address(area.s.r, area.s.c));
-        if (first?.link?.target !== link.target) return false;
-        for (const [ref, one] of raw.cells) {
-            if (one.v === undefined) continue;
-            const at = position(ref);
-            if (at.r >= area.s.r && at.r <= area.e.r && at.c >= area.s.c && at.c <= area.e.c && tab.cells.get(ref)?.link?.target !== link.target) return false;
+        if (!covered(address(area.s.r, area.s.c), link.target)) return false;
+        const rows = area.e.r - area.s.r < byRow.size ? Array.from({ length: area.e.r - area.s.r + 1 }, (_, i) => area.s.r + i) : [...byRow.keys()].filter((row) => row >= area.s.r && row <= area.e.r);
+        for (const row of rows) {
+            for (const [column, ref] of byRow.get(row) ?? []) {
+                if (column >= area.s.c && column <= area.e.c && !covered(ref, link.target)) return false;
+            }
         }
     }
     return true;
@@ -240,7 +253,7 @@ function tooSpread(XLSX: XLSXModule, workbook: XLSXTypes.WorkBook): boolean {
 }
 
 /** A new workbook holding these tabs and nothing else. */
-function write(XLSX: XLSXModule, book: Book): Buffer | null {
+function write(XLSX: XLSXModule, book: Book, font: DefaultFont | undefined): Buffer | null {
     const workbook = XLSX.utils.book_new();
     for (const tab of book.tabs) XLSX.utils.book_append_sheet(workbook, sheetFor(tab), tab.name);
     (workbook as any).Workbook = {
@@ -248,11 +261,29 @@ function write(XLSX: XLSXModule, book: Book): Buffer | null {
         Sheets: book.tabs.map((tab) => ({ Hidden: tab.hidden })),
         ...(book.rightToLeft ? { Views: [{ RTL: true }] } : {}),
     };
-    return tooSpread(XLSX, workbook) ? null : writeBytes(XLSX, workbook);
+    return tooSpread(XLSX, workbook) ? null : writeBytes(XLSX, workbook, font);
 }
 
-function writeBytes(XLSX: XLSXModule, workbook: XLSXTypes.WorkBook): Buffer {
-    return Buffer.from(XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx', compression: true, cellStyles: true }) as Uint8Array);
+const xmlText = (text: string): string => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+/**
+ * The library writes every workbook in its own default font. The source's own is put back, so a file that was not styled looks as
+ * it did.
+ */
+function writeBytes(XLSX: XLSXModule, workbook: XLSXTypes.WorkBook, font: DefaultFont | undefined): Buffer {
+    const bytes = Buffer.from(XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx', compression: true, cellStyles: true }) as Uint8Array);
+    // Its own is the library's: nothing to put back
+    if (!font || (font.name === 'Calibri' && font.size === '12')) return bytes;
+    const CFB = (XLSX as any).CFB ?? (XLSX as any).default.CFB;
+    const zip = CFB.read(bytes, { type: 'buffer' });
+    const part = CFB.find(zip, '/xl/styles.xml');
+    const styles = part ? Buffer.from(part.content).toString('utf8') : '';
+    const own = `<font><sz val="${xmlText(font.size)}"/><color theme="1"/><name val="${xmlText(font.name)}"/><family val="2"/></font>`;
+    const changed = styles.replace(/<font>[\s\S]*?<\/font>/, () => own);
+    if (changed === styles) return bytes;
+    part.content = Buffer.from(changed, 'utf8');
+    part.size = part.content.length;
+    return Buffer.from(CFB.write(zip, { fileType: 'zip', type: 'buffer', compression: true }) as Uint8Array);
 }
 
 function addressCells(tab: Tab): number {
@@ -281,11 +312,11 @@ async function reopen(XLSX: XLSXModule, bytes: Buffer, names: readonly string[],
 }
 
 /** Makes one file of these tabs, or says why not. */
-async function makeFile(XLSX: XLSXModule, name: string, book: Book, deadline: number): Promise<SheetFile | Problem> {
+async function makeFile(XLSX: XLSXModule, name: string, book: Book, font: DefaultFont | undefined, deadline: number): Promise<SheetFile | Problem> {
     if (book.tabs.some((tab) => [...tab.cells.values()].some((cell) => typeof cell.v === 'string' && cell.v.length > MAX_SHEET_CELL_CHARS))) return { reason: 'too_big' };
     // Frozen before the writer is given anything: what is compared with the new file never comes from the writer
     const wanted = book.tabs.map(canonical);
-    const bytes = write(XLSX, book);
+    const bytes = write(XLSX, book, font);
     if (!bytes) return { reason: 'too_many_cells' };
     if (bytes.length > MAX_MADE_FILE_BYTES) return { reason: 'too_big' };
     const tabs = await reopen(XLSX, bytes, book.tabs.map((tab) => tab.name), wanted, book.rightToLeft, deadline);
@@ -332,7 +363,7 @@ function findTab(source: Source, wanted: string): number | Problem {
     const names = source.book.tabs.map((tab) => tab.name);
     let at = names.indexOf(wanted);
     if (at < 0) {
-        const folded = names.flatMap((name, index) => (name.trim().toLowerCase() === wanted.trim().toLowerCase() ? [index] : []));
+        const folded = names.flatMap((name, index) => (fold(name) === fold(wanted) ? [index] : []));
         if (folded.length !== 1) return { reason: 'no_such_tab', tab: wanted };
         at = folded[0];
     }
@@ -357,6 +388,20 @@ function copyProblems(source: Source, indexes: readonly number[]): Problem[] {
     return problems;
 }
 
+/** How many links in these tabs point to a tab of the source that the new file does not have. */
+function linksToLeftOut(source: Source, tabs: readonly Tab[]): number {
+    const kept = new Set(tabs.map((tab) => tab.name.toLowerCase()));
+    const gone = new Set(source.book.tabs.map((tab) => tab.name.toLowerCase()).filter((name) => !kept.has(name)));
+    let count = 0;
+    for (const tab of tabs) {
+        for (const cell of tab.cells.values()) {
+            const place = /^#(?:'((?:[^']|'')+)'|([^'!]+))!/.exec(cell.link?.target ?? '');
+            if (place && gone.has((place[1]?.replace(/''/g, "'") ?? place[2]).toLowerCase())) count += 1;
+        }
+    }
+    return count;
+}
+
 function factsOf(source: Source, indexes: readonly number[], tabs: readonly Tab[]): SheetFacts {
     return {
         links: linkCount(tabs),
@@ -377,10 +422,12 @@ async function copyTabs(
     const tabs = indexes.map((index) => source.book.tabs[index]);
     const rightToLeft = indexes.some((index) => source.raw.sheets[index].rightToLeft);
     const mixed = new Set(indexes.map((index) => source.raw.sheets[index].rightToLeft)).size > 1;
-    const made = await makeFile(XLSX, fileNameFor(name, 'xlsx'), { tabs, date1904: source.book.date1904, rightToLeft }, deadline);
+    const made = await makeFile(XLSX, fileNameFor(plain(name), 'xlsx'), { tabs, date1904: source.book.date1904, rightToLeft }, source.raw.defaultFont, deadline);
     // Which other tabs can still be offered on their own, when one of several did not check out
     if (isProblem(made)) return declined([made], made.tab ? tabs.map((tab) => tab.name).filter((one) => one !== made.tab) : []);
     const facts = factsOf(source, indexes, tabs);
+    const leftOut = linksToLeftOut(source, tabs);
+    if (leftOut) facts.linksToLeftOut = leftOut;
     if (mixed && !facts.notCarried.includes('direction')) facts.notCarried.push('direction');
     return { status: 'ok', digest, files: [made], facts };
 }
@@ -407,7 +454,14 @@ async function copy(XLSX: XLSXModule, source: Source, op: Extract<SheetOp, { op:
     return result;
 }
 
-const fold = (text: unknown): string => String(text ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
+/** A name compared as a person would type it back from what was said: case, spaces, kind of quote and invisible marks aside. */
+const fold = (text: unknown): string =>
+    plain(String(text ?? ''))
+        .replace(/["“”„‟«»＂`]/g, "'")
+        .replace(/\s+/g, ' ')
+        .trim()
+        .replace(/…$/, '')
+        .toLowerCase();
 /** Headers that name what a row belongs to. */
 const ID_LIKE = /(^|[^a-z])(id|code|ref|key|no|number)([^a-z]|$)|#|رقم|معر|رمز|كود/i;
 
@@ -418,12 +472,19 @@ interface Header {
 
 type RowsOf = Map<number, Map<number, Cell>>;
 
-/** Where the column names are and which one to split by, or what to ask. */
+/**
+ * Where the column names are and which one to split by, or what to ask. The row of column names is settled before anything else:
+ * a cell further down that happens to read like the name asked for is data, and taking its row for the headings would copy the
+ * real rows above it into every file.
+ */
 function findColumn(rows: RowsOf, wanted: string | undefined): Header | { options: string[] } {
     const searched = [...rows].sort(([a], [b]) => a - b).slice(0, HEADER_SEARCH_ROWS);
     const titles = (cells: Map<number, Cell>) => [...cells].sort(([a], [b]) => a - b).filter(([, cell]) => hasContent(cell));
     const headerRows = searched.filter(([, cells]) => titles(cells).length >= 2);
     const usable = headerRows.length ? headerRows : searched;
+    if (!usable.length) return { options: [] };
+    const [firstRow, firstCells] = usable[0];
+    const width = titles(firstCells).length;
     const labelled = (row: number, columns: number[]): string[] => {
         const names = titles(rows.get(row) as Map<number, Cell>).map(([, cell]) => String(cell.w ?? cell.v ?? '').trim());
         return columns.map((column) => {
@@ -432,37 +493,60 @@ function findColumn(rows: RowsOf, wanted: string | undefined): Header | { option
             return names.filter((name) => fold(name) === fold(text)).length > 1 ? `${text} (column ${columnLetters(column)})` : text;
         });
     };
+    const matching = (cells: Map<number, Cell>, exact: boolean): number[] =>
+        titles(cells)
+            .filter(([, cell]) => {
+                const text = fold(cell.w ?? cell.v);
+                return exact ? text === fold(wanted) : text.includes(fold(wanted));
+            })
+            .map(([column]) => column);
+    const found = (row: number, columns: number[]): Header | { options: string[] } => (columns.length === 1 ? { row, column: columns[0] } : { options: labelled(row, columns) });
+
+    /**
+     * The rows further down that can still hold the column names, because what is above them is a title and not a table: an
+     * all-words row under a blank line, or one that fills more columns than every row above it when the rows below fill that many
+     * too. A title is short: past a few rows, what is above is data.
+     */
+    const underTitle = usable.slice(1).filter(([row, cells], index) => {
+        const filled = titles(cells);
+        if (index >= MAX_TITLE_ROWS || filled.length < width || filled.some(([, cell]) => cell.t !== 's')) return false;
+        if (!rows.has(row - 1)) return true;
+        const below = searched.filter(([other]) => other > row).map(([, one]) => titles(one).length).sort((a, b) => a - b);
+        const usual = below.length ? below[Math.floor(below.length / 2)] : 0;
+        return filled.length >= usual && usable.slice(0, index + 1).every(([, above]) => titles(above).length < usual);
+    });
+
     if (wanted?.trim()) {
-        const byLetter = /^(?:.*\(column )?([A-Z]{1,3})\)?$/i.exec(wanted.trim());
-        for (const exact of [true, false]) {
-            for (const [row, cells] of usable) {
-                const matches = titles(cells).filter(([, cell]) => {
-                    const text = fold(cell.w ?? cell.v);
-                    return exact ? text === fold(wanted) : text.includes(fold(wanted));
-                });
-                if (matches.length === 1) return { row, column: matches[0][0] };
-                if (matches.length > 1) return { options: labelled(row, matches.map(([column]) => column)) };
-            }
+        const exact = matching(firstCells, true);
+        if (exact.length) return found(firstRow, exact);
+        const partial = matching(firstCells, false);
+        for (const [row, cells] of underTitle) {
+            const matches = matching(cells, true);
+            // Over a first row that already names it in part, only a wider row is taken for the headings
+            if (matches.length && (!partial.length || titles(cells).length > width)) return found(row, matches);
         }
-        if (byLetter && usable.length) {
+        if (partial.length) return found(firstRow, partial);
+        const byLetter = /^(?:.*\(column )?([A-Z]{1,3})\)?$/i.exec(wanted.trim());
+        if (byLetter) {
             let column = 0;
             for (const letter of byLetter[1].toUpperCase()) column = column * 26 + (letter.charCodeAt(0) - 64);
-            const [row, cells] = usable[0];
-            const cell = cells.get(column - 1);
-            if (cell && hasContent(cell)) return { row, column: column - 1 };
+            const cell = firstCells.get(column - 1);
+            if (cell && hasContent(cell)) return { row: firstRow, column: column - 1 };
         }
     }
-    if (!usable.length) return { options: [] };
-    const [row, cells] = usable[0];
+    const [row, cells] = underTitle.find(([, one]) => titles(one).length > width) ?? usable[0];
     const columns = titles(cells).map(([column]) => column);
     const likely = columns.filter((column) => ID_LIKE.test(String(cells.get(column)?.v ?? '')));
     return { options: labelled(row, likely.length >= 2 ? likely : columns) };
 }
 
+/** A name taken from a file, without the invisible marks that would let it read as something else. */
+const plain = (name: string): string => name.replace(/[\u061C\u200B\u200E\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/g, '');
+
 /** A part's name: the key as it is shown, made unique without regard to case. */
 function uniqueName(wanted: string, taken: Set<string>): string {
-    let name = fileNameFor(wanted, 'xlsx');
-    for (let n = 2; taken.has(name.toLowerCase()); n++) name = `${fileNameFor(wanted, 'xlsx').slice(0, -'.xlsx'.length)} (${n}).xlsx`;
+    let name = fileNameFor(plain(wanted), 'xlsx');
+    for (let n = 2; taken.has(name.toLowerCase()); n++) name = `${fileNameFor(plain(wanted), 'xlsx').slice(0, -'.xlsx'.length)} (${n}).xlsx`;
     taken.add(name.toLowerCase());
     return name;
 }
@@ -559,7 +643,7 @@ async function split(XLSX: XLSXModule, source: Source, op: Extract<SheetOp, { op
             ...(filter ? { filter: rangeText({ s: filter.s, e: { r: lastRow, c: filter.e.c } }) } : {}),
         };
         const label = part.shown ?? `${/[\u0600-\u06FF]/.test(columnName) ? 'بدون' : 'no'} ${columnName}`;
-        const made = await makeFile(XLSX, uniqueName(`${op.base} - ${label}`, taken), { tabs: [own], date1904: source.book.date1904, rightToLeft: source.raw.sheets[index].rightToLeft }, deadline);
+        const made = await makeFile(XLSX, uniqueName(`${op.base} - ${label}`, taken), { tabs: [own], date1904: source.book.date1904, rightToLeft: source.raw.sheets[index].rightToLeft }, source.raw.defaultFont, deadline);
         if (isProblem(made)) return declined([{ ...made, tab: tab.name }]);
         files.push(made);
         total += made.base64.length;
@@ -582,6 +666,10 @@ async function split(XLSX: XLSXModule, source: Source, op: Extract<SheetOp, { op
         else seen.set(like, group.shown);
     }
     const last = dataRows.length ? dataRows[dataRows.length - 1] : header.row;
+    const titleRows = [...withContent.keys()].filter((row) => row < header.row).length;
+    const hiddenColumns = tab.cols.some((col) => col?.hidden);
+    const hiddenRows = dataRows.some((row) => tab.rows.get(row)?.hidden);
+    const leftOut = linksToLeftOut(source, [tab]);
     return {
         status: 'ok',
         digest,
@@ -592,6 +680,11 @@ async function split(XLSX: XLSXModule, source: Source, op: Extract<SheetOp, { op
             notCarried: lossesOf(source.raw, [source.raw.sheets[index]]),
             hiddenTabsLeftOut: 0,
             column: columnName,
+            splitOf: `${tab.name}\u0000${columnLetters(header.column)}`,
+            ...(titleRows ? { titleRows } : {}),
+            ...(hiddenColumns ? { hiddenColumns } : {}),
+            ...(hiddenRows ? { hiddenRows } : {}),
+            ...(leftOut ? { linksToLeftOut: leftOut } : {}),
             rows: placed.length,
             blankRows: last - header.row - dataRows.length,
             repeatedHeaders: repeated,
@@ -723,7 +816,7 @@ async function edit(
     const linksKept = edits.filter((one) => linkAfter(tabs[one.tab].cells.get(one.ref), one.value).kept).map((one) => one.ref);
     const linksRemoved = edits.filter((one) => linkAfter(tabs[one.tab].cells.get(one.ref), one.value).removed).map((one) => one.ref);
     const extra = { changed: edits.map(where), ...(already.length ? { already } : {}), ...(linksKept.length ? { linksKept } : {}), ...(linksRemoved.length ? { linksRemoved } : {}) };
-    const name = fileNameFor(`${op.base} (2)`, 'xlsx');
+    const name = fileNameFor(plain(`${op.base} (2)`), 'xlsx');
     const after = withEdits(tabs, edits);
     if (after.reduce((sum, tab) => sum + tab.cells.size, 0) > MAX_MADE_FILE_CELLS) return declined([{ reason: 'too_many_cells' }]);
 
@@ -747,7 +840,7 @@ async function edit(
     const wanted = after.map(canonical);
     changeWorkbook(XLSX, source.workbook, source, edits);
     if (tooSpread(XLSX, source.workbook)) return declined([{ reason: 'too_many_cells' }]);
-    const bytes = writeBytes(XLSX, source.workbook);
+    const bytes = writeBytes(XLSX, source.workbook, source.raw.defaultFont);
     if (bytes.length > MAX_MADE_FILE_BYTES) return declined([{ reason: 'too_big' }]);
     // Every cell, link, tab and tab order is as before, apart from the cells that were asked for
     const facts = await reopen(XLSX, bytes, after.map((tab) => tab.name), wanted, source.book.rightToLeft, deadline);

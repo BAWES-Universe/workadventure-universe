@@ -47,6 +47,13 @@ export interface RawWorkbook {
     /** What a rewrite of the whole workbook would lose beyond its tabs. */
     losses: Set<Loss>;
     date1904: boolean;
+    /** The font a cell with no style of its own is written in. */
+    defaultFont?: DefaultFont;
+}
+
+export interface DefaultFont {
+    name: string;
+    size: string;
 }
 
 interface XmlTag {
@@ -172,6 +179,37 @@ const SHEET_ELEMENT_LOSSES: Record<string, Loss> = {
 };
 
 const on = (value: string | undefined): boolean => value === '1' || value === 'true';
+
+/**
+ * A tab's view settings that a rewrite gives back as they were, because they say the ordinary thing or nothing a person chose
+ * (which cell was in sight). Any other setting, and any other value of one of these, is something a rewrite would lose.
+ */
+const ORDINARY_VIEW: Record<string, readonly string[] | null> = {
+    workbookViewId: null,
+    tabSelected: null,
+    topLeftCell: null,
+    uid: null,
+    // (looked at on their own)
+    rightToLeft: null,
+    showGridLines: null,
+    zoomScale: ['100'],
+    zoomScaleNormal: ['100', '0'],
+    zoomScalePageLayoutView: ['100', '0'],
+    zoomScaleSheetLayoutView: ['100', '0'],
+    view: ['normal'],
+    showFormulas: ['0', 'false'],
+    showZeros: ['1', 'true'],
+    showRowColHeaders: ['1', 'true'],
+    showOutlineSymbols: ['1', 'true'],
+    showRuler: ['1', 'true'],
+    showWhiteSpace: ['1', 'true'],
+    defaultGridColor: ['1', 'true'],
+    colorId: ['64'],
+    windowProtection: ['0', 'false'],
+};
+
+const ordinaryView = (attrs: Record<string, string>): boolean =>
+    Object.entries(attrs).every(([name, value]) => Object.prototype.hasOwnProperty.call(ORDINARY_VIEW, name) && (ORDINARY_VIEW[name]?.includes(value) ?? true));
 const hasSecret = (attrs: Record<string, string>): boolean => !!(attrs.password || attrs.hashValue || attrs.workbookPassword || attrs.workbookHashValue);
 
 /**
@@ -222,9 +260,9 @@ interface Style {
     formatted: boolean;
 }
 
-/** What each cell style shows beyond its number format. */
-function readStyles(xml: string): Style[] {
-    const fonts: Array<{ coloured: boolean; formatted: boolean }> = [];
+/** What each cell style shows beyond its number format, and the font the others are compared with. */
+function readStyles(xml: string): { styles: Style[]; defaultFont?: DefaultFont } {
+    const fonts: Array<{ coloured: boolean; formatted: boolean; name?: string; size?: string }> = [];
     const fills: boolean[] = [];
     const borders: boolean[] = [];
     const styles: Style[] = [];
@@ -242,7 +280,10 @@ function readStyles(xml: string): Style[] {
             if (!font) return;
             // Theme colour 1 is the ordinary text colour
             if (tag.name === 'color' && !(tag.attrs.theme === '1' && !tag.attrs.tint) && !tag.attrs.auto && tag.attrs.indexed !== '8' && tag.attrs.rgb !== 'FF000000') font.coloured = true;
-            if (['b', 'i', 'u', 'strike'].includes(tag.name) && tag.attrs.val !== '0' && tag.attrs.val !== 'false' && tag.attrs.val !== 'none') font.formatted = true;
+            if (['b', 'i', 'u', 'strike', 'outline', 'shadow'].includes(tag.name) && tag.attrs.val !== '0' && tag.attrs.val !== 'false' && tag.attrs.val !== 'none') font.formatted = true;
+            if (tag.name === 'vertAlign' && tag.attrs.val !== 'baseline') font.formatted = true;
+            if (tag.name === 'name' || tag.name === 'rFont') font.name = tag.attrs.val;
+            if (tag.name === 'sz') font.size = tag.attrs.val;
         } else if (section === 'fills') {
             if (tag.name === 'fill') fills.push(false);
             if (tag.name === 'patternFill' && tag.attrs.patternType && !['none', 'gray125'].includes(tag.attrs.patternType)) fills[fills.length - 1] = true;
@@ -253,9 +294,11 @@ function readStyles(xml: string): Style[] {
         } else if (section === 'cellXfs') {
             if (tag.name === 'xf') {
                 const font = fonts[Number(tag.attrs.fontId ?? 0)];
+                // Another typeface or size than the workbook's own is something a person chose
+                const otherFont = !!font && (font.name !== fonts[0]?.name || font.size !== fonts[0]?.size);
                 current = {
                     coloured: !!font?.coloured || !!fills[Number(tag.attrs.fillId ?? 0)],
-                    formatted: !!font?.formatted || !!borders[Number(tag.attrs.borderId ?? 0)],
+                    formatted: !!font?.formatted || otherFont || !!borders[Number(tag.attrs.borderId ?? 0)],
                 };
                 styles.push(current);
             }
@@ -264,7 +307,8 @@ function readStyles(xml: string): Style[] {
             if (current && tag.name === 'protection' && (tag.attrs.locked === '0' || tag.attrs.locked === 'false' || on(tag.attrs.hidden))) current.formatted = true;
         }
     });
-    return styles;
+    const own = fonts[0];
+    return { styles, ...(own?.name && own.size ? { defaultFont: { name: own.name, size: own.size } } : {}) };
 }
 
 /** The shared strings, in order, and which of them are written in several styles. */
@@ -381,7 +425,10 @@ function readSheet(sheet: RawSheet, xml: string, relations: Map<string, Relation
                 if (target) sheet.links.push({ ref: attrs.ref, target });
             } else if (name === 'sheetView' && !closing) {
                 if (attrs.rightToLeft === '1' || attrs.rightToLeft === 'true') sheet.rightToLeft = true;
-                if (attrs.showGridLines === '0' || attrs.showGridLines === 'false') sheet.losses.add('otherSettings');
+                if (attrs.showGridLines === '0' || attrs.showGridLines === 'false' || !ordinaryView(attrs)) sheet.losses.add('otherSettings');
+            } else if (name === 'sheetFormatPr' && !closing && on(attrs.zeroHeight)) {
+                // Every row not listed is hidden: a rewrite would show them all
+                sheet.losses.add('otherSettings');
             } else if (name === 'pane' && !closing) sheet.losses.add('frozenRows');
             else if (name === 'pageSetUpPr' && !closing && on(attrs.fitToPage)) sheet.losses.add('printSettings');
         },
@@ -451,7 +498,7 @@ export async function readRawWorkbook(data: Buffer, deadline: number): Promise<R
     }
 
     const strings = parts.has('xl/sharedStrings.xml') ? readSharedStrings(parts.get('xl/sharedStrings.xml') as string) : [];
-    const styles = parts.has('xl/styles.xml') ? readStyles(parts.get('xl/styles.xml') as string) : [];
+    const { styles, defaultFont } = parts.has('xl/styles.xml') ? readStyles(parts.get('xl/styles.xml') as string) : { styles: [] as Style[], defaultFont: undefined };
     const bookRelations = readRelations(parts.get('xl/_rels/workbook.xml.rels'));
     const listed: Array<{ name: string; state: RawSheet['state']; id: string }> = [];
     let date1904 = false;
@@ -473,7 +520,10 @@ export async function readRawWorkbook(data: Buffer, deadline: number): Promise<R
         } else if (tag.name === 'workbookProtection') {
             if (chosen(tag.name, tag.attrs)) losses.add('protection');
         }
-        else if (tag.name === 'externalReference') losses.add('outsideLinks');
+        // "Open as read-only" and a password to change it
+        else if (tag.name === 'fileSharing') {
+            if (on(tag.attrs.readOnlyRecommended) || tag.attrs.reservationPassword || tag.attrs.hashValue) losses.add('protection');
+        } else if (tag.name === 'externalReference') losses.add('outsideLinks');
         else if (tag.name === 'pivotCache') losses.add('pivotTables');
     });
 
@@ -503,5 +553,5 @@ export async function readRawWorkbook(data: Buffer, deadline: number): Promise<R
         return sheet;
     });
     if (new Set(sheets.map((sheet) => sheet.rightToLeft)).size > 1) losses.add('direction');
-    return { sheets, losses, date1904 };
+    return { sheets, losses, date1904, ...(defaultFont ? { defaultFont } : {}) };
 }
