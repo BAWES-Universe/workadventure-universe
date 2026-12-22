@@ -15,6 +15,7 @@ import { linkExternalAbort } from './abortUtils';
 import { resolveVisionSupport } from './visionModels';
 import * as Sentry from '@sentry/node';
 import { providerFailureLine } from '../../utils/sanitizedError';
+import { asChatResponse, requiresResponses, responsesBody, responsesStream } from './openAIResponses';
 import { stepMessages, tooLongOf, type ReplySteps } from '../replySteps';
 
 /**
@@ -141,6 +142,9 @@ export function statedOutputCeiling(status: number, errorText: string, asked: nu
 }
 
 export class OpenAIProvider implements AIProvider {
+    /** Only requests offering tools or continuing a tool round need the learned route. */
+    private static readonly responsesForTools = new Set<string>();
+
     /** Endpoints that refused `stream_options` once. They are not asked again, so a provider that does not know it costs one failed request, not one per reply. */
     private static readonly refusedStreamOptions = new Set<string>();
 
@@ -331,7 +335,10 @@ export class OpenAIProvider implements AIProvider {
         timeout: number,
         externalSignal: AbortSignal | undefined,
         cleanups: Array<() => void>
-    ): Promise<{ response: Response; controller: AbortController; timer: ReturnType<typeof setTimeout> }> {
+    ): Promise<{ response: Response; controller: AbortController; timer: ReturnType<typeof setTimeout>; responses: boolean }> {
+        const route = JSON.stringify([config.providerId, endpoint, config.model]);
+        const toolRound = body.tools?.length || body.messages.some((m: { role: string }) => m.role === 'tool');
+        let responses = !!toolRound && OpenAIProvider.responsesForTools.has(route);
         let sent = body;
         for (let attempt = 0; ; attempt++) {
             const controller = new AbortController();
@@ -339,23 +346,38 @@ export class OpenAIProvider implements AIProvider {
             const timer = setTimeout(() => controller.abort(), timeout);
             let response: Response;
             try {
-                response = await fetchFor(config)(endpoint, {
+                const target = responses ? endpoint.replace(/\/chat\/completions$/, '/responses') : endpoint;
+                response = await fetchFor(config)(target, {
                     method: 'POST',
                     headers: {
                         'Content-Type': 'application/json',
                         'Authorization': `Bearer ${apiKey}`,
                     },
-                    body: JSON.stringify(sent),
+                    body: JSON.stringify(responses ? responsesBody(sent, config.settings) : sent),
                     signal: controller.signal,
                 });
             } catch (error) {
                 clearTimeout(timer);
                 throw error;
             }
-            if (response.ok) return { response, controller, timer };
-            clearTimeout(timer);
-            const errorText = await response.text();
-            const retry = attempt < 3 ? this.retryBody(response.status, errorText, sent, config, endpoint) : undefined;
+            if (response.ok) return { response, controller, timer, responses };
+            // The attempt's timer stays armed until the error body has been read, so a body that never ends is still cut off by the timeout
+            let errorText: string;
+            try {
+                errorText = await response.text();
+            } finally {
+                clearTimeout(timer);
+            }
+            // A separate, one-way redirect even after Chat refused other fields. Never forward a key to an
+            // address from an error, change reasoning to 'none', or apply Chat retries to a Responses failure.
+            // Only OpenAI's own address has a /responses route to go to: another hosted provider that happens to speak the Chat format is never sent a derived address
+            // (Orbit's pick check makes the same choice), so its refusal is the answer
+            if (!responses && sent.tools?.length && !config.ownKey?.addressTyped && isOpenAIHost(config.endpoint) && requiresResponses(response.status, errorWords(errorText))) {
+                OpenAIProvider.responsesForTools.add(route);
+                responses = true;
+                continue;
+            }
+            const retry = !responses && attempt < 3 ? this.retryBody(response.status, errorText, sent, config, endpoint) : undefined;
             if (!retry) throw new Error(`OpenAI API error: ${this.reportedStatus(response.status, errorText)} ${errorText}`);
             if (process.env.ENABLE_BOT_DEBUG === 'true') {
                 console.log(`[OpenAIProvider] Asking ${config.model} again after a ${response.status} refusal`);
@@ -488,7 +510,7 @@ export class OpenAIProvider implements AIProvider {
                 requestBody.stream_options = { ...requestBody.stream_options, include_usage: true };
             }
 
-            const { response: finalResponse, controller: streamController, timer } = await this.post(endpoint, apiKey, requestBody, config, timeout, externalSignal, externalAbortCleanups);
+            const { response: finalResponse, controller: streamController, timer, responses } = await this.post(endpoint, apiKey, requestBody, config, timeout, externalSignal, externalAbortCleanups);
             clearTimeout(timer); // Connection established — clear connection timeout
 
             if (!finalResponse.body) {
@@ -496,9 +518,16 @@ export class OpenAIProvider implements AIProvider {
             }
 
             // Per-chunk idle timeout
-            timeoutId = setTimeout(() => streamController.abort(), timeout);
-
+            const resetIdle = () => {
+                clearTimeout(timeoutId);
+                timeoutId = setTimeout(() => streamController.abort(), timeout);
+            };
+            resetIdle();
             reader = finalResponse.body.getReader();
+            if (responses) {
+                yield* responsesStream(reader, resetIdle, startTime, requestBody.tools, readUsageDetail);
+                return;
+            }
             const decoder = new TextDecoder();
             let buffer = '';
 
@@ -506,9 +535,7 @@ export class OpenAIProvider implements AIProvider {
                 const { done, value } = await reader.read();
                 if (done) break;
 
-                // Reset idle timeout on each chunk
-                clearTimeout(timeoutId);
-                timeoutId = setTimeout(() => streamController.abort(), timeout);
+                resetIdle();
 
                 buffer += decoder.decode(value, { stream: true });
                 const lines = buffer.split('\n');
@@ -663,7 +690,8 @@ export class OpenAIProvider implements AIProvider {
                 timeoutId = posted.timer;
                 const finalResponse = posted.response;
 
-                const data = await finalResponse.json() as { choices?: Array<{ message?: { content?: string }; finish_reason?: string }>; usage?: any; model?: string };
+                const raw = await finalResponse.json() as Record<string, any>;
+                const data = (posted.responses ? asChatResponse(raw, requestBody.tools) : raw) as { choices?: Array<{ message?: { content?: string }; finish_reason?: string }>; usage?: any; model?: string };
                 const content = data.choices?.[0]?.message?.content || '';
                 const tokensUsed = data.usage?.total_tokens || 0;
                 const promptTokens = data.usage?.prompt_tokens || 0;
@@ -684,7 +712,7 @@ export class OpenAIProvider implements AIProvider {
                     tokensUsed,
                     usage: usageDetail,
                     latency,
-                    error: false,
+                    error: posted.responses && data.choices?.[0]?.finish_reason === 'error',
                     truncated: data.choices?.[0]?.finish_reason === 'length',
                 };
             } catch (error: any) {

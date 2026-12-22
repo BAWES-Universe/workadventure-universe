@@ -2,8 +2,8 @@ import { get } from "svelte/store";
 import LL from "../../../../i18n/i18n-svelte";
 import type { TranslationFunctions } from "../../../../i18n/i18n-types";
 import { warningMessageStore } from "../../../Stores/ErrorStore";
-import { brickComputerAction, brickComputerJobAction, brickComputerOf, loadBrickComputer } from "./BrickComputerStore";
-import { jobsStopEnds } from "./BrickComputer";
+import { brickComputerJobAction, brickComputerOf, brickComputerStop, loadBrickComputer } from "./BrickComputerStore";
+import { jobsStopEnds, type BrickComputerView } from "./BrickComputer";
 import type { BrickRef } from "./BrickScreenStore";
 import { refusalWords } from "./ComputerJobWords";
 
@@ -15,12 +15,16 @@ import { refusalWords } from "./ComputerJobWords";
  */
 export type StopResult = "stopped" | "going" | "unknown";
 
+/** Whether the jobs the person saw are still on a computer that was read. */
+const judge = (view: BrickComputerView, shown: string[]): "stopped" | "going" => {
+    const ids = new Set(shown);
+    return jobsStopEnds(view).some((job) => ids.has(job.id)) ? "going" : "stopped";
+};
+
 /** Whether the jobs the person saw are still there, from a fresh read of the computer. */
 export async function checkStopped(brickId: string, shown: string[]): Promise<StopResult> {
     const view = await loadBrickComputer(brickId);
-    if (!view) return "unknown";
-    const ids = new Set(shown);
-    return jobsStopEnds(view).some((job) => ids.has(job.id)) ? "going" : "stopped";
+    return view ? judge(view, shown) : "unknown";
 }
 
 /**
@@ -32,17 +36,20 @@ const stopKey = (brickId: string, shown: string[]): string =>
     `${brickId}\u0000${[...new Set(shown)].sort().join("\u0000")}`;
 
 /**
- * Stops the jobs the person saw, once. A request Orbit does not accept is not the end of the story: the computer is read again, because the
- * Stop may have landed even when its answer did not (a slow line), or the job may have ended by itself meanwhile. Only a computer that
- * still shows the job is "going"; one that cannot be read is "unknown".
+ * Stops the jobs the person saw, once. A request Orbit does not accept is not the end of the story: the computer is read (the read that follows a refusal,
+ * or one more when there was none or it failed), because the Stop may have landed even when its answer did not (a slow line), or the job may have ended by
+ * itself meanwhile. Only a computer that still shows the job is "going"; one that cannot be read is "unknown".
  */
 export function stopJobs(brickId: string, shown: string[]): Promise<StopResult> {
     const key = stopKey(brickId, shown);
     const running = stopsOnTheWay.get(key);
     if (running) return running;
     const call = (async (): Promise<StopResult> => {
-        const accepted = await brickComputerAction(brickId, "stop", undefined, shown);
-        return accepted ? "stopped" : await checkStopped(brickId, shown);
+        const { ok, read } = await brickComputerStop(brickId, shown);
+        if (ok) return "stopped";
+        // The read that followed the refusal already says what the computer looks like: it is judged, not asked for again. Only a refusal that made no read (null)
+        // or a read that failed (undefined) is read once more
+        return read ? judge(read, shown) : await checkStopped(brickId, shown);
     })();
     stopsOnTheWay.set(key, call);
     const forget = () => {
@@ -81,6 +88,8 @@ export async function endAtOnce(
     const texts = get(LL);
     if ("stop" in what) {
         const result = await stopAtOnce(brick);
+        // Nothing was on screen to stop: nothing ended, and nothing failed either
+        if (result === "nothing") return false;
         if (result === "going" || result === "unknown") {
             warningMessageStore.addWarningMessage(stopTroubleWords(texts, result));
             return false;
