@@ -102,3 +102,7 @@ More information on running end-to-end tests can be found in the [`/tests/README
 ### A bad wording or a missing language
 
 If you notice a translation error or missing language you can help us by following the [how to translate](docs/others/contributing/how-to-translate.md) documentation.
+
+## License of your contribution
+
+By opening a pull request you agree that your contribution is licensed under the same terms as this project: the GNU Affero General Public License v3.0 with the Commons Clause, as set out in [`LICENSE.txt`](LICENSE.txt). There is no separate contributor agreement to sign. Do not submit code you do not have the right to license this way.

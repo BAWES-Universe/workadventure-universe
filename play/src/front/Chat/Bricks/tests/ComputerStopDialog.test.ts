@@ -21,6 +21,8 @@ vi.mock("svelte", async () => await import("svelte/internal"));
 vi.mock("../../../external-modules/bots/services/BotApiService", () => ({ botApiService: game }));
 vi.mock("../../../Stores/ErrorStore", () => ({ warningMessageStore: { addWarningMessage: game.warn } }));
 const modals = vi.hoisted(() => new Set<{ $destroy: () => void }>());
+/** How long a sheet stays on the page after it is closed, as it does while it fades out (0: gone at once). */
+const leaving = vi.hoisted(() => ({ ms: 0 }));
 vi.mock("svelte-modals", () => ({
     closeModal: vi.fn(),
     openModal: (
@@ -37,8 +39,12 @@ vi.mock("svelte-modals", () => ({
                 isOpen: true,
                 close: () => {
                     modals.delete(made);
-                    made.$destroy();
-                    host.remove();
+                    const leave = () => {
+                        made.$destroy();
+                        host.remove();
+                    };
+                    if (leaving.ms > 0) setTimeout(leave, leaving.ms);
+                    else leave();
                 },
             },
         });
@@ -57,7 +63,9 @@ import BrickScreen from "../Computer/BrickScreen.svelte";
 import BrickScreenHost from "../Computer/BrickScreenHost.svelte";
 import { brickScreenStore, closeBrickScreen, openBrickScreen } from "../Computer/BrickScreenStore";
 import { loadBrickComputer } from "../Computer/BrickComputerStore";
-import { stopJobs } from "../Computer/EndComputerJobs";
+import { endAtOnce, stopJobs } from "../Computer/EndComputerJobs";
+import { askToEnd } from "../Computer/OpenComputerJobs";
+import ComputerJobsSheet from "../Computer/ComputerJobsSheet.svelte";
 import ChatAroundBrickScreenHost from "./ChatAroundBrickScreenHost.fixture.svelte";
 
 const BRICK = "5a1e0c9d-1111-4222-8333-123412341234";
@@ -124,10 +132,19 @@ describe("Stop inside the Watch dialog (#2252)", () => {
     });
     beforeEach(() => {
         vi.clearAllMocks();
+        leaving.ms = 0;
         closeBrickScreen();
         target = document.createElement("div");
         document.body.appendChild(target);
         vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        // Svelte times a transition with now() (performance.now(): milliseconds since the test worker started) and compares it with the stamp that
+        // requestAnimationFrame hands over, which jsdom counts from when its window was made. So a 200 ms outro really takes 200 ms plus however long the
+        // worker had lived before this file started: about half a second on a quiet machine, over a second (the wait of waitFor) on a busy CI runner. That
+        // was the red run. Hand over the same clock now() reads, so an outro lasts what it says.
+        const frame = window.requestAnimationFrame.bind(window);
+        vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) =>
+            frame(() => callback(performance.now()))
+        );
     });
     afterEach(() => {
         piece?.$destroy();
@@ -289,6 +306,26 @@ describe("Stop inside the Watch dialog (#2252)", () => {
             expect(game.warn).toHaveBeenCalledWith("It's still running");
         });
 
+        it("says nothing when the Stop comes to nothing after Watch already confirmed and closed (CodeRabbit, release #2240)", async () => {
+            const onClose = await openScreen(working);
+            const slow = held();
+            game.brickComputerAction.mockReturnValue(slow.promise);
+            byId("brickScreenStop")?.click();
+            await settle();
+            // A read finds the job gone while the Stop is pending: Watch confirmed it and closed, and the host takes it away
+            game.getBrickComputer.mockResolvedValue(resting);
+            await loadBrickComputer(BRICK);
+            await settle();
+            expect(onClose).toHaveBeenCalledTimes(1);
+            piece?.$destroy();
+            piece = undefined;
+            // The pending Stop then fails and the reads that follow fail too
+            game.getBrickComputer.mockRejectedValue(new Error("offline"));
+            slow.refuse(new Error("late"));
+            await settle();
+            expect(game.warn).not.toHaveBeenCalled();
+        });
+
         it("says it could not confirm when neither Orbit nor the read answers, and Check again finds the job gone", async () => {
             const onClose = await openScreen(working);
             game.brickComputerAction.mockRejectedValue(new Error("offline"));
@@ -329,6 +366,73 @@ describe("Stop inside the Watch dialog (#2252)", () => {
             const outcome = await askToEnd(brick, { stop: true });
             expect(outcome).toBe("not-ended");
             expect(game.warn).toHaveBeenCalledWith("It's still running");
+        });
+    });
+
+    describe("what a Stop that was not accepted came to (CodeRabbit, release #2240)", () => {
+        beforeEach(() => {
+            game.getBrickComputer.mockReset();
+        });
+        const sooner = <T>(promise: Promise<T>) =>
+            Promise.race([
+                promise,
+                new Promise<"waited">((resolve) => {
+                    setTimeout(() => resolve("waited"), 150);
+                }),
+            ]);
+
+        it("judges the read that followed a thrown Stop, and does not read the computer again", async () => {
+            const second = held();
+            game.brickComputerAction.mockRejectedValue(new Error("the answer was lost"));
+            game.getBrickComputer.mockResolvedValueOnce(working).mockReturnValue(second.promise);
+            const result = stopJobs(BRICK, ["j1"]);
+            expect(await sooner(result)).toBe("going");
+            expect(game.getBrickComputer).toHaveBeenCalledTimes(1);
+            second.answer(working);
+            await result;
+        });
+
+        it("says stopped from that first read when the job is gone", async () => {
+            const second = held();
+            game.brickComputerAction.mockRejectedValue(new Error("the answer was lost"));
+            game.getBrickComputer.mockResolvedValueOnce(resting).mockReturnValue(second.promise);
+            const result = stopJobs(BRICK, ["j1"]);
+            expect(await sooner(result)).toBe("stopped");
+            second.answer(resting);
+            await result;
+        });
+
+        it("reads once more only when the first read failed, and says unknown when none succeeded", async () => {
+            game.brickComputerAction.mockRejectedValue(new Error("offline"));
+            game.getBrickComputer.mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce(resting);
+            expect(await stopJobs(BRICK, ["j1"])).toBe("stopped");
+            expect(game.getBrickComputer).toHaveBeenCalledTimes(2);
+            game.getBrickComputer.mockReset();
+            game.getBrickComputer.mockRejectedValue(new Error("offline"));
+            expect(await stopJobs(BRICK, ["j1"])).toBe("unknown");
+        });
+
+        it("reads once when Orbit refused with an answer that holds no computer, because no read followed it", async () => {
+            game.brickComputerAction.mockResolvedValue({ nonsense: true });
+            game.getBrickComputer.mockResolvedValue(working);
+            expect(await stopJobs(BRICK, ["j1"])).toBe("going");
+            expect(game.getBrickComputer).toHaveBeenCalledTimes(1);
+        });
+    });
+
+    describe("a Stop with nothing on screen to stop (CodeRabbit, release #2240)", () => {
+        it("sends nothing and is not reported as ended or as failed", async () => {
+            game.getBrickComputer.mockResolvedValue(resting);
+            await loadBrickComputer(BRICK);
+            const onEnded = vi.fn();
+            const onNotEnded = vi.fn();
+            const outcome = await askToEnd(brick, { stop: true }, onEnded, onNotEnded);
+            expect(outcome).toBe("not-ended");
+            expect(onEnded).not.toHaveBeenCalled();
+            expect(onNotEnded).not.toHaveBeenCalled();
+            expect(stopRequests()).toHaveLength(0);
+            expect(game.warn).not.toHaveBeenCalled();
+            expect(await endAtOnce(brick, { stop: true })).toBe(false);
         });
     });
 
@@ -530,6 +634,59 @@ describe("Stop inside the Watch dialog (#2252)", () => {
             expect(onClose).toHaveBeenCalledTimes(1);
         });
 
+        it("a late Stop answer closes nothing while another question covers the sheet, and closes the sheet when it is shown again (CodeRabbit, release #2240)", async () => {
+            game.getBrickComputer.mockResolvedValue(two);
+            await loadBrickComputer(BRICK);
+            const close = vi.fn();
+            const onEnded = vi.fn();
+            const sheet = new ComputerJobsSheet({
+                target,
+                props: { isOpen: true, brick, start: { face: "ask", what: { stop: true } }, onEnded, close },
+            });
+            piece = sheet;
+            await settle();
+            const slow = held();
+            game.brickComputerAction.mockReturnValue(slow.promise);
+            byId("computerEndAskEnd")?.click();
+            await settle();
+            // A question opens above it (the sheet is not the open one any more), and then the Stop is answered
+            sheet.$set({ isOpen: false });
+            await settle();
+            slow.answer(resting);
+            await settle();
+            expect(onEnded).toHaveBeenCalledTimes(1);
+            expect(close).not.toHaveBeenCalled();
+            sheet.$set({ isOpen: true });
+            await settle();
+            expect(close).toHaveBeenCalledTimes(1);
+        });
+
+        it("closes a covered sheet once when it is shown again after its question ended and was drawn again (CodeRabbit on #2267)", async () => {
+            game.getBrickComputer.mockResolvedValue(two);
+            await loadBrickComputer(BRICK);
+            const close = vi.fn();
+            const sheet = new ComputerJobsSheet({
+                target,
+                props: { isOpen: true, brick, start: { face: "ask", what: { stop: true } }, close },
+            });
+            piece = sheet;
+            await settle();
+            const slow = held();
+            game.brickComputerAction.mockReturnValue(slow.promise);
+            byId("computerEndAskEnd")?.click();
+            await settle();
+            // Another modal covers it for longer than its outro, so the question under it is destroyed
+            sheet.$set({ isOpen: false });
+            await vi.waitFor(() => expect(document.querySelector('[data-testid="computerJobsSheet"]')).toBeNull());
+            // The Stop is answered meanwhile: the sheet waits to be the open one
+            slow.answer(resting);
+            await settle();
+            expect(close).not.toHaveBeenCalled();
+            sheet.$set({ isOpen: true });
+            await settle();
+            expect(close).toHaveBeenCalledTimes(1);
+        });
+
         it("keeps the keyboard inside the sheet while it says Stopping… (the tapped button is gone) (opus read Low)", async () => {
             await openAsked();
             const slow = held();
@@ -593,6 +750,54 @@ describe("Stop inside the Watch dialog (#2252)", () => {
             closeBrickScreen();
             await settle();
             expect(document.activeElement).toBe(chat);
+        });
+
+        it("after a keyboard Stop all closes Watch and the question over it, even though the question still held the keyboard while it faded out (CodeRabbit, release #2240)", async () => {
+            leaving.ms = 120;
+            game.getBrickComputer.mockResolvedValue(two);
+            await loadBrickComputer(BRICK);
+            piece = new BrickScreenHost({ target });
+            await settle();
+            opener.focus();
+            openBrickScreen(brick);
+            await settle();
+            const stop = document.querySelector<HTMLElement>('[data-testid="brickScreenStop"]');
+            stop?.focus();
+            stop?.click();
+            await settle();
+            expect(words(inSheet("computerEndAsk"))).toContain("Stop all 2 jobs?");
+            const slow = held();
+            game.brickComputerAction.mockReturnValue(slow.promise);
+            inSheet("computerEndAskEnd")?.focus();
+            inSheet("computerEndAskEnd")?.click();
+            await settle();
+            expect(document.activeElement).toBe(inSheet("computerEndAskWorking"));
+            slow.answer(resting);
+            await settle();
+            // The sheet leaves after its outro and the keyboard is given back when it has: wait for that, not for a fixed time
+            await vi.waitFor(() => {
+                expect(get(brickScreenStore)).toBeUndefined();
+                expect(sheetOpen()).toBe(false);
+                expect(document.activeElement).toBe(opener);
+            });
+        });
+
+        it("moves nothing when the host itself goes right after Watch closed (Opus read, I1)", async () => {
+            piece = new BrickScreenHost({ target });
+            await settle();
+            opener.focus();
+            openBrickScreen(brick);
+            await settle();
+            const inside = document.querySelector<HTMLElement>('[data-testid="brickScreenHost"] button');
+            inside?.focus();
+            closeBrickScreen();
+            // The host has seen Watch close (the keyboard is to be given back on the next tick) when the chat closes around it
+            await Promise.resolve();
+            piece.$destroy();
+            piece = undefined;
+            await settle();
+            expect(document.activeElement).not.toBe(opener);
+            expect(document.activeElement).not.toBe(chat);
         });
 
         it("from a control inside Watch itself, not only when nothing held it", async () => {

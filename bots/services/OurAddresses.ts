@@ -90,6 +90,8 @@ type LookedUp = { address: string; family: number };
 export interface PinnedFetchDeps {
     lookup?: (hostname: string) => Promise<LookedUp[]>;
     isAllowed?: (address: string) => boolean;
+    /** Tests only (a local server with its own certificate). Production never gives it. */
+    ca?: string | Buffer;
 }
 
 const defaultLookup = (hostname: string) => dnsLookup(hostname, { all: true, verbatim: true });
@@ -198,6 +200,7 @@ export async function pinnedFetch(raw: string, init: PinnedFetchInit = {}, deps:
         };
         // The certificate is checked against the name, not the address connected to
         if (secure) options.servername = host;
+        if (secure && deps.ca) options.ca = deps.ca;
         const request = (secure ? https : http).request(options, (response) => {
             // Anything about this answer that can't be turned into a Response (an odd status line or header, an unknown
             // coding) fails this call, never the bot server
