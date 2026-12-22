@@ -62,6 +62,7 @@ export function spreadsheetToolDefinitions(): Array<{ type: 'function'; function
                                 tab: { type: 'string', description: 'The tab to split. Leave out when the file has one tab with data.' },
                                 column: { type: 'string', description: 'The column name whose values make the files, like "Project ID".' },
                                 header_row: { type: 'integer', description: 'The row that has the column names. Only when this tool asked which row and they answered; then give it in every later call for this split.' },
+                                no_column_names: { type: 'boolean', description: 'Only when this tool asked and they said the tab has no column names: true, in every later call for this split. "column" is then a letter like "B".' },
                             },
                         },
                         name: { type: 'string', description: 'For a copy: the new file\'s name, if they asked for one.' },
@@ -233,12 +234,13 @@ function requestOf(name: string, args: Record<string, unknown>): Request | { err
         if (args.split !== undefined && args.split !== null) {
             if (typeof args.split !== 'object' || Array.isArray(args.split)) return { error: 'split must be an object with the column (and the tab).' };
             const split = args.split as Record<string, unknown>;
-            const headerRow = Number(split.header_row);
+            // 0 says there is no row of column names
+            const headerRow = split.no_column_names === true ? 0 : Number(split.header_row);
             return {
                 op: 'split',
                 ...(text(split.tab) ? { tab: text(split.tab) } : {}),
                 ...(text(split.column) ? { column: text(split.column) } : {}),
-                ...(Number.isInteger(headerRow) && headerRow > 0 ? { headerRow } : {}),
+                ...(Number.isInteger(headerRow) && (headerRow > 0 || split.no_column_names === true) ? { headerRow } : {}),
             };
         }
         if (args.tabs !== undefined && args.tabs !== null && (!Array.isArray(args.tabs) || args.tabs.some((tab) => !text(tab)))) return { error: 'tabs must be a list of tab names.' };
@@ -332,8 +334,9 @@ async function work(name: string, ref: string, request: Request, context: SheetR
     switch (result.status) {
         case 'ask':
             if (result.options.length === 0) return { outcome: 'not_done', say: words.declinedLine([{ reason: 'empty_tab' }], [], []) };
-            if (result.about === 'row') return { outcome: 'ask', say: words.askHeaderRow(result.options) };
-            return { outcome: 'ask', say: result.about === 'column' ? words.askColumn(result.options) : words.askTab(result.options) };
+            if (result.about === 'row') return { outcome: 'ask', say: words.askHeaderRow(result.options, { none: result.none }) };
+            if (result.about === 'column') return { outcome: 'ask', say: result.letters ? words.askLetter(result.options) : words.askColumn(result.options) };
+            return { outcome: 'ask', say: words.askTab(result.options) };
         case 'declined':
             return { outcome: 'not_done', say: words.declinedLine(result.problems, result.otherTabs, result.tabs ?? []), ...(result.otherTabs.length ? { otherTabs: result.otherTabs } : {}) };
         case 'unchanged':

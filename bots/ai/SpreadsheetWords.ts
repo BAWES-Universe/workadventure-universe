@@ -110,7 +110,7 @@ export function splitDone(files: number, facts: SheetFacts): Line {
     const thing = thingOf(column);
     const noun = `${thing ? `${thing} ` : ''}${withKey === 1 ? 'file' : 'files'}`;
     const links: Line = facts.links > 0 ? { en: ', and all link addresses match the original', ar: '، وكل عناوين الروابط مطابقة للأصل' } : { en: '', ar: '' };
-    const once: Line = facts.blankPart
+    const once: Line = facts.blankPart || facts.noHeadings
         ? { en: `Every row appears once${links.en}.`, ar: `كل صف موجود مرة واحدة${links.ar}.` }
         : { en: `Every row appears once under its ${inSentence(column)}${links.en}.`, ar: `كل صف موجود مرة واحدة تحت ${q(column)} الخاص به${links.ar}.` };
     // Rows above the column names go into every file: "every row appears once" would not be true of them
@@ -118,12 +118,16 @@ export function splitDone(files: number, facts: SheetFacts): Line {
         once.en = once.en.replace(/^Every row /, 'Every row below the column names ');
         once.ar = once.ar.replace(/^كل صف /, 'كل صف تحت أسماء الأعمدة ');
     }
-    const lines: Line[] = [{ en: `I made ${withKey} ${noun}.`, ar: `أعددت ${arFiles(withKey)}.` }, once];
+    const first: Line = facts.noHeadings
+        ? { en: `I made ${withKey} ${noun} by column ${column}.`, ar: `أعددت ${arFiles(withKey)} حسب العمود ${q(column)}.` }
+        : { en: `I made ${withKey} ${noun}.`, ar: `أعددت ${arFiles(withKey)}.` };
+    const lines: Line[] = [first, once];
     if (facts.blankPart) {
         const n = facts.blankPart.rows;
+        const nothing = facts.noHeadings ? { en: `nothing in column ${column}`, ar: `قيمة في العمود ${q(column)}` } : { en: `no ${inSentence(column)}`, ar: q(column) };
         lines.push({
-            en: `${n} ${n === 1 ? 'row has' : 'rows have'} no ${inSentence(column)}, so I put ${n === 1 ? 'it' : 'them'} in one more file.`,
-            ar: `يوجد ${arRows(n)} بدون ${q(column)}، فوضعتها في ملف إضافي.`,
+            en: `${n} ${n === 1 ? 'row has' : 'rows have'} ${nothing.en}, so I put ${n === 1 ? 'it' : 'them'} in one more file.`,
+            ar: `يوجد ${arRows(n)} بدون ${nothing.ar}، فوضعتها في ملف إضافي.`,
         });
     }
     return join([...lines, ...inEveryFile(facts), ...extras(facts)]);
@@ -253,16 +257,34 @@ export function askColumn(options: readonly string[]): Line {
 }
 
 /** Which of the rows that could be the column names holds them: each row with its number and the first things it says. */
-export function askHeaderRow(rows: ReadonlyArray<{ row: number; names: string[] }>, of?: { tab: string; file: string }): Line {
+export function askHeaderRow(rows: ReadonlyArray<{ row: number; names: string[] }>, asked: { none?: boolean; tab?: string; file?: string } = {}): Line {
     const shown = rows.slice(0, MAX_HEADER_CHOICES).map(({ row, names }) => {
         const some = names.slice(0, MAX_HEADER_NAMES).map(fileWord);
         const rest = names.length > some.length ? ', …' : '';
         return { en: `row ${row} (${some.join(', ')}${rest})`, ar: `الصف ${row} (${some.map(q).join('، ')}${rest})` };
     });
     const more = unlisted(Math.max(0, rows.length - shown.length));
+    // A check reads two files, so its question says which one it is about
+    const of = asked.tab ? { en: `On ${asked.tab} in ${asked.file ?? ''}, `, ar: `في ${q(asked.tab)} في ${q(asked.file ?? '')}، ` } : { en: '', ar: '' };
+    if (asked.none && shown.length === 1) {
+        return {
+            en: `${of.en}${of.en ? 'does' : 'Does'} ${shown[0].en} have the column names, or are there none?`,
+            ar: `${of.ar}هل ${shown[0].ar} فيه أسماء الأعمدة، أم لا توجد أسماء أعمدة؟`,
+        };
+    }
+    const orNone = asked.none ? { en: ' Or say there are none.', ar: ' أو قل إنه لا توجد أسماء أعمدة.' } : { en: '', ar: '' };
     return {
-        en: `${of ? `On ${of.tab} in ${of.file}, which` : 'Which'} row has the column names: ${enList(shown.map((one) => one.en), 'or')}?${more.en}`,
-        ar: `${of ? `في ${q(of.tab)} في ${q(of.file)}، ` : ''}أي صف فيه أسماء الأعمدة: ${arList(shown.map((one) => one.ar), 'أم')}؟${more.ar}`,
+        en: `${of.en}${of.en ? 'which' : 'Which'} row has the column names: ${enList(shown.map((one) => one.en), 'or')}?${more.en}${orNone.en}`,
+        ar: `${of.ar}أي صف فيه أسماء الأعمدة: ${arList(shown.map((one) => one.ar), 'أم')}؟${more.ar}${orNone.ar}`,
+    };
+}
+
+/** A tab with no row of column names: it can be split by a column's letter. */
+export function askLetter(options: readonly string[]): Line {
+    const { shown, more } = few(options);
+    return {
+        en: `I need a row of column names, or a column letter to split by: ${enList(shown, 'or')}?${unlisted(more).en} With a letter, every row counts as data.`,
+        ar: `أحتاج إلى صف بأسماء الأعمدة، أو إلى حرف العمود الذي أقسّم حسبه: ${arList(shown.map(q), 'أم')}؟${unlisted(more).ar} مع الحرف تُحتسب كل الصفوف بيانات.`,
     };
 }
 
@@ -661,9 +683,19 @@ export function askCompareTab(options: readonly string[], file: string): Line {
     return { en: `Which tab of ${file} should I compare: ${enList(shown, 'or')}?${unlisted(more).en}`, ar: `أي ورقة من ${q(file)} أقارن: ${arList(shown.map(q), 'أم')}؟${unlisted(more).ar}` };
 }
 
-export function askMatchColumn(options: readonly string[]): Line {
+export function askMatchColumn(options: readonly string[], asked: { tab: string; file: string; letters?: boolean }): Line {
     const { shown, more } = few(options);
-    return { en: `Should I match the rows by ${enList(shown, 'or')}?${unlisted(more).en}`, ar: `هل أطابق الصفوف حسب ${arList(shown.map(q), 'أم')}؟${unlisted(more).ar}` };
+    const where = { en: `${asked.tab} in ${asked.file}`, ar: `${q(asked.tab)} في ${q(asked.file)}` };
+    if (asked.letters) {
+        return {
+            en: `${where.en} has no column names, so which column letter should I match its rows by: ${enList(shown, 'or')}?${unlisted(more).en}`,
+            ar: `لا توجد أسماء أعمدة في ${where.ar}، فبأي حرف عمود أطابق صفوفه: ${arList(shown.map(q), 'أم')}؟${unlisted(more).ar}`,
+        };
+    }
+    return {
+        en: `On ${where.en}, should I match the rows by ${enList(shown, 'or')}?${unlisted(more).en}`,
+        ar: `في ${where.ar}، هل أطابق الصفوف حسب ${arList(shown.map(q), 'أم')}؟${unlisted(more).ar}`,
+    };
 }
 
 export const CHECK_ACCESS_LOST: Line = { en: 'I can’t use that file any more, so I can’t tell you what’s in it.', ar: 'لم يعد بإمكاني استخدام ذلك الملف، لذلك لا أستطيع إخبارك بما فيه.' };

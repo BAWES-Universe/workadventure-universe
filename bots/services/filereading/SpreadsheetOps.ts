@@ -511,17 +511,36 @@ const readsLikeHeading = (text: string): boolean => {
     return words <= 4 && !(words >= 3 && /\d/.test(text));
 };
 const startsAWord = (text: string, part: string): boolean => new RegExp(`(^|[^\\p{L}\\p{N}])${part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`, 'u').test(text);
+/** What stands in a cell for "nothing here": it says nothing about what kind of column it is in. */
+const PLACEHOLDER = /^(n\/?a|-+|–|—|\?+|tbd|tbc|none|nil|null)$/i;
+/** Words a title is made of, which a column name seldom is. */
+const TITLE_WORD = /(^|\s)(report|summary|list|sheet|statement|export|register|overview|tracker|dashboard|log)(\s|$)|تقرير|كشف|قائمة|ملخص/i;
+const isYear = (cell: Cell): boolean => cell.t === 'n' && Number.isInteger(cell.v) && (cell.v as number) >= 1900 && (cell.v as number) <= 2100;
+/** A number or date (a date is a number here) that isn't a year: what rows of data hold, and column names almost never do. */
+const isFigure = (cell: Cell): boolean => cell.t === 'n' && !isYear(cell);
+const isPlaceholder = (cell: Cell): boolean => cell.t === 's' && PLACEHOLDER.test(String(cell.v).trim());
 
 /**
  * Where the column names are and which one to split by, or what to ask. A row taken wrongly copies real rows into every file
  * and makes "every row appears once" untrue, so only the first row of the table is ever taken without asking, and only when
  * nothing further down could be the column names instead. Otherwise the person says which row (`headerRow`, counted from 1 as
  * a spreadsheet app numbers it), and a row they give is always used or refused: the same question is never asked twice.
+ * A first row that reads like the rows under it may be data: then they may also say there are no column names (`headerRow` 0),
+ * the column is named by its letter, and every row is data (`row` -1).
  */
-export function findColumn(rows: RowsOf, wanted: string | undefined, headerRow?: number): Header | { options: string[] } | { headers: HeaderChoice[] } | { badRow: number } {
+export function findColumn(
+    rows: RowsOf,
+    wanted: string | undefined,
+    headerRow?: number
+): Header | { options: string[]; letters?: true } | { headers: HeaderChoice[]; none?: true } | { badRow: number } {
     const all = [...rows].sort(([a], [b]) => a - b);
     const titles = (cells: Map<number, Cell>) => [...cells].sort(([a], [b]) => a - b).filter(([, cell]) => hasContent(cell));
-    const filled = (row: number) => titles(rows.get(row) ?? new Map<number, Cell>());
+    const known = new Map<number, Array<[number, Cell]>>();
+    const filled = (row: number): Array<[number, Cell]> => {
+        let cells = known.get(row);
+        if (!cells) known.set(row, (cells = titles(rows.get(row) ?? new Map<number, Cell>())));
+        return cells;
+    };
     const width = (row: number): number => filled(row).length;
     const shown = (cell: Cell | undefined): string => String(cell?.w ?? cell?.v ?? '').trim();
     const names = (row: number): string[] => filled(row).map(([, cell]) => shown(cell));
@@ -537,20 +556,31 @@ export function findColumn(rows: RowsOf, wanted: string | undefined, headerRow?:
         const likely = columns.filter((column) => ID_LIKE.test(String(rows.get(row)?.get(column)?.v ?? '')));
         return { options: labelled(row, likely.length >= 2 ? likely : columns) };
     };
+    const askedFor = fold(wanted);
+    // Folding every cell of a large tab is slow: a cell of plain letters without the longest word asked for can't match
+    const word = (askedFor.match(/[\p{L}\p{N}]+/gu) ?? []).sort((a, b) => b.length - a.length)[0] ?? '';
+    const mayHold = (raw: string): boolean => !word || raw.toLowerCase().includes(word) || /[^\x20-\x7E\u0600-\u061B\u061D-\u06FF]/.test(raw);
     const matching = (row: number, fits: (text: string, asked: string) => boolean): number[] =>
         filled(row)
-            .filter(([, cell]) => fits(fold(cell.w ?? cell.v), fold(wanted)))
+            .filter(([, cell]) => {
+                const raw = String(cell.w ?? cell.v ?? '');
+                return mayHold(raw) && fits(fold(raw), askedFor);
+            })
             .map(([column]) => column);
     const exactly = (row: number) => matching(row, (text, asked) => text === asked);
     const partly = (row: number) => matching(row, (text, asked) => text.includes(asked));
     const found = (row: number, columns: number[]): Header | { options: string[] } => (columns.length === 1 ? { row, column: columns[0] } : { options: labelled(row, columns) });
-    const byLetter = (row: number): Header | null => {
-        const letters = /^(?:.*\(column )?([A-Z]{1,3})\)?$/i.exec(wanted?.trim() ?? '');
+    const letterColumn = (): number | null => {
+        const letters = /^(?:.*\(column |column )?([A-Z]{1,3})\)?$/i.exec(wanted?.trim() ?? '');
         if (!letters) return null;
         let column = 0;
         for (const letter of letters[1].toUpperCase()) column = column * 26 + (letter.charCodeAt(0) - 64);
-        const cell = rows.get(row)?.get(column - 1);
-        return cell && hasContent(cell) ? { row, column: column - 1 } : null;
+        return column - 1;
+    };
+    const byLetter = (row: number): Header | null => {
+        const column = letterColumn();
+        const cell = column === null ? undefined : rows.get(row)?.get(column);
+        return column !== null && cell && hasContent(cell) ? { row, column } : null;
     };
     /** The column asked for, in the one row that holds the column names. */
     const inRow = (row: number): Header | { options: string[] } => {
@@ -559,6 +589,13 @@ export function findColumn(rows: RowsOf, wanted: string | undefined, headerRow?:
         const columns = exact.length ? exact : partly(row);
         return columns.length ? found(row, columns) : byLetter(row) ?? columnsOf(row);
     };
+
+    // They said there are no column names: the column is a letter, and every row is data
+    if (headerRow === 0) {
+        const used = [...new Set(all.flatMap(([row]) => filled(row).map(([column]) => column)))].sort((a, b) => a - b);
+        const column = letterColumn();
+        return column !== null && used.includes(column) ? { row: -1, column } : { options: used.map((one) => columnLetters(one)), letters: true };
+    }
 
     // The row they said holds the names: used, or refused when there is nothing under it to split
     if (headerRow !== undefined) {
@@ -579,7 +616,8 @@ export function findColumn(rows: RowsOf, wanted: string | undefined, headerRow?:
     for (let i = all.length - 1; i >= 0; i--) {
         const [row] = all[i];
         if (i < HEADER_SEARCH_ROWS) under.set(row, new Set(seen));
-        for (const [column] of filled(row)) seen.add(column);
+        // Not `filled`: putting every row of a large tab in order takes longer than the rest of this
+        for (const [column, cell] of all[i][1]) if (hasContent(cell)) seen.add(column);
     }
     /** Every column with something under this row has a name in it. */
     const covers = (row: number): boolean => {
@@ -587,22 +625,50 @@ export function findColumn(rows: RowsOf, wanted: string | undefined, headerRow?:
         return [...(under.get(row) ?? [])].every((column) => named.has(column));
     };
     /** Everything under this row in the column is a number, a date or yes and no. */
+    const typed = new Map<string, boolean>();
     const typedBelow = (row: number, column: number): boolean => {
-        let some = false;
-        for (const [other, cells] of all) {
-            const cell = cells.get(column);
-            if (other <= row || !cell || !hasContent(cell)) continue;
-            if (cell.t === 's') return false;
-            some = true;
+        const key = `${row}:${column}`;
+        let answer = typed.get(key);
+        if (answer === undefined) {
+            let some = false;
+            let text = false;
+            for (const [other, cells] of all) {
+                const cell = cells.get(column);
+                if (other <= row || !cell || !hasContent(cell) || isPlaceholder(cell)) continue;
+                if (cell.t === 's') {
+                    text = true;
+                    break;
+                }
+                some = true;
+            }
+            typed.set(key, (answer = some && !text));
         }
-        return some;
+        return answer;
     };
+    const hasFigure = (row: number): boolean => filled(row).some(([, cell]) => isFigure(cell));
+    /**
+     * This row reads like the rows under it: no word of it names a column of numbers, and it holds a figure above a column of
+     * figures, or a word that comes again further down its own column.
+     */
+    const readsAsData = (row: number): boolean => {
+        const cells = filled(row);
+        if (cells.some(([column, cell]) => cell.t === 's' && !isPlaceholder(cell) && typedBelow(row, column))) return false;
+        if (cells.some(([column, cell]) => isFigure(cell) && typedBelow(row, column))) return true;
+        return cells.length >= 2 && cells.some(([column, cell]) => cell.t === 's' && !isPlaceholder(cell) && comesAgain(row, column, cell));
+    };
+    /** The same words stand again further down this column, outside a repeat of the first row. */
+    const comesAgain = (row: number, column: number, cell: Cell): boolean =>
+        // The value is looked at first: most rows differ there, and a whole row is dearer to read
+        all.some(([other, line]) => other > row && line.get(column)?.t === 's' && line.get(column)?.v === cell.v && !same(other));
 
     // Signs in the table's shape that the first row may be a title above the column names
     const shape: number[] = [];
     const second = after[0];
     if (second !== undefined && !covers(first)) {
-        const wider = after.find((row) => width(row) > width(first) && covers(row));
+        // A heading row's extra columns have data under them (a stray note's don't), and it doesn't read like data itself
+        const named = new Set(filled(first).map(([column]) => column));
+        const heads = (row: number): boolean => filled(row).every(([column]) => named.has(column) || (under.get(row)?.has(column) ?? false));
+        const wider = after.find((row) => width(row) > width(first) && covers(row) && heads(row) && !readsAsData(row));
         if (wider !== undefined) shape.push(wider);
     }
     if (width(first) <= 2) {
@@ -617,8 +683,8 @@ export function findColumn(rows: RowsOf, wanted: string | undefined, headerRow?:
             previous = row;
         }
     }
-    if (second !== undefined && width(second) >= 2 && !same(second)) {
-        const namesAColumnOfNumbers = filled(second).some(([column, cell]) => cell.t === 's' && typedBelow(second, column));
+    if (second !== undefined && width(second) >= 2 && !same(second) && !hasFigure(second)) {
+        const namesAColumnOfNumbers = filled(second).some(([column, cell]) => cell.t === 's' && !isPlaceholder(cell) && typedBelow(second, column));
         const idName = (row: number): boolean => filled(row).some(([, cell]) => cell.t === 's' && ID_LIKE.test(shown(cell)) && !/\d/.test(shown(cell)));
         if (namesAColumnOfNumbers || (idName(second) && !idName(first))) shape.push(second);
     }
@@ -628,6 +694,15 @@ export function findColumn(rows: RowsOf, wanted: string | undefined, headerRow?:
             .sort((a, b) => a - b)
             .map((row) => ({ row: row + 1, names: names(row) })),
     });
+
+    // The first row may be data itself: they say whether it holds the column names, or that nothing does
+    const letter = letterColumn() !== null && /^[A-Z]{1,3}$/i.test(wanted?.trim() ?? '');
+    const namesShow = filled(first).some(([column, cell]) => cell.t === 's' && (ID_LIKE.test(shown(cell)) || typedBelow(first, column)));
+    const byLetterOnly = letter && !namesShow && !exactly(first).length && !partly(first).length;
+    if (searched.length > 1 && !single && (readsAsData(first) || byLetterOnly)) {
+        const others = [...shape, ...(wanted?.trim() ? after.filter((row) => exactly(row).length > 0 && !hasFigure(row)) : [])];
+        return { ...ask(others), none: true };
+    }
 
     if (!wanted?.trim()) {
         // A lone column may sit under a one-line title
@@ -639,13 +714,29 @@ export function findColumn(rows: RowsOf, wanted: string | undefined, headerRow?:
     const mine = exact.length ? exact : partly(first);
     // A wide first row that names a column of numbers is the headings: a row holding such a number is data, whatever words it has
     const firstIsSure = width(first) >= 3 && covers(first) && filled(first).some(([column]) => typedBelow(first, column));
-    const isData = (row: number): boolean => firstIsSure && filled(row).some(([column, cell]) => cell.t !== 's' && typedBelow(first, column));
+    const isData = (row: number): boolean => firstIsSure && filled(row).some(([column, cell]) => cell.t !== 's' && !isYear(cell) && typedBelow(first, column));
     const others = after.filter((row) => !same(row) && (single || width(row) >= 2) && !isData(row));
     const named = others.filter((row) => exactly(row).length > 0);
     // The word inside a longer name further down. When the first row has the exact name, only near the top or after a blank line
+    const holding = (row: number) => matching(row, (text, asked) => startsAWord(text, asked) && readsLikeHeading(text));
+    const holders = new Map(others.map((row) => [row, holding(row)] as const).filter(([, columns]) => columns.length > 0));
+    const times = new Map<number, number>();
+    for (const columns of holders.values()) for (const column of columns) times.set(column, (times.get(column) ?? 0) + 1);
+    const headingish = (row: number): boolean => filled(row).every(([, cell]) => isYear(cell) || (cell.t === 's' && readsLikeHeading(shown(cell)) && !/\d/.test(shown(cell))));
+    const titled = mine.length > 0 && !exact.length && mine.some((column) => TITLE_WORD.test(shown(rows.get(first)?.get(column))));
+    if (titled && second !== undefined && width(second) >= 2 && !same(second) && !hasFigure(second)) shape.push(second);
     const near = others.filter((row, at) => {
+        const columns = holders.get(row);
+        if (!columns) return false;
         if (exact.length && at >= TITLE_WINDOW && rows.has(row - 1)) return false;
-        return matching(row, (text, asked) => startsAWord(text, asked) && readsLikeHeading(text)).length > 0;
+        // The first row holds the name and is as wide: the word again in the rows under it is their values ("Team A" under
+        // "Team"), unless it is there once in its column, near the top, in a row that reads like column names and not values
+        if (!mine.length || width(row) > width(first)) return true;
+        // A column name is not one of the values under it
+        if (at >= TITLE_WINDOW || !headingish(row) || filled(row).some(([column, cell]) => cell.t === 's' && !isPlaceholder(cell) && comesAgain(row, column, cell))) return false;
+        const once = columns.filter((column) => times.get(column) === 1);
+        if (!exact.length) return once.length > 0;
+        return width(first) <= 2 && once.length > 0;
     });
     const over = mine.length ? [] : searched.filter((row) => row < first && exactly(row).length > 0);
     const rivals = [...over, ...named, ...near, ...shape];
@@ -691,11 +782,12 @@ async function split(XLSX: XLSXModule, source: Source, op: Extract<SheetOp, { op
     if (withContent.size === 0) return declined([{ reason: 'empty_tab', tab: tab.name }]);
     const header = findColumn(withContent, op.column, op.headerRow);
     if ('badRow' in header) return declined([{ reason: 'bad_header_row', tab: tab.name, row: header.badRow }]);
-    if ('headers' in header) return { status: 'ask', about: 'row', options: header.headers };
-    if ('options' in header) return { status: 'ask', about: 'column', options: header.options };
+    if ('headers' in header) return { status: 'ask', about: 'row', options: header.headers, ...(header.none ? { none: true } : {}) };
+    if ('options' in header) return { status: 'ask', about: 'column', options: header.options, ...(header.letters ? { letters: true } : {}) };
 
-    const headerCells = rows.get(header.row)!;
-    const columnName = String(headerCells.get(header.column)?.w ?? headerCells.get(header.column)?.v ?? '').trim();
+    // With no column names the column is called by its letter, and every row is data
+    const headerCells = rows.get(header.row) ?? new Map<number, Cell>();
+    const columnName = header.row < 0 ? columnLetters(header.column) : String(headerCells.get(header.column)?.w ?? headerCells.get(header.column)?.v ?? '').trim();
     const titles = [...headerCells].filter(([, cell]) => hasContent(cell));
     const dataRows = [...withContent.keys()].filter((row) => row > header.row).sort((a, b) => a - b);
     const groups = new Map<string, { shown: string; rows: number[] }>();
@@ -795,6 +887,7 @@ async function split(XLSX: XLSXModule, source: Source, op: Extract<SheetOp, { op
             notCarried: lossesOf(source.raw, [source.raw.sheets[index]]),
             hiddenTabsLeftOut: 0,
             column: columnName,
+            ...(header.row < 0 ? { noHeadings: true } : {}),
             splitOf: `${tab.name}\u0000${columnLetters(header.column)}\u0000${header.row}`,
             ...(titleRows ? { titleRows } : {}),
             ...(hiddenColumns ? { hiddenColumns } : {}),

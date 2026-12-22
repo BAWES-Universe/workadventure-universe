@@ -378,14 +378,18 @@ function keyed(sheet: Sheet, side: Side, wanted: string, headerRow?: number): Ke
     if ('badRow' in found) return { status: 'declined', problems: [{ reason: 'bad_header_row', tab: oneLineName(sheet.tab.name), row: found.badRow }] };
     if ('headers' in found) {
         const options = found.headers.map((one) => ({ row: one.row, names: one.names.map((name) => oneLineName(name)) }));
-        return { status: 'ask', about: 'row', side, tab: oneLineName(sheet.tab.name), options };
+        return { status: 'ask', about: 'row', side, tab: oneLineName(sheet.tab.name), options, ...(found.none ? { none: true } : {}) };
     }
-    if ('options' in found) return found.options.length ? { status: 'ask', about: 'column', options: found.options.map((one) => oneLineName(one)) } : { status: 'declined', problems: [{ reason: 'empty_tab', tab: oneLineName(sheet.tab.name) }] };
-    const headerCells = rows.get(found.row)!;
+    if ('options' in found) {
+        if (!found.options.length) return { status: 'declined', problems: [{ reason: 'empty_tab', tab: oneLineName(sheet.tab.name) }] };
+        return { status: 'ask', about: 'column', side, tab: oneLineName(sheet.tab.name), options: found.options.map((one) => oneLineName(one)), ...(found.letters ? { letters: true } : {}) };
+    }
+    // No column names (`row` -1): every row is data and each column is called by its letter
+    const headerCells = rows.get(found.row) ?? new Map<number, Cell>();
     const titles = [...headerCells].filter(([, cell]) => hasContent(cell)).sort(([a], [b]) => a - b);
     const text = (cell: Cell | undefined): string => String(cell?.w ?? cell?.v ?? '').trim();
     const tab = oneLineName(sheet.tab.name);
-    const column = oneLineName(text(headerCells.get(found.column)));
+    const column = found.row < 0 ? address(0, found.column).replace(/1$/, '') : oneLineName(text(headerCells.get(found.column)));
     const cannot = (reason: 'duplicate_key' | 'blank_key' | 'duplicate_heading' | 'unclear_key', more: { value?: string; cell?: string; column?: string } = {}): SheetCheckResult => ({
         status: 'unsupported',
         reason,
@@ -436,28 +440,53 @@ function repeats(sheet: Sheet, table: Keyed): number {
     return filled.size - table.rows.size;
 }
 
-function byKey(file: Sheet, source: Sheet, wanted: string, findings: Findings, headerRow: Partial<Record<Side, number>>): SheetCheckResult | { column: string } {
+/** `sourceWanted`: the source's own column, when they named it apart from the file's. */
+function byKey(
+    file: Sheet,
+    source: Sheet,
+    wanted: string,
+    sourceWanted: string | undefined,
+    findings: Findings,
+    headerRow: Partial<Record<Side, number>>
+): SheetCheckResult | { column: string } {
     const a = keyed(file, 'file', wanted, headerRow.file);
     if (!isKeyed(a)) return a;
-    const b = keyed(source, 'source', wanted, headerRow.source);
+    const b = keyed(source, 'source', sourceWanted ?? wanted, headerRow.source);
     if (!isKeyed(b)) return b;
     const heading = (sheet: Sheet, table: Keyed): string => String(sheet.tab.cells.get(address(table.header, table.keyColumn))?.v ?? '').trim();
-    // Both must be matched by the column of the same name
-    if (fold(heading(file, a)) !== fold(heading(source, b))) return { status: 'ask', about: 'column', options: [oneLineName(heading(file, a)), oneLineName(heading(source, b))] };
-
     const tab = oneLineName(file.tab.name);
+    // One name asked of both found two different columns: the source's is asked for by itself, so an answer always settles it
+    if (!sourceWanted && a.header >= 0 && b.header >= 0 && fold(heading(file, a)) !== fold(heading(source, b))) {
+        return { status: 'ask', about: 'column', side: 'source', tab: oneLineName(source.tab.name), options: [...b.columns.values()].map((one) => one.name) };
+    }
     findings.repeatedHeaders += repeats(file, a) + repeats(source, b);
     // What stands above the column names is compared place by place
     const above = [...refsOf(file).filter((ref) => position(ref).r < a.header), ...refsOf(source).filter((ref) => position(ref).r < b.header)];
     byPlace(file, source, inReadingOrder(above), findings);
 
-    const paired: Array<{ name: string; file: number; source: number }> = [];
-    for (const [id, column] of a.columns) {
-        const twin = b.columns.get(id);
+    // Columns pair by name, or by letter when one of the two has no names. The two they are matched by always pair.
+    const lettered = a.header < 0 || b.header < 0;
+    const columnsBy = (table: Keyed) => {
+        const all = new Map(table.columns);
+        let matched: { at: number; name: string } | undefined;
+        for (const [id, column] of all) {
+            if (column.at !== table.keyColumn) continue;
+            matched = column;
+            all.delete(id);
+        }
+        const rest = lettered ? new Map([...all.values()].map((column) => [`\u0000${column.at}`, column])) : all;
+        return { matched: matched!, rest };
+    };
+    const one = columnsBy(a);
+    const other = columnsBy(b);
+    const paired: Array<{ name: string; file: number; source: number }> = [{ name: one.matched.name, file: a.keyColumn, source: b.keyColumn }];
+    for (const [id, column] of one.rest) {
+        const twin = other.rest.get(id);
         if (!twin) findings.add({ kind: 'column_added', tab, column: column.name });
         else paired.push({ name: column.name, file: column.at, source: twin.at });
     }
-    for (const [id, column] of b.columns) if (!a.columns.has(id)) findings.add({ kind: 'column_removed', tab, column: column.name });
+    for (const [id, column] of other.rest) if (!one.rest.has(id)) findings.add({ kind: 'column_removed', tab, column: column.name });
+    paired.sort((x, y) => x.file - y.file);
 
     const compare = (rowA: number, rowB: number, key: string | null) => {
         for (const column of paired) {
@@ -476,8 +505,14 @@ function byKey(file: Sheet, source: Sheet, wanted: string, findings: Findings, h
             if (result.shown) findings.differentlyShown(tab, ref);
         }
     };
-    // The column names themselves
-    compare(a.header, b.header, null);
+    // The column names themselves. Names that only one of the two has are a difference of their own.
+    if (!lettered) compare(a.header, b.header, null);
+    else {
+        for (const [sheet, table, kind] of [[file, a, 'added'], [source, b, 'removed']] as const) {
+            if (table.header < 0) continue;
+            for (const ref of inReadingOrder(refsOf(sheet).filter((one) => position(one).r === table.header))) findings.add({ kind, tab, cell: ref });
+        }
+    }
     for (const [identity, row] of a.rows) if (!b.rows.has(identity)) findings.add({ kind: 'row_added', tab, key: row.shown });
     for (const [identity, row] of b.rows) if (!a.rows.has(identity)) findings.add({ kind: 'row_removed', tab, key: row.shown });
     for (const [identity, row] of a.rows) {
@@ -487,7 +522,7 @@ function byKey(file: Sheet, source: Sheet, wanted: string, findings: Findings, h
     const order = [...a.rows.keys()].filter((key) => b.rows.has(key));
     const sourceOrder = [...b.rows.keys()].filter((key) => a.rows.has(key));
     if (order.some((key, i) => key !== sourceOrder[i])) findings.reordered = true;
-    return { column: a.columns.get(fold(heading(file, a)))?.name ?? oneLineName(wanted) };
+    return { column: one.matched.name };
 }
 
 function compare(file: Loaded, source: Loaded, op: SheetCheckOp, identical: boolean): SheetCheckResult {
@@ -520,7 +555,7 @@ function compare(file: Loaded, source: Loaded, op: SheetCheckOp, identical: bool
             continue;
         }
         if (op.key) {
-            const result = byKey(one, other, op.key, findings, { file: op.headerRow, source: op.againstHeaderRow });
+            const result = byKey(one, other, op.key, op.againstKey, findings, { file: op.headerRow, source: op.againstHeaderRow });
             if ('status' in result) return result;
             keyColumn = result.column;
         } else byPlace(one, other, inReadingOrder([...refsOf(one), ...refsOf(other)]), findings, differed);

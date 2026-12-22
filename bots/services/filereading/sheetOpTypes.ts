@@ -102,6 +102,8 @@ export interface SheetFacts {
     repeatedHeaders?: number;
     /** Split: the part holding the rows with no value in the column. */
     blankPart?: { name: string; rows: number };
+    /** The tab has no row of column names: it was split by the column's letter, and every row counts as data. */
+    noHeadings?: true;
     /** Split: which tab and column it was, so a set sent in part is told from another split of the same file. */
     splitOf?: string;
     /** Split: rows above the column names, copied into every file. */
@@ -123,9 +125,11 @@ export interface SheetFacts {
 export type SheetOpResult =
     | { status: 'ok'; digest: string; files: SheetFile[]; facts: SheetFacts }
     /** Something only the person can say. */
-    | { status: 'ask'; about: 'tab' | 'column'; options: string[] }
+    | { status: 'ask'; about: 'tab'; options: string[] }
+    // `letters`: the tab has no row of column names, and the choices are column letters
+    | { status: 'ask'; about: 'column'; options: string[]; letters?: true }
     /** More than one row could hold the column names: each with its number in the sheet and what it says. */
-    | { status: 'ask'; about: 'row'; options: Array<{ row: number; names: string[] }> }
+    | { status: 'ask'; about: 'row'; options: Array<{ row: number; names: string[] }>; none?: true }
     | { status: 'declined'; problems: Problem[]; /** Tabs that could be done on their own. */ otherTabs: string[]; /** Tab names that exist, for a name that didn't. */ tabs?: string[] }
     /** A change that would lose something: nothing was written. */
     | { status: 'unsafe'; losses: Loss[]; valuesCopyPossible: boolean }
@@ -142,7 +146,9 @@ export interface SheetCheckOp {
     against?: { tab?: string; otherFile: boolean };
     /** Match rows by this column's values instead of by their place. */
     key?: string;
-    /** With `key`: the row that holds the column names, once they were asked which. */
+    /** The source's column to match by, when it is called something else there. */
+    againstKey?: string;
+    /** With `key`: the row that holds the column names, once they were asked which. 0: they said there are none. */
     headerRow?: number;
     /** The same for the source, whose column names may be on another row. */
     againstHeaderRow?: number;
@@ -212,9 +218,9 @@ export interface SheetComparison {
 
 export type SheetCheckResult =
     | { status: 'ask'; about: 'tab'; side: 'file' | 'source'; options: string[] }
-    | { status: 'ask'; about: 'column'; options: string[] }
+    | { status: 'ask'; about: 'column'; side: 'file' | 'source'; tab: string; options: string[]; letters?: true }
     /** More than one row could hold the column names, in the file or the source. */
-    | { status: 'ask'; about: 'row'; side: 'file' | 'source'; tab: string; options: Array<{ row: number; names: string[] }> }
+    | { status: 'ask'; about: 'row'; side: 'file' | 'source'; tab: string; options: Array<{ row: number; names: string[] }>; none?: true }
     | { status: 'declined'; problems: Problem[]; tabs?: string[] }
     /** `tabCount` is every visible tab asked about; `tabs` holds the first of them. */
     | { status: 'counted'; tabs: TabCount[]; tabCount: number; hiddenTabs: number; uncheckedTabs: string[] }

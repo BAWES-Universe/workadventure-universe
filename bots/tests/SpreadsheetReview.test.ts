@@ -187,7 +187,7 @@ describe('a table with more than one row that could be the column names', () => 
             const real = table.length;
             table.push(heading);
             const count = 1 + random(6);
-            for (let i = 0; i < count; i++) table.push(heading.map((_, column) => (column === 0 ? `v${i}` : numeric[column] ? 10 + random(90) : `w${random(9)}`)));
+            for (let i = 0; i < count; i++) table.push(heading.map((_, column) => (column === 0 ? `v${i}` : numeric[column] ? 10 + random(90) : pick(['w1', 'w2', 'w3', 'w4', 'Team A', 'Project Alpha', 'Client B', 'N/A']))));
             const rows = new Map(table.flatMap((line, row) => (line.length ? [[row, new Map(line.map((value, column) => [column, cell(value) as never]))] as const] : [])));
             const names = heading.filter((value): value is string => typeof value === 'string');
             const named = pick(names);
@@ -205,6 +205,68 @@ describe('a table with more than one row that could be the column names', () => 
             if (!above && wanted === named) expect('row' in result || 'options' in result, shown).toBe(true);
         }
         expect(decided).toBeGreaterThan(500);
+    });
+});
+
+describe('a sheet with no row of column names', () => {
+    const towns: Rows = [['Kuwait', 5, 10], ['Dubai', 6, 20], ['Kuwait', 7, 30], ['Cairo', 8, 40]];
+
+    it.each(['A', 'Kuwait', undefined])('asks whether row 1 holds names, asked for %s', async (column) => {
+        expect(await run(sheet(towns), split(column))).toMatchObject({ status: 'ask', about: 'row', none: true, options: [expect.objectContaining({ row: 1 })] });
+    });
+
+    it('splits by a column letter with every row as data once they say there are none', async () => {
+        const result = made(await run(sheet(towns), { op: 'split', column: 'A', headerRow: 0 } as never));
+        expect(result.files).toHaveLength(3);
+        expect(result.facts).toMatchObject({ column: 'A', noHeadings: true });
+        expect(result.facts.titleRows).toBeUndefined();
+        const said = words.splitDone(3, result.facts);
+        expect(said.en).toContain('I made 3 files by column A. Every row appears once');
+        expect(said.ar).toContain('كل صف موجود مرة واحدة');
+    });
+
+    it('asks for a column letter when the name given is not one', async () => {
+        expect(await run(sheet(towns), { op: 'split', column: 'Kuwait', headerRow: 0 } as never)).toMatchObject({ status: 'ask', about: 'column', letters: true, options: ['A', 'B', 'C'] });
+        expect(words.askLetter(['A', 'B']).en).toBe('I need a row of column names, or a column letter to split by: A or B? With a letter, every row counts as data.');
+        expect(words.askHeaderRow([{ row: 1, names: ['Kuwait', '5'] }], { none: true }).en).toBe('Does row 1 (Kuwait, 5) have the column names, or are there none?');
+    });
+
+    it('asks of text alone when a word of row 1 comes again under itself', async () => {
+        const book = sheet([['Kuwait', 'Ann'], ['Dubai', 'Bob'], ['Kuwait', 'Cy']]);
+        expect(await run(book, split('Kuwait'))).toMatchObject({ status: 'ask', about: 'row', none: true });
+    });
+
+    it('never takes a row of data as the column names, over made-up sheets with figures', () => {
+        let seed = 5;
+        const random = (below: number): number => {
+            seed = (seed * 48271) % 2147483647;
+            return seed % below;
+        };
+        const values = ['Kuwait', 'Dubai', 'Team A', 'Project Alpha', 'N/A', 'open'];
+        for (let round = 0; round < 1000; round++) {
+            const width = 2 + random(4);
+            const table = Array.from({ length: 3 + random(8) }, () => Array.from({ length: width }, (_, column) => (column === 1 ? 1 + random(1500) : values[random(values.length)])));
+            const rows = new Map(table.map((line, row) => [row, new Map(line.map((value, column) => [column, (typeof value === 'number' ? { t: 'n', v: value, w: String(value) } : { t: 's', v: value }) as never]))]));
+            for (const wanted of ['A', 'B', String(table[0][0]), undefined]) expect(findColumn(rows, wanted), JSON.stringify(table.slice(0, 3))).toMatchObject({ none: true });
+        }
+    });
+});
+
+describe('a clean table is split without a question', () => {
+    it.each<[string, Rows, string]>([
+        ['values that start with the column’s name', [['Team', 'Lead'], ['Team A', 'Ann'], ['Team B', 'Bob'], ['Team A', 'Cy']], 'Team'],
+        ['the same under part of the name', [['Client name', 'Type'], ['Client A', 'x'], ['Client B', 'y']], 'Client'],
+        ['a note that holds the name', [['Status', 'Notes'], ['Open', 'status changed to open'], ['Done', 'ok'], ['Open', 'status changed to open']], 'Status'],
+        ['N/A in a column of numbers', [['Item', 'Qty', 'Price'], ['Desk', 'N/A', 5], ['Lamp', 2, 6]], 'Item'],
+        ['an index column with no name', [[null, 'Name', 'City'], [1, 'Ann', 'Kuwait'], [2, 'Bob', 'Dubai']], 'City'],
+        ['a stray note beside the table', [['Item', 'Qty', 'Due'], ['Desk', 1, 'x', 'check'], ['Lamp', 2, 'y']], 'Item'],
+    ])('%s', async (_name, rows, column) => {
+        expect((await run(sheet(rows), split(column))).status).toBe('ok');
+    });
+
+    it('asks under a title of three words', async () => {
+        const book = sheet([['Client report', 'December', 'Draft'], ['Customer', 'Type', 'City'], ['Acme', 'A', 'Kuwait'], ['Beta', 'B', 'Dubai']]);
+        expect(await run(book, split('Client'))).toMatchObject({ status: 'ask', about: 'row', options: [{ row: 1 }, { row: 2 }] });
     });
 });
 
