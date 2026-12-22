@@ -493,7 +493,7 @@ async function sendViaOrbit(link: OrbitLink, method: string, params: Record<stri
             sessionId = cached.sessionId;
         } else {
             const opened = await send(
-                { jsonrpc: '2.0', id: 'init', method: 'initialize', params: { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'workadventure-mcp-bot', version: '1.0.0', player_id: link.requesterKey || null } } },
+                { jsonrpc: '2.0', id: 'init', method: 'initialize', params: { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'workadventure-mcp-bot', version: '1.0.0', player_id: link.requesterKey ? playerIdOf(link.requesterKey) : null } } },
                 undefined
             );
             // The link refused to open a session (its key expired, say): nothing was asked of the App, so nothing is kept or sent. Its status

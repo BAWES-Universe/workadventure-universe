@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import * as Sentry from "@sentry/node";
-import { installEmailRedaction, withoutEmails } from "../server/redactEmails";
-import { logWithoutCredentials } from "../server/sentryLogs";
+import { installEmailRedaction, withoutEmails, withoutEmailsDeep } from "../server/redactEmails";
+import { logWithoutCredentials, reportWithoutCredentials } from "../server/sentryLogs";
 
 describe("what the bot server writes down", () => {
     it("holds no email, and leaves chat ids, package names and clean objects as they were", () => {
@@ -11,6 +11,17 @@ describe("what the bot server writes down", () => {
         expect(withoutEmails(clean)).toBe(clean);
         expect(String(withoutEmails({ by: ["sam@example.com"] }))).not.toContain("@");
         expect(String(withoutEmails(new Error("no account for sam@example.com")))).not.toContain("sam@");
+    });
+
+    it("takes an address out of an encoded link, another alphabet, and however deep it sits, in a copy", () => {
+        expect(withoutEmails("/u?e=sam%40example.com")).not.toContain("example.com");
+        expect(withoutEmails("سارة@مثال.مصر")).toBe("[email]");
+        const deep = { a: { b: { c: { d: { e: { f: Array.from({ length: 150 }, () => "sam@example.com") } } } } } };
+        expect(JSON.stringify(withoutEmailsDeep(deep))).not.toContain("sam@");
+        expect(deep.a.b.c.d.e.f[149]).toBe("sam@example.com");
+        const report = { message: "no account for sam@example.com", exception: { values: [{ value: "sam@example.com" }] } };
+        expect(JSON.stringify(reportWithoutCredentials(report))).not.toContain("sam@");
+        expect(JSON.stringify(logWithoutCredentials({ level: "warn", message: "for sam@example.com" }))).not.toContain("sam@");
     });
 
     it("cleans every line the console writes", () => {

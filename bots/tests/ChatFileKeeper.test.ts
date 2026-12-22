@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ChatFileKeeper, type FileJob } from '../services/ChatFileKeeper';
 import { ArtifactCallError } from '../server/AdminApiService';
 import type { ParsedFile } from '../services/FileParser';
+import { playerIdOf } from '../utils/playerId';
 
 const call = { botId: 'bot1', person: { signedIn: true, identifier: 'uuid-alice', name: 'Alice' }, chat: { kind: 'dm' as const, ref: '!room' } };
 const SIGNED = 'https://r2.example.com/user-refs/0b5c1a6e-3f2d-4c8b-9a71-2e4f6d8c0a1b.pdf?X-Amz-Signature=abc';
@@ -228,6 +229,16 @@ describe('keeping the files people send (#1508)', () => {
         await keeper.idle();
         expect(parse).toHaveBeenCalledTimes(2);
         expect(admin.keepBotFileText).not.toHaveBeenCalled();
+    });
+
+    it('drops a waiting read of a person known by their email when Orbit names them by the saved id (#505)', async () => {
+        parse = vi.fn(async (): Promise<ParsedFile> => ({ type: 'document', text: "[Couldn't read]", summary: 'busy', mimeType: 'application/pdf', outcome: 'busy' }));
+        keeper = new ChatFileKeeper(parse as never, 1, [60_000]);
+        await keeper.keepAll(admin as never, [job({ personRef: 'sam@example.com', readAgain: { mimeType: 'application/pdf' } })]);
+        await vi.waitFor(() => expect(parse).toHaveBeenCalledTimes(1));
+        keeper.forget('bot1', { everyone: false, userUuids: [playerIdOf('sam@example.com')] });
+        expect((keeper as unknown as { retrying: number }).retrying).toBe(0);
+        await keeper.idle();
     });
 
     it("ends a read still going for a person Orbit says to forget (its reader is stopped), and keeps nothing of it", async () => {

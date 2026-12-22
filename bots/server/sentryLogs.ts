@@ -1,5 +1,6 @@
 import type { Log } from "@sentry/node";
 import { withoutCredentials } from "../../libs/shared-utils/src/Sentry/withoutCredentials";
+import { withoutEmailsDeep } from "./redactEmails";
 
 /**
  * For `beforeSendLog`. A log's values are the very objects the code handed to console, so a copy is cleaned: cleaning
@@ -13,5 +14,12 @@ export function logWithoutCredentials(log: Log): Log | null {
         // Something in it cannot be copied (it holds itself): send the line without its values rather than unread
         copy = { level: log.level, message: String(log.message) };
     }
-    return withoutCredentials(copy);
+    return withoutEmailsDeep(withoutCredentials(copy));
+}
+
+/** For `beforeSend` and `beforeSendTransaction`: no credential, and no email address in anything the report says. */
+export function reportWithoutCredentials<E extends object>(event: E): E {
+    const clean = withoutCredentials(event) as E & { sdkProcessingMetadata?: unknown };
+    const { sdkProcessingMetadata, ...rest } = clean;
+    return { ...withoutEmailsDeep(rest), sdkProcessingMetadata } as unknown as E;
 }
