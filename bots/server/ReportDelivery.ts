@@ -2,6 +2,7 @@ import { getClient } from '@sentry/node';
 import type { Event } from '@sentry/core';
 import { KINDS, AREAS, REPORT_FAILURES } from '../ai/ReportTools';
 import { VERSION, EVENT_KEY, REPORT_TOOLS, reasonsFor } from '../ai/ReportCodes';
+import type { EvidenceRedis } from './ComputerEvidenceStore';
 
 interface Diagnostic {
     key: string;
@@ -54,12 +55,72 @@ export async function transmit(event: Event): Promise<boolean> {
 /** How many times this server tries to send one diagnostic. Orbit offers it again after its lease lapses; a server with no Sentry, or with
  * one that keeps refusing it, stops sending after this many tries (until it restarts) instead of trying on every recovery tick for ever. */
 export const MAX_SEND_TRIES = 3;
+/** The most diagnostics remembered at once. A count is never dropped to make room (that would hand its diagnostic new tries): when
+ * this many are waiting, a diagnostic not yet counted is left in Orbit unsent. */
+export const REMEMBERED_REPORTS = 10_000;
 const tries = new Map<string, number>();
-const REMEMBERED = 500;
+/** Accepted by Sentry, not yet acknowledged by Orbit: only the acknowledgement is tried again. */
+const accepted = new Set<string>();
+
+/** The notices the chat already took. Shared between bot servers when there is a shared store, so a notice Orbit offers again (its
+ * acknowledgement was lost) is only acknowledged: never said again, whichever server claims it and whatever chat is theirs by then. */
+export interface SaidNotices {
+    has(key: string): Promise<boolean>;
+    add(key: string): Promise<void>;
+}
+
+export const SAID_PREFIX = 'brick:report-notice-said:';
+const SAID_KEEP_SECONDS = 30 * 24 * 60 * 60;
+
+export function saidNotices(redis: () => Pick<EvidenceRedis, 'hGetAll' | 'hSet' | 'expire'> | null = () => null): SaidNotices {
+    // This server's own memory too, for while the shared store is away
+    const here = new Set<string>();
+    return {
+        async has(key) {
+            if (here.has(key)) return true;
+            const stored = await redis()?.hGetAll(SAID_PREFIX + key).catch(() => undefined);
+            return stored?.at !== undefined;
+        },
+        async add(key) {
+            here.add(key);
+            if (here.size > REMEMBERED_REPORTS) here.delete(here.values().next().value as string);
+            const client = redis();
+            if (!client) return;
+            try {
+                await client.hSet(SAID_PREFIX + key, 'at', String(Date.now()));
+                await client.expire(SAID_PREFIX + key, SAID_KEEP_SECONDS);
+            } catch (error) {
+                console.warn('[ReportDelivery] Could not remember a said notice:', error instanceof Error ? error.name : 'Error');
+            }
+        },
+    };
+}
+
+const saidHere = saidNotices();
 
 /** For tests: forget what was tried. */
 export function forgetReportTries(): void {
     tries.clear();
+    accepted.clear();
+}
+
+/** Sends one diagnostic within its budget and tells Orbit once Sentry has it. */
+async function deliverDiagnostic(event: Event & { event_id: string }, work: (body: object) => Promise<ReportWork>, send: (event: Event) => Promise<boolean>): Promise<void> {
+    const id = event.event_id;
+    if (!accepted.has(id)) {
+        const used = tries.get(id);
+        if (used === undefined ? tries.size >= REMEMBERED_REPORTS : used >= MAX_SEND_TRIES) return;
+        tries.set(id, (used ?? 0) + 1);
+        if (!(await send(event).catch(() => false))) return;
+        accepted.add(id);
+    }
+    const acknowledged = await work({ action: 'event', key: id }).then(
+        () => true,
+        () => false
+    );
+    if (!acknowledged) return;
+    accepted.delete(id);
+    tries.delete(id);
 }
 
 /** Reuse the durable-inbox recovery tick. An outage leaves work leased until the next retry.
@@ -68,26 +129,22 @@ export async function deliverReports(
     work: (body: object) => Promise<ReportWork>,
     say: (botId: string, address: string, text: string, key: string) => Promise<boolean>,
     send: (event: Event) => Promise<boolean> = transmit,
-    live = process.env.RELEASE_VERSION
+    live = process.env.RELEASE_VERSION,
+    said: SaidNotices = saidHere
 ): Promise<void> {
     const release = live && VERSION.test(live) && live.startsWith('v') ? live : undefined;
     const batch = await work({ action: 'claim', release }).catch(() => undefined);
     if (!batch) return;
     const { diagnostic, notice } = batch;
     const event = diagnostic && diagnosticEvent(diagnostic);
-    if (event && event.event_id && (tries.get(event.event_id) ?? 0) < MAX_SEND_TRIES) {
-        if (await send(event).catch(() => false)) {
-            tries.delete(event.event_id);
-            await work({ action: 'event', key: event.event_id }).catch(() => undefined);
-        } else {
-            if (tries.size >= REMEMBERED) tries.delete(tries.keys().next().value as string);
-            tries.set(event.event_id, (tries.get(event.event_id) ?? 0) + 1);
-        }
-    }
+    if (event?.event_id) await deliverDiagnostic({ ...event, event_id: event.event_id }, work, send);
     if (notice && VERSION.test(notice.release) && /^[0-9a-f]{64}$/.test(notice.key)) {
         const words = 'A problem you reported is fixed in ' + notice.release + '.\nتم إصلاح مشكلة أبلغت عنها في الإصدار ' + notice.release + '.';
-        if (await say(notice.botId, notice.address, words, notice.key).catch(() => false)) {
-            await work({ action: 'notice', key: notice.key }).catch(() => undefined);
+        let done = await said.has(notice.key).catch(() => false);
+        if (!done && (await say(notice.botId, notice.address, words, notice.key).catch(() => false))) {
+            await said.add(notice.key);
+            done = true;
         }
+        if (done) await work({ action: 'notice', key: notice.key }).catch(() => undefined);
     }
 }

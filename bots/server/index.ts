@@ -15,7 +15,7 @@ import { installAxiosErrorRedaction } from "./redactAxiosErrors";
 import { randomUUID } from 'crypto';
 import { BotManager } from './BotManager';
 import { BotAPI } from './BotAPI';
-import { deliverReports } from './ReportDelivery';
+import { deliverReports, saidNotices } from './ReportDelivery';
 import { AdminApiService } from './AdminApiService';
 import { BotRegistry } from './BotRegistry';
 import { brickChangedEverywhere, listenForBrickChanges } from './brickChanges';
@@ -351,12 +351,16 @@ async function setupMatrix(): Promise<void> {
     // instead of being lost behind a marker (GPT's sixth answer, finding 9)
     matrixRouter = createMatrixAppServiceRouter(matrixConfig, matrixBridge, { inbox: createEventInbox(() => botRegistry.evidenceClient(), { expected: () => botRegistry.sharedStoreExpected() }) });
     preRouters.push(matrixRouter);
+    const saidReportNotices = saidNotices(() => botRegistry.evidenceClient());
     // Every half minute: the events whose server went away are taken up here, oldest first
     matrixRecoverInterval = setInterval(() => {
         void matrixRouter?.recover();
         void deliverReports(
             (body) => adminApiService.reportWork(body),
-            async (botId, address, text, key) => 'eventId' in (await answersBridge.speakInDirectChat(botId, address, text, key))
+            async (botId, address, text, key) => 'eventId' in (await answersBridge.speakInDirectChat(botId, address, text, key)),
+            undefined,
+            undefined,
+            saidReportNotices
         );
     }, RECOVER_EVERY_MS);
     matrixRecoverInterval.unref?.();

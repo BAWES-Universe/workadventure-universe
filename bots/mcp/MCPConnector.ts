@@ -1356,9 +1356,11 @@ export class MCPConnector {
                 // from a genuinely unreachable server.
                 return { error: `Tool call cancelled: ${toolName}`, outcome, cancelled: true };
             }
+            // A refused (400) or limited (429) call keeps its status, so a note about it can say which
+            const status = attempt.status === 400 || attempt.status === 429 ? { status: attempt.status } : {};
             return outcome === 'not_sent'
-                ? { error: NOT_SENT_ERROR, outcome, hint: NOT_SENT_HINT }
-                : { error: NO_ANSWER_ERROR, outcome, hint: MAY_HAVE_RUN_HINT };
+                ? { error: NOT_SENT_ERROR, outcome, hint: NOT_SENT_HINT, ...status }
+                : { error: NO_ANSWER_ERROR, outcome, hint: MAY_HAVE_RUN_HINT, ...status };
         }
 
         if (response.error) {

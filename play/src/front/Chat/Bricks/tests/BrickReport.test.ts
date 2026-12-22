@@ -24,10 +24,11 @@ vi.mock("../../../external-modules/bots/services/BotApiService", () => ({
     },
 }));
 
+import { get } from "svelte/store";
 import { loadLocale } from "../../../../i18n/i18n-util.sync";
 import { setLocale } from "../../../../i18n/i18n-svelte";
 import { BRICK_REPORTS_KEY, TAKE_BACK_MS, canTakeBack, readBrickReports, type BrickReport } from "../BrickReport";
-import { sentReportWords, takenBackReports } from "../BrickReportStore";
+import { privateReceipts, readReportStatus, sentReportWords, takenBackReports } from "../BrickReportStore";
 import BrickReportLine from "../BrickReportLine.svelte";
 import BrickReportSheet from "../BrickReportSheet.svelte";
 
@@ -288,6 +289,36 @@ describe("the line under the answer and what was sent", () => {
         await settle();
         expect(byId("brickReportWordsSent")?.textContent).toBe("Sent from my phone.");
         expect(byId("brickReportSendWords")).toBeNull();
+    });
+
+    it("holds the receipt of the newest answer only: none when it gives none, never an older read's", async () => {
+        const receipt = { reference: "RC-ABCD1234", status: "new", frequency: "recorded" };
+        const live = { state: "live", words: "", receipt };
+        game.status.mockResolvedValueOnce(live);
+        await readReportStatus("note-r", "key");
+        expect(get(privateReceipts).get("note-r")).toEqual(receipt);
+        // Orbit not answering changes nothing; an answer with no receipt takes it away
+        game.status.mockResolvedValueOnce(null);
+        await readReportStatus("note-r", "key");
+        expect(get(privateReceipts).get("note-r")).toEqual(receipt);
+        game.status.mockResolvedValueOnce({ state: "not_found", words: "" });
+        await readReportStatus("note-r", "key");
+        expect(get(privateReceipts).has("note-r")).toBe(false);
+        // A slow first read that ends after a second one does not put back what it saw
+        let finish: (answer: typeof live) => void = () => undefined;
+        game.status
+            .mockImplementationOnce(
+                () =>
+                    new Promise((resolve) => {
+                        finish = resolve;
+                    })
+            )
+            .mockResolvedValueOnce({ ...live, receipt: { ...receipt, status: "fixed" } });
+        const first = readReportStatus("note-r", "key");
+        await readReportStatus("note-r", "key");
+        finish(live);
+        await first;
+        expect(get(privateReceipts).get("note-r")).toMatchObject({ status: "fixed" });
     });
 
     it("a note with no words and not tried again shows neither", async () => {

@@ -1,5 +1,5 @@
 import { it, expect, vi } from 'vitest';
-import { MAX_SEND_TRIES, deliverReports, diagnosticEvent, forgetReportTries } from '../server/ReportDelivery';
+import { MAX_SEND_TRIES, deliverReports, diagnosticEvent, forgetReportTries, saidNotices } from '../server/ReportDelivery';
 import { newReportTurn, noteWhatRan, runReportTool } from '../ai/ReportTools';
 
 it('distinguishes an earlier job from a failed start and ignores the supplied code', async () => {
@@ -85,7 +85,8 @@ it('stops sending a diagnostic nobody takes (no Sentry) after a bounded number o
     for (let tick = 0; tick < MAX_SEND_TRIES + 4; tick++) await deliverReports(work, say, send, 'v1.44.3');
     expect(send).toHaveBeenCalledTimes(MAX_SEND_TRIES);
     expect(work.mock.calls.filter(([body]) => (body as { action: string }).action === 'event')).toEqual([]);
-    expect(say).toHaveBeenCalledTimes(MAX_SEND_TRIES + 4);
+    // The notice was taken once, so later offers are only acknowledged
+    expect(say).toHaveBeenCalledTimes(1);
     // A diagnostic that goes through later is acknowledged as before, and its tries are forgotten
     forgetReportTries();
     send.mockResolvedValueOnce(true);
@@ -121,4 +122,34 @@ it('an App status maps to fixed reasons even when it copies a computer result', 
     }
     expect(sendBrickReport.mock.calls.map(([body]) => body.code)).toEqual(['app_http_400', 'app_rate_limited']);
     expect(JSON.stringify(sendBrickReport.mock.calls)).not.toContain('private');
+});
+
+it('after a lost acknowledgement tries only the acknowledgement: no second send, no second notice on any bot server', async () => {
+    forgetReportTries();
+    const notice = { key: 'd'.repeat(64), address: 'fixture', botId: 'first', release: 'v1.44.3' };
+    const work = vi.fn((body: object) =>
+        (body as { action: string }).action === 'claim' ? Promise.resolve({ diagnostic: observation, notice }) : Promise.reject(new Error('lost'))
+    );
+    const send = vi.fn().mockResolvedValue(true);
+    const say = vi.fn().mockResolvedValue(true);
+    const hashes = new Map<string, Record<string, string>>();
+    const redis = () => ({
+        hGetAll: async (key: string) => hashes.get(key) ?? {},
+        hSet: async (key: string, field: string, value: string) => hashes.set(key, { [field]: value }),
+        expire: async () => 1,
+    });
+    for (let tick = 0; tick < MAX_SEND_TRIES + 2; tick++) await deliverReports(work, say, send, 'v1.44.3', saidNotices(redis));
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(say).toHaveBeenCalledTimes(1);
+    expect(work.mock.calls.filter(([body]) => (body as { action: string }).action === 'notice')).toHaveLength(MAX_SEND_TRIES + 2);
+});
+
+it('keeps the count of every diagnostic it has tried, however many came after', async () => {
+    forgetReportTries();
+    const rows = Array.from({ length: 600 }, (_, index) => ({ ...observation, key: index.toString(16).padStart(observation.key.length, '0') }));
+    const send = vi.fn().mockResolvedValue(false);
+    for (let round = 0; round < MAX_SEND_TRIES + 2; round++) {
+        for (const diagnostic of rows) await deliverReports(vi.fn().mockResolvedValue({ diagnostic }), vi.fn(), send, 'v1.44.3');
+    }
+    expect(send).toHaveBeenCalledTimes(rows.length * MAX_SEND_TRIES);
 });
