@@ -44,6 +44,8 @@ import { quantityOf, type BatchKind } from '../mcp/ToolQuantity';
 import { CONFIRM_SYSTEM, isConfirm, tapInstead } from '../mcp/NearbyWords';
 import { ASK_PERSON_TOOL, NEVER_ASK_RULE, askPersonDefinition, readQuestion, type QuestionAsked } from '../mcp/QuestionCard';
 import { SHOW_CARDS_TOOL, goalIdsAsked, isShowCardsTool, linkKey, linksIn, rememberCardLinks, reportLine, runShowCards, showCardsDefinition, stepsCardOf } from './ReplyCards';
+import { SHOW_ROOM_TOOL, chooseRoom, isShowRoomTool, showRoomDefinition } from './RoomCards';
+import { roomPictures } from '../services/RoomPictures';
 import type { BotAsksPort } from '../mcp/NearbyAsks';
 import { appendStreamedChunk, parseEmotionsFromResponse } from './EmotionParser';
 import { mayUse, SOMEONE_UNKNOWN, viewFor } from '../memory/Heard';
@@ -1456,7 +1458,10 @@ export class AIService {
         // A reply written again is the same turn, running again
         if (instantTurn) instantTurn.over = false;
         // The cards of the reply being written again are dropped with it, so the new attempt may show its own (show_cards refuses a second set)
-        if (isRetry && memory) delete memory.pendingCards;
+        if (isRetry && memory) {
+            delete memory.pendingCards;
+            delete memory.pendingRoom;
+        }
         try {
             yield* this.streamBotResponse(...args);
         } finally {
@@ -1596,7 +1601,10 @@ export class AIService {
             const again: CutOffOutcome = { dropped: false };
             // The held first try's words are dropped with its cards, so the second try may show its own (show_cards refuses a second set)
             const heldAttempt = playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId) : undefined;
-            if (heldAttempt) delete heldAttempt.pendingCards;
+            if (heldAttempt) {
+                delete heldAttempt.pendingCards;
+                delete heldAttempt.pendingRoom;
+            }
             const secondTry =this.heldWhenCutOff(this.heldForGroup(attempt(wrote.file ? fileCutOffRetryMessage(wrote.artifact ? cutOffRetryMessage(message) : message) : cutOffRetryMessage(message), true, retried, { ...shared, keepJobs: true }), retried, abortSignal), retried, again, abortSignal);
             for await (const chunk of secondTry) {
                 if (chunk.reset) hearing?.botClient.holdSpeech(hearing.spaceName, playerId);
@@ -1647,7 +1655,10 @@ export class AIService {
         const second: TurnFacts = { artifactTools: false, artifactSaved: false, guard: false, fileDerived: turn.fileDerived };
         // The cards of the superseded attempt are dropped with it, so the retry may show its own (show_cards refuses a second set)
         const superseded = playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId) : undefined;
-        if (superseded) delete superseded.pendingCards;
+        if (superseded) {
+            delete superseded.pendingCards;
+            delete superseded.pendingRoom;
+        }
         for await (const chunk of this.heldForGroup(attempt(nothingSavedRetryMessage(message, said), true, second), second, abortSignal)) {
             if (chunk.reset) hearing?.botClient.holdSpeech(hearing.spaceName, playerId);
             if (chunk.done) hearing?.botClient.releaseSpeech(hearing.spaceName, playerId);
@@ -2371,7 +2382,7 @@ export class AIService {
                         tools[at] = narrowedToInputs(tools[at], sharedJob.inputs);
                         continue;
                     }
-                    if (toolServerMap.has(name) || isArtifactTool(name) || isFileTool(name) || isMakeFileTool(name) || isComputerTool(name) || isKeyTool(name) || isShowCardsTool(name)) tools.splice(at, 1);
+                    if (toolServerMap.has(name) || isArtifactTool(name) || isFileTool(name) || isMakeFileTool(name) || isComputerTool(name) || isKeyTool(name) || isShowCardsTool(name) || isShowRoomTool(name)) tools.splice(at, 1);
                 }
                 for (const [name, entry] of [...toolServerMap]) if (!sharedForOthers(entry)) toolServerMap.delete(name);
             }
@@ -4598,7 +4609,11 @@ ${toolsOffClosing()}`;
         }
 
         // Tool: answer with words and a card (reply cards). A Brick's direct messages only: a bot that is not a Brick (a room bot, one Orbit let chat in a direct message) gets no cards
-        if (channel === 'dm' && !botClient && this.cardsAllowedFor(botId)) tools.push(showCardsDefinition());
+        if (channel === 'dm' && !botClient && this.cardsAllowedFor(botId)) {
+            tools.push(showCardsDefinition());
+            // And to show a room as a card (the same Bricks, the same chats), with Orbit to say which rooms the person may enter
+            if (adminApiService?.isConfigured?.()) tools.push(showRoomDefinition());
+        }
 
         // Tool: ask which way to go on a card (#1661). Only for a signed-in person (a guest has no cards), with question cards
         // set up, and not when the bot's setting is Never.
@@ -4659,7 +4674,7 @@ ${toolsOffClosing()}`;
                 // for the built-in tool, and an App's own tool called show_cards is a different tool that stays offered and callable beside it.
                 // The same for make_file when it is offered: its arguments are ours, so a tool server's tool of that name is neither offered nor called.
                 // When make_file is not offered here, the tool server's tool is the one, as before
-                const instantNames = new Set(tools.filter((tool) => isInstantTool(tool.function?.name ?? '') || isMakeFileTool(tool.function?.name ?? '') || isShowCardsTool(tool.function?.name ?? '') || tool.function?.name === OFFER_FILE_TOOL).map((tool) => tool.function.name));
+                const instantNames = new Set(tools.filter((tool) => isInstantTool(tool.function?.name ?? '') || isMakeFileTool(tool.function?.name ?? '') || isShowCardsTool(tool.function?.name ?? '') || isShowRoomTool(tool.function?.name ?? '') || tool.function?.name === OFFER_FILE_TOOL).map((tool) => tool.function.name));
                 const mcpTools = (mcpResult.tools as any[]).filter((tool) => !instantNames.has(tool.function?.name));
                 issues = mcpResult.issues;
 
@@ -6261,7 +6276,7 @@ ${toolsOffClosing()}`;
                     acceptedTask = request.offer ?? (isComputerTool(toolCall.name) && memory?.newJobAsked?.title.trim() ? memory.newJobAsked.title.trim() : undefined);
                     if (note) return { id: toolCall.id, name: toolCall.name, result: { success: false, outcome: 'not_sent', note }, endedAt: Date.now() };
                 }
-                switch ((forOthers && ownersOnly) ? '' : instantRun ? INSTANT_RUN_CASE : (isArtifactTool(toolCall.name) && !artifactsEnabled()) || (isFileTool(toolCall.name) && !this.filesOn(botId, adminApiService)) || (isMakeFileTool(toolCall.name) && (!this.makeFileOn() || !!toolServerMap?.has(toolCall.name))) || (isBrickTool(toolCall.name) && !this.brickToolsOn(botId, botClient, adminApiService)) || (isMemoryTool(toolCall.name) && (channel !== 'dm' || !this.memoryToolsOn(botId, botClient))) || (isAppTool(toolCall.name) && !this.appToolsOn(botId, botClient, adminApiService)) || (isKeyTool(toolCall.name) && !this.appToolsOn(botId, botClient, adminApiService)) || (isComputerTool(toolCall.name) && (!!botClient || !this.ownBricks.has(botId ?? ''))) || (isTaskTool(toolCall.name) && (!taskToolsOffered || !this.taskToolsOn(botId, playerId, botClient) || !!toolServerMap?.has(toolCall.name))) || (toolCall.name === OFFER_FILE_TOOL && (!!toolServerMap?.has(toolCall.name) || !reportSources?.offered.has(OFFER_FILE_TOOL))) || (isShowCardsTool(toolCall.name) && (channel !== 'dm' || !!botClient || forOthers || !this.cardsAllowedFor(botId) || !!toolServerMap?.has(toolCall.name))) ? '' : toolCall.name) {
+                switch ((forOthers && ownersOnly) ? '' : instantRun ? INSTANT_RUN_CASE : (isArtifactTool(toolCall.name) && !artifactsEnabled()) || (isFileTool(toolCall.name) && !this.filesOn(botId, adminApiService)) || (isMakeFileTool(toolCall.name) && (!this.makeFileOn() || !!toolServerMap?.has(toolCall.name))) || (isBrickTool(toolCall.name) && !this.brickToolsOn(botId, botClient, adminApiService)) || (isMemoryTool(toolCall.name) && (channel !== 'dm' || !this.memoryToolsOn(botId, botClient))) || (isAppTool(toolCall.name) && !this.appToolsOn(botId, botClient, adminApiService)) || (isKeyTool(toolCall.name) && !this.appToolsOn(botId, botClient, adminApiService)) || (isComputerTool(toolCall.name) && (!!botClient || !this.ownBricks.has(botId ?? ''))) || (isTaskTool(toolCall.name) && (!taskToolsOffered || !this.taskToolsOn(botId, playerId, botClient) || !!toolServerMap?.has(toolCall.name))) || (toolCall.name === OFFER_FILE_TOOL && (!!toolServerMap?.has(toolCall.name) || !reportSources?.offered.has(OFFER_FILE_TOOL))) || ((isShowCardsTool(toolCall.name) || isShowRoomTool(toolCall.name)) && (channel !== 'dm' || !!botClient || forOthers || !this.cardsAllowedFor(botId) || !!toolServerMap?.has(toolCall.name))) ? '' : toolCall.name) {
                     case 'get_people_on_map':
                         if (botClient) {
                             const people = botClient.getAllPeople();
@@ -6707,6 +6722,15 @@ ${toolsOffClosing()}`;
                         );
                         break;
 
+                    case SHOW_ROOM_TOOL:
+                        result = await this.showRoom(
+                            typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : toolCall.arguments || {},
+                            botId,
+                            playerId,
+                            adminApiService
+                        );
+                        break;
+
                     case ASK_PERSON_TOOL:
                         result = await this.askPerson(
                             botId,
@@ -6980,6 +7004,25 @@ ${toolsOffClosing()}`;
             rememberCardLinks((memory.cardLinks ??= new Set<string>()), outcome.cards.wanted.map((entry) => linkKey(entry.link)));
         }
         return outcome.result;
+    }
+
+    /**
+     * The model shows a room as a card. Orbit is asked which rooms this person may enter, and only those reach the model. The chosen room
+     * waits in the turn's memory until the reply is sent; its picture is copied into Universe meanwhile. Never throws.
+     */
+    private async showRoom(args: Record<string, unknown>, botId: string | undefined, playerId: number | undefined, adminApiService?: AdminApiService): Promise<Record<string, unknown>> {
+        const memory = botId && playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId) : undefined;
+        const admin = adminApiService ?? this.adminApiService;
+        if (!memory?.userUuid || !botId || !admin) return { success: false, error: 'A room cannot be shown here. Answer in words.' };
+        const query = typeof args.query === 'string' ? args.query.slice(0, 200) : '';
+        const places = await admin.findPlaces(botId, memory.userUuid, { query });
+        if (!places) return { success: false, error: 'Rooms cannot be looked up right now. Say so, without naming a room you did not look up.' };
+        const chosen = chooseRoom(places, query);
+        if (chosen.show) {
+            memory.pendingRoom = chosen.show;
+            if (chosen.show.pictureUrl) void roomPictures.warm(botId, chosen.show.pictureUrl);
+        }
+        return chosen.result;
     }
 
     /**
@@ -7501,7 +7544,8 @@ ${toolsOffClosing()}`;
                 isFileTool(tr.name) ||
                 isMemoryTool(tr.name) ||
                 isTaskTool(tr.name) ||
-                isShowCardsTool(tr.name)
+                isShowCardsTool(tr.name) ||
+                isShowRoomTool(tr.name)
             ) {
                 continue;
             }
@@ -7584,7 +7628,8 @@ ${toolsOffClosing()}`;
                 isFileTool(tr.name) ||
                 isMemoryTool(tr.name) ||
                 isTaskTool(tr.name) ||
-                isShowCardsTool(tr.name)
+                isShowCardsTool(tr.name) ||
+                isShowRoomTool(tr.name)
             ) {
                 continue;
             }

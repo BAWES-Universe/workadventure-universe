@@ -7,6 +7,8 @@ export interface BotRoomLink {
     world: string;
     /** Empty when the bot server didn't send it (an older one) */
     universe: string;
+    /** The room's picture on this chat's server (`mxc://`), when the bot server copied one. Without it the card shows a plain tile. */
+    picture?: string;
 }
 
 const NAME_MAX = 120;
@@ -27,7 +29,7 @@ export function readBotRoomLink(
 /** A bot's room link as the bot server sends it (in a reply, or for its profile), or undefined when it isn't one. */
 export function parseBotRoomLink(value: unknown, gameOrigin: string): BotRoomLink | undefined {
     if (!value || typeof value !== "object") return undefined;
-    const { url, room, world, universe } = value as Partial<BotRoomLink>;
+    const { url, room, world, universe, picture } = value as Partial<BotRoomLink>;
     if (typeof url !== "string" || typeof room !== "string" || !room.trim()) return undefined;
     try {
         const parsed = new URL(url);
@@ -40,5 +42,9 @@ export function parseBotRoomLink(value: unknown, gameOrigin: string): BotRoomLin
         room: room.trim().slice(0, NAME_MAX),
         world: typeof world === "string" ? world.trim().slice(0, NAME_MAX) : "",
         universe: typeof universe === "string" ? universe.trim().slice(0, NAME_MAX) : "",
+        // Which server it is on is checked where it is drawn: only this chat's own is ever loaded
+        ...(typeof picture === "string" && /^mxc:\/\/[^/\s]+\/[^/\s]+$/.test(picture) && picture.length <= NAME_MAX * 3
+            ? { picture }
+            : {}),
     };
 }

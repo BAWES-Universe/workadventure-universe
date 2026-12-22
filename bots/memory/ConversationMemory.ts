@@ -180,6 +180,8 @@ export interface BotPlayerMemory {
     newJobAskedLine?: string;
     /** The reply cards (`show_cards`) this turn made: they go out with the reply as its `universe.blocks` field. Runtime only. */
     pendingCards?: import('../ai/ReplyCards').PendingCards;
+    /** The room (`universe_show_room`) this turn chose: it goes out with the reply as its room card. Runtime only. */
+    pendingRoom?: import('../server/AdminApiService').PlaceView;
     /** The web addresses (by `linkKey`) this turn's own web lookups (page reading, a search) showed the Brick: a card's picture is looked for only at one of them. Runtime only. */
     linksSeen?: Set<string>;
     /** The links (by `linkKey`) a card of this chat was already given a picture lookup for: a later compare of the same things may look them up again. Runtime only. */

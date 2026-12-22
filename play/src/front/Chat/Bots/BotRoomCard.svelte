@@ -7,6 +7,7 @@
     import { DIRECT_PARTNER_CONTEXT, type DirectPartner } from "../Components/Room/DirectChat/DirectPartnerStore";
     import type { BotRoomLink } from "./BotRoomLink";
     import { peopleInRoom, type UsersByRoom } from "./roomPeople";
+    import RoomPicture from "./RoomPicture.svelte";
     import { roomCardTarget, visitBotRoom } from "./visitBotRoom";
     import { IconLogin } from "@wa-icons";
 
@@ -36,6 +37,7 @@
 </script>
 
 <div class="bot-room-card" data-testid="botRoomCard">
+    <RoomPicture reference={link.picture} name={link.room} />
     <div class="bot-room-card-room">
         <PlaceKindIcon kind="room" size={16} />
         <span class="bot-room-card-name">{link.room}</span>
