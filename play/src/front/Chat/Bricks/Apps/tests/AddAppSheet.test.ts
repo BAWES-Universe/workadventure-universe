@@ -576,15 +576,17 @@ describe("Add your own app (#2001, mock Part 13)", () => {
         await click("addAppCancel");
         expect(game.disconnectMyApp).toHaveBeenCalledWith("app-1");
         expect(onClose).toHaveBeenCalledTimes(1);
+        expect(onClose).toHaveBeenCalledWith(undefined);
     });
 
-    it("keeps a connected app when the sheet is closed", async () => {
+    it("keeps a connected app when the sheet is closed, and says which app it was", async () => {
         await open();
         await paste(ZAPIER);
         await click("addAppSignIn");
         await click("addAppCancel");
         expect(game.disconnectMyApp).not.toHaveBeenCalled();
         expect(onClose).toHaveBeenCalledTimes(1);
+        expect(onClose).toHaveBeenCalledWith("app-1");
     });
 
     it("says that nothing was added when Orbit refuses, and makes no second try on its own", async () => {

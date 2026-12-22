@@ -48,7 +48,8 @@
      * A key typed here goes straight to Orbit, which keeps it locked; it is never sent through a chat, and no Brick sees it.
      * The sheet is the place a later "Add a key" for a service with no link of its own plugs into.
      */
-    export let onClose: () => void;
+    /** The sheet closed without Done. `connectedAppId` says an app was connected before it did: it stays connected */
+    export let onClose: (connectedAppId?: string) => void;
     /** The app is connected and the person chose Done: open its page */
     export let onDone: (appId: string) => void;
     /** The address typed is the website of an App that is already in the list: "open Buffer" goes to its page */
@@ -456,9 +457,11 @@
         closed = true;
         forgetCheck();
         signInAbort?.abort();
+        // Read before the clean-up, which forgets the id
+        const connectedAppId = signedIn ? createdId : undefined;
         dropUnfinished();
         void settleUncertain();
-        onClose();
+        onClose(connectedAppId);
     }
 
     function done() {

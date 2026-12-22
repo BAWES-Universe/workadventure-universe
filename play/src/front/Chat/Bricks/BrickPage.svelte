@@ -67,7 +67,7 @@
     $: undoUntil = $brickUndoDays ? shortDay(Date.now() + $brickUndoDays * DAY_MS, $locale) : "";
     $: way = {
         save: (change: BrickChange) => changeMyBrick(brick.id, change),
-        openApps: (search: string) => openAppsPage({ search }),
+        openApps: (search: string) => openAppsPage({ search, forBrick: { botId: brick.id, botName: brick.name } }),
         openDid: () => {
             didOpen = true;
         },

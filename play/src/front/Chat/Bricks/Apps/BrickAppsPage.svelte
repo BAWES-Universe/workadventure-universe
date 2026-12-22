@@ -81,7 +81,7 @@
                 {/each}
                 <PageNote>{text.onBrick.top({ brick: botName })}</PageNote>
             {/if}
-            <PageButton testId="brickAppsConnect" on:click={() => openAppsPage()}>
+            <PageButton testId="brickAppsConnect" on:click={() => openAppsPage({ forBrick: { botId, botName } })}>
                 <IconPlus font-size="16" />{text.connectAnApp()}
             </PageButton>
         {/if}
