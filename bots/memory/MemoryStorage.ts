@@ -303,6 +303,7 @@ export class MemoryStorage {
             const response = await axios.get(url, {
                 headers: {
                     Authorization: `Bearer ${authToken}`,
+                    ...SAVED_IDS_HEADERS,
                 },
             });
 
