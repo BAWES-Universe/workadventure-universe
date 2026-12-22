@@ -44,6 +44,7 @@ import { quantityOf, type BatchKind } from '../mcp/ToolQuantity';
 import { CONFIRM_SYSTEM, isConfirm, tapInstead } from '../mcp/NearbyWords';
 import { ASK_PERSON_TOOL, NEVER_ASK_RULE, askPersonDefinition, readQuestion, type QuestionAsked } from '../mcp/QuestionCard';
 import { SHOW_CARDS_TOOL, isShowCardsTool, linksIn, reportLine, runShowCards, showCardsDefinition } from './ReplyCards';
+import { CHANGE_MYSELF_TOOL, isSelfTool, readsOutside, runSelfTool, selfToolDefinition } from './BrickSelf';
 import { UNIVERSE_GUIDE_TOOL, formatUniverseGuide, readUniverseGuide, universeGuideDefinition } from './UniverseGuide';
 import type { BotAsksPort } from '../mcp/NearbyAsks';
 import { appendStreamedChunk, parseEmotionsFromResponse } from './EmotionParser';
@@ -2335,6 +2336,8 @@ export class AIService {
                 }
             }
             if (taskSettings && !forOthers) this.offerTaskTools(tools, toolServerMap);
+            // Change its own name, look or personality: a person's own Brick, in its owner's direct messages only
+            if (brickChat && this.appToolsOn(botId, botClient, adminApiService) && !toolServerMap.has(CHANGE_MYSELF_TOOL)) tools.push(selfToolDefinition());
             // A tool whose sign-in expired, or that did not answer: the bot is told which, and the people who manage it get the card (#1819).
             // Never for an answer for one person alone or for a Brick standing in for others: they use none of the owner's apps (#1993, #2005)
             const toolSignIn = options?.onlyForThem || forOthers ? undefined : await this.toolSignInFor(botId, toolIssues, channel, botClient, spaceName, playerId);
@@ -4547,7 +4550,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                 // for the built-in tool, and an App's own tool called show_cards is a different tool that stays offered and callable beside it.
                 // The same for make_file when it is offered: its arguments are ours, so a tool server's tool of that name is neither offered nor called.
                 // When make_file is not offered here, the tool server's tool is the one, as before
-                const instantNames = new Set(tools.filter((tool) => isInstantTool(tool.function?.name ?? '') || isMakeFileTool(tool.function?.name ?? '') || isShowCardsTool(tool.function?.name ?? '') || tool.function?.name === OFFER_FILE_TOOL || tool.function?.name === UNIVERSE_GUIDE_TOOL).map((tool) => tool.function.name));
+                const instantNames = new Set(tools.filter((tool) => isInstantTool(tool.function?.name ?? '') || isMakeFileTool(tool.function?.name ?? '') || isShowCardsTool(tool.function?.name ?? '') || tool.function?.name === OFFER_FILE_TOOL || tool.function?.name === UNIVERSE_GUIDE_TOOL || tool.function?.name === CHANGE_MYSELF_TOOL).map((tool) => tool.function.name));
                 const mcpTools = (mcpResult.tools as any[]).filter((tool) => !instantNames.has(tool.function?.name));
                 issues = mcpResult.issues;
 
@@ -6092,6 +6095,12 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         // refused, one that waits for an OK, or a batch whose GitHub actions were held back
         const sentGitHub = new Set<string>();
 
+        // A Brick does not change itself once a reply has read something from outside the chat (BrickSelf.ts): what had been
+        // read before this round is what counts, and this round's calls count from the next one
+        const turnMemory = channel === 'dm' && botId && playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId) : undefined;
+        const readOutsideBefore = !!turnMemory?.outsideRead;
+        if (turnMemory && validToolCalls.some((call) => readsOutside(call.name, !!toolServerMap?.has(call.name)))) turnMemory.outsideRead = true;
+
         // Execute all tool calls in parallel for better performance
         const toolPromises = validToolCalls.map(async (asked) => {
             let toolCall = asked;
@@ -6113,7 +6122,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                 // never offered next to it (the Instant App is), so a name that is in the server map is that server's alone
                 const instantRun = isInstantTool(toolCall.name) && !toolServerMap?.has(toolCall.name);
                 // A visitor's turn never runs the owner's artifacts, files, made files, computer, Apps, Instant Apps or reminders, even if the model calls one it was not offered
-                const ownersOnly = isArtifactTool(toolCall.name) || isFileTool(toolCall.name) || isMakeFileTool(toolCall.name) || isComputerTool(toolCall.name) || isBrickTool(toolCall.name) || isAppTool(toolCall.name) || isKeyTool(toolCall.name) || isTaskTool(toolCall.name) || instantRun;
+                const ownersOnly = isArtifactTool(toolCall.name) || isFileTool(toolCall.name) || isMakeFileTool(toolCall.name) || isComputerTool(toolCall.name) || isBrickTool(toolCall.name) || isAppTool(toolCall.name) || isKeyTool(toolCall.name) || isTaskTool(toolCall.name) || isSelfTool(toolCall.name) || instantRun;
                 let acceptedTask: string | undefined;
                 if (!forOthers && !botClient && this.ownBricks?.has(botId ?? '') && playerId !== undefined &&
                     (isComputerTool(toolCall.name) || toolCall.name === 'make_artifact' || toolCall.name === 'change_artifact')) {
@@ -6140,7 +6149,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                     acceptedTask = request.offer ?? (isComputerTool(toolCall.name) && memory?.newJobAsked?.title.trim() ? memory.newJobAsked.title.trim() : undefined);
                     if (note) return { id: toolCall.id, name: toolCall.name, result: { success: false, outcome: 'not_sent', note }, endedAt: Date.now() };
                 }
-                switch ((forOthers && ownersOnly) ? '' : instantRun ? INSTANT_RUN_CASE : (isArtifactTool(toolCall.name) && !artifactsEnabled()) || (isFileTool(toolCall.name) && !this.filesOn(botId, adminApiService)) || (isMakeFileTool(toolCall.name) && (!this.makeFileOn() || !!toolServerMap?.has(toolCall.name))) || (isBrickTool(toolCall.name) && !this.brickToolsOn(botId, botClient, adminApiService)) || (isMemoryTool(toolCall.name) && (channel !== 'dm' || !this.memoryToolsOn(botId, botClient))) || (isAppTool(toolCall.name) && !this.appToolsOn(botId, botClient, adminApiService)) || (isKeyTool(toolCall.name) && !this.appToolsOn(botId, botClient, adminApiService)) || (isComputerTool(toolCall.name) && (!!botClient || !this.ownBricks.has(botId ?? ''))) || (isTaskTool(toolCall.name) && (!taskToolsOffered || !this.taskToolsOn(botId, playerId, botClient) || !!toolServerMap?.has(toolCall.name))) || (toolCall.name === OFFER_FILE_TOOL && (!!toolServerMap?.has(toolCall.name) || !reportSources?.offered.has(OFFER_FILE_TOOL))) || (isShowCardsTool(toolCall.name) && (channel !== 'dm' || !!botClient || forOthers || !this.cardsAllowedFor(botId) || !!toolServerMap?.has(toolCall.name))) ? '' : toolCall.name) {
+                switch ((forOthers && ownersOnly) ? '' : instantRun ? INSTANT_RUN_CASE : (isArtifactTool(toolCall.name) && !artifactsEnabled()) || (isFileTool(toolCall.name) && !this.filesOn(botId, adminApiService)) || (isMakeFileTool(toolCall.name) && (!this.makeFileOn() || !!toolServerMap?.has(toolCall.name))) || (isBrickTool(toolCall.name) && !this.brickToolsOn(botId, botClient, adminApiService)) || (isMemoryTool(toolCall.name) && (channel !== 'dm' || !this.memoryToolsOn(botId, botClient))) || (isAppTool(toolCall.name) && !this.appToolsOn(botId, botClient, adminApiService)) || (isSelfTool(toolCall.name) && (channel !== 'dm' || !!toolServerMap?.has(toolCall.name) || !this.appToolsOn(botId, botClient, adminApiService))) || (isKeyTool(toolCall.name) && !this.appToolsOn(botId, botClient, adminApiService)) || (isComputerTool(toolCall.name) && (!!botClient || !this.ownBricks.has(botId ?? ''))) || (isTaskTool(toolCall.name) && (!taskToolsOffered || !this.taskToolsOn(botId, playerId, botClient) || !!toolServerMap?.has(toolCall.name))) || (toolCall.name === OFFER_FILE_TOOL && (!!toolServerMap?.has(toolCall.name) || !reportSources?.offered.has(OFFER_FILE_TOOL))) || (isShowCardsTool(toolCall.name) && (channel !== 'dm' || !!botClient || forOthers || !this.cardsAllowedFor(botId) || !!toolServerMap?.has(toolCall.name))) ? '' : toolCall.name) {
                     case 'get_people_on_map':
                         if (botClient) {
                             const people = botClient.getAllPeople();
@@ -6499,6 +6508,22 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                             { adminApiService, botId, playerId }
                         );
                         break;
+
+                    case CHANGE_MYSELF_TOOL: {
+                        const admin = adminApiService ?? this.adminApiService;
+                        const memory = turnMemory;
+                        result =
+                            admin && botId && memory?.userUuid
+                                ? await runSelfTool(typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : toolCall.arguments || {}, {
+                                      admin,
+                                      botId,
+                                      userId: memory.userUuid,
+                                      notes: (memory.pendingBricks ??= []),
+                                      readOutside: readOutsideBefore,
+                                  })
+                                : { error: "That can't be done in this chat right now." };
+                        break;
+                    }
 
                     case ASK_FOR_KEY_TOOL:
                     case PAYMENT_TOOL:

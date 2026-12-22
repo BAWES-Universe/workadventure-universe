@@ -123,6 +123,8 @@ export function newJobOfferOf(value: unknown): { title: string } | null {
  * Universe team" under the answer, with what was sent and Take it back. Each carries the key that takes it back, so anyone in the chat can.
  */
 export const BRICK_REPORTS_KEY = 'universe.brick_reports';
+/** On a reply's words: what the Brick changed about itself, each part as it was and is now, for the card with Undo (ai/BrickSelf.ts). */
+export const BRICK_CHANGED_KEY = 'universe.brick_changed';
 export const APP_OFFER_KEY = 'universe.app_offer';
 /**
  * The event the game sends once the person connected an App from that card and the Brick may use it: `{ app, name }`. The
@@ -3072,24 +3074,29 @@ export class MatrixDmBridge implements MatrixEventHandler {
             // carries only picture references, never a word or a note field
             const reportsHere = reports.length > 0 && this.stillTheirs(event.room_id, botUserId, person.matrixUserId) ? reports : [];
             const reportField = reportsHere.length > 0 ? { [BRICK_REPORTS_KEY]: reportsHere } : {};
+            // What it changed about itself names what it is told to be like, so it rides only into a chat still theirs and the Brick's alone
+            const changed = reply.bricks?.find((note) => note.kind === 'changed');
+            const changedHere = changed?.kind === 'changed' && this.stillTheirs(event.room_id, botUserId, person.matrixUserId) ? changed : undefined;
+            const changedField = changedHere ? { [BRICK_CHANGED_KEY]: { name: changedHere.name, look: changedHere.look, personality: changedHere.personality } } : {};
             if (reply.roomLink && reply.text) {
                 // A reply that names the bot's room carries it, so the game shows a card to go there.
                 wordsEvent = await out.sendMessage(botUserId, event.room_id, {
                     msgtype: 'm.text',
                     body: reply.text,
                     [ROOM_LINK_KEY]: reply.roomLink,
+                    ...changedField,
                     ...cardsField,
                     ...reportField,
                 });
             } else if (reply.text && reply.ideas) {
                 // A Brick's fixed "what I can do": the game shows its ideas to tap with it (#1995)
-                wordsEvent = await out.sendMessage(botUserId, event.room_id, { msgtype: 'm.text', body: reply.text, [BRICK_IDEAS_KEY]: true, ...cardsField, ...reportField });
+                wordsEvent = await out.sendMessage(botUserId, event.room_id, { msgtype: 'm.text', body: reply.text, [BRICK_IDEAS_KEY]: true, ...changedField, ...cardsField, ...reportField });
             } else if (reply.text && reply.bricks?.some((note) => note.kind === 'made')) {
                 // The Bricks this reply made: the game shows a line for each, one tap from its chat (#1996)
                 const made = reply.bricks.flatMap((note) => (note.kind === 'made' ? [{ id: note.id, name: note.name, line: note.line, look: note.look, made: note.made }] : []));
-                wordsEvent = await out.sendMessage(botUserId, event.room_id, { msgtype: 'm.text', body: reply.text, [BRICK_MADE_KEY]: made, ...cardsField, ...reportField });
-            } else if (reply.text && (reportsHere.length > 0 || cardsField[REPLY_BLOCKS_FIELD])) {
-                wordsEvent = await out.sendMessage(botUserId, event.room_id, { msgtype: 'm.text', body: reply.text, ...cardsField, ...reportField });
+                wordsEvent = await out.sendMessage(botUserId, event.room_id, { msgtype: 'm.text', body: reply.text, [BRICK_MADE_KEY]: made, ...changedField, ...cardsField, ...reportField });
+            } else if (reply.text && (changedHere || reportsHere.length > 0 || cardsField[REPLY_BLOCKS_FIELD])) {
+                wordsEvent = await out.sendMessage(botUserId, event.room_id, { msgtype: 'm.text', body: reply.text, ...changedField, ...cardsField, ...reportField });
             } else if (reply.text) {
                 wordsEvent = await out.sendText(botUserId, event.room_id, reply.text);
             }

@@ -91,6 +91,8 @@ export const brickMadeText = (name: string, id?: string, made = true): string =>
         ? `Done. ${name} is ready and knows its job. ${open}, or find it in Chats any time.`
         : `You already have ${name}, so I didn't make another. ${open}, or find it in Chats any time.`;
 };
+/** What goes above the card of a change to itself when the model said nothing. */
+export const BRICK_CHANGED_TEXT = 'Done.';
 export const BRICK_NOT_MADE_TEXT = "I couldn't make it just now. Ask me again in a moment.";
 /** A direct message after this long counts as a new conversation, like walking up to the bot again. */
 /** How much of a line the system wrote in the person's turn (an approved action's answer) the history keeps. */
@@ -323,6 +325,9 @@ export class DmReplyService extends BaseBehavior {
         this.fenceOff(botId);
         return true;
     }
+
+    /** Set by the server: a Brick changed its own name, look or personality, so every bot server drops the copy it holds. */
+    brickChangedItself?: (botId: string, ownerId: string) => void;
 
     private playerIds = new Map<string, number>();
     private nextPlayerId = -1;
@@ -663,6 +668,8 @@ export class DmReplyService extends BaseBehavior {
             turnMemory.pointedArtifacts = hooks.pointedArtifactIds ?? [];
             turnMemory.pendingArtifacts = [];
             turnMemory.pendingBricks = [];
+            // Words from outside that are already in this turn (a file, a picture, a forwarded message, a line the system wrote): the Brick does not change itself over them
+            turnMemory.outsideRead = attachments.length > 0 || withoutForwardedMaterial(text) !== text || !!hooks.note || hooks.namesFile === true;
             // An offer of a failed turn (a stream that set it and threw) is not shown under a later reply
             delete turnMemory.pendingNewJob;
             // Cards of a turn that failed are never sent with a later reply
@@ -942,6 +949,11 @@ export class DmReplyService extends BaseBehavior {
         // its chat one tap away instead of a "couldn't answer" note
         const madeOne = bricks.find((note) => note.kind === 'made');
         if (!replyText.trim() && madeOne?.kind === 'made') replyText = brickMadeText(madeOne.name, madeOne.id, madeOne.made);
+        // It changed itself (BrickSelf.ts): every bot server reads it again for the next message, and there are always words for the card to sit under
+        if (bricks.some((note) => note.kind === 'changed')) {
+            if (!replyText.trim()) replyText = BRICK_CHANGED_TEXT;
+            if (config.brick?.ownerId) this.brickChangedItself?.(botId, config.brick.ownerId);
+        }
         // A note sent to the Universe team with no words around it: the fixed line, so the chat still shows what was sent and Take it back under it
         const reports = bricks.filter((note): note is ReportSentNote => note.kind === 'report');
         if (!replyText.trim() && reports.length > 0) replyText = reportSentText(reports);
