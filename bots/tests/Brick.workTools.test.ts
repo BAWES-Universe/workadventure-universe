@@ -246,6 +246,37 @@ describe('private work tools', () => {
             'Build Brick: progress on the review of the whole settings page and every note in it',
             'Can you ask Build Brick to stop?',
             'Can you ask Build Brick whether it is ready',
+            // An Arabic status word after an Arabic address
+            'اطلب من Build Brick آخر الوضع',
+            'اطلب من Build Brick عطني الجديد',
+            // Short take-backs as the last words
+            "Ask Build Brick to review it. Hmm, don't.",
+            'Ask Build Brick to review it... wait, no',
+            'Ask Build Brick to review it. Cancel that.',
+            "Ask Build Brick to review it, actually let's not",
+            'Ask Build Brick to review it. On second thoughts, no',
+            'اطلب من Build Brick يراجعها، لا لا',
+            // A refusal that only waits or stops
+            "Ask Build Brick: don't, just wait",
+            "Ask Build Brick: don't do it, just stop",
+            'Ask Build Brick: do not, only joking',
+            // Other words for stopping the job
+            'Ask Build Brick to suspend the job',
+            'Ask Build Brick to kill the job',
+            'Ask Build Brick to freeze it',
+            // A later time as the last words
+            'Ask Build Brick to review it Monday',
+            'Ask Build Brick to review it this weekend',
+            'Ask Build Brick to review it in the morning',
+            'Ask Build Brick to review it in half an hour',
+            'Ask Build Brick to review it after 5',
+            'Ask Build Brick to review it later today',
+            'اطلب من Build Brick يراجعها يوم الاثنين',
+            'اطلب من Build Brick يراجعها الساعة خمسة',
+            // How the job is going, in a longer sentence
+            'Ask Build Brick: give me an update on the job',
+            'Ask Build Brick: check in on how things are going with the job',
+            'اطلب من Build Brick يعطيني آخر الأخبار',
         ];
         for (const instruction of refused) {
             const { context, command } = fixture({ instruction });
@@ -273,6 +304,14 @@ describe('private work tools', () => {
             ['Have Build Brick review the page', 'review the page'],
             ['Get Build Brick to check the status page layout and the progress bar colors', 'check the status page layout and the progress bar colors'],
             ['Ask Build Brick to review the Monday report', 'review the Monday report'],
+            // The same words inside a real task, and deadlines, still start it
+            ['Ask Build Brick to summarize the notes from Monday', 'summarize the notes from Monday'],
+            ['Ask Build Brick to finish the draft before Friday', 'finish the draft before Friday'],
+            ['Ask Build Brick to finish the draft by end of day', 'finish the draft by end of day'],
+            ['Ask Build Brick to fix it so users can cancel that order', 'fix it so users can cancel that order'],
+            ['Ask Build Brick to kill the process on port 3000', 'kill the process on port 3000'],
+            ["Ask Build Brick: don't publish it, just draft it", "don't publish it, just draft it"],
+            ['اطلب من Build Brick ابحث عن آخر الأخبار', 'ابحث عن آخر الأخبار'],
         ];
         for (const [instruction, task] of allowed) {
             const { context, command } = fixture({ instruction });
