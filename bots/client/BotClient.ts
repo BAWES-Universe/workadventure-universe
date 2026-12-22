@@ -3358,9 +3358,11 @@ export class BotClient {
     async endCall(spaceName: string): Promise<void> {
         try {
             if (this.spaces.has(spaceName)) {
+                // The voice stops whole, while the bot is still in the space: leaving the space in the voice first would forget what was
+                // being heard and said, and the link would close before the worker's last report of it (what the call used) came.
+                // Not awaited: that report can take a moment, and whoever switches the server off waits for it (see drained)
+                void this.stopVoice();
                 this.emitRemoveSpaceFilter(spaceName);
-                this.voice?.spaceLeft(spaceName);
-                this.speech?.spaceLeft(spaceName);
                 this.attention.spaceLeft(spaceName);
                 this.audience.spaceLeft(spaceName);
                 this.readers.spaceLeft(spaceName);

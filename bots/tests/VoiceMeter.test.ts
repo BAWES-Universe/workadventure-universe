@@ -3,6 +3,7 @@
  * were played, against the person it was for and whoever paid. Orbit writes each event once under its id.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { BotClient } from '../client/BotClient';
 import { BotSpeech } from '../voice/BotSpeech';
 import { VoiceMeter, type MeterOrbit, type SpeechEvent } from '../voice/VoiceMeter';
 import { VoiceCalls, type GameSide, type LinkHandlers } from '../voice/VoiceCalls';
@@ -325,6 +326,27 @@ describe('a live call is booked in Orbit', () => {
         b.workerSays({ type: 'playback.progress', segmentId: 's1', playedMs: 2500, totalMs: 4000, finished: true, interrupted: true, reason: 'session_end' }, 'room_8');
         await vi.advanceTimersByTimeAsync(5_000);
         expect(b.requests.flat().map((e) => [e.detail.part, e.quantity, e.userId, e.isGuest])).toEqual([['speaking', 3, 'uuid-room_8', true]]);
+    });
+
+    it('books what a hung-up call was saying: the bot stops its voice whole, so the link waits for the worker\u2019s last report', async () => {
+        const b = bot({ recognition: false, speech: false });
+        await b.connect();
+        await b.say(reply(1), 'Said as they hang up.');
+        const client = new BotClient({ botId: 'sam', name: 'Sam', playUri: 'http://play/_/global/x', callOnly: true } as never);
+        const inside = client as unknown as Record<string, any>;
+        inside.voice = b.calls;
+        inside.speech = b.speech;
+        inside.spaces.set(SPACE, BOT_SPACE_ID);
+        inside.emitRemoveSpaceFilter = vi.fn();
+        inside.emitLeaveSpace = vi.fn(async () => undefined);
+
+        await client.endCall(SPACE);
+        expect(b.link.close).not.toHaveBeenCalled();
+
+        b.workerSays({ type: 'playback.progress', segmentId: 's1', playedMs: 2500, totalMs: 4000, finished: true, interrupted: true, reason: 'session_end' });
+        await flush();
+        expect(b.link.close).toHaveBeenCalled();
+        expect(b.requests.flat().map((e) => [e.detail.part, e.quantity, e.userId])).toEqual([['speaking', 3, 'uuid-room_7']]);
     });
 
     it('books hearing for the person who spoke when their audio is reported after they left (and the call ended), as they were when they were here', async () => {
