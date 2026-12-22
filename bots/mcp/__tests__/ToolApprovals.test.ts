@@ -372,6 +372,21 @@ describe('showing the card', () => {
     });
 });
 
+describe('how a card asked for again is carried on (#2004)', () => {
+    it.each([
+        ['typed, then by voice', false, true],
+        ['by voice, then typed', true, false],
+    ])('follows the last ask: %s', async (_name, first, second) => {
+        const { approvals, sent, outcomes } = setup();
+        await approvals.propose(input({ spoken: first }));
+        await approvals.propose(input({ spoken: second }));
+        expect(sent).toHaveLength(1);
+        await approvals.handleTap('b1', ROOM, SARA, tap('act_1', 1, { action: 'decide', option: 'approve' }));
+        await settle();
+        expect(outcomes[0]).toMatchObject({ spoken: second });
+    });
+});
+
 describe('Create (approve)', () => {
     it('runs the saved call once, tells Orbit it succeeded, and puts what came back on the card', async () => {
         await s.approvals.propose(input());
