@@ -22,7 +22,7 @@ import type {
     MegaphoneSettings,
 } from "@workadventure/messages";
 import { isMapDetailsData, RefreshRoomMessage, VariableWithTagMessage } from "@workadventure/messages";
-import { Jitsi } from "@workadventure/shared-utils";
+import { Jitsi, reportFailure } from "@workadventure/shared-utils";
 import type { ITiledMap, ITiledMapProperty, Json } from "@workadventure/tiled-map-type-guard";
 import { asError } from "catch-unknown";
 import {
@@ -424,6 +424,7 @@ export class GameRoom implements BrothersFinder {
             return await this.getWam();
         } catch (e) {
             console.warn(`Could not read the objects of ${this._roomUrl} for their sounds`, e);
+            reportFailure("back/Model/GameRoom", "Could not read the objects of … for their sounds", e);
             return this.lastGoodWam;
         }
     }
@@ -717,6 +718,7 @@ export class GameRoom implements BrothersFinder {
                             name +
                             "\" variable. But we tried to reload the map less than 10 seconds ago, so let's fail."
                     );
+                    reportFailure("back/Model/GameRoom", 'An error occurred while setting the "…', e);
                     // Do not try to reload if we tried to reload less than 10 seconds ago.
                     throw e;
                 }
@@ -1476,12 +1478,14 @@ export class GameRoom implements BrothersFinder {
             return compute(wam);
         } catch (e) {
             console.warn(`Could not read the areas of ${this._roomUrl} to check who may join them`, e);
+            reportFailure("back/Model/GameRoom", "Could not read the areas of … to check who may join them", e);
         }
         if (this.lastGoodWam !== undefined) {
             try {
                 return compute(this.lastGoodWam);
             } catch (e) {
                 console.warn(`Could not apply the earlier areas of ${this._roomUrl} either`, e);
+                reportFailure("back/Model/GameRoom", "Could not apply the earlier areas of … either", e);
             }
         }
         if (bypassesAreaSpaceRights(user)) {
@@ -1530,6 +1534,11 @@ export class GameRoom implements BrothersFinder {
             this.areaOccupancy.setAreas(areasOf(wam), this.users.values());
         } catch (e) {
             console.error("Could not read the areas to count who is inside the full-room areas", e);
+            reportFailure(
+                "back/Model/GameRoom",
+                "Could not read the areas to count who is inside the full-room areas",
+                e
+            );
         }
     }
 

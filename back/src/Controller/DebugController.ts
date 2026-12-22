@@ -1,6 +1,7 @@
 import { dumpVariable } from "@workadventure/shared-utils/src/Debug/dumpVariable";
 import type { Express, Request, Response, NextFunction } from "express";
 import debug from "debug";
+import { reportFailure } from "@workadventure/shared-utils";
 import { ADMIN_API_TOKEN } from "../Enum/EnvironmentVariable";
 import { socketManager } from "../Services/SocketManager";
 
@@ -108,6 +109,7 @@ export class DebugController {
                 socketManager.closeSpaceConnection(query.spaceName as string);
             } catch (e) {
                 console.error("Error closing space connection", e);
+                reportFailure("back/Controller/DebugController", "Error closing space connection", e);
                 res.status(500).send("Error closing space connection");
                 return;
             }

@@ -9,6 +9,7 @@ import type {
 } from "@workadventure/messages";
 import { isMapDetailsData, isRoomRedirect } from "@workadventure/messages";
 import type { AxiosResponse } from "axios";
+import { reportFailure } from "@workadventure/shared-utils";
 import { ADMIN_API_URL } from "../enums/EnvironmentVariable";
 import { adminService } from "./AdminService";
 
@@ -100,6 +101,7 @@ export class MetaTagsBuilder {
             return mapDetails.metatags ?? undefined;
         } catch (e) {
             console.warn(`Error on getting map details ${e}`);
+            reportFailure("play/pusher/services/MetaTagsBuilder", "Error on getting map details …", e);
             return undefined;
         }
     }
@@ -182,6 +184,7 @@ export class MetaTagsBuilder {
             mapFile = await this.fetchMapFile(this.url);
         } catch (e) {
             console.error(`Error on getting map file ${e}`);
+            reportFailure("play/pusher/services/MetaTagsBuilder", "Error on getting map file …", e);
         }
 
         if (!mapFile) {

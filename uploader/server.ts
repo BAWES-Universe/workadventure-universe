@@ -6,6 +6,7 @@ import {
     SENTRY_ENVIRONMENT,
     SENTRY_TRACES_SAMPLE_RATE,
 } from "./src/Enum/EnvironmentVariable";
+import { keepAllowlisted, setFailureSender } from "./src/Service/ReportFailure";
 
 // Sentry integration
 if (SENTRY_DSN) {
@@ -18,7 +19,8 @@ if (SENTRY_DSN) {
             attachStacktrace: true,
         };
 
-        Sentry.init(sentryOptions);
+        Sentry.init({ ...sentryOptions, beforeSend: (event) => keepAllowlisted(event) });
+        setFailureSender((error, context) => Sentry.captureException(error, context));
         console.info("Sentry initialized");
     } catch (e) {
         console.error("Error while initializing Sentry", e);

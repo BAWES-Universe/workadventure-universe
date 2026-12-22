@@ -41,6 +41,7 @@ import {
   signReceipt,
   type ReceiptPurpose,
 } from "../Service/UploadReceipt";
+import { reportFailure } from "../Service/ReportFailure";
 import { HttpResponseDevice } from "./HttpResponseDevice";
 
 // Files a person may drop in chat at once, and the size of each (the front applies the same limits). multer stops
@@ -228,6 +229,7 @@ export class FileController {
       const targetDevice = new HttpResponseDevice(id, response);
       uploaderService.copyFile(id, targetDevice).catch((e) => {
           console.error(e);
+          reportFailure("uploader/Controller/FileController", "route /upload-file/:id", e);
           return response.status(500).send("Internal server error");
       });
     });
@@ -422,7 +424,7 @@ export class FileController {
               );
             } catch (error) {
               // A file nobody can name again is not kept: the one stored for this call is taken back before the call is refused
-              await uploaderService.deleteFileById(fileUuid).catch((deleteError: unknown) => console.error(deleteError));
+              await uploaderService.deleteFileById(fileUuid).catch((deleteError: unknown) => { console.error(deleteError); reportFailure("uploader/Controller/FileController", "route /upload-file", deleteError); });
               throw error;
             }
           }
@@ -467,6 +469,7 @@ export class FileController {
             });
           }
           console.error(err);
+          reportFailure("uploader/Controller/FileController", "route /upload-file", err);
           response.status(500);
           return response.json({ message: "Internal server error" });
         } else if (err instanceof ReceiptTooLongError) {
@@ -540,6 +543,7 @@ export class FileController {
         return response.json({ message: "ok", id: fileId });
       })().catch((e) => {
         console.error(e);
+        reportFailure("uploader/Controller/FileController", "route /upload-file/:fileId", e);
         if (!response.headersSent) {
           response.status(500).json({ message: "Internal server error" });
         }

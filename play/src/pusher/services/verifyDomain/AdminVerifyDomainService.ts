@@ -1,5 +1,6 @@
 import axios from "axios";
 import type { AxiosResponse } from "axios";
+import { reportFailure } from "@workadventure/shared-utils";
 import { ADMIN_API_TOKEN, ADMIN_API_URL } from "../../enums/EnvironmentVariable";
 import type { VerifyDomainInterface } from "./VerifyDomainInterface";
 
@@ -41,6 +42,11 @@ export class AdminVerifyDomainService implements VerifyDomainInterface {
             .catch((err) => {
                 console.error(
                     `Invalid redirection URL. Domain provided is unknown. This might be a hacking attempt.`,
+                    err
+                );
+                reportFailure(
+                    "play/pusher/services/verifyDomain/AdminVerifyDomainService",
+                    "Invalid redirection URL. Domain provided is unknown. This might be a hacking at…",
                     err
                 );
                 return false;

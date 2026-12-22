@@ -1,5 +1,6 @@
 import * as fs from "fs";
 import * as Sentry from "@sentry/node";
+import { keepAllowlisted, setFailureSender, reportFailure } from "@workadventure/shared-utils/src/ReportFailure";
 import * as grpc from "@grpc/grpc-js";
 import express from "express";
 import cors from "cors";
@@ -36,7 +37,8 @@ if (SENTRY_DSN != undefined) {
             attachStacktrace: true,
         };
 
-        Sentry.init(sentryOptions);
+        Sentry.init({ ...sentryOptions, beforeSend: (event) => keepAllowlisted(event) });
+        setFailureSender((error, context) => Sentry.captureException(error, context));
 
         setErrorHandler((error: Error) => {
             console.error(`[${new Date().toISOString()}]`, error);
@@ -46,6 +48,7 @@ if (SENTRY_DSN != undefined) {
         console.info(`[${new Date().toISOString()}] Sentry initialized`);
     } catch (e) {
         console.error(`[${new Date().toISOString()}] Error while initializing Sentry`, e);
+        reportFailure("map-storage/index", "Error while initializing Sentry", e);
     }
 }
 import { MapListService } from "./Services/MapListService";

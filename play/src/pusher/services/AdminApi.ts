@@ -28,6 +28,7 @@ import { extendApi } from "@anatine/zod-openapi";
 import * as Sentry from "@sentry/node";
 import { Deferred } from "ts-deferred";
 import { JsonWebTokenError } from "jsonwebtoken";
+import { reportFailure } from "@workadventure/shared-utils";
 import {
     ADMIN_API_RETRY_DELAY,
     ADMIN_API_TOKEN,
@@ -214,6 +215,11 @@ class AdminApi implements AdminInterface {
 
                     resolve(0);
                     console.warn(`Admin API server does not implement capabilities, default to basic capabilities`);
+                    reportFailure(
+                        "play/pusher/services/AdminApi",
+                        "Admin API server does not implement capabilities, default to basic capabilities",
+                        ex
+                    );
                     return;
                 }
 
@@ -227,12 +233,18 @@ class AdminApi implements AdminInterface {
                 warnIssued = true;
 
                 setTimeout(() => {
-                    queryCapabilities(resolve).catch((e) => console.error(e));
+                    queryCapabilities(resolve).catch((e) => {
+                        console.error(e);
+                        reportFailure("play/pusher/services/AdminApi", "in queryCapabilities", e);
+                    });
                 }, ADMIN_API_RETRY_DELAY);
             }
         };
         await new Promise((resolve) => {
-            queryCapabilities(resolve).catch((e) => console.error(e));
+            queryCapabilities(resolve).catch((e) => {
+                console.error(e);
+                reportFailure("play/pusher/services/AdminApi", "in initialise", e);
+            });
         });
         console.info(`Remote admin api connection successful at ${ADMIN_API_URL}`);
         return this.capabilities;

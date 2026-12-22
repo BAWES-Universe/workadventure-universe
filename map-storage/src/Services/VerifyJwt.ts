@@ -5,6 +5,7 @@ import jwt from "jsonwebtoken";
 import z from "zod";
 import type { AreaData, AreaDataProperty, EntityDataProperty } from "@workadventure/map-editor";
 import { WAMFileFormat, isAreaPropertyActive } from "@workadventure/map-editor";
+import { reportFailure } from "@workadventure/shared-utils/src/ReportFailure";
 import { fileSystem } from "../fileSystem";
 import { SECRET_KEY } from "../Enum/EnvironmentVariable";
 import { mapPathUsingDomain } from "./PathMapper";
@@ -38,6 +39,7 @@ export async function verifyJWT(req: Request, res: Response, next: NextFunction)
     } catch (err) {
         if (err instanceof z.ZodError) {
             console.error("Invalid Jwt format zodError", err.errors);
+            reportFailure("map-storage/Services/VerifyJwt", "Invalid Jwt format zodError", err);
             return await sendHtmlError(res, "Invalid JWT format", 400);
         }
         console.error("Forbidden", err);
@@ -89,6 +91,7 @@ async function sendHtmlError(res: Response, message: string, statusCode: number 
         res.status(statusCode).send(html);
     } catch (err) {
         console.error("Error reading or sending HTML file:", err);
+        reportFailure("map-storage/Services/VerifyJwt", "Error reading or sending HTML file", err);
         res.status(500).send("Internal Server Error");
     }
 }

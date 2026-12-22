@@ -32,6 +32,7 @@ import type {
 import type { Empty } from "@workadventure/messages/src/ts-proto-generated/google/protobuf/empty";
 import type { MapStorageServer } from "@workadventure/messages/src/ts-proto-generated/services";
 import { asError } from "catch-unknown";
+import { reportFailure } from "@workadventure/shared-utils/src/ReportFailure";
 import { DeleteCustomEntityMapStorageCommand } from "./Commands/Entity/DeleteCustomEntityMapStorageCommand";
 import { ModifyCustomEntityMapStorageCommand } from "./Commands/Entity/ModifyCustomEntityMapStorageCommand";
 import { UploadEntityMapStorageCommand } from "./Commands/Entity/UploadEntityMapStorageCommand";
@@ -219,6 +220,7 @@ const mapStorageServer: MapStorageServer = {
             });
         })().catch((e: unknown) => {
             console.error(e);
+            reportFailure("map-storage/MapStorageServer", "in handleUploadCopiesQuery", e);
             callback({ name: "MapStorageError", message: getMessageFromError(e) }, null);
         });
     },

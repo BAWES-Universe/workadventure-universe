@@ -61,6 +61,7 @@ import type { WebSocket } from "uWebSockets.js";
 import { AbortError } from "@workadventure/shared-utils/src/Abort/AbortError";
 import { hasPermission, Permission } from "@workadventure/shared-utils/src/Permissions/permissions";
 import { isCallSpaceName } from "@workadventure/shared-utils/src/Space/callSpaceName";
+import { reportFailure } from "@workadventure/shared-utils";
 import { PusherRoom } from "../models/PusherRoom";
 import type { SocketData, BackConnection } from "../models/Websocket/SocketData";
 
@@ -1261,6 +1262,11 @@ export class SocketManager implements ZoneEventListener {
             }
         } catch (e) {
             console.warn("SocketManager => broadcastReachLabel => could not get the names of the reach", e);
+            reportFailure(
+                "play/pusher/services/SocketManager",
+                "SocketManager => broadcastReachLabel => could not get the names of the reach",
+                e
+            );
         }
         return reach === "room" ? socketData.roomName || undefined : undefined;
     }
@@ -1379,6 +1385,11 @@ export class SocketManager implements ZoneEventListener {
             tags = await adminService.getTagsList(client.getUserData().roomId);
         } catch (e) {
             console.warn("SocketManager => handleRoomTagsQuery => error while getting tags list", e);
+            reportFailure(
+                "play/pusher/services/SocketManager",
+                "SocketManager => handleRoomTagsQuery => error while getting tags list",
+                e
+            );
             // Nothing to do with the error
             tags = [];
         }
@@ -1475,6 +1486,11 @@ export class SocketManager implements ZoneEventListener {
                 // Broadcast shows how many people each reach covers; without the counts it still shows the rest.
                 getPeopleInRooms().catch((e) => {
                     console.warn("SocketManager => handleRoomsFromSameUniverseQuery => could not count people", e);
+                    reportFailure(
+                        "play/pusher/services/SocketManager",
+                        "SocketManager => handleRoomsFromSameUniverseQuery => could not count people",
+                        e
+                    );
                     return undefined;
                 }),
             ]);
@@ -1865,6 +1881,7 @@ export class SocketManager implements ZoneEventListener {
             emitAnswerMessage(answer.state, answer.embeddable, answer.message);
         } catch (e) {
             console.error(e);
+            reportFailure("play/pusher/services/SocketManager", "in handleEmbeddableWebsiteQuery", e);
         }
     }
 
@@ -1914,6 +1931,11 @@ export class SocketManager implements ZoneEventListener {
         } catch (e) {
             console.warn(
                 `No member found for uuid ${getMemberQuery.uuid}. Probably the user doesn’t exist in the administration console`,
+                e
+            );
+            reportFailure(
+                "play/pusher/services/SocketManager",
+                "No member found for uuid …. Probably the user doesn’t exist in the administrati…",
                 e
             );
             return undefined; // Ensure a value is returned in the catch block
@@ -2076,6 +2098,7 @@ export class SocketManager implements ZoneEventListener {
             await this.matrixAreaMembership.leave(socket, chatRoomAreaToLeave);
         } catch (error) {
             console.error(error);
+            reportFailure("play/pusher/services/SocketManager", "in handleLeaveChatRoomArea", error);
         }
     }
 

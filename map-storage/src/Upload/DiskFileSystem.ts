@@ -3,6 +3,7 @@ import type { Archiver } from "archiver";
 import type { NextFunction, Response } from "express";
 import * as fs from "fs-extra";
 import type * as unzipper from "unzipper";
+import { reportFailure } from "@workadventure/shared-utils/src/ReportFailure";
 import { MapListService } from "../Services/MapListService";
 import { FileNotFoundError } from "./FileNotFoundError";
 import type { FileSystemInterface } from "./FileSystemInterface";
@@ -43,6 +44,7 @@ export class DiskFileSystem implements FileSystemInterface {
             }
         } catch (error) {
             console.error(`[${new Date().toISOString()}]`, error);
+            reportFailure("map-storage/Upload/DiskFileSystem", "in deleteFilesExceptWAM", error);
         }
     }
 

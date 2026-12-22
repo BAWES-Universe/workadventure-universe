@@ -20,6 +20,7 @@ import * as Sentry from "@sentry/node";
 import bodyParser from "body-parser";
 import type { ITiledMap } from "@workadventure/tiled-map-type-guard";
 import axios from "axios";
+import { reportFailure } from "@workadventure/shared-utils/src/ReportFailure";
 import { mapPath } from "../Services/PathMapper";
 import { ENTITY_COLLECTION_URLS, MAX_UNCOMPRESSED_SIZE, WAM_TEMPLATE_URL } from "../Enum/EnvironmentVariable";
 import { passportAuthenticator } from "../Services/Authentication";
@@ -682,6 +683,11 @@ export class UploadController {
                         } catch (error) {
                             console.error(
                                 `[${new Date().toISOString()}] Failed to execute all request on resourceUrl`,
+                                error
+                            );
+                            reportFailure(
+                                "map-storage/Upload/UploadController",
+                                "Failed to execute all request on resourceUrl",
                                 error
                             );
                         }
