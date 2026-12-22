@@ -229,14 +229,14 @@ describe("AdminApiService.isBotPrivate", () => {
     it("asks Orbit with the service token and says whether the bot is private", async () => {
         hoisted.axios.get.mockResolvedValue(answer(true));
         expect(await service.isBotPrivate("bot-1")).toBe(true);
-        expect(hoisted.axios.get).toHaveBeenCalledWith("http://orbit.local/api/bots/bot-1/privacy", expect.objectContaining({ headers: { Authorization: "Bearer service-secret" } }));
+        expect(hoisted.axios.get).toHaveBeenCalledWith("http://orbit.local/api/bots/bot-1/privacy", expect.objectContaining({ headers: { Authorization: "Bearer service-secret", "x-player-ids": "saved" } }));
     });
 
     it("falls back to the admin token when there is no service token", async () => {
         delete process.env.BOT_SERVICE_TOKEN;
         hoisted.axios.get.mockResolvedValue(answer(false));
         expect(await service.isBotPrivate("bot-1")).toBe(false);
-        expect(hoisted.axios.get).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ headers: { Authorization: "Bearer admin-secret" } }));
+        expect(hoisted.axios.get).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ headers: { Authorization: "Bearer admin-secret", "x-player-ids": "saved" } }));
     });
 
     it("asks once per 30 seconds, then picks up a change", async () => {

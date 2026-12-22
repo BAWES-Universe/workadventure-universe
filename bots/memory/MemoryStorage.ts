@@ -8,6 +8,7 @@
 import type { BotPlayerMemory } from './ConversationMemory';
 import axios from 'axios';
 import { parseForgetNotice, parseItemForgets, type ItemForgetHandler, type MemoryForgetHandler } from './ForgetNotice';
+import { SAVED_IDS_HEADERS } from '../utils/playerId';
 
 export type { MemoryForgetNotice, MemoryForgetHandler, ItemForgetNotice, ItemForgetHandler } from './ForgetNotice';
 
@@ -161,6 +162,7 @@ export class MemoryStorage {
                         headers: {
                             Authorization: `Bearer ${authToken}`,
                             'Content-Type': 'application/json',
+                            ...SAVED_IDS_HEADERS,
                         },
                     }
                 );

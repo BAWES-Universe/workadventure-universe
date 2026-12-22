@@ -11,3 +11,6 @@ export function playerIdOf(id: string): string {
     if (!/^[^@\s]+@[^@\s]+$/.test(id)) return id;
     return `unverified-${createHash("sha256").update(id).digest("hex").slice(0, 32)}`;
 }
+
+/** Tells Orbit this server matches people by playerIdOf, so a Forget may name them that way. */
+export const SAVED_IDS_HEADERS = { "x-player-ids": "saved" } as const;
