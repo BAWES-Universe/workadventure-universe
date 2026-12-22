@@ -104,6 +104,15 @@ export async function getPage(browser: Browser,
     }
     const targetUrl = new URL(url, play_url).toString();
     await page.goto(targetUrl);
-    await expect(page.getByTestId('microphone-button')).toBeVisible({ timeout: 120_000 });
+    // A member who opens the room they were in last sees their chats first and only looks in the room: walk in, and
+    // start from the map like everybody else.
+    const walkIn = page.getByTestId('walkInHere');
+    const microphone = page.getByTestId('microphone-button');
+    await expect(microphone.or(walkIn).first()).toBeVisible({ timeout: 120_000 });
+    if (await walkIn.isVisible()) {
+        await walkIn.click();
+        await page.getByTestId('homeTab-map').click();
+    }
+    await expect(microphone).toBeVisible({ timeout: 120_000 });
     return page;
 }

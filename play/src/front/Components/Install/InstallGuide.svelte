@@ -166,8 +166,8 @@
     }
 
     // Keyboard and screen readers: the guide takes focus when it opens (on its close button), Escape closes it, and
-    // focus goes back to the profile button when it closes. The guide never blocks the game behind it.
-    const profileButtonSelector = '[data-testid="action-user"] .profile-button';
+    // focus goes back to the profile button (a member's You tab) when it closes. The guide never blocks the game behind it.
+    const profileButtonSelector = '[data-testid="action-user"] .profile-button, [data-testid="homeTab-you"]';
     function takeFocus(node: HTMLElement) {
         const closeButton =
             node.querySelector<HTMLElement>(".u-close") ??

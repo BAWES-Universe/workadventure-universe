@@ -142,8 +142,8 @@ test.describe("Map editor @oidc @nomobile @nowebkit", () => {
         // The speaker cannot see the listener
         await expect(page.locator('#cameras-container').getByText('Admin2')).toBeHidden({ timeout: 20_000 });
 
-        await page.getByTestId('chat-btn').click();
-        await page2.getByTestId('chat-btn').click();
+        await Menu.chatButton(page).click();
+        await Menu.chatButton(page2).click();
 
 
         await page.getByTestId('messageInput').fill('Hello from Admin1');
@@ -169,7 +169,7 @@ test.describe("Map editor @oidc @nomobile @nowebkit", () => {
         await expect.poll(async() => await page.getByTestId('webrtc-video').count()).toBe(2);
         await expect.poll(async() => await page2.getByTestId('webrtc-video').count()).toBe(2);
 
-        await page2.getByTestId('chat-btn').click();
+        await Menu.chatButton(page2).click();
 
         await page.getByTestId('messageInput').fill('Hello from Admin1 again');
         await page.getByTestId('sendMessageButton').click();

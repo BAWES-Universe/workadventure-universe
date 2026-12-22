@@ -1,13 +1,14 @@
 import fs from "fs";
 import type { BrowserContext, Page } from "@playwright/test";
 import { expect } from "@playwright/test";
+import Menu from "../utils/menu";
 import MatrixApi from "./matrixApi";
 
 const DEFAULT_PASSPHRASE = "defaultPassphrase";
 
 class ChatUtils {
   public async openChat(page: Page) {
-    await page.getByTestId('chat-btn').click();
+    await Menu.chatButton(page).click();
   }
 
   public async openCreateRoomDialog(page: Page, folderName = "") {

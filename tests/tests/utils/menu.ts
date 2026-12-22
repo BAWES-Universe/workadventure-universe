@@ -1,11 +1,16 @@
-import type { Page} from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import {expect} from "@playwright/test";
 import {isMobile} from "./isMobile";
 
 class Menu {
 
+    /** What opens the chat: a member's Chats tab, a guest's chat button. */
+    chatButton(page: Page): Locator {
+        return page.getByTestId('homeTab-chats').or(page.getByTestId('chat-btn'));
+    }
+
     async openChat(page: Page) {
-        await page.click('button.chat-btn');
+        await this.chatButton(page).click();
         await expect(page.locator('#chat.chatWindow')).toBeVisible();
     }
 
@@ -27,9 +32,18 @@ class Menu {
         await expect(page.locator('section.side-bar-container')).toBeHidden();
     }
 
+    /** Everything about the player: a member's You tab, a guest's profile menu. */
+    private profileButton(page: Page): Locator {
+        return page.getByTestId('homeTab-you').or(page.getByTestId('action-user'));
+    }
+
+    private profile(page: Page): Locator {
+        return page.getByTestId('youTab').or(page.getByTestId('profile-menu'));
+    }
+
     async openMenu(page: Page) {
-        await page.getByTestId('action-user').click({timeout: 30_000});
-        await expect(page.getByTestId('profile-menu')).toBeVisible();
+        await this.profileButton(page).click({timeout: 30_000});
+        await expect(this.profile(page)).toBeVisible();
     }
 
     async openMenuIfMobile(page: Page) {
@@ -56,8 +70,8 @@ class Menu {
     }
 
     async closeMenu(page: Page) {
-        await page.getByTestId('action-user').click({timeout: 30_000});
-        await expect(page.getByTestId('profile-menu')).toBeHidden();
+        await this.profileButton(page).click({timeout: 30_000});
+        await expect(this.profile(page)).toBeHidden();
     }
 
     async closeMapMenu(page: Page) {

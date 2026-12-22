@@ -21,7 +21,7 @@ class AreaEditor {
     if (bottomRight.y < 5 * 32 * 1.5 || topLeft.y < 5 * 32 * 1.5) {
       await Menu.turnOffCamera(page);
       cameraTurnedOff = true;
-      await expect(page.getByText("You")).toBeHidden({
+      await expect(page.locator('#cameras-container').getByText("You")).toBeHidden({
         timeout: 20_000,
       });
     }
