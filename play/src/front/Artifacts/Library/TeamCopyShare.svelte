@@ -5,7 +5,6 @@
     import { wordsFor } from "../../../i18n/dailyPublishing";
     import type { ArtifactChat } from "../ArtifactApi";
     import { receipt } from "../DailyPublishing/calendar";
-    import { showSharingResult } from "../DailyPublishing/window";
     import {
         addCopy,
         checkCopy,
@@ -118,9 +117,9 @@
                 action: said.action,
                 open,
             };
-            void showSharingResult(
-                { destination: "team", team: to.name, open },
-                earned ? written.localDate : undefined
+            // Loaded on use, as Discover does: the window's gallery would otherwise load with every App.
+            void import("../DailyPublishing/window").then(({ showSharingResult }) =>
+                showSharingResult({ destination: "team", team: to.name, open }, earned ? written.localDate : undefined)
             );
             libraryChanged();
         } catch (error) {
