@@ -17,6 +17,7 @@ import * as Sentry from '@sentry/node';
 import { decryptApiKey } from '../ai/encryption';
 import { sanitizedError } from '../utils/sanitizedError';
 import { linkExternalAbort } from '../ai/providers/abortUtils';
+import { playerIdOf } from '../utils/playerId';
 import { checkOutboundUrl, guardedLookup } from './outboundGuard';
 import {
     ToolHealth,
@@ -629,7 +630,7 @@ async function sendJsonRpc(
                                 clientInfo: {
                                     name: 'workadventure-mcp-bot',
                                     version: '1.0.0',
-                                    player_id: playerUuid || null,
+                                    player_id: playerUuid ? playerIdOf(playerUuid) : null,
                                 },
                             },
                         },

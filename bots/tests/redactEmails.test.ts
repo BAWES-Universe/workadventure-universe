@@ -1,0 +1,46 @@
+import { describe, expect, it } from "vitest";
+import * as Sentry from "@sentry/node";
+import { installEmailRedaction, withoutEmails } from "../server/redactEmails";
+import { logWithoutCredentials } from "../server/sentryLogs";
+
+describe("what the bot server writes down", () => {
+    it("holds no email, and leaves chat ids, package names and clean objects as they were", () => {
+        expect(withoutEmails("user sam@example.com left")).toBe("user [email] left");
+        expect(withoutEmails("@sam:matrix.example.org uses pkg@1.2.3")).toBe("@sam:matrix.example.org uses pkg@1.2.3");
+        const clean = { a: 1 };
+        expect(withoutEmails(clean)).toBe(clean);
+        expect(String(withoutEmails({ by: ["sam@example.com"] }))).not.toContain("@");
+        expect(String(withoutEmails(new Error("no account for sam@example.com")))).not.toContain("sam@");
+    });
+
+    it("cleans every line the console writes", () => {
+        const lines: unknown[][] = [];
+        const keep = (...args: unknown[]) => void lines.push(args);
+        const fake = { log: keep, info: keep, warn: keep, error: keep, debug: keep } as unknown as Console;
+        installEmailRedaction(fake);
+        fake.log("for sam@example.com", 7);
+        fake.error("failed", ["sam@example.com"]);
+        expect(JSON.stringify(lines)).not.toContain("sam@");
+    });
+
+    it("sends no credential in a Sentry log, and leaves what was logged as it was", async () => {
+        const sent: string[] = [];
+        Sentry.init({
+            dsn: "http://key@127.0.0.1:9/1",
+            enableLogs: true,
+            integrations: [Sentry.consoleLoggingIntegration({ levels: ["warn", "error"] })],
+            beforeSendLog: (log) => {
+                sent.push(JSON.stringify(logWithoutCredentials(log)));
+                return null;
+            },
+        });
+        const request = { headers: { Authorization: "BARESECRET" }, url: "/x?token=QUERYSECRET" };
+        console.error("request failed", request);
+        console.warn("retry with ?accessToken=URLSECRET");
+        await Sentry.flush(500);
+        await Sentry.close(500);
+        expect(sent.length).toBeGreaterThan(0);
+        expect(request.headers.Authorization).toBe("BARESECRET");
+        for (const secret of ["BARESECRET", "QUERYSECRET", "URLSECRET"]) expect(sent.join()).not.toContain(secret);
+    });
+});

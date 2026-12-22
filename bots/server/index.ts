@@ -11,6 +11,7 @@
 
 import "./instrument";
 import { installAxiosErrorRedaction } from "./redactAxiosErrors";
+import { installEmailRedaction } from "./redactEmails";
 
 import { randomUUID } from 'crypto';
 import { BotManager } from './BotManager';
@@ -66,6 +67,8 @@ import { captureServerEvent } from '../ai/PostHogClient';
 
 // Before anything calls Orbit or an MCP server: a failed call must never put a token or a transcript in the logs
 installAxiosErrorRedaction();
+// Sentry is up (./instrument), so what it is handed is clean too
+installEmailRedaction();
 
 // Environment variables
 const BOT_SERVER_PORT = parseInt(process.env.BOT_SERVER_PORT || '3001', 10);

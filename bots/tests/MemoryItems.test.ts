@@ -11,6 +11,7 @@ vi.mock('axios', () => ({ default: hoisted.axios, ...hoisted.axios }));
 
 import { ConversationMemory, type BotPlayerMemory } from '../memory/ConversationMemory';
 import { PersistentMemory } from '../memory/PersistentMemory';
+import { playerIdOf } from '../utils/playerId';
 import { forgetKeyOf, MAX_FORGOTTEN_ITEMS, RedisForgetQueue, type ForgetFileContents, type ForgetQueueChanges, type ForgetQueueRedis, type ForgetQueueStore } from '../memory/ForgetQueue';
 import { parseItemForgets } from '../memory/ForgetNotice';
 import { dropItems, memoryItemKey, memoryItemsOf, visibleItems } from '../memory/MemoryItems';
@@ -1139,7 +1140,8 @@ describe('PersistentMemory: Forget is kept before it is promised, and stale data
         memory.getMemory(BOT, SARA).userUuid = EMAIL;
         memory.uuidTracking.set(`${BOT}_${SARA}`, { userUuid: EMAIL, isLogged: true });
         const snapshot = talkingRecord(EMAIL, ['lo-fi', 'jazz']);
-        memory.loadedMemoriesByUuid.set(`${BOT}_${EMAIL}`, snapshot);
+        // Snapshots are kept under the saved id, which is never the email
+        memory.loadedMemoriesByUuid.set(`${BOT}_${playerIdOf(EMAIL)}`, snapshot);
         memory.ledgerForget({ botId: BOT, userUuid: EMAIL, itemKey: lofi, kind: 'pref', since: 0 });
         memory.dropRecordedForgetsFromHeld();
         expect(snapshot.personalInfo.preferences).toEqual(['jazz']);
