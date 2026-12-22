@@ -24,7 +24,10 @@ const { output } = await build({
             enforce: "pre",
             resolveId(id) {
                 if (id === input) return input;
-                if (/\/(BotApiService|BrickChat|ErrorStore|MapEditorStore|MobileLayoutStore)$/.test(id)) return shell;
+                if (
+                    /\/(BotApiService|BrickChat|BrickLookPicture|ErrorStore|MapEditorStore|MobileLayoutStore)$/.test(id)
+                )
+                    return shell;
             },
             load(id) {
                 if (id === shell)
@@ -34,17 +37,25 @@ const { output } = await build({
                         export const mapEditorVisibilityStore = writable(false);
                         export const warningMessageStore = {};
                         export const showInBrickChat = async () => true;
-                        export const botApiService = { getBrickDid: async () => ({ runs: window.runs }) };
+                        export const brickPicture = () => writable(undefined);
+                        export const botApiService = {
+                            getBrickDid: async () => ({ runs: window.runs }),
+                            getAllBrickItems: async () => ({ items: window.items }),
+                            onIdentityChange: () => () => undefined,
+                        };
                     `;
                 if (id === input)
                     return `
                         import "./src/front/style/index.scss";
                         import { loadLocale } from "./src/i18n/i18n-util.sync";
                         import { setLocale } from "./src/i18n/i18n-svelte";
-                        import Page from "./src/front/Chat/Bricks/BrickDidPage.svelte";
+                        import DidPage from "./src/front/Chat/Bricks/BrickDidPage.svelte";
+                        import GoalsPage from "./src/front/Chat/Bricks/GoalsPage.svelte";
                         loadLocale(document.documentElement.lang);
                         setLocale(document.documentElement.lang);
-                        new Page({ target: document.querySelector("main"), props: { botId: "demo", name: "Brick", onBack() {} } });
+                        const target = document.querySelector("main");
+                        if (window.items) new GoalsPage({ target, props: { onBack() {}, onOpen() {} } });
+                        else new DidPage({ target, props: { botId: "demo", name: "Brick", onBack() {} } });
                     `;
             },
         },
@@ -124,8 +135,40 @@ try {
             await page.close();
         }
     }
+    // Goals and tasks is the same column of rows: long words must not draw over the row below
+    for (const width of [390, 1280]) {
+        const page = await browser.newPage({ viewport: { width, height: 800 } });
+        let pageError;
+        page.on("pageerror", (error) => {
+            pageError = error;
+        });
+        await page.setContent(`<!doctype html><html lang="en-US" dir="ltr">
+            <main class="u-surface-flat" style="height:100vh;width:${
+                width === 390 ? "100%" : "335px"
+            }"></main></html>`);
+        await page.evaluate(() => {
+            window.items = Array.from({ length: 12 }, (_, index) => ({
+                id: String(index),
+                brickId: "demo",
+                kind: "goal",
+                state: "on",
+                cadence: { type: "none" },
+                words: "Review the daily summary and tell me what changed. ".repeat(4),
+            }));
+        });
+        await page.addStyleTag({ content: output.find((file) => file.fileName.endsWith(".css")).source });
+        await page.addScriptTag({ content: output.find((file) => file.type === "chunk").code });
+        await page.evaluate(() => document.fonts.ready);
+        const rows = page.getByTestId("goalsPageRow");
+        await rows.first().waitFor();
+        if (pageError) throw pageError;
+        if (pageError) throw pageError;
+        assert.equal(await rows.count(), 12);
+        results[`goals ${width}`] = await collisions(rows);
+        await page.close();
+    }
 } finally {
     await browser.close();
 }
 console.log(results);
-assert.deepEqual(Object.values(results), [0, 0, 0, 0]);
+assert.deepEqual(Object.values(results), [0, 0, 0, 0, 0, 0]);
