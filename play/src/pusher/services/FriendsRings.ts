@@ -25,8 +25,8 @@ export interface FriendsRingsDependencies<S extends RingsSocket> {
     getRelationship(userUuid: string, targetUuid: string): Promise<OrbitFriendRelationship>;
     /** Who a signed-in player lets invite them, from Orbit. May reject with a FriendsError. */
     getSettings(userUuid: string): Promise<{ ringFrom: string }>;
-    /** Display names of a room; null when unknown. Should not reject. */
-    lookupPlace(playUri: string): Promise<FriendPlace | null>;
+    /** Display names of a room; null when unknown, undefined when Orbit did not answer. Should not reject. */
+    lookupPlace(playUri: string): Promise<FriendPlace | null | undefined>;
     /** What the house rules of the rooms the target is in say about this caller. May reject. */
     getRingReach(callerUuid: string, playUris: string[]): Promise<RingReach>;
     now?: () => number;
@@ -180,6 +180,8 @@ export class FriendsRings<S extends RingsSocket> {
         this.ringByCaller.set(callerUuid, ring);
         this.ringByTarget.set(targetUuid, ring);
 
+        // Nothing names the caller's room when a house rule hides it, or when Orbit did not say whether one does.
+        const hideRoom = place === undefined || place?.hideRoomName === true;
         for (const socket of targetSockets) {
             this.send(socket, {
                 update: {
@@ -188,9 +190,10 @@ export class FriendsRings<S extends RingsSocket> {
                         ringId: id,
                         fromUuid: callerUuid,
                         fromName: callerData.name,
-                        playUri,
-                        // A house rule can hide the caller's room: the card then says their world only.
-                        roomName: place?.hideRoomName ? "" : place?.room || cleanRoomName(callerData.roomName),
+                        // Where to go comes with the answer to "Come over", so the card needs no link to a hidden room.
+                        playUri: hideRoom ? "" : playUri,
+                        sameRoom: socket.getUserData().roomId === playUri,
+                        roomName: hideRoom ? "" : place?.room || cleanRoomName(callerData.roomName),
                         worldName: place?.world ?? "",
                         universeName: place?.universe ?? "",
                         expiresInMs: this.ringMs,

@@ -71,7 +71,10 @@
     // Their other tabs, by room: the session to reach them at can come from the world's list, not from presence.
     $: otherSessions =
         !entry.locationUnknown && !presenceUnavailable
-            ? (friend.presence?.sessions ?? []).filter((s) => s.playUri !== session?.playUri)
+            ? (friend.presence?.sessions ?? []).filter(
+                  // One with no link and no name (the server could not say where) has nothing to show.
+                  (s) => s.playUri !== session?.playUri && (s.playUri || s.worldName || s.roomName)
+              )
             : [];
     let sessionsOpen = false;
 

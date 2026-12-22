@@ -254,8 +254,10 @@ describe("FriendsService", () => {
         const old = serviceRejecting(orbitError(404, "<html>Not found</html>")).service;
         await expect(old.getRingReach("alice", ["a"])).resolves.toBe("ok");
         await expect(old.getHouseRules("alice", "a")).resolves.toBeNull();
+        await expect(old.getPlaces(["a", "b"])).resolves.toEqual({ a: null, b: null });
         const down = orbitError(500, { error: "boom" });
         await expect(serviceRejecting(down).service.getRingReach("alice", ["a"])).rejects.toBe(down);
+        await expect(serviceRejecting(down).service.getPlaces(["a"])).rejects.toBe(down);
     });
 });
 

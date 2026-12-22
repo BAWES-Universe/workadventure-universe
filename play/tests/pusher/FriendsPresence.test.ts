@@ -138,13 +138,19 @@ describe("computePresence", () => {
         } satisfies FriendPresence);
     });
 
-    it("falls back to the tab's room name when the room is unknown", () => {
+    it("falls back to the tab's room name when Orbit does not know the room", () => {
+        const unknown = "https://play.test/@/x/y/z";
         const presence = computePresence(
-            [session("https://play.test/@/x/y/z", AvailabilityStatus.ONLINE, 1)],
+            [session(unknown, AvailabilityStatus.ONLINE, 1)],
             true,
-            places
+            new Map([[unknown, null]])
         );
-        expect(presence.sessions[0]).toMatchObject({ universeName: "", worldName: "", roomName: "Fallback" });
+        expect(presence.sessions[0]).toMatchObject({
+            playUri: unknown,
+            universeName: "",
+            worldName: "",
+            roomName: "Fallback",
+        });
     });
 
     it("trims and caps the room name sent by the browser", () => {
@@ -428,11 +434,43 @@ describe("FriendsPresence", () => {
         presence.track(new FakeSocket("alice", ROOM_A, { roomName: "  My lobby " }));
         await vi.advanceTimersByTimeAsync(600);
 
+        // A house rule may hide the room, and Orbit could not say: no name and no link.
         expect(presencesSentTo(sent, watcher)[0]?.presence?.sessions[0]).toMatchObject({
+            playUri: "",
             universeName: "",
             worldName: "",
+            roomName: "",
+        });
+    });
+
+    it("keeps the room's own name and link when Orbit answers that it does not know the room", async () => {
+        const { presence, sent } = setup();
+        const watcher = new FakeSocket("bob");
+        presence.watch(watcher, [{ uuid: "alice", shareLocation: true }]);
+        presence.track(new FakeSocket("alice", "https://play.test/_/global/map.json", { roomName: "  My lobby " }));
+        await vi.advanceTimersByTimeAsync(600);
+
+        expect(presencesSentTo(sent, watcher)[0]?.presence?.sessions[0]).toMatchObject({
+            playUri: "https://play.test/_/global/map.json",
             roomName: "My lobby",
         });
+    });
+
+    it("stops naming a room once its answer is old and Orbit no longer answers", async () => {
+        const lookupPlaces = vi.fn((uris: string[]) => Promise.resolve(lookupFrom(uris)));
+        const { presence } = setup(lookupPlaces);
+        vi.spyOn(console, "warn").mockImplementation(() => {});
+        presence.track(new FakeSocket("alice", ROOM_A));
+        const friend = [{ uuid: "alice", shareLocation: true }];
+        expect((await presence.presencesOf(friend)).get("alice")?.sessions[0]?.roomName).toBe("Lobby");
+
+        await vi.advanceTimersByTimeAsync(61_000);
+        lookupPlaces.mockRejectedValue(new Error("Orbit is down"));
+        expect((await presence.presencesOf(friend)).get("alice")?.sessions[0]).toMatchObject({
+            playUri: "",
+            roomName: "",
+        });
+        await expect(presence.placeOf(ROOM_A)).resolves.toBeUndefined();
     });
 
     it("does not wait for a lookup that never answers", async () => {
@@ -444,7 +482,7 @@ describe("FriendsPresence", () => {
         await vi.advanceTimersByTimeAsync(600);
         expect(sent).toHaveLength(0);
         await vi.advanceTimersByTimeAsync(3000);
-        expect(presencesSentTo(sent, watcher)[0]?.presence?.sessions[0]?.roomName).toBe("Room");
+        expect(presencesSentTo(sent, watcher)[0]?.presence?.sessions[0]).toMatchObject({ playUri: "", roomName: "" });
     });
 
     it("answers a user's status and a room's names for rings", async () => {

@@ -42,7 +42,8 @@
         }
     }
 
-    $: here = card ? card.playUri === currentRoomUrl() : false;
+    // The server says: a hidden room's card carries no link to compare.
+    $: here = card?.sameRoom === true;
     $: place = card
         ? here
             ? $LL.chat.friends.inThisRoom()

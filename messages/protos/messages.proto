@@ -859,6 +859,8 @@ message RingIncoming {
   string worldName = 6;
   string universeName = 7;
   int32 expiresInMs = 8;
+  // The caller is in the room this tab is in. playUri can be empty (a house rule hides the room), so the server says.
+  bool sameRoom = 9;
 }
 
 message RingEnded {
