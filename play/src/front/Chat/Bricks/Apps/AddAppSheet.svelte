@@ -42,6 +42,7 @@
         } catch {
             trouble = $LL.chat.brick.appCard.signInBlocked();
         } finally {
+            // eslint-disable-next-line require-atomic-updates -- only this function sets it, and a second press returns at once
             busy = false;
         }
     }
