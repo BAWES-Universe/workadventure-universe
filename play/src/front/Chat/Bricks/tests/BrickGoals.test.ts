@@ -18,6 +18,7 @@ import {
     parseGoalItems,
     sayBrief,
     sayDone,
+    sayScheduled,
     saySnoozed,
     sayStatus,
     sayTapProblem,
@@ -205,7 +206,7 @@ describe("goals and tasks on a Brick's page (#2002)", () => {
             expect(plain(saySnoozed(snoozed, NOW, ll(), "en-US"))).toBe(
                 "Snoozed until today, 12:10 PM · Next regular run today, 1:00 PM"
             );
-            // A one-off has no schedule after it: its row already says the new time
+            // A one-off has no schedule after it: its row says the new time, and only that it was snoozed
             expect(
                 plain(
                     saySnoozed(
@@ -215,7 +216,14 @@ describe("goals and tasks on a Brick's page (#2002)", () => {
                         "en-US"
                     )
                 )
-            ).toBe("Snoozed until today, 12:10 PM");
+            ).toBe("snoozed");
+            const once = item({
+                cadence: { type: "once", at: at(12, 0) },
+                nextDueAt: at(13, 10),
+                snoozedUntil: at(13, 10),
+                nextRegularAt: at(13, 10),
+            });
+            expect(plain(sayScheduled(once, [once], "by you", NOW, ll(), "en-US"))).toBe("Today, 1:10 PM · snoozed");
             // Nothing snoozed: nothing said, and a row from an Orbit that does not send it reads as before
             expect(saySnoozed(item({ cadence: hourly }), NOW, ll(), "en-US")).toBe("");
             expect(item({ cadence: hourly, nextRegularAt: undefined }).nextRegularAt).toBe(
@@ -261,10 +269,56 @@ describe("goals and tasks on a Brick's page (#2002)", () => {
             expect(sayStatus(item({ kind: "goal", waitingFor: "your passport" }), ll())).toBe(
                 "Waiting for your passport"
             );
-            expect(sayStatus(item({ kind: "goal", state: "paused", statusLine: "x" }), ll())).toBe("Paused");
-            expect(sayStatus(item({ kind: "goal", heldSince: "2026-11-14T00:00:00.000Z" }), ll())).toBe(
+            expect(sayStatus(item({ kind: "goal", state: "paused", statusLine: "x" }), ll())).toBe(
+                "Paused · nothing runs until you resume"
+            );
+            // What it asked comes before what it says about itself
+            expect(sayStatus(item({ kind: "goal", asking: "unsure", statusLine: "x" }), ll())).toBe(
+                "Needs you · not sure it's done"
+            );
+            expect(sayStatus(item({ kind: "goal", asking: "date_passed" }), ll())).toBe(
+                "Needs you · its date has passed"
+            );
+        });
+
+        it("says when what waits for usage carries on, and says nothing of a time that is past", () => {
+            const held = (nextDueAt: string | null) =>
+                item({ kind: "goal", heldSince: "2026-11-14T00:00:00.000Z", nextDueAt });
+            const say = (goal: GoalItem) => plain(sayStatus(goal, ll(), "en-US", [goal], NOW));
+            expect(say(held(new Date(2026, 10, 15, 14, 20).toISOString()))).toBe(
+                "Waiting for your usage · carries on 2:20 PM"
+            );
+            expect(say(held(new Date(2026, 10, 16, 8, 0).toISOString()))).toBe(
+                "Waiting for your usage · carries on tomorrow, 8:00 AM"
+            );
+            expect(say(held(new Date(2026, 10, 15, 9, 0).toISOString()))).toBe(
                 "Waiting until your usage for goals and tasks comes back"
             );
+            // A check of its own that waits makes the goal wait too
+            const rows = parseGoalItems({
+                items: [
+                    row({
+                        id: "g",
+                        kind: "goal",
+                        checks: [
+                            row({
+                                id: "k",
+                                kind: "schedule",
+                                parentId: "g",
+                                heldSince: "2026-11-14T00:00:00.000Z",
+                                nextDueAt: new Date(2026, 10, 15, 14, 20).toISOString(),
+                            }),
+                        ],
+                    }),
+                ],
+            });
+            expect(plain(sayStatus(rows[0], ll(), "en-US", rows, NOW))).toBe(
+                "Waiting for your usage · carries on 2:20 PM"
+            );
+            expect(plain(sayScheduled(rows[1], rows, "by Brick", NOW, ll(), "en-US"))).toBe(
+                "Waits for usage till 2:20 PM"
+            );
+            expect(plain(sayBrief(rows, NOW, ll(), "en-US"))).toBe("1 goal · waiting for your usage");
         });
 
         it("says when a done one was done, and its result", () => {
@@ -276,6 +330,30 @@ describe("goals and tasks on a Brick's page (#2002)", () => {
                 )
             ).toBe("Done 10 Nov · visa saved");
             expect(sayDone(item({ state: "done" }), ll(), "en-US")).toBe("Done");
+            const met = item({
+                kind: "watch",
+                state: "done",
+                doneAt: new Date(2026, 10, 14, 12, 0).toISOString(),
+                result: "now KWD 86",
+            });
+            expect(sayDone(met, ll(), "en-US")).toBe("Met Sat 14 Nov · now KWD 86");
+        });
+
+        it("says a goal needs you or is paused, and counts a met watch on its own, under the group's title", () => {
+            const brief = (rows: Record<string, unknown>[]) =>
+                plain(sayBrief(parseGoalItems({ items: rows }), NOW, ll(), "en-US"));
+            expect(brief([row({ id: "g", kind: "goal", asking: "unsure" })])).toBe("1 goal · needs you");
+            expect(brief([row({ id: "g", kind: "goal", asking: "unsure" }), row({ id: "h", kind: "goal" })])).toBe(
+                "2 goals · 1 needs you"
+            );
+            expect(brief([row({ id: "g", kind: "goal", state: "paused" })])).toBe("1 goal, paused");
+            expect(
+                brief([
+                    row({ id: "a" }),
+                    row({ id: "b" }),
+                    row({ id: "w", kind: "watch", state: "done", doneAt: new Date(NOW).toISOString(), result: "KWD 86" }),
+                ])
+            ).toBe("2 scheduled · 1 watch met");
         });
 
         it("says what is going on under the group's title", () => {

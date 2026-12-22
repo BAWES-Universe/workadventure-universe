@@ -4,8 +4,16 @@
     import PanelHeader from "../../Components/MapEditor/EditMode/PanelHeader.svelte";
     import PageButton from "../../external-modules/bots/components/page/PageButton.svelte";
     import { warningMessageStore } from "../../Stores/ErrorStore";
-    import { brickDidList, sayRun, type DidRun } from "./BrickDid";
-    import { IconAlertTriangle, IconChevronDown, IconCircleCheck, IconClock, IconMessage } from "@wa-icons";
+    import { showInBrickChat } from "./BrickChat";
+    import { brickDidList, sayRun, sayRunDay, type DidRun } from "./BrickDid";
+    import {
+        IconAlertCircle,
+        IconBell,
+        IconCalendarRepeat,
+        IconChevronDown,
+        IconRadar,
+        IconTargetArrow,
+    } from "@wa-icons";
     import "./BrickGroups.css";
 
     /**
@@ -32,15 +40,19 @@
             .catch((error) => console.error(error));
     }
 
-    // A failed run says so first; a run that said something or needed the person has its own look
-    const iconOf = (run: DidRun) =>
-        run.state === "failed"
-            ? IconAlertTriangle
-            : run.state === "done" && run.outcome === "spoke"
-            ? IconMessage
-            : run.state === "done" && run.outcome !== "waiting"
-            ? IconCircleCheck
-            : IconClock;
+    // What ran, by its kind; a run that did not work says so first
+    const KIND_ICONS = { reminder: IconBell, schedule: IconCalendarRepeat, watch: IconRadar, goal: IconTargetArrow };
+    const iconOf = (run: DidRun) => (run.state === "failed" ? IconAlertCircle : KIND_ICONS[run.kind]);
+
+    function seeInChat(run: DidRun) {
+        const eventId = run.eventId;
+        if (eventId === null) return;
+        showInBrickChat(botId, eventId)
+            .then((found) => {
+                if (!found) warningMessageStore.addWarningMessage($LL.chat.brick.goals.didNotInChat());
+            })
+            .catch((error) => console.error(error));
+    }
 </script>
 
 <div class="dp flex h-full min-h-0 flex-col" data-testid="brickDidPage">
@@ -63,7 +75,12 @@
         {:else if $runs.length === 0}
             <p class="bkg-lead" data-testid="brickDidNone">{$LL.chat.brick.goals.didNone({ name })}</p>
         {:else}
-            {#each $runs as run (run.runId)}
+            <p class="bkg-lead lead" data-testid="brickDidLead">{$LL.chat.brick.goals.didLead({ name })}</p>
+            {#each $runs as run, index (run.runId)}
+                {@const day = sayRunDay(run, Date.now(), $LL, $locale)}
+                {#if index === 0 || day !== sayRunDay($runs[index - 1], Date.now(), $LL, $locale)}
+                    <div class="bkg-cap day" data-testid="brickDidDay">{day}</div>
+                {/if}
                 <details data-testid="brickDidRun" data-state={run.state}>
                     <summary class="bkg-tap">
                         <span class="bkg-ico" class:bad={run.state === "failed"}>
@@ -73,7 +90,9 @@
                             <span class="bkg-t"
                                 ><bdi>{run.title ?? $LL.chat.brick.goals.didTitles[run.kind]()}</bdi></span
                             >
-                            <span class="bkg-cn">{sayRun(run, Date.now(), $LL, $locale)}</span>
+                            <span class="bkg-cn" class:bad={run.state === "failed"}
+                                >{sayRun(run, Date.now(), $LL, $locale)}</span
+                            >
                         </span>
                         <IconChevronDown font-size="18" />
                     </summary>
@@ -91,6 +110,13 @@
                             <div dir="auto">{run.words}</div>
                         {:else if !run.result}
                             <div>{$LL.chat.brick.goals.didNoDetails()}</div>
+                        {/if}
+                        {#if run.eventId !== null}
+                            <div class="see">
+                                <PageButton testId="brickDidSeeInChat" on:click={() => seeInChat(run)}
+                                    >{$LL.chat.brick.goals.didSeeInChat()}</PageButton
+                                >
+                            </div>
                         {/if}
                     </div>
                 </details>
@@ -167,7 +193,21 @@
         white-space: pre-wrap;
         text-align: start;
     }
-    .bad {
-        color: #ff8a7a;
+    .lead {
+        margin: 0;
+        padding: 0 8px;
+    }
+    .day {
+        flex: none;
+        padding-inline: 8px;
+    }
+    .bkg-ico.bad {
+        color: #fcd34d;
+    }
+    .bkg-cn.bad {
+        color: rgba(252, 211, 77, 0.9);
+    }
+    .see {
+        padding-top: 12px;
     }
 </style>

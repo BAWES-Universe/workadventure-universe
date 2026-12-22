@@ -47,6 +47,7 @@
     import { appendEmoji } from "./AppendEmoji";
     import { withoutBlankEdges } from "./BlankEdges";
     import { withWordsAdded } from "./ComposerWords";
+    import { composerWordsStore, takeComposerWords } from "../../Stores/ComposerWordsStore";
     import { canHover } from "./FocusAfterSend";
     import MessageInput from "./MessageInput.svelte";
     import ReplyPreview from "./MessageActions/ReplyPreview.svelte";
@@ -848,6 +849,18 @@
         emojiPickerOpen = false;
         emojiPicker?.hide();
         emoteMenuStore.closeEmoteMenu();
+    }
+
+    // Words another screen asked this chat's box to hold ("Change" on a goal). After the draft is in, so it cannot write over them.
+    $: if (draftLoaded && $composerWordsStore) {
+        const words = takeComposerWords($composerWordsStore, room.id);
+        // A space after the last word, so what the person types next does not run into it
+        if (words !== undefined) typeWords(words).catch((error: unknown) => console.error(error));
+    }
+    async function typeWords(words: string) {
+        message = `${withWordsAdded(message, words)}&nbsp;`;
+        await tick();
+        focusMessageInputAtEnd();
     }
 
     /** What is in the box now and not sent: the screen of a Brick's chat being made hands it to the real chat. */
