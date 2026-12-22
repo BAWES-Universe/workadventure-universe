@@ -166,8 +166,23 @@ describe('a line from the system after something said in a call (#2004)', () => 
         expect(spoken()).toBe(true);
         await (dm as any).replyNow(BOT, person, '[Gmail is connected now.]', [], { roomId: '!room', note: true });
         expect(spoken()).toBe(true);
+        await (dm as any).replyNow(BOT, person, 'hello', [], { roomId: '!room' });
+        expect(spoken()).toBe(false);
+        // Something typed in between does not change that the App was connected for what was said
+        await (dm as any).replyNow(BOT, person, '[Gmail is connected now.]', [], { roomId: '!room', note: true });
+        expect(spoken()).toBe(true);
         await (dm as any).replyNow(BOT, person, 'go on', [], { roomId: '!room' });
         expect(spoken()).toBe(false);
+    });
+});
+
+describe('a line from the system when the Brick does not know whether the request was spoken (a restart)', () => {
+    it('is treated as spoken', async () => {
+        const dm = await service(async function* (): AsyncGenerator<Chunk> {
+            yield answer;
+        });
+        await (dm as any).replyNow(BOT, person, '[Gmail is connected now.]', [], { roomId: '!room', note: true });
+        expect((dm as any).conversationMemory.getMemory(BOT, (dm as any).playerIds.values().next().value)?.dmSpoken).toBe(true);
     });
 });
 

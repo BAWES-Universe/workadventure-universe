@@ -259,6 +259,9 @@ const RESTING_PROMPT =
     "in character and in the same language they wrote in, saying you can't talk right now and they can come back later. " +
     "Don't answer their question, and don't mention AI, settings or anyone who runs you.";
 
+/** How long after something was said a system-written line may still be carrying it on (signing in to an App takes minutes). */
+const CARRIED_ON_MS = 30 * 60_000;
+
 /** Chats whose last files are remembered for telling a message tried again from a new one. */
 const MAX_LAST_FILES = 500;
 
@@ -688,8 +691,11 @@ export class DmReplyService extends BaseBehavior {
             turnMemory.dmRoomId = hooks.roomId;
             turnMemory.dmEventId = hooks.eventId;
             turnMemory.dmEventTs = hooks.eventTs;
-            // A line the system wrote (an App was connected, a card ran) carries on the request before it: if that was spoken, so is this.
-            turnMemory.dmSpoken = hooks.note ? turnMemory.dmSpoken === true : hooks.outLoud === true;
+            // A line the system wrote (an App was connected, a card ran) carries on a request from before it. It counts as spoken if the last turn was, if something was said
+            // lately (a typed "hello" in between does not change what is carried on), or if a restart lost which it was.
+            if (hooks.outLoud) turnMemory.dmSpokenAt = Date.now();
+            const saidLately = turnMemory.dmSpokenAt !== undefined && Date.now() - turnMemory.dmSpokenAt < CARRIED_ON_MS;
+            turnMemory.dmSpoken = hooks.note ? turnMemory.dmSpoken !== false || saidLately : hooks.outLoud === true;
             // Only this turn's reply: a card pointed at earlier is not pointed at again by the next message
             turnMemory.pointedArtifacts = hooks.pointedArtifactIds ?? [];
             turnMemory.pendingArtifacts = [];
