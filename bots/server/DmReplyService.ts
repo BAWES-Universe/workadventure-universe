@@ -30,6 +30,7 @@ import { chatFileKeeper, sentMediaJob } from '../services/ChatFileKeeper';
 import type { BotConfiguration } from './AdminApiService';
 import { BrickLimitReached } from '../ai/BrickLimit';
 import { BRICK_CHAT_LINK } from '../ai/BrickTools';
+import type { MeetTap } from '../ai/PeopleTools';
 import { withJobLines } from '../ai/JobStatusLine';
 import type { AppOfferNote, BrickNote, BrickOfferNote, ReportSentNote } from '../ai/BrickTools';
 import { reportSentText } from '../ai/ReportTools';
@@ -161,6 +162,8 @@ export interface DmReplyHooks {
      * is an ORDINARY new one (its own key, no continuation), so "try again" is not offered to the model in this turn.
      */
     newJobAsked?: { title: string };
+    /** The person tapped "Ask to meet" under a profile, or saved new words on the send card: who is meant, and their own words. */
+    meet?: MeetTap;
 }
 
 export interface DmReply {
@@ -364,7 +367,7 @@ export class DmReplyService extends BaseBehavior {
         // Nor is a starter they tapped (#1995): its answer is fixed words, which would leave what they typed unanswered
         // Nor an App they just connected: each one gets its own steps line ("Connected Notion"), which one batch cannot show twice
         // Nor a "Start a new job" they tapped: its title, its event and its fresh start belong to that one reply, and words typed beside it are answered on their own
-        if (waiting && attachments.length === 0 && waiting.note === !!hooks.note && !hooks.namesFile && !waiting.starter && !hooks.starter && !hooks.makeOffered && !hooks.connectedApp && !hooks.newJobAsked) {
+        if (waiting && attachments.length === 0 && waiting.note === !!hooks.note && !hooks.namesFile && !waiting.starter && !hooks.starter && !hooks.makeOffered && !hooks.connectedApp && !hooks.newJobAsked && !hooks.meet) {
             waiting.texts.push(text);
             // A card replied to in a message that waits is pointed at by the one answer that covers it (game #1781)
             waiting.pointed.push(...(hooks.pointedArtifactIds ?? []));
@@ -375,7 +378,7 @@ export class DmReplyService extends BaseBehavior {
             }));
         }
         const previous = this.queues.get(key);
-        const batch = { texts: [text], pointed: [...(hooks.pointedArtifactIds ?? [])], note: !!hooks.note, starter: !!hooks.starter || !!hooks.makeOffered || !!hooks.connectedApp || !!hooks.newJobAsked } as {
+        const batch = { texts: [text], pointed: [...(hooks.pointedArtifactIds ?? [])], note: !!hooks.note, starter: !!hooks.starter || !!hooks.makeOffered || !!hooks.connectedApp || !!hooks.newJobAsked || !!hooks.meet } as {
             texts: string[];
             pointed: string[];
             note: boolean;
@@ -674,6 +677,8 @@ export class DmReplyService extends BaseBehavior {
             // it. Written here, after the memory exists and the person's saved memory is in place, and only for this turn.
             if (hooks.newJobAsked) turnMemory.newJobAsked = { title: hooks.newJobAsked.title };
             else delete turnMemory.newJobAsked;
+            if (hooks.meet) turnMemory.meet = hooks.meet;
+            else delete turnMemory.meet;
         }
 
         const context = memory.getConversationContext(botId, playerId);
@@ -955,7 +960,7 @@ export class DmReplyService extends BaseBehavior {
         const cardsOutcome = cardsForReply(pendingCards, replyText);
         if (cardsOutcome.reason) console.log(`[ReplyCards] card_dropped:${cardsOutcome.reason}`);
         // A suggestion goes out only with words, and Orbit is asked about it only as its card is sent (claimOffer)
-        if (!replyText.trim()) bricks = bricks.filter((note) => note.kind !== 'offer' && note.kind !== 'app');
+        if (!replyText.trim()) bricks = bricks.filter((note) => note.kind !== 'offer' && note.kind !== 'app' && note.kind !== 'people');
         const claimOffer = this.offerClaim(bricks, botId, person.uuid);
         const claimApp = this.appClaim(bricks, botId, person.uuid);
         const releaseOffer = this.offerRelease(bricks, botId, person.uuid);

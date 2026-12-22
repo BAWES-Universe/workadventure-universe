@@ -25,6 +25,7 @@ import { pluckGitHubAccess, type GitHubAccessCard } from './GitHubAccessCard';
 import type { AskLine } from './ApprovalCard';
 import { isBatchTool, toolErrorMayHaveRun } from './AppActions';
 import { COMPUTER_FILE_JOB_FINGERPRINT, COMPUTER_FILE_OFF_FINGERPRINT } from './ComputerFileCard';
+import { ASK_TO_MEET_FINGERPRINT } from './PeopleCard';
 import type { ToolServerEntry } from './MCPConnector';
 import type { ToolHeading } from './ToolCatalog';
 import { DEFAULT_CARD_SETTINGS, OrbitActionsUnavailable, type CardSettings, type OrbitActions, type SavedAction } from './OrbitActions';
@@ -198,6 +199,9 @@ interface Card {
 
 /** A card of the built-in file actions (a job that uses the person's file, the computer being off for it): its words name the file, the job and the brief. */
 const isFileCard = (card: Card): boolean => card.facts.action.toolFingerprint === COMPUTER_FILE_JOB_FINGERPRINT || card.facts.action.toolFingerprint === COMPUTER_FILE_OFF_FINGERPRINT;
+
+/** A card holding words the person is about to send someone: like a file card, it goes only into a chat that is still theirs alone. */
+const isPrivateCard = (card: Card): boolean => isFileCard(card) || card.facts.action.toolFingerprint === ASK_TO_MEET_FINGERPRINT;
 
 const WAITING_RESULT = {
     status: 'waiting_for_ok',
@@ -389,6 +393,7 @@ export class ToolApprovals {
                 waitMinutes: wait,
                 ...(words ? { buttons: { approve: words.approve, decline: words.decline } } : said.buttons ? { buttons: said.buttons } : {}),
                 ...(said.unfolded ? { unfolded: true } : {}),
+                ...(said.meet ? { meet: said.meet } : {}),
                 ...appOf(entry, botId),
             };
             const card: Card = {
@@ -616,6 +621,7 @@ export class ToolApprovals {
             lines: withWorkflowLine(said.lines, action.coversWorkflows === true, again.unchecked),
             ...(said.buttons ? { buttons: said.buttons } : {}),
             ...(said.unfolded ? { unfolded: true } : {}),
+            ...(said.meet ? { meet: said.meet } : {}),
             offer: action.rememberScope ? { scope: action.rememberScope, phrase: '' } : null,
             notReviewed,
             waitMinutes: wait,
@@ -889,7 +895,7 @@ export class ToolApprovals {
     private async sendCard(card: Card, ask: AskField, edit: boolean): Promise<string> {
         // A card that names the person's own file, job or brief goes into a direct chat only while it is still only theirs and the Brick's, asked again right
         // before EVERY send of it (the first, a change, how it ended, and the new notice after a failed change): someone who joined meanwhile reads none of it
-        if (!card.nearby && isFileCard(card) && !this.fileRoomIsTheirs(card)) {
+        if (!card.nearby && isPrivateCard(card) && !this.fileRoomIsTheirs(card)) {
             throw new Error('The chat is not only theirs any more: a card that names their file is not sent');
         }
         if (card.nearby) {
@@ -964,7 +970,7 @@ export class ToolApprovals {
 
     private async afterRun(card: Card, outcome: Outcome): Promise<void> {
         // The follow-up reply is told the card's title, which names the file: for a file card it goes only while the chat is still only theirs
-        if (!card.nearby && isFileCard(card) && !this.fileRoomIsTheirs(card)) return;
+        if (!card.nearby && isPrivateCard(card) && !this.fileRoomIsTheirs(card)) return;
         if (!card.nearby) return void (await this.deps.followUp?.(isFileCard(card) ? { ...outcome, namesFile: true } : outcome).catch(() => undefined));
         // What the tool said stays on the card: the line holds only the title. A call that may have run says nothing it can't know.
         if (outcome.state === 'done') await this.endLine(card, 'sent');
