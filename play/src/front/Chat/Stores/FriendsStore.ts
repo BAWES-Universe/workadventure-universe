@@ -2,6 +2,9 @@ import { derived, writable } from "svelte/store";
 import type { Observable, Subscription } from "rxjs";
 import type {
     FriendActionAnswer,
+    FriendLinkAnswer,
+    FriendMessageAnswer,
+    FriendMetAnswer,
     FriendPresence,
     FriendsListAnswer,
     FriendSearchResult,
@@ -17,6 +20,9 @@ export interface FriendsConnection {
     queryFriendAction(targetUuid: string, action: string): Promise<FriendActionAnswer>;
     queryFriendSearch(searchText: string): Promise<FriendSearchResult[]>;
     queryFriendSettings(update?: FriendSettingsUpdate): Promise<FriendSettings | undefined>;
+    queryFriendMet(): Promise<FriendMetAnswer>;
+    queryFriendLink(code: string): Promise<FriendLinkAnswer>;
+    queryFriendMessage(targetUuid: string): Promise<FriendMessageAnswer>;
     friendsUpdateMessageStream: Observable<FriendsUpdateMessage>;
 }
 
@@ -174,6 +180,18 @@ export function createFriendsStore() {
             const answer = await requireConnection().queryFriendAction(targetUuid, action);
             reloadSoon();
             return answer;
+        },
+        /** Your friend link code and the people you've met. */
+        met(): Promise<FriendMetAnswer> {
+            return requireConnection().queryFriendMet();
+        },
+        /** Whose friend link a code is. */
+        link(code: string): Promise<FriendLinkAnswer> {
+            return requireConnection().queryFriendLink(code);
+        },
+        /** The chat ID of someone whose request is waiting for you. */
+        messageFirst(targetUuid: string): Promise<FriendMessageAnswer> {
+            return requireConnection().queryFriendMessage(targetUuid);
         },
         search(text: string): Promise<FriendSearchResult[]> {
             return requireConnection().queryFriendSearch(text);

@@ -48,6 +48,8 @@ export const OrbitFriendsList = z.object({
             // Their Woka layers, bottom first. Missing from an Orbit that does not send them yet.
             characterTextures: z.array(z.object({ id: z.string(), url: z.string() })).optional(),
             sharedWorld: z.string().nullable(),
+            // Where and when you last shared a bubble with them. Missing from an Orbit that does not say yet.
+            met: z.object({ room: z.string(), at: z.string() }).nullable().optional(),
             requestedAt: z.string(),
         })
     ),
@@ -119,6 +121,35 @@ export const OrbitFriendRelationship = z.object({
     }),
 });
 export type OrbitFriendRelationship = z.infer<typeof OrbitFriendRelationship>;
+
+/** "Add a friend": the player's own link code and the signed-in people they've shared a bubble with. */
+export const OrbitFriendsMet = z.object({
+    linkCode: z.string(),
+    people: z.array(
+        z.object({
+            uuid: z.string(),
+            name: z.string().nullable(),
+            characterTextures: z.array(z.object({ id: z.string(), url: z.string() })),
+            room: z.string(),
+            metAt: z.string(),
+            relationship: z.string(),
+        })
+    ),
+});
+export type OrbitFriendsMet = z.infer<typeof OrbitFriendsMet>;
+
+/** Whose friend link a code is: their player card. */
+export const OrbitFriendLink = z.object({
+    found: z.boolean(),
+    uuid: z.string(),
+    name: z.string().nullable(),
+    characterTextures: z.array(z.object({ id: z.string(), url: z.string() })),
+    visitCardUrl: z.string(),
+    relationship: z.string(),
+});
+export type OrbitFriendLink = z.infer<typeof OrbitFriendLink>;
+
+const OrbitMessageFirst = z.object({ chatId: z.string() });
 
 const OrbitErrorBody = z.object({ error: z.string() });
 
@@ -219,6 +250,50 @@ export class FriendsService {
                 { headers: this.headers() }
             );
             return OrbitFriendPlaces.parse(response.data).places;
+        });
+    }
+
+    /** `userUuid` joined a bubble with `otherUuids` in the room `playUri`. */
+    recordMet(userUuid: string, otherUuids: string[], playUri: string): Promise<void> {
+        return this.call(async () => {
+            await this.http.post(
+                this.url("/api/friends/met"),
+                { userUuid, otherUuids, playUri },
+                { headers: this.headers() }
+            );
+        });
+    }
+
+    getMet(userUuid: string): Promise<OrbitFriendsMet> {
+        return this.call(async () => {
+            const response = await this.http.get(this.url("/api/friends/met"), {
+                headers: this.headers(),
+                params: { userUuid },
+            });
+            return OrbitFriendsMet.parse(response.data);
+        });
+    }
+
+    /** The card behind a friend link; no `userUuid` for a guest. */
+    openLink(code: string, userUuid: string | undefined): Promise<OrbitFriendLink> {
+        return this.call(async () => {
+            const response = await this.http.get(this.url("/api/friends/link"), {
+                headers: this.headers(),
+                params: userUuid ? { code, userUuid } : { code },
+            });
+            return OrbitFriendLink.parse(response.data);
+        });
+    }
+
+    /** The chat ID of someone whose request is waiting for `userUuid`, to write to them first. */
+    messageFirst(userUuid: string, targetUuid: string): Promise<string> {
+        return this.call(async () => {
+            const response = await this.http.post(
+                this.url("/api/friends/message-first"),
+                { userUuid, targetUuid },
+                { headers: this.headers() }
+            );
+            return OrbitMessageFirst.parse(response.data).chatId;
         });
     }
 

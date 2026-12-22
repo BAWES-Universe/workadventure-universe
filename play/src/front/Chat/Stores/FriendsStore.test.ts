@@ -34,6 +34,18 @@ function fakeConnection(answers: Array<FriendsListAnswer | Error>) {
         queryFriendAction: vi.fn(() => Promise.resolve({ relationship: "request_sent", error: "" })),
         queryFriendSearch: vi.fn(() => Promise.resolve([])),
         queryFriendSettings: vi.fn(() => Promise.resolve(undefined)),
+        queryFriendMet: vi.fn(() => Promise.resolve({ linkCode: "me-abcdefgh", people: [] })),
+        queryFriendLink: vi.fn(() =>
+            Promise.resolve({
+                found: false,
+                uuid: "",
+                name: "",
+                characterTextures: [],
+                visitCardUrl: "",
+                relationship: "none",
+            })
+        ),
+        queryFriendMessage: vi.fn(() => Promise.resolve({ chatId: "", error: "no_request" })),
         friendsUpdateMessageStream: updates.asObservable(),
     };
     return { connection, updates, queryFriendsList };
@@ -163,10 +175,9 @@ describe("friendsStore", () => {
 describe("relationshipsOf", () => {
     it("reads each person's standing from the list", () => {
         const answer = list(["Sara"]);
-        answer.incoming = [{ uuid: "uuid-in", name: "In", chatId: "", characterTextures: [], sharedWorld: "", at: "" }];
-        answer.outgoing = [
-            { uuid: "uuid-out", name: "Out", chatId: "", characterTextures: [], sharedWorld: "", at: "" },
-        ];
+        const request = { chatId: "", characterTextures: [], sharedWorld: "", at: "", metRoom: "", metAt: "" };
+        answer.incoming = [{ ...request, uuid: "uuid-in", name: "In" }];
+        answer.outgoing = [{ ...request, uuid: "uuid-out", name: "Out" }];
         answer.blocked = [{ uuid: "uuid-b", name: "B" }];
         expect(Object.fromEntries(relationshipsOf(answer))).toEqual({
             "uuid-Sara": "friends",

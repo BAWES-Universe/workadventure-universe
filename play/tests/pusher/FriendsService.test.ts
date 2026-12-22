@@ -40,6 +40,34 @@ describe("FriendsService", () => {
         warn.mockRestore();
     });
 
+    it("opens a friend link for a guest without naming them, and asks for a chat ID by name", async () => {
+        const card = {
+            found: true,
+            uuid: "alice",
+            name: "Alice",
+            characterTextures: [],
+            visitCardUrl: "",
+            relationship: "none",
+        };
+        const http = {
+            get: vi.fn(() => Promise.resolve({ data: card })),
+            post: vi.fn(() => Promise.resolve({ data: { chatId: "@alice:chat" } })),
+            put: vi.fn(),
+        };
+        const service = new FriendsService("https://orbit.test", "token", http);
+        await expect(service.openLink("alice-abcdefgh", undefined)).resolves.toEqual(card);
+        expect(http.get).toHaveBeenCalledWith(
+            "https://orbit.test/api/friends/link",
+            expect.objectContaining({ params: { code: "alice-abcdefgh" } })
+        );
+        await expect(service.messageFirst("bob", "alice")).resolves.toBe("@alice:chat");
+        expect(http.post).toHaveBeenCalledWith(
+            "https://orbit.test/api/friends/message-first",
+            { userUuid: "bob", targetUuid: "alice" },
+            expect.anything()
+        );
+    });
+
     it("turns Orbit's refusals into their code", async () => {
         const { service } = serviceRejecting(orbitError(403, { error: "no_shared_world" }));
         const refusal = await service.act("alice", "bob", "request").catch((e: unknown) => e);

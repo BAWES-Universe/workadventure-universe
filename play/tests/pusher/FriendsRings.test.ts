@@ -573,6 +573,22 @@ describe("FriendsRings", () => {
         expect(vi.getTimerCount()).toBe(0);
     });
 
+    it("says they came at once when the friend accepts from the caller's own room", async () => {
+        const { rings, connect, updatesTo } = setup();
+        const alice = connect("alice", ROOM_A);
+        const bob = connect("bob", ROOM_A);
+        await rings.ring(alice, "bob");
+
+        expect(rings.reply(bob, "ring-1", "accept")).toEqual({ ok: true, playUri: ROOM_A, callerUuid: "alice" });
+        expect(updatesTo(alice)).toEqual([
+            { $case: "ringResult", ringResult: { ringId: "ring-1", targetUuid: "bob", result: "arrived" } },
+        ]);
+        // Nothing left to wait for.
+        rings.joined(bob);
+        expect(updatesTo(alice)).toHaveLength(1);
+        expect(vi.getTimerCount()).toBe(0);
+    });
+
     it("stops waiting for the friend after 3 minutes", async () => {
         const { rings, connect, updatesTo } = setup();
         const alice = connect("alice", ROOM_A);

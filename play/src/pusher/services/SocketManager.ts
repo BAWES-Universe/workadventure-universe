@@ -19,6 +19,8 @@ import type {
     ErrorScreenMessage,
     FilterType,
     FriendActionQuery,
+    FriendLinkQuery,
+    FriendMessageQuery,
     FriendSearchQuery,
     FriendSettingsQuery,
     FriendsUpdateMessage,
@@ -96,6 +98,7 @@ import { checkCallSpaceRoom, checkSpaceJoin, otherCallAccounts } from "./SpaceJo
 import { toGlobalSpaceName } from "./SpaceNames";
 import { SocketsByIdentifier } from "./SocketsByIdentifier";
 import { BubbleSpaceGrants } from "./BubbleSpaceGrants";
+import { BubbleMeetings } from "./BubbleMeetings";
 import { FriendsPresence } from "./FriendsPresence";
 import type { UniverseRoomsData } from "./UniverseRooms";
 import { FriendsRings } from "./FriendsRings";
@@ -131,6 +134,9 @@ export class SocketManager implements ZoneEventListener {
         getSocketData: (socket) => socket.getUserData(),
         leaveSpace: (socket, spaceName) => this.handleLeaveSpace(socket, spaceName),
     });
+    private readonly bubbleMeetings = new BubbleMeetings<Socket>((userUuid, otherUuids, playUri) =>
+        friendsService.isEnabled() ? friendsService.recordMet(userUuid, otherUuids, playUri) : Promise.resolve()
+    );
     // The leaves in progress, per socket and space, so that two leaves of the same space do not both unregister
     private readonly leavingSpaces = new WeakMap<Socket, Map<string, Promise<void>>>();
     private readonly socketsByIdentifier = new SocketsByIdentifier<Socket>();
@@ -150,6 +156,7 @@ export class SocketManager implements ZoneEventListener {
     private readonly friendActionLimiter = new PerSocketRateLimiter<Socket>(20, 60_000);
     private readonly friendSearchLimiter = new PerSocketRateLimiter<Socket>(10, 60_000);
     private readonly ringLimiter = new PerSocketRateLimiter<Socket>(10, 60_000);
+    private readonly friendMetLimiter = new PerSocketRateLimiter<Socket>(20, 60_000);
 
     constructor(private _spaceConnection = new SpaceConnection()) {
         clientEventsEmitter.registerToClientJoin((clientUUid: string, roomId: string) => {
@@ -359,10 +366,12 @@ export class SocketManager implements ZoneEventListener {
                         // once it receives the request.
                         case "joinSpaceRequestMessage": {
                             this.bubbleSpaceGrants.grant(client, message.message.joinSpaceRequestMessage.spaceName);
+                            this.bubbleMeetings.joined(client, message.message.joinSpaceRequestMessage.spaceName);
                             break;
                         }
                         case "leaveSpaceRequestMessage": {
                             this.bubbleSpaceGrants.revoke(client, message.message.leaveSpaceRequestMessage.spaceName);
+                            this.bubbleMeetings.left(client, message.message.leaveSpaceRequestMessage.spaceName);
                             break;
                         }
                         case "batchMessage": {
@@ -637,6 +646,8 @@ export class SocketManager implements ZoneEventListener {
             clearInterval(socketData.keepAliveInterval);
             socketData.keepAliveInterval = undefined;
         }
+
+        this.bubbleMeetings.closed(client);
 
         // A call-only connection never joined the room, so there is nothing to leave or to untrack
         const roomless = socketData.callOnly === true;
@@ -1550,6 +1561,8 @@ export class SocketManager implements ZoneEventListener {
                         characterTextures: request.characterTextures ?? [],
                         sharedWorld: request.sharedWorld ?? "",
                         at: request.requestedAt,
+                        metRoom: request.met?.room ?? "",
+                        metAt: request.met?.at ?? "",
                     })),
                     outgoing: list.outgoing.map((request) => ({
                         uuid: request.uuid,
@@ -1558,6 +1571,8 @@ export class SocketManager implements ZoneEventListener {
                         characterTextures: request.characterTextures ?? [],
                         sharedWorld: "",
                         at: request.sentAt,
+                        metRoom: "",
+                        metAt: "",
                     })),
                     blocked: list.blocked.map((person) => ({ uuid: person.uuid, name: person.name ?? "" })),
                 },
@@ -1666,6 +1681,67 @@ export class SocketManager implements ZoneEventListener {
         }
     }
 
+    /** The "Add a friend" screen: the player's own link and the people they've met. */
+    async handleFriendMetQuery(client: Socket): Promise<AnswerMessage["answer"]> {
+        const refused = this.refuseFriendsQuery(client);
+        if (refused) {
+            return refused;
+        }
+        if (!this.friendMetLimiter.take(client)) {
+            return { $case: "error", error: { message: "rate_limited" } };
+        }
+        try {
+            const { linkCode, people } = await friendsService.getMet(client.getUserData().userUuid);
+            return {
+                $case: "friendMetAnswer",
+                friendMetAnswer: {
+                    linkCode,
+                    people: people.map((person) => ({ ...person, name: person.name ?? "" })),
+                },
+            };
+        } catch (e) {
+            return this.friendsErrorAnswer("handleFriendMetQuery", e);
+        }
+    }
+
+    /** Someone opened a friend link. Guests too: they see the card, and sign in to add. */
+    async handleFriendLinkQuery(client: Socket, query: FriendLinkQuery): Promise<AnswerMessage["answer"]> {
+        const refused = this.refuseRingQuery();
+        if (refused) {
+            return refused;
+        }
+        if (!this.friendSearchLimiter.take(client)) {
+            return { $case: "error", error: { message: "rate_limited" } };
+        }
+        const { isLogged, userUuid } = client.getUserData();
+        try {
+            const card = await friendsService.openLink(query.code, isLogged ? userUuid : undefined);
+            return { $case: "friendLinkAnswer", friendLinkAnswer: { ...card, name: card.name ?? "" } };
+        } catch (e) {
+            return this.friendsErrorAnswer("handleFriendLinkQuery", e);
+        }
+    }
+
+    /** "Message first": the admin gives the chat ID only to the person the request is waiting for. */
+    async handleFriendMessageQuery(client: Socket, query: FriendMessageQuery): Promise<AnswerMessage["answer"]> {
+        const refused = this.refuseFriendsQuery(client);
+        if (refused) {
+            return refused;
+        }
+        if (!this.friendActionLimiter.take(client)) {
+            return { $case: "error", error: { message: "rate_limited" } };
+        }
+        try {
+            const chatId = await friendsService.messageFirst(client.getUserData().userUuid, query.targetUuid);
+            return { $case: "friendMessageAnswer", friendMessageAnswer: { chatId, error: "" } };
+        } catch (e) {
+            if (e instanceof FriendsError && e.status !== undefined) {
+                return { $case: "friendMessageAnswer", friendMessageAnswer: { chatId: "", error: e.code } };
+            }
+            return this.friendsErrorAnswer("handleFriendMessageQuery", e);
+        }
+    }
+
     async handleRingQuery(client: Socket, query: RingQuery): Promise<AnswerMessage["answer"]> {
         const refused = this.refuseRingQuery();
         if (refused) {
@@ -1693,7 +1769,7 @@ export class SocketManager implements ZoneEventListener {
         };
     }
 
-    /** Invites need an admin but not a signed-in player: guests can send and answer them. */
+    /** Invites and friend links need an admin but not a signed-in player: guests can use them. */
     private refuseRingQuery(): AnswerMessage["answer"] | undefined {
         if (!friendsService.isEnabled()) {
             return { $case: "error", error: { message: "friends_unavailable" } };

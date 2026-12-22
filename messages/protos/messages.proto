@@ -589,6 +589,9 @@ message QueryMessage {
     RingReplyQuery ringReplyQuery = 27;
     ChatPersonQuery chatPersonQuery = 28;
     UploadCopiesQuery uploadCopiesQuery = 29;
+    FriendMetQuery friendMetQuery = 30;
+    FriendLinkQuery friendLinkQuery = 31;
+    FriendMessageQuery friendMessageQuery = 32;
   }
 }
 
@@ -701,6 +704,9 @@ message FriendRequest {
   string chatId = 5;
   // Their Woka (bottom layer first); empty when they have none to show and the game draws its default.
   repeated CharacterTextureMessage characterTextures = 6;
+  // Incoming requests only: the room you last shared a bubble with them in, and when (ISO). Empty when you haven't.
+  string metRoom = 7;
+  string metAt = 8;
 }
 
 message BlockedPerson {
@@ -739,6 +745,57 @@ message FriendSearchAnswer {
 
 message FriendSettingsAnswer {
   FriendSettings settings = 1;
+}
+
+// The "Add a friend" screen: your own friend link, and the signed-in people you've shared a bubble with.
+message FriendMetQuery {
+}
+
+message FriendMetPerson {
+  string uuid = 1;
+  string name = 2;
+  repeated CharacterTextureMessage characterTextures = 3;
+  // The room you last shared a bubble in; empty when it is no longer known.
+  string room = 4;
+  // ISO date of that bubble.
+  string metAt = 5;
+  // none | request_sent | request_received (friends and blocked people are not listed)
+  string relationship = 6;
+}
+
+message FriendMetAnswer {
+  // The code of your friend link (/u/<code>).
+  string linkCode = 1;
+  // Newest first.
+  repeated FriendMetPerson people = 2;
+}
+
+// Whose friend link this is, to show their card. Guests can ask too: they sign in to add.
+message FriendLinkQuery {
+  string code = 1;
+}
+
+message FriendLinkAnswer {
+  // False when the code is nobody's, or either side blocked the other.
+  bool found = 1;
+  string uuid = 2;
+  string name = 3;
+  repeated CharacterTextureMessage characterTextures = 4;
+  // Their profile card (bio and links); empty when they have none.
+  string visitCardUrl = 5;
+  // self | none | friends | request_sent | request_received
+  string relationship = 6;
+}
+
+// "Message first" on a request waiting for you: the chat ID of the person who sent it, asked for only then.
+message FriendMessageQuery {
+  string targetUuid = 1;
+}
+
+message FriendMessageAnswer {
+  string chatId = 1;
+  // Why not (no_request, no_chat); empty when done.
+  string error = 2;
 }
 
 // Pushed to a player while they are connected.
@@ -889,6 +946,9 @@ message AnswerMessage {
     RingReplyAnswer ringReplyAnswer = 25;
     ChatPersonAnswer chatPersonAnswer = 26;
     UploadCopiesAnswer uploadCopiesAnswer = 27;
+    FriendMetAnswer friendMetAnswer = 28;
+    FriendLinkAnswer friendLinkAnswer = 29;
+    FriendMessageAnswer friendMessageAnswer = 30;
   }
 }
 

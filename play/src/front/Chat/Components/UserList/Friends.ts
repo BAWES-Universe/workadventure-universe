@@ -188,6 +188,23 @@ export function lastSeenDay(iso: string | undefined, now: number, locale: string
     return format.format(Math.round(days / 365), "year");
 }
 
+/**
+ * When you met someone: "today", "yesterday", "3 days ago", "last week", "2 weeks ago", "last month". Empty for a
+ * missing or unreadable date.
+ */
+export function metWhen(iso: string | undefined, now: number, locale: string): string {
+    if (!iso) return "";
+    const time = Date.parse(iso);
+    if (Number.isNaN(time)) return "";
+    const day = (t: number) => {
+        const d = new Date(t);
+        return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 86_400_000;
+    };
+    const days = day(time) - day(now);
+    if (days > -7 || days <= -30) return lastSeenDay(iso, now, locale);
+    return new Intl.RelativeTimeFormat(locale, { numeric: "auto" }).format(Math.trunc(days / 7), "week");
+}
+
 /** Someone People lists from the friends list (a friend, or either side of a request). */
 export interface ListedPerson {
     uuid: string;

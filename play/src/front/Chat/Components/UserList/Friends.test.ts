@@ -12,6 +12,7 @@ import {
     relativeTime,
     savedLook,
     worldOf,
+    metWhen,
 } from "./Friends";
 
 const HERE = "https://play.test/@/bawes/hub/lobby";
@@ -277,5 +278,19 @@ describe("onlineFriendsCount", () => {
             placeFriends([friend("Layla", [session(OTHER_WORLD)]), friend("Hamad")], HERE, nowhere, true)
         );
         expect([before, after]).toEqual([0, 1]);
+    });
+});
+
+describe("metWhen", () => {
+    const now = new Date(2026, 11, 22, 12).getTime();
+    const ago = (days: number) => new Date(2026, 11, 22 - days, 12).toISOString();
+
+    it("counts days this week, then weeks", () => {
+        expect(metWhen(ago(1), now, "en")).toBe("yesterday");
+        expect(metWhen(ago(3), now, "en")).toBe("3 days ago");
+        expect(metWhen(ago(8), now, "en")).toBe("last week");
+        expect(metWhen(ago(15), now, "en")).toBe("2 weeks ago");
+        expect(metWhen(ago(70), now, "en")).toBe("2 months ago");
+        expect(metWhen("", now, "en")).toBe("");
     });
 });

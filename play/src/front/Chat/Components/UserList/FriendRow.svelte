@@ -173,7 +173,7 @@
             {#if otherSessions.length > 0}
                 <button
                     type="button"
-                    class="m-0 mt-1 flex w-fit items-center gap-1 rounded border-0 bg-white/10 px-1.5 py-0.5 text-xxs font-semibold text-white/80 hover:bg-white/20 focus:outline-none focus-visible:ring-2 focus-visible:ring-secondary"
+                    class="m-0 mt-1 flex w-fit items-center gap-1 [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:px-3 rounded border-0 bg-white/10 px-1.5 py-0.5 text-xxs font-semibold text-white/80 hover:bg-white/20 focus:outline-none focus-visible:ring-2 focus-visible:ring-secondary"
                     aria-expanded={sessionsOpen}
                     aria-label={sessionsOpen
                         ? $LL.chat.peopleTab.hideSessions({ userName: friend.name })
@@ -248,7 +248,7 @@
                     <span class="min-w-0 flex-auto truncate">{placeOf(other, "otherWorlds")}</span>
                     <button
                         type="button"
-                        class="u-cta-secondary m-0 flex h-7 shrink-0 items-center gap-1 rounded-lg px-2 text-xs font-bold"
+                        class="u-cta-secondary m-0 flex h-7 [@media(pointer:coarse)]:h-11 shrink-0 items-center gap-1 rounded-lg px-2 text-xs font-bold"
                         on:click={() => go(other)}
                     >
                         <IconDoorIn font-size="14" />

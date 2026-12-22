@@ -167,7 +167,7 @@
                     <span class="min-w-0 flex-auto truncate text-sm">{person.name}</span>
                     <button
                         type="button"
-                        class="u-cta-secondary m-0 flex h-8 shrink-0 items-center rounded-full px-3 text-xs font-bold text-white"
+                        class="u-cta-secondary m-0 flex h-8 [@media(pointer:coarse)]:h-11 shrink-0 items-center rounded-full px-3 text-xs font-bold text-white"
                         aria-label={$LL.chat.friends.unblockUser({ userName: person.name })}
                         on:click={() =>
                             runFriendAction(person.uuid, person.name, "unblock").catch((e) => console.error(e))}

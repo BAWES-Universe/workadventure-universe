@@ -50,6 +50,7 @@ import { axiosToPusher, axiosWithRetry } from "./AxiosUtils";
 import { Room } from "./Room";
 import { LocalUser } from "./LocalUser";
 import { localUserStore } from "./LocalUserStore";
+import { captureFriendLink } from "./PendingFriendLink";
 import { shouldSaveNameOnServer } from "./LocalUserUtils";
 import type { OnConnectInterface, PositionInterface, ViewportInterface } from "./ConnexionModels";
 import { RoomConnection } from "./RoomConnection";
@@ -291,6 +292,8 @@ class ConnectionManager {
           }
         | URL
     > {
+        // Before anything reads or replaces the address: a friend link waits until the room is joined.
+        captureFriendLink();
         this.connexionType = urlManager.getGameConnexionType();
         this._currentRoom = null;
 

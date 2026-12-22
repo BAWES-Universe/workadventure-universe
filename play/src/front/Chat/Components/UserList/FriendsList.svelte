@@ -1,7 +1,9 @@
 <script lang="ts">
     import type { Readable } from "svelte/store";
     import { LL } from "../../../../i18n/i18n-svelte";
+    import { friendsStore } from "../../Stores/FriendsStore";
     import FriendRow from "./FriendRow.svelte";
+    import AddFriendSections from "./AddFriendSections.svelte";
     import type { FriendGroupKey, PlacedFriend } from "./Friends";
     import { groupFriends } from "./Friends";
     import { IconRefresh } from "@wa-icons";
@@ -75,6 +77,10 @@
             <span class="text-sm font-bold">{$LL.chat.friends.noFriends()}</span>
             <span class="text-xs text-white/60">{$LL.chat.friends.noFriendsHint()}</span>
         </div>
+        <!-- Nobody yet: the ways to find someone, right here. -->
+        {#if $friendsStore.status === "ready"}
+            <AddFriendSections />
+        {/if}
     {:else if shown.length === 0}
         <p class="m-0 px-4 py-6 text-center text-sm text-white/50">
             {$LL.chat.friends.noFriendsMatch({ query })}

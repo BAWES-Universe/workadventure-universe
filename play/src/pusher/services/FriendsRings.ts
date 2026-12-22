@@ -202,12 +202,18 @@ export class FriendsRings<S extends RingsSocket> {
         if (action === "accept" && userUuid === ring.targetUuid) {
             this.finish(ring);
             this.sendToTarget(ring, "answered", socket);
-            this.sendResult(ring, "accepted");
+            // Where the caller is now, which is where the friend should go.
+            const playUri = ring.callerSocket.getUserData().roomId;
             // They came: the count of rings they did not answer starts over.
             this.cooldowns.delete(cooldownKey(ring.callerUuid, ring.targetUuid));
-            this.watchArrival(ring);
-            // Where the caller is now, which is where the friend should go.
-            return { ok: true, playUri: ring.callerSocket.getUserData().roomId, callerUuid: ring.callerUuid };
+            // Already in that room: they will not join it again, so they have arrived.
+            if (socket.getUserData().roomId === playUri) {
+                this.sendResult(ring, "arrived");
+            } else {
+                this.sendResult(ring, "accepted");
+                this.watchArrival(ring);
+            }
+            return { ok: true, playUri, callerUuid: ring.callerUuid };
         }
         if (action === "decline" && userUuid === ring.targetUuid) {
             this.finish(ring);
@@ -406,7 +412,7 @@ export class FriendsRings<S extends RingsSocket> {
         }
     }
 
-    private sendResult(ring: Ring<S>, result: "accepted" | "declined" | "no_answer"): void {
+    private sendResult(ring: Ring<S>, result: "accepted" | "arrived" | "declined" | "no_answer"): void {
         this.send(ring.callerSocket, {
             update: { $case: "ringResult", ringResult: { ringId: ring.id, targetUuid: ring.targetUuid, result } },
         });

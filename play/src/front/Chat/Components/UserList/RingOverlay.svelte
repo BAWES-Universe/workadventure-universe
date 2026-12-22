@@ -13,6 +13,7 @@
     } from "../../Stores/RingStore";
     import type { RingToast } from "../../Stores/RingStore";
     import FriendAvatar from "./FriendAvatar.svelte";
+    import RequestArrivalCard from "./RequestArrivalCard.svelte";
     import { goToPersonRoom, walkToPerson } from "./PersonNavigation";
     import { lookOfCaller, ringLine } from "./Ring";
     import { IconCheck, IconInfoCircle, IconMapPin, IconSend, IconUsersPlus, IconX } from "@wa-icons";
@@ -199,6 +200,9 @@
                 {/if}
             </section>
         {/key}
+    {:else}
+        <!-- An invite counts down, so it goes first; a friend request waits for it. -->
+        <RequestArrivalCard />
     {/if}
     {#each waiting as { uuid, entry, line } (uuid)}
         <div
@@ -216,7 +220,7 @@
             </span>
             <button
                 type="button"
-                class="u-cta-secondary m-0 flex h-8 shrink-0 items-center gap-1 rounded-full px-3 text-xs font-bold text-white"
+                class="u-cta-secondary m-0 flex h-8 [@media(pointer:coarse)]:h-11 shrink-0 items-center gap-1 rounded-full px-3 text-xs font-bold text-white"
                 aria-label={$LL.chat.friends.ring.stopRinging({ userName: entry.name })}
                 data-testid="ringWaitingStop"
                 on:click={() => ringStore.stop(uuid).catch((e) => console.error(e))}
