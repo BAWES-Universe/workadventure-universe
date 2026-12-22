@@ -6,6 +6,7 @@ import { TASK_MAX_STEPS, type ToolDefinition } from './BrickTaskRun';
 import { hideSecrets } from './hideSecretsInChat';
 import { cutWithNote } from './BrickAppAnswer';
 import { MODEL_RUNS_AT_ONCE } from './BrickRunner';
+import { NO_TOOLS_REFUSAL } from '../ai/replyProblem';
 
 type Task = Parameters<AIService['runBrickTask']>[0];
 /** What the model loop gave back. `refusal` is the fixed-words reason a provider refused a request inside a stream that answered 200 (#2275), with no status. */
@@ -29,8 +30,6 @@ export type WorkDeps = {
     ) => Promise<{ ok: true; eventId: string } | { ok: false; reason: string }>;
     fault: (reason: EndReason | 'unavailable' | 'delivery' | 'missing_route') => void;
 };
-/** The fixed words #2275's refusalReason gives a model that cannot use tools (NO_TOOLS_REFUSAL in ai/replyProblem). */
-const NO_TOOLS_REFUSAL = 'model cannot use tools';
 const finish = 'answer_work';
 const read = 'read_work_file';
 function definitions(run: WorkRun): ToolDefinition[] {
