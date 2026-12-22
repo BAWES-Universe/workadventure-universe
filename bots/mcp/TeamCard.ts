@@ -36,16 +36,22 @@ export interface TeamChangeArgs {
     brickId: string | null;
     brick: string;
     newBrick?: { line: string; instructions: string };
-    add?: (Named & { part: TeamPart })[];
+    /** `as` says which person of that name this is: "friend", or "in <universe>". */
+    add?: (Named & { part: TeamPart; as?: string })[];
     everyone?: { id: string; name: string };
     parts?: (Named & { part: TeamPart })[];
     remove?: Named[];
     stop?: { id: string; name: string };
-    leave?: { holder: boolean; handTo?: Named };
+    /** `handTo` runs it after a holder; `ask`: they only use it now, so they are asked and the holder stays until they say yes. */
+    leave?: { holder: boolean; handTo?: Named; ask?: boolean };
+    /** Their answer to the holder `from` asking them to take it over. */
+    takeOver?: { take: boolean; from: string };
+    /** The holder keeps it after asking `name` to take it over. */
+    stay?: { name: string };
     settings?: {
         name?: { to: string; was: string };
         line?: { to: string; was: string };
-        instructions?: string;
+        instructions?: { to: string; was: string };
         look?: { to: TeamLook; was: TeamLook | null };
     };
 }
@@ -76,10 +82,12 @@ const people = <T extends Named>(value: unknown, one: (row: unknown) => T | null
     return read.every((row): row is T => row !== null) ? read : null;
 };
 
-const withPart = (value: unknown): (Named & { part: TeamPart }) | null => {
-    const who = named(value, ['uuid', 'name', 'part']);
+const withPart = (value: unknown): (Named & { part: TeamPart; as?: string }) | null => {
+    const who = named(value, ['uuid', 'name', 'part', 'as']);
     const part = isRec(value) ? value.part : undefined;
-    return who && isPart(part) ? { ...who, part } : null;
+    if (!who || !isPart(part)) return null;
+    const as = isRec(value) && value.as !== undefined ? oneLine(value.as, NAME_MAX * 2) : undefined;
+    return as === null ? null : { ...who, part, ...(as ? { as } : {}) };
 };
 
 const place = (value: unknown): { id: string; name: string } | null | undefined => {
@@ -97,15 +105,12 @@ const change = (value: unknown, max: number): { to: string; was: string } | null
     return to === null || was === null ? null : { to, was };
 };
 
-/** A text the card shows whole: never longer than what it holds. */
-const whole = (value: unknown): string | null => {
-    const text = plain(value, BRIEF_MAX, false);
-    return text ? text.replace(/\s+/g, ' ').trim() : null;
-};
+/** A text the card shows whole and the tap saves with its lines: never longer than what the card holds. */
+const whole = (value: unknown): string | null => plain(typeof value === 'string' ? value.replace(/\r\n?/g, '\n') : value, BRIEF_MAX, false);
 
 /** The arguments of a saved action, or null when they are not exactly what this card is made of. Strict: nothing else is read. */
 export function teamArgsOf(value: unknown): TeamChangeArgs | null {
-    if (!isRec(value) || !only(value, ['brickId', 'brick', 'newBrick', 'add', 'everyone', 'parts', 'remove', 'stop', 'leave', 'settings'])) return null;
+    if (!isRec(value) || !only(value, ['brickId', 'brick', 'newBrick', 'add', 'everyone', 'parts', 'remove', 'stop', 'leave', 'takeOver', 'stay', 'settings'])) return null;
     const brick = oneLine(value.brick, NAME_MAX);
     const brickId = value.brickId === null ? null : oneLine(value.brickId, NAME_MAX);
     if (!brick || (value.brickId !== null && !brickId)) return null;
@@ -132,10 +137,25 @@ export function teamArgsOf(value: unknown): TeamChangeArgs | null {
 
     if (value.leave !== undefined) {
         const leave = value.leave;
-        if (!isRec(leave) || !only(leave, ['holder', 'handTo']) || typeof leave.holder !== 'boolean') return null;
+        if (!isRec(leave) || !only(leave, ['holder', 'handTo', 'ask']) || typeof leave.holder !== 'boolean') return null;
         const handTo = leave.handTo === undefined ? undefined : named(leave.handTo);
-        if (handTo === null) return null;
-        args.leave = { holder: leave.holder, ...(handTo ? { handTo } : {}) };
+        if (handTo === null || (leave.ask !== undefined && (leave.ask !== true || !handTo))) return null;
+        // A holder's card always says who it goes to
+        if (leave.holder && !handTo) return null;
+        args.leave = { holder: leave.holder, ...(handTo ? { handTo } : {}), ...(leave.ask ? { ask: true } : {}) };
+    }
+
+    if (value.takeOver !== undefined) {
+        const row = value.takeOver;
+        const from = isRec(row) ? oneLine(row.from, NAME_MAX) : null;
+        if (!isRec(row) || !only(row, ['take', 'from']) || typeof row.take !== 'boolean' || !from) return null;
+        args.takeOver = { take: row.take, from };
+    }
+    if (value.stay !== undefined) {
+        const row = value.stay;
+        const name = isRec(row) ? oneLine(row.name, NAME_MAX) : null;
+        if (!isRec(row) || !only(row, ['name']) || !name) return null;
+        args.stay = { name };
     }
 
     if (value.settings !== undefined) {
@@ -153,9 +173,12 @@ export function teamArgsOf(value: unknown): TeamChangeArgs | null {
             settings.line = read;
         }
         if (row.instructions !== undefined) {
-            const read = whole(row.instructions);
-            if (!read) return null;
-            settings.instructions = read;
+            const text = row.instructions;
+            if (!isRec(text) || !only(text, ['to', 'was'])) return null;
+            const to = whole(text.to);
+            const was = typeof text.was === 'string' && !text.was.trim() ? '' : whole(text.was);
+            if (!to || was === null) return null;
+            settings.instructions = { to, was };
         }
         if (row.look !== undefined) {
             const look = row.look;
@@ -165,9 +188,9 @@ export function teamArgsOf(value: unknown): TeamChangeArgs | null {
         if (Object.keys(settings).length === 0) return null;
         args.settings = settings;
     }
-    if (!args.newBrick && !args.add && !args.parts && !args.remove && !args.everyone && !args.stop && !args.leave && !args.settings) return null;
+    if (!args.newBrick && !args.add && !args.parts && !args.remove && !args.everyone && !args.stop && !args.leave && !args.takeOver && !args.stay && !args.settings) return null;
     // The card holds the words with their quotes marked: a longer text than that would be saved and not all shown
-    const shown = [args.newBrick?.instructions, args.settings?.instructions].filter((text): text is string => !!text);
+    const shown = [args.newBrick?.instructions, args.settings?.instructions?.to, args.settings?.instructions?.was].filter((text): text is string => !!text);
     if (shown.some((text) => quoted(text).length > 2000)) return null;
     if (lines(args).length > ROWS_MAX) return null;
     return args;
@@ -186,14 +209,17 @@ function question(args: TeamChangeArgs): { title: string; approve: string } {
         return { title: invites ? `Make ${brick} and invite them?` : `Make ${brick}?`, approve: 'Yes, make it' };
     }
     const settings = Object.keys(args.settings ?? {}).length;
-    const count = (args.add?.length ?? 0) + (args.parts?.length ?? 0) + (args.remove?.length ?? 0) + settings + (args.everyone ? 1 : 0) + (args.stop ? 1 : 0) + (args.leave ? 1 : 0);
+    const count = (args.add?.length ?? 0) + (args.parts?.length ?? 0) + (args.remove?.length ?? 0) + settings + (args.everyone ? 1 : 0) + (args.stop ? 1 : 0) + (args.leave ? 1 : 0) + (args.takeOver ? 1 : 0) + (args.stay ? 1 : 0);
     if (count === 1) {
         if (args.add) return { title: `Invite ${args.add[0].name} to ${brick}?`, approve: 'Yes, invite' };
         if (args.everyone) return { title: `Share ${brick} with everyone in ${args.everyone.name}?`, approve: 'Yes, share it' };
         if (args.parts) return { title: `Change ${args.parts[0].name}'s part in ${brick}?`, approve: 'Yes, change it' };
         if (args.remove) return { title: `Remove ${args.remove[0].name} from ${brick}?`, approve: 'Yes, remove' };
         if (args.stop) return { title: `Stop sharing ${brick} with everyone in ${args.stop.name}?`, approve: 'Yes, stop' };
+        if (args.leave?.ask) return { title: `Ask ${args.leave.handTo!.name} to take over ${brick}?`, approve: 'Yes, ask' };
         if (args.leave) return { title: `Leave ${brick}?`, approve: 'Yes, leave' };
+        if (args.takeOver) return args.takeOver.take ? { title: `Take over ${brick}?`, approve: 'Yes, take it over' } : { title: `Turn down taking over ${brick}?`, approve: 'Yes, turn it down' };
+        if (args.stay) return { title: `Keep ${brick} yourself?`, approve: 'Yes, keep it' };
         return { title: `Change ${brick}?`, approve: 'Yes, change it' };
     }
     if (args.add && count === args.add.length) return { title: `Invite them to ${brick}?`, approve: 'Yes, invite' };
@@ -205,27 +231,39 @@ function lines(args: TeamChangeArgs): AskLine[] {
     const out: AskLine[] = [];
     const gains = [...(args.add ?? []), ...(args.parts ?? [])].filter((one) => one.part === 'runs');
     if (args.newBrick) {
+        const who = (one: { name: string; as?: string }) => (one.as ? `${one.name} (${one.as})` : one.name);
         const runs = (args.add ?? []).filter((one) => one.part === 'runs');
         const uses = (args.add ?? []).filter((one) => one.part === 'uses');
         out.push(line('Name', args.brick), line('Job', args.newBrick.line), line('Instructions', quoted(args.newBrick.instructions)));
-        out.push(line('Runs it', ['You', ...runs.map((one) => one.name)].join(', ')));
+        out.push(line('Runs it', ['You', ...runs.map(who)].join(', ')));
         const also = args.everyone ? [`Everyone in ${args.everyone.name}`] : [];
-        if (uses.length > 0 || also.length > 0) out.push(line('Uses it', [...uses.map((one) => one.name), ...also].join(', ')));
+        if (uses.length > 0 || also.length > 0) out.push(line('Uses it', [...uses.map(who), ...also].join(', ')));
     } else {
         const s = args.settings;
         if (s?.name) out.push(line('Name', `${s.name.to}, was ${s.name.was}`));
         if (s?.line) out.push(line('One line', s.line.to ? `${quoted(s.line.to)}${s.line.was ? `, was ${quoted(s.line.was)}` : ''}` : 'Removed'));
-        if (s?.instructions) out.push(line('New instructions', quoted(s.instructions)));
+        if (s?.instructions?.was) out.push(line('Instructions now', quoted(s.instructions.was)));
+        if (s?.instructions) out.push(line('New instructions', quoted(s.instructions.to)));
         if (s?.look) out.push(line('Look', `${capital(s.look.to)}${s.look.was ? `, was ${s.look.was}` : ''}`));
-        for (const one of args.add ?? []) out.push(line(one.name, one.part === 'runs' ? 'Invited to run it' : 'Invited to use it'));
+        for (const one of args.add ?? []) out.push(line(one.name, `${one.part === 'runs' ? 'Invited to run it' : 'Invited to use it'}${one.as ? ` (${one.as})` : ''}`));
         for (const one of args.parts ?? []) out.push(line(one.name, one.part === 'runs' ? 'Runs it, used it before' : 'Uses it, ran it before'));
         if (args.everyone) out.push(line(`Everyone in ${args.everyone.name}`, 'Can join and use it'));
         for (const one of args.remove ?? []) out.push(line(one.name, 'Removed now. Their own chat stays theirs to read'));
         if (args.stop) out.push(line(`Everyone in ${args.stop.name}`, 'No longer shared. Those who came in this way lose it now'));
         if (args.leave) {
-            out.push(line('You', args.leave.holder ? 'Leave it. Your Apps and sign-ins come off it, and it moves to Universe AI' : 'Leave it. Your own chat stays yours to read'));
-            if (args.leave.handTo) out.push(line(args.leave.handTo.name, 'Runs it after you'));
+            const next = args.leave.handTo;
+            if (!args.leave.holder) out.push(line('You', 'Leave it. Your own chat stays yours to read'));
+            else {
+                if (args.leave.ask) out.push(line(next!.name, 'Is asked to take it over. You stay until they say yes'), line('You then', 'Leave it'));
+                else out.push(line('You', 'Leave it'), line(next!.name, 'Runs it after you'));
+                out.push(
+                    line('Your things', 'Your Apps, sign-ins and key come off it, and it moves to Universe AI'),
+                    line('Also ends', "Your reminders and goals on it are deleted. It leaves any map it's on and comes off Discover")
+                );
+            }
         }
+        if (args.takeOver) out.push(line('You', args.takeOver.take ? `Run it from now. ${args.takeOver.from} leaves it, and it moves to Universe AI` : `${args.takeOver.from} keeps it`));
+        if (args.stay) out.push(line(args.stay.name, 'Is no longer asked to take it over'));
     }
     if (gains.length > 0) out.push(line('Running it', `${names(gains)} can then change the Brick, and add and remove people`));
     return out;

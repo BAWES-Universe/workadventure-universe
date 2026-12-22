@@ -10,6 +10,7 @@ const api = vi.hoisted(() => ({
     removeBrickPerson: vi.fn(),
     removeBrickUniverse: vi.fn(),
     leaveBrick: vi.fn(),
+    keepBrick: vi.fn(),
     reload: vi.fn(),
 }));
 vi.mock("../../../external-modules/bots/services/BotApiService", () => ({ botApiService: api }));
@@ -45,6 +46,7 @@ const person = (name: string, over: Record<string, unknown> = {}) => ({
     holder: false,
     you: false,
     invited: false,
+    askedToHold: false,
     ...over,
 });
 const view = (you: string, people: unknown[], over: Record<string, unknown> = {}) => ({
@@ -165,18 +167,40 @@ describe("a Brick a team shares: its people", () => {
         api.leaveBrick.mockResolvedValue({ ok: true });
         await click("brickLeave");
         await click("brickLeaveAskYes");
-        expect(api.leaveBrick).toHaveBeenCalledWith(BRICK, undefined);
+        expect(api.leaveBrick).toHaveBeenCalledWith(BRICK, { holder: false });
         expect(onLeft).toHaveBeenCalled();
     });
 
-    it("makes a holder with nobody else running it say who runs it next before leaving", async () => {
-        await open(view("holder", [person("Omar", { holder: true, you: true, part: "runs" }), person("Lina")]));
+    it("has a holder ask someone who only uses it, stays until they say yes, and can take that back", async () => {
+        const holder = person("Omar", { holder: true, you: true, part: "runs" });
+        await open(view("holder", [holder, person("Lina")]));
         await click("brickLeave");
         expect(byId("brickLeaveAskYes").disabled).toBe(true);
         await click("brickLeaveNext");
-        api.leaveBrick.mockResolvedValue({ ok: true });
+        expect(byId("brickLeaveAskYes").textContent).toContain("Ask Lina");
+        api.leaveBrick.mockResolvedValue({ ok: true, asked: "Lina" });
+        api.getBrickPeople.mockResolvedValue(view("holder", [holder, person("Lina", { askedToHold: true })]));
         await click("brickLeaveAskYes");
-        expect(api.leaveBrick).toHaveBeenCalledWith(BRICK, "u-lina");
+        expect(api.leaveBrick).toHaveBeenCalledWith(BRICK, { holder: true, handTo: "u-lina" });
+        expect(onLeft).not.toHaveBeenCalled();
+        expect(byId("brickHandOverWaiting").textContent).toContain("Waiting for Lina");
+        api.keepBrick.mockResolvedValue({ ok: true });
+        api.getBrickPeople.mockResolvedValue(view("holder", [holder, person("Lina")]));
+        await click("brickKeep");
+        expect(api.keepBrick).toHaveBeenCalledWith(BRICK);
+        expect(byId("brickHandOverWaiting")).toBeUndefined();
+    });
+
+    it("names who keeps running it and hands it to that person, and shows how it is now when that has changed", async () => {
+        await open(view("holder", [person("Omar", { holder: true, you: true }), person("Sara", { part: "runs" })]));
+        await click("brickLeave");
+        expect(byId("brickLeaveAsk").textContent).toContain("Sara keeps running it");
+        api.leaveBrick.mockRejectedValue(Object.assign(new Error("refused"), { code: "changed" }));
+        await click("brickLeaveAskYes");
+        expect(api.leaveBrick).toHaveBeenCalledWith(BRICK, { holder: true, handTo: "u-sara" });
+        expect(byId("brickLeaveAsk")).toBeUndefined();
+        expect(target.textContent).toContain("This changed since you looked");
+        expect(onLeft).not.toHaveBeenCalled();
     });
 
     it("says why a Brick with a computer cannot be handed on, and keeps the person on the page", async () => {

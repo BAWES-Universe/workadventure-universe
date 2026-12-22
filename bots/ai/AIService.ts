@@ -1105,7 +1105,10 @@ export class AIService {
                 // The Brick moved rooms (or changed hands) while Orbit was answering: that answer serves this one reply only, and
                 // sets nothing the next replies read (the cache, the limits, the history window)
                 const current = (this.botCredentialVersion.get(botId) ?? 0) === versionAtAsk;
-                if (current) {
+                // What is served to someone a Brick is shared with is asked for every time: they can be removed at any moment
+                const forMember = !!(resolved as { member?: TeamMember }).member;
+                if (forMember) this.botCredentialCache.delete(cacheKey);
+                if (current && !forMember) {
                     this.botCredentialCache.set(cacheKey, {
                         resolved,
                         expiresAt: Date.now() + this.BOT_CREDENTIAL_TTL,

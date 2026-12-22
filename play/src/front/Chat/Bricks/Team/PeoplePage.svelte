@@ -32,7 +32,7 @@
     let adding = false;
     let ask: Ask | undefined;
     let busy = false;
-    let refused: "has_computer" | "other" | undefined;
+    let refused: "has_computer" | "changed" | "taken_off" | "other" | undefined;
     let successor: string | undefined;
 
     $: t = $LL.chat.brick.team;
@@ -40,8 +40,11 @@
     $: holder = view?.you === "holder";
     $: others = (view?.people ?? []).filter((person) => !person.you && !person.invited);
     $: alone = !!view && view.people.length === 1 && view.teams.length === 0;
-    // Who keeps running it once the person has gone, to say so before they do
+    // Who keeps running it once the person has gone, to say so before they do: the one Orbit would pick, and is told
     $: keeper = others.find((person) => person.part === "runs");
+    // Someone who only uses it, asked to take it over and not yet answered
+    $: waiting = holder ? others.find((person) => person.askedToHold) : undefined;
+    $: picked = others.find((person) => person.uuid === successor);
 
     async function load() {
         failed = false;
@@ -76,12 +79,33 @@
             }
         } catch (error) {
             console.warn("Could not change who is in a Brick", error);
-            refused = refusalCode(error) === "has_computer" ? "has_computer" : "other";
+            const code = refusalCode(error);
+            refused = code === "has_computer" || code === "changed" || code === "taken_off" ? code : "other";
+            // What the card said is no longer so: show what is
+            if (code === "changed") {
+                ask = undefined;
+                await load();
+            }
         } finally {
             // Only one of these runs at a time: the guard above returns while it is true
             // eslint-disable-next-line require-atomic-updates
             busy = false;
         }
+    }
+
+    function leaveNow() {
+        const handTo = holder ? keeper?.uuid : undefined;
+        return change(() => botApiService.leaveBrick(brickId, { holder, ...(handTo ? { handTo } : {}) }), true);
+    }
+
+    /** Nobody else runs it: the one picked only uses it, so they are asked and the holder stays until they say yes. */
+    function askToTakeOver() {
+        const handTo = successor;
+        if (!handTo) return;
+        return change(async () => {
+            await botApiService.leaveBrick(brickId, { holder: true, handTo });
+            await load();
+        });
     }
 
     function partLine(person: BrickPerson): string {
@@ -152,6 +176,20 @@
                     </PersonLine>
                 {/each}
 
+                {#if waiting && !ask}
+                    <p class="bkt-note" data-testid="brickHandOverWaiting">{t.waitingFor({ name: waiting.name })}</p>
+                    <button
+                        type="button"
+                        class="bkt-link"
+                        data-testid="brickKeep"
+                        disabled={busy}
+                        on:click={() =>
+                            change(async () => {
+                                await botApiService.keepBrick(brickId);
+                                await load();
+                            })}>{t.keepIt()}</button
+                    >
+                {/if}
                 {#if ask?.kind === "person"}
                     {@const person = ask.person}
                     <ConfirmCard
@@ -213,18 +251,19 @@
                         <p class="bkt-note" data-testid="brickLeaveNobody">{t.nobodyNext()}</p>
                     {:else}
                         <ConfirmCard
-                            eyebrow={keeper ? t.keepsRunning({ name: keeper.name }) : brickName}
+                            eyebrow={holder && keeper ? t.keepsRunning({ name: keeper.name }) : brickName}
                             title={t.leaveAsk({ name: brickName })}
-                            yes={t.leave()}
+                            yes={holder && !keeper && picked ? t.askName({ name: picked.name }) : t.leave()}
                             no={t.stay()}
                             danger
                             busy={busy || (holder && !keeper && !successor)}
                             testId="brickLeaveAsk"
-                            onYes={() => change(() => botApiService.leaveBrick(brickId, successor), true)}
+                            onYes={() => (holder && !keeper ? askToTakeOver() : leaveNow())}
                             onNo={() => open(undefined)}
                         >
                             <p>{holder ? t.leaveHolderLine() : t.leaveLine()}</p>
                             {#if holder && !keeper}
+                                <p>{t.askedFirst()}</p>
                                 <p>{t.pickNext()}</p>
                                 {#each others as person (person.uuid)}
                                     <button
@@ -242,7 +281,13 @@
                 {/if}
                 {#if refused}
                     <p class="bkt-note bkt-bad" role="alert">
-                        {refused === "has_computer" ? t.hasComputer() : t.saveFailed()}
+                        {refused === "has_computer"
+                            ? t.hasComputer()
+                            : refused === "changed"
+                            ? t.changedSince()
+                            : refused === "taken_off"
+                            ? t.takenOff()
+                            : t.saveFailed()}
                     </p>
                 {/if}
 

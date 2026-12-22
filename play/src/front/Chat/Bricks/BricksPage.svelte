@@ -29,7 +29,7 @@
     import NewBrickDialog from "./NewBrickDialog.svelte";
     import InviteCard from "./Team/InviteCard.svelte";
     import SharedBrickPage from "./Team/SharedBrickPage.svelte";
-    import type { BrickInvite, SharedBrickCard } from "./Team/Team";
+    import { refusalCode, type BrickInvite, type SharedBrickCard } from "./Team/Team";
     import AppsPage from "./Apps/AppsPage.svelte";
     import { appsRowNames } from "./Apps/Apps";
     import { loadMyApps, myAppsStore } from "./Apps/AppsStore";
@@ -210,11 +210,14 @@
         if (answering.has(invite.id)) return;
         answering = new Set([...answering, invite.id]);
         try {
-            await botApiService.answerBrickInvite(invite.id, join);
+            await botApiService.answerBrickInvite(invite.id, join, invite);
             await reloadAfterTeamChange();
         } catch (error) {
             console.warn("Could not answer an invitation to a Brick", error);
-            warningMessageStore.addWarningMessage(teamText.saveFailed());
+            const changed = refusalCode(error) === "changed";
+            warningMessageStore.addWarningMessage(changed ? teamText.changedSince() : teamText.saveFailed());
+            // Show them what it says now
+            if (changed) await reloadAfterTeamChange();
         } finally {
             answering = new Set([...answering].filter((id) => id !== invite.id));
         }

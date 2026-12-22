@@ -195,6 +195,8 @@ export interface DmAccessResult {
     allowed: boolean;
     reason: string | null;
     user: { uuid: string; name: string | null; isGuest: boolean } | null;
+    /** Allowed as someone a Brick is shared with: never remembered, their place can end at any moment. */
+    member?: boolean;
 }
 
 /** Orbit could not be asked (down, erroring or not set up), as opposed to saying the person may not chat. */
@@ -2250,6 +2252,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
         if (accessCheckFailed(result)) return result;
         // Re-insert so the map stays ordered oldest first, then drop the oldest once it is full.
         this.accessCache.delete(key);
+        if (result.member) return result;
         this.accessCache.set(key, { result, at: Date.now() });
         if (this.accessCache.size > ACCESS_CACHE_MAX) {
             this.accessCache.delete(this.accessCache.keys().next().value!);

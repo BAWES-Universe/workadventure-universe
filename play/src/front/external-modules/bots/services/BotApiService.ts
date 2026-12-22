@@ -1506,20 +1506,36 @@ export class BotApiService {
         );
     }
 
-    /** Join or Not now, for a Brick the person is asked to join. */
-    async answerBrickInvite(brickId: string, join: boolean): Promise<unknown> {
+    /**
+     * Join or Not now, for a Brick the person is asked to join. `part` is the one the invitation showed, so a Join is
+     * refused when it has changed since; `handOver` answers its holder asking them to take it over.
+     */
+    async answerBrickInvite(
+        brickId: string,
+        join: boolean,
+        shown: { part: "runs" | "uses"; handOver: boolean }
+    ): Promise<unknown> {
         return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/invite`, {
             method: "POST",
-            body: JSON.stringify({ join }),
+            body: JSON.stringify(shown.handOver ? { join, handOver: true } : { join, part: shown.part }),
         });
     }
 
-    /** Leaves a shared Brick. Its holder's leaving hands it on; `handTo` says to whom. */
-    async leaveBrick(brickId: string, handTo?: string): Promise<unknown> {
+    /**
+     * Leaves a shared Brick. Its holder's leaving hands it on; `handTo` says to whom, and someone who only uses it is
+     * asked first (`{ asked }`). `holder` is what the person was told they are, so a leave that would now mean something
+     * else is refused.
+     */
+    async leaveBrick(brickId: string, leave: { holder: boolean; handTo?: string }): Promise<unknown> {
         return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/leave`, {
             method: "POST",
-            body: JSON.stringify(handTo ? { handTo } : {}),
+            body: JSON.stringify(leave),
         });
+    }
+
+    /** The holder stays after asking someone to take the Brick over. */
+    async keepBrick(brickId: string): Promise<unknown> {
+        return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/leave`, { method: "DELETE" });
     }
 
     /** What someone who runs a shared Brick can change about it (`{ brick }`). */

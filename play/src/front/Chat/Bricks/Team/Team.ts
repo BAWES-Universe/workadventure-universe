@@ -37,6 +37,8 @@ export interface BrickInvite {
     invitedBy: string | null;
     with: string[];
     universe: string | null;
+    /** They are in it, and the person leaving asks them to take it over. */
+    handOver: boolean;
 }
 
 /** A Brick the person was in and no longer is: their chat with it stays theirs to read. */
@@ -64,6 +66,8 @@ export interface BrickPerson {
     holder: boolean;
     you: boolean;
     invited: boolean;
+    /** The holder asked them to take it over. */
+    askedToHold: boolean;
 }
 
 export interface BrickPeople {
@@ -144,6 +148,7 @@ export function parseTeamLists(value: unknown): TeamLists {
                 invitedBy: text(one.invitedBy, NAME_MAX),
                 with: list(one.with).flatMap((name) => text(name, NAME_MAX) ?? []),
                 universe: text(one.universe, NAME_MAX),
+                handOver: one.handOver === true,
             },
         ];
     });
@@ -181,6 +186,7 @@ export function parsePeople(value: unknown): BrickPeople | undefined {
                     holder: one.holder === true,
                     you: one.you === true,
                     invited: one.invited === true,
+                    askedToHold: one.askedToHold === true,
                 },
             ];
         }),
