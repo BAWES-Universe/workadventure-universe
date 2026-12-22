@@ -31,6 +31,10 @@ export interface BotStep {
     secs?: number;
     /** What it sent and got back, only in a direct message (#2061). */
     shows?: BotStepLine[];
+    /** The message of the file it made, which tapping the step goes to. */
+    open?: string;
+    /** The Gmail conversation of the draft or mail it wrote. */
+    gmail?: string;
 }
 
 export type BotStepKind = "read" | "search" | "write";
@@ -52,6 +56,10 @@ const STATES = ["working", "done", "stopped"];
 const STEP_STATES = ["running", "done", "failed", "unknown", "waiting"];
 /** A step opens to at most this many lines. */
 const SHOWS_MAX = 8;
+/** A chat message's id. */
+const MESSAGE_ID = /^\$[A-Za-z0-9+/_=:.-]{1,254}$/;
+/** Gmail's own id of a conversation: the only thing the link to it is built from, so no address ever comes with a step. */
+const GMAIL_ID = /^[0-9a-f]{12,20}$/i;
 /** Each text is one short line from the bot server; a longer one is cut so it can't stretch the chat. */
 const TEXT_MAX = 200;
 
@@ -87,6 +95,8 @@ export function parseBotSteps(value: unknown): BotSteps | undefined {
             kind: STEP_KINDS.includes(step.kind as string) ? (step.kind as BotStepKind) : undefined,
             secs: fromMs(step.ms) ?? seconds(step.secs),
             shows: lines(step.shows),
+            open: matching(step.open, MESSAGE_ID),
+            gmail: matching(step.gmail, GMAIL_ID),
         });
     }
     return {
@@ -183,6 +193,15 @@ function lines(value: unknown): BotStepLine[] | undefined {
         out.push(label ? { label, text: shown } : { text: shown });
     }
     return out.length ? out : undefined;
+}
+
+function matching(value: unknown, shape: RegExp): string | undefined {
+    return typeof value === "string" && shape.test(value) ? value : undefined;
+}
+
+/** Where Gmail shows a conversation. */
+export function gmailLink(id: string): string {
+    return `https://mail.google.com/mail/u/0/#all/${encodeURIComponent(id)}`;
 }
 
 function text(value: unknown): string | undefined {

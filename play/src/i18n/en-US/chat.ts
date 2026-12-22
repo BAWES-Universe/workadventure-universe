@@ -949,6 +949,7 @@ const chat: BaseTranslation = {
         noAnswer: "{count} no answer",
         waiting: "{count} waiting for your OK",
         whatItDid: "What it did",
+        openInGmail: "Open in Gmail",
         stopped: "Stopped",
         again: "again",
         show: "Show steps",
