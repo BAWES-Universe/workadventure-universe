@@ -100,6 +100,27 @@ describe('answers said in a live call', () => {
         }
     });
 
+    it('names what waits for the OK even when the voice is too slow to confirm, or does not say it', async () => {
+        vi.useFakeTimers();
+        try {
+            const { reply, client, say, calls } = setup();
+            const run = sayingCallReplies(calls as never, reply, () => 'Gmail: Send Email');
+            expect(client).toBeDefined();
+            say.mockReturnValueOnce(new Promise<boolean>(() => undefined));
+            const late = run('b1', person, 'send it', [], { spoken, roomId: '!a' });
+            await vi.advanceTimersByTimeAsync(SAID_WAIT_MS);
+            expect(await late).toMatchObject({ callAsk: 'Gmail: Send Email' });
+            expect((await late)?.spokenInCall).toBeUndefined();
+            reply.mockResolvedValueOnce({ text: 'It needs your OK.', media: [] });
+            say.mockResolvedValueOnce(false);
+            const unsaid = await run('b1', person, 'send it', [], { spoken, roomId: '!a' });
+            expect(unsaid).toMatchObject({ callAsk: 'Gmail: Send Email' });
+            expect(unsaid?.spokenInCall).toBeUndefined();
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
     it('ends the call when the person has reached their reply limit', async () => {
         const { run, reply, calls, say } = setup();
         reply.mockResolvedValue({ text: '', media: [], replyLimit: { limit: 'bot', resetsAt: '2026-10-28T09:05:00.000Z', who: 'member' } });

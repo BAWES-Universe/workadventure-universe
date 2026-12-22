@@ -402,6 +402,50 @@ describe('An App offer in a Brick\'s chat', () => {
         expect(deps.reply.mock.calls[0][4].eventTs).toBeUndefined();
     });
 
+    describe('and what was said out loud (game #2004)', () => {
+        /** The offer goes under an answer to a request that was typed or said; then the App is connected. */
+        async function connectAfter(askedOutLoud: boolean, resting = false) {
+            const made = makeBridge();
+            const { bridge, deps, config } = made;
+            deps.reply.mockResolvedValueOnce({ text: 'Connect it once.', media: [], bricks: [offer], claimApp: vi.fn(async () => 'app google calendar'), askedOutLoud });
+            deps.reply.mockResolvedValue({ text: 'Done.', media: [] });
+            await bridge.onEvent(invite());
+            await bridge.onEvent(message("What's on my calendar tomorrow?"));
+            // Something else goes by meanwhile, and signing in takes hours
+            await bridge.onEvent(message('hello', askedOutLoud ? {} : { 'universe.spoken': { v: 1, turnId: 't1' } }));
+            vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 5 * 3_600_000);
+            if (resting) deps.getBotConfig.mockResolvedValue({ ...config, enabled: false });
+            await bridge.onEvent(connected());
+            if (resting) {
+                deps.getBotConfig.mockResolvedValue({ ...config, enabled: true });
+                await bridge.checkWaiting();
+            }
+            vi.mocked(Date.now).mockRestore();
+            return deps.reply.mock.calls.at(-1)[4];
+        }
+
+        it('does not ask a typed request to be typed again once the App is connected', async () => {
+            expect(await connectAfter(false)).toMatchObject({ note: true, noteSpoken: false });
+        });
+
+        it('keeps a spoken request spoken, however long the sign-in takes', async () => {
+            const hooks = await connectAfter(true);
+            expect(hooks).toMatchObject({ note: true });
+            expect(hooks.noteSpoken).toBeUndefined();
+        });
+
+        it('keeps a typed request typed for a Brick that rested meanwhile', async () => {
+            expect(await connectAfter(false, true)).toMatchObject({ note: true, noteSpoken: false });
+        });
+
+        it('takes it as spoken when the offer is not known (a restart)', async () => {
+            const { bridge, deps } = makeBridge();
+            await bridge.onEvent(invite());
+            await bridge.onEvent(connected({ spoken: false }));
+            expect(deps.reply.mock.calls[0][4].noteSpoken).toBeUndefined();
+        });
+    });
+
     it('ignores a connected event that is not whole, and one a bot sent', async () => {
         const { bridge, deps } = makeBridge();
         await bridge.onEvent(invite());

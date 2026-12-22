@@ -6,14 +6,15 @@ import type { DmAttachment, DmPerson, DmReply, DmReplyHooks } from './DmReplySer
 
 /**
  * The longest the words of an answer wait to hear whether they are being said, before they go to the chat: a caller whose
- * audio is not connected is waited for much longer (BotSpeech), and the chat is not. Past this they go without the mic mark.
+ * audio is not connected is waited for much longer (BotSpeech), and the chat is not. Past this they go without the mic mark
+ * (not known to have been said); what waits for the person's OK is named on them all the same.
  */
 export const SAID_WAIT_MS = 2000;
 
 type Reply = (botId: string, person: DmPerson, text: string, attachments: DmAttachment[], hooks: DmReplyHooks) => Promise<DmReply | null>;
 
 /**
- * On the words a Brick said in a call that wait for the person's OK: what is to be OK'd, in one line. Orbit words the
+ * On the words a Brick answers with in a call that wait for the person's OK: what is to be OK'd, in one line. Orbit words the
  * notification of a locked phone from it (its push gateway reads this exact key).
  */
 export const CALL_ASK_KEY = 'net.bawes.universe.call_ask';
@@ -75,10 +76,12 @@ export function sayingCallReplies(calls: Pick<BotManager, 'callOf' | 'noteCallRo
             if (calls.callOf(botId, person.uuid)?.spaceName !== call.spaceName) return;
             // Nothing more will be answered for now, so nothing more is heard
             if (answer.replyLimit) return calls.hangUpCall(botId, person.uuid);
-            if (!answer.text || answer.failed || !turn || !(await within(turn.say(answer.text, answer.mood), SAID_WAIT_MS))) return;
-            answer.spokenInCall = true;
+            if (!answer.text || answer.failed) return;
+            // What waits for their OK goes on the words whether or not the voice says them (in time): the locked phone is told either way
             const waitsFor = hooks.roomId ? askedSince?.(hooks.roomId, startedAt) : undefined;
             if (waitsFor) answer.callAsk = waitsFor;
+            // The mic mark says the words were said, so it goes only once that is known
+            if (turn && (await within(turn.say(answer.text, answer.mood), SAID_WAIT_MS))) answer.spokenInCall = true;
         };
         try {
             const answer = await reply(botId, person, text, attachments, { ...hooks, onMoreWords: () => turn?.moreWords(), sayAnswer: say });

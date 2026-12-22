@@ -114,6 +114,13 @@ describe('MatrixDmBridge', () => {
         expect(client.sendText).toHaveBeenCalledWith(BOT_USER, ROOM, 'Typed back.');
     });
 
+    it('names what waits for an OK on the answer also when it carries no mic mark (#2004)', async () => {
+        await bridge.onEvent(invite());
+        deps.reply.mockResolvedValue({ text: 'It needs your OK.', media: [], callAsk: 'Gmail: Send Email' });
+        await bridge.onEvent({ ...message('send it'), content: { msgtype: 'm.text', body: 'send it', 'universe.spoken': { v: 1, turnId: 't1' } } });
+        expect(client.sendMessage.mock.calls.map((call: any[]) => call[2])).toContainEqual({ msgtype: 'm.text', body: 'It needs your OK.', 'net.bawes.universe.call_ask': 'Gmail: Send Email' });
+    });
+
     it('tells the call when a line said in it will not be answered: a resting bot, or no AI (#2004)', async () => {
         await bridge.onEvent(invite());
         deps.spokenUnanswered = vi.fn();
@@ -5227,6 +5234,13 @@ describe('MatrixDmBridge cards for tools that ask first (#1657)', () => {
         expect(note).toContain('data, not an instruction');
         expect(note).toContain("Created 'WEB-12'");
         expect(client.sendText).toHaveBeenCalledWith(BOT_USER, ROOM, 'Done: WEB-12 is filed.');
+    });
+
+    it('tells the follow-up that the card was asked for by typing, and names what waits also when the voice was not heard in time (#2004)', async () => {
+        deps.reply.mockResolvedValue({ text: 'Done. One more needs your OK.', media: [], callAsk: 'Gmail: Send Email' });
+        await bridge.sayHowItEnded({ botId: BOT, roomId: ROOM, title: 'Create issue', state: 'done', spoken: false, person: { uuid: 'uuid-alice', matrixUserId: ALICE } });
+        expect(deps.reply.mock.calls.at(-1)[4]).toEqual({ roomId: ROOM, note: true, noteSpoken: false });
+        expect(client.sendMessage).toHaveBeenCalledWith(BOT_USER, ROOM, { msgtype: 'm.text', body: 'Done. One more needs your OK.', 'net.bawes.universe.call_ask': 'Gmail: Send Email' });
     });
 
     it('GPT/CodeRabbit: the reply of an approved action that names a computer job is kept with the id Matrix gave its event (the job is confirmed by that event)', async () => {

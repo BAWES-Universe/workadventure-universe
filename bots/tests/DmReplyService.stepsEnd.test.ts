@@ -157,32 +157,64 @@ describe('a line from the system about a card (CodeRabbit on #2209)', () => {
 });
 
 describe('a line from the system after something said in a call (#2004)', () => {
-    it('is still treated as spoken, until the person types', async () => {
+    const chat = async (extra: Record<string, unknown> = {}) => {
         const dm = await service(async function* (): AsyncGenerator<Chunk> {
             yield answer;
-        });
-        const spoken = () => (dm as any).conversationMemory.getMemory(BOT, (dm as any).playerIds.values().next().value)?.dmSpoken;
-        await (dm as any).replyNow(BOT, person, 'book me a hotel', [], { roomId: '!room', outLoud: true });
-        expect(spoken()).toBe(true);
-        await (dm as any).replyNow(BOT, person, '[Gmail is connected now.]', [], { roomId: '!room', note: true });
-        expect(spoken()).toBe(true);
-        await (dm as any).replyNow(BOT, person, 'hello', [], { roomId: '!room' });
-        expect(spoken()).toBe(false);
-        // Something typed in between does not change that the App was connected for what was said
-        await (dm as any).replyNow(BOT, person, '[Gmail is connected now.]', [], { roomId: '!room', note: true });
-        expect(spoken()).toBe(true);
-        await (dm as any).replyNow(BOT, person, 'go on', [], { roomId: '!room' });
-        expect(spoken()).toBe(false);
-    });
-});
+        }, extra);
+        const held = () => (dm as any).conversationMemory.getMemory(BOT, (dm as any).playerIds.values().next().value);
+        const say = (text: string, hooks: Record<string, unknown> = {}) => (dm as any).replyNow(BOT, person, text, [], { roomId: '!room', ...hooks });
+        return { dm, say, spoken: () => held()?.dmSpoken };
+    };
+    const note = '[Gmail is connected now.]';
 
-describe('a line from the system when the Brick does not know whether the request was spoken (a restart)', () => {
-    it('is treated as spoken', async () => {
-        const dm = await service(async function* (): AsyncGenerator<Chunk> {
-            yield answer;
-        });
-        await (dm as any).replyNow(BOT, person, '[Gmail is connected now.]', [], { roomId: '!room', note: true });
-        expect((dm as any).conversationMemory.getMemory(BOT, (dm as any).playerIds.values().next().value)?.dmSpoken).toBe(true);
+    it('takes the mark kept with what raised it, not what was said or typed since', async () => {
+        const t = await chat();
+        await t.say('book me a hotel', { outLoud: true });
+        expect(t.spoken()).toBe(true);
+        await t.say('hello');
+        expect(t.spoken()).toBe(false);
+        // Raised for what was said, however long ago and whatever was typed since
+        await t.say(note, { note: true, noteSpoken: true });
+        expect(t.spoken()).toBe(true);
+        await t.say('go on');
+        expect(t.spoken()).toBe(false);
+    });
+
+    it('stays not spoken in a chat that was only typed, and for a typed request after something said', async () => {
+        const t = await chat();
+        await t.say('add it to my calendar');
+        await t.say(note, { note: true, noteSpoken: false });
+        expect(t.spoken()).toBe(false);
+        await t.say('what time is it', { outLoud: true });
+        await t.say(note, { note: true, noteSpoken: false });
+        expect(t.spoken()).toBe(false);
+    });
+
+    it('is spoken when nothing knows (a restart, an older card)', async () => {
+        const t = await chat();
+        await t.say(note, { note: true });
+        expect(t.spoken()).toBe(true);
+    });
+
+    it('is spoken for lines answered together when any of them carries on something said', async () => {
+        const t = await chat({ queues: new Map(), waiting: new Map() });
+        const person2 = (text: string, noteSpoken?: boolean) => (t.dm as any).reply(BOT, person, text, [], { roomId: '!room', note: true, ...(noteSpoken === undefined ? {} : { noteSpoken }) });
+        await Promise.all([person2('first ran', false), person2('second ran', false), person2('third ran')]);
+        expect(t.spoken()).toBe(true);
+        await Promise.all([person2('first ran', false), person2('second ran', false), person2('third ran', false)]);
+        expect(t.spoken()).toBe(false);
+    });
+
+    it.each([
+        ['See what I can do', { starter: 'ideas' }],
+        ['Make it', { makeOffered: { name: 'Chef', topic: 'cooking' } }],
+    ])('is cleared by a tap on "%s", which answers without a model', async (words, hooks) => {
+        const t = await chat({ getBotConfig: async () => ({ botId: BOT, name: 'Guide', aiProviderRef: 'p', brick: { isDefault: true, ownerId: 'uuid-alice' } }) });
+        await t.say('book me a hotel', { outLoud: true });
+        expect(t.spoken()).toBe(true);
+        const reply = await t.say(words, hooks);
+        expect(reply.text).toBeTruthy();
+        expect(t.spoken()).toBe(false);
     });
 });
 

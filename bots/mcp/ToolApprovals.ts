@@ -69,7 +69,7 @@ export interface ToolRunner {
     /** `serverId`: the server the saved action was made for, so a ready-made App's action on its own card is found in that App. */
     find(botId: string, toolName: string, serverId?: string): Promise<ToolServerEntry | null>;
     /** `use` says which attempt this is and what heading the saved action was under, for the check an App on a connection gets (#2001). */
-    run(botId: string, entry: ToolServerEntry, toolName: string, args: Record<string, unknown>, playerUuid: string, use: { heading: ToolHeading; callId: string; afterCard?: (task: () => Promise<void>) => void; approvedAt?: number }): Promise<unknown>;
+    run(botId: string, entry: ToolServerEntry, toolName: string, args: Record<string, unknown>, playerUuid: string, use: { heading: ToolHeading; callId: string; afterCard?: (task: () => Promise<void>) => void; approvedAt?: number; spoken?: boolean }): Promise<unknown>;
 }
 
 export interface Asker {
@@ -93,6 +93,8 @@ export interface Outcome {
     result?: string;
     /** The title names the person's file (a file card): the reply written about it goes only while the chat is still only theirs, checked right before it is sent. */
     namesFile?: boolean;
+    /** Whether the card was asked for by words said out loud (game #2004). False only when known to be typed: a card rebuilt after a restart counts as spoken. */
+    spoken?: boolean;
 }
 
 export interface ApprovalDeps {
@@ -140,7 +142,7 @@ export interface ProposeInput {
     decision: Extract<GateDecision, { kind: 'ask' }>;
     /** Always show a card, even when a remembered approval covers the call (the person tapped Review again). */
     cardOnly?: boolean;
-    /** Asked by words said out loud (game #2004): the card stands even for a tool set to run right away. */
+    /** Asked by words said out loud (game #2004): the card stands even for a tool set to run right away. False when known to be typed; absent: not known. */
     spoken?: boolean;
     /** The card is the one before making more than the bot's limit (#1662): its own words, and nothing is remembered from it. */
     batch?: BatchKind;
@@ -347,6 +349,8 @@ export class ToolApprovals {
             // is that card: no second card, so one tap can never run it twice
             const sameCard = this.findWaiting(botId, roomId, person.uuid, entry.serverId, toolName, args, decision, base.conversationKey);
             if (sameCard) {
+                // Asked for again by voice: what carries on from its tap is taken as said
+                if (input.spoken) sameCard.spoken = true;
                 // The same call asked twice can get different checks: when this one could not finish its check, the waiting card says so too
                 if (decision.workflowUnchecked && !decision.coversWorkflows && !this.dispatching.has(sameCard.facts.action.id) && sameCard.waiting && !sameCard.closing && !sameCard.facts.lines.some((line) => line.text === WORKFLOW_UNCHECKED_LINE)) {
                     sameCard.facts = { ...sameCard.facts, lines: withWorkflowLine(sameCard.facts.lines, false, true) };
@@ -404,7 +408,7 @@ export class ToolApprovals {
                 waiting: true,
                 nearby,
                 ...(input.ownersCard ? { ownersCard: true } : {}),
-                ...(input.spoken ? { spoken: true } : {}),
+                ...(input.spoken !== undefined ? { spoken: input.spoken } : {}),
                 ...(input.batch ? { batch: input.batch, lineTitle: cardTitle(toolName, input.toolTitle) } : {}),
             };
             if (nearby) {
@@ -767,7 +771,7 @@ export class ToolApprovals {
             args: action.arguments,
             decision,
             cardOnly: true,
-            ...(card.spoken ? { spoken: true } : {}),
+            ...(card.spoken !== undefined ? { spoken: card.spoken } : {}),
             ...(card.batch ? { batch: card.batch } : {}),
             ...(taskItemOf(action.conversationKey) ? { task: { itemId: taskItemOf(action.conversationKey)! } } : {}),
             // The card it replaces could show GitHub's card to this person, so the new one can too (a card rebuilt after a restart never can)
@@ -842,7 +846,7 @@ export class ToolApprovals {
             started = true;
             // The request this tap belongs to, taken before the tool runs: a person who writes again meanwhile starts a new one
             const requestEpoch = this.made.epochOf(this.countKey(botId, roomId, person));
-            const result = await this.deps.tools.run(botId, entry, action.toolName, action.arguments, person.uuid, { heading: action.heading, callId: claim.attemptId, afterCard: (task) => void afterCard.push(task), ...(approvedAtOf(action) !== undefined ? { approvedAt: approvedAtOf(action) } : {}) });
+            const result = await this.deps.tools.run(botId, entry, action.toolName, action.arguments, person.uuid, { heading: action.heading, callId: claim.attemptId, afterCard: (task) => void afterCard.push(task), ...(card.spoken !== undefined ? { spoken: card.spoken } : {}), ...(approvedAtOf(action) !== undefined ? { approvedAt: approvedAtOf(action) } : {}) });
             // GitHub's card is taken out first, so no line the card or the bot reads holds it; it goes to the owner once the run is told
             const access = pluckGitHubAccess(result);
             if (access && card.ownersCard && this.deps.gitHubCard) {
@@ -972,7 +976,7 @@ export class ToolApprovals {
     private async afterRun(card: Card, outcome: Outcome): Promise<void> {
         // The follow-up reply is told the card's title, which names the file: for a file card it goes only while the chat is still only theirs
         if (!card.nearby && isFileCard(card) && !this.fileRoomIsTheirs(card)) return;
-        if (!card.nearby) return void (await this.deps.followUp?.(isFileCard(card) ? { ...outcome, namesFile: true } : outcome).catch(() => undefined));
+        if (!card.nearby) return void (await this.deps.followUp?.({ ...outcome, ...(isFileCard(card) ? { namesFile: true } : {}), spoken: card.spoken !== false }).catch(() => undefined));
         // What the tool said stays on the card: the line holds only the title. A call that may have run says nothing it can't know.
         if (outcome.state === 'done') await this.endLine(card, 'sent');
         else if (outcome.state === 'failed') await this.endLine(card, 'notDone');

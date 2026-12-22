@@ -20,6 +20,7 @@ import { randomUUID } from 'node:crypto';
 import { v5 as uuidv5 } from 'uuid';
 import type { ComputerControlAnswer, ComputerControlAsk, ComputerControlJob, ComputerControlView, AdminApiService } from '../server/AdminApiService';
 import type { ConfirmationQueue } from './ComputerTools';
+import { SPOKEN_NOT_RUN_NOTE } from './SpokenTurn';
 import { CONTROL_REFUSALS, CONTROL_WORDS, lineOf, othersOf, quotedTitles, whichDated } from './ComputerControlWords';
 import { computerJobsNote, endedJobWords, endedNotLive, type ComputerJobsNow, type EndedJobNow } from './ComputerJobsNow';
 
@@ -390,6 +391,8 @@ export interface ComputerControlContext {
     state: ControlState;
     /** Where this reply's fixed lines go (the DM). Without it the model is given the line to say. */
     confirmations?: ConfirmationQueue;
+    /** The message was said out loud in a call (game #2004): it deletes nothing, so a job is never cancelled without the question. */
+    spoken?: boolean;
     /**
      * The message of the person this control was asked in: every control of it goes to Orbit under an id made from that message, so the same control sent again (the reply written
      * again, an answer that was lost, the whole event delivered again) is done once. Without it a control has a random id, as before: it is done once per request only.
@@ -694,6 +697,8 @@ async function control(name: string, args: Record<string, unknown>, context: Com
             const leftOut = ask?.answerable && ask.told ? ask.leftOut : undefined;
             // A job that has started (or is paused) is always named back first; one that never started used nothing and goes at once (the approved mock, pictures 13 and 14)
             if (hasStarted(job) && (!ask || !ask.told || !ask.answerable)) return askFirst(context, key, { kind: 'cancel', jobIds: [job.id], titles: [job.title] }, [lineOf(CONTROL_WORDS.askCancel, job.title)]);
+            // A job that never started goes with no question, so words said out loud do not end it: that takes a tap or a typed line, as other deletions do
+            if (context.spoken && !hasStarted(job)) return { done: false, success: false, note: SPOKEN_NOT_RUN_NOTE };
             context.state.asks.delete(key);
             // A job shown as never started goes without a question, but only if it still has not started when Orbit looks: it says `started` and cancels nothing otherwise
             let startedSince = false;

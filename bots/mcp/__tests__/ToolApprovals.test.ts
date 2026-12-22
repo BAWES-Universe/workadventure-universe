@@ -1040,3 +1040,35 @@ describe("a ready-made App's actions on a Brick (Ask, Do, Ignore)", () => {
         expect(t.orbit.actions.get('act_1')!.rememberScope).toBeNull();
     });
 });
+
+describe('the spoken mark stays with the card (game #2004)', () => {
+    /** Ask, tap "Approve", and read how the follow-up is told. */
+    async function ended(overrides: Partial<ProposeInput>, restarted = false) {
+        const t = setup();
+        await t.approvals.propose(input(overrides));
+        const card = field(t.sent[0].content);
+        if (restarted) (t.approvals as unknown as { cards: Map<string, unknown> }).cards.clear();
+        await t.approvals.handleTap('b1', ROOM, SARA, tap(card.id, card.revision, { action: 'decide', option: 'approve' }));
+        await settle();
+        return t.outcomes[0]?.spoken;
+    }
+
+    it('is not spoken for a card asked for by typing, and spoken for one asked for out loud', async () => {
+        expect(await ended({ spoken: false })).toBe(false);
+        expect(await ended({ spoken: true })).toBe(true);
+    });
+
+    it('counts as spoken when it is not known: a card from before a restart', async () => {
+        expect(await ended({ spoken: false }, true)).toBe(true);
+    });
+
+    it('turns spoken when the same waiting card is asked for again out loud', async () => {
+        const t = setup();
+        await t.approvals.propose(input({ spoken: false }));
+        await t.approvals.propose(input({ spoken: true }));
+        const card = field(t.sent[0].content);
+        await t.approvals.handleTap('b1', ROOM, SARA, tap(card.id, card.revision, { action: 'decide', option: 'approve' }));
+        await settle();
+        expect(t.outcomes[0]?.spoken).toBe(true);
+    });
+});

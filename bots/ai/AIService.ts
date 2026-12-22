@@ -5194,7 +5194,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
             propose: async (toolName, shown) => {
                 const entry = fileJobEntry(botId, toolName);
                 if (!entry) return { error: 'That could not be asked.' };
-                const proposed = await approvals.propose({ botId, roomId: room, person: { uuid: userId, ...(memory?.playerName ? { name: memory.playerName } : {}) }, toolName, ...(entry.title ? { toolTitle: entry.title } : {}), entry, args: { ...shown }, decision: fileJobVerdict(toolName) });
+                const proposed = await approvals.propose({ botId, roomId: room, person: { uuid: userId, ...(memory?.playerName ? { name: memory.playerName } : {}) }, toolName, ...(entry.title ? { toolTitle: entry.title } : {}), entry, args: { ...shown }, decision: fileJobVerdict(toolName), spoken: this.saidOutLoud(where.botId, where.playerId) });
                 return proposed.kind === 'run' ? { error: 'That could not be asked.' } : proposed.result;
             },
         });
@@ -5217,6 +5217,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
             state: (memory.computerControls ??= newControlState()),
             // The fixed line of each control goes under the reply, and a question counts as asked once that reply reached them
             ...(memory.computerConfirmations ? { confirmations: memory.computerConfirmations } : {}),
+            ...(memory.dmSpoken === true ? { spoken: true } : {}),
             // The message this control was asked in: every control of it goes to Orbit under an id made from that message, so one sent again is done once
             ...(memory.dmEventId ? { inbound: { eventId: memory.dmEventId } } : {}),
             // The jobs that ended lately, so the jobs list never reads a finished job as "no job" (the Brick chat audit, 26 Nov)
@@ -7291,7 +7292,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
             // goes to them as it would from a direct call
             ownersCard: true,
             // Said out loud: always a card to tap, also where an "allow more" would have covered it
-            ...(this.saidOutLoud(botId, playerId, botClient) ? { cardOnly: true, spoken: true } : {}),
+            ...(this.saidOutLoud(botId, playerId, botClient) ? { cardOnly: true, spoken: true } : { spoken: false }),
         });
         if (proposed.kind === 'run') return { kind: 'run' };
         // The line everyone in the bubble reads travels with the result: it is the bot's whole reply (see the follow-up)

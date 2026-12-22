@@ -335,6 +335,8 @@ export class TaskApps {
             args,
             decision,
             task: { itemId: run.itemId },
+            // Goals are never set by words said out loud (ai/SpokenTurn.ts)
+            spoken: false,
             // The owner's own goal, in their own chat
             ownersCard: true,
         });
