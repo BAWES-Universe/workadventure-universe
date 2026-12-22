@@ -5,10 +5,25 @@ import Debug from "debug";
 import { Color } from "@workadventure/shared-utils";
 
 import type { Socket } from "../services/SocketManager";
+import type { SocketData } from "./Websocket/SocketData";
 import { clientEventsEmitter } from "../services/ClientEventsEmitter";
 import type { PartialSpaceUser, Space, SpaceUserExtended } from "./Space";
 
 const debug = Debug("space-to-back-forwarder");
+
+/**
+ * Where the others are told this player is. Someone who only looks in is online but stands nowhere, so nobody is sent to
+ * a room they are not in.
+ */
+export function placeOf(socketData: Pick<SocketData, "roomId" | "roomName" | "lookingIn">): {
+    playUri: string;
+    roomName: string | undefined;
+} {
+    if (socketData.lookingIn) {
+        return { playUri: "", roomName: undefined };
+    }
+    return { playUri: socketData.roomId, roomName: socketData.roomName === "" ? undefined : socketData.roomName };
+}
 
 export interface SpaceToBackForwarderInterface {
     registerUser(client: Socket, filterType: FilterType): Promise<void>;
@@ -51,8 +66,7 @@ export class SpaceToBackForwarder implements SpaceToBackForwarderInterface {
                 spaceUserId,
                 uuid: socketData.userUuid,
                 name: socketData.name,
-                playUri: socketData.roomId,
-                roomName: socketData.roomName === "" ? undefined : socketData.roomName,
+                ...placeOf(socketData),
                 availabilityStatus: socketData.availabilityStatus,
                 isLogged: socketData.isLogged,
                 color: Color.getColorByString(socketData.name),

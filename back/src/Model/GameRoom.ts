@@ -284,7 +284,8 @@ export class GameRoom implements BrothersFinder {
             joinRoomMessage.applications,
             joinRoomMessage.chatID,
             undefined,
-            joinRoomMessage.permissions
+            joinRoomMessage.permissions,
+            joinRoomMessage.lookingIn
         );
 
         this.users.set(user.id, user);
@@ -294,6 +295,24 @@ export class GameRoom implements BrothersFinder {
             this.usersByUuid.set(user.uuid, set);
         }
         set.add(user);
+        if (!user.lookingIn) {
+            this.arrived(user);
+        }
+
+        return user;
+    }
+
+    /** A player who only looked in walks in, and is in the room from now on like anyone who joined it. */
+    public walkIn(user: User, position: PointInterface): void {
+        if (user.disconnected || !user.lookingIn) {
+            return;
+        }
+        user.walkIn(position);
+        this.arrived(user);
+    }
+
+    /** Someone now stands in the room: its areas count them, they may meet people, and the admins hear about it. */
+    private arrived(user: User): void {
         this.areaOccupancy.userMoved(user);
         this.updateUserGroup(user);
 
@@ -301,8 +320,15 @@ export class GameRoom implements BrothersFinder {
         for (const admin of this.admins) {
             admin.sendUserJoin(user.uuid, user.name, user.IPAddress);
         }
+    }
 
-        return user;
+    /** The players who stand in the room: everyone connected to it, without those who only look in. */
+    public *getUsersInside(): Generator<User> {
+        for (const user of this.users.values()) {
+            if (!user.lookingIn) {
+                yield user;
+            }
+        }
     }
 
     public leave(user: User) {
@@ -340,9 +366,12 @@ export class GameRoom implements BrothersFinder {
             }
         }
 
-        if (user !== undefined) {
-            this.positionNotifier.leave(user);
+        // Nobody ever saw a player who only looked in
+        if (user.lookingIn) {
+            return;
         }
+
+        this.positionNotifier.leave(user);
 
         // Notify admins
         for (const admin of this.admins) {
@@ -362,6 +391,9 @@ export class GameRoom implements BrothersFinder {
 
     public updatePosition(user: User, userPosition: PointInterface): void {
         user.setPosition(userPosition);
+        if (user.lookingIn) {
+            return;
+        }
         this.areaOccupancy.userMoved(user);
         this.updateUserGroup(user);
     }
@@ -748,7 +780,7 @@ export class GameRoom implements BrothersFinder {
         this.admins.add(admin);
 
         // Let's send all connected users
-        for (const user of this.users.values()) {
+        for (const user of this.getUsersInside()) {
             admin.sendUserJoin(user.uuid, user.name, user.IPAddress);
         }
     }
@@ -778,6 +810,9 @@ export class GameRoom implements BrothersFinder {
     }
 
     public emitEmoteEvent(user: User, emoteEventMessage: EmoteEventMessage) {
+        if (user.lookingIn) {
+            return;
+        }
         this.positionNotifier.emitEmoteEvent(user, emoteEventMessage);
     }
 
@@ -1527,7 +1562,7 @@ export class GameRoom implements BrothersFinder {
             if (version !== this.areaOccupancyVersion) {
                 return;
             }
-            this.areaOccupancy.setAreas(areasOf(wam), this.users.values());
+            this.areaOccupancy.setAreas(areasOf(wam), this.getUsersInside());
         } catch (e) {
             console.error("Could not read the areas to count who is inside the full-room areas", e);
         }

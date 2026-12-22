@@ -434,7 +434,14 @@ message ClientToServerMessage {
     LeaveChatRoomAreaMessage leaveChatRoomAreaMessage = 45;
     SetAreaPropertyVariableMessage setAreaPropertyVariableMessage = 46;
     ClickObjectSoundMessage clickObjectSoundMessage = 47;
+    WalkInMessage walkInMessage = 48;
   }
+}
+
+// A player who was only looking in (see JoinRoomMessage.lookingIn) walks in: from now on they stand in the room, at this
+// position, like anyone who joined it the usual way.
+message WalkInMessage {
+  PositionMessage position = 1;
 }
 
 // A player asks to change the live state of an area setting: for now, to lock or unlock a lockable room (key "lock").
@@ -1742,6 +1749,9 @@ message JoinRoomMessage {
   google.protobuf.StringValue chatID = 18;
   // What this player may do in the world, as a decimal number (see permissionsFrom); empty when Orbit sent none.
   string permissions = 19;
+  // The player only looks in: they get the room, its chat and who is there, but they are not in it. Nobody sees them, they
+  // start no bubble and they do not count as someone in the room, until they send a WalkInMessage.
+  bool lookingIn = 20;
 }
 
 message UserJoinedZoneMessage {
@@ -1839,6 +1849,7 @@ message PusherToBackMessage {
     PrivateEvent privateEvent = 31;
     SetAreaPropertyVariableMessage setAreaPropertyVariableMessage = 32;
     ClickObjectSoundMessage clickObjectSoundMessage = 33;
+    WalkInMessage walkInMessage = 34;
   }
 }
 

@@ -75,12 +75,15 @@ export class User implements Movable, CustomJsonReplacerInterface {
         public readonly applications?: ApplicationMessage[],
         public readonly chatID?: string,
         private sayMessage?: SayMessage,
-        permissions?: string
+        permissions?: string,
+        private _lookingIn = false
     ) {
         this.permissions = permissionsFrom(permissions, tags);
         this.listenedZones = new Set<Zone>();
 
-        this.positionNotifier.enter(this);
+        if (!this._lookingIn) {
+            this.positionNotifier.enter(this);
+        }
     }
 
     public static async create(
@@ -107,7 +110,8 @@ export class User implements Movable, CustomJsonReplacerInterface {
         applications?: ApplicationMessage[],
         chatID?: string,
         sayMessage?: SayMessage,
-        permissions?: string
+        permissions?: string,
+        lookingIn?: boolean
     ): Promise<User> {
         const playersVariablesRepository = await getPlayersVariablesRepository();
         const variables = new PlayerVariables(uuid, roomUrl, roomGroup, playersVariablesRepository, isLogged);
@@ -136,8 +140,24 @@ export class User implements Movable, CustomJsonReplacerInterface {
             applications,
             chatID,
             sayMessage,
-            permissions
+            permissions,
+            lookingIn
         );
+    }
+
+    /**
+     * Whether this player only looks in: connected to the room, but not standing in it. Nobody is told about them, they
+     * meet nobody and they do not count as someone in the room.
+     */
+    public get lookingIn(): boolean {
+        return this._lookingIn;
+    }
+
+    /** The player who was looking in walks in: from now on they stand at this position and everyone near sees them. */
+    public walkIn(position: PointInterface): void {
+        this._lookingIn = false;
+        this.position = position;
+        this.positionNotifier.enter(this);
     }
 
     public getPosition(): PointInterface {
@@ -147,6 +167,9 @@ export class User implements Movable, CustomJsonReplacerInterface {
     public setPosition(position: PointInterface): void {
         const oldPosition = this.position;
         this.position = position;
+        if (this._lookingIn) {
+            return;
+        }
         this.positionNotifier.updatePosition(this, position, oldPosition);
     }
 
@@ -203,6 +226,7 @@ export class User implements Movable, CustomJsonReplacerInterface {
 
     public get silent(): boolean {
         return (
+            this._lookingIn ||
             this.availabilityStatus === AvailabilityStatus.DENY_PROXIMITY_MEETING ||
             this.availabilityStatus === AvailabilityStatus.SILENT ||
             this.availabilityStatus === AvailabilityStatus.JITSI ||
@@ -369,7 +393,9 @@ export class User implements Movable, CustomJsonReplacerInterface {
             }
         }
 
-        this.positionNotifier.updatePlayerDetails(this, details);
+        if (!this._lookingIn) {
+            this.positionNotifier.updatePlayerDetails(this, details);
+        }
     }
 
     public getVariables(): PlayerVariables {

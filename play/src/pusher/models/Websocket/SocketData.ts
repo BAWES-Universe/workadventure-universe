@@ -61,6 +61,8 @@ export type SocketData = {
     backConnection?: BackConnection;
     /** A bot's call-only connection (game #2004): it never joins the room, only the space of its call. */
     callOnly?: boolean;
+    /** The player only looks in: connected to the room, but not in it until they walk in (see handleWalkIn) */
+    lookingIn?: boolean;
     listenedZones: Set<string>;
     pusherRoom: PusherRoom | undefined;
     spaces: Set<SpaceName>;

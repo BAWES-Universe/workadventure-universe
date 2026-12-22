@@ -10,7 +10,7 @@ import { WORLD_SPACE_NAME } from "../services/SpaceJoinPolicy";
 import type { BackSpaceConnection } from "./Websocket/SocketData";
 import type { EventProcessor } from "./EventProcessor";
 import type { SpaceToBackForwarderInterface } from "./SpaceToBackForwarder";
-import { SpaceToBackForwarder } from "./SpaceToBackForwarder";
+import { placeOf, SpaceToBackForwarder } from "./SpaceToBackForwarder";
 import type { SpaceToFrontDispatcherInterface } from "./SpaceToFrontDispatcher";
 import { SpaceToFrontDispatcher } from "./SpaceToFrontDispatcher";
 import { Query } from "./SpaceQuery";
@@ -81,6 +81,10 @@ export interface SpaceInterface {
         client: Socket,
         updateSpaceUserMessage: UpdateSpaceUserMessage
     ): {
+        changedFields: string[];
+        partialSpaceUser: PartialSpaceUser;
+    } | null;
+    applyAndGetUpdatedPlace(client: Socket): {
         changedFields: string[];
         partialSpaceUser: PartialSpaceUser;
     } | null;
@@ -293,6 +297,25 @@ export class Space implements SpaceForSpaceConnectionInterface {
 
     get filterType(): FilterType {
         return this._filterType;
+    }
+
+    /** A player walked in to the room they were looking in: from now on this space says where they are. */
+    public applyAndGetUpdatedPlace(client: Socket): {
+        changedFields: string[];
+        partialSpaceUser: PartialSpaceUser;
+    } | null {
+        const spaceUser = this._localConnectedUserWithSpaceUser.get(client);
+        if (!spaceUser) {
+            // Still joining: it joins with the place it has now
+            return null;
+        }
+        const place = placeOf(client.getUserData());
+        spaceUser.playUri = place.playUri;
+        spaceUser.roomName = place.roomName;
+        return {
+            changedFields: ["playUri", "roomName"],
+            partialSpaceUser: SpaceUser.fromPartial({ spaceUserId: spaceUser.spaceUserId, ...place }),
+        };
     }
 
     public applyAndGetUpdatedFieldsForUserFromSetPlayerDetails(

@@ -36,6 +36,7 @@ import type {
     UpdateSpaceUserMessage,
     UserMovesMessage,
     VariableMessage,
+    WalkInMessage,
     Zone as ProtoZone,
     PublicEvent,
     PrivateEvent,
@@ -269,6 +270,14 @@ export class SocketManager {
         // update position in the world
         room.updatePosition(user, ProtobufUtils.toPointInterface(position));
         //room.setViewport(client, client.viewport);
+    }
+
+    /** A player who was only looking in walks in, at the spot where their avatar appears. */
+    handleWalkInMessage(room: GameRoom, user: User, walkInMessage: WalkInMessage) {
+        if (walkInMessage.position === undefined) {
+            throw new Error("Position not found in message");
+        }
+        room.walkIn(user, ProtobufUtils.toPointInterface(walkInMessage.position));
     }
 
     handleSetPlayerDetails(room: GameRoom, user: User, playerDetailsMessage: SetPlayerDetailsMessage) {
@@ -1350,7 +1359,7 @@ export class SocketManager {
         const roomsList: RoomDescription[] = [];
 
         for (const room of this.resolvedRooms.values()) {
-            roomsList.push(describeRoom(room.roomUrl, room.getUsers().values()));
+            roomsList.push(describeRoom(room.roomUrl, room.getUsersInside()));
         }
 
         return {
@@ -1361,13 +1370,13 @@ export class SocketManager {
     handleAskPositionMessage(room: GameRoom, user: User, askPositionMessage: AskPositionMessage) {
         if (room) {
             // A specific avatar of that account when one is asked for (another tab or device of the same person),
-            // else the first one found.
+            // else the first one found. Someone who only looks in stands nowhere.
             const avatar =
                 askPositionMessage.userId !== undefined ? room.getUserById(askPositionMessage.userId) : undefined;
             const userToJoin =
-                avatar && avatar.uuid === askPositionMessage.userIdentifier
+                avatar && avatar.uuid === askPositionMessage.userIdentifier && !avatar.lookingIn
                     ? avatar
-                    : room.getUserByUuid(askPositionMessage.userIdentifier);
+                    : [...room.getUsersByUuid(askPositionMessage.userIdentifier)].find((found) => !found.lookingIn);
             const position = userToJoin?.getPosition();
             if (position && askPositionMessage.askType === AskPositionMessage_AskType.MOVE) {
                 user.write({

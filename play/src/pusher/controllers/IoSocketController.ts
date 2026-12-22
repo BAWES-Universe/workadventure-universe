@@ -268,6 +268,11 @@ export class IoSocketController {
                                 .string()
                                 .optional()
                                 .transform((val) => val === "true"),
+                            // The player only looks in: they get the room but are not in it until they walk in
+                            lookingIn: z
+                                .string()
+                                .optional()
+                                .transform((val) => val === "true"),
                         })
                     );
 
@@ -524,6 +529,7 @@ export class IoSocketController {
                             batchTimeout: null,
                             backConnection: undefined,
                             callOnly: query.callOnly || undefined,
+                            lookingIn: query.lookingIn || undefined,
                             listenedZones: new Set<string>(),
                             pusherRoom: undefined,
                             spaces: new Set<SpaceName>(),
@@ -766,6 +772,10 @@ export class IoSocketController {
                         switch (message.message.$case) {
                             case "viewportMessage": {
                                 socketManager.handleViewport(socket, message.message.viewportMessage);
+                                break;
+                            }
+                            case "walkInMessage": {
+                                socketManager.handleWalkIn(socket, message.message.walkInMessage);
                                 break;
                             }
                             case "userMovesMessage": {

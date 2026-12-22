@@ -49,6 +49,7 @@ import type {
     UpdateSpaceUserMessage,
     UserMovesMessage,
     ViewportMessage,
+    WalkInMessage,
 } from "@workadventure/messages";
 import {
     FilterType as FilterTypeValue,
@@ -315,6 +316,7 @@ export class SocketManager implements ZoneEventListener {
                 userRoomToken: socketData.userRoomToken ?? "", // TODO: turn this into an optional field
                 lastCommandId: socketData.lastCommandId ?? "", // TODO: turn this into an optional field
                 chatID: socketData.chatID,
+                lookingIn: socketData.lookingIn === true,
             };
 
             debug("Calling joinRoom '" + socketData.roomId + "'");
@@ -724,6 +726,27 @@ export class SocketManager implements ZoneEventListener {
 
         // Now, we need to listen to the correct viewport.
         this.handleViewport(client, viewport);
+    }
+
+    /**
+     * A player who was only looking in walks in: the back puts them in the room, and the people lists learn where they
+     * are.
+     */
+    handleWalkIn(client: Socket, walkInMessage: WalkInMessage): void {
+        const socketData = client.getUserData();
+        if (!socketData.lookingIn) {
+            return;
+        }
+        socketData.lookingIn = undefined;
+        this.forwardMessageToBack(client, { $case: "walkInMessage", walkInMessage });
+        this.friendsPresence.walkedIn(client);
+
+        for (const spaceName of socketData.spaces) {
+            const changed = this.spaces.get(spaceName)?.applyAndGetUpdatedPlace(client);
+            if (changed) {
+                this.spaces.get(spaceName)?.forwarder.updateUser(changed.partialSpaceUser, changed.changedFields);
+            }
+        }
     }
 
     onGroupUsersUpdated(group: GroupDescriptor, listener: Socket): void {
