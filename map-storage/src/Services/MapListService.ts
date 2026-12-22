@@ -61,6 +61,9 @@ export class MapListService {
     private readonly repairs = new Map<string, { domain: string; domainsByPath: Map<string, string> }>();
 
     public static readonly CACHE_NAME = "__cache.json";
+    // A queued repair is retried without waiting for someone to read the list: other processes read it too.
+    private static readonly REPAIR_RETRY_MS = 30_000;
+    private retryTimer?: ReturnType<typeof setTimeout>;
 
     private static maxReadLimit = pLimit(MAX_SIMULTANEOUS_FS_READS);
 
@@ -161,6 +164,15 @@ export class MapListService {
         const results = await Promise.allSettled(
             [...this.repairs.values()].map(({ domain }) => this.readCacheFile(domain))
         );
+        // The next process knows nothing of these repairs. Without the stale list, it rebuilds one from the files.
+        await Promise.all(
+            [...this.repairs.keys()].map((key) =>
+                this.fileSystem.deleteFiles(key).catch((error: unknown) => {
+                    console.error("Could not discard the out-of-date map list", key, error);
+                    Sentry.captureException(error);
+                })
+            )
+        );
         // A final repair can itself start a notification. Finish those requests before process exit.
         await this.webHookService.drain();
         for (const result of results) {
@@ -178,9 +190,25 @@ export class MapListService {
             for (const removed of removedKeys) {
                 if (removed.startsWith(prefix)) repair.domainsByPath.set(removed.slice(prefix.length), domain);
             }
-            if (repair.domainsByPath.size) this.repairs.set(key, repair);
+            if (repair.domainsByPath.size) {
+                this.repairs.set(key, repair);
+                this.retryRepairsLater();
+            }
             return Promise.resolve();
         });
+    }
+
+    private retryRepairsLater(): void {
+        if (this.retryTimer) return;
+        this.retryTimer = setTimeout(() => {
+            this.retryTimer = undefined;
+            Promise.allSettled([...this.repairs.values()].map(({ domain }) => this.readCacheFile(domain)))
+                .then(() => {
+                    if (this.repairs.size) this.retryRepairsLater();
+                })
+                .catch((error) => console.error(error));
+        }, MapListService.REPAIR_RETRY_MS);
+        this.retryTimer.unref?.();
     }
 
     private refresh(domain: string, path: string, update: () => Promise<void>): Promise<void> {
@@ -194,6 +222,7 @@ export class MapListService {
             } catch (error) {
                 repair.domainsByPath.set(path, domain);
                 this.repairs.set(key, repair);
+                this.retryRepairsLater();
                 throw error;
             }
         });

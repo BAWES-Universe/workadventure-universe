@@ -1,0 +1,127 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { mapsManager } from "../MapsManager";
+import { FileNotFoundError } from "../Upload/FileNotFoundError";
+import { fileSystem } from "../fileSystem";
+import type { FileSystemInterface } from "../Upload/FileSystemInterface";
+
+vi.hoisted(() => {
+    process.env.API_URL = "localhost:50051";
+    process.env.PUSHER_URL = "http://localhost";
+    process.env.MAP_STORAGE_API_TOKEN = "test";
+    process.env.USE_DOMAIN_NAME_IN_PATH = "false";
+});
+
+const key = "universe/world/room/map.wam";
+const initial = JSON.stringify({ version: "2.0.0", mapUrl: "map.tmj", entities: {}, areas: [], entityCollections: [] });
+const chair = (x: number) => ({ x, y: 20, prefabRef: { collectionName: "Furniture", id: "chair" } });
+
+// A versioned store that refuses a stale write, as S3 does with If-Match.
+let stored: string | undefined;
+let etag: number;
+let copies: Map<string, string>;
+
+/** The old container of a deploy, or a restore: writes the file behind this process's back. */
+function otherWriter(change: Record<string, unknown>) {
+    stored = JSON.stringify({ ...(JSON.parse(stored ?? initial) as object), ...change });
+    etag++;
+}
+
+async function place(id: string, x = 10) {
+    const map = await mapsManager.getOrLoadGameMap(key);
+    await mapsManager.executeCommand(key, "localhost", {
+        commandId: "place-" + id,
+        execute: () => {
+            const wam = map.getWam();
+            if (!wam) throw new Error("Missing WAM");
+            wam.entities[id] = chair(x);
+            return Promise.resolve(undefined);
+        },
+    });
+}
+
+const saved = () => JSON.parse(stored ?? "{}") as { entities: Record<string, unknown> };
+const inMemory = () => mapsManager.getGameMap(key)?.getWam()?.entities;
+
+describe("a map file written by another writer", () => {
+    beforeEach(() => {
+        vi.useFakeTimers();
+        stored = initial;
+        etag = 0;
+        copies = new Map();
+        const store: FileSystemInterface = fileSystem;
+        vi.spyOn(store, "readFileAsString").mockImplementation((_path, version) => {
+            if (stored === undefined) return Promise.reject(new FileNotFoundError("gone"));
+            if (version) version.etag = String(etag);
+            return Promise.resolve(stored);
+        });
+        vi.spyOn(store, "writeStringAsFile").mockImplementation((_path, content, version) => {
+            if (version && (stored === undefined || version.etag !== String(etag))) {
+                return Promise.reject(Object.assign(new Error("stale"), { $metadata: { httpStatusCode: 412 } }));
+            }
+            stored = content;
+            etag++;
+            if (version) version.etag = String(etag);
+            return Promise.resolve();
+        });
+        vi.spyOn(fileSystem, "writeStringAsFileIfAbsent").mockImplementation((path, content) => {
+            copies.set(path, content);
+            return Promise.resolve(true);
+        });
+        vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        vi.spyOn(console, "error").mockImplementation(() => undefined);
+    });
+
+    afterEach(() => {
+        mapsManager.clearAfterUpload(key);
+        vi.restoreAllMocks();
+        vi.useRealTimers();
+    });
+
+    it("keeps both sets of changes and goes on saving later edits", async () => {
+        await place("first");
+        otherWriter({ entities: { peer: chair(1) } });
+        await vi.advanceTimersByTimeAsync(15_000);
+        expect(Object.keys(saved().entities).sort()).toEqual(["first", "peer"]);
+        expect(Object.keys(inMemory() ?? {}).sort()).toEqual(["first", "peer"]);
+
+        await place("later");
+        await vi.advanceTimersByTimeAsync(15_000);
+        expect(Object.keys(saved().entities).sort()).toEqual(["first", "later", "peer"]);
+        expect(copies.size).toBe(0);
+    });
+
+    it("finishes the shutdown save after another writer changed the file", async () => {
+        await place("first");
+        otherWriter({ entities: { peer: chair(1) } });
+        await mapsManager.flushLoadedMaps();
+        expect(Object.keys(saved().entities).sort()).toEqual(["first", "peer"]);
+    });
+
+    it("keeps a copy of their version when both changed the same object", async () => {
+        await place("desk", 10);
+        otherWriter({ entities: { desk: chair(99) } });
+        const theirs = stored;
+        await mapsManager.flushLoadedMaps();
+        expect(saved().entities.desk).toEqual(chair(10));
+        expect([...copies]).toEqual([[expect.stringMatching(/map\.wam\.replaced-[0-9a-f]{12}\.bak$/), theirs]]);
+    });
+
+    it("does not bring back a removed file, and keeps the unsaved copy beside it", async () => {
+        await place("first");
+        stored = undefined;
+        await vi.advanceTimersByTimeAsync(30_000);
+        expect(stored).toBeUndefined();
+        expect(mapsManager.getGameMap(key)).toBeUndefined();
+        expect([...copies.keys()]).toEqual([expect.stringMatching(/\.unsaved-[0-9a-f]{12}\.bak$/)]);
+    });
+
+    it("shows another writer's save to readers of a map that was not edited", async () => {
+        await mapsManager.getOrLoadGameMap(key);
+        otherWriter({ entities: { peer: chair(1) } });
+        await vi.advanceTimersByTimeAsync(15_000);
+        mapsManager.refreshFromStore(key);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(inMemory()).toEqual({ peer: chair(1) });
+        expect(fileSystem.writeStringAsFile).not.toHaveBeenCalled();
+    });
+});

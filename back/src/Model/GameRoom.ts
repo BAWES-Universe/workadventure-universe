@@ -81,6 +81,19 @@ import type { PointInterface } from "./Websocket/PointInterface";
 export type ConnectCallback = (user: User, group: Group) => void;
 export type DisconnectCallback = (user: User, group: Group) => void;
 
+/**
+ * Map storage cannot hold a file for every address: a name with "..", or one that would change the path. Orbit opens
+ * such a room on its base map for good, so there is no WAM to wait for. The same rule as Orbit's.
+ */
+function canHaveWam(roomUrl: string): boolean {
+    try {
+        const [at, ...names] = new URL(roomUrl).pathname.split("/").filter(Boolean).map(decodeURIComponent);
+        return at !== "@" || !names.some((name) => name.includes("..") || /[\\/#?%\t\r\n]/.test(name));
+    } catch {
+        return true;
+    }
+}
+
 export class GameRoom implements BrothersFinder {
     public readonly id: string;
     // Users, sorted by ID
@@ -218,7 +231,8 @@ export class GameRoom implements BrothersFinder {
             ADMIN_API_URL &&
             (PUBLIC_MAP_STORAGE_URL || INTERNAL_MAP_STORAGE_URL) &&
             this._roomGroup &&
-            !this._wamUrl
+            !this._wamUrl &&
+            canHaveWam(this._roomUrl)
         );
     }
 
@@ -249,6 +263,13 @@ export class GameRoom implements BrothersFinder {
                 void this.recoverWamIfMissing()
                     ?.catch((error) => console.warn("Could not restore the room's WAM", error))
                     .finally(() => {
+                        // Still closed after the first 90 seconds: someone has to hear about it.
+                        if (attempt === 6 && this.mayHaveMissingWam()) {
+                            Sentry.captureMessage("A room has no WAM address: its restricted areas stay closed", {
+                                level: "error",
+                                extra: { roomUrl: this._roomUrl },
+                            });
+                        }
                         // The room may have emptied and been occupied again while the read ran.
                         if (this.wamRetryTimer !== timer) return;
                         this.wamRetryTimer = undefined;

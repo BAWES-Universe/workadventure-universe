@@ -290,3 +290,40 @@ describe("repairing a failed map list refresh", () => {
         expect(callWebHook).toHaveBeenCalledWith("host", "room.wam", "delete");
     });
 });
+
+describe("a map list that could not be updated", () => {
+    const wam = { version: "2.0.0", mapUrl: "new.tmj", areas: [], entities: {}, entityCollections: [] };
+    const storage = () => {
+        const cache = JSON.stringify({ version: WAMVersionHash, maps: {} });
+        return {
+            readFileAsString: (path: string) => Promise.resolve(path === "room.wam" ? JSON.stringify(wam) : cache),
+            writeStringAsFile: vi.fn().mockRejectedValue(new Error("offline")),
+            deleteFiles: vi.fn().mockResolvedValue(undefined),
+        };
+    };
+
+    it("is discarded at shutdown, so the next process rebuilds it from the files", async () => {
+        vi.spyOn(console, "error").mockImplementation(() => undefined);
+        const store = storage();
+        const service = new MapListService(store as unknown as FileSystemInterface, new WebHookService(undefined));
+        await expect(service.updateWAMFileInCache("host", "room.wam", wam)).rejects.toThrow("offline");
+        await expect(service.drain()).rejects.toThrow("Could not repair");
+        expect(store.deleteFiles).toHaveBeenCalledWith(MapListService.CACHE_NAME);
+    });
+
+    it("is repaired later without waiting for anyone to read it", async () => {
+        vi.useFakeTimers();
+        try {
+            vi.spyOn(console, "error").mockImplementation(() => undefined);
+            const store = storage();
+            const service = new MapListService(store as unknown as FileSystemInterface, new WebHookService(undefined));
+            await expect(service.updateWAMFileInCache("host", "room.wam", wam)).rejects.toThrow("offline");
+            store.writeStringAsFile.mockResolvedValue(undefined);
+            await vi.advanceTimersByTimeAsync(30_000);
+            expect(store.writeStringAsFile).toHaveBeenCalledTimes(2);
+            expect(store.writeStringAsFile.mock.calls[1][1]).toContain("new.tmj");
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+});

@@ -452,6 +452,40 @@ describe("GameRoom after a map-storage restart", () => {
         expect(details).toHaveBeenCalledTimes(1);
     });
 
+    it("leaves a room on an address map storage cannot hold open on its base map", async () => {
+        const manager = new SocketManager();
+        const details = vi.spyOn(adminApi, "fetchMapDetails").mockResolvedValue(bare);
+        const unsupported = "https://play.example.test/@/acme/old..name/lobby";
+        const room = await manager.getOrCreateRoom(unsupported);
+        const policy = await room.getAreaSpacePolicyFor({ uuid: "visitor", tags: [], canEdit: false });
+        expect(policy.areaSpacesUnknown).toBe(false);
+        expect(await manager.getOrCreateRoom(unsupported)).toBe(room);
+        expect(details).toHaveBeenCalledTimes(1);
+    });
+
+    it("does not hold a lookup of a running room for slow storage, and still recovers it", async () => {
+        vi.useFakeTimers();
+        const manager = new SocketManager();
+        let answer!: (details: typeof restored) => void;
+        vi.spyOn(adminApi, "fetchMapDetails")
+            .mockResolvedValueOnce(bare)
+            .mockReturnValue(
+                new Promise((resolve) => {
+                    answer = resolve;
+                })
+            );
+        vi.spyOn(mapFetcher, "fetchWamFile").mockResolvedValue(wam);
+        const room = await manager.getOrCreateRoom(roomId);
+        const found = vi.fn();
+        const lookup = manager.getOrCreateRoom(roomId).then(found);
+        await vi.advanceTimersByTimeAsync(2_000);
+        expect(found).toHaveBeenCalledWith(room);
+        answer(restored);
+        await lookup;
+        await vi.advanceTimersByTimeAsync(0);
+        expect(room.wamUrl).toBe(restored.wamUrl);
+    });
+
     it("leaves a bare start or sign-in map alone", async () => {
         const manager = new SocketManager();
         const details = vi.spyOn(adminApi, "fetchMapDetails").mockResolvedValue({ ...bare, group: null });

@@ -34,6 +34,32 @@ export function checkWam(fileSystem: FileSystemInterface) {
     };
 }
 
+/** A room's WAM: the editor copy while there is one, else the file. */
+export function serveWam(
+    fileSystem: FileSystemInterface,
+    editorCopy: (key: string) => object | undefined
+): (req: Request, res: Response, next: NextFunction) => void {
+    return (req, res, next) => {
+        // The same key as the file, the map list and uploads: the forwarded host first.
+        const key = mapPath(req.path, req);
+
+        // Let's disable any kind of cache (we allow for a 5 seconds cache just to avoid spamming the server and
+        // to allow a CDN to take over the load). 5 seconds is ok, because it is lower than the 30 seconds of
+        // the command queue.
+        res.setHeader("Cache-Control", "max-age=5");
+
+        // Maybe the map is already in memory (in case this map is edited by the current map storage)
+        const wam = editorCopy(key);
+        if (wam) {
+            res.send(wam);
+        } else {
+            // Let's load the map, but do not put it in memory (because it might become outdated if another
+            // map-storage changes the map)
+            fileSystem.serveStaticFile(key, res, next);
+        }
+    };
+}
+
 export function proxyFiles(fileSystem: FileSystemInterface) {
     return (req: Request, res: Response, next: NextFunction) => {
         const unescapedPath = decodeURIComponent(req.path.replace(/\+/g, " "));

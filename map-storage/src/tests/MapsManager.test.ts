@@ -45,6 +45,7 @@ describe("saving loaded maps", () => {
             stored = args[1];
             return Promise.resolve();
         });
+        vi.spyOn(fileSystem, "writeStringAsFileIfAbsent").mockResolvedValue(true);
         vi.spyOn(console, "error").mockImplementation(() => undefined);
     });
 

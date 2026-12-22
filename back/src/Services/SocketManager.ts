@@ -95,6 +95,9 @@ function emitZoneMessage(subMessage: SubToPusherRoomMessage, socket: RoomSocket)
     socket.write(batchMessage);
 }
 
+// How long a lookup waits for a room's missing WAM before going on without it.
+const WAM_RECOVERY_WAIT_MS = 2_000;
+
 export class SocketManager {
     /**
      * Helper to generate a SubToPusherRoomMessage zoneMessage
@@ -324,8 +327,16 @@ export class SocketManager {
         // check in case the last user left and the room was removed while waiting for storage.
         const recovery = this.resolvedRooms.get(roomId)?.recoverWamIfMissing();
         if (recovery) {
-            // Failure to restore an overlay must not block access to an already running room.
-            await recovery.catch((error) => console.warn("Could not restore the room's WAM", error));
+            // Failure to restore an overlay must not block access to an already running room. Nor may a slow
+            // store: recovery goes on by itself and tells everyone in the room when it succeeds.
+            let timer: ReturnType<typeof setTimeout> | undefined;
+            await Promise.race([
+                recovery.catch((error) => console.warn("Could not restore the room's WAM", error)),
+                new Promise<void>((resolve) => {
+                    timer = setTimeout(resolve, WAM_RECOVERY_WAIT_MS);
+                }),
+            ]);
+            clearTimeout(timer);
         }
         //check and create new room
         let roomPromise = this.roomsPromises.get(roomId);
