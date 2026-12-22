@@ -16,6 +16,7 @@ const login: DeepPartial<Translation["login"]> = {
     privacyPolicy: "politica sulla privacy",
     cookiePolicy: "politica sui cookie",
     continue: "Continua",
+    hint: "Tutti nella stanza vedono questo nome sopra il tuo avatar.",
 };
 
 export default login;

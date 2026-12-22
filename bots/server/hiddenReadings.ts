@@ -175,6 +175,8 @@ function hiddenBetweenDifferencesIgnoringBlanks(shows: string, other: string): s
     while (tail < most - head && bareShows[bareShows.length - 1 - tail] === bareOther[bareOther.length - 1 - tail]) tail++;
     const from = head;
     const to = bareShows.length - tail;
+    // nothing of its own between the two ends (the other only holds more): it stays as it is
+    if (from >= to) return shows;
     // the places of those characters in `shows`
     let start = shows.length;
     let end = shows.length;

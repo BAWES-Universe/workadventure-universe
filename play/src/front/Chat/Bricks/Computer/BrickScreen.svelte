@@ -8,8 +8,15 @@
     import PanelHeader from "../../../Components/MapEditor/EditMode/PanelHeader.svelte";
     import PageButton from "../../../external-modules/bots/components/page/PageButton.svelte";
     import { warningMessageStore } from "../../../Stores/ErrorStore";
-    import { brickComputerAction, brickComputers, brickTakeOver, followBrickComputer } from "./BrickComputerStore";
-    import { canWatch, holdsComputer, personHasScreen, sentenceStart } from "./BrickComputer";
+    import {
+        brickComputerAction,
+        brickComputers,
+        brickTakeOver,
+        followBrickComputer,
+        loadBrickComputer,
+    } from "./BrickComputerStore";
+    import { canWatch, holdsComputer, jobsStopEnds, personHasScreen, sentenceStart } from "./BrickComputer";
+    import { checkStopped, stopTroubleWords } from "./EndComputerJobs";
     import { askToEnd } from "./OpenComputerJobs";
     import type { BrickRef } from "./BrickScreenStore";
     import BrickScreenView from "./BrickScreenView.svelte";
@@ -30,20 +37,20 @@
 
     let busy = false;
     // What the tap that is on its way is: its button says so while it goes ("Getting it ready…"), and a restart shows the screen as restarting at once
-    let acting: "take-over" | "anyway" | "restart" | null = null;
+    let acting: "take-over" | "anyway" | "restart" | "stop" | null = null;
     // "Not now" on the block: back to watching, the job keeps waiting for the person. The block comes back with the next tap of Take over
-    let notNow = false;
+    let dismissedFor: string | undefined;
     $: restarting = check?.state === "restarting" || acting === "restart";
     $: blocked = check?.state === "blocked" && !restarting;
-    $: if (!blocked) notNow = false;
-    $: showBlock = blocked && !notNow;
+    $: if (!blocked || job?.id !== dismissedFor) dismissedFor = undefined;
+    $: showBlock = blocked && !dismissedFor;
     // Set when this screen goes away: what an action of it answers after that is nobody's to close or change
     let gone = false;
     onDestroy(() => {
         gone = true;
     });
     // The person tapped "Fill in my details" for what Brick named: once Brick has put it in, the tray says so
-    let tapped = false;
+    let filledFor: string | undefined;
     // Each new request for details is a round: the first sight of it, or the same words seen again after a gap, or other
     // words. A tap covers the round it was made in, so the next request needs its own tap, even when a read missed the gap
     // between them or the answer to the tap came after it.
@@ -56,7 +63,7 @@
         lastKey = key;
     }
     $: noteReady(readyKey);
-    $: if (tapped && readyKey && tappedRound !== round) tapped = false;
+    $: if (filledFor && (filledFor !== job?.id || (readyKey && tappedRound !== round))) filledFor = undefined;
 
     // The computer's own page opens the screen (see BrickScreenView); this page only follows what the job is doing
     onMount(() => followBrickComputer(brick.id));
@@ -64,9 +71,15 @@
     // Take over, take over anyway, or restart first: Orbit asks the person when something is still running, which is no failure
     function takeOverAction(how: "take-over" | "take-over-anyway" | "restart") {
         if (busy) return;
+        // Repeating Take over while the screen is returning can take it right back after the return.
+        // Refresh the view only. A later, deliberate tap on a settled screen can request control.
+        if (how === "take-over" && view?.screenChangingHands) {
+            void loadBrickComputer(brick.id);
+            return;
+        }
         busy = true;
         acting = how === "take-over" ? "take-over" : how === "restart" ? "restart" : "anyway";
-        notNow = false;
+        dismissedFor = undefined;
         const brickAtTap = brick.id;
         void brickTakeOver(brick.id, how)
             .then((result) => {
@@ -84,6 +97,49 @@
             });
     }
 
+    // A Stop that is on its way (#2252): the screen says so ("Stopping…") instead of going blank when the job ends under it
+    $: stopping = acting === "stop";
+    // A Stop that could not be confirmed: the screen stays, says why, and offers to check again. Cleared by the next Stop or a check that finds it stopped
+    let stopTrouble: "going" | "unknown" | null = null;
+    let checking = false;
+    // The jobs the Stop was for, as the person saw them at the tap: what a check looks for
+    let stopNamed: string[] = [];
+    // Closes once, whichever way it is found out that the jobs are gone (the answer to the tap, a read of the computer, or a check)
+    let closed = false;
+    function closeStopped(brickAtTap: string) {
+        if (closed || gone || brick.id !== brickAtTap) return;
+        closed = true;
+        onClose();
+    }
+    // The jobs went while a Stop was on its way, or while its trouble is shown: that is the confirmation, so the screen closes without another tap
+    // Judged on the jobs the tap named: other jobs that began since may still run, and they were never part of this Stop
+    $: namedLeft = view ? jobsStopEnds(view).filter((each) => stopNamed.includes(each.id)).length : -1;
+    $: if (
+        (stopping || stopTrouble) &&
+        view &&
+        (stopNamed.length > 0 ? namedLeft === 0 : jobsStopEnds(view).length === 0)
+    )
+        closeStopped(brick.id);
+
+    // Counts the Stops tapped on this screen: a check that was started for an earlier Stop says nothing about a newer one
+    let stopRun = 0;
+    function checkAgain() {
+        if (checking) return;
+        const brickAtTap = brick.id;
+        const runAtTap = stopRun;
+        checking = true;
+        void checkStopped(brickAtTap, stopNamed)
+            .then((result) => {
+                if (gone || brick.id !== brickAtTap || runAtTap !== stopRun) return;
+                if (result === "stopped") closeStopped(brickAtTap);
+                else stopTrouble = result;
+            })
+            .catch((error) => console.error(error))
+            .finally(() => {
+                checking = false;
+            });
+    }
+
     function act(action: "stop" | "hand-back" | "fill-details") {
         if (busy) return;
         // Stop ends every job on the computer (asking first when that is several): the screen closes once something has ended
@@ -91,10 +147,30 @@
             const brickAtTap = brick.id;
             // Pending until the request is over, whatever came of it (a question hands the next tap to its sheet): a second tap never sends a second Stop
             busy = true;
-            void askToEnd(brick, { stop: true }, () => {
-                if (!gone && brick.id === brickAtTap) onClose();
-            }).finally(() => {
+            acting = "stop";
+            stopRun += 1;
+            closed = false;
+            stopTrouble = null;
+            stopNamed = jobsStopEnds(view).map((each) => each.id);
+            // What a Stop (or the sheet it opened, or a check from that sheet) answers later belongs to this tap only: after another tap it says nothing
+            const runAtTap = stopRun;
+            void askToEnd(
+                brick,
+                { stop: true },
+                () => {
+                    if (runAtTap === stopRun) closeStopped(brickAtTap);
+                },
+                (why) => {
+                    // Watch already found the jobs gone and closed: the Stop that came to nothing afterwards has nothing left to tell
+                    if (closed) return;
+                    if (!gone && brick.id === brickAtTap && runAtTap !== stopRun) return;
+                    if (!gone && brick.id === brickAtTap) stopTrouble = why;
+                    // The screen went away before the answer: nobody is looking at it, so the person hears it as a notice
+                    else warningMessageStore.addWarningMessage(stopTroubleWords($LL, why));
+                }
+            ).finally(() => {
                 busy = false;
+                acting = null;
             });
             return;
         }
@@ -104,6 +180,7 @@
             action === "fill-details" && job?.ready ? { what: job.ready.what, where: job.ready.where } : undefined;
         // The round the tap was made in, kept now: the answer can come after a read has moved on to another request
         const roundAtTap = round;
+        const jobAtTap = job?.id;
         // And the Brick it was made for: an answer after this screen went away, or turned to another Brick, closes nothing there
         const brickAtTap = brick.id;
         brickComputerAction(brick.id, action, shown)
@@ -113,10 +190,11 @@
                     return;
                 }
                 if (!ok) warningMessageStore.addWarningMessage($LL.chat.brick.computer.failed());
+                else if (job?.id !== jobAtTap) return;
                 else if (action === "fill-details") {
-                    tapped = true;
+                    filledFor = jobAtTap;
                     tappedRound = roundAtTap;
-                } else if (action === "hand-back") tapped = false;
+                } else if (action === "hand-back") filledFor = undefined;
             })
             .catch((error) => console.error(error))
             .finally(() => {
@@ -146,18 +224,28 @@
                 <span>{$LL.chat.brick.computer.restartingLine({ name: brick.name })}</span>
             </div>
         {:else if watching}
-            <BrickScreenView
-                brickId={brick.id}
-                title={$LL.chat.brick.computer.machine({ name: brick.name })}
-                {inControl}
-                active={watching}
-            />
+            <!-- A ticket or frame from a previous attempt cannot supply the new one, even when both have the same title.
+                 Keep the outer screen mounted so a Stop still refers to exactly the jobs the person named. -->
+            {#key job?.id}
+                <BrickScreenView
+                    brickId={brick.id}
+                    title={$LL.chat.brick.computer.machine({ name: brick.name })}
+                    {inControl}
+                    active={watching}
+                />
+            {/key}
+        {:else if stopping}
+            <!-- The job ended under the Stop that is on its way: never a blank screen, the person is told what is happening -->
+            <div class="bs-msg" role="status" data-testid="brickScreenStopping">
+                <span class="bs-spin"><IconLoader2 font-size="26" /></span>
+                <span>{$LL.chat.brick.computer.stopping()}</span>
+            </div>
         {:else}
             <p class="bs-none" data-testid="brickScreenNone">{$LL.chat.brick.computer.screenNone()}</p>
         {/if}
     </div>
 
-    {#if inControl && job?.ready && !tapped}
+    {#if inControl && job?.ready && !filledFor}
         <div class="bs-tray" data-testid="brickScreenReady">
             <span class="bs-ic"><IconId font-size="22" /></span>
             <span class="bs-tx"
@@ -183,7 +271,7 @@
             <span class="bs-h">{$LL.chat.brick.computer.lastStepYours()}</span>
             <span class="bs-l">{$LL.chat.brick.computer.lastStepLine({ name: brick.name })}</span>
         </div>
-    {:else if inControl && tapped && !job?.ready}
+    {:else if inControl && filledFor && !job?.ready}
         <div class="bs-tray" data-testid="brickScreenFilled">
             <span class="bs-ic ok"><IconCircleCheck font-size="22" /></span>
             <span class="bs-tx"
@@ -227,7 +315,7 @@
                             class="bs-quiet"
                             disabled={busy}
                             data-testid="brickScreenNotNow"
-                            on:click={() => (notNow = true)}>{$LL.chat.brick.computer.notNow()}</button
+                            on:click={() => (dismissedFor = job?.id)}>{$LL.chat.brick.computer.notNow()}</button
                         >
                         <button
                             type="button"
@@ -244,7 +332,7 @@
                         class="bs-quiet"
                         disabled={busy}
                         data-testid="brickScreenNotNow"
-                        on:click={() => (notNow = true)}>{$LL.chat.brick.computer.notNow()}</button
+                        on:click={() => (dismissedFor = job?.id)}>{$LL.chat.brick.computer.notNow()}</button
                     >
                     <button
                         type="button"
@@ -265,6 +353,37 @@
                         ? $LL.chat.brick.computer.screenControlRunningLine({ name: brick.name })
                         : $LL.chat.brick.computer.screenControlLine({ name: brick.name })}
                 </p>
+            {/if}
+            {#if stopTrouble}
+                <!-- The Stop could not be confirmed: the screen stays, says what is known, and offers to check again -->
+                <div class="bs-tray bs-block" role="alert" data-testid="brickScreenStopTrouble">
+                    <span class="bs-ic warn"><IconAlertTriangle font-size="22" /></span>
+                    <span class="bs-tx"
+                        ><span class="bs-h"
+                            >{stopTrouble === "going"
+                                ? $LL.chat.brick.computer.stopGoingTitle()
+                                : $LL.chat.brick.computer.stopUnsureTitle()}</span
+                        ><span class="bs-l"
+                            >{stopTrouble === "going"
+                                ? $LL.chat.brick.computer.stopGoingLine()
+                                : $LL.chat.brick.computer.stopUnsureLine({ name: brick.name })}</span
+                        ></span
+                    >
+                </div>
+                <button
+                    type="button"
+                    class="bs-quiet"
+                    disabled={checking}
+                    data-testid="brickScreenStopCheck"
+                    on:click={checkAgain}
+                    >{checking ? $LL.chat.brick.computer.checking() : $LL.chat.brick.computer.checkAgain()}</button
+                >
+            {/if}
+            {#if stopping && !holdsComputer(job)}
+                <div class="bs-now" role="status" data-testid="brickScreenStoppingNow">
+                    <span class="bs-spin"><IconLoader2 font-size="22" /></span>
+                    <span class="bs-tx"><span class="bs-h">{$LL.chat.brick.computer.stopping()}</span></span>
+                </div>
             {/if}
             {#if !inControl && holdsComputer(job)}
                 <div class="bs-now" data-testid="brickScreenNow">
@@ -288,7 +407,11 @@
                     >
                 {:else if holdsComputer(job)}
                     <PageButton tall disabled={busy} testId="brickScreenStop" on:click={() => act("stop")}
-                        >{$LL.chat.brick.computer.stop()}</PageButton
+                        >{stopping
+                            ? $LL.chat.brick.computer.stopping()
+                            : stopTrouble
+                            ? $LL.chat.brick.computer.stopAgain()
+                            : $LL.chat.brick.computer.stop()}</PageButton
                     >
                     <button
                         type="button"

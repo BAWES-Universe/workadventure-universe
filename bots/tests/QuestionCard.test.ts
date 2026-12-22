@@ -259,4 +259,19 @@ describe('a question card hides a code before it clips the words', () => {
             for (const text of [asQuestion.asked.question, asLabel.asked.choices[0].label, asLine.asked.choices[0].line ?? '']) expect(text, JSON.stringify(said.slice(0, 60))).not.toMatch(/ghp_|12 ?34567890|abcdefghij/);
         }
     });
+    it('keeps the words after a marker the readings disagree about, with no [hidden] where there is no secret (CodeRabbit on #2240)', () => {
+        for (const glyph of ['\ue000', '\ue002']) {
+            for (const said of [`Hello [get_${glyph}2] there`, `Hello [get_${glyph}2] there and more words`]) {
+                const asQuestion = readQuestion({ question: said, choices: [{ label: 'Yes' }, { label: 'No' }] });
+                const asLabel = readQuestion({ question: 'Which?', choices: [{ label: said }, { label: 'No' }] });
+                const asLine = readQuestion({ question: 'Which?', choices: [{ label: 'Yes', line: said }, { label: 'No' }] });
+                expect(asQuestion.ok && asLabel.ok && asLine.ok, said).toBe(true);
+                if (!asQuestion.ok || !asLabel.ok || !asLine.ok) continue;
+                for (const text of [asQuestion.asked.question, asLabel.asked.choices[0].label, asLine.asked.choices[0].line ?? '']) {
+                    expect(text, JSON.stringify(said)).not.toContain('[hidden]');
+                    expect(text, JSON.stringify(said)).toContain('there');
+                }
+            }
+        }
+    });
 });
