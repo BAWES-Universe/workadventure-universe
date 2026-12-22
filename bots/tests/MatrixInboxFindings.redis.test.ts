@@ -73,6 +73,21 @@ describe.runIf(!!URL)('the durable inbox, CodeRabbit pass on #2114 (a real Redis
     };
     const stateOf = (id: string) => client.get(`matrix:event:${id}`);
 
+    it('says an event has an outcome of its own once it is admitted or handled, and not one never kept or taken back (#2248)', async () => {
+        const inbox = inboxOn();
+        const id = fresh('holds');
+        expect(await inbox.holds!(id)).toBe(false);
+        const taken = (await inbox.take(id, message(id))) as InboxEntry;
+        expect(await inbox.holds!(id)).toBe(false);
+        await taken.undo();
+        expect(await inbox.holds!(id)).toBe(false);
+        const again = (await inbox.take(id, message(id))) as InboxEntry;
+        await again.admit();
+        expect(await inbox.holds!(id)).toBe(true);
+        await again.done();
+        expect(await inbox.holds!(id)).toBe(true);
+    });
+
     describe('I10: a key typed into the chat is never written to the shared store', () => {
         const KEY = ['sk_', 'live_51Habcdefghijklmnop12345'].join('');
         it('the stored event holds no key and says one was there; an event with none is stored as it is', async () => {

@@ -3466,7 +3466,16 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 if (direct !== true) return direct === null ? 'failed' : 'nothing';
                 const recent = await this.client.getRecentMessages(user, event.room_id, 20);
                 const since = event.origin_server_ts;
-                const waiting = recent.find((m) => m.type === 'm.room.message' && m.sender === event.sender && m.event_id && (since === undefined || (m.origin_server_ts ?? 0) >= since));
+                const theirs = recent.filter((m) => m.type === 'm.room.message' && m.sender === event.sender && m.event_id && (since === undefined || (m.origin_server_ts ?? 0) >= since));
+                // A message answered (here or live elsewhere) or with a notice of its own is not cut off. The inbox says
+                // so per message: a reply's place in the room does not, as one to an earlier message can land after a later one
+                let waiting: MatrixEvent | undefined;
+                for (const one of theirs) {
+                    // eslint-disable-next-line no-await-in-loop
+                    if (await delivery?.holds?.(one.event_id!)) continue;
+                    waiting = one;
+                    break;
+                }
                 if (!waiting) return 'nothing';
                 body = waiting.content?.body;
             }

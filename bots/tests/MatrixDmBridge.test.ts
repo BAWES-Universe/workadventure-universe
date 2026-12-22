@@ -1122,6 +1122,29 @@ describe('MatrixDmBridge', () => {
         expect(deps.reply).not.toHaveBeenCalled();
     });
 
+    it.each([
+        ['answered', ['$early'], 0],
+        ['one of two answered', ['$early'], 1],
+        ['both answered', ['$early', '$late'], 0],
+        ['unknown', undefined, 0],
+    ] as const)('says the join was cut off only for a message with no outcome (%s, #2248)', async (state, held, sends) => {
+        const worker = new MatrixDmBridge(config, client, deps);
+        await deps.rooms.rememberDmRoom(ROOM, BOT);
+        const early = { ...message('hello'), event_id: '$early', origin_server_ts: 2000 };
+        const late = { ...message('and this'), event_id: '$late', origin_server_ts: 2001 };
+        // The answer to the first message lands after the second one: its place in the room says nothing about the second
+        const reply = { ...message('Hi!', BOT_USER), event_id: '$reply', origin_server_ts: 3000 };
+        client.getRecentMessages.mockResolvedValue(state === 'answered' ? [early, reply] : [early, late, reply]);
+        const holds = async (id: string) => {
+            if (!held) throw new Error('store unavailable');
+            return (held as readonly string[]).includes(id);
+        };
+        const result = await worker.onGaveUp(invite({ origin_server_ts: 1500 }), 'tries', { txnId: 'join-note', again: false, holds });
+        expect(result).toEqual(sends ? { eventId: '$evt' } : held ? 'nothing' : 'failed');
+        expect(client.sendMessage).toHaveBeenCalledTimes(sends);
+        expect(deps.reply).not.toHaveBeenCalled();
+    });
+
     it.each(['history first', 'live first', 'admission retry', 'same transaction', 'concurrent', 'join order', 'disconnected', 'batch trouble'])('handles join delivery (%s, #2248)', async (order) => {
         const early = { ...message('hello'), event_id: '$early', origin_server_ts: 2000 };
         const join = invite({ origin_server_ts: 1500 });

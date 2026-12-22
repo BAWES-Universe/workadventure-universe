@@ -467,7 +467,7 @@ const EARLIER_SAID = /\b(?:earlier|before|previously|already|yesterday|ago|last 
 /** A build recalled by pointing to the copy that is still there (#2248). Remove only that phrase, so a
  * separate claim of a new save in the same sentence is still checked. A current "I just built" never matches. */
 const RECALLED_BUILD =
-    /\bi (?:built|made|created) (?:it (?:out )?into )?the (?:artifact|dashboard|calculator|mockup)\b(?:\s+["'“‘][^"'”’\n]{1,120}["'”’])?,?\s+(?:that(?:'s|’s| is)|which is)\s+still in (?:your|our|the) files\b(?=\s*(?:[.!?\n]|$))/g;
+    /\bi (?:built|made|created) (?:it (?:out )?into )?the (?:artifact|dashboard|calculator|mockup)\b(?:\s+["'“‘][^"'”’\n]{1,120}["'”’])?,?\s+(?:that(?:'s|’s| is)|which is)\s+still in (?:your|our|the) files\b(?=(?:,\s*(?:so )?(?:you can )?open it (?:any ?time|whenever you (?:like|want)))?\s*(?:[.!?\n]|$))/g;
 
 /**
  * Whether a reply says an artifact was made or changed. Read only when no make or change was saved in the turn, so it

@@ -43,6 +43,8 @@ export interface EventHooks {
 export interface NoticeDelivery {
     txnId: string;
     again: boolean;
+    /** Whether another event already has an outcome of its own (see `EventInbox.holds`). Throws when the store cannot say. */
+    holds?(eventId: string): Promise<boolean>;
 }
 /**
  * What came of one send of a notice: Matrix gave it an event id (`eventId`, the receipt), there is nobody to tell (`nothing`: not a person's message, or the Brick is gone), or it did not get
@@ -293,7 +295,12 @@ export function createMatrixAppServiceRouter(
         if (!notice) return;
         let outcome: void | NoticeOutcome;
         try {
-            outcome = await handler.onGaveUp?.(notice.event as MatrixEvent, notice.why, { txnId: notice.txnId, again: notice.tries > 1 });
+            const inbox = options.inbox;
+            outcome = await handler.onGaveUp?.(notice.event as MatrixEvent, notice.why, {
+                txnId: notice.txnId,
+                again: notice.tries > 1,
+                ...(inbox?.holds ? { holds: (id: string) => inbox.holds!(id) } : {}),
+            });
         } catch (error) {
             console.error('[MatrixAppService] Could not send the notice of an event that will not be handled; it is sent again later:', error instanceof Error ? error.message : error);
             outcome = 'failed';

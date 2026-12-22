@@ -276,6 +276,14 @@ return 1
 const PEEK = `
 return redis.call('GET', KEYS[3])
 `;
+/** Whether the event has an outcome of its own: handled, closed with its own notice, or admitted and still to be handled. */
+const HOLDS = `
+${ADM}local held = redis.call('GET', KEYS[1])
+if held and (held == 'd' or held == 'u' or admitted(held)) then
+  return 1
+end
+return 0
+`;
 /**
  * Takes over an entry whose owner went away (it has no owner, or its last beat is older than the stale time): the event itself comes back with it, so this server can handle it. `nil`
  * when it is not there to take (it is done or closed, it already left the inbox, or its owner is alive). An entry it CLOSES instead answers `!<why>|<event>`:
@@ -577,6 +585,10 @@ export interface EventInbox {
      * Matrix takes it. Absent: there is no shared store to keep them, and the notice is sent once, as before.
      */
     readonly notices?: NoticeOutbox;
+    /**
+     * Whether the event was handled, was closed with its own notice, or is admitted and will be: then it needs no other notice. Throws when the store cannot say.
+     */
+    holds?(eventId: string): Promise<boolean>;
 }
 
 type Client = Pick<EvidenceRedis, 'eval'> & { zRangeByScore?: (key: string, min: number | string, max: number | string, options?: { LIMIT?: { offset: number; count: number } }) => Promise<string[]> };
@@ -867,6 +879,12 @@ export function createEventInbox(
     return {
         owner,
         notices,
+        holds: async (eventId) => {
+            const redis = client();
+            if (!redis) throw new Error('The shared store is not connected');
+            const answer = await step(redis, HOLDS, eventId, []);
+            return answer === 1 || answer === '1';
+        },
         take: async (eventId, event) => {
             if (!eventId) return nothing;
             const redis = client();
