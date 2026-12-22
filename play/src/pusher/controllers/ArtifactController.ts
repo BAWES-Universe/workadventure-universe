@@ -82,7 +82,13 @@ export function parsePayBody(
     return { chat, request };
 }
 const UnpublishBody = z.object({ chat: Chat.optional() }).strict();
-const PublishBody = z.object({ chat: Chat.optional(), version: z.number().int().min(1).optional() }).strict();
+const PublishBody = z
+    .object({
+        chat: Chat.optional(),
+        version: z.number().int().min(1).optional(),
+        timeZone: z.string().max(100).optional(),
+    })
+    .strict();
 const ShareBody = z
     .object({
         chat: Chat.optional(),
@@ -427,7 +433,7 @@ export class ArtifactController extends BaseHttpController {
                 await this.answer(req, res, "publish", async (viewer, id) => {
                     const body = PublishBody.safeParse(req.body ?? {});
                     if (!body.success) throw new ArtifactsError("invalid_request", 400);
-                    return artifactsService.publish(id, body.data.version, viewer(body.data.chat));
+                    return artifactsService.publish(id, body.data.version, viewer(body.data.chat), body.data.timeZone);
                 });
             }
         );

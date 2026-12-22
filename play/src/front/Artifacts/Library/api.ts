@@ -62,10 +62,12 @@ export const listVersions = async (itemId: string) =>
     (await request<{ versions: LibraryVersion[] }>("versions", { itemId })).versions;
 export const checkCopy = (teamId: string, artifactId: string, version: number) =>
     request<Check>("check", { teamId, artifactId, version });
+/** A team publish counts on the person's own day. */
+const browserZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 export const addCopy = (teamId: string, artifactId: string, version: number, shelfId?: string) =>
-    request<Written>("add", { teamId, artifactId, version, shelfId });
+    request<Written>("add", { teamId, artifactId, version, shelfId, timeZone: browserZone() });
 export const updateCopy = (itemId: string, version: number, teamVersion?: number) =>
-    request<Written>("update", { itemId, version, teamVersion });
+    request<Written>("update", { itemId, version, teamVersion, timeZone: browserZone() });
 export const withdrawCopy = (itemId: string) => request("withdraw", { itemId });
 export const restoreCopy = (itemId: string) => request("restore", { itemId });
 export const reportCopy = (itemId: string) => request("report", { itemId });

@@ -332,8 +332,13 @@ export class ArtifactsService {
      * The owner publishes a version (game #2115): the one they were looking at, or the latest. From then on people who open
      * it only by its link see that version. The answer is the artifact as it now is.
      */
-    publish(id: string, version: number | undefined, viewer: ArtifactViewer): Promise<SharedArtifact> {
-        return this.call(`/api/artifacts/${encodeURIComponent(id)}/publish`, { viewer, version }, Shared);
+    publish(
+        id: string,
+        version: number | undefined,
+        viewer: ArtifactViewer,
+        timeZone?: string
+    ): Promise<SharedArtifact> {
+        return this.call(`/api/artifacts/${encodeURIComponent(id)}/publish`, { viewer, version, timeZone }, Shared);
     }
 
     /**

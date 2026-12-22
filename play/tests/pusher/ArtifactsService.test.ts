@@ -438,6 +438,13 @@ describe("ArtifactsService", () => {
             { headers: { Authorization: "secret" } }
         );
         expect(answer.artifact.published).toEqual(published);
+        // The owner's time zone goes with it, so the publishing day is their own
+        await service.publish(ID, 2, viewer, "Asia/Kuwait");
+        expect(http.post).toHaveBeenLastCalledWith(
+            `https://orbit.test/api/artifacts/${ID}/publish`,
+            { viewer, version: 2, timeZone: "Asia/Kuwait" },
+            { headers: { Authorization: "secret" } }
+        );
         // An Orbit that does not say it yet is read as nothing published
         const old = new ArtifactsService("https://orbit.test", "secret", {
             put: vi.fn(),

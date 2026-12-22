@@ -104,6 +104,8 @@ function route<B extends z.ZodObject<z.ZodRawShape>>(
     };
 }
 
+// The browser's IANA zone, so a team publish counts on the person's own day
+const timeZone = z.string().max(100).optional();
 const inTeam = z.object({ teamId: ref }).strict();
 const onItem = z.object({ itemId: ref }).strict();
 const onShelf = z.object({ shelfId: ref, itemId: ref }).strict();
@@ -158,13 +160,13 @@ export const libraryRoutes: Record<string, LibraryRoute> = {
         })
     ),
     add: route(
-        inTeam.extend({ artifactId: ref, version, shelfId: ref.optional() }),
+        inTeam.extend({ artifactId: ref, version, shelfId: ref.optional(), timeZone }),
         () => "items",
         ({ teamId, ...rest }) => ({ universeId: teamId, ...rest }),
         changed
     ),
     update: route(
-        onItem.extend({ version, teamVersion: version.optional() }),
+        onItem.extend({ version, teamVersion: version.optional(), timeZone }),
         (b) => items(b.itemId, "update"),
         ({ itemId: _itemId, ...rest }) => rest,
         changed

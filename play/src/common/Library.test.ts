@@ -26,6 +26,17 @@ describe("team Library questions", () => {
         });
     });
 
+    it("passes on the person's time zone with Add and Update, for their publishing days", () => {
+        const timeZone = "Asia/Kuwait";
+        expect(sent("add", { teamId: "u1", artifactId: "a1", version: 2, timeZone }).body).toEqual({
+            universeId: "u1",
+            artifactId: "a1",
+            version: 2,
+            timeZone,
+        });
+        expect(sent("update", { itemId: "i1", version: 3, timeZone }).body).toEqual({ version: 3, timeZone });
+    });
+
     it("lets nothing into Orbit's path but an id, and no person or extra field from the browser", () => {
         for (const itemId of ["../teams", "i1/report", "i1?x=1", "", "a".repeat(129)])
             expect(libraryRoutes.open.body.safeParse({ itemId }).success).toBe(false);
