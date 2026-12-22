@@ -24,7 +24,7 @@ const { output } = await build({
             enforce: "pre",
             resolveId(id) {
                 if (id === input) return input;
-                if (/\/(BotApiService|ErrorStore|MapEditorStore|MobileLayoutStore)$/.test(id)) return shell;
+                if (/\/(BotApiService|BrickChat|ErrorStore|MapEditorStore|MobileLayoutStore)$/.test(id)) return shell;
             },
             load(id) {
                 if (id === shell)
@@ -33,6 +33,7 @@ const { output } = await build({
                         export const mobileLayoutStore = writable(matchMedia("(pointer:coarse)").matches);
                         export const mapEditorVisibilityStore = writable(false);
                         export const warningMessageStore = {};
+                        export const showInBrickChat = async () => true;
                         export const botApiService = { getBrickDid: async () => ({ runs: window.runs }) };
                     `;
                 if (id === input)
