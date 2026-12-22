@@ -203,6 +203,27 @@ describe("Discover in the artifact window", () => {
         expect(text()).not.toContain("New since");
     });
 
+    it("draws a listed template's first thing to try on its plain cover, and no user picture", async () => {
+        const line = "Make a 30 second jingle for my shop";
+        page.mockImplementation(({ shelf }) => ({
+            items: shelf === "picks" ? [{ ...template, firstThing: line }] : [quiz],
+            next: null,
+        }));
+        mount();
+        await arrived(template.title);
+        const [card, app] = [template.title, quiz.title].map((title) =>
+            Array.from(cards()).find((one) => one.querySelector("strong")?.textContent === title)
+        );
+        const cover = card?.querySelector(".cover");
+        expect(cover?.querySelector(".first")?.textContent).toBe("\u201c" + line + "\u201d");
+        // The mock's Brick cover carries the line, not the name: the name is under the cover.
+        expect(cover?.textContent).not.toContain(template.title);
+        expect(card?.querySelector(".sr")?.textContent).toContain(line);
+        expect(card?.querySelector("img")).toBeNull();
+        expect(app?.querySelector(".first")).toBeNull();
+        expect(app?.querySelector(".cover")?.textContent).toContain(quiz.title);
+    });
+
     it("starts with real Picks, All first in the shelf row, then searches by kind using the server", async () => {
         page.mockImplementation(({ shelf, format }) => ({
             items: [{ ...(shelf === "picks" || format === "brick_template" ? template : quiz) }],

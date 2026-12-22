@@ -28,9 +28,9 @@
 
 <article data-testid="discoverCard" class="discover-card ph-no-capture" use:seen>
     <button type="button" class="open" data-testid="discoverOpen" on:click={() => onOpen(card)}>
-        <Cover title={card.title} {format} />
+        <Cover title={card.title} {format} line={card.firstThing} />
         <strong dir="auto">{card.title}</strong>
-        <span class="sr">{words[format]}</span>
+        <span class="sr">{words[format]}{card.firstThing ? ". " + card.firstThing : ""}</span>
         {#if card.kind === "brick_template"}<small>{words.make}</small>{/if}
     </button>
     {#if card.makerName || credit}
