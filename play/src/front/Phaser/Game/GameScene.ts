@@ -220,6 +220,7 @@ import { raceTimeout } from "../../Utils/PromiseUtils";
 import { ConversationBubble } from "../Entity/ConversationBubble";
 import { DarkenOutsideAreaEffect } from "../Components/DarkenOutsideArea/DarkenOutsideAreaEffect";
 import { installRoomJoinedStore } from "../../Install/InstallRoomJoined";
+import { lookingInStore, startLookingIn, stopLookingIn } from "../../Home/LookIn";
 import { startObjectSounds } from "./objectSoundsForScene";
 import type { ObjectSounds } from "./ObjectSounds";
 import { releaseSpawnSilence, seedSpawnSilence } from "./SpawnSilence";
@@ -399,6 +400,7 @@ export class GameScene extends DirtyScene {
     private currentPlayerGroupId?: number;
     private showVoiceIndicatorChangeMessageSent = false;
     private cleanupDone = false;
+    private _lookingIn = false;
     /** The layer that holds the name pill of every player. */
     public usernameDomLayer!: UsernameDomLayer;
     private areaLiveState: AreaLiveState | undefined;
@@ -1034,6 +1036,13 @@ export class GameScene extends DirtyScene {
 
         //notify game manager can to create currentUser in map
         this.createCurrentPlayer();
+        this._lookingIn = get(lookingInStore);
+        if (this._lookingIn) {
+            this.CurrentPlayer.setShown(false);
+            this.userInputManager.disableControls("lookingIn");
+        } else {
+            stopLookingIn(this.room.id);
+        }
         this.removeAllRemotePlayers(); //cleanup the list  of remote players in case the scene was rebooted
 
         this.tryMovePlayerWithMoveToParameter();
@@ -1123,17 +1132,13 @@ export class GameScene extends DirtyScene {
         }
 
         this.createPromiseDeferred.resolve();
-        // Now, let's load the script, if any
-        const scripts = this.getScriptUrls(this.mapFile);
-        const disableModuleMode = PropertyUtils.findBooleanProperty(
-            GameMapProperties.SCRIPT_DISABLE_MODULE_SUPPORT,
-            this.mapFile.properties
-        );
+        // Now, let's load the script, if any. A room's script is for the people in it: looking in, it waits for Walk in.
+        const scripts = this._lookingIn ? [] : this.getScriptUrls(this.mapFile);
         const scriptPromises = [];
         for (const script of scripts) {
             scriptPromises.push(
                 // Note: registerScript fails after 7 seconds if the script cannot be loaded
-                iframeListener.registerScript(script, !disableModuleMode)
+                iframeListener.registerScript(script, !this.scriptModuleModeDisabled())
             );
         }
 
@@ -2185,7 +2190,9 @@ export class GameScene extends DirtyScene {
                 // The scene was closed while we waited for the network: its successor makes its own connection.
                 if (this.cleanupDone) return undefined;
                 // The join carries the availability status: a spawn inside a silent zone must already be silent in it.
-                seedSpawnSilence(this.gameMapFrontWrapper, this.startPositionCalculator.startPosition);
+                if (!this._lookingIn) {
+                    seedSpawnSilence(this.gameMapFrontWrapper, this.startPositionCalculator.startPosition);
+                }
                 return connectionManager.connectToRoomSocket(
                     this.roomUrl,
                     this.playerName,
@@ -2479,10 +2486,9 @@ export class GameScene extends DirtyScene {
                     this.showWorldFullError(message);
                 });
 
-                batchGetUserMediaStore.startBatch();
-                mediaManager.enableMyCamera();
-                mediaManager.enableMyMicrophone();
-                batchGetUserMediaStore.commitChanges();
+                if (!this._lookingIn) {
+                    this.turnOnMyMedia();
+                }
 
                 // Set up manager of audio streams received by the scripting API (useful for bots)
 
@@ -2636,14 +2642,9 @@ export class GameScene extends DirtyScene {
                 if (error && error?.type === "reconnecting") errorScreenStore.delete();
                 //this.scene.stop(ReconnectingSceneName);
 
-                this.landingAreas =
-                    this.getGameMap().getGameMapAreas()?.getAreasOnPosition({
-                        x: this.CurrentPlayer.x,
-                        y: this.CurrentPlayer.y,
-                    }) || [];
-
-                this.gameMapFrontWrapper.setPosition(this.CurrentPlayer.x, this.CurrentPlayer.y);
-                releaseSpawnSilence();
+                if (!this._lookingIn) {
+                    this.landHere();
+                }
                 // Init layer change listener
                 this.gameMapFrontWrapper.onEnterLayer((layers) => {
                     layers.forEach((layer) => {
@@ -2698,8 +2699,99 @@ export class GameScene extends DirtyScene {
                 this.tryMovePlayerWithMoveToUserParameter();
 
                 gameSceneStore.set(this);
+
+                // Walk in was pressed while the connection was still being made
+                if (this._lookingIn && !get(lookingInStore)) {
+                    this.walkIn();
+                }
             })
             .catch((e) => console.error(e));
+    }
+
+    private turnOnMyMedia(): void {
+        batchGetUserMediaStore.startBatch();
+        mediaManager.enableMyCamera();
+        mediaManager.enableMyMicrophone();
+        batchGetUserMediaStore.commitChanges();
+    }
+
+    /** The player now stands where they are: the areas, the silent zones and the layers there apply to them. */
+    private landHere(): void {
+        this.landingAreas =
+            this.getGameMap().getGameMapAreas()?.getAreasOnPosition({
+                x: this.CurrentPlayer.x,
+                y: this.CurrentPlayer.y,
+            }) || [];
+
+        this.gameMapFrontWrapper.setPosition(this.CurrentPlayer.x, this.CurrentPlayer.y);
+        releaseSpawnSilence();
+    }
+
+    /** Whether the player only looks in this room (see LookIn.ts): their avatar is not in it. */
+    public get isLookingIn(): boolean {
+        return this._lookingIn;
+    }
+
+    /**
+     * The player who was only looking in walks in: their avatar appears, others see them, and everything that comes with
+     * being in the room starts (the areas, the camera and microphone, the room's script). Does nothing once they are in.
+     */
+    public walkIn(): void {
+        if (!this._lookingIn) {
+            return;
+        }
+        stopLookingIn(this.room.id);
+        // Still connecting: connect() calls this again once it is done.
+        if (this.connection === undefined || get(gameSceneStore) !== this) {
+            return;
+        }
+        this._lookingIn = false;
+        this.CurrentPlayer.setShown(true);
+        this.userInputManager.restoreControls("lookingIn");
+        if (this.connection.lookingIn) {
+            // The others must learn that this player is silent before they appear next to them.
+            seedSpawnSilence(this.gameMapFrontWrapper, this.CurrentPlayer);
+            this.connection.emitWalkIn(this.CurrentPlayer, this.CurrentPlayer.lastDirection);
+        }
+        this.turnOnMyMedia();
+        this.landHere();
+        for (const script of this.getScriptUrls(this.mapFile)) {
+            iframeListener.registerScript(script, !this.scriptModuleModeDisabled()).catch((e) => {
+                console.error("Could not load the room's script", e);
+            });
+        }
+        this.markDirty();
+    }
+
+    /**
+     * The player leaves the room and only looks in from now on. The room is joined again that way, behind a picture of it,
+     * as after a dropped connection (#958): whatever being in it had started ends with the old connection.
+     */
+    public async leaveToLookIn(): Promise<void> {
+        if (this._lookingIn || this.cleanupDone) {
+            return;
+        }
+        startLookingIn();
+        const picture = await this.takeRoomPicture().catch((e) => {
+            console.error("Could not keep the room on screen", e);
+            return undefined;
+        });
+        if (this.cleanupDone) return;
+        if (picture && !get(errorScreenStore)) {
+            softReconnect.start(picture, () => showReconnectingScreen());
+            gameManager.keepReplacedGameScene(this);
+        }
+        this.cleanupClosingScene(true);
+        this.createSuccessorGameScene(true, true);
+    }
+
+    private scriptModuleModeDisabled(): boolean {
+        return (
+            PropertyUtils.findBooleanProperty(
+                GameMapProperties.SCRIPT_DISABLE_MODULE_SUPPORT,
+                this.mapFile.properties
+            ) === true
+        );
     }
 
     private initExtensionModule() {
@@ -2865,6 +2957,8 @@ export class GameScene extends DirtyScene {
 
         this.mapEditorModeStoreUnsubscriber = mapEditorModeStore.subscribe((isOn) => {
             if (isOn) {
+                // Building the room is being in it.
+                this.walkIn();
                 this.activatablesManager.deactivateSelectedObject();
                 this.activatablesManager.handlePointerOutActivatableObject();
                 this.activatablesManager.disableSelectingByDistance();
@@ -3937,6 +4031,8 @@ export class GameScene extends DirtyScene {
         tryFindingNearestAvailable = false,
         speed: number | undefined = undefined
     ): Promise<{ x: number; y: number; cancelled: boolean }> {
+        // Walking somewhere in the room is walking in.
+        this.walkIn();
         const request = { position: { ...position }, speed, tryFindingNearestAvailable };
         this.pendingMoveTo = request;
         // Walking to a spot (or a person) in a full or locked room the player cannot enter: they walk to the closest

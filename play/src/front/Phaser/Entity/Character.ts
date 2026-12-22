@@ -77,6 +77,7 @@ export abstract class Character extends Container implements OutlineableInterfac
     protected _lastDirection: PositionMessage_Direction = PositionMessage_Direction.DOWN;
     //private teleportation: Sprite;
     private invisible: boolean;
+    private shown = true;
     private clickable: boolean;
     public companion?: Companion;
     private emote: Phaser.GameObjects.DOMElement | null = null;
@@ -208,6 +209,7 @@ export abstract class Character extends Container implements OutlineableInterfac
             this.usernameDisplay.setCustomColor(get(this.outlineColorStore));
             this.usernameDisplay.setCaption(this.caption);
             this.usernameDisplay.setTalking(this.talking, true);
+            this.usernameDisplay.setShown(this.shown);
             this.placeAboveName();
 
             this.outlineColorStoreUnsubscribe = this.outlineColorStore.subscribe((color) => {
@@ -404,12 +406,21 @@ export abstract class Character extends Container implements OutlineableInterfac
         this.raisedHandBadge?.setFaded(faded);
     }
 
+    /** Not shown: the player only looks in this room, so their own avatar is not in it yet. */
+    public setShown(shown: boolean): void {
+        this.shown = shown;
+        this.setVisible(shown);
+        this.companion?.setVisible(shown);
+        this.usernameDisplay?.setShown(shown);
+    }
+
     public getAvailabilityStatus() {
         return this.usernameDisplay?.getAvailabilityStatus() ?? this.availabilityStatus;
     }
 
     public addCompanion(texturePromise: CancelablePromise<string>): void {
         this.companion = new Companion(this.scene, this.x, this.y, texturePromise);
+        this.companion.setVisible(this.shown);
     }
 
     private addTextures(textures: string[], frame?: string | number): void {

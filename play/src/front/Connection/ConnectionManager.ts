@@ -57,6 +57,7 @@ import { watchConnectAttempt } from "./ConnectAttemptWatch";
 import { softReconnect } from "./SoftReconnect";
 import { HtmlUtils } from "./../WebRtc/HtmlUtils";
 import { hasCapability } from "./Capabilities";
+import { roomIdOfUrl } from "../Home/HomeStart";
 
 /** How a save of the WOKA or the companion ended: kept, refused for this place by the admin, or not saved at all. */
 export type SaveResult = "saved" | "notAllowed" | "failed";
@@ -87,6 +88,8 @@ class ConnectionManager {
     /** Orbit's own id for this person: the only thing the analytics are told about who they are (never the email). */
     private analyticsUserId: string | null = null;
     private _currentRoom: Room | null = null;
+    /** Whether this page opened on the room the player was in last (see HomeStart). */
+    private _returningToRoom = false;
 
     private serviceWorker?: _ServiceWorker;
 
@@ -377,9 +380,9 @@ class ConnectionManager {
             this.authToken = localUserStore.getAuthToken();
 
             let roomPath: string;
+            let lastRoomKnown = localUserStore.hasLastRoomUrl();
             if (this.connexionType === GameConnexionTypes.empty) {
                 roomPath = localUserStore.getLastRoomUrl();
-                let lastRoomKnown = localUserStore.hasLastRoomUrl();
                 //get last room path from cache api
                 try {
                     const lastRoomUrl = await localUserStore.getLastRoomUrlCacheApi();
@@ -410,6 +413,10 @@ class ConnectionManager {
             }
 
             const roomPathUrl = new URL(roomPath);
+            this._returningToRoom =
+                this.connexionType === GameConnexionTypes.empty
+                    ? lastRoomKnown
+                    : lastRoomKnown && roomIdOfUrl(localUserStore.getLastRoomUrl()) === roomIdOfUrl(roomPathUrl.href);
 
             //get detail map for anonymous login and set texture in local storage
             //before set token of user we must load room and all information. For example the mandatory authentication could be require on current room
@@ -1096,6 +1103,10 @@ class ConnectionManager {
             console.error(`${what}: HTTP POST failed`, err);
             return saveFailure(err);
         }
+    }
+
+    get returningToRoom(): boolean {
+        return this._returningToRoom;
     }
 
     get currentRoom() {

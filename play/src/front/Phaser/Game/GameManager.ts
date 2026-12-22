@@ -33,6 +33,8 @@ import { loginTokenErrorStore, isMatrixChatEnabledStore } from "../../Stores/Cha
 import { initializeChatVisibilitySubscription } from "../../Chat/Stores/ChatStore";
 import { keepOnlyProximityHistory } from "../../Chat/Stores/ProximitySessionStore";
 import { softReconnect } from "../../Connection/SoftReconnect";
+import { opensOnHome } from "../../Home/HomeStart";
+import { startLookingIn, walkedIntoRoom } from "../../Home/LookIn";
 import { GameScene } from "./GameScene";
 /**
  * This class should be responsible for any scene starting/stopping
@@ -121,6 +123,19 @@ export class GameManager {
                 requestedMicrophoneDeviceIdStore.set(preferredAudioInputDeviceId);
             }
 
+            if (
+                opensOnHome({
+                    signedIn: localUserStore.isLogged(),
+                    chatEnabled: this.startRoom.isChatEnabled,
+                    embedded: window.self !== window.top,
+                    returning: connectionManager.returningToRoom,
+                    hash: window.location.hash,
+                    roomId: this.startRoom.id,
+                    walkedInto: walkedIntoRoom(),
+                })
+            ) {
+                startLookingIn();
+            }
             this.activeMenuSceneAndHelpCameraSettings();
             //TODO fix to return href with # saved in localstorage
             return this.startRoom.key;

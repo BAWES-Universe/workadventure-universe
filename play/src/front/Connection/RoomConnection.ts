@@ -138,6 +138,7 @@ import type {
     RoomJoinedMessageInterface,
     ViewportInterface,
 } from "./ConnexionModels";
+import { lookingInStore } from "../Home/LookIn";
 import { localUserStore } from "./LocalUserStore";
 import { ConnectionClosedError } from "./ConnectionClosedError";
 import { PingWatchdog } from "./PingWatchdog";
@@ -277,6 +278,9 @@ export class RoomConnection implements RoomConnection {
     private readonly _spaceDestroyedMessage = new Subject<SpaceDestroyedMessage>();
     public readonly spaceDestroyedMessage = this._spaceDestroyedMessage.asObservable();
 
+    /** Whether the server was told, when this connection was made, that the player only looks in. */
+    public readonly lookingIn: boolean;
+
     private queries = new Map<
         number,
         {
@@ -335,6 +339,11 @@ export class RoomConnection implements RoomConnection {
         params.set("version", apiVersionHash);
         params.set("chatID", localUserStore.getChatId() ?? "");
         params.set("roomName", gameManager.currentStartedRoom.roomName ?? "");
+        // Read here, on each attempt: a player who walks in while the connection is still being made joins in the room.
+        this.lookingIn = get(lookingInStore);
+        if (this.lookingIn) {
+            params.set("lookingIn", "true");
+        }
         params.set("cameraState", get(requestedCameraState) ? "true" : "false");
         params.set("microphoneState", get(requestedMicrophoneState) ? "true" : "false");
         // TODO: check if the screenSharingState variable is used
@@ -980,6 +989,16 @@ export class RoomConnection implements RoomConnection {
                     position: positionMessage,
                     viewport: viewportMessage,
                 },
+            },
+        });
+    }
+
+    /** The player was only looking in: from now on they are in the room, standing here. */
+    public emitWalkIn(position: PositionInterface, direction: PositionMessage_Direction): void {
+        this.send({
+            message: {
+                $case: "walkInMessage",
+                walkInMessage: { position: this.toPositionMessage(position.x, position.y, direction, false) },
             },
         });
     }
