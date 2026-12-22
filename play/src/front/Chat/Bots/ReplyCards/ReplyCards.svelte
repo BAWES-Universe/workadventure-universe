@@ -5,6 +5,10 @@
     import type { ChatMessageContent } from "../../Connection/ChatConnection";
     import MessageText from "../../Components/Room/Message/MessageText.svelte";
     import ShortlistCard from "./ShortlistCard.svelte";
+    import CompareCard from "./CompareCard.svelte";
+    import StepsCard from "./StepsCard.svelte";
+    import FactsCard from "./FactsCard.svelte";
+    import ColoursCard from "./ColoursCard.svelte";
     import { messageCardTaps, type MessageCardTaps } from "./cardTaps";
 
     /** The reply in order: its words, and its cards where they belong. Put together, the words and the cards' plain text are the message's body. */
@@ -30,6 +34,14 @@
 {#each pieces as piece, index (index)}
     {#if piece.segment.card?.kind === "shortlist"}
         <ShortlistCard card={piece.segment.card} {botName} {stale} {messageId} cardIndex={index} {taps} />
+    {:else if piece.segment.card?.kind === "compare"}
+        <CompareCard card={piece.segment.card} {botName} {stale} {messageId} cardIndex={index} {taps} />
+    {:else if piece.segment.card?.kind === "steps"}
+        <StepsCard card={piece.segment.card} {stale} />
+    {:else if piece.segment.card?.kind === "facts"}
+        <FactsCard card={piece.segment.card} {stale} />
+    {:else if piece.segment.card?.kind === "colours"}
+        <ColoursCard card={piece.segment.card} {stale} />
     {:else if piece.segment.text.trim() !== ""}
         <!-- Words, or a card this game does not draw yet: its plain text says all of it -->
         <MessageText content={piece.words} {hasDepth} on:updateMessageBody={() => dispatch("updateMessageBody")} />

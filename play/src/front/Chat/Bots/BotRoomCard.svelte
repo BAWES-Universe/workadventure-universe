@@ -6,6 +6,7 @@
     import PlaceKindIcon from "../../Components/Icons/PlaceKindIcon.svelte";
     import { DIRECT_PARTNER_CONTEXT, type DirectPartner } from "../Components/Room/DirectChat/DirectPartnerStore";
     import type { BotRoomLink } from "./BotRoomLink";
+    import { peopleInRoom, type UsersByRoom } from "./roomPeople";
     import { roomCardTarget, visitBotRoom } from "./visitBotRoom";
     import { IconLogin } from "@wa-icons";
 
@@ -19,6 +20,19 @@
 
     $: currentRoomUrl = $gameSceneStore?.roomUrl;
     $: here = roomCardTarget(link, $partner, currentRoomUrl) === "here";
+
+    // Who is in the room now, as this game already knows it: the people of this world, bots left out. A room of another world, or an empty one,
+    // says nothing rather than a number that may be wrong.
+    let usersByRoom: Readable<UsersByRoom> = readable(new Map());
+    function watchPeople(scene: typeof $gameSceneStore) {
+        scene?.userProviderMerger
+            ?.then((merger) => {
+                usersByRoom = merger.usersByRoomStore;
+            })
+            .catch((error) => console.warn("Could not read who is in the room", error));
+    }
+    $: watchPeople($gameSceneStore);
+    $: people = peopleInRoom($usersByRoom, link.url);
 </script>
 
 <div class="bot-room-card" data-testid="botRoomCard">
@@ -34,6 +48,11 @@
             {#if link.universe}
                 <span class="bot-room-card-place"><PlaceKindIcon kind="universe" size={13} />{link.universe}</span>
             {/if}
+        </div>
+    {/if}
+    {#if people > 0 && !here}
+        <div class="bot-room-card-where" data-testid="botRoomCardPeople">
+            {$LL.chat.botStatus.peopleInRoom({ count: people })}
         </div>
     {/if}
     <div class="bot-room-card-actions">

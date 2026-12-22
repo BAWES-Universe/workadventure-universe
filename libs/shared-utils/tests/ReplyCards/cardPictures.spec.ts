@@ -127,13 +127,36 @@ describe("the pictures event (no words, only picture references for a reply that
         for (const content of bad) expect(applyCardPictures(body, blocks, content)).toBeUndefined();
     });
 
-    it("never replaces a picture that is there, and takes nothing from a reply that is not a shortlist reply", () => {
+    it("gives a compare's columns their pictures the same way, and a column that has one keeps it", () => {
+        const { body, blocks } = reply(oneCompare());
+        const read = applyCardPictures(body, blocks, update(entry(1)));
+        const card = read?.segments.find((segment) => segment.card)?.card;
+        expect(card?.kind === "compare" && card.columns.map((column) => column.picture?.media)).toEqual([
+            undefined,
+            "mxc://matrix.test/pic1",
+        ]);
+        expect(read?.segments.map((segment) => segment.text).join("")).toBe(body);
+        // What the bot server found is exactly those entries
+        const found = clone(blocks);
+        const compare = found.segments[1].card;
+        if (compare?.kind !== "compare") throw new Error("compare expected");
+        compare.columns[0].picture = { source: "page", media: "mxc://matrix.test/found" };
+        expect(picturesBetween(blocks, found)).toEqual([entry(0, "mxc://matrix.test/found")]);
+        // No third column, and no second picture for one column
+        expect(applyCardPictures(body, blocks, update(entry(2)))).toBeUndefined();
+        expect(applyCardPictures(body, blocks, update(entry(0), entry(0, "mxc://matrix.test/other")))).toBeUndefined();
+    });
+
+    it("never replaces a picture that is there, and takes nothing for a card that has no places for pictures", () => {
         const withOne = reply(lampShortlist);
         // the fixture's items already have pictures: no item is free
         expect(applyCardPictures(withOne.body, withOne.blocks, update(entry(0)))).toBeUndefined();
-        const compare = buildReplyBlocks([{ text: "x" }, { card: oneCompare() }]);
-        if (!compare.ok) throw new Error("does not build");
-        expect(applyCardPictures(compare.reply.body, compare.reply.blocks, update(entry(0)))).toBeUndefined();
+        const facts = buildReplyBlocks([
+            { text: "x" },
+            { card: { kind: "facts", facts: [{ label: "Seat", value: "23A" }] } },
+        ]);
+        if (!facts.ok) throw new Error("does not build");
+        expect(applyCardPictures(facts.reply.body, facts.reply.blocks, update(entry(0)))).toBeUndefined();
         // a message with no cards
         expect(applyCardPictures("just words", undefined, update(entry(0)))).toBeUndefined();
         expect(

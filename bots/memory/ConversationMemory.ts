@@ -180,6 +180,8 @@ export interface BotPlayerMemory {
     pendingCards?: import('../ai/ReplyCards').PendingCards;
     /** The web addresses (by `linkKey`) this turn's own web lookups (page reading, a search) showed the Brick: a card's picture is looked for only at one of them. Runtime only. */
     linksSeen?: Set<string>;
+    /** The links (by `linkKey`) a card of this chat was already given a picture lookup for: a later compare of the same things may look them up again. Runtime only. */
+    cardLinks?: Set<string>;
     /**
      * This turn is the person's tap on "Start a new job" (GPT's sixth answer, finding 6): the job is started afresh, so "try again" is NOT offered to the model in it (a
      * continuation would be refused again). Set for the turn only. Runtime only.

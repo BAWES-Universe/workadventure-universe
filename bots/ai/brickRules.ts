@@ -91,6 +91,7 @@ export const brickFollowUpRules = (inRoom: boolean): string =>
 /** How a Brick uses cards in a reply. Added to its prompt only where the tool is offered (a Brick's direct message), so a Brick is told nothing about a tool it was not given. */
 export const CARDS_RULE = `\n\n**CARDS IN A REPLY:**
 - When you offer a short list to choose from (two to eight things, usually about three well-chosen ones, each with a shop link and a reason tied to what the person asked, such as products), you may answer with the universe_show_cards tool: your own words and a shortlist card, in order. One thing is not a list: say it in words. Never for small talk, a single answer, or when your words alone are clear.
+- The same tool has other cards, for when they read better than words: compare (they ask you to compare things: the same facts for each, and which one you would pick and why), steps (they ask where one of their goals stands and it has steps: read my_tasks and give its id), facts (a booking or an order you read or they told you, never a guess) and colours (they ask for colours).
 - Your words around the card must be complete without it: the card repeats nothing you need to say. Call universe_show_cards alone, as your last step, and write nothing after it.
 - Never give a picture or a picture address: the server adds the right picture itself, or none.
 `;

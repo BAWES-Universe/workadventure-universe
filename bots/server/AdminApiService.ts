@@ -336,6 +336,8 @@ export interface BrickItemView {
     lastRunAt: string | null;
     /** The one question a goal has open for its person (close it, keep going, change it), when Orbit says so. */
     asking?: 'unsure' | 'date_passed' | null;
+    /** A goal's steps as its last check left them. */
+    steps?: { text: string; state: 'todo' | 'doing' | 'done' }[];
 }
 
 /** Orbit's answer to "can this person do this with this bot?" (POST /api/bots/:id/access). */
