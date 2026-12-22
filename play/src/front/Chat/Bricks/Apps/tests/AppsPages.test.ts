@@ -46,6 +46,7 @@ const game = vi.hoisted(() => ({
     changeAppShare: vi.fn<(id: string, botId: string, change: unknown) => Promise<unknown>>(),
     stopAppShare: vi.fn<(id: string, botId: string) => Promise<unknown>>(),
     warn: vi.fn<(message: string) => void>(),
+    appLogoUrl: vi.fn<(path: string) => string | null>(),
 }));
 // The tests run Svelte's server build, where onMount does nothing; the pages read on mount.
 // eslint-disable-next-line svelte/no-svelte-internal
@@ -61,7 +62,7 @@ vi.mock("../../../../external-modules/bots/services/BotApiService", () => ({
         getAppDirectoryGroups: game.getAppDirectoryGroups,
         getAppAsks: game.getAppAsks,
         askForAppName: game.askForAppName,
-        appLogoUrl: () => null,
+        appLogoUrl: game.appLogoUrl,
         getMyApp: game.getMyApp,
         getMyAppUniverses: game.getMyAppUniverses,
         getUniverseApps: game.getUniverseApps,
@@ -331,6 +332,20 @@ describe("the Apps pages (#2001)", () => {
     });
 
     describe("the Apps page", () => {
+        it("draws a connected App's own logo when no row of the list carries it, and a letter only for one that has none", async () => {
+            game.appLogoUrl.mockImplementation((path) => `https://orbit.example.com${path}`);
+            const github = tavily({ id: "gh", name: "GitHub", source: "github", logo: "/api/me/apps/logo/github" });
+            game.getMyApps.mockResolvedValue({ apps: [github, tavily()], bricks: [] });
+            page = new AppsPage({ target, props: { onBack: () => {} } });
+            await settle();
+            const rows = allById("appsRow");
+            expect(rows[0].querySelector("img")?.getAttribute("src")).toBe(
+                "https://orbit.example.com/api/me/apps/logo/github"
+            );
+            expect(rows[1].querySelector("img")).toBeNull();
+            expect(words(rows[1])).toMatch(/^T Tavily/);
+        });
+
         it("lists the connected apps with the Bricks that use them, and marks one added by the person", async () => {
             page = new AppsPage({ target, props: { onBack: () => {} } });
             await settle();
