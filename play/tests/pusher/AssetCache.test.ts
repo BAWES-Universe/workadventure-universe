@@ -79,6 +79,7 @@ describe("pusher cache policy", () => {
         writeFileSync(join(files, "index.js"), "test");
         writeFileSync(join(files, "style-Bz_0-zzz.css"), "test");
         writeFileSync(join(files, "index-Bz_0-zzz.js.map"), "test");
+        writeFileSync(join(files, "app-settings.js"), "test");
         const server = pusher["app"].listen(0, "127.0.0.1");
         cleanUp = () => {
             server.close();
@@ -101,11 +102,14 @@ describe("pusher cache policy", () => {
         }
     );
 
-    it.each(["index.js", "index-Bz_0-zzz.js.map"])("keeps %s on the one-hour policy", async (name) => {
-        const file = await fetch(assets + "/" + name);
-        expect(await file.text()).toBe("test");
-        expect(file.headers.get("cache-control")).toBe("public, max-age=3600");
-    });
+    it.each(["index.js", "index-Bz_0-zzz.js.map", "app-settings.js"])(
+        "keeps %s on the one-hour policy",
+        async (name) => {
+            const file = await fetch(assets + "/" + name);
+            expect(await file.text()).toBe("test");
+            expect(file.headers.get("cache-control")).toBe("public, max-age=3600");
+        }
+    );
 
     it("revalidates the HTML reached through the existing index redirect", async () => {
         const page = await fetch(base + "/index.html");
