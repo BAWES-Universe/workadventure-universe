@@ -1,3 +1,4 @@
+import { reportFailure } from "@workadventure/shared-utils";
 import type {
     BackToPusherSpaceMessage,
     NonUndefinedFields,
@@ -122,7 +123,8 @@ export class SpaceToFrontDispatcher implements SpaceToFrontDispatcherInterface {
                         .record(z.string(), z.unknown())
                         .safeParse(JSON.parse(updateSpaceMetadataMessage.metadata));
                     if (!isMetadata.success) {
-                        Sentry.captureException(`Invalid metadata received. ${updateSpaceMetadataMessage.metadata}`);
+                        // The metadata itself can hold what people wrote: it stays in the log
+                        reportFailure("play/pusher/models/SpaceToFrontDispatcher", "Invalid metadata received");
                         console.error("Invalid metadata received.", updateSpaceMetadataMessage.metadata);
                         return;
                     }
