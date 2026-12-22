@@ -8,6 +8,8 @@
     import { isIOS } from "../../WebRtc/DeviceUtils";
     import { orbitHoldsHistoryStore } from "../../Stores/OrbitHistoryStore";
     import { userIsConnected } from "../../Stores/MenuStore";
+    import { chatBeforeRoomStore } from "../../Home/ChatBeforeRoom";
+    import LoadingSmall from "../images/loading-small.svelte";
     import BrickScreenHost from "../Bricks/Computer/BrickScreenHost.svelte";
     import RoomUserList from "./UserList/RoomUserList.svelte";
     import RoomList from "./RoomList.svelte";
@@ -57,7 +59,10 @@
         <div class="flex flex-col !flex-1 min-h-0">
             {#if $navChat.key === "users"}
                 {#await userProviderMergerPromise}
-                    <div />
+                    <!-- With the room's connection: a moment, or as long as the room takes when the chats are up first. -->
+                    <div class="flex justify-center p-8">
+                        {#if $chatBeforeRoomStore}<LoadingSmall />{/if}
+                    </div>
                 {:then userProviderMerger}
                     <RoomUserList {userProviderMerger} />
                 {/await}

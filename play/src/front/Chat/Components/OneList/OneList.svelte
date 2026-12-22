@@ -26,7 +26,7 @@
         createWokaByChatIdStore,
         personColour,
     } from "../../Stores/ChatUserWokaStore";
-    import { currentChatPeople } from "../../Stores/ChatPeopleLookup";
+    import { currentChatPeopleStore } from "../../Stores/ChatPeopleLookup";
     import type { PersonColourOf } from "../../Stores/ChatUserWokaStore";
     import Room from "../Room/Room.svelte";
     import RoomInvitation from "../Room/RoomInvitation.svelte";
@@ -84,7 +84,7 @@
     // One lookup for every row: direct chats show the other person's woka when the room has no picture.
     // People outside the world (a direct chat with someone away) are asked of Orbit and fill in what the world lacks.
     // The person's own Bricks stand in no room: their name and picture come with them (#1995).
-    const chatPeople = withMyBricks(currentChatPeople()?.store);
+    const chatPeople = withMyBricks(currentChatPeopleStore());
     setContext(
         WOKA_BY_CHAT_ID_CONTEXT,
         createWokaByChatIdStore(gameManager.getCurrentGameScene().userProviderMerger, chatPeople)

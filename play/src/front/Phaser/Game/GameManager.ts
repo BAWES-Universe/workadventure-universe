@@ -34,6 +34,7 @@ import { initializeChatVisibilitySubscription } from "../../Chat/Stores/ChatStor
 import { keepOnlyProximityHistory } from "../../Chat/Stores/ProximitySessionStore";
 import { softReconnect } from "../../Connection/SoftReconnect";
 import { openChat } from "../../Chat/openChat";
+import { chatBeforeRoomStore } from "../../Home/ChatBeforeRoom";
 import { roomHasChatStore } from "../../Home/HomePanelStore";
 import { opensOnHome } from "../../Home/HomeStart";
 import { startLookingIn, walkedIntoRoom } from "../../Home/LookIn";
@@ -138,13 +139,30 @@ export class GameManager {
                 })
             ) {
                 startLookingIn();
-                // The chats come first, with the room beside them, or above them on a phone.
-                openChat("home");
+                this.showChatsBeforeRoom();
             }
             this.activeMenuSceneAndHelpCameraSettings();
             //TODO fix to return href with # saved in localstorage
             return this.startRoom.key;
         }
+    }
+
+    /** The chats come first, with the room beside them, or above them on a phone: neither waits for the other. */
+    private showChatsBeforeRoom(): void {
+        chatBeforeRoomStore.set(true);
+        // Has the connection made at once (chatConnection), which the chat's components read as they come up.
+        this.getChatConnection().catch((error: unknown) => {
+            console.error("Could not connect the chats", error);
+            Sentry.captureException(error);
+        });
+        openChat("home");
+    }
+
+    /** The room's scene while the chats are up before it (see chatBeforeRoomStore): it exists, but nothing in it does yet. */
+    private sceneBeingLoaded(): GameScene | undefined {
+        if (!get(chatBeforeRoomStore)) return undefined;
+        const scene = this.scenePlugin.get(this.startRoom.key);
+        return scene instanceof GameScene ? scene : undefined;
     }
 
     public setPlayerName(name: string | null): void {
@@ -317,9 +335,8 @@ export class GameManager {
     }
 
     public getCurrentGameScene(): GameScene {
-        const gameScene = this.tryGetCurrentGameScene();
+        const gameScene = this.tryGetCurrentGameScene() ?? this.replacedGameScene ?? this.sceneBeingLoaded();
         if (gameScene) return gameScene;
-        if (this.replacedGameScene) return this.replacedGameScene;
         throw new GameSceneNotFoundError("Not the Game Scene");
     }
 
@@ -331,7 +348,8 @@ export class GameManager {
     public getChatGameScene(): GameScene {
         const gameScene = this.tryGetCurrentGameScene();
         if (gameScene && (gameScene.hasProximityChatRoom || !this.replacedGameScene)) return gameScene;
-        if (this.replacedGameScene) return this.replacedGameScene;
+        const otherScene = this.replacedGameScene ?? this.sceneBeingLoaded();
+        if (otherScene) return otherScene;
         throw new GameSceneNotFoundError("Not the Game Scene");
     }
 
@@ -396,9 +414,10 @@ export class GameManager {
             isMatrixChatEnabledStore.set(true);
 
             try {
-                const gameScene = await waitForGameSceneStore();
+                // Up before the room, the chats are there only because the room has them (opensOnHome).
+                const room = get(chatBeforeRoomStore) ? this.startRoom : (await waitForGameSceneStore()).room;
 
-                if (gameScene.room.isChatEnabled) {
+                if (room.isChatEnabled) {
                     return this.chatConnectionPromise;
                 }
             } catch (e) {

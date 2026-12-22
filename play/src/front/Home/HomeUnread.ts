@@ -1,16 +1,20 @@
 import type { Readable, Unsubscriber } from "svelte/store";
-import { derived, readable } from "svelte/store";
+import { derived, get, readable } from "svelte/store";
 import { unopenedBrickCountOf } from "../Chat/Bricks/BrickChat";
 import { unreadCountOf } from "../Chat/Stores/UnreadCount";
 import { gameManager } from "../Phaser/Game/GameManager";
 import { whenGameScene } from "../Phaser/Game/WhenGameScene";
 import { gameSceneIsLoadedStore } from "../Stores/GameSceneStore";
+import { chatBeforeRoomStore } from "./ChatBeforeRoom";
 
 const savedChats = readable(0, (set) => {
     let stopped = false;
     let stop: Unsubscriber | undefined;
-    gameManager
-        .getChatConnection()
+    // Up before the room, the chats count from their first message on; otherwise once they are there.
+    const chats = get(chatBeforeRoomStore)
+        ? Promise.resolve(gameManager.chatConnection)
+        : gameManager.getChatConnection();
+    chats
         .then((connection) => {
             if (stopped) return;
             stop = derived(

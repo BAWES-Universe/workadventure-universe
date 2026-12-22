@@ -171,6 +171,8 @@
         box-sizing: border-box;
     }
     .home-panel-content.side {
+        /* What a tab puts on its first line stops before the close button. */
+        --home-panel-close-room: 58px;
         padding-top: 14px;
     }
     .home-panel-close {

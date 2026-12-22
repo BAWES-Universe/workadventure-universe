@@ -208,7 +208,7 @@
         <div slot="left" class="justify-start flex-none">
             {#if phoneTabs}
                 <!-- What is left beside the microphone, the camera and the door, each 64px wide. -->
-                <div class="flex" style="max-width: {actionBarWidth - ($lookingInStore ? 132 : 212)}px">
+                <div class="flex ms-1.5" style="max-width: {actionBarWidth - ($lookingInStore ? 144 : 224)}px">
                     <RoomPill />
                 </div>
             {:else if tabs}
@@ -331,7 +331,7 @@
                 {/if}
             </div>
 
-            <div class="flex justify-end gap-1 md:gap-2 xl:gap-4">
+            <div class="flex justify-end gap-1 md:gap-2 xl:gap-4 {phoneTabs ? 'me-1.5' : ''}">
                 {#if tabs}
                     {#if !phoneTabs}<RoomPill />{/if}
                     <RoomDoor iconOnly={phoneTabs} />

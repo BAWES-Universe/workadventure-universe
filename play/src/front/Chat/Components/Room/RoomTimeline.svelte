@@ -69,7 +69,7 @@
         personColour,
     } from "../../Stores/ChatUserWokaStore";
     import type { PersonColourOf } from "../../Stores/ChatUserWokaStore";
-    import { currentChatPeople } from "../../Stores/ChatPeopleLookup";
+    import { currentChatPeopleStore } from "../../Stores/ChatPeopleLookup";
     import Avatar from "../Avatar.svelte";
     import { MatrixChatRoom } from "../../Connection/Matrix/MatrixChatRoom";
     import { openProfileRoomIdStore } from "../../Stores/PartnerProfileStore";
@@ -192,7 +192,7 @@
             WOKA_BY_CHAT_ID_CONTEXT,
             createWokaByChatIdStore(
                 gameManager.getCurrentGameScene().userProviderMerger,
-                withMyBricks(currentChatPeople()?.store)
+                withMyBricks(currentChatPeopleStore())
             )
         );
     }
@@ -202,7 +202,7 @@
             NAME_BY_CHAT_ID_CONTEXT,
             createNameByChatIdStore(
                 gameManager.getCurrentGameScene().userProviderMerger,
-                withMyBricks(currentChatPeople()?.store)
+                withMyBricks(currentChatPeopleStore())
             )
         );
     }

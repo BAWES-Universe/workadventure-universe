@@ -220,6 +220,7 @@ import { raceTimeout } from "../../Utils/PromiseUtils";
 import { ConversationBubble } from "../Entity/ConversationBubble";
 import { DarkenOutsideAreaEffect } from "../Components/DarkenOutsideArea/DarkenOutsideAreaEffect";
 import { installRoomJoinedStore } from "../../Install/InstallRoomJoined";
+import { chatBeforeRoomStore } from "../../Home/ChatBeforeRoom";
 import { roomHasChatStore } from "../../Home/HomePanelStore";
 import { lookingInStore, startLookingIn, stopLookingIn } from "../../Home/LookIn";
 import { startObjectSounds } from "./objectSoundsForScene";
@@ -1377,6 +1378,8 @@ export class GameScene extends DirtyScene {
     /** Whether the sound plays: the status (busy, away) can keep it quiet. */
     public playSound(sound: string): boolean {
         if (!statusChanger.allowNotificationSound()) return false;
+        // The chats can be up before the room has loaded its sounds.
+        if (!this.sound || !this.cache.audio.exists(sound)) return false;
         return this.sound.play(sound, {
             volume: 0.2,
         });
@@ -1820,6 +1823,8 @@ export class GameScene extends DirtyScene {
     }
 
     public createSuccessorGameScene(autostart: boolean, reconnecting: boolean) {
+        // The chats that came up before the room read this scene, which is going: they come back with the next one.
+        chatBeforeRoomStore.set(false);
         const gameSceneKey = "somekey" + Math.round(Math.random() * 10000);
         const game = new GameScene(this._room, gameSceneKey);
         this.scene.add(gameSceneKey, game, autostart, {
@@ -4697,7 +4702,8 @@ export class GameScene extends DirtyScene {
         );
     }
 
-    private proximityChatRoomPromise(): Promise<ProximityChatRoom> {
+    /** The nearby chat, once the connection is up. */
+    public proximityChatRoomPromise(): Promise<ProximityChatRoom> {
         if (this._proximityChatRoom) {
             return Promise.resolve(this._proximityChatRoom);
         }

@@ -1,6 +1,6 @@
 <script lang="ts">
     import { tick } from "svelte";
-    import { derived } from "svelte/store";
+    import { derived, readable } from "svelte/store";
     import type { Readable } from "svelte/store";
     import { navChat } from "../Stores/ChatStore";
     import LL from "../../../i18n/i18n-svelte";
@@ -26,8 +26,22 @@
     const hasPeopleTab = gameScene.room.isChatOnlineListEnabled || gameScene.room.isChatDisconnectedListEnabled;
     const showPeopleCount = gameScene.room.isChatOnlineListEnabled;
     const worldUserCount = gameScene.worldPeopleCounter;
-    const proximityChatRoom = gameScene.proximityChatRoom;
-    const proximityUnread = proximityChatRoom.hasUnreadMessages;
+    // The nearby chat comes with the room's connection, which can be up after the chats.
+    const proximityUnread = readable(false, (set) => {
+        if (gameScene.hasProximityChatRoom) return gameScene.proximityChatRoom.hasUnreadMessages.subscribe(set);
+        let stop: (() => void) | undefined;
+        let over = false;
+        gameScene
+            .proximityChatRoomPromise()
+            .then((room) => {
+                if (!over) stop = room.hasUnreadMessages.subscribe(set);
+            })
+            .catch((error: unknown) => console.error("Could not get the nearby chat", error));
+        return () => {
+            over = true;
+            stop?.();
+        };
+    });
 
     // A dot on the Chats tab when any saved conversation or the proximity chat has something unread.
     const savedUnread: Readable<boolean> = derived(

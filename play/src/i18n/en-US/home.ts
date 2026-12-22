@@ -24,6 +24,8 @@ const home: BaseTranslation = {
         here: "{0:number} here",
         openPeople: "{room:string}: see who is here",
         thisRoom: "This room",
+        opening: "Opening {room:string}",
+        openingRoom: "Opening the room",
     },
     space: {
         searchPlaceholder: "Rooms and worlds",

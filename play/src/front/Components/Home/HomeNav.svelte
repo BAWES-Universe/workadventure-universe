@@ -2,6 +2,7 @@
     import { onDestroy } from "svelte";
     import LL from "../../../i18n/i18n-svelte";
     import { gameManager } from "../../Phaser/Game/GameManager";
+    import { chatBeforeRoomStore } from "../../Home/ChatBeforeRoom";
     import type { HomeTab } from "../../Home/HomePanelStore";
     import { HOME_TABS, homeNavShownStore, homePanelStore, homeTabStore } from "../../Home/HomePanelStore";
     import { pressHomeTab } from "../../Home/HomeTabs";
@@ -50,10 +51,13 @@
     $: setRailWidth(place ? RAIL_WIDTH_PX[place] : 0);
     // On a computer a panel opens under the bar, as the chat always did, unless it ends before the bar's buttons: it then
     // has the whole height (chat.scss). 48px: the bar's own edge, and a gap.
+    // The bar comes with the room: until then the panel is where it will most likely be, beside a bar of the usual width.
+    const USUAL_BUTTONS_PX = 480;
+    $: buttonsWidth = $barButtonsWidthStore || ($chatBeforeRoomStore ? USUAL_BUTTONS_PX : 0);
     $: besideBar =
         place === "floating" &&
-        $barButtonsWidthStore > 0 &&
-        $chatFloatInsetStore + $chatSidebarWidthStore + 48 <= $windowSize.width - $barButtonsWidthStore;
+        buttonsWidth > 0 &&
+        $chatFloatInsetStore + $chatSidebarWidthStore + 48 <= $windowSize.width - buttonsWidth;
     $: document.documentElement.classList.toggle("u-panel-beside-bar", besideBar);
     $: mapCoveredBelowStore.set(place === "bar" ? $tallestSheetHeightStore : 0);
     // Measured, so it counts the room it keeps for the phone's home bar.

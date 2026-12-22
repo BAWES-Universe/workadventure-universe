@@ -18,6 +18,7 @@
     import ChatSidebar from "../Chat/ChatSidebar.svelte";
     import { isBanScreen } from "../Connection/BanApi";
     import { softReconnect, softReconnectGeneration } from "../Connection/SoftReconnect";
+    import { chatBeforeRoomStore } from "../Home/ChatBeforeRoom";
     import { roomHasChatStore } from "../Home/HomePanelStore";
     import { userIsConnected } from "../Stores/MenuStore";
     import LoginScene from "./Login/LoginScene.svelte";
@@ -40,6 +41,7 @@
     import ReconnectPill from "./Reconnect/ReconnectPill.svelte";
     import HomeNav from "./Home/HomeNav.svelte";
     import HomePanel from "./Home/HomePanel.svelte";
+    import RoomOnItsWay from "./Home/RoomOnItsWay.svelte";
 
     export let game: Game;
 
@@ -56,6 +58,11 @@
     // The tabs are for people signed in, where there is a chat. Guests, and a room shown inside another page, keep the bar.
     const embedded = window.self !== window.top;
     $: tabs = $userIsConnected && $roomHasChatStore && !embedded;
+    // On the home screen the chats and the tabs are up first, over a picture of the room, which takes its place in the
+    // middle of them once it is loaded: the chat goes on as it was.
+    $: if ($gameSceneIsLoadedStore) chatBeforeRoomStore.set(false);
+    $: chatFirst = tabs && $chatBeforeRoomStore;
+
     // The tabs stay up from one room to the next, and step aside for a screen of its own (an error, choosing an avatar).
     $: screenOfItsOwn =
         $errorScreenStore !== undefined ||
@@ -105,7 +112,7 @@
     <div class="h-dvh overflow-y-auto">
         <EnableCameraScene {game} />
     </div>
-{:else if ($gameSceneIsLoadedStore || keepingRoom) && !$loaderVisibleStore}
+{:else if (($gameSceneIsLoadedStore || keepingRoom) && !$loaderVisibleStore) || chatFirst}
     <!-- While the room is kept on screen, the chat stays open and usable, over a still picture of the room and the bar. -->
     <ReconnectRoomPicture />
     {#key $softReconnectGeneration}
@@ -134,7 +141,10 @@
         {/if}
     {/key}
 {/if}
-{#if tabs && !screenOfItsOwn && ($gameSceneIsLoadedStore || keepingRoom)}
+{#if tabs && !screenOfItsOwn && ($gameSceneIsLoadedStore || keepingRoom || chatFirst)}
+    {#if !$gameSceneIsLoadedStore && chatFirst}
+        <RoomOnItsWay />
+    {/if}
     <HomePanel />
     <HomeNav />
 {/if}

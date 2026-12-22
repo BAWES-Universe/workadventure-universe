@@ -96,6 +96,11 @@ function draw(key: string): Promise<KeptPicture | undefined> {
     return drawn;
 }
 
+/** The picture this device has of a room, whatever its age, without drawing one. */
+export async function keptRoomPicture(roomUrl: string): Promise<string | undefined> {
+    return (await readKept(keyOf(roomUrl)))?.url;
+}
+
 /** Calls "show" with the room's picture: the kept one at once, then a newer one if the kept one is old. */
 export async function showRoomPicture(roomUrl: string, show: (url: string) => void): Promise<void> {
     const key = keyOf(roomUrl);
