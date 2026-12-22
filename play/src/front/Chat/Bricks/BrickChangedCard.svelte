@@ -3,7 +3,7 @@
     import LL from "../../../i18n/i18n-svelte";
     import { botApiService } from "../../external-modules/bots/services/BotApiService";
     import type { BrickChange } from "../../external-modules/bots/types";
-    import { brickPageBot, DEFAULT_BRICK_LOOK, type BrickChanged } from "./Brick";
+    import { brickPageBot, DEFAULT_BRICK_LOOK, type BrickCard, type BrickChanged } from "./Brick";
     import { changeMyBrick, loadMyBricksAfterPending, myBricksStore } from "./MyBricksStore";
     import { addedWords, cardState, changeTo } from "./BrickChangedState";
     import BrickPicture from "./BrickPicture.svelte";
@@ -16,25 +16,32 @@
     export let changed: BrickChanged;
 
     let instructions: string | undefined;
-    let loaded = false;
     let busy = false;
     let failed = false;
+    let reads = 0;
+    let retry: ReturnType<typeof setTimeout> | undefined;
 
     $: card = $myBricksStore?.find((brick) => brick.id === changed.botId);
     $: words = changed.personality && !("long" in changed.personality) ? changed.personality : undefined;
-    $: state = card && loaded ? cardState(changed, card, instructions) : undefined;
+    // Read again whenever the person's Bricks are (another card's change, the Brick's page): an older card stops offering Undo
+    $: if (card && words) void read(card);
+    $: state = card && (!words || instructions !== undefined) ? cardState(changed, card, instructions) : undefined;
 
-    async function read(): Promise<void> {
-        await loadMyBricksAfterPending();
-        const mine = $myBricksStore?.find((brick) => brick.id === changed.botId);
-        if (mine && changed.personality && !("long" in changed.personality)) {
-            instructions = brickPageBot(await botApiService.getBot(mine.id), mine).chatInstructions ?? "";
+    async function read(mine: BrickCard, tries = 3): Promise<void> {
+        const asked = ++reads;
+        clearTimeout(retry);
+        try {
+            const now = brickPageBot(await botApiService.getBot(mine.id), mine).chatInstructions ?? "";
+            if (asked === reads) instructions = now;
+        } catch (error) {
+            console.warn("Could not read a changed Brick", error);
+            if (asked === reads && tries > 1) retry = setTimeout(() => void read(mine, tries - 1), 3000);
         }
-        loaded = true;
     }
 
     onMount(() => {
-        read().catch((error: unknown) => console.warn("Could not read a changed Brick", error));
+        loadMyBricksAfterPending().catch((error: unknown) => console.warn("Could not read your Bricks", error));
+        return () => clearTimeout(retry);
     });
 
     async function put(change: BrickChange): Promise<void> {
@@ -43,7 +50,12 @@
         try {
             if (await changeMyBrick(changed.botId, change)) {
                 if (change.chatInstructions !== undefined) instructions = change.chatInstructions ?? "";
-            } else failed = true;
+            } else {
+                failed = true;
+                // Refused: most often it changed since, so what is offered is worked out again
+                await loadMyBricksAfterPending();
+                if (card && words) await read(card);
+            }
         } finally {
             busy = false;
         }

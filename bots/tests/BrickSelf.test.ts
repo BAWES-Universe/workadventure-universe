@@ -63,7 +63,7 @@ describe('change_myself', () => {
     });
 
     it('leaves the words off the card when they are too long for a chat message', async () => {
-        const { ctx, notes } = context(vi.fn(async () => ({ changed: { chatInstructions: { before: 'a'.repeat(19_000), after: 'b'.repeat(2_000) } } })));
+        const { ctx, notes } = context(vi.fn(async () => ({ changed: { chatInstructions: { before: 'a '.repeat(15_000), after: 'b '.repeat(1_000) } } })));
         await runSelfTool({ new_personality: 'b' }, ctx);
         expect(notes).toEqual([{ kind: 'changed', personality: { long: true } }]);
     });
@@ -73,5 +73,23 @@ describe('change_myself', () => {
         for (const name of ['universe_guide', CHANGE_MYSELF_TOOL, 'set_reminder', 'what_i_remember']) expect(readsOutside(name, false)).toBe(false);
         expect(readsOutside('universe_guide', true)).toBe(true);
         expect(selfToolDefinition().function.name).toBe(CHANGE_MYSELF_TOOL);
+    });
+
+    it('does the same ask once in a reply, however often it is made', async () => {
+        const change = vi.fn(async () => ({ changed: { chatInstructions: { before: 'Short.', after: 'Short.\n\nBe playful.' } } }));
+        const { ctx } = context(change);
+        const [first, again] = await Promise.all([runSelfTool({ add_personality: 'Be playful.' }, ctx), runSelfTool({ add_personality: 'Be playful.' }, ctx)]);
+        const later = await runSelfTool({ add_personality: 'Be playful.' }, ctx);
+        expect(change).toHaveBeenCalledTimes(1);
+        expect([first.changed, again.changed, later.changed]).toEqual([true, true, true]);
+        expect(later.note).toContain('Already done');
+    });
+
+    it('keeps a key or password, and words too big for one message, off the card', async () => {
+        for (const after of ['Sign in with password: hunter2-Secret!9', '語'.repeat(11_000)]) {
+            const { ctx, notes } = context(vi.fn(async () => ({ changed: { chatInstructions: { before: 'Short.', after } } })));
+            await runSelfTool({ new_personality: 'x' }, ctx);
+            expect(notes).toEqual([{ kind: 'changed', personality: { long: true } }]);
+        }
     });
 });

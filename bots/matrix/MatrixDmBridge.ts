@@ -2835,6 +2835,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
             await refuseKey();
             return;
         }
+        // Their own voice note, heard into words: not a file from outside for what a Brick may do on those words
+        let spokenUrl: string | undefined;
         if (read.note && this.deps.noteHearing) {
             // A voice note is heard once, here: the bot answers the words, and the note shows what was heard (or that it could not be)
             const heard = await this.hearNote(botUserId, botId, event, read.note, { userId: user.uuid, isGuest: user.isGuest });
@@ -2848,6 +2850,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 // The words heard in a forwarded note are material the person showed, like the rest of what was forwarded
                 const line = forwardedOf(content) ? forwardedHeard(heard) : `[Voice note] ${heard}`;
                 text = text ? `${text}\n${line}` : line;
+                if (!forwardedOf(content)) spokenUrl = read.attachments[0]?.url;
             }
         }
         if (!text && attachments.length === 0) {
@@ -2915,6 +2918,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
             const reply = await this.deps.reply(botId, person, text, attachments, {
                 roomId: event.room_id,
                 ...(event.event_id ? { eventId: event.event_id } : {}),
+                ...(spokenUrl ? { spokenUrl } : {}),
                 // The moment of consent a start key carries (GPT's seventh and eighth notes, A2): the event's own time, and nothing else. An event with no time of its own, or one kept for a
                 // resting Brick that had none (`universe_no_ts`), has none: no clock (this try's, the inbox's arrival) may stand in for it, so a redelivery can never gain new spending permission
                 ...(typeof event.origin_server_ts === 'number' && event.unsigned?.universe_no_ts !== true ? { eventTs: event.origin_server_ts } : {}),

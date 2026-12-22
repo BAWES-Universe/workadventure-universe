@@ -150,6 +150,8 @@ export interface DmReplyHooks {
     pointedArtifactIds?: string[];
     /** A line from the system about something the person did (a card they tapped), not words they typed: nothing is learned about them from it. */
     note?: boolean;
+    /** The address of the person's own voice note, heard into the words: not words from outside, unlike any other file. */
+    spokenUrl?: string;
     /** The line is about the person's own file (a file card's result names it): the reply, and the history that keeps it, are held to the same room check as one made from a file review's notes. */
     namesFile?: boolean;
     /** The App the person just connected from a Brick's card (game #2001): the reply's steps line starts with "Connected {name}". */
@@ -669,7 +671,7 @@ export class DmReplyService extends BaseBehavior {
             turnMemory.pendingArtifacts = [];
             turnMemory.pendingBricks = [];
             // Words from outside that are already in this turn (a file, a picture, a forwarded message, a line the system wrote): the Brick does not change itself over them
-            turnMemory.outsideRead = attachments.length > 0 || withoutForwardedMaterial(text) !== text || !!hooks.note || hooks.namesFile === true;
+            turnMemory.outsideRead = attachments.some((file) => file.url !== hooks.spokenUrl) || withoutForwardedMaterial(text) !== text || !!hooks.note || hooks.namesFile === true;
             // An offer of a failed turn (a stream that set it and threw) is not shown under a later reply
             delete turnMemory.pendingNewJob;
             // Cards of a turn that failed are never sent with a later reply
@@ -715,6 +717,8 @@ export class DmReplyService extends BaseBehavior {
         }
         // The system-note marker goes to every model call of this turn, a retry for repetition included
         const turnInstructions = hooks.note ? `${chatInstructions}${SYSTEM_NOTE_TURN}` : chatInstructions;
+        // Orbit has saved a change the Brick made to itself: from here the reply is never dropped or asked for again, so the card with Undo always reaches the person
+        const changedItself = () => memory.getMemory(botId, playerId)?.pendingBricks?.some((note) => note.kind === 'changed') === true;
         const stopSteps = async () => {
             if (!steps) return;
             steps.stop();
@@ -777,6 +781,7 @@ export class DmReplyService extends BaseBehavior {
                 }
                 // A reply limit: nothing was said and nothing is remembered as said
                 if (chunk.replyLimit) {
+                    if (changedItself()) break;
                     await stopSteps();
                     toolSignInDelivery?.(false);
                     return { text: '', media: [], replyLimit: chunk.replyLimit };
@@ -792,12 +797,16 @@ export class DmReplyService extends BaseBehavior {
             }
         } catch (error) {
             console.error(`[DmReplyService] AI error for bot ${botId}:`, error);
-            await stopSteps();
-            // The reply failed before the card could go with it: it is shown at a later reply
-            toolSignInDelivery?.(false);
-            return { text: '', media: [], failed: true, ...this.keyFailureField(botId, playerId) };
+            if (!changedItself()) {
+                await stopSteps();
+                // The reply failed before the card could go with it: it is shown at a later reply
+                toolSignInDelivery?.(false);
+                return { text: '', media: [], failed: true, ...this.keyFailureField(botId, playerId) };
+            }
+            fullMessage = '';
         }
-        if (providerFailed) {
+        if (providerFailed && changedItself()) fullMessage = '';
+        else if (providerFailed) {
             console.error(`[DmReplyService] AI provider failed for bot ${botId}; the answer so far is dropped`);
             await stopSteps();
             toolSignInDelivery?.(false);
@@ -847,7 +856,8 @@ export class DmReplyService extends BaseBehavior {
                     else delete held.pendingCards;
                 };
                 const processed = this.responseProcessor.processResponse(botId, playerId, shield.text, chatInstructions, responseTime, tokenUsage);
-                const regenerated = await this.regenerateOnRepetition({
+                // Asking again after a repeat runs the tools again: not once it has changed itself, which would add the same words twice
+                const regenerated = changedItself() ? { processedMessage: processed.cleaned, toolsRan: false, githubAccess: undefined, usedReviewNotes: false } : await this.regenerateOnRepetition({
                     botId,
                     playerId,
                     playerMessage: augmented,

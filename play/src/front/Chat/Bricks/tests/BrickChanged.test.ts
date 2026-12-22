@@ -30,7 +30,8 @@ describe("what a Brick says it changed about itself", () => {
         expect(cardState(changed, { name: "Pixel", characterTextureId: "brick-orange" }, "Short.")).toBe("undone");
         expect(cardState(changed, { ...now, name: "Cook" }, "Short.\n\nBe playful.")).toBe("since");
         expect(cardState(changed, now, "Something newer.")).toBe("since");
-        expect(cardState(read({ personality: { long: true } })!, now, undefined)).toBe("since");
+        // Words the card cannot put back: no Undo, even for the parts it could
+        expect(cardState(read({ name: value.name, personality: { long: true } })!, now, undefined)).toBe("since");
     });
 
     it("puts the old values back, or the new ones again", () => {
@@ -39,6 +40,7 @@ describe("what a Brick says it changed about itself", () => {
             name: "Pixel",
             characterTextureId: "brick-orange",
             chatInstructions: "Short.",
+            expected: { name: "Chef", characterTextureId: "brick-teal", chatInstructions: "Short.\n\nBe playful." },
         });
         expect(changeTo(changed, "after")).toMatchObject({ name: "Chef", characterTextureId: "brick-teal" });
     });

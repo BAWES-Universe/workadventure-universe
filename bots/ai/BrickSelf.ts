@@ -3,9 +3,12 @@
  * made at once (Orbit does it, only for the Brick's owner) and the game shows a card with what it was and Undo.
  *
  * Because this rewrites what the Brick is told, it never runs in a reply that already read something from outside the chat (a
- * web page, an App's answer, a file, a forwarded message): words found there must not be able to change the Brick.
+ * web page, an App's answer, a file, a forwarded message): words found there cannot change the Brick in the reply that reads
+ * them. A later reply reads only the Brick's own earlier words about them, and there the tool's rule (only when the person asks
+ * in their own words) and the card with Undo are what stand.
  */
 import type { AdminApiService } from '../server/AdminApiService';
+import { hideSecrets } from '../server/hideSecretsInChat';
 import { OFFER_APP_TOOL } from './AppTools';
 import { MAKE_BRICK_TOOL, SUGGEST_BRICK_TOOL, type BrickNote } from './BrickTools';
 import { CHANGE_TASK_TOOL, KEEP_WORKDAYS_TOOL, MY_TASKS_TOOL, SET_BRIEFING_TOOL, SET_GOAL_TOOL, SET_REMINDER_TOOL, SET_WATCH_TOOL } from './BrickTasks';
@@ -49,8 +52,14 @@ const LOOKS: Record<string, string> = Object.fromEntries(
 const NAME_MAX = 40;
 const ADD_MAX = 1000;
 const REWRITE_MAX = 4000;
-/** More than this and the chat's message could be too big to send: the card then says the personality changed, without its words. */
-const CARD_PERSONALITY_MAX = 20_000;
+/**
+ * More bytes than this and the chat's message could be too big to send (Matrix allows about 65 KB for one, words and other cards
+ * included): the card then says the personality changed, without its words. So do words that hold a key or password, which stay
+ * out of the chat's history: masking them instead would make Undo save the mask.
+ */
+const CARD_PERSONALITY_BYTES = 30_000;
+const cannotShow = (part: Part): boolean =>
+    Buffer.byteLength(JSON.stringify(part)) > CARD_PERSONALITY_BYTES || [part.before, part.after].some((words) => !!words && hideSecrets(words) !== words);
 
 type Part = { before: string | null; after: string | null };
 
@@ -100,21 +109,21 @@ export interface SelfToolContext {
 
 /** Two changes in one reply are one card: what it was before the first, what it is after the last. */
 function keep(notes: BrickNote[], next: SelfChangedNote): void {
-    const there = notes.find((note): note is SelfChangedNote => note.kind === 'changed');
-    if (!there) {
-        notes.push(next);
-        return;
-    }
-    if (next.name) there.name = { before: there.name?.before ?? next.name.before, after: next.name.after };
-    if (next.look) there.look = { before: there.look ? there.look.before : next.look.before, after: next.look.after };
-    if (next.personality) {
-        const first = there.personality as (Part & { long?: true }) | undefined;
-        const latest = next.personality as Part & { long?: true };
-        // One side too long to show makes the whole card's personality too long to show
-        if (first?.long) return;
-        there.personality = latest.long ? { long: true } : { before: first ? first.before : latest.before, after: latest.after };
-    }
+    let note = notes.find((one): one is SelfChangedNote => one.kind === 'changed');
+    if (!note) notes.push((note = { kind: 'changed' }));
+    if (next.name) note.name = { before: note.name?.before ?? next.name.before, after: next.name.after };
+    if (next.look) note.look = { before: note.look ? note.look.before : next.look.before, after: next.look.after };
+    const latest = next.personality as (Part & { long?: true }) | undefined;
+    if (!latest) return;
+    const first = note.personality as (Part & { long?: true }) | undefined;
+    // One side that cannot be shown makes the whole card's personality one that cannot be
+    if (first?.long) return;
+    const whole = { before: first ? first.before : latest.before, after: latest.after };
+    note.personality = cannotShow(whole) ? { long: true } : whole;
 }
+
+/** The asks already made in this reply, so the same one made again (two calls, a repeated round) is not done twice. */
+const askedByReply = new WeakMap<BrickNote[], Map<string, Promise<Record<string, unknown>>>>();
 
 /** Runs change_myself. Never throws: the model is told in plain words what happened. */
 export async function runSelfTool(args: Record<string, unknown>, context: SelfToolContext): Promise<Record<string, unknown>> {
@@ -130,6 +139,20 @@ export async function runSelfTool(args: Record<string, unknown>, context: SelfTo
     const added = longText(args.add_personality, ADD_MAX);
     const personality = rewritten ? { mode: 'replace' as const, text: rewritten } : added ? { mode: 'add' as const, text: added } : undefined;
     if (!name && !look && !personality) return { changed: false, error: 'Say what to change: name, look, add_personality or new_personality.' };
+    let asked = askedByReply.get(context.notes);
+    if (!asked) askedByReply.set(context.notes, (asked = new Map()));
+    const key = JSON.stringify([name, look, personality]);
+    const already = asked.get(key);
+    if (already) return { ...(await already), note: 'Already done in this reply. Do not call this again.' };
+    const run = change(name, look, personality, context);
+    asked.set(key, run);
+    const result = await run;
+    // Only what was done is remembered: after a failure the model may try again in this reply
+    if (result.changed !== true) asked.delete(key);
+    return result;
+}
+
+async function change(name: string, look: string, personality: { mode: 'add' | 'replace'; text: string } | undefined, context: SelfToolContext): Promise<Record<string, unknown>> {
     try {
         const answer = await context.admin.changeBrickItself(context.botId, context.userId, {
             ...(name ? { name } : {}),
@@ -139,12 +162,11 @@ export async function runSelfTool(args: Record<string, unknown>, context: SelfTo
         if ('refused' in answer) return { changed: false, error: `${answer.refused} Say so in one plain sentence.` };
         const { name: newName, characterTextureId, chatInstructions } = answer.changed;
         if (!newName && !characterTextureId && !chatInstructions) return { changed: false, note: 'You are already like that. Say so in one short sentence.' };
-        const long = chatInstructions && (chatInstructions.before?.length ?? 0) + (chatInstructions.after?.length ?? 0) > CARD_PERSONALITY_MAX;
         keep(context.notes, {
             kind: 'changed',
             ...(newName ? { name: newName } : {}),
             ...(characterTextureId ? { look: characterTextureId } : {}),
-            ...(chatInstructions ? { personality: long ? { long: true as const } : chatInstructions } : {}),
+            ...(chatInstructions ? { personality: chatInstructions } : {}),
         });
         return {
             changed: true,

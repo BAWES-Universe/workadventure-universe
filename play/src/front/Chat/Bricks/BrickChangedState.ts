@@ -11,28 +11,39 @@ export function cardState(
     card: Pick<BrickCard, "name" | "characterTextureId">,
     instructions: string | undefined
 ): "done" | "undone" | "since" {
-    const words = changed.personality && !("long" in changed.personality) ? changed.personality : undefined;
+    // Words this card cannot put back: offering Undo would claim everything is back when it is not
+    if (changed.personality && "long" in changed.personality) return "since";
     const parts: Array<[ChangedPart, string]> = [];
     if (changed.name) parts.push([changed.name, card.name]);
     if (changed.look) parts.push([changed.look, card.characterTextureId ?? DEFAULT_BRICK_LOOK]);
-    if (words) parts.push([words, instructions ?? ""]);
-    // Only words too long to carry changed: there is nothing to put back from here
-    if (parts.length === 0) return "since";
+    if (changed.personality) parts.push([changed.personality, instructions ?? ""]);
     if (parts.every(([part, now]) => now.trim() === part.after.trim())) return "done";
     const was = (part: ChangedPart) => (part === changed.look ? part.before ?? DEFAULT_BRICK_LOOK : part.before ?? "");
     return parts.every(([part, now]) => now.trim() === was(part).trim()) ? "undone" : "since";
 }
 
-/** The save that puts the card's parts back as they were, or as the card made them. */
+/**
+ * The save that puts the card's parts back as they were, or as the card made them. It names what it expects to replace, so
+ * it changes nothing when something else changed the Brick meanwhile.
+ */
 export function changeTo(changed: BrickChanged, side: "before" | "after"): BrickChange {
+    const from = side === "before" ? "after" : "before";
     const change: BrickChange = {};
+    const expected: NonNullable<BrickChange["expected"]> = {};
     const name = changed.name?.[side];
-    if (name) change.name = name;
-    if (changed.look) change.characterTextureId = changed.look[side] ?? DEFAULT_BRICK_LOOK;
+    if (name) {
+        change.name = name;
+        expected.name = changed.name?.[from] ?? undefined;
+    }
+    if (changed.look) {
+        change.characterTextureId = changed.look[side] ?? DEFAULT_BRICK_LOOK;
+        expected.characterTextureId = changed.look[from] ?? DEFAULT_BRICK_LOOK;
+    }
     if (changed.personality && !("long" in changed.personality)) {
         change.chatInstructions = changed.personality[side] ?? "";
+        expected.chatInstructions = changed.personality[from] ?? "";
     }
-    return change;
+    return { ...change, expected };
 }
 
 /** What the card shows of a personality: what was added under the old words, or the new words when they were rewritten. */
