@@ -17,6 +17,8 @@
     import { messageCardTaps } from "../../Bots/ReplyCards/cardTaps";
     import BotRoomCard from "../../Bots/BotRoomCard.svelte";
     import BotStepsLine from "../../Bots/BotStepsLine.svelte";
+    import BrickWorkCard from "../../Bricks/BrickWorkCard.svelte";
+    import BrickWorkedWith from "../../Bricks/BrickWorkedWith.svelte";
     import ArtifactCardView from "../../../Artifacts/ArtifactCardView.svelte";
     import SpokenReplyControl from "../Bots/SpokenReplyControl.svelte";
     import { readArtifactLine } from "../../../Artifacts/artifactCard";
@@ -439,6 +441,13 @@
                     {/if}
                     {#if message.voiceReply && !$isDeleted}
                         <SpokenReplyControl reply={message.voiceReply} />
+                    {/if}
+                    {#if message.brickWork && !$isDeleted && !isQuotedMessage && replyDepth === 0}
+                        {#if message.brickWork.at === "start"}
+                            <BrickWorkCard workId={message.brickWork.id} />
+                        {:else}
+                            <BrickWorkedWith workId={message.brickWork.id} />
+                        {/if}
                     {/if}
                 {:else if $content.body.trim() !== ""}
                     <div class="opacity-70">
