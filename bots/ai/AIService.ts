@@ -44,6 +44,7 @@ import { quantityOf, type BatchKind } from '../mcp/ToolQuantity';
 import { CONFIRM_SYSTEM, isConfirm, tapInstead } from '../mcp/NearbyWords';
 import { ASK_PERSON_TOOL, NEVER_ASK_RULE, askPersonDefinition, readQuestion, type QuestionAsked } from '../mcp/QuestionCard';
 import { SHOW_CARDS_TOOL, isShowCardsTool, linksIn, reportLine, runShowCards, showCardsDefinition } from './ReplyCards';
+import { UNIVERSE_GUIDE_TOOL, formatUniverseGuide, readUniverseGuide, universeGuideDefinition } from './UniverseGuide';
 import type { BotAsksPort } from '../mcp/NearbyAsks';
 import { appendStreamedChunk, parseEmotionsFromResponse } from './EmotionParser';
 import { mayUse, SOMEONE_UNKNOWN, viewFor } from '../memory/Heard';
@@ -73,8 +74,8 @@ const RECENT_FILES_WAIT_MS = 2000;
 /** Files remembered with the tool that made them, until they are sent. */
 const MAX_MADE_MEDIA = 500;
 /** Tools that send or look things up, and never make a file. */
-// (read_web_page is READ_WEB_PAGE_TOOL, named here as it is declared at the end of the file)
-const MADE_NOTHING_TOOLS = new Set(['send_image', 'send_file', 'send_audio', 'send_video', 'get_people_on_map', 'get_bot_position', 'get_areas_on_map', 'navigate_to', 'read_web_page']);
+// (read_web_page is READ_WEB_PAGE_TOOL, named here as it is declared at the end of the file; universe_guide is UNIVERSE_GUIDE_TOOL)
+const MADE_NOTHING_TOOLS = new Set(['send_image', 'send_file', 'send_audio', 'send_video', 'get_people_on_map', 'get_bot_position', 'get_areas_on_map', 'navigate_to', 'read_web_page', 'universe_guide']);
 /** A tool named like this lists or reads what was made before (list_imagines), so it didn't make what it returns. */
 const LOOKS_UP = /^(list|get|search|find|read|fetch|query|show)_/i;
 /** The answer of an App's link (a GitHub page, an email, a chat): data somebody else wrote, never a file the Brick's own tool made. */
@@ -4481,6 +4482,9 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
             });
         }
 
+        // Tool: how Universe works and where things are, so a bot guides someone instead of guessing. It reads fixed words and needs no map.
+        if (botClient || channel === 'dm') tools.push(universeGuideDefinition());
+
         // Tool: answer with words and a card (reply cards). A Brick's direct messages only: a bot that is not a Brick (a room bot, one Orbit let chat in a direct message) gets no cards
         if (channel === 'dm' && !botClient && this.cardsAllowedFor(botId)) tools.push(showCardsDefinition());
 
@@ -4543,7 +4547,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                 // for the built-in tool, and an App's own tool called show_cards is a different tool that stays offered and callable beside it.
                 // The same for make_file when it is offered: its arguments are ours, so a tool server's tool of that name is neither offered nor called.
                 // When make_file is not offered here, the tool server's tool is the one, as before
-                const instantNames = new Set(tools.filter((tool) => isInstantTool(tool.function?.name ?? '') || isMakeFileTool(tool.function?.name ?? '') || isShowCardsTool(tool.function?.name ?? '') || tool.function?.name === OFFER_FILE_TOOL).map((tool) => tool.function.name));
+                const instantNames = new Set(tools.filter((tool) => isInstantTool(tool.function?.name ?? '') || isMakeFileTool(tool.function?.name ?? '') || isShowCardsTool(tool.function?.name ?? '') || tool.function?.name === OFFER_FILE_TOOL || tool.function?.name === UNIVERSE_GUIDE_TOOL).map((tool) => tool.function.name));
                 const mcpTools = (mcpResult.tools as any[]).filter((tool) => !instantNames.has(tool.function?.name));
                 issues = mcpResult.issues;
 
@@ -6599,6 +6603,14 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                         break;
                     }
 
+                    case UNIVERSE_GUIDE_TOOL: {
+                        const parsedArgs = typeof toolCall.arguments === 'string'
+                            ? this.safeParseToolArgs(toolCall.arguments)
+                            : toolCall.arguments || {};
+                        result = readUniverseGuide(parsedArgs.topic);
+                        break;
+                    }
+
                     default: {
                         // Check if this is an MCP tool (not a hardcoded one)
                         // (a visitor's turn has no Apps: its list is empty, and a name from it is refused here as well)
@@ -7310,7 +7322,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         if (!artifactsEnabled()) return [];
         const found: Array<{ url: string }> = [];
         for (const tr of toolResults) {
-            if (['send_image', 'send_file', 'send_audio', 'send_video', READ_WEB_PAGE_TOOL].includes(tr.name) || isArtifactTool(tr.name)) continue;
+            if (['send_image', 'send_file', 'send_audio', 'send_video', READ_WEB_PAGE_TOOL, UNIVERSE_GUIDE_TOOL].includes(tr.name) || isArtifactTool(tr.name)) continue;
             for (const url of this.extractUrlsFromResult(tr.result, tr)) found.push({ url });
         }
         addTurnMedia(list, found, 'tool');
@@ -7354,7 +7366,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         for (const tr of toolResults) {
             // Skip results from media tools and built-in tools — they don't produce URLs to extract
             if (
-                ['send_image', 'send_file', 'send_audio', 'send_video', 'get_people_on_map', 'get_bot_position', 'get_areas_on_map', 'navigate_to', READ_WEB_PAGE_TOOL].includes(tr.name) ||
+                ['send_image', 'send_file', 'send_audio', 'send_video', 'get_people_on_map', 'get_bot_position', 'get_areas_on_map', 'navigate_to', READ_WEB_PAGE_TOOL, UNIVERSE_GUIDE_TOOL].includes(tr.name) ||
                 (isArtifactTool(tr.name) && artifactsEnabled()) ||
                 isFileTool(tr.name) ||
                 isMemoryTool(tr.name) ||
@@ -7437,7 +7449,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         for (const tr of toolResults) {
             // Skip results from our own media tools (they already handled sending)
             if (
-                ['send_image', 'send_file', 'send_audio', 'send_video', 'get_people_on_map', 'get_bot_position', 'get_areas_on_map', 'navigate_to', READ_WEB_PAGE_TOOL].includes(tr.name) ||
+                ['send_image', 'send_file', 'send_audio', 'send_video', 'get_people_on_map', 'get_bot_position', 'get_areas_on_map', 'navigate_to', READ_WEB_PAGE_TOOL, UNIVERSE_GUIDE_TOOL].includes(tr.name) ||
                 (isArtifactTool(tr.name) && artifactsEnabled()) ||
                 isFileTool(tr.name) ||
                 isMemoryTool(tr.name) ||
@@ -7959,6 +7971,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         if (isInstantTool(r.name) && !fromToolServer && r.result && typeof r.result === 'object') {
             return formatInstantResult(r.name, r.result);
         }
+        if (r.name === UNIVERSE_GUIDE_TOOL && r.result && !fromToolServer) return formatUniverseGuide(r.result);
         if (r.name === READ_WEB_PAGE_TOOL && r.result) {
             if (r.result.error || !r.result.content) {
                 return `${READ_WEB_PAGE_TOOL}: Could not read ${r.result.url ?? 'that page'} (${r.result.error ?? r.result.summary ?? 'no readable content'}). Say simply that you couldn't open it.`;
