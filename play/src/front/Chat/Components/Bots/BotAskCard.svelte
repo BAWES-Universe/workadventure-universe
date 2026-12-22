@@ -109,7 +109,9 @@
                 // As for a tap: with no new card, this one lets the person try again rather than staying shut
                 else editTimer = setTimeout(notSent, EDIT_WAIT_MS);
             })
-            .catch(notSent);
+            .catch(() => {
+                if (edited === ask) notSent();
+            });
     }
     $: shown = endedAsk(ask, now);
     // "Sent": once they say yes, the card says so and opens the chat

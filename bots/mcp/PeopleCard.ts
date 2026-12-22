@@ -26,16 +26,22 @@ export const HELLO_MAX = 300;
 export const isAskToMeetAction = (toolName: string, serverId: string | null | undefined): boolean => serverId === PEOPLE_SERVER && toolName === ASK_TO_MEET_TOOL;
 
 /**
- * Invisible marks (controls, direction marks, breaks, word joiners, and tag characters outside a flag emoji): they can make words
- * read differently from what was approved. Joiners that Arabic and emoji need (U+200C, U+200D) stay. The same set Orbit removes.
+ * Invisible marks (controls, direction marks, breaks, word joiners and tag characters): they can make words read differently from
+ * what was approved. A flag emoji spelled with tags stays, and so do the joiners Arabic and emoji need (U+200C, U+200D). The same
+ * set Orbit removes.
  */
-const UNSAFE = new RegExp(
-    '[\\u0000-\\u001f\\u007f-\\u009f\\u061c\\u200b\\u200e\\u200f\\u2028-\\u202e\\u2060-\\u2064\\u2066-\\u206f\\ufeff]|(?<!\\u{1f3f4}[\\u{e0020}-\\u{e007e}]*)[\\u{e0000}-\\u{e007f}]',
+const FLAG_OR_UNSAFE = new RegExp(
+    '(\\u{1f3f4}[\\u{e0030}-\\u{e0039}\\u{e0061}-\\u{e007a}]{2,6}\\u{e007f})|[\\u0000-\\u001f\\u007f-\\u009f\\u061c\\u200b\\u200e\\u200f\\u2028-\\u202e\\u2060-\\u2064\\u2066-\\u206f\\ufeff\\u{e0000}-\\u{e007f}]',
     'gu'
 );
 
 /** One line without invisible marks. Spaces are folded again after the marks go, so cleaning twice gives the same words. */
-const oneLine = (value: string): string => value.replace(/\s+/g, ' ').replace(UNSAFE, '').replace(/\s+/g, ' ').trim();
+const oneLine = (value: string): string =>
+    value
+        .replace(/\s+/g, ' ')
+        .replace(FLAG_OR_UNSAFE, (_mark, flag: string | undefined) => flag ?? '')
+        .replace(/\s+/g, ' ')
+        .trim();
 
 /** The hello as it is shown, saved and sent: one line, exactly as Orbit keeps it. Null when empty or too long (never cut). */
 export function cleanHello(value: unknown): string | null {

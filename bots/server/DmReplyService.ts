@@ -573,6 +573,33 @@ export class DmReplyService extends BaseBehavior {
                 return { text: BRICK_NOT_MADE_TEXT, media: [], keep: keepAs(BRICK_NOT_MADE_TEXT) };
             }
         }
+        // Save on the "Ask to meet" card: the words are the person's own, so the next card is made here and answered in fixed words. A model
+        // could answer and leave no card, and its repetition check would set it rewording a line that is meant to repeat.
+        if (hooks.meet?.hello && attachments.length === 0) {
+            const lastMet = memory.getMemory(botId, playerId)?.relationship?.lastMet ?? 0;
+            if (Date.now() - lastMet > NEW_CONVERSATION_AFTER_MS) memory.startConversation(botId, playerId);
+            // Their tap, not words they typed: nothing is learned about them from it
+            memory.addMessage(botId, playerId, text, 'person', DM_SPACE_NAME, false);
+            if (memory.getMemory(botId, playerId)?.userUuid !== person.uuid) {
+                withUuid.setUserUuid?.(botId, playerId, person.uuid, !person.isGuest);
+            }
+            const turn = memory.getMemory(botId, playerId);
+            if (turn) {
+                turn.dmRoomId = hooks.roomId;
+                turn.pendingBricks = [];
+                turn.meet = hooks.meet;
+            }
+            const words = await this.aiService.tappedMeetReply(botId, playerId, this.adminApiService ?? undefined);
+            const bricks = turn?.pendingBricks?.splice(0) ?? [];
+            delete turn?.meet;
+            let said = false;
+            const keep = () => {
+                if (said) return;
+                said = true;
+                memory.addMessage(botId, playerId, words, 'bot', DM_SPACE_NAME);
+            };
+            return { text: words, media: [], keep, ...(bricks.length ? { bricks } : {}) };
+        }
         // A direct message takes the media its tools made with its answer, so anything still here is from a turn that
         // failed, or was queued in a bubble: it is dropped, never sent with an answer it doesn't belong to. After the
         // uuid is set, because that restores the person's saved memory, queued media included.
@@ -720,8 +747,7 @@ export class DmReplyService extends BaseBehavior {
         };
 
         try {
-            // Their own words saved on the send card: the next card is made without asking a model
-            for await (const chunk of hooks.meet?.hello ? this.aiService.generateTappedMeetReply(botId, playerId, this.adminApiService ?? undefined) : this.aiService.generateBotResponseStream(
+            for await (const chunk of this.aiService.generateBotResponseStream(
                 botId,
                 playerId,
                 augmented,

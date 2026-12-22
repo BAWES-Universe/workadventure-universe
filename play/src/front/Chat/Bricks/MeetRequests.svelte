@@ -18,7 +18,8 @@
     let blocked: string | undefined;
     // Why the last tap did not go through, in the words the People list uses
     let problem: string | undefined;
-    // Answered here and not yet gone from the list, which reloads a moment later
+    // Answered here and not yet gone from the list, which reloads a moment later. By the request, not the person:
+    // someone who asks again later is shown again
     let answered = new Set<string>();
     // When one card takes another's place, taps are ignored for a double click's time (500 ms, the Windows default),
     // so a second tap never answers or blocks the next person
@@ -26,7 +27,8 @@
     let shownFor: string | undefined;
     let swappedAt = 0;
 
-    $: request = $waitingMeetRequests.find((one) => !answered.has(one.uuid));
+    const keyOf = (one: { uuid: string; at: string }) => `${one.uuid} ${one.at}`;
+    $: request = $waitingMeetRequests.find((one) => !answered.has(keyOf(one)));
     $: if (request && request.uuid !== shownFor) {
         if (shownFor !== undefined) swappedAt = Date.now();
         shownFor = request.uuid;
@@ -40,22 +42,23 @@
     function act(action: "accept" | "ignore" | "block") {
         if (!request || busy || Date.now() - swappedAt < SWAP_GUARD_MS) return;
         const { uuid, name } = request;
+        const key = keyOf(request);
         busy = true;
         blocked = undefined;
         problem = undefined;
-        answer(uuid, name, action)
+        answer(key, uuid, name, action)
             .catch((error) => console.error("Could not answer a request to meet", error))
             .finally(() => {
                 busy = false;
             });
     }
 
-    async function answer(uuid: string, name: string, action: "accept" | "ignore" | "block") {
+    async function answer(key: string, uuid: string, name: string, action: "accept" | "ignore" | "block") {
         if (!(await runFriendAction(uuid, name, action))) {
             problem = get(friendNoticeStore);
             return;
         }
-        answered = new Set(answered).add(uuid);
+        answered = new Set(answered).add(key);
         if (action === "block") blocked = name;
         if (action === "accept") await openChatWithFriend(uuid);
     }

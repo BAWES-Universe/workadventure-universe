@@ -268,6 +268,10 @@ describe("what the asked person sees", () => {
         expect(game.runFriendAction).toHaveBeenLastCalledWith("uuid-sara", "Sara", "accept");
         expect(by("meetProblem")?.textContent).toContain(game.notice);
         expect(target.textContent).toContain("Sara would like to meet you");
+        // Adam asks again later: a new request is shown, though his first was answered here
+        friends.set(listWith([{ ...adam, at: "2026-12-23T10:00:00.000Z" }]));
+        await settle();
+        expect(target.textContent).toContain("Adam would like to meet you");
         clock.mockRestore();
     });
 
