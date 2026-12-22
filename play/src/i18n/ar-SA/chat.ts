@@ -1235,7 +1235,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         reviewedName: "تمت مراجعة {name}",
         progress: "تمت مراجعة {done} من {total} · أحفظ الملاحظات أولًا بأول",
         progressDone: "تمت مراجعة {done} من {total}",
-        now: "الآن: {name}",
+        now: "التالي: {name}",
         stop: "إيقاف",
         stopping: "جارٍ الإيقاف…",
         stopFailed: "تعذّر الإيقاف. اضغط للمحاولة مرة أخرى.",

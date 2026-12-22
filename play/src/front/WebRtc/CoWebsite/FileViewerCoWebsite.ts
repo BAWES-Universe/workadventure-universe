@@ -26,8 +26,8 @@ export interface FileViewerSource {
     senderName?: string;
     /** The file was sent by the person looking at it ("From you"). */
     sentByMe?: boolean;
-    /** Opens at this place: a PDF's page (from 1), or a workbook's sheet (from 0). */
-    start?: { page?: number; sheet?: number };
+    /** Opens at this place: a PDF's page, or a workbook's tab as the file numbers its tabs (both from 1). */
+    start?: { page?: number; tab?: number };
     /** Set for an audio file, which the window plays instead of reading. */
     audio?: FileViewerAudio;
     /** Fetches the file's bytes. Rejects when the file cannot be read. */

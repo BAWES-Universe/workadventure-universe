@@ -1,4 +1,9 @@
-import { REVIEW_STOP_EVENT, reviewLine, reviewStopContent } from "@workadventure/shared-utils/src/ReviewCard";
+import {
+    REVIEW_NOTES_FIELD,
+    REVIEW_STOP_EVENT,
+    reviewLine,
+    reviewStopContent,
+} from "@workadventure/shared-utils/src/ReviewCard";
 import type {
     IContent,
     IPushRule,
@@ -46,6 +51,8 @@ import { ChatPermissionLevel, InvitationNoLongerAvailableError } from "../ChatCo
 import type { ReviewedFile } from "../../Bots/openReviewPlace";
 import { isAChatRoomIsVisible, navChat, selectedChatMessageToReply, botsChatIds } from "../../Stores/ChatStore";
 import { readBotSteps } from "../../Bots/BotSteps";
+import { readBotReview } from "../../Bots/BotReview";
+import { botIdFromChatId } from "../../Bots/BotChatStatus";
 import { readNoteTranscript, type NoteTranscriptNotice } from "../../Bots/BotTranscript";
 import { BOT_ASK_ANSWER_EVENT, botAskAnswerContent, type BotAsk, type BotAskTap } from "../../Bots/BotAsk";
 import {
@@ -762,9 +769,18 @@ export class MatrixChatRoom
         if (senderID && get(botsChatIds).includes(senderID)) return;
         if (isFresh && senderID !== this.matrixRoom.client.getSafeUserId() && !get(this.areNotificationsMuted)) {
             // A bot's steps line ("Using Generate music…") is not a message to be told about, nor one to open the chat
-            // on: its answer follows (#1646). (Only a notice can be one: a gallery of files never is.)
+            // on: its answer follows (#1646). (Only a notice can be one: a gallery of files never is.) A file review's
+            // cards and its notes file are parts of an answer too: the answer's words are what is told.
             const content = event?.getContent();
-            if (!content || (!readBotSteps(senderID, content) && !readNoteTranscript(senderID, content))) {
+            const partOfAnAnswer =
+                content !== undefined &&
+                Boolean(
+                    readBotSteps(senderID, content) ||
+                        readNoteTranscript(senderID, content) ||
+                        readBotReview(senderID, content) ||
+                        (content[REVIEW_NOTES_FIELD] === true && botIdFromChatId(senderID))
+                );
+            if (!partOfAnAnswer) {
                 this.notifyNewMessage(message);
                 message.notified = true;
                 if (!isAChatRoomIsVisible() && get(selectedRoomStore)?.id !== "proximity") {
@@ -1060,20 +1076,22 @@ export class MatrixChatRoom
     }
 
     /**
-     * The newest file of this chat with that name (and size), ready to open: what a review card's links read. Undefined when
-     * it is not among the messages loaded here.
+     * The newest file of this chat with that name AND size, ready to open: what a review card's links read. Undefined when
+     * it is not among the messages loaded here (another file of the same name is another version, and is not opened).
      */
     async reviewedFile(name: string, bytes: number): Promise<ReviewedFile | undefined> {
         const events = this.matrixRoom.getLiveTimeline().getEvents();
-        const named = events.filter((event) => {
+        const found = [...events].reverse().find((event) => {
             if (event.getType() !== "m.room.message" || event.isRedacted()) return false;
             const content = event.getOriginalContent();
             const filename: unknown = content.filename ?? content.body;
-            return (content.url || content.file) && typeof filename === "string" && reviewLine(filename) === name;
+            return (
+                Boolean(content.url || content.file) &&
+                content.info?.size === bytes &&
+                typeof filename === "string" &&
+                reviewLine(filename) === name
+            );
         });
-        const found =
-            [...named].reverse().find((event) => event.getOriginalContent().info?.size === bytes) ??
-            named[named.length - 1];
         if (!found) return undefined;
         const content = found.getOriginalContent();
         const url = await resolveMatrixMediaUrl(this.matrixRoom.client, content.url ?? content.file);

@@ -32,9 +32,9 @@ import { addPictures, CARD_PICTURES_BUDGET_MS, FINAL_CHECK_RESERVE_MS, pictureRe
 import { artifactIdOfCard } from '../ai/ArtifactReferences';
 import { audioFileNameFor } from '../utils/audioFileName';
 import { STEPS_KEY, type StepsField } from '../ai/ToolSteps';
-import { clearReviewStops, markReviewStopped, reviewCardBody, reviewCardOf, REVIEW_NOTES_FILE, type ReviewCardUpdate } from '../ai/ReviewCards';
+import { markReviewStopped, reviewCardBody, reviewCardOf, reviewMoment, REVIEW_NOTES_FILE, type ReviewCardUpdate } from '../ai/ReviewCards';
 import type { ReviewView } from '../ai/FileReviewTypes';
-import { REVIEW_CARD_FIELD, REVIEW_STOP_EVENT, parseReviewStop } from '../../libs/shared-utils/src/ReviewCard';
+import { REVIEW_CARD_FIELD, REVIEW_NOTES_FIELD, REVIEW_STOP_EVENT, parseReviewStop } from '../../libs/shared-utils/src/ReviewCard';
 import { tidyTranscript } from '../voice/NoteHearing';
 import type { NoteHearingService } from '../voice/NoteHearingWiring';
 import { ANSWER_EVENT, parseTap, type ParsedTap } from '../mcp/ApprovalCard';
@@ -987,6 +987,9 @@ export class MatrixDmBridge implements MatrixEventHandler {
     /** The "Stop" taps being handled, by event id: each is taken as it arrives (`seen`) and let go in its turn (`onReviewStop`). */
     private reviewTaps = new Map<string, Promise<{ botId: string; userUuid: string } | undefined>>();
 
+    /** Where each message came in, in the order of messages and "Stop" taps: a tap holds for what came before it only. */
+    private askedMoments = new Map<string, number>();
+
     /** The progress card of each review, to show it stopped. */
     private reviewCardEvents = new Map<string, string>();
 
@@ -995,7 +998,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
      * Orbit ends the review, the running reply is told not to go on, and the card shows it stopped. It counts only from a person Orbit says
      * may chat with this bot, in their own two-person chat with it. Never throws.
      */
-    private async tapStop(event: MatrixEvent): Promise<{ botId: string; userUuid: string } | undefined> {
+    private async tapStop(event: MatrixEvent, moment = reviewMoment()): Promise<{ botId: string; userUuid: string } | undefined> {
         try {
             if (botIdFromMatrixId(this.config.domain, event.sender)) return undefined;
             const stop = parseReviewStop(event.content);
@@ -1008,23 +1011,31 @@ export class MatrixDmBridge implements MatrixEventHandler {
             if (!mayChat(access)) return undefined;
             const userUuid = access.user!.uuid;
             // Marked before Orbit is asked: the running reply must not take one more file meanwhile
-            markReviewStopped(botId, userUuid, [stop.review]);
+            markReviewStopped(botId, userUuid, [stop.review], moment);
             const view = await this.deps.stopReview(botId, userUuid, stop.review, event.room_id);
             if (!view) return { botId, userUuid };
-            markReviewStopped(botId, userUuid, [view.id, view.file.ref]);
+            markReviewStopped(botId, userUuid, [view.id, view.file.ref], moment);
             const cardEventId = this.reviewCardEvents.get(view.id) ?? stop.cardEventId;
             if (cardEventId && view.status === 'stopped') {
                 // With no reply running nothing else will offer to carry on, so the card does
                 const card = reviewCardOf(view, 'progress', { ask: !this.answeringLive.has(event.room_id) });
                 const body = reviewCardBody(card);
-                await this.say(botId, () =>
-                    this.client.sendMessage(this.botUserId(botId), event.room_id, {
+                const botUserId = this.botUserId(botId);
+                // The card names files: it goes only into a chat that is known to be theirs alone. After a restart who is in it is not known yet, so it is read
+                if (!this.roomMembers.has(event.room_id)) {
+                    const joined = await this.readMembers(botUserId, event.room_id).catch(() => null);
+                    if (joined) this.roomMembers.set(event.room_id, joined);
+                }
+                await this.say(botId, async () => {
+                    // Asked right before the send: someone may have joined while Orbit was asked
+                    if (!this.stillTheirs(event.room_id, botUserId, event.sender)) return undefined;
+                    return this.client.sendMessage(botUserId, event.room_id, {
                         msgtype: 'm.notice',
                         body: `* ${body}`,
                         'm.new_content': { msgtype: 'm.notice', body, [REVIEW_CARD_FIELD]: card },
                         'm.relates_to': { rel_type: 'm.replace', event_id: cardEventId },
-                    })
-                );
+                    });
+                });
             }
             return { botId, userUuid };
         } catch (error) {
@@ -1033,12 +1044,11 @@ export class MatrixDmBridge implements MatrixEventHandler {
         }
     }
 
-    /** The tap in its turn: whatever was running before it is over, so its marks are let go and "Continue review" works again. */
+    /** The tap in its turn: it was acted on as it arrived; here it is only finished with, so the event is not handled before that is done. */
     private async onReviewStop(event: MatrixEvent): Promise<void> {
         const taken = this.reviewTaps.get(event.event_id) ?? this.tapStop(event);
         this.reviewTaps.delete(event.event_id);
-        const tap = await taken;
-        if (tap) clearReviewStops(tap.botId, tap.userUuid);
+        await taken;
     }
 
     /**
@@ -2334,6 +2344,10 @@ export class MatrixDmBridge implements MatrixEventHandler {
             if (this.reviewTaps.size > NOTE_TIMES_MAX) this.reviewTaps.delete(this.reviewTaps.keys().next().value!);
             return;
         }
+        if (event.type === 'm.room.message' && typeof event.event_id === 'string' && !this.askedMoments.has(event.event_id)) {
+            this.askedMoments.set(event.event_id, reviewMoment());
+            if (this.askedMoments.size > NOTE_TIMES_MAX) this.askedMoments.delete(this.askedMoments.keys().next().value!);
+        }
         if (event.type !== 'm.room.member' || typeof event.state_key !== 'string' || event.content?.membership !== 'join') return;
         this.roomMembers.get(event.room_id)?.add(event.state_key);
         for (const look of this.memberLooks.get(event.room_id) ?? []) look.set(event.state_key, true);
@@ -2979,6 +2993,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 .catch((error: any) => console.warn(`[MatrixDmBridge] Could not show a review card in ${event.room_id}:`, error?.message ?? error));
             return reviewCardsSent;
         };
+        // Where this request came in among the messages and "Stop" taps (a pick on a card is not `seen`: it came in now)
+        const askedAt = this.askedMoments.get(event.event_id) ?? reviewMoment();
         const sentAt = event.origin_server_ts ?? Date.now();
         if (!catchUp) this.answeringLive.set(event.room_id, sentAt);
         try {
@@ -3058,6 +3074,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
                     if (typing) startTyping();
                     return stepsSent;
                 },
+                askedAt,
+                onReviewNotes: (notes) => this.sendReviewNotes(botId, botUserId, event.room_id, person.matrixUserId, notes, out),
                 onReviewCard: async (update) => {
                     await sendReviewCard(update);
                     if (typing) startTyping();
@@ -3425,7 +3443,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
             const url = await this.client.uploadMedia(botUserId, data, 'text/markdown', REVIEW_NOTES_FILE);
             // The upload took a while: asked again right before the file goes
             if (!url || !this.stillTheirs(roomId, botUserId, matrixUserId)) return;
-            await out.sendMessage(botUserId, roomId, { msgtype: 'm.file', body: REVIEW_NOTES_FILE, filename: REVIEW_NOTES_FILE, url, info: { mimetype: 'text/markdown', size: data.length } });
+            await out.sendMessage(botUserId, roomId, { msgtype: 'm.file', body: REVIEW_NOTES_FILE, filename: REVIEW_NOTES_FILE, url, info: { mimetype: 'text/markdown', size: data.length }, [REVIEW_NOTES_FIELD]: true });
         } catch (error) {
             console.warn(`[MatrixDmBridge] Could not send the review notes from bot ${botId}:`, error instanceof Error ? error.message : error);
         }

@@ -690,7 +690,7 @@ const chat: BaseTranslation = {
         reviewedName: "Reviewed {name}",
         progress: "{done:number} of {total:number} reviewed · notes kept as I go",
         progressDone: "{done:number} of {total:number} reviewed",
-        now: "Now: {name}",
+        now: "Next: {name}",
         stop: "Stop",
         stopping: "Stopping…",
         stopFailed: "Could not stop. Tap to try again.",

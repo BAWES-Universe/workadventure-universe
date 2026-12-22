@@ -8,6 +8,7 @@
  *
  * A tap on "Stop" ends the review in Orbit at once (`server/index.ts`) and is marked here, so the reply that is still running does not go on with it.
  */
+import { AsyncLocalStorage } from 'node:async_hooks';
 import path from 'node:path';
 import {
     REVIEW_CANT_READ_MAX,
@@ -53,6 +54,9 @@ const ARCHIVE = /\.(zip|7z|rar|tar|tgz|gz|bz2|xz)$/i;
 /** The last part of a path, as a name. */
 const leaf = (name: string): string => path.posix.basename(name.replace(/\\/g, '/')) || name;
 
+/** How many of its files a review has gone through, one way or the other. */
+const gone = (review: ReviewView): number => review.reviewed + review.cantRead.length;
+
 /** A name or a line from the person's file, as a card may show it: one plain line with no password or key in it. */
 const safe = (value: string, max?: number): string => reviewLine(hideSecrets(value), max);
 const safeName = (value: string): string => safe(leaf(value)) || '…';
@@ -64,10 +68,12 @@ export function reviewCardOf(review: ReviewView, card: ReviewCardKind, extra: { 
     let problemsInAll = 0;
     for (const item of review.items) {
         if (item.state !== 'reviewed') continue;
-        problemsInAll += Math.max(item.findings, item.problems.length);
         for (const problem of item.problems) {
             const text = safe(problem.text);
-            if (!text || problems.length >= REVIEW_PROBLEMS_MAX) continue;
+            // Only problems that are really listed are counted: "N more in the notes" must be N lines there
+            if (!text) continue;
+            problemsInAll += 1;
+            if (problems.length >= REVIEW_PROBLEMS_MAX) continue;
             problems.push({
                 file: safeName(item.name),
                 path: reviewLine(item.name, REVIEW_PATH_MAX),
@@ -89,6 +95,8 @@ export function reviewCardOf(review: ReviewView, card: ReviewCardKind, extra: { 
         readHere: review.readHere,
         reviewed: review.reviewed,
         ...(running && notYet.length ? { now: notYet[0] } : {}),
+        // When this was written: a card still "running" long after it is one the bot server never got to end
+        at: Date.now(),
         cantRead: cantRead.slice(0, REVIEW_CANT_READ_MAX),
         cantReadMore: Math.max(0, cantRead.length - REVIEW_CANT_READ_MAX),
         notYet: notYet.slice(0, REVIEW_NOT_YET_MAX),
@@ -168,7 +176,9 @@ export class ReplyReviews {
             tracked = { review, computer: false, foundWaits: false, found: false, progress: false, asked: false };
             this.reviews.set(review.id, tracked);
         }
-        tracked.review = review;
+        // Two notes kept side by side can answer out of order: the one that has seen fewer files is the older one
+        const stale = news.kind === 'note' && review.status === 'running' && tracked.review.status === 'running' && gone(review) < gone(tracked.review);
+        if (!stale) tracked.review = review;
         tracked.computer = tracked.computer || news.computer === true;
         tracked.asked = tracked.asked || news.asked === true;
         // Tapped "Stop": the card already says so, and a note still on its way must not set it running again
@@ -185,7 +195,7 @@ export class ReplyReviews {
         if (news.kind === 'note') {
             const found = this.release(tracked);
             tracked.progress = true;
-            return [...found, this.update(review, 'progress')];
+            return [...found, this.update(tracked.review, 'progress')];
         }
         return [];
     }
@@ -193,6 +203,13 @@ export class ReplyReviews {
     /** The Brick said something: a card that waited for its words goes under them now. */
     spoke(): ReviewCardUpdate[] {
         return [...this.reviews.values()].flatMap((tracked) => this.release(tracked));
+    }
+
+    /** Reviews with nothing left to read that were never ended (the model did not call finish): the record is closed before the cards are. */
+    allRead(): string[] {
+        return [...this.reviews.values()]
+            .filter(({ review }) => review.status === 'running' && review.notYet.length === 0 && !this.tappedStop(review))
+            .map(({ review }) => review.id);
     }
 
     /**
@@ -210,7 +227,8 @@ export class ReplyReviews {
             if (tracked.found) updates.push(this.update(review, 'found', tracked.computer));
             // With no question card, a review that did not finish offers "Continue review" and "Report so far" itself
             if (tracked.progress) updates.push(this.update(review, 'progress', false, review.status === 'stopped' && !tracked.asked));
-            if (review.status === 'finished' && !failed) {
+            // A review Orbit holds as finished is shown as such even when the Brick's last words failed: the findings are not lost with them
+            if (review.status === 'finished') {
                 cards.push(this.update(review, 'finished'));
                 notes = reviewNotesFile(review);
             }
@@ -233,22 +251,32 @@ export class ReplyReviews {
 }
 
 /*
- * The taps on "Stop". The review is ended in Orbit as the tap arrives; the reply that may still be running learns it here, so it stops at its next
- * file and cannot begin the same review again. A mark is let go once the tap is handled in its turn (after that reply), or after ten minutes.
+ * The taps on "Stop". The review is ended in Orbit as the tap arrives; a reply that may still be running learns it here, so it stops at its next
+ * file and cannot begin the same review again. A mark holds for every request that came in BEFORE the tap, however long that reply runs and
+ * whichever way it was started, and for none that came in after it: "Continue review" works at once, with nothing to clear.
  */
-const STOP_MARK_MS = 10 * 60_000;
-const stops = new Map<string, number>();
+const STOP_MARK_MS = 60 * 60_000;
+const stops = new Map<string, { moment: number; at: number }>();
 const stopKey = (botId: string, userId: string, what: string): string => `${botId}|${userId}|${what}`;
 
-/** `what` is a review's id or its file's short id (`f12`). */
-export function markReviewStopped(botId: string, userId: string, what: string[], now = Date.now()): void {
-    for (const [key, at] of stops) if (now - at > STOP_MARK_MS) stops.delete(key);
-    for (const one of what) stops.set(stopKey(botId, userId, one), now);
+let moments = 0;
+/** A place in the order things came in (messages and taps), for telling which was first. */
+export const reviewMoment = (): number => ++moments;
+
+/** When the request that is being answered came in: read by the review tools and cards of that reply alone. */
+const request = new AsyncLocalStorage<number>();
+export const asReviewRequest = <T>(asked: number, run: () => T): T => request.run(asked, run);
+
+/** `what` is a review's id or its file's short id (`f12`). `moment`: when the tap came in. */
+export function markReviewStopped(botId: string, userId: string, what: string[], moment = reviewMoment(), now = Date.now()): void {
+    for (const [key, mark] of stops) if (now - mark.at > STOP_MARK_MS) stops.delete(key);
+    for (const one of what) stops.set(stopKey(botId, userId, one), { moment, at: now });
 }
 
-export function reviewStopped(botId: string, userId: string, what: string, now = Date.now()): boolean {
-    const at = stops.get(stopKey(botId, userId, what));
-    return at !== undefined && now - at <= STOP_MARK_MS;
+/** Whether "Stop" was tapped after the request being answered came in (outside a request: whether it was tapped at all). */
+export function reviewStopped(botId: string, userId: string, what: string, asked = request.getStore() ?? 0, now = Date.now()): boolean {
+    const mark = stops.get(stopKey(botId, userId, what));
+    return mark !== undefined && now - mark.at <= STOP_MARK_MS && mark.moment > asked;
 }
 
 export function clearReviewStops(botId: string, userId: string): void {

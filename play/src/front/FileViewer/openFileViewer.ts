@@ -97,8 +97,8 @@ export interface ChatFileToOpen {
     inChat?: FileViewerAudio["inChat"];
     startPlaying?: boolean;
     startAt?: number;
-    /** Opens at this place: a PDF's page (from 1), or a workbook's sheet (from 0). */
-    start?: { page?: number; sheet?: number };
+    /** Opens at this place: a PDF's page, or a workbook's tab as the file numbers its tabs (both from 1). */
+    start?: { page?: number; tab?: number };
 }
 
 /**

@@ -1,6 +1,6 @@
-import type { ReviewCard, ReviewProblemLine } from "@workadventure/shared-utils/src/ReviewCard";
+import { reviewLine, type ReviewCard, type ReviewProblemLine } from "@workadventure/shared-utils/src/ReviewCard";
 import { openChatFileInViewer } from "../../FileViewer/openFileViewer";
-import { MAX_UNPACKED_BYTES, zipUnpackedSize } from "../../FileViewer/zipSize";
+import { assertUnpackedWithin, MAX_UNPACKED_BYTES, zipUnpackedSize } from "../../FileViewer/zipSize";
 
 /** A file of this chat the person already has: the blob: URL chat fetched it into. */
 export interface ReviewedFile {
@@ -16,14 +16,30 @@ const members = new Map<string, string>();
 const slashed = (path: string): string => path.replace(/\\/g, "/").replace(/^(\.?\/)+/, "");
 const leafOf = (path: string): string => slashed(path).split("/").pop() ?? "";
 
+/**
+ * A name as the review keeps it: Orbit and the card make one plain line of it (hidden characters and runs of spaces become
+ * one space), so the archive's own names are read the same way before they are compared.
+ */
+const asKept = (name: string): string =>
+    reviewLine(
+        slashed(name)
+            .normalize("NFC")
+            .replace(/[\u200c\u200d]/g, " "),
+        Number.MAX_SAFE_INTEGER
+    );
+
+/** The one of `names` that reads as `wanted`: the very same spelling first, else the only one that reads so once cleaned. */
+function only(names: string[], wanted: string, part: (name: string) => string): string | undefined {
+    const same = names.filter((name) => asKept(part(name)) === asKept(wanted));
+    const exact = same.filter((name) => part(name).normalize("NFC") === wanted);
+    const one = exact.length > 0 ? exact : same;
+    return one.length === 1 ? one[0] : undefined;
+}
+
 /** The one file of the archive the review means: its whole path, or else the only file of that name. */
 export function memberNamed(names: string[], path: string): string | undefined {
     const wanted = slashed(path).normalize("NFC");
-    const exact = names.find((name) => slashed(name).normalize("NFC") === wanted);
-    if (exact !== undefined) return exact;
-    const leaf = leafOf(wanted);
-    const same = names.filter((name) => leafOf(name).normalize("NFC") === leaf);
-    return same.length === 1 ? same[0] : undefined;
+    return only(names, wanted, slashed) ?? only(names, leafOf(wanted), leafOf);
 }
 
 async function memberUrl(archiveUrl: string, path: string): Promise<string | undefined> {
@@ -31,9 +47,15 @@ async function memberUrl(archiveUrl: string, path: string): Promise<string | und
     const kept = members.get(key);
     if (kept) return kept;
     const bytes = await (await fetch(archiveUrl)).arrayBuffer();
-    // Not a zip, or one made to fill memory
+    // Not a zip, or one made to fill memory: the sizes it claims are checked, then what really comes out is counted
     const unpacked = zipUnpackedSize(bytes);
     if (unpacked === undefined || unpacked > MAX_UNPACKED_BYTES) return undefined;
+    try {
+        await assertUnpackedWithin(bytes, MAX_UNPACKED_BYTES);
+    } catch (error) {
+        console.warn("An archive could not be opened", error instanceof Error ? error.name : "error");
+        return undefined;
+    }
     const { default: JSZip } = await import("jszip");
     const zip = await JSZip.loadAsync(bytes);
     const name = memberNamed(
@@ -75,7 +97,7 @@ export async function openReviewPlace(
             ? {
                   start: {
                       ...(problem.page ? { page: problem.page } : {}),
-                      ...(problem.tab ? { sheet: problem.tab - 1 } : {}),
+                      ...(problem.tab ? { tab: problem.tab } : {}),
                   },
               }
             : {}),

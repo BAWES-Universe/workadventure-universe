@@ -12,6 +12,8 @@
 export const REVIEW_CARD_FIELD = "universe.review";
 /** The event a tap on "Stop" sends: the review and the card it was tapped on, never any words. */
 export const REVIEW_STOP_EVENT = "universe.review.stop";
+/** Marks the notes file of a finished review: it is part of the same answer, so it rings nobody on its own. */
+export const REVIEW_NOTES_FIELD = "universe.review.notes";
 export const REVIEW_CARD_VERSION = 1;
 
 /** `found`: what is in the file. `progress`: how far the review is. `finished`: what it found. */
@@ -77,6 +79,8 @@ export interface ReviewCard {
     ask?: true;
     /** The Brick has a computer, so an old format can be tried there. */
     computer?: true;
+    /** When the bot server wrote this card (ms). */
+    at?: number;
 }
 
 const KINDS: readonly string[] = ["found", "progress", "finished"];
@@ -208,6 +212,7 @@ export function parseReviewCard(value: unknown): ReviewCard | undefined {
         ...(STOPS.includes(field.stopReason as string) ? { stopReason: field.stopReason as ReviewStopReason } : {}),
         ...(field.ask === true ? { ask: true as const } : {}),
         ...(field.computer === true ? { computer: true as const } : {}),
+        ...(typeof field.at === "number" && Number.isFinite(field.at) && field.at > 0 ? { at: field.at } : {}),
     };
 }
 

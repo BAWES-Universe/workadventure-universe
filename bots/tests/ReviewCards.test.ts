@@ -3,7 +3,7 @@
  * updated in place with Stop, and ending as a finished card with a notes file, or as not finished.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ReplyReviews, clearReviewStops, markReviewStopped, reviewCardBody, reviewCardOf, reviewNewsOf, reviewNotesFile, reviewStopped, withReviewNews, type ReviewNews } from '../ai/ReviewCards';
+import { ReplyReviews, asReviewRequest, reviewMoment, clearReviewStops, markReviewStopped, reviewCardBody, reviewCardOf, reviewNewsOf, reviewNotesFile, reviewStopped, withReviewNews, type ReviewNews } from '../ai/ReviewCards';
 import { KEEP_NOTE_TOOL, START_REVIEW_TOOL, runReviewTool, type ReviewToolContext } from '../ai/FileReviewTools';
 import type { ReviewView } from '../ai/FileReviewTypes';
 import { parseReviewCard } from '../../libs/shared-utils/src/ReviewCard';
@@ -51,7 +51,8 @@ describe('a card made from the record', () => {
             { file: 'Prices.xlsx', path: 'Prices.xlsx', text: 'tab Q3 is empty', tab: 3, onComputer: true },
         ]);
         expect(card.problemsMore).toBe(0);
-        const many = view({ status: 'finished', items: [item('a.pdf', { state: 'reviewed', findings: 40, problems: Array.from({ length: 25 }, (_, i) => ({ text: `p${i}`, page: null, tab: null, onComputer: false })) })] });
+        const twenty = (name: string) => item(name, { state: 'reviewed', findings: 20, problems: Array.from({ length: 20 }, (_, i) => ({ text: `p${i}`, page: null, tab: null, onComputer: false })) });
+        const many = view({ status: 'finished', items: [twenty('a.pdf'), twenty('b.pdf')] });
         expect(reviewCardOf(many, 'finished')).toMatchObject({ problemsMore: 15 });
         expect(reviewCardBody(card)).toBe('✓ review-pack.zip · 10 / 12\n• b.pdf · no sign-off date · p. 4\n• Prices.xlsx · tab Q3 is empty · #3');
     });
@@ -161,6 +162,13 @@ describe('the tools and the cards', () => {
         expect(await sent('a.docx')).toMatchObject({ problems: [{ text: 'no date' }, { text: 'bad page' }] });
     });
 
+    it('cuts a long problem without splitting an emoji in two', async () => {
+        const { ctx, admin } = context();
+        await runReviewTool(KEEP_NOTE_TOOL, { review: 'rev-1', name: 'a.pdf', problems: [{ text: `${'x'.repeat(149)}😀 end` }] }, ctx);
+        const sent = (admin.keepReviewItem.mock.calls.at(-1) as unknown[])[3] as { problems: Array<{ text: string }> };
+        expect(sent.problems[0].text).toBe('x'.repeat(149));
+    });
+
     it('after a tap on Stop read nothing more and do not begin that review again', async () => {
         const { ctx, admin } = context();
         markReviewStopped('b1', 'u1', ['rev-1', 'f12']);
@@ -172,9 +180,50 @@ describe('the tools and the cards', () => {
         expect(reviewStopped('b1', 'u1', 'f12')).toBe(false);
     });
 
-    it('a Stop mark is let go after ten minutes', () => {
-        markReviewStopped('b1', 'u1', ['rev-1'], 1_000);
-        expect(reviewStopped('b1', 'u1', 'rev-1', 1_000 + 9 * 60_000)).toBe(true);
-        expect(reviewStopped('b1', 'u1', 'rev-1', 1_000 + 11 * 60_000)).toBe(false);
+    it('a Stop mark is let go after an hour', () => {
+        markReviewStopped('b1', 'u1', ['rev-1'], undefined, 1_000);
+        expect(reviewStopped('b1', 'u1', 'rev-1', 0, 1_000 + 59 * 60_000)).toBe(true);
+        expect(reviewStopped('b1', 'u1', 'rev-1', 0, 1_000 + 61 * 60_000)).toBe(false);
+    });
+});
+
+describe('what a card says is what happened', () => {
+    it('a Stop holds for what came in before the tap, however it was started, and for nothing that came in after', async () => {
+        const before = reviewMoment();
+        markReviewStopped('b1', 'u1', ['rev-1']);
+        const after = reviewMoment();
+        expect(await asReviewRequest(before, async () => reviewStopped('b1', 'u1', 'rev-1'))).toBe(true);
+        expect(await asReviewRequest(after, async () => reviewStopped('b1', 'u1', 'rev-1'))).toBe(false);
+    });
+
+    it('two notes answered out of order never take the count back', () => {
+        const reviews = new ReplyReviews();
+        reviews.heard({ kind: 'note', review: view({ reviewed: 3 }) });
+        expect(reviews.heard({ kind: 'note', review: view({ reviewed: 2 }) })[0].card.reviewed).toBe(3);
+        expect(reviews.end().updates.at(-1)?.card.reviewed).toBe(3);
+    });
+
+    it('"more in the notes" counts only problems that are listed there', () => {
+        const item = { name: 'a.pdf', state: 'reviewed' as const, reason: null, note: 'x', findings: 3, problems: [] };
+        const card = reviewCardOf(view({ status: 'finished', items: [item] }), 'finished');
+        expect(card.problems).toEqual([]);
+        expect(card.problemsMore).toBe(0);
+    });
+
+    it('a review Orbit holds as finished keeps its results when the last words fail', () => {
+        const reviews = new ReplyReviews();
+        reviews.heard({ kind: 'note', review: view({ reviewed: 1 }) });
+        reviews.heard({ kind: 'end', review: view({ status: 'finished', notYet: [] }) });
+        const ended = reviews.end(true);
+        expect(ended.done?.cards.map((update) => update.card.card)).toEqual(['finished']);
+        expect(ended.done?.notes).toBeDefined();
+    });
+
+    it('names the reviews with nothing left that were never ended', () => {
+        const reviews = new ReplyReviews();
+        reviews.heard({ kind: 'note', review: view({ reviewed: 2, notYet: [] }) });
+        expect(reviews.allRead()).toEqual(['rev-1']);
+        reviews.heard({ kind: 'end', review: view({ status: 'finished', reviewed: 2, notYet: [] }) });
+        expect(reviews.allRead()).toEqual([]);
     });
 });

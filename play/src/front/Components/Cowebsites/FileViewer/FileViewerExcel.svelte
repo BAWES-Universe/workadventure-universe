@@ -46,7 +46,9 @@
 
     async function restoreView(sheetCount: number): Promise<void> {
         if (!view) return;
-        current = Math.min(Math.max(0, view.sheet ?? 0), sheetCount - 1);
+        // A tab asked for by the file's own number: hidden and chart tabs are left out here, so it is looked for, not counted
+        const asked = view.tab === undefined ? view.sheet : sheets.findIndex((read) => read.tab === view?.tab);
+        current = Math.min(Math.max(0, asked ?? 0), sheetCount - 1);
         // The zoom first: the place is measured on the sheet as it is drawn at that zoom.
         if (typeof view.zoom === "number") zoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, view.zoom));
         await tick();

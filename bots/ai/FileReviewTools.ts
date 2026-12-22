@@ -134,7 +134,8 @@ export interface ReviewToolContext {
     onReview?: (news: ReviewNews) => void;
 }
 
-const word = (value: unknown, max: number): string => (typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().slice(0, max) : '');
+// Cut without splitting a pair (an emoji): half of one is not text, and Orbit's database refuses the whole note for it
+const word = (value: unknown, max: number): string => (typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().slice(0, max).replace(/\p{Surrogate}/gu, '') : '');
 const reasonOf = (value: unknown): string | undefined => (typeof value === 'string' && (UNREADABLE_REASONS as readonly string[]).includes(value) ? value : undefined);
 
 /** The problems the model listed, with a place only where one can be: a page in a PDF, a tab in a spreadsheet. A plain count (no list) lists none. */

@@ -61,6 +61,8 @@ async function reply(stream: () => AsyncGenerator<Chunk>) {
     return { out, shown };
 }
 
+const items = [{ name: 'a.pdf', state: 'reviewed' as const, reason: null, note: 'Checked', findings: 0, problems: [] }];
+
 afterEach(() => clearReviewStops(BOT, person.uuid));
 
 describe('the review cards of a direct-message reply', () => {
@@ -94,5 +96,37 @@ describe('the review cards of a direct-message reply', () => {
             yield { content: 'Stopped.', done: true };
         });
         expect(shown).toEqual(['progress:running', 'progress:stopped:ask']);
+    });
+
+    it('closes a review that has nothing left when the model never called finish', async () => {
+        const endFileReview = vi.fn(async () => ({ ok: true, review: view({ status: 'finished', reviewed: 2, notYet: [], items }) }));
+        const dm = await service(
+            async function* () {
+                yield news({ kind: 'note', review: view({ reviewed: 2, notYet: [] }) });
+                yield { content: 'That is all of them.', done: true };
+            },
+            { adminApiService: { endFileReview } }
+        );
+        const out = await (dm as any).replyNow(BOT, person, 'check these', [], { roomId: '!room', onReviewCard: async () => undefined });
+        await vi.waitFor(() => expect(endFileReview).toHaveBeenCalledWith(BOT, person.uuid, 'rev-1', undefined, '!room'));
+        expect(out.reviewDone.cards.map((update: ReviewCardUpdate) => update.card.card)).toEqual(['finished']);
+    });
+
+    it('still delivers a finished review and its notes when the words after it fail', async () => {
+        const shown: string[] = [];
+        const notes: string[] = [];
+        const dm = await service(async function* () {
+            yield news({ kind: 'note', review: view() });
+            yield news({ kind: 'end', review: finished });
+            throw new Error('provider down');
+        });
+        const out = await (dm as any).replyNow(BOT, person, 'check these', [], {
+            roomId: '!room',
+            onReviewCard: async (update: ReviewCardUpdate) => void shown.push(`${update.card.card}:${update.card.state}`),
+            onReviewNotes: async (text: string) => void notes.push(text),
+        });
+        expect(out.failed).toBe(true);
+        expect(shown.at(-1)).toBe('finished:finished');
+        expect(notes).toHaveLength(1);
     });
 });

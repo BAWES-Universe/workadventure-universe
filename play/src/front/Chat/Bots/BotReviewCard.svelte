@@ -10,6 +10,7 @@
     import LL from "../../../i18n/i18n-svelte";
     import { REPLY_CARDS_CONTEXT, type ReplyCardsActions } from "./ReplyCards/replyCardsContext";
     import { openReviewPlace } from "./openReviewPlace";
+    import { STEPS_STALE_AFTER_MS } from "./BotSteps";
 
     /**
      * A long file review's card (mock "File handoff", pictures 1, 3, 4 and 6): what was found, how far the review is (with
@@ -31,7 +32,29 @@
     const sendFailed = writable(false);
     const notHere = writable(false);
 
-    $: card = $review;
+    /**
+     * A card still "running" long after it was written is one the bot server never got to end (it stopped mid-review): it reads as not finished, with
+     * the two ways on, after as long as a steps line takes to go stale.
+     */
+    let now = Date.now();
+    let staleTimer: ReturnType<typeof setTimeout> | undefined;
+    function waitForStale(written: ReviewCard | undefined) {
+        clearTimeout(staleTimer);
+        now = Date.now();
+        if (written?.state !== "running" || written.at === undefined) return;
+        const left = written.at + STEPS_STALE_AFTER_MS - now;
+        if (left >= 0) staleTimer = setTimeout(() => (now = Date.now()), left + 1);
+    }
+    onDestroy(() => clearTimeout(staleTimer));
+    $: waitForStale($review);
+    function asShown(written: ReviewCard | undefined, at: number): ReviewCard | undefined {
+        if (written?.state !== "running" || written.at === undefined || at - written.at <= STEPS_STALE_AFTER_MS) {
+            return written;
+        }
+        return { ...written, state: "stopped", now: undefined, ask: true };
+    }
+
+    $: card = asShown($review, now);
     $: running = card?.state === "running";
     const canAct = actions !== undefined;
 

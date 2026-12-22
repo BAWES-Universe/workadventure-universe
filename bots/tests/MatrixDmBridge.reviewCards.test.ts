@@ -5,7 +5,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MatrixDmBridge } from '../matrix/MatrixDmBridge';
 import type { MatrixEvent } from '../matrix/MatrixAppServiceRouter';
-import { ReplyReviews, clearReviewStops, reviewStopped } from '../ai/ReviewCards';
+import { ReplyReviews, clearReviewStops, reviewMoment, reviewStopped } from '../ai/ReviewCards';
 import type { ReviewView } from '../ai/FileReviewTypes';
 import { REVIEW_STOP_EVENT, reviewStopContent } from '../../libs/shared-utils/src/ReviewCard';
 
@@ -96,7 +96,7 @@ describe('the review cards in a direct chat', () => {
         expect(first).toMatchObject({ msgtype: 'm.notice', 'universe.review': { card: 'progress', state: 'running' } });
         expect(update).toMatchObject({ 'm.relates_to': { rel_type: 'm.replace', event_id: '$msg1' }, 'm.new_content': { 'universe.review': { card: 'progress', state: 'finished' } } });
         expect(done).toMatchObject({ msgtype: 'm.notice', 'universe.review': { card: 'finished' } });
-        expect(notes).toMatchObject({ msgtype: 'm.file', body: 'review-notes.md', url: 'mxc://matrix.test/notes', info: { mimetype: 'text/markdown' } });
+        expect(notes).toMatchObject({ msgtype: 'm.file', 'universe.review.notes': true, body: 'review-notes.md', url: 'mxc://matrix.test/notes', info: { mimetype: 'text/markdown' } });
         expect(client.uploadMedia).toHaveBeenCalledWith(BOT_USER, expect.any(Buffer), 'text/markdown', 'review-notes.md');
         // The words go first
         expect(client.sendText.mock.invocationCallOrder[0]).toBeLessThan(client.sendMessage.mock.invocationCallOrder[2]);
@@ -121,8 +121,8 @@ describe('the review cards in a direct chat', () => {
         expect(deps.stopReview).toHaveBeenCalledTimes(1);
         expect(deps.stopReview).toHaveBeenCalledWith(BOT, 'uuid-alice', 'rev-1', ROOM);
         expect(contents(client)[0]).toMatchObject({ 'm.relates_to': { rel_type: 'm.replace', event_id: '$card' }, 'm.new_content': { 'universe.review': { state: 'stopped', stopReason: 'you_stopped', ask: true } } });
-        // Handled in its turn: the mark is let go, so "Continue review" works
-        expect(reviewStopped(BOT, 'uuid-alice', 'rev-1')).toBe(false);
+        // The tap holds for what came in before it only: "Continue review", tapped after, works
+        expect(reviewStopped(BOT, 'uuid-alice', 'rev-1', reviewMoment())).toBe(false);
     });
 
     it('Stop is acted on while the reply that runs the review is still going', async () => {
@@ -154,7 +154,54 @@ describe('the review cards in a direct chat', () => {
         await answering;
         await bridge.onEvent(tap);
         expect(deps.stopReview).toHaveBeenCalledTimes(1);
-        expect(reviewStopped(BOT, 'uuid-alice', 'f12')).toBe(false);
+        expect(reviewStopped(BOT, 'uuid-alice', 'f12', reviewMoment())).toBe(false);
+    });
+
+    it('keeps Stop for a reply started by a pick on a card, which runs beside the room\'s queue', async () => {
+        const client = makeClient();
+        const deps = makeDeps();
+        let release!: () => void;
+        const held = new Promise<void>((resolve) => (release = resolve));
+        let started!: () => void;
+        const running = new Promise<void>((resolve) => (started = resolve));
+        let asked = 0;
+        deps.reply = vi.fn(async (_bot: string, _person: unknown, _text: string, _files: unknown, hooks: any) => {
+            asked = hooks.askedAt;
+            started();
+            await held;
+            return { text: 'Stopped.', media: [] };
+        });
+        const bridge = new MatrixDmBridge(config, client, deps);
+        const answering = bridge.carryOnWith(ROOM, { uuid: 'uuid-alice', name: 'Alice', matrixUserId: ALICE, isGuest: false }, 'Continue review');
+        await running;
+        const tap = stopTap();
+        bridge.seen(tap);
+        // The tap gets its turn at once: the pick's reply is not in the room's queue
+        await bridge.onEvent(tap);
+        expect(reviewStopped(BOT, 'uuid-alice', 'f12', asked)).toBe(true);
+        release();
+        await answering;
+    });
+
+    it('after a restart, puts no stopped card into a chat a third person is in, and none when one joins while Orbit is asked', async () => {
+        const three = makeClient([ALICE, BOT_USER, BOB]);
+        const deps = makeDeps();
+        await new MatrixDmBridge(config, three, deps).onEvent(stopTap(ALICE, '$card'));
+        expect(deps.stopReview).toHaveBeenCalledTimes(1);
+        expect(contents(three)).toEqual([]);
+
+        const client = makeClient();
+        const later = makeDeps();
+        const bridge = new MatrixDmBridge(config, client, later);
+        later.stopReview = vi.fn(async () => {
+            bridge.seen({ type: 'm.room.member', room_id: ROOM, sender: BOB, state_key: BOB, event_id: '$join', content: { membership: 'join' } });
+            return view({ status: 'stopped', stopReason: 'you_stopped' });
+        });
+        await bridge.onEvent(message('hello'));
+        client.sendMessage.mockClear();
+        await bridge.onEvent(stopTap(ALICE, '$card'));
+        expect(later.stopReview).toHaveBeenCalledTimes(1);
+        expect(contents(client)).toEqual([]);
     });
 
     it('ignores a tap from a bot, from someone not in the chat, or from someone who may not chat with the Brick', async () => {

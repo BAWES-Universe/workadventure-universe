@@ -9,7 +9,7 @@
  * It reuses BaseBehavior's helpers (attachment parsing, vision images, regenerate-on-repetition) by extending it with
  * no BotClient attached, so the bubble path itself is untouched. One instance serves every bot in the process.
  */
-import { ReplyReviews, reviewStopped, type ReviewCardUpdate, type ReviewDone } from '../ai/ReviewCards';
+import { ReplyReviews, asReviewRequest, reviewMoment, reviewStopped, type ReviewCardUpdate, type ReviewDone } from '../ai/ReviewCards';
 import { hideSecrets } from './hideSecretsInChat';
 import type { GitHubAccessCard } from '../mcp/GitHubAccessCard';
 import { BaseBehavior } from '../behaviors/BaseBehavior';
@@ -141,6 +141,10 @@ export interface DmReplyHooks {
     onSteps?: (field: StepsField, text: string, fromReview?: boolean) => Promise<void>;
     /** A card of a long review to show or update (see `ReviewCards`): one message per review and kind, updated in place. Never throws. */
     onReviewCard?: (update: ReviewCardUpdate) => Promise<void>;
+    /** The notes of a finished review, when the reply that finished it has no words to come after. */
+    onReviewNotes?: (notes: string) => Promise<void>;
+    /** Where this request came in, in the order of messages and "Stop" taps (`reviewMoment`). Left out: now. */
+    askedAt?: number;
     /** The Matrix room the message came in. Live artifacts made in this chat belong to it. */
     roomId?: string;
     /** The Matrix event of the message (its id): the key of a computer start made for it is made from it, so the same event delivered again makes no second job. */
@@ -361,6 +365,11 @@ export class DmReplyService extends BaseBehavior {
      * Returns null when the bot has no AI provider (it stays silent, as it does in a bubble).
      */
     reply(botId: string, person: DmPerson, text: string, attachments: DmAttachment[] = [], hooks: DmReplyHooks = {}): Promise<DmReply | null> {
+        // The review tools of this reply tell a "Stop" tapped after the request from one tapped before it
+        return asReviewRequest(hooks.askedAt ?? reviewMoment(), () => this.replyTo(botId, person, text, attachments, hooks));
+    }
+
+    private replyTo(botId: string, person: DmPerson, text: string, attachments: DmAttachment[], hooks: DmReplyHooks): Promise<DmReply | null> {
         const key = `${botId}|${person.matrixUserId}`;
         // One reply at a time (#1159): messages that come in while the bot is answering wait, and the ones that are
         // only words get one answer together. A message with a file is answered on its own, as before.
@@ -701,9 +710,20 @@ export class DmReplyService extends BaseBehavior {
             for (const update of updates) await hooks.onReviewCard?.(update);
         };
         const endReviews = async (failed: boolean): Promise<ReviewDone | undefined> => {
+            // Every file gone through and no finish call: the record is closed, so the card and the notes are of a finished review
+            for (const id of reviews.allRead()) {
+                const ended = hooks.roomId
+                    ? await this.adminApiService?.endFileReview(botId, person.uuid, id, undefined, hooks.roomId).catch(() => undefined)
+                    : undefined;
+                if (ended?.ok) await showReviews(reviews.heard({ kind: 'end', review: ended.review }));
+            }
             const ended = reviews.end(failed);
             await showReviews(ended.updates);
-            return ended.done;
+            if (!failed || !ended.done) return ended.done;
+            // No words will come: what a finished review found goes now
+            await showReviews(ended.done.cards);
+            if (ended.done.notes) await hooks.onReviewNotes?.(ended.done.notes);
+            return undefined;
         };
         // The bot's own "Show tool calls" switch (#742) decides whether this reply shows its steps line (#1545)
         let steps: ReplySteps | undefined;

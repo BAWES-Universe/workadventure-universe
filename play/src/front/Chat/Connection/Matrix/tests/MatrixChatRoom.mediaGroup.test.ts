@@ -869,3 +869,36 @@ describe("files sent together: what the review of the first build asked for", ()
         expect(get(room.messages)).toHaveLength(0);
     });
 });
+
+describe("the parts of a file review's answer", () => {
+    const bot = "@bot_0b7c1d2e-1111-4222-8333-944455556666:domain";
+    const told = (content: Record<string, unknown>) => {
+        const { room, notifyNewMessage } = roomHolding();
+        const event = { getSender: () => bot, getContent: () => content } as unknown as MatrixEvent;
+        room["showLiveMessage"]({ id: "$part", senderId: bot } as unknown as MatrixChatMessage, true, false, event);
+        return notifyNewMessage;
+    };
+
+    it("ring nobody on their own: neither a review card nor its notes file", () => {
+        const card = {
+            v: 1,
+            card: "finished",
+            review: "rev-1",
+            file: { name: "pack.zip", bytes: 1, archive: true },
+            state: "finished",
+            found: 1,
+            readHere: 1,
+            reviewed: 1,
+            cantRead: [],
+            cantReadMore: 0,
+            notYet: [],
+            notYetMore: 0,
+            problems: [],
+            problemsMore: 0,
+        };
+        expect(told({ msgtype: "m.notice", body: "x", "universe.review": card })).not.toHaveBeenCalled();
+        expect(
+            told({ msgtype: "m.file", body: "review-notes.md", "universe.review.notes": true })
+        ).not.toHaveBeenCalled();
+    });
+});

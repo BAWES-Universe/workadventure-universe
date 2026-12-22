@@ -122,7 +122,7 @@ describe("the review cards", () => {
         );
         expect(words()).toContain("Reviewing review-pack.zip");
         expect(words()).toContain("6 of 10 reviewed · notes kept as I go");
-        expect(words()).toContain("Now: Supplier-G contract.docx");
+        expect(words()).toContain("Next: Supplier-G contract.docx");
         expect(target.querySelector("[role=progressbar]")?.getAttribute("aria-valuenow")).toBe("6");
         review.set({ ...base, card: "progress", reviewed: 7, cantRead: [] });
         await tick();
@@ -232,6 +232,12 @@ describe("the review cards", () => {
         expect(viewer.openChatFileInViewer).not.toHaveBeenCalled();
     });
 
+    it("reads as not finished, with both ways on, when it was never ended", () => {
+        draw({ ...base, card: "progress", state: "running", at: Date.now() - 61 * 60_000 });
+        expect(words()).toContain("Review not finished");
+        expect(button("Stop")).toBeUndefined();
+    });
+
     it("is drawn in Arabic from the Arabic strings", () => {
         strings = "ar-SA";
         draw({ ...base, card: "progress", reviewed: 6, cantRead: [] });
@@ -248,7 +254,7 @@ describe("opening a problem's place", () => {
             { url: "blob:sheet" }
         );
         expect(viewer.openChatFileInViewer).toHaveBeenCalledWith(
-            expect.objectContaining({ url: "blob:sheet", name: "Prices.xlsx", start: { sheet: 2 } })
+            expect.objectContaining({ url: "blob:sheet", name: "Prices.xlsx", start: { tab: 3 } })
         );
     });
 
@@ -257,6 +263,35 @@ describe("opening a problem's place", () => {
         expect(memberNamed(names, "pack/b/report.pdf")).toBe("pack/b/report.pdf");
         expect(memberNamed(names, "plan.pdf")).toBe("pack/c/plan.pdf");
         expect(memberNamed(names, "report.pdf")).toBeUndefined();
+    });
+
+    it("finds a file whose name in the archive has two spaces or a hidden character", () => {
+        expect(memberNamed(["pack/Q3  report.pdf"], "pack/Q3 report.pdf")).toBe("pack/Q3  report.pdf");
+        expect(memberNamed(["pack/a\u200bb.pdf"], "a b.pdf")).toBe("pack/a\u200bb.pdf");
+        // Two that read alike are not told apart by a cleaned name
+        expect(memberNamed(["x  y.pdf", "x   y.pdf"], "x y.pdf")).toBeUndefined();
+    });
+
+    it("opens nothing from a zip that claims less than it holds", async () => {
+        const zip = new JSZip();
+        zip.file("big.pdf", new Uint8Array(1024), { compression: "DEFLATE" });
+        const bytes = new Uint8Array(await zip.generateAsync({ type: "uint8array" }));
+        const view = new DataView(bytes.buffer);
+        // The list at the end now says 1 byte
+        for (let at = 0; at + 4 <= bytes.length; at++) {
+            if (view.getUint32(at, true) === 0x02014b50) view.setUint32(at + 24, 1, true);
+        }
+        vi.stubGlobal(
+            "fetch",
+            vi.fn(() => Promise.resolve({ arrayBuffer: () => Promise.resolve(bytes.buffer) }))
+        );
+        const opened = await openReviewPlace(
+            { ...base, file: { name: "lie.zip", bytes: 1, archive: true } },
+            { file: "big.pdf", path: "big.pdf", text: "x" },
+            { url: "blob:lie" }
+        );
+        expect(opened).toBe(false);
+        expect(viewer.openChatFileInViewer).not.toHaveBeenCalled();
     });
 
     it("opens nothing when the archive is not a zip", async () => {
