@@ -789,7 +789,11 @@ export class BrickRunner {
         }
         const waiting = `held:${notice.itemId}:${notice.waitId}`;
         if (this.backedOff(waiting)) return;
-        const access = await this.api.pauseAccess?.(notice);
+        // A call that fails (a timeout, a 503) waits like an answer Orbit could not give; the round's own handler says it in the log
+        const access = await this.api.pauseAccess?.(notice).catch((error: unknown) => {
+            this.backOff(waiting);
+            throw error;
+        });
         if (access?.status === 'unreadable') {
             // Orbit could not say: asked again later, not on every tick
             this.backOff(waiting);

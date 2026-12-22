@@ -248,6 +248,23 @@ describe('the paused check in its own conversation', () => {
             vi.useRealTimers();
         }
     });
+    it('waits the same while when the call to Orbit fails, never asking on every tick', async () => {
+        vi.useFakeTimers();
+        try {
+            const { runner, say, keepHeldTold, pauseAccess } = heldRunner(held);
+            pauseAccess.mockRejectedValue(new Error('timeout of 10000ms exceeded'));
+            await runner.tick();
+            await runner.tick();
+            expect(pauseAccess).toHaveBeenCalledTimes(1);
+            expect(say).not.toHaveBeenCalled();
+            expect(keepHeldTold).not.toHaveBeenCalled();
+            vi.advanceTimersByTime(RETRY_AFTER_MS + 1);
+            await runner.tick();
+            expect(pauseAccess).toHaveBeenCalledTimes(2);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
     it('leaves a goal answer alone for a while after it could not be sent, not trying it on every tick', async () => {
         vi.useFakeTimers();
         try {

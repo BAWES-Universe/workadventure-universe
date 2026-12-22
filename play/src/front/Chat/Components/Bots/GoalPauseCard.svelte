@@ -105,7 +105,7 @@
             {/each}
             {#if failed}
                 <span role="status">{ar ? "تعذّر الإرسال. حاول مجددًا." : "Couldn’t send. Try again."}</span>
-            {:else if less}
+            {:else if less && choices.length > 0}
                 <span>{goalPauseTypedNote(ar)}</span>
             {:else if pause.canRaise}
                 <span>

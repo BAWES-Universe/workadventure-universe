@@ -1377,6 +1377,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 const already = await this.sentWithMark(this.botUserId(botId), room.roomId, GOAL_ANSWER_KEY, extra.answerOf);
                 if (already === null) return { ok: false, reason: 'unsure' };
                 if (already) return { ok: true, eventId: already };
+                // The look takes a while, and this answer is private: someone may have joined while it was being made
+                if (!this.roomStillTheirs(botId, room.roomId, matrixUserId)) return { ok: false, reason: extra?.room ? 'origin_gone' : 'unsure' };
             }
             const eventId = await this.say(botId, () => this.client.sendMessage(this.botUserId(botId), room.roomId, { msgtype: 'm.text', body: text, [OWN_INITIATIVE_KEY]: true, ...(extra?.pause ? { [PAUSE_FIELD]: extra.pause } : {}), ...(extra?.answerOf ? { [GOAL_ANSWER_KEY]: extra.answerOf } : {}) }, transactionId));
             if (!eventId) return { ok: false, reason: 'unsure' };
@@ -2937,6 +2939,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
                             msgtype: 'm.text', body: result.text, ...(result.pause ? { [PAUSE_FIELD]: result.pause } : {}),
                         }, `pause-reply:${event.event_id}`));
                         answered = !!sent;
+                        // Kept on the durable entry like any reply's event: without it, a server that takes this event over says it was not answered
+                        if (sent) await hooks?.answered?.(sent);
                         return;
                     }
                 }
