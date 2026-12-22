@@ -46,7 +46,7 @@ import LL from "../../i18n/i18n-svelte";
 import { errorScreenStore } from "../Stores/ErrorScreenStore";
 import { refusedOnLoad } from "../Stores/WokaRefusedStore";
 import { gameTokenToJoinWith } from "../external-modules/admin-api/orbitAccessToken";
-import { roomIdOfUrl } from "../Home/HomeStart";
+import { HOME_PARAMETER, roomIdOfUrl } from "../Home/HomeStart";
 import { axiosToPusher, axiosWithRetry } from "./AxiosUtils";
 import { Room } from "./Room";
 import { LocalUser } from "./LocalUser";
@@ -330,6 +330,15 @@ class ConnectionManager {
             urlParams.delete("matrixLoginToken");
         }
 
+        const openedUniverse = urlParams.has(HOME_PARAMETER);
+        if (openedUniverse) {
+            // Gone from the address bar too: a copied address is a plain link to the room.
+            urlParams.delete(HOME_PARAMETER);
+            const query = urlParams.toString();
+            const address = window.location.pathname + (query ? `?${query}` : "") + window.location.hash;
+            window.history.replaceState(window.history.state, "", address);
+        }
+
         if (this.connexionType === GameConnexionTypes.login) {
             this._currentRoom = await Room.createRoom(new URL(localUserStore.getLastRoomUrl()));
             const redirect = this.loadOpenIDScreen(true);
@@ -416,7 +425,8 @@ class ConnectionManager {
             this._returningToRoom =
                 this.connexionType === GameConnexionTypes.empty
                     ? lastRoomKnown
-                    : lastRoomKnown && roomIdOfUrl(localUserStore.getLastRoomUrl()) === roomIdOfUrl(roomPathUrl.href);
+                    : openedUniverse ||
+                      (lastRoomKnown && roomIdOfUrl(localUserStore.getLastRoomUrl()) === roomIdOfUrl(roomPathUrl.href));
 
             //get detail map for anonymous login and set texture in local storage
             //before set token of user we must load room and all information. For example the mandatory authentication could be require on current room

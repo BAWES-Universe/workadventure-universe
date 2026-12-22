@@ -10,6 +10,7 @@ import { absoluteUrl, requestProtocol } from "../services/AbsoluteUrl";
 import { adminService } from "../services/AdminService";
 import { buildWebManifest, installRoomUrlOfPage, manifestUrlOfPage } from "../services/WebManifest";
 import { getStringPalette, wrapWithStyleTag } from "../services/GenerateCustomColors";
+import { markedAsHome, withoutHomeMark } from "../services/HomeAddress";
 import { notWaHost } from "../middlewares/NotWaHost";
 import { version } from "../../../package.json";
 import {
@@ -324,7 +325,8 @@ export class FrontController extends BaseHttpController {
         });
     }
 
-    private async displayFront(req: Request, res: Response, url: string) {
+    private async displayFront(req: Request, res: Response, pageUrl: string) {
+        const url = withoutHomeMark(pageUrl);
         // The installed app opens "/?installRoom=...": no redirect to the start room, so the game opens the last room.
         // Its colours and tags come from the room it was installed from (the page's colours are only set here).
         const installRoomUrl = installRoomUrlOfPage(url);
@@ -342,7 +344,7 @@ export class FrontController extends BaseHttpController {
         }
 
         if (redirectUrl) {
-            const redirect = redirectUrl;
+            const redirect = markedAsHome(url, redirectUrl);
             res.redirect(redirect);
             return;
         }

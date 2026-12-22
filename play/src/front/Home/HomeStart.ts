@@ -1,3 +1,6 @@
+/** On the address the browser was sent to from "/" (play/src/pusher/services/HomeAddress.ts). */
+export const HOME_PARAMETER = "home";
+
 export interface HomeStartContext {
     /** Signed in to an account, not a guest. */
     signedIn: boolean;
@@ -5,8 +8,8 @@ export interface HomeStartContext {
     /** The game runs inside another page (a preview, an embed). */
     embedded: boolean;
     /**
-     * Whether the player comes back to a room they were in last: from the app's own address ("/", the installed app), or
-     * by the address of that same room. A link to any other room is a wish to go there.
+     * Whether the player opened Universe itself ("/", the installed app), or the address of the room they were in last. A
+     * link to any other room is a wish to go there.
      */
     returning: boolean;
     /** The part of the address after "#": a start point, a person or a place to walk to. */
