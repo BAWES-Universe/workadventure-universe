@@ -688,6 +688,10 @@ message Friend {
   string lastSeenAt = 5;
   // Their Woka (bottom layer first); empty when they have none to show and the game draws its default.
   repeated CharacterTextureMessage characterTextures = 6;
+  // The words of the friend request that made you friends ("Ask to meet"); empty when there were none.
+  string hello = 7;
+  // True when those words were yours.
+  bool helloFromMe = 8;
 }
 
 message FriendRequest {
@@ -701,6 +705,8 @@ message FriendRequest {
   string chatId = 5;
   // Their Woka (bottom layer first); empty when they have none to show and the game draws its default.
   repeated CharacterTextureMessage characterTextures = 6;
+  // Their own words on an incoming request ("Ask to meet"); empty for a plain request.
+  string reason = 7;
 }
 
 message BlockedPerson {

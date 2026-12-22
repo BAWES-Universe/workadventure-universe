@@ -55,6 +55,7 @@
         shownAskPosition,
         type BotAsk,
         type BotAskApp,
+        type BotAskMeet,
         type BotAskTap,
     } from "../../Bots/BotAsk";
     import { chatSheetLayoutStore, chatSheetSnapStore } from "../../ChatSheetStore";
@@ -113,6 +114,13 @@
     import { loadMyApps } from "../../Bricks/Apps/AppsStore";
     import { warningMessageStore } from "../../../Stores/ErrorStore";
     import BrickMadeLinks from "../../Bricks/BrickMadeLinks.svelte";
+    import BrickPeople from "../../Bricks/BrickPeople.svelte";
+    import FriendHello from "../../Bricks/FriendHello.svelte";
+    import MeetRequests from "../../Bricks/MeetRequests.svelte";
+    import { waitingMeetRequests } from "../../Bricks/MeetStores";
+    import { friendsStore } from "../../Stores/FriendsStore";
+    import type { PersonProfile } from "../../Bricks/Meet";
+    import { openChatWithFriend } from "../../Bricks/MeetActions";
     import BrickReportLine from "../../Bricks/BrickReportLine.svelte";
     import { GuestBrickChatRoom } from "../../Bricks/GuestBrickChatRoom";
     import { PendingBrickChatRoom } from "../../Bricks/PendingBrickChat";
@@ -536,6 +544,15 @@
     $: members = "members" in room ? (room as ChatRoom & ChatRoomMembershipManagement).members : readable([]);
     $: partner = room.type === "direct" ? $members.find((member) => member.id !== myChatID) : undefined;
     $: partnerBotId = botIdFromChatId(partner?.id);
+    // Friends through "Ask to meet": their chat starts with the words that asked
+    $: helloFriend =
+        partner && $friendsStore.status !== "signedOut"
+            ? $friendsStore.list?.friends.find((friend) => friend.chatId === partner.id && friend.hello)
+            : undefined;
+    $: olderMessages = room.hasPreviousMessage;
+    $: friendUuids = new Set(
+        $friendsStore.status === "signedOut" ? [] : $friendsStore.list?.friends.map((friend) => friend.uuid) ?? []
+    );
     $: partnerMembership = partner?.membership ?? readable(undefined);
     $: botLeft = partnerBotId !== undefined && $partnerMembership === "leave";
     $: botAvailability = partnerBotId ? botStatusCache.store(partnerBotId) : readable(undefined);
@@ -651,6 +668,27 @@
     function appLinkOf(ask: BotAsk, own: Set<string>): ((app: BotAskApp) => void) | undefined {
         if (!ask.app || !own.has(ask.app.botId)) return undefined;
         return (app) => openAppsPage({ brick: { botId: app.botId, serverId: app.serverId } });
+    }
+    /** "Ask to meet" under a profile: the person's own words, saying who is meant. The Brick shows the send card. */
+    async function askToMeet(person: PersonProfile): Promise<void> {
+        await matrixRoom?.sendMeet($LL.chat.meet.askToMeetName({ name: person.name }), {
+            uuid: person.uuid,
+            name: person.name,
+        });
+    }
+    /** Save on the send card: the new words go as the person's own message, and the Brick shows a card with exactly them. */
+    async function editMeet(meet: BotAskMeet): Promise<boolean> {
+        if (!matrixRoom) return false;
+        try {
+            await matrixRoom.sendMeet($LL.chat.meet.changeNote({ name: meet.name, hello: meet.hello }), meet);
+            return true;
+        } catch (error) {
+            console.error("Could not send the new note", error);
+            return false;
+        }
+    }
+    function messageFriend(person: { uuid: string }): void {
+        openChatWithFriend(person.uuid).catch((error) => console.error("Could not open the chat", error));
     }
     async function tapAsk(ask: BotAsk, tap: BotAskTap): Promise<boolean> {
         if (!room.answerBotAsk) return false;
@@ -1768,6 +1806,11 @@
                         </li>
                     {/key}
                 {/if}
+                {#if helloFriend && firstDrawnIndex === 0 && !$olderMessages}
+                    <li>
+                        <FriendHello name={helloFriend.name} hello={helloFriend.hello} mine={helloFriend.helloFromMe} />
+                    </li>
+                {/if}
                 {#each drawnEntries as entry, drawnIndex (entry.message.id)}
                     {@const index = firstDrawnIndex + drawnIndex}
                     {@const place = runs.get(entry.message.id)}
@@ -1812,6 +1855,9 @@
                                     botName={entry.message.sender?.username ?? $roomName}
                                     now={askNow}
                                     onTap={tapAsk}
+                                    onEditMeet={matrixRoom ? editMeet : undefined}
+                                    {friendUuids}
+                                    onOpenFriend={(uuid) => messageFriend({ uuid })}
                                     onOpenApp={appLinkOf(asked, ownBrickIds)}
                                 />
                             {/if}
@@ -1839,6 +1885,13 @@
                             {/key}
                             {#if entry.message.brickMade?.length}
                                 <BrickMadeLinks made={entry.message.brickMade} content={entry.message.content} />
+                            {/if}
+                            {#if entry.message.people?.length && matrixRoom}
+                                <BrickPeople
+                                    people={entry.message.people}
+                                    onAsk={askToMeet}
+                                    onMessage={messageFriend}
+                                />
                             {/if}
                             {#if entry.message.brickReports?.length}
                                 <BrickReportLine
@@ -1918,6 +1971,9 @@
                             : undefined}
                         compact={askCompact}
                         onTap={tapAsk}
+                        onEditMeet={matrixRoom ? editMeet : undefined}
+                        {friendUuids}
+                        onOpenFriend={(uuid) => messageFriend({ uuid })}
                         onPrevious={() => (pagedToAskId = waitingAsks[Math.max(shownAskIndex - 1, 0)]?.message.id)}
                         onNext={() =>
                             (pagedToAskId =
@@ -1958,7 +2014,11 @@
                         />
                     {/key}
                 {/if}
-                {#if brickCard && ownBrick}
+                <!-- Someone asked to meet them: it waits in their own first Brick's chat, ahead of its suggestions -->
+                {#if ownBrick?.isDefault && matrixRoom}
+                    <MeetRequests />
+                {/if}
+                {#if brickCard && ownBrick && !(ownBrick.isDefault && $waitingMeetRequests.length > 0)}
                     <!-- The Brick's own suggestions (#1995), on the question card: ways to start, then ideas. A tap
                          sends the person's words; X closes the card and it stays closed. -->
                     {#key brickCardKey}
