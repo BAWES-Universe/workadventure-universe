@@ -1044,7 +1044,7 @@ describe("the Apps pages (#2001)", () => {
             await open();
             expect(byId("appLentTo")).not.toBeNull();
             expect(words(byId("appPage"))).toContain(
-                "No universe yet. Bots in a universe can't use Tavily until you lend it there."
+                "No universe yet. Bricks in a universe can't use Tavily until you lend it there."
             );
             expect(byId("appLendGo")).not.toBeNull();
             expect(byId("appOnlyForYou")).toBeNull();
@@ -1087,7 +1087,7 @@ describe("the Apps pages (#2001)", () => {
             expect(words(byId("appLendSheet"))).toContain("Lend Tavily");
             expect(allById("appLendUniverse").map(words)).toEqual([
                 "BAWES Universe You own this universe",
-                "Kuwait Makers You have Manage bots here",
+                "Kuwait Makers You have Manage Bricks here",
             ]);
             await click("appLendUniverse", 1);
             game.getMyApp.mockResolvedValue(
@@ -1099,7 +1099,7 @@ describe("the Apps pages (#2001)", () => {
             expect(words(byId("appLent"))).toContain("Kuwait Makers");
             expect(words(byId("appLent"))).toContain("Do all 4 things · 200 uses a day");
             expect(words(byId("appLent"))).toContain(
-                "No bot uses it yet. In a bot you manage there, let it use Tavily under Apps."
+                "No Brick uses it yet. In a Brick you manage there, let it use Tavily under Apps."
             );
         });
 
@@ -1193,7 +1193,7 @@ describe("the Apps pages (#2001)", () => {
             expect(words(byId("appTakeBackSheet"))).toContain(
                 "Guide and Scout stop using Tavily at once, also in a chat that is already open."
             );
-            expect(words(byId("appTakeBackSheet"))).not.toContain("Bots there");
+            expect(words(byId("appTakeBackSheet"))).not.toContain("Bricks there");
             page?.$destroy();
             game.getMyApp.mockResolvedValue(
                 appPage({
@@ -1213,7 +1213,7 @@ describe("the Apps pages (#2001)", () => {
             await open();
             await click("appTakeBack");
             expect(words(byId("appTakeBackSheet"))).toContain(
-                "Bots there stop using Tavily at once, also in a chat that is already open."
+                "Bricks there stop using Tavily at once, also in a chat that is already open."
             );
         });
 
@@ -1596,11 +1596,11 @@ describe("the Apps pages (#2001)", () => {
                 canLetUse: [{ id: "h", name: "Hala" }],
             });
             game.letBotUseApp.mockRejectedValue(
-                Object.assign(new Error("Maximum of 5 apps per bot reached"), { status: 422 })
+                Object.assign(new Error("Maximum of 5 apps per Brick reached"), { status: 422 })
             );
             await open();
             await click("teamAppLetUse");
-            expect(game.warn).toHaveBeenCalledWith("Maximum of 5 apps per bot reached");
+            expect(game.warn).toHaveBeenCalledWith("Maximum of 5 apps per Brick reached");
         });
 
         it("offers Remove only for someone Orbit says does not own the universe", async () => {
@@ -1627,7 +1627,9 @@ describe("the Apps pages (#2001)", () => {
             await open();
             const ended = words(byId("teamAppEnded"));
             expect(ended).toContain("Sign-in ended on 11 Nov");
-            expect(ended).toContain("Bots can't use Notion until it is reconnected. Khalid and Sara can reconnect it.");
+            expect(ended).toContain(
+                "Bricks can't use Notion until it is reconnected. Khalid and Sara can reconnect it."
+            );
             expect(words(byId("teamAppReconnect"))).toBe("Reconnect Notion");
         });
 
@@ -1639,7 +1641,7 @@ describe("the Apps pages (#2001)", () => {
             await open();
             const left = words(byId("teamAppLeft"));
             expect(left).toContain("Omar no longer manages GitHub");
-            expect(left).toContain("Bots keep using it for now, on Omar's sign-in.");
+            expect(left).toContain("Bricks keep using it for now, on Omar's sign-in.");
             expect(left).toContain("so it no longer depends on Omar");
             expect(words(byId("teamAppReconnect"))).toBe("Reconnect GitHub");
         });
@@ -1695,7 +1697,7 @@ describe("the Apps pages (#2001)", () => {
             expect(allById("teamAppRow").map(words)).toEqual([
                 "Notion Sign-in ended · reconnect it",
                 "GitHub Omar no longer manages it · reconnect it",
-                "Slack No bot uses it yet",
+                "Slack No Brick uses it yet",
             ]);
         });
 
@@ -1787,7 +1789,7 @@ describe("the Apps pages (#2001)", () => {
                 apps: [{ connectionId: "c1", name: "Tavily", kind: "lent" }],
             });
             game.letBotUseApp.mockRejectedValue(
-                Object.assign(new Error("Maximum of 5 apps per bot reached"), { status: 422 })
+                Object.assign(new Error("Maximum of 5 apps per Brick reached"), { status: 422 })
             );
             const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
             const onLet = vi.fn();
@@ -1795,7 +1797,7 @@ describe("the Apps pages (#2001)", () => {
             await settle();
             await click("moreAppsLet");
             warn.mockRestore();
-            expect(game.warn).toHaveBeenCalledWith("Maximum of 5 apps per bot reached");
+            expect(game.warn).toHaveBeenCalledWith("Maximum of 5 apps per Brick reached");
             expect(onLet).not.toHaveBeenCalled();
         });
 
@@ -1807,10 +1809,10 @@ describe("the Apps pages (#2001)", () => {
             page = new MoreApps({ target, props: { botId: "guide", botName: "Guide", onLet: vi.fn() } });
             await settle();
             game.letBotUseApp.mockRejectedValueOnce(
-                Object.assign(new Error("Maximum of 8 apps per bot reached"), { status: 422 })
+                Object.assign(new Error("Maximum of 8 apps per Brick reached"), { status: 422 })
             );
             await click("moreAppsLet");
-            expect(game.warn).toHaveBeenLastCalledWith("Maximum of 8 apps per bot reached");
+            expect(game.warn).toHaveBeenLastCalledWith("Maximum of 8 apps per Brick reached");
             game.letBotUseApp.mockRejectedValueOnce(Object.assign(new Error("prisma exploded"), { status: 500 }));
             await click("moreAppsLet");
             warn.mockRestore();
@@ -1885,7 +1887,7 @@ describe("the Apps pages (#2001)", () => {
                 },
             });
             await settle();
-            expect(words(byId("appLendUniverse"))).toBe("Kuwait Makers You have Manage bots here");
+            expect(words(byId("appLendUniverse"))).toBe("Kuwait Makers You have Manage Bricks here");
             await click("appLendConfirm");
             expect(onSubmit).toHaveBeenCalledWith({ universeId: "u2", things: null, usesPerDay: 200 });
         });
