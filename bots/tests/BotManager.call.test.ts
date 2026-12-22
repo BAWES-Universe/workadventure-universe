@@ -3,9 +3,9 @@
  * a room; there is one live call per person and bot; and the bot hangs up when the caller does.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { BotManager, CALL_JOIN_DEADLINE_MS } from '../server/BotManager';
+import { BotManager, CALL_JOIN_DEADLINE_MS, CALL_QUIET_GRACE_MS, CALL_RECHECK_MS, CALL_WATCH_MS } from '../server/BotManager';
 import { BotCannotCallError, BotUnavailableError } from '../utils/summonErrors';
-import { isCallSpaceName, parseCallSpaceName } from '../../libs/shared-utils/src/Space/callSpaceName';
+import { CALL_QUIET_MS, isCallSpaceName, parseCallSpaceName } from '../../libs/shared-utils/src/Space/callSpaceName';
 
 function fakeClient(options: { accept?: boolean } = {}) {
     return {
@@ -16,6 +16,9 @@ function fakeClient(options: { accept?: boolean } = {}) {
         acceptCall: vi.fn().mockResolvedValue(options.accept ?? true),
         endCall: vi.fn().mockResolvedValue(undefined),
         disconnect: vi.fn(),
+        callQuietFor: vi.fn().mockReturnValue(0),
+        heardInCall: vi.fn().mockReturnValue(false),
+        callStillAllowed: undefined as (() => Promise<boolean>) | undefined,
     };
 }
 
@@ -224,7 +227,8 @@ describe('BotManager calls', () => {
                 return client;
             }) as never);
             await manager.startCall('b1', 'uuid-1');
-            expect(vi.getTimerCount()).toBe(0);
+            // Only the look at the live call: no deadline
+            expect(vi.getTimerCount()).toBe(1);
             vi.advanceTimersByTime(CALL_JOIN_DEADLINE_MS * 2);
             expect(manager.liveCalls()).toBe(1);
         });
@@ -232,7 +236,8 @@ describe('BotManager calls', () => {
         it('leaves no timer behind when the call ends any way', async () => {
             const { manager, clients } = setup();
             await manager.startCall('b1', 'uuid-1');
-            expect(vi.getTimerCount()).toBe(1);
+            // The join deadline and the look at the live call
+            expect(vi.getTimerCount()).toBe(2);
             await manager.endCall('b1', 'uuid-1');
             expect(vi.getTimerCount()).toBe(0);
 
@@ -246,7 +251,7 @@ describe('BotManager calls', () => {
 
             await manager.startCall('b1', 'uuid-4');
             await manager.startCall('b1', 'uuid-4');
-            expect(vi.getTimerCount()).toBe(1);
+            expect(vi.getTimerCount()).toBe(2);
             (manager as never as { botRegistry: unknown }).botRegistry = { disconnect: vi.fn().mockResolvedValue(undefined) };
             await manager.shutdown();
             expect(vi.getTimerCount()).toBe(0);
@@ -347,5 +352,82 @@ describe('BotManager calls', () => {
         await rejected;
         expect(manager.liveCalls()).toBe(0);
         expect(clients[0].disconnect).toHaveBeenCalled();
+    });
+});
+
+describe('the server ends a call itself (#2004)', () => {
+    beforeEach(() => vi.useFakeTimers());
+    afterEach(() => vi.useRealTimers());
+
+    const QUIET = CALL_QUIET_MS + CALL_QUIET_GRACE_MS;
+
+    async function live(account: string | undefined = 'account-1') {
+        const t = setup();
+        const check = vi.fn().mockResolvedValue({ allowed: true, kind: 'allowed' });
+        Object.assign(t.manager, { accessGate: { check } });
+        const { spaceName } = await t.manager.startCall('b1', 'uuid-1', undefined, account);
+        t.clients[0].onCallJoined?.(spaceName);
+        return { ...t, spaceName, client: t.clients[0], check };
+    }
+
+    it('hangs up a call gone quiet, a little after the caller\u2019s own game would', async () => {
+        const { manager, client, spaceName } = await live();
+        client.callQuietFor.mockReturnValue(QUIET - 1);
+        await vi.advanceTimersByTimeAsync(CALL_WATCH_MS);
+        expect(manager.liveCalls()).toBe(1);
+        client.callQuietFor.mockReturnValue(QUIET);
+        await vi.advanceTimersByTimeAsync(CALL_WATCH_MS);
+        expect(client.endCall).toHaveBeenCalledWith(spaceName);
+        expect(manager.liveCalls()).toBe(0);
+        expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it('does not call it quiet while a card raised in the call waits', async () => {
+        const { manager, client } = await live();
+        const waiting = vi.fn().mockReturnValue(true);
+        manager.setCallCards(waiting);
+        manager.noteCallRoom('b1', 'account-1', '!dm');
+        client.callQuietFor.mockReturnValue(QUIET);
+        await vi.advanceTimersByTimeAsync(CALL_WATCH_MS);
+        expect(manager.liveCalls()).toBe(1);
+        expect(waiting).toHaveBeenCalledWith('b1', '!dm', 'account-1', expect.any(Number));
+        waiting.mockReturnValue(false);
+        await vi.advanceTimersByTimeAsync(CALL_WATCH_MS);
+        expect(manager.liveCalls()).toBe(0);
+    });
+
+    it('asks Orbit again about once a minute, and hangs up on a no but not when Orbit cannot say', async () => {
+        const { manager, check } = await live();
+        await vi.advanceTimersByTimeAsync(CALL_RECHECK_MS - CALL_WATCH_MS);
+        expect(check).not.toHaveBeenCalled();
+        check.mockResolvedValueOnce({ allowed: false, kind: 'cannot_check', line: '' });
+        await vi.advanceTimersByTimeAsync(CALL_WATCH_MS);
+        expect(check).toHaveBeenCalledWith('b1', 'call', { signedIn: true, identifier: 'account-1' }, undefined);
+        expect(manager.liveCalls()).toBe(1);
+        check.mockResolvedValue({ allowed: false, kind: 'refused', code: 'x', line: '' });
+        await vi.advanceTimersByTimeAsync(CALL_RECHECK_MS);
+        expect(manager.liveCalls()).toBe(0);
+    });
+
+    it('asks again before a line typed into the call is answered', async () => {
+        const { manager, client, check } = await live();
+        await expect(client.callStillAllowed!()).resolves.toBe(true);
+        check.mockResolvedValue({ allowed: false, kind: 'refused', code: 'x', line: '' });
+        await expect(client.callStillAllowed!()).resolves.toBe(false);
+        expect(manager.liveCalls()).toBe(0);
+    });
+
+    it('hangs up on the reply limit and on a line it will not answer, for that caller and that call only', async () => {
+        const { manager, client, spaceName } = await live();
+        await manager.hangUpCall('b1', 'account-2');
+        await manager.hangUpHeard('b1', 't1', 'hello');
+        expect(manager.liveCalls()).toBe(1);
+        client.heardInCall.mockReturnValue(true);
+        await manager.hangUpHeard('b1', 't2', 'hello');
+        expect(client.heardInCall).toHaveBeenLastCalledWith(spaceName, 't2', 'hello');
+        expect(manager.liveCalls()).toBe(0);
+        const other = await live();
+        await other.manager.hangUpCall('b1', 'account-1');
+        expect(other.manager.liveCalls()).toBe(0);
     });
 });

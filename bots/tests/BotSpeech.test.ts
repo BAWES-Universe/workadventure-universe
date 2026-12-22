@@ -803,3 +803,45 @@ describe('a reply written for one person, when someone else walks up and the voi
         expect(t.speech.final(SPACE, reply(2, 9), 'The demo is on Sunday.')).toBe('spoken');
     });
 });
+
+describe('what became of a reply (#2004)', () => {
+    const settled = async (outcome: Promise<boolean>) => Promise.race([outcome, Promise.resolve('open' as const)]);
+
+    it('is said, or not, as the voice had it', async () => {
+        const t = setup();
+        const said = t.speech.outcome(reply(1));
+        t.speech.final(SPACE, reply(1), 'Hi!');
+        await expect(said).resolves.toBe(true);
+        t.state.sayWorks = false;
+        const refused = t.speech.outcome(reply(2));
+        t.speech.final(SPACE, reply(2), 'Hi again!');
+        await expect(refused).resolves.toBe(false);
+        t.state.speaking = true;
+        const overtaken = t.speech.outcome(reply(3));
+        t.speech.final(SPACE, reply(3), 'Too late.');
+        await expect(overtaken).resolves.toBe(false);
+    });
+
+    it('is settled when a reply that waited for its audience is said, or given up', async () => {
+        const t = setup({ audience: false });
+        const waits = t.speech.outcome(reply(1));
+        t.speech.final(SPACE, reply(1), 'Hi!');
+        t.speech.settleUnsent(reply(1));
+        expect(await settled(waits)).toBe('open');
+        t.state.audience = true;
+        t.speech.audience(SPACE);
+        await expect(waits).resolves.toBe(true);
+        t.state.audience = false;
+        const left = t.speech.outcome(reply(2));
+        t.speech.final(SPACE, reply(2), 'Anyone?');
+        t.speech.spaceLeft(SPACE);
+        await expect(left).resolves.toBe(false);
+    });
+
+    it('is no for a reply that never reached the voice', async () => {
+        const t = setup();
+        const never = t.speech.outcome(reply(1));
+        t.speech.settleUnsent(reply(1));
+        await expect(never).resolves.toBe(false);
+    });
+});

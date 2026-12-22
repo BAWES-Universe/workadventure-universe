@@ -234,6 +234,8 @@ const approvals = new ToolApprovals({
         if (person.matrixUserId) await matrixBridge?.sendGitHubAccess(botId, roomId, person.matrixUserId, card);
     },
 });
+// A call waiting on a card is not a quiet one (#2004): the server's own quiet end asks before it hangs up
+botManager.setCallCards((botId, roomId, account, since) => approvals.shownSince(botId, roomId, { uuid: account } as Parameters<typeof approvals.shownSince>[2], since));
 aiService.useApprovals(approvals);
 aiService.useNearbyAsks(nearbyAsks);
 let dmRoom: ((botId: string) => Promise<DmRoomLink | undefined>) | undefined;
@@ -339,6 +341,8 @@ async function setupMatrix(): Promise<void> {
         reply: sayingCallReplies(botManager, (botId, person, text, attachments, hooks) => dmReplyService.reply(botId, person, text, attachments, hooks), approvalAsks.since),
         rooms: botRegistry,
         uploadAttachment,
+        // A line said in a call that is not going to be answered ends the call that heard it (#2004)
+        spokenUnanswered: (botId, turnId, words) => void botManager.hangUpHeard(botId, turnId, words),
         noteHearing: (noteHearing = sharedNoteHearing(adminApiService)) ?? undefined,
         restingLine: (config, text, asker) => dmReplyService.restingLine(config, text, asker),
         waiting: botRegistry,

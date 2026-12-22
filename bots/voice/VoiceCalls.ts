@@ -238,6 +238,10 @@ export class VoiceCalls {
     onSessionEnded?: (spaceName: string) => void;
     /** Called when a reply's audio is over, however it ended. */
     onPlayed?: (spaceName: string, segmentId: string) => void;
+    /** Someone in the space was heard speaking, or some of a reply was played: something is going on there. */
+    onActivity?: (spaceName: string) => void;
+    /** A person's Voice choice arrived (or their hold ended): see `takesMicFrom`. */
+    onModeChanged?: (spaceName: string, personId: string) => void;
     /** Orbit's follow-up window for this bot, each time Orbit says the bot speaks and names one (#1857). */
     onFollowUpSeconds?: (seconds: number) => void;
     /** Called when a second voice bot arrives in a space: whatever this bot was saying out loud stops there. */
@@ -449,6 +453,12 @@ export class VoiceCalls {
         const room = this.rooms.get(spaceName);
         if (room) this.sendPeople(room);
         this.retell(spaceName, person.spaceUserId);
+        this.onModeChanged?.(spaceName, person.spaceUserId);
+    }
+
+    /** Whether this person's Voice choice lets the bot take their microphone: not while a call with them is on hold. */
+    takesMicFrom(spaceName: string, personId: string): boolean {
+        return modeTakesMic(this.chosenModeOf(spaceName, personId));
     }
 
     // ---- listening in a group (round 8) ----
@@ -1293,7 +1303,10 @@ export class VoiceCalls {
             if (message.finished) this.bookSpoken(message);
             return;
         }
-        if (message.playedMs > 0) this.onHeard?.(bubble.spaceName, message.segmentId);
+        if (message.playedMs > 0) {
+            this.onActivity?.(bubble.spaceName);
+            this.onHeard?.(bubble.spaceName, message.segmentId);
+        }
         if (!message.finished) return;
         this.bookSpoken(message);
         this.onPlayed?.(bubble.spaceName, message.segmentId);
@@ -1335,12 +1348,15 @@ export class VoiceCalls {
         const to = message.participantId;
         // Someone is speaking to the bot: what it was about to say can wait, and what it is saying has been stopped by the worker
         if (current && message.type === 'user.speech_started') {
+            this.onActivity?.(spaceName);
             this.lastSpeechAt.set(spaceName, performance.now());
             this.talkingIn(spaceName).add(to);
         } else if (message.type === 'user.turn') {
             this.talking.get(spaceName)?.delete(to);
         }
         if (message.type === 'user.turn' && this.live.get(callKey(spaceName, to))?.turnId === message.turnId) this.live.delete(callKey(spaceName, to));
+        // Words coming through are someone speaking too: a long sentence has one start only
+        if (current && message.type !== 'user.speech_started' && message.text) this.onActivity?.(spaceName);
         if (message.type === 'user.speech_started') {
             if (!current) this.stats.staleFromWorker++;
         } else if (message.type === 'user.partial') {

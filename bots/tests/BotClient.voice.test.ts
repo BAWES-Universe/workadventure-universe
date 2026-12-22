@@ -394,3 +394,20 @@ describe('BotClient in a meeting room', () => {
         expect(hears('what time is lunch')).toBe(true);
     });
 });
+
+describe('a call whose caller is refused a spoken reply (#2004)', () => {
+    it('is hung up once voice pauses for them, and a bubble is not', async () => {
+        const call = new BotClient({ botId: 'abc', name: 'Echo', roomUrl: 'http://play.example.test/_/global/x', pusherUrl: 'http://play.example.test', position: { x: 0, y: 0 }, viewport: { top: 0, bottom: 1, left: 0, right: 1 }, characterTextureIds: [], callOnly: true });
+        const bubble = setup(true);
+        for (const bot of [call, bubble.bot]) {
+            if (bot === call) bot.setFullConfig(config(true));
+            Object.assign(bot as unknown as { send: unknown }, { send: vi.fn() });
+            (bot as unknown as { startVoice(): void }).startVoice();
+            const over = vi.fn();
+            bot.onCallOver = over;
+            (bot as unknown as { voice: { onPaused(space: string): void } }).voice.onPaused('space-1');
+            await new Promise((resolve) => setImmediate(resolve));
+            expect(over).toHaveBeenCalledTimes(bot === call ? 1 : 0);
+        }
+    });
+});

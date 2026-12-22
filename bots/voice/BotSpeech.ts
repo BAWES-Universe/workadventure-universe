@@ -126,8 +126,38 @@ export class BotSpeech {
         this.held.delete(`${spaceName}\n${playerId}`);
     }
 
+    /** Whoever waits to know what became of a reply (see `outcome`). */
+    private readonly outcomes = new Map<string, (spoken: boolean) => void>();
+
+    /**
+     * Answers once it is known whether this reply is said out loud: true when its words went to the voice. Asked before
+     * the reply is finished (`final`).
+     */
+    outcome(responseId: string): Promise<boolean> {
+        return new Promise((resolve) => this.outcomes.set(responseId, resolve));
+    }
+
+    /** For a reply that was asked about and never reached `final`: nothing will say it. */
+    settleUnsent(responseId: string): void {
+        const parked = [...this.waiting.values()].some((waiting) => waiting.responseId === responseId);
+        if (!parked && !this.checking.has(responseId)) this.settle(responseId, false);
+    }
+
+    private settle(responseId: string, spoken: boolean): void {
+        const resolve = this.outcomes.get(responseId);
+        this.outcomes.delete(responseId);
+        resolve?.(spoken);
+    }
+
     /** A reply is finished and in the chat in full. `onlyFor`: the one person it was written for, when they were alone with the bot. */
     final(spaceName: string, responseId: string, reply: string, onlyFor?: string): SpeechOutcome {
+        const outcome = this.finish(spaceName, responseId, reply, onlyFor);
+        // 'checking' and 'waiting' are settled later: when it is said, or given up
+        if (outcome !== 'checking' && outcome !== 'waiting') this.settle(responseId, outcome === 'spoken');
+        return outcome;
+    }
+
+    private finish(spaceName: string, responseId: string, reply: string, onlyFor?: string): SpeechOutcome {
         const at = this.started.get(responseId) ?? this.now();
         this.started.delete(responseId);
         if (this.said.has(responseId) || this.checking.has(responseId)) return 'again';
@@ -379,6 +409,7 @@ export class BotSpeech {
 
     /** This reply will not be spoken: what was counted for it is given back. A failure there never reaches the reply. */
     private giveUp(spaceName: string, responseId: string): void {
+        this.settle(responseId, false);
         try {
             this.voice.unspoken?.(spaceName, { turnId: responseId, playerId: playerOf(responseId) });
         } catch {
@@ -425,6 +456,7 @@ export class BotSpeech {
         }
         // The answer took a moment: a person who started talking meanwhile wins, as for any reply
         if (this.voice.someoneSpeaking(spaceName) || this.voice.lastSpokenToAt(spaceName) > askedAt) {
+            this.settle(responseId, false);
             remember(this.said, responseId);
             this.giveUp(spaceName, responseId);
             return;
@@ -466,6 +498,8 @@ export class BotSpeech {
             if (this.segments.size <= MAX_REMEMBERED) break;
             this.segments.delete(oldest);
         }
+        // Said from here when it had to wait or be checked first: `final` only settles what it can answer at once
+        this.settle(responseId, true);
         return 'spoken';
     }
 }

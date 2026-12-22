@@ -285,6 +285,8 @@ export interface MatrixDmBridgeDeps {
     uploadAttachment?(data: Buffer, mimeType: string, filename: string): Promise<string | null>;
     /** Hearing for voice notes (#1979 follow-up): without it a note reaches the bot as the audio file it always was. */
     noteHearing?: Pick<NoteHearingService, 'hear' | 'canHear' | 'limits'>;
+    /** A line said in a call that is refused, or that a resting or unset Brick will not answer now (#2004). */
+    spokenUnanswered?: (botId: string, turnId: string, words: string) => void;
     /** One short in-character "not now" from a resting bot, or '' to leave only the plain note. */
     restingLine?(config: BotConfiguration, text: string, asker?: string): Promise<string>;
     /** The bot's Woka as a PNG for its chat picture, or null when it has none. Without it bots keep no picture. */
@@ -2179,6 +2181,12 @@ export class MatrixDmBridge implements MatrixEventHandler {
         return sent;
     }
 
+    /** The call that heard this line is not going to get an answer: it does not go on listening. */
+    private notAnswered(botId: string, content: Record<string, unknown>): void {
+        const turnId = callSpokenOf(content[CALL_SPOKEN_KEY])?.turnId;
+        if (turnId) this.deps.spokenUnanswered?.(botId, turnId, String(content.body ?? ''));
+    }
+
     /** A note that repeats at most every few minutes per chat. Only a note that reached the chat starts the wait. */
     private async sendNoteNowAndThen(botId: string, roomId: string, state: BotNoteState, language: NoteLanguage, config: BotConfiguration): Promise<void> {
         const key = `${roomId}|${state}`;
@@ -2694,6 +2702,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
         // nothing from that person is kept, and they are told why. Orbit decides before the bot being off matters, so
         // someone who may not message the bot never learns it is resting.
         if (!mayChat(access)) {
+            if (!catchUp) this.notAnswered(botId, content);
             if (!catchUp) await this.sendNoteNowAndThen(botId, event.room_id, refusalNote(access), language, config);
             return;
         }
@@ -2759,12 +2768,14 @@ export class MatrixDmBridge implements MatrixEventHandler {
             return;
         }
         if (config.enabled === false) {
+            if (!catchUp) this.notAnswered(botId, content);
             // Resting again is not a failed answer, so a message already tried keeps its count.
             await this.rememberWaiting(botId, event, attemptsOf(event), hooks?.arrived);
             if (!catchUp) await this.sayResting(botId, event, config, language, user.uuid);
             return;
         }
         if (!config.aiProviderRef) {
+            if (!catchUp) this.notAnswered(botId, content);
             if (!catchUp) await this.sendNoteNowAndThen(botId, event.room_id, 'unready', language, config);
             return;
         }

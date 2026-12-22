@@ -222,6 +222,13 @@ export class BotClient {
     public onCallJoined?: (spaceName: string) => void;
     /** The caller's own space user id in each call space this client is in (#2004). */
     private callerIds: Map<string, string> = new Map();
+    /** Whether the caller of this call may still be in it, asked of Orbit (set by whoever started the call). */
+    public callStillAllowed?: () => Promise<boolean>;
+    /** When something last happened in the call (0: nobody has joined it), and the replies under way. */
+    private callActiveAt = 0;
+    private callReplies = 0;
+    /** A reply that arrived while the call was on hold, to say after Resume. */
+    private heldReply?: { spaceName: string; text: string; mood?: string };
 
     /**
      * Who the bot listens to when others are in the bubble (#1220): the person who says its name, who summoned it, or
@@ -502,7 +509,8 @@ export class BotClient {
         if (this.isMeetingSpace(spaceName)) return false;
         // A call was allowed by Orbit's "Call" rule when it was started, and only its caller and this bot are in it: a space that only
         // starts like a call's (it is not exactly one a call makes, or it is another bot's), or a sender who is not the caller, is not one
-        if (isCallSpaceName(spaceName)) return this.ownCall(spaceName) !== undefined && this.isCaller(spaceName, senderSpaceUserId);
+        // The rule can change during a call, so it is asked again for what is typed into it too (BotManager, which hangs up on a no)
+        if (isCallSpaceName(spaceName)) return this.ownCall(spaceName) !== undefined && this.isCaller(spaceName, senderSpaceUserId) && (await this.callStillAllowed?.()) !== false;
         const gate = this.accessGate;
         if (!gate || !this.behavior) return true;
         // Someone's first words can arrive just before the game says who they are: asking Orbit now would take a
@@ -3194,7 +3202,16 @@ export class BotClient {
         this.voice.groupGate = true;
         this.voice.onListenGranted = (spaceName, personId) => this.attention.listenGranted(spaceName, BotClient.playerIdOf(personId));
         // Voice paused for someone (the allowance, or a key that isn't working): the one fixed line, in the chat the reply is in
-        this.voice.onPaused = (spaceName) => this.sendChatMessage(spaceName, pausedLine(this.config.name));
+        this.voice.onPaused = (spaceName) => {
+            this.sendChatMessage(spaceName, pausedLine(this.config.name));
+            // A call is only voice: the reply limit or a refusal ends it, so nothing more is heard (and paid for). Not from
+            // inside the voice's own handling of the turn
+            if (this.config.callOnly) setImmediate(() => this.onCallOver?.(spaceName));
+        };
+        this.voice.onActivity = () => {
+            if (this.callActiveAt !== 0) this.callActiveAt = Date.now();
+        };
+        this.voice.onModeChanged = (spaceName, personId) => this.sayHeldReply(spaceName, personId);
         this.speech = new BotSpeech(this.voice, voiceReplyLimits());
         // With others in the bubble, a spoken turn is the bot's only when it was said to the bot (#1220)
         this.voice.hears = (spaceName, personId, text) => this.attention.hears(spaceName, BotClient.playerIdOf(personId), text);
@@ -3322,6 +3339,7 @@ export class BotClient {
         if (!caller?.spaceUserId) return;
         // Kept so a reply meant for the caller alone is addressed to the caller's own id (spaceUserIdOf)
         this.callerIds.set(spaceName, caller.spaceUserId);
+        if (this.callActiveAt === 0) this.callActiveAt = Date.now();
         this.onCallJoined?.(spaceName);
     }
 
@@ -3338,20 +3356,63 @@ export class BotClient {
      * A reply to the caller's direct message that belongs to the live call: it is said in the call, with its mood beside the
      * bot's face. The words also go into the call's space, which only the two of them are in. Undefined with nobody calling.
      */
-    startCallReply(spaceName: string): { moreWords(): void; say(text: string, mood?: string): boolean } | undefined {
+    startCallReply(spaceName: string): { moreWords(): void; say(text: string, mood?: string): Promise<boolean>; done(): void } | undefined {
         const caller = this.callerIds.get(spaceName);
         if (!caller) return undefined;
         const responseId = `bot-${this.config.botId}-player-${BotClient.playerIdOf(caller)}-call-${uuidv4()}`;
         this.speech?.begin(responseId);
+        // While a reply is under way the call is not quiet, however long it takes (callQuietFor)
+        this.callReplies += 1;
+        let over = false;
         return {
             moreWords: () => this.speech?.restart(responseId),
-            say: (text, mood) => {
+            say: async (text, mood) => {
                 if (!this.spaces.has(spaceName) || !this.speech) return false;
+                // On hold nothing is said: the latest reply is kept, and said after Resume (onModeChanged)
+                if (this.voice && !this.voice.takesMicFrom(spaceName, caller)) {
+                    this.heldReply = { spaceName, text, mood };
+                    return false;
+                }
+                const speech = this.speech;
+                const spoken = speech.outcome(responseId);
                 // Sending the finished reply is what has it said (see sendStreamMessage)
                 this.sendStreamMessage(spaceName, responseId, '', true, text, false, undefined, undefined, undefined, mood);
-                return true;
+                speech.settleUnsent(responseId);
+                return spoken;
+            },
+            done: () => {
+                if (over) return;
+                over = true;
+                this.callReplies -= 1;
+                this.callActiveAt = Date.now();
             },
         };
+    }
+
+    /** Says the reply that arrived while the caller had the call on hold, now that they are back. */
+    private sayHeldReply(spaceName: string, personId: string): void {
+        const held = this.heldReply;
+        if (!held || held.spaceName !== spaceName || !this.voice?.takesMicFrom(spaceName, personId)) return;
+        this.heldReply = undefined;
+        this.callActiveAt = Date.now();
+        const turn = this.startCallReply(spaceName);
+        void turn?.say(held.text, held.mood).finally(() => turn.done());
+    }
+
+    /**
+     * How long nothing has happened in this call, in ms: 0 while nobody has joined it, a reply is under way or being
+     * heard, or the caller has it on hold (their microphone is not taken, and only they end a held call).
+     */
+    callQuietFor(spaceName: string): number {
+        const caller = this.callerIds.get(spaceName);
+        if (!caller || this.callActiveAt === 0) return 0;
+        const now = Date.now();
+        const busy =
+            this.callReplies > 0 ||
+            (!!this.voice && !this.voice.takesMicFrom(spaceName, caller)) ||
+            !!this.speech?.isSpeakingTo(BotClient.playerIdOf(caller));
+        if (busy) this.callActiveAt = now;
+        return now - this.callActiveAt;
     }
 
     /** The call is over: the bot leaves its space and closes its connection. Never throws. */

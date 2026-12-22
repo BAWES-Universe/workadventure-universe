@@ -12,6 +12,9 @@ type Reply = (botId: string, person: DmPerson, text: string, attachments: DmAtta
  */
 export const CALL_ASK_KEY = 'net.bawes.universe.call_ask';
 
+/** As much of a card as the notification of a locked phone can show (Orbit's push gateway cuts there): no more of it is copied. */
+const ASK_LINE_MAX = 120;
+
 /** The approval cards just put into direct chats, so a call's answer can say what it waits for. */
 export function rememberingAsks(cards: CardSurface, now: () => number = Date.now) {
     const last = new Map<string, { at: number; line: string }>();
@@ -24,7 +27,8 @@ export function rememberingAsks(cards: CardSurface, now: () => number = Date.now
                 // A new card only: a change to a card already there asks nothing new
                 if (ask?.kind === 'approval' && !content['m.relates_to']) {
                     const details = ask.lines.map((line) => (line.label ? `${line.label} ${line.text}` : line.text)).join(', ');
-                    last.set(roomId, { at: now(), line: details ? `${ask.title} · ${details}` : ask.title });
+                    const line = details ? `${ask.title} · ${details}` : ask.title;
+                    last.set(roomId, { at: now(), line: line.length > ASK_LINE_MAX ? `${line.slice(0, ASK_LINE_MAX - 1)}…` : line });
                     if (last.size > 500) last.delete(last.keys().next().value as string);
                 }
                 return sent;
@@ -40,26 +44,35 @@ export function rememberingAsks(cards: CardSurface, now: () => number = Date.now
 /**
  * A call with a bot is the person's direct chat with it, out loud (game #2004). While the call is live, the answer to a line
  * they said in it, and the bot's own follow-up after they allowed something, are also said in the call. Who may get an answer,
- * the reply limits and what is remembered are those of direct messages: nothing here changes them. A typed message is
- * answered in the chat only.
+ * the reply limits and what is remembered are those of direct messages: nothing here changes them, but the call ends when the
+ * person reaches their reply limit. A typed message is answered in the chat only.
  */
-export function sayingCallReplies(calls: Pick<BotManager, 'callOf'>, reply: Reply, askedSince?: (roomId: string, at: number) => string | undefined): Reply {
+export function sayingCallReplies(calls: Pick<BotManager, 'callOf' | 'noteCallRoom' | 'hangUpCall'>, reply: Reply, askedSince?: (roomId: string, at: number) => string | undefined): Reply {
     return async (botId, person, text, attachments, hooks) => {
         const call = calls.callOf(botId, person.uuid);
+        if (call && hooks.roomId) calls.noteCallRoom(botId, person.uuid, hooks.roomId);
         const spoken = hooks.spoken;
         if (!call || !(hooks.note || (spoken && call.client.heardInCall(call.spaceName, spoken.turnId, spoken.words)))) {
             return reply(botId, person, text, attachments, hooks);
         }
         const turn = call.client.startCallReply(call.spaceName);
         const startedAt = Date.now();
-        const answer = await reply(botId, person, text, attachments, { ...hooks, onMoreWords: () => turn?.moreWords() });
-        // The call may be over by now: a new one hears nothing of what was asked in the old one
-        const stillOn = calls.callOf(botId, person.uuid)?.spaceName === call.spaceName;
-        if (answer?.text && !answer.failed && stillOn && turn?.say(answer.text, answer.mood)) {
+        const say = async (answer: DmReply): Promise<void> => {
+            // The call may be over by now: a new one hears nothing of what was asked in the old one
+            if (calls.callOf(botId, person.uuid)?.spaceName !== call.spaceName) return;
+            // Nothing more will be answered for now, so nothing more is heard
+            if (answer.replyLimit) return calls.hangUpCall(botId, person.uuid);
+            if (!answer.text || answer.failed || !(await turn?.say(answer.text, answer.mood))) return;
             answer.spokenInCall = true;
             const waitsFor = hooks.roomId ? askedSince?.(hooks.roomId, startedAt) : undefined;
             if (waitsFor) answer.callAsk = waitsFor;
+        };
+        try {
+            const answer = await reply(botId, person, text, attachments, { ...hooks, onMoreWords: () => turn?.moreWords(), sayAnswer: say });
+            if (answer) await say(answer);
+            return answer;
+        } finally {
+            turn?.done();
         }
-        return answer;
     };
 }

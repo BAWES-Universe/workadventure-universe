@@ -48,6 +48,12 @@ export function parseCallSpaceName(spaceName: string): CallSpaceParts | undefine
     return callSpaceName(parsed) === spaceName ? parsed : undefined;
 }
 
+/**
+ * A call with nothing happening in it for this long is over: nobody has said anything, and the bot says, works on and
+ * waits for nothing. The caller's game ends it, and the bot server does too should the game not.
+ */
+export const CALL_QUIET_MS = 5 * 60 * 1000;
+
 /** What a bot's sign-in token calls it: the id of a bot is what comes after this. */
 export const BOT_IDENTIFIER_PREFIX = "bot-";
 

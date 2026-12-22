@@ -114,6 +114,21 @@ describe('MatrixDmBridge', () => {
         expect(client.sendText).toHaveBeenCalledWith(BOT_USER, ROOM, 'Typed back.');
     });
 
+    it('tells the call when a line said in it will not be answered: a resting bot, or no AI (#2004)', async () => {
+        await bridge.onEvent(invite());
+        deps.spokenUnanswered = vi.fn();
+        const said = (body: string, turnId: string) => ({ ...message(body), content: { msgtype: 'm.text', body, 'universe.spoken': { v: 1, turnId } } });
+        await bridge.onEvent(said('answered', 't0'));
+        await bridge.onEvent(message('typed'));
+        expect(deps.spokenUnanswered).not.toHaveBeenCalled();
+        deps.getBotConfig.mockResolvedValue({ botId: BOT, name: 'Guide', enabled: false, aiProviderRef: 'p' } as never);
+        await bridge.onEvent(said('are you there', 't1'));
+        deps.getBotConfig.mockResolvedValue({ botId: BOT, name: 'Guide', enabled: true } as never);
+        await bridge.onEvent(said('hello', 't2'));
+        await bridge.onEvent(message('typed to nobody'));
+        expect(deps.spokenUnanswered.mock.calls).toEqual([[BOT, 't1', 'are you there'], [BOT, 't2', 'hello']]);
+    });
+
     it('shows the fixed reply limit card instead of an answer, and does not try the message again (#1159)', async () => {
         await bridge.onEvent(invite());
         deps.reply.mockResolvedValue({ text: '', media: [], replyLimit: { limit: 'universe-ai', resetsAt: '2026-10-27T20:20:00.000Z', who: 'member' } });

@@ -136,6 +136,8 @@ export interface DmReplyHooks {
     outLoud?: boolean;
     /** A later message of the person's is being answered together with this one. */
     onMoreWords?: () => void;
+    /** Says an answer in the call: for a spoken line answered together with an earlier typed one, whose own reply knows of no call. */
+    sayAnswer?: (answer: DmReply) => Promise<void>;
     /** Text the bot says before it runs a tool ("Let me look that up"), sent as its own message like a bubble. */
     /** `fromReview` is true when the reply so far was made from a file review's notes (the person's own file material): the chat sends it only while the room is still theirs alone. */
     onInterimMessage?: (text: string, fromReview?: boolean) => Promise<void>;
@@ -263,7 +265,7 @@ const MAX_LAST_FILES = 500;
 export class DmReplyService extends BaseBehavior {
     private queues = new Map<string, Promise<unknown>>();
     /** Per chat, the words that wait behind the answer in progress, to be answered together once it is done. */
-    private waiting = new Map<string, { texts: string[]; pointed: string[]; note: boolean; starter: boolean; outLoud: boolean; answer: Promise<DmReply | null>; moreWords?: () => void }>();
+    private waiting = new Map<string, { texts: string[]; pointed: string[]; note: boolean; starter: boolean; outLoud: boolean; saysItself: boolean; say?: (answer: DmReply) => Promise<void>; answer: Promise<DmReply | null>; moreWords?: () => void }>();
     /**
      * What a model reads of the files a guest sent the Brick for guests (plan v3 section 5): the same reading every bot does (the
      * text of each file, then the pictures for a model that sees them), from bytes the caller already read and checked. Nothing
@@ -380,6 +382,8 @@ export class DmReplyService extends BaseBehavior {
             waiting.texts.push(text);
             // One answer covers them all: a spoken line among them makes the whole of it one that agrees to nothing
             if (hooks.outLoud) waiting.outLoud = true;
+            // A line said in a call that waits behind typed ones is still answered out loud
+            if (!waiting.saysItself && hooks.sayAnswer) waiting.say = hooks.sayAnswer;
             waiting.moreWords?.();
             // A card replied to in a message that waits is pointed at by the one answer that covers it (game #1781)
             waiting.pointed.push(...(hooks.pointedArtifactIds ?? []));
@@ -390,13 +394,15 @@ export class DmReplyService extends BaseBehavior {
             }));
         }
         const previous = this.queues.get(key);
-        const batch = { texts: [text], pointed: [...(hooks.pointedArtifactIds ?? [])], note: !!hooks.note, starter: !!hooks.starter || !!hooks.makeOffered || !!hooks.connectedApp || !!hooks.newJobAsked, outLoud: !!hooks.outLoud, moreWords: hooks.onMoreWords } as {
+        const batch = { texts: [text], pointed: [...(hooks.pointedArtifactIds ?? [])], note: !!hooks.note, starter: !!hooks.starter || !!hooks.makeOffered || !!hooks.connectedApp || !!hooks.newJobAsked, outLoud: !!hooks.outLoud, saysItself: !!hooks.sayAnswer, moreWords: hooks.onMoreWords } as {
             texts: string[];
             moreWords?: () => void;
             pointed: string[];
             note: boolean;
             starter: boolean;
             outLoud: boolean;
+            saysItself: boolean;
+            say?: (answer: DmReply) => Promise<void>;
             answer: Promise<DmReply | null>;
         };
         const next = (previous ?? Promise.resolve())
@@ -406,6 +412,11 @@ export class DmReplyService extends BaseBehavior {
                 const pointedArtifactIds = [...new Set(batch.pointed)];
                 const merged = batch.outLoud ? { ...hooks, outLoud: true } : hooks;
                 return this.replyNow(botId, person, batch.texts.join('\n'), attachments, pointedArtifactIds.length ? { ...merged, pointedArtifactIds } : merged);
+            })
+            .then(async (reply) => {
+                // Before the answer goes to the chat, which marks it as said
+                if (reply && batch.say) await batch.say(reply).catch(() => undefined);
+                return reply;
             });
         batch.answer = next.catch(() => null);
         // Words that come after a file wait behind the file, never in a batch from before it
