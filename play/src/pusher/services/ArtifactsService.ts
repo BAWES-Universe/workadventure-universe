@@ -231,6 +231,35 @@ export class ArtifactsService {
         return !!this.baseUrl && !!this.token;
     }
 
+    /**
+     * One question to Orbit's team Library (common/Library.ts). Orbit answers a refusal with a code ("maker_only",
+     * "shelf_full"); the game keeps it, so the screen can say which, and nothing else of the answer.
+     */
+    async libraryRequest(path: string, body: object, person: ArtifactPerson, answer: z.ZodTypeAny): Promise<unknown> {
+        if (!this.baseUrl || !this.token) throw new ArtifactsError("unavailable", 503);
+        try {
+            const response = await this.http.post(
+                `${this.baseUrl}/api/library/${path}`,
+                { ...body, person },
+                // Adding a copy moves files in storage, so it may take longer than a read
+                { headers: { Authorization: this.token }, maxRedirects: 0, timeout: 30_000 }
+            );
+            return answer.parse(response.data);
+        } catch (error) {
+            const response = isAxiosError(error) ? error.response : undefined;
+            const refusal = OrbitErrorBody.safeParse(response?.data);
+            const code = refusal.success && /^[a-z_]{1,64}$/.test(refusal.data.error) ? refusal.data.error : undefined;
+            // "busy" (503) is told as itself: trying again in a moment works
+            if (response && code && ((response.status >= 400 && response.status < 500) || code === "busy")) {
+                throw new ArtifactsError(code, response.status);
+            }
+            if (response && response.status >= 400 && response.status < 500) {
+                throw new ArtifactsError("refused", response.status);
+            }
+            throw new ArtifactsError("unavailable", 502);
+        }
+    }
+
     /** The controller supplies a fixed route and schema. A failed request must never log its search or report text. */
     async discoverRequest(
         path: string,

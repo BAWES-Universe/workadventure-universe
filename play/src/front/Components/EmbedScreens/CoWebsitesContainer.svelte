@@ -6,6 +6,8 @@
     import ArtifactCowebsiteComponent from "../Cowebsites/ArtifactCowebsiteComponent.svelte";
     import { ArtifactCoWebsite } from "../../WebRtc/CoWebsite/ArtifactCoWebsite";
     import { YourArtifactsCoWebsite } from "../../WebRtc/CoWebsite/YourArtifactsCoWebsite";
+    import { TeamCopyCoWebsite } from "../../WebRtc/CoWebsite/TeamCopyCoWebsite";
+    import TeamCopyCowebsiteComponent from "../Cowebsites/TeamCopyCowebsiteComponent.svelte";
     import YourArtifactsCowebsiteComponent from "../Cowebsites/YourArtifactsCowebsiteComponent.svelte";
     import FileViewerCowebsiteComponent from "../Cowebsites/FileViewerCowebsiteComponent.svelte";
     import { SimpleCoWebsite } from "../../WebRtc/CoWebsite/SimpleCoWebsite";
@@ -409,6 +411,8 @@
                     />
                 {:else if coWebsite instanceof ArtifactCoWebsite}
                     <ArtifactCowebsiteComponent actualCowebsite={coWebsite} visible={coWebsite === activeCowebsite} />
+                {:else if coWebsite instanceof TeamCopyCoWebsite}
+                    <TeamCopyCowebsiteComponent actualCowebsite={coWebsite} visible={coWebsite === activeCowebsite} />
                 {:else if coWebsite instanceof YourArtifactsCoWebsite}
                     <YourArtifactsCowebsiteComponent visible={coWebsite === activeCowebsite} />
                 {:else if coWebsite instanceof SimpleCoWebsite}

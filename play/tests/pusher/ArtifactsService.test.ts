@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { AxiosResponse, InternalAxiosRequestConfig } from "axios";
 import { AxiosError, AxiosHeaders } from "axios";
+import { z } from "zod";
 import { ArtifactsError, ArtifactsService } from "../../src/pusher/services/ArtifactsService";
 
 vi.mock("../../src/pusher/enums/EnvironmentVariable", () => ({ ADMIN_API_URL: undefined, ADMIN_API_TOKEN: undefined }));
@@ -607,5 +608,30 @@ describe("ArtifactsService", () => {
         expect(answer).toMatchObject({ total: 51, next: 50 });
         expect(answer.artifacts[0]).toMatchObject({ id: ID, makerName: "Scout", updatedAt: row.updatedAt });
         expect(answer.artifacts[0]).not.toHaveProperty("makerBotId");
+    });
+
+    it("asks the team Library as the person, and keeps only Orbit's own word for a refusal", async () => {
+        const http = { put: vi.fn(), post: vi.fn(() => Promise.resolve({ data: { ok: true, secret: "no" } })) };
+        const service = new ArtifactsService("https://orbit.test", "secret", http);
+        const answer = z.object({ ok: z.boolean() });
+        const person = { signedIn: true as const, identifier: "uuid-alice" };
+        // A person in the body is replaced by the one the pusher knows
+        expect(await service.libraryRequest("items/i1/open", { person: "uuid-bob" }, person, answer)).toEqual({
+            ok: true,
+        });
+        expect(http.post).toHaveBeenCalledWith(
+            "https://orbit.test/api/library/items/i1/open",
+            { person },
+            { headers: { Authorization: "secret" }, maxRedirects: 0, timeout: 30_000 }
+        );
+        const ask = () => service.libraryRequest("items", {}, person, answer);
+        http.post.mockRejectedValueOnce(orbitError(409, { error: "shelf_full", message: "That shelf is full." }));
+        await expect(ask()).rejects.toEqual(new ArtifactsError("shelf_full", 409));
+        http.post.mockRejectedValueOnce(orbitError(503, { error: "busy" }));
+        await expect(ask()).rejects.toEqual(new ArtifactsError("busy", 503));
+        http.post.mockRejectedValueOnce(orbitError(400, { error: "Something long with names in it" }));
+        await expect(ask()).rejects.toEqual(new ArtifactsError("refused", 400));
+        http.post.mockRejectedValueOnce(orbitError(500, { error: "boom" }));
+        await expect(ask()).rejects.toEqual(new ArtifactsError("unavailable", 502));
     });
 });

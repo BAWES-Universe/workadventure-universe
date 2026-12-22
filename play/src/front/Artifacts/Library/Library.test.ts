@@ -1,0 +1,210 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { tick } from "svelte";
+import TeamCopyCowebsiteComponent from "../../Components/Cowebsites/TeamCopyCowebsiteComponent.svelte";
+import { TeamCopyCoWebsite } from "../../WebRtc/CoWebsite/TeamCopyCoWebsite";
+import { libraryWords, fill } from "../../../i18n/library";
+import { addCopy, checkCopy, fetchTeams, listShelves, openItem } from "./api";
+import { defaultTeam, isNew, markSeen, roomUniverse } from "./state";
+import TeamCopyShare from "./TeamCopyShare.svelte";
+
+// The game's settings are read from window.env as modules load
+vi.hoisted(() => {
+    (window as unknown as { env: object }).env = {};
+});
+vi.mock("../../../i18n/i18n-svelte", async () => {
+    const { readable, writable } = await import("svelte/store");
+    const text: unknown = new Proxy(function () {}, { get: () => text, apply: () => "text" });
+    return { locale: writable("en-US"), default: readable(text) };
+});
+vi.mock("../../Connection/LocalUserStore", () => ({
+    localUserStore: { isLogged: () => true, getLocalUser: () => ({ uuid: "sara" }) },
+}));
+vi.mock("../../Components/EmbedScreens/OpenHereRow.svelte", async () => await import("../testStub.svelte"));
+vi.mock("../artifactBadge", () => ({ artifactBadge: () => ({ label: "DOC", color: "#000" }) }));
+vi.mock("../artifactCard", () => ({ artifactKindOf: (kind: string) => kind }));
+vi.mock("../DailyPublishing/window", () => ({ showSharingResult: vi.fn() }));
+vi.mock("./open", () => ({ openTeamCopy: vi.fn() }));
+vi.mock("./api", () => ({
+    addCopy: vi.fn(),
+    checkCopy: vi.fn(),
+    codeOf: (error: { code?: string }) => error.code,
+    fetchTeams: vi.fn(),
+    listShelves: vi.fn(),
+    openItem: vi.fn(),
+    updateCopy: vi.fn(),
+}));
+
+const words = libraryWords("en-US");
+const falcon = { id: "falcon", name: "Falcon Studio", slug: "falcon", members: 8 };
+const rights = { add: true, organize: false, manage: false };
+const item = {
+    id: "i1",
+    universeId: "falcon",
+    title: "Launch plan",
+    kind: "markdown",
+    makerName: "Scout",
+    addedByName: "Sara",
+    latestVersion: 2,
+    createdAt: "2026-12-10T07:00:00.000Z",
+    updatedAt: "2026-12-10T07:00:00.000Z",
+    withdrawn: false,
+    shelfIds: [],
+};
+const openedItem = {
+    item,
+    version: {
+        number: 2,
+        title: "Launch plan",
+        summary: null,
+        addedByName: "Sara",
+        sourceVersion: 2,
+        createdAt: item.updatedAt,
+        url: null,
+        content: "Ship on Sunday",
+    },
+    you: rights,
+};
+const text = () => document.body.textContent?.replace(/\s+/g, " ") ?? "";
+const settle = async () => {
+    for (let i = 0; i < 8; i++) {
+        // eslint-disable-next-line no-await-in-loop -- One turn of answers at a time
+        await tick();
+        // eslint-disable-next-line no-await-in-loop
+        await new Promise<void>((resolve) => {
+            setTimeout(resolve, 0);
+        });
+    }
+};
+function click(name: string) {
+    const all = Array.from(document.querySelectorAll("button")).filter((b) => b.textContent?.trim() === name);
+    if (!all.length) throw new Error(name);
+    all[all.length - 1].click();
+}
+
+let shown: { $destroy(): void } | undefined;
+beforeEach(() => localStorage.clear());
+afterEach(() => {
+    shown?.$destroy();
+    shown = undefined;
+    vi.resetAllMocks();
+    document.body.replaceChildren();
+});
+
+function openCopy(title = "Launch plan") {
+    const cowebsite = new TeamCopyCoWebsite("falcon", "i1", { title, kind: "markdown", team: "" });
+    shown = new TeamCopyCowebsiteComponent({
+        target: document.body,
+        props: { actualCowebsite: cowebsite, visible: true },
+    });
+    return cowebsite;
+}
+
+describe("a team copy's window", () => {
+    it("shows a member the page", async () => {
+        vi.mocked(fetchTeams).mockResolvedValue({ teams: [falcon], left: [] });
+        vi.mocked(openItem).mockResolvedValue(openedItem);
+        openCopy();
+        await settle();
+        expect(openItem).toHaveBeenCalledWith("i1", undefined);
+        expect(text()).toContain("Ship on Sunday");
+        expect(text()).toContain(fill(words.teamBar, { team: "Falcon Studio" }));
+    });
+
+    it("gives someone outside the team neither the title nor the page", async () => {
+        vi.mocked(fetchTeams).mockResolvedValue({ teams: [], left: [] });
+        openCopy("");
+        await settle();
+        expect(openItem).not.toHaveBeenCalled();
+        expect(text()).toContain(words.membersOnly);
+        expect(text()).not.toContain("Launch plan");
+    });
+
+    it("takes the page away from someone removed while it was open", async () => {
+        vi.mocked(fetchTeams).mockResolvedValueOnce({ teams: [falcon], left: [] });
+        vi.mocked(openItem).mockResolvedValue(openedItem);
+        openCopy();
+        await settle();
+        vi.mocked(fetchTeams).mockResolvedValue({ teams: [], left: [] });
+        window.dispatchEvent(new Event("focus"));
+        await settle();
+        expect(text()).toContain(fill(words.leftTitle, { team: "Falcon Studio" }));
+        expect(text()).not.toContain("Ship on Sunday");
+        expect(text()).not.toContain("Launch plan");
+    });
+});
+
+function openShare() {
+    shown = new TeamCopyShare({
+        target: document.body,
+        props: {
+            artifactId: "a1",
+            chat: undefined,
+            version: 2,
+            title: "Launch plan",
+            kind: "markdown",
+            makerName: "Scout",
+        },
+    });
+}
+
+describe("Share's team Library box", () => {
+    it("is not there for someone in no team", async () => {
+        vi.mocked(fetchTeams).mockResolvedValue({ teams: [], left: [] });
+        openShare();
+        await settle();
+        expect(text().trim()).toBe("");
+        expect(checkCopy).not.toHaveBeenCalled();
+    });
+
+    it("says why something another person asked for cannot be added, with no button", async () => {
+        vi.mocked(fetchTeams).mockResolvedValue({ teams: [falcon], left: [] });
+        vi.mocked(checkCopy).mockResolvedValue({ action: "none", reason: "no_authority", version: 2, you: rights });
+        openShare();
+        await settle();
+        expect(text()).toContain(words.refusedTitle);
+        expect(document.querySelector('[data-testid="teamCopyAdd"]')).toBeNull();
+    });
+
+    it("adds only after the person says so, on the shelf shown", async () => {
+        vi.mocked(fetchTeams).mockResolvedValue({ teams: [falcon], left: [] });
+        vi.mocked(checkCopy).mockResolvedValue({
+            action: "add",
+            version: 2,
+            you: { ...rights, organize: true },
+        });
+        vi.mocked(listShelves).mockResolvedValue({
+            shelves: [{ id: "s1", kind: "start_here", name: "Start here", itemCount: 0 }],
+            you: { ...rights, organize: true },
+        });
+        vi.mocked(addCopy).mockResolvedValue({ item });
+        openShare();
+        await settle();
+        click(words.addCopy);
+        await settle();
+        expect(text()).toContain(words.warning);
+        expect(addCopy).not.toHaveBeenCalled();
+        click(words.addCopy);
+        await settle();
+        expect(addCopy).toHaveBeenCalledWith("falcon", "a1", 2, "s1");
+        expect(text()).toContain(fill(words.addedToShelf, { team: "Falcon Studio", shelf: words.startHere }));
+    });
+});
+
+describe("what this browser remembers", () => {
+    it("starts on the room's own team", () => {
+        const other = { ...falcon, id: "owl", slug: "owl" };
+        expect(roomUniverse("/@/owl/world/room")).toBe("owl");
+        expect(defaultTeam([falcon, other], "owl")?.id).toBe("owl");
+        expect(defaultTeam([falcon, other], undefined)?.id).toBe("falcon");
+    });
+
+    it("marks a recent change by someone else as new until it is opened", () => {
+        const now = Date.parse("2026-12-12T00:00:00.000Z");
+        expect(isNew(item, now)).toBe(true);
+        expect(isNew({ ...item, mine: true }, now)).toBe(false);
+        expect(isNew(item, now + 30 * 86_400_000)).toBe(false);
+        markSeen(item);
+        expect(isNew(item, now)).toBe(false);
+        expect(isNew({ ...item, latestVersion: 3 }, now)).toBe(true);
+    });
+});
