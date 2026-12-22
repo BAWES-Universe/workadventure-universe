@@ -1,11 +1,13 @@
 <script lang="ts">
     import { onMount } from "svelte";
+    import { get } from "svelte/store";
     import { openModal } from "svelte-modals";
     import LL, { locale } from "../../../i18n/i18n-svelte";
     import PanelHeader from "../../Components/MapEditor/EditMode/PanelHeader.svelte";
     import PageSwitch from "../../external-modules/bots/components/page/PageSwitch.svelte";
     import { warningMessageStore } from "../../Stores/ErrorStore";
     import { bricksPageOpenStore } from "../Stores/ChatStore";
+    import { selectedRoomStore } from "../Stores/SelectRoomStore";
     import PageButton from "../../external-modules/bots/components/page/PageButton.svelte";
     import PageGroup from "../../external-modules/bots/components/page/PageGroup.svelte";
     import { openNextOn } from "../../external-modules/bots/components/BotDetailView.svelte";
@@ -60,8 +62,8 @@
     let pageOfId: string | undefined;
     // Opened from the Brick's chat (its profile's Settings row): the page says "Chat with {name}" and Back returns there
     let pageFromChat = false;
-    // The chat stayed open beside the page (a wide panel): Back has no chat to open again
-    let pageChatKept = false;
+    // The chat that stayed open beside the page (a wide panel): while it is still there, Back has no chat to open again
+    let pageKeptChatId: string | undefined;
     let undoing = new Set<string>();
     // The Usage page, open over the list. A link in a Brick's answer ("What it used") asks for it, with one receipt open.
     let usageOpen = false;
@@ -102,7 +104,7 @@
         pageOfId = $brickPageRequest;
         const taken = takeBrickPageRequest();
         pageFromChat = taken.backToChat;
-        pageChatKept = taken.chatKept;
+        pageKeptChatId = taken.chatKept ? get(selectedRoomStore)?.id : undefined;
     }
 
     $: list = $LL.mapEditor.edit.bots.page.list;
@@ -219,10 +221,10 @@
         if (!pageFromChat || !brickId) return;
         pageFromChat = false;
         bricksPageOpenStore.set(false);
-        if (pageChatKept) {
-            pageChatKept = false;
-            return;
-        }
+        // Closed meanwhile (‹ on the chat), or another chat stands there now: this one is opened again
+        const keptChatId = pageKeptChatId;
+        pageKeptChatId = undefined;
+        if (keptChatId !== undefined && get(selectedRoomStore)?.id === keptChatId) return;
         openBrickChat(brickId).catch((error) => console.error(error));
     }
 

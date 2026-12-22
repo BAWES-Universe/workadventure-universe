@@ -232,6 +232,8 @@ import { readBotVoice } from "../../../external-modules/bots/voiceModel";
 import { loadLocale } from "../../../../i18n/i18n-util.sync";
 import { setLocale } from "../../../../i18n/i18n-svelte";
 import { bricksPageOpenStore } from "../../Stores/ChatStore";
+import { selectedRoomStore } from "../../Stores/SelectRoomStore";
+import type { ChatRoom } from "../../Connection/ChatConnection";
 import { forgetMyBricks } from "../MyBricksStore";
 import { forgetBrickHome, provideBrickLocator } from "../BrickHomeStore";
 import { forgetBrickVisit, provideOwnPosition } from "../BrickVisitStore";
@@ -1294,6 +1296,7 @@ describe("the Bricks page (#1995)", () => {
         it("only closes the page when the chat stayed open beside it (a wide panel): the chat is not opened again", async () => {
             game.listMyBricks.mockResolvedValue({ bricks: [card(), made()], deleted: [], undoDays: 7 });
             // The mock of the request also knows whether the chat stayed open beside the page (the real one decides that itself)
+            selectedRoomStore.set({ id: "!made" } as unknown as ChatRoom);
             (openBrickPage as (id: string, options: { backToChat?: boolean; chatKept?: boolean }) => void)(MADE, {
                 backToChat: true,
                 chatKept: true,
@@ -1305,6 +1308,26 @@ describe("the Bricks page (#1995)", () => {
             await settle();
             expect(get(bricksPageOpenStore)).toBe(false);
             expect(game.openBrickChat).not.toHaveBeenCalled();
+        });
+
+        it.each([
+            ["closed", undefined],
+            ["left for another chat", { id: "!other" } as unknown as ChatRoom],
+        ])("opens the chat again when the one kept beside the page was %s meanwhile", async (_, now) => {
+            game.listMyBricks.mockResolvedValue({ bricks: [card(), made()], deleted: [], undoDays: 7 });
+            selectedRoomStore.set({ id: "!made" } as unknown as ChatRoom);
+            (openBrickPage as (id: string, options: { backToChat?: boolean; chatKept?: boolean }) => void)(MADE, {
+                backToChat: true,
+                chatKept: true,
+            });
+            await open();
+            selectedRoomStore.set(now);
+            await settle();
+
+            byId("edit-panel-back")?.click();
+            await settle();
+            expect(get(bricksPageOpenStore)).toBe(false);
+            expect(game.openBrickChat).toHaveBeenCalledWith(MADE);
         });
 
         it("goes back to the Bricks list, as it always did, when it was opened from the list", async () => {
