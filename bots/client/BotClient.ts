@@ -3208,6 +3208,10 @@ export class BotClient {
             // inside the voice's own handling of the turn
             if (this.config.callOnly) setImmediate(() => this.onCallOver?.(spaceName));
         };
+        // And when the reply cannot be spoken at all, the call ends too: it would go on hearing (and paying) and answer only in text
+        this.voice.onStaysText = (spaceName) => {
+            if (this.config.callOnly) setImmediate(() => this.onCallOver?.(spaceName));
+        };
         this.voice.onActivity = () => {
             if (this.callActiveAt !== 0) this.callActiveAt = Date.now();
         };

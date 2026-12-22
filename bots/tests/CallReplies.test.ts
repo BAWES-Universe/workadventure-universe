@@ -4,7 +4,7 @@
  */
 import { describe, expect, it, vi } from 'vitest';
 import { BotClient } from '../client/BotClient';
-import { CALL_ASK_KEY, rememberingAsks, sayingCallReplies } from '../server/CallReplies';
+import { CALL_ASK_KEY, rememberingAsks, SAID_WAIT_MS, sayingCallReplies } from '../server/CallReplies';
 import { DmReplyService, type DmPerson, type DmReply } from '../server/DmReplyService';
 import { callSpaceName, callSpokenOf } from '../../libs/shared-utils/src/Space/callSpaceName';
 
@@ -79,6 +79,25 @@ describe('answers said in a live call', () => {
         const answer = await run('b1', person, 'what time is it', [], { spoken, roomId: '!a' });
         expect(answer?.spokenInCall).toBeUndefined();
         expect(done).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not hold the words back while the voice still waits for the caller\'s audio', async () => {
+        vi.useFakeTimers();
+        try {
+            const { run, say, done } = setup();
+            say.mockReturnValue(new Promise<boolean>(() => undefined));
+            let answer: DmReply | null | undefined;
+            void run('b1', person, 'what time is it', [], { spoken }).then((given) => (answer = given));
+            await vi.advanceTimersByTimeAsync(SAID_WAIT_MS - 1);
+            expect(answer).toBeUndefined();
+            await vi.advanceTimersByTimeAsync(1);
+            expect(answer?.text).toBe('It is 3 pm.');
+            // Not known to have been said, so it carries no mic mark
+            expect(answer?.spokenInCall).toBeUndefined();
+            expect(done).toHaveBeenCalledTimes(1);
+        } finally {
+            vi.useRealTimers();
+        }
     });
 
     it('ends the call when the person has reached their reply limit', async () => {

@@ -270,6 +270,11 @@ export class VoiceCalls {
     readonly beforeSpeaking?: (spaceName: string, turn: SpeechTurn) => Promise<TurnDecision>;
     /** Voice has just been paused for someone in this bubble (the allowance, or a key or provider that isn't working): say so, once. */
     onPaused?: (spaceName: string) => void;
+    /**
+     * A reply that was to be said stays in text: the voice is off now, or Orbit could not settle whether the allowance has it
+     * (a paused voice says so with `onPaused`). A call, which is only voice, ends on it (game #2004).
+     */
+    onStaysText?: (spaceName: string) => void;
     /** Who is paused by the allowance or a key, by bubble and person: the line is said once, and the button is put back when voice speaks for them again. */
     private readonly pausedFor = new Set<string>();
     /**
@@ -1687,6 +1692,7 @@ export class VoiceCalls {
         try {
             active = await this.settings.active();
         } catch {
+            this.onStaysText?.(spaceName);
             return { action: 'text' };
         }
         if (this.bubbles.get(spaceName) !== bubble) return { action: 'text' };
@@ -1694,6 +1700,7 @@ export class VoiceCalls {
             this.log(`voice: ${spaceName} answers in text this time (${active.reason})`);
             // The maker's key or a provider that isn't working is voice paused for the person; a bot that doesn't speak at all (off) is not
             if (PAUSING_REASONS.has(active.reason)) this.pause(spaceName, turn);
+            else this.onStaysText?.(spaceName);
             return { action: 'text' };
         }
         if (active.followUpSeconds !== undefined) this.onFollowUpSeconds?.(active.followUpSeconds);
@@ -1716,7 +1723,7 @@ export class VoiceCalls {
                 if (verdict === 'no') {
                     this.pause(spaceName, turn);
                     if (who) this.holdBack(spaceName, who, left?.resetsAt);
-                }
+                } else this.onStaysText?.(spaceName);
                 return { action: 'text' };
             }
         }

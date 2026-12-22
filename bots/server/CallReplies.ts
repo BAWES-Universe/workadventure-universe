@@ -4,6 +4,12 @@ import type { CardSurface } from '../mcp/ToolApprovals';
 import type { BotManager } from './BotManager';
 import type { DmAttachment, DmPerson, DmReply, DmReplyHooks } from './DmReplyService';
 
+/**
+ * The longest the words of an answer wait to hear whether they are being said, before they go to the chat: a caller whose
+ * audio is not connected is waited for much longer (BotSpeech), and the chat is not. Past this they go without the mic mark.
+ */
+export const SAID_WAIT_MS = 2000;
+
 type Reply = (botId: string, person: DmPerson, text: string, attachments: DmAttachment[], hooks: DmReplyHooks) => Promise<DmReply | null>;
 
 /**
@@ -14,6 +20,13 @@ export const CALL_ASK_KEY = 'net.bawes.universe.call_ask';
 
 /** As much of a card as the notification of a locked phone can show (Orbit's push gateway cuts there): no more of it is copied. */
 const ASK_LINE_MAX = 120;
+
+/** Whether it was said, as far as is known after `ms`: false when that is not known yet. */
+function within(said: Promise<boolean>, ms: number): Promise<boolean> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<boolean>((resolve) => (timer = setTimeout(() => resolve(false), ms)));
+    return Promise.race([said, late]).finally(() => clearTimeout(timer));
+}
 
 /** The approval cards just put into direct chats, so a call's answer can say what it waits for. */
 export function rememberingAsks(cards: CardSurface, now: () => number = Date.now) {
@@ -62,7 +75,7 @@ export function sayingCallReplies(calls: Pick<BotManager, 'callOf' | 'noteCallRo
             if (calls.callOf(botId, person.uuid)?.spaceName !== call.spaceName) return;
             // Nothing more will be answered for now, so nothing more is heard
             if (answer.replyLimit) return calls.hangUpCall(botId, person.uuid);
-            if (!answer.text || answer.failed || !(await turn?.say(answer.text, answer.mood))) return;
+            if (!answer.text || answer.failed || !turn || !(await within(turn.say(answer.text, answer.mood), SAID_WAIT_MS))) return;
             answer.spokenInCall = true;
             const waitsFor = hooks.roomId ? askedSince?.(hooks.roomId, startedAt) : undefined;
             if (waitsFor) answer.callAsk = waitsFor;
