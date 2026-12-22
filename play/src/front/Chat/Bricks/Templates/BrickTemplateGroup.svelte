@@ -45,7 +45,9 @@
         phase !== "ready" || !template
             ? ""
             : shared
-            ? template.madeFrom > 0
+            ? template.hasChanges
+                ? t.briefChanges()
+                : template.madeFrom > 0
                 ? t.briefShared({ count: template.madeFrom })
                 : t.briefSharedNone()
             : t.briefNotShared();
@@ -82,6 +84,13 @@
     $: if (open !== wasOpen) {
         wasOpen = open;
         if (open && phase === "ready") refresh().catch((error) => console.error(error));
+    }
+
+    // A change the maker made here (sharing, stopping) is the newest state: a read that began before it never replaces it
+    function installed(next: MakerTemplate) {
+        refreshing++;
+        template = next;
+        choices = next.choices;
     }
 
     async function refresh() {
@@ -136,8 +145,7 @@
             audience: template?.audience ?? null,
             shared,
             onShared: (next: MakerTemplate) => {
-                template = next;
-                choices = next.choices;
+                installed(next);
                 readLook().catch((error) => console.error(error));
             },
         });
@@ -154,8 +162,7 @@
             warningMessageStore.addWarningMessage(t.stopFailed());
             return;
         }
-        template = next;
-        choices = next.choices;
+        installed(next);
         readLook().catch((error) => console.error(error));
     }
 </script>
@@ -169,16 +176,22 @@
             </div>
         {:else if phase === "ready" && template && shared}
             <div class="tp-model" data-testid="templateShared">
-                <span class="bkg-cap tp-flush">{t.sharedAs()}</span>
+                <span class="bkg-cap tp-flush">{t.sharedAs()} <span class="tp-tag">{t.publishedTag()}</span></span>
                 <span class="tp-mid">{t.madeFromCount({ count: template.madeFrom })}</span>
-                <span class="bkg-cn">{t.sharedVersion({ version: template.version ?? 1, name })}</span>
+                <span class="bkg-cn">{t.publishedOn({ name })}</span>
+                {#if template.hasChanges}
+                    <span class="tp-draft" data-testid="templateUnpublished"
+                        ><span class="tp-dot" />{t.unpublishedChanges()}</span
+                    >
+                {/if}
             </div>
             {#if template.hasChanges}
                 <div class="bkg-acts">
-                    <PageButton tall testId="templateShareLatest" on:click={openLook}>{t.shareLatest()}</PageButton>
+                    <!-- The sheet shows what goes out, and is where it is published: nothing is sent from the group itself -->
+                    <PageButton tall go testId="templateShareLatest" on:click={openLook}>{t.shareLatest()}</PageButton>
                 </div>
             {:else}
-                <p class="bkg-note" data-testid="templateUpToDate">{t.upToDate({ version: template.version ?? 1 })}</p>
+                <p class="bkg-note" data-testid="templateUpToDate">{t.upToDate()}</p>
             {/if}
             <p class="bkg-note">
                 <IconSparkles font-size="14" /><span>{t.updatesNote()}</span>
@@ -330,6 +343,34 @@
     }
     .tp-flush {
         padding: 0;
+    }
+    .tp-tag {
+        display: inline-flex;
+        align-items: center;
+        margin-inline-start: 8px;
+        padding: 2px 10px;
+        border-radius: 999px;
+        background: rgba(74, 222, 128, 0.16);
+        color: #86efac;
+        font-size: 12px;
+        font-weight: 700;
+        text-transform: none;
+        letter-spacing: 0;
+    }
+    .tp-draft {
+        display: flex;
+        align-items: center;
+        margin-top: 6px;
+        color: #fcd34d;
+        font-size: 14px;
+        font-weight: 600;
+    }
+    .tp-dot {
+        width: 8px;
+        height: 8px;
+        margin-inline-end: 8px;
+        border-radius: 50%;
+        background: #fbbf24;
     }
     .tp-mid {
         font-size: 17px;

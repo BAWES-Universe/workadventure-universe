@@ -10,6 +10,7 @@
         copyText,
         deleteMessage,
         editMessage,
+        forwardMessage,
         openReactionPicker,
         reactTo,
         replyTo,
@@ -20,6 +21,7 @@
         IconArrowBackUp,
         IconCopy,
         IconDownload,
+        IconArrowForwardUp,
         IconMoodPlus,
         IconPencil,
         IconPin,
@@ -223,6 +225,11 @@
         {#if $actions.reply}
             <button role="menuitem" on:click={() => run(() => replyTo(message))} data-testid="menuReplyButton">
                 <span>{$LL.chat.messageActions.reply()}</span><IconArrowBackUp font-size={18} />
+            </button>
+        {/if}
+        {#if $actions.forward}
+            <button role="menuitem" on:click={() => run(() => forwardMessage(message))} data-testid="menuForwardButton">
+                <span>{$LL.chat.forward.action()}</span><IconArrowForwardUp font-size={18} />
             </button>
         {/if}
         {#if $actions.copyText !== undefined}

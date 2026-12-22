@@ -3,12 +3,17 @@
  * message per call. Each step says what the bot does in plain words, about what, and whether it worked. The game draws
  * it from the `universe.steps` field of one direct message that the bot server updates in place.
  */
-import { CHANGE_ARTIFACT_TOOL, MAKE_ARTIFACT_TOOL } from './ArtifactTools';
+import { CHANGE_ARTIFACT_TOOL, CUT_OFF_STEP_NOTE, LIST_ARTIFACTS_TOOL, MAKE_ARTIFACT_TOOL, cutOffStepDone } from './ArtifactTools';
 import { MAKE_BRICK_TOOL } from './BrickTools';
+import { MAKE_FILE_TOOL } from './MakeFileTool';
+import { REPORT_TOOL } from './ReportTools';
 import { FORGET_MEMORY_TOOL } from './MemoryTools';
 import { COMPUTER_TOOL } from './ComputerTools';
+import { COMPUTER_JOBS_TOOL } from './ComputerControlTools';
 import { CHANGE_TASK_TOOL, SET_BRIEFING_TOOL, SET_GOAL_TOOL, SET_REMINDER_TOOL, SET_WATCH_TOOL } from './BrickTasks';
 import { instantSlugOf, isInstantTool } from './InstantTools';
+import { hideSecrets } from '../server/hideSecretsInChat';
+import { actionName, batchExtras, describeBatch, plainLabel, plainWords, readsAsWords, withoutProvider } from '../mcp/AppBatch';
 
 /** What a step is about, for the working emoji beside the bot's Woka (#1667): reading ("📖"), searching ("🔎") or writing ("✍️"). */
 export type StepKind = 'read' | 'search' | 'write';
@@ -30,6 +35,8 @@ export interface ToolStep {
     group: string;
     /** What the call is about; the game shows it as the working emoji. */
     kind?: StepKind;
+    /** A batch call named by what its tools do. A call announced before its arguments were complete is not, and is renamed once they are. */
+    byActions?: boolean;
 }
 
 /** One labelled line of what a step sent or got back, for a step opened in a direct message (#2061). */
@@ -52,6 +59,8 @@ export interface ToolStepResult {
     note?: string;
     /** When the call settled, so a quick call is not timed with the slowest one it ran beside (#2061). */
     at?: number;
+    /** The call asked a question or changed nothing: neither done nor failed, so it never counts as "didn't work" (the step's own words say what happened). */
+    noChange?: boolean;
     /** What the step says once it has ended, when "Forgot" or "Read a page" would be untrue ("Didn't forget anything"). */
     done?: string;
 }
@@ -68,8 +77,11 @@ export interface ShownStep {
     again?: boolean;
     note?: string;
     kind?: StepKind;
-    /** How long it took, in seconds (#2061). */
-    secs?: number;
+    /**
+     * How long it took, in whole milliseconds (#2061). Never a fraction: Matrix refuses an event with a number that is not a
+     * whole one (canonical JSON, room version 6 and later), and a refused edit leaves the line spinning for good.
+     */
+    ms?: number;
     /** What it sent and got back (#2061). */
     shows?: StepLine[];
 }
@@ -83,8 +95,8 @@ export interface StepsField {
     line: string;
     /** When the first step started, for the clock while working. */
     startedAt: number;
-    /** Once the reply is over: how long the steps took in all, in seconds (#2061). */
-    took?: number;
+    /** Once the reply is over: how long the steps took in all, in whole milliseconds (#2061; never a fraction, see `ms`). */
+    tookMs?: number;
     steps: ShownStep[];
 }
 
@@ -107,6 +119,10 @@ const OWN_STEPS: Record<string, (args: Record<string, unknown>) => Omit<ToolStep
         return { doing: where ? `Reading ${where}` : 'Reading a page', done: 'Read a page', detail: shown(args.url), group: 'page', kind: 'read' };
     },
     [MAKE_ARTIFACT_TOOL]: (args) => ({ doing: 'Making an artifact', done: 'Made an artifact', detail: shown(args.title), group: 'make_artifact', kind: 'write' }),
+    // Finding an artifact from earlier in the chat ("make the buttons bigger"): a lookup the person waits for like any other (game #2173)
+    [LIST_ARTIFACTS_TOOL]: () => ({ doing: 'Looking for an artifact', done: 'Looked for an artifact', group: 'list_artifacts', kind: 'search' }),
+    // A real file (.md, .csv, .xlsx) for the chat: "Made a file", with its name under it
+    [MAKE_FILE_TOOL]: (args) => ({ doing: 'Making a file', done: 'Made a file', detail: shown(args.name), group: 'make_file', kind: 'write' }),
     [CHANGE_ARTIFACT_TOOL]: (args) => ({ doing: 'Changing an artifact', done: 'Changed an artifact', detail: shown(args.title), group: 'change_artifact', kind: 'write' }),
     // Another Brick for this person (game #1996): "Made Recipe Brick", with what it is for under it. A suggestion is
     // never a step: its card says it.
@@ -114,10 +130,14 @@ const OWN_STEPS: Record<string, (args: Record<string, unknown>) => Omit<ToolStep
         const name = shown(args.name);
         return { doing: name ? `Making ${name}` : 'Making a Brick', done: name ? `Made ${name}` : 'Made a Brick', detail: asDetail(shown(args.line)), group: `make_brick:${name ?? ''}`, kind: 'write' };
     },
+    // A note to the Universe team (mock "Brick reports inbox"): "Sent to the Universe team", with its title under it
+    [REPORT_TOOL]: () => ({ doing: 'Sending to the Universe team', done: 'Sent to the Universe team', group: 'send_to_universe_team', kind: 'write' }),
     // Forgetting something about the person (game #2003): "Forgot", with their own words under it
     [FORGET_MEMORY_TOOL]: (args) => ({ doing: 'Forgetting', done: 'Forgot', detail: shown(args.about), group: 'forget_memory', kind: 'write' }),
     // A job on the Brick's own computer (game #2000)
-    [COMPUTER_TOOL]: (args) => ({ doing: 'Working on its computer', done: 'Worked on its computer', detail: shown(args.job), group: 'computer', kind: 'write' }),
+    [COMPUTER_TOOL]: (args) => ({ doing: 'Starting its computer, this takes a minute', done: 'Worked on its computer', detail: shown(args.job), group: 'computer', kind: 'write' }),
+    // Reading its computer's jobs ("how is it going?"). Its controls (pause, cancel...) are no step: the fixed line under the reply says what each did, and a question is not a step taken
+    [COMPUTER_JOBS_TOOL]: () => ({ doing: 'Checking its computer', done: 'Checked its computer', group: 'computer_jobs', kind: 'read' }),
     // A reminder the person asked for (game #2002): "Set a reminder", with what it says under it. Reading what is kept is never a step.
     [SET_REMINDER_TOOL]: (args) => ({ doing: 'Setting a reminder', done: 'Set a reminder', detail: shown(args.text), group: 'set_reminder', kind: 'write' }),
     // A briefing, a watch or a goal the person asked for: what it is, with their words under it
@@ -126,7 +146,7 @@ const OWN_STEPS: Record<string, (args: Record<string, unknown>) => Omit<ToolStep
     [SET_GOAL_TOOL]: (args) => ({ doing: 'Setting a goal', done: 'Set a goal', detail: shown(args.text), group: 'set_goal', kind: 'write' }),
     [CHANGE_TASK_TOOL]: (args) => {
         const [doing, done] =
-            args.action === 'snooze' ? ['Snoozing a reminder', 'Snoozed a reminder'] : args.action === 'cancel' ? ['Stopping it', 'Stopped it'] : args.action === 'pause' ? ['Pausing it', 'Paused it'] : args.action === 'resume' ? ['Resuming it', 'Resumed it'] : args.action === 'close' ? ['Closing it', 'Closed it'] : args.action === 'keep_going' ? ['Keeping it going', 'Kept it going'] : ['Changing it', 'Changed it'];
+            args.action === 'snooze' ? ['Snoozing a reminder', 'Snoozed a reminder'] : args.action === 'run_now' ? ['Running it now', 'Ran it now'] : args.action === 'cancel' ? ['Stopping it', 'Stopped it'] : args.action === 'pause' ? ['Pausing it', 'Paused it'] : args.action === 'resume' ? ['Resuming it', 'Resumed it'] : args.action === 'close' ? ['Closing it', 'Closed it'] : args.action === 'keep_going' ? ['Keeping it going', 'Kept it going'] : ['Changing it', 'Changed it'];
         return { doing, done, group: `change_task:${String(args.action ?? '')}`, kind: 'write' };
     },
 };
@@ -140,6 +160,7 @@ function asDetail(line: string | undefined): string | undefined {
 const OWN_GROUPS: Record<string, (count: number) => string> = {
     page: (n) => (n === 1 ? 'Read 1 page' : `Read ${n} pages`),
     make_artifact: (n) => (n === 1 ? 'Made an artifact' : `Made ${n} artifacts`),
+    make_file: (n) => (n === 1 ? 'Made a file' : `Made ${n} files`),
     change_artifact: (n) => (n === 1 ? 'Changed an artifact' : `Changed an artifact ${n} times`),
 };
 
@@ -160,11 +181,25 @@ export function showsAsStep(name: string, fromToolServer: boolean): boolean {
  * ("generate_music" reads "Generate music"), after "Using" and "Used" so it never reads as an order. The words stay
  * the tool server's: "Used Generate music 6 times".
  */
-export function describeStep(call: { id: string; name: string; arguments?: unknown }, title?: string): ToolStep {
+export function describeStep(call: { id: string; name: string; arguments?: unknown }, title?: string, appName?: string): ToolStep {
     const args = parseArgs(call.arguments);
     const own = OWN_STEPS[call.name];
     if (own && !title) return { id: call.id, ...own(args) };
-    const words = oneLine(title, TITLE_MAX) ?? tidyName(instantSlugOf(call.name));
+    // A batch call ("run these tools") is named by what its tools do, once its arguments are complete (game #2131)
+    const batch = describeBatch(args, appName);
+    if (batch) {
+        const kinds = batch.calls.map((inner) => kindOf(actionName(inner.slug, appName)));
+        return {
+            id: call.id,
+            doing: `Using ${batch.title}`,
+            done: `Used ${batch.title}`,
+            group: `tool:${call.name}`,
+            kind: kinds.includes('write') ? 'write' : kinds.includes('search') ? 'search' : 'read',
+            byActions: true,
+        };
+    }
+    // The provider's name never shows in a tool's title
+    const words = withoutProvider(oneLine(title, TITLE_MAX) ?? tidyName(instantSlugOf(call.name))) || NO_NAME;
     const named = words !== NO_NAME;
     return {
         id: call.id,
@@ -186,10 +221,17 @@ export function kindOf(words: string): StepKind {
         .toLowerCase()
         .split(/[^a-z]+/)
         .filter(Boolean);
-    if (parts.some((part) => /^(search|find|lookup|query|queries)/.test(part))) return 'search';
-    if (parts.some((part) => /^(read|fetch|open|scrape|browse|load)/.test(part))) return 'read';
+    // The first word that is a known verb says what the tool does: "create list" makes something, "list labels" reads
+    for (const part of parts) {
+        if (/^(search|find|lookup|query|queries)/.test(part)) return 'search';
+        if (/^(read|fetch|open|scrape|browse|load)/.test(part) || part === 'list' || part === 'get') return 'read';
+        if (WRITE_VERBS.test(part)) return 'write';
+    }
     return 'write';
 }
+
+/** Verbs that make or change something. Only used to stop a later "list" or "get" noun from turning a write into a read. */
+const WRITE_VERBS = /^(create|add|send|update|delete|remove|post|write|insert|set|make|generate|upload|reply|forward|move|archive|edit|modify|patch|put|share|invite|schedule|book|cancel|draft|publish|rename|copy|save|import|export|trigger|run|start|stop|merge|close|reopen|assign|label|tag|mark|trash|restore|clear|reset|submit|approve|reject|accept|decline)$/;
 
 /** "generate_music" and "generateMusic" read "Generate music". */
 export function tidyName(name: string): string {
@@ -202,16 +244,25 @@ export function tidyName(name: string): string {
 }
 
 /** How a tool's result ended, from the shapes our tools and tool servers answer with. */
-export function resultOf(id: string, result: unknown): ToolStepResult {
+export function resultOf(id: string, result: unknown, name?: string): ToolStepResult {
     if (result && typeof result === 'object' && !Array.isArray(result)) {
         const r = result as Record<string, unknown>;
+        // A make or change cut off at the reply's length limit: said in the person's words, never the model's instruction to build it in parts
+        if (r.cutOff === true && (name === MAKE_ARTIFACT_TOOL || name === CHANGE_ARTIFACT_TOOL)) {
+            return { id, ok: false, done: cutOffStepDone(name), note: CUT_OFF_STEP_NOTE };
+        }
+        // A file made with make_file cut off the same way: nothing was sent
+        if (r.cutOff === true && name === MAKE_FILE_TOOL) return { id, ok: false, done: "Couldn't finish the file", note: 'Too long for one reply. Nothing was sent' };
         // A card is waiting for someone's OK: nothing ran, so the step must not read "Used ..." (#1657)
         if (r.status === 'waiting_for_ok') return { id, ok: false, waiting: true, note: 'Waiting for your OK. Nothing ran yet' };
         // Forgetting that removed nothing (asked which memory they mean, a question, already gone): the step must not read
         // "Forgot" while the memory is still there (game #2020)
         if (Array.isArray(r.forgotten) && r.forgotten.length === 0 && !r.error) {
-            return { id, ok: false, done: 'Forgot nothing yet', note: r.unclear === true ? 'Asked which one. Nothing forgotten yet' : 'Nothing was forgotten' };
+            return { id, ok: false, noChange: true, done: 'Forgot nothing yet', note: r.unclear === true ? 'Asked which one. Nothing forgotten yet' : 'Nothing was forgotten' };
         }
+        // A note to the Universe team that did not go (the day's limit, Orbit away, enough for one reply): never "Sent" (mock "Brick reports inbox")
+        if (r.sent === false && r.uncertain === true) return { id, ok: false, unknown: true, note: 'Not confirmed' };
+        if (r.sent === false && !r.error) return { id, ok: false, note: 'Not sent' };
         if (r.error || r.success === false || r.isError === true) {
             const why = typeof r.error === 'string' ? r.error : typeof r.message === 'string' ? r.message : undefined;
             // A tool server call that may have run is not a failure; a cancelled turn stays as it was
@@ -227,13 +278,13 @@ export function resultOf(id: string, result: unknown): ToolStepResult {
  * result only changes the step it belongs to.
  */
 export class ReplySteps {
-    private steps: Array<ToolStep & { state: StepState; again?: boolean; note?: string; began: number; secs?: number; shows?: StepLine[] }> = [];
+    private steps: Array<ToolStep & { state: StepState; again?: boolean; note?: string; began: number; ms?: number; shows?: StepLine[] }> = [];
     private state: StepsField['state'] = 'working';
     private endedAt: number | undefined;
     readonly startedAt: number;
 
     constructor(now = Date.now()) {
-        this.startedAt = now;
+        this.startedAt = Math.round(now);
     }
 
     get size(): number {
@@ -246,6 +297,10 @@ export class ReplySteps {
             // fills in what it is about
             const begun = this.steps.find((s) => s.id === step.id && s.state === 'running');
             if (begun) {
+                // A batch call announced before its tools were known has the provider's title: it takes its real name now
+                if (step.byActions && !begun.byActions) {
+                    Object.assign(begun, { doing: step.doing, done: step.done, kind: step.kind, byActions: true });
+                }
                 if (!begun.detail && step.detail) {
                     begun.detail = step.detail;
                     if (this.steps.some((s) => s !== begun && s.group === begun.group && s.detail === begun.detail)) begun.again = true;
@@ -263,8 +318,8 @@ export class ReplySteps {
         for (const result of results) {
             const step = this.steps.find((s) => s.id === result.id && s.state === 'running');
             if (!step) continue;
-            step.state = result.ok ? 'done' : result.waiting ? 'waiting' : result.unknown ? 'unknown' : 'failed';
-            step.secs = secondsBetween(step.began, result.at ?? now);
+            step.state = result.ok || result.noChange ? 'done' : result.waiting ? 'waiting' : result.unknown ? 'unknown' : 'failed';
+            step.ms = msBetween(step.began, result.at ?? now);
             if (result.shows?.length) step.shows = result.shows;
             if (result.note) step.note = result.note;
             if (result.done) step.done = result.done;
@@ -278,7 +333,7 @@ export class ReplySteps {
         for (const step of this.steps) {
             if (step.state !== 'running') continue;
             step.state = 'done';
-            step.secs = secondsBetween(step.began, now);
+            step.ms = msBetween(step.began, now);
         }
         this.state = 'done';
         this.endedAt = now;
@@ -289,7 +344,7 @@ export class ReplySteps {
         for (const step of this.steps) {
             if (step.state !== 'running') continue;
             step.state = 'failed';
-            step.secs = secondsBetween(step.began, now);
+            step.ms = msBetween(step.began, now);
         }
         this.state = 'stopped';
         this.endedAt = now;
@@ -299,19 +354,21 @@ export class ReplySteps {
         return {
             v: 1,
             state: this.state,
-            line: this.state === 'working' ? this.liveLine() : summaryOf(this.steps),
+            line: hideSecrets(this.state === 'working' ? this.liveLine() : summaryOf(this.steps)),
             startedAt: this.startedAt,
-            ...(this.endedAt !== undefined && this.state !== 'working' ? { took: secondsBetween(this.startedAt, this.endedAt) } : {}),
-            steps: this.steps.map(({ doing, done, detail, state, again, note, kind, secs, shows }) => ({
-                doing,
-                done,
-                ...(detail ? { detail } : {}),
+            ...(this.endedAt !== undefined && this.state !== 'working' ? { tookMs: msBetween(this.startedAt, this.endedAt) } : {}),
+            // Every word a step carries is read through the secret hider once more here, where the field is made: a detail or a line that came from a tool's
+            // answer or arguments by any route never shows part of a key, token or login code
+            steps: this.steps.map(({ doing, done, detail, state, again, note, kind, ms, shows }) => ({
+                doing: hideSecrets(doing),
+                done: hideSecrets(done),
+                ...(detail ? { detail: hideSecrets(detail) } : {}),
                 state,
                 ...(again ? { again } : {}),
-                ...(note ? { note } : {}),
+                ...(note ? { note: hideSecrets(note) } : {}),
                 ...(kind ? { kind } : {}),
-                ...(secs !== undefined ? { secs } : {}),
-                ...(shows ? { shows } : {}),
+                ...(ms !== undefined ? { ms } : {}),
+                ...(shows ? { shows: shows.map((line) => ({ ...line, text: hideSecrets(line.text), ...(line.label ? { label: hideSecrets(line.label) } : {}) })) } : {}),
             })),
         };
     }
@@ -342,7 +399,10 @@ export function summaryOf(steps: Array<{ group?: string; done: string; state: St
     const groups = new Map<string, { done: string; count: number }>();
     for (const step of steps) {
         if (step.state !== 'done') continue;
-        const key = step.group ?? step.done;
+        // Steps of one group that ended with different words (a memory removal that forgot, and one that found nothing to forget)
+        // are counted apart: one label over a count of both would say something that only some of them did
+        const base = step.group ?? step.done;
+        const key = OWN_GROUPS[base] ? base : `${base}|${step.done}`;
         const group = groups.get(key);
         if (group) group.count++;
         else groups.set(key, { done: step.done, count: 1 });
@@ -355,9 +415,9 @@ export function summaryOf(steps: Array<{ group?: string; done: string; state: St
     return steps.length === 1 ? '1 step' : `${steps.length} steps`;
 }
 
-/** Seconds between two moments, to a tenth, never below zero. */
-function secondsBetween(from: number, to: number): number {
-    return Math.max(0, Math.round((to - from) / 100) / 10);
+/** Whole milliseconds between two moments, never below zero: a whole number, so Matrix takes the event that carries it. */
+function msBetween(from: number, to: number): number {
+    return Math.max(0, Math.round(to - from));
 }
 
 function parseArgs(raw: unknown): Record<string, unknown> {
@@ -408,14 +468,32 @@ function bareLinks(value: string): string {
 
 /** Keys whose values are never shown, even to the person whose reply it is. */
 const SECRET_KEY = /key|token|secret|password|passwd|auth|cookie|session/i;
+/** The words of a name besides `code` that make it a code to sign in with (`postal_code`, `status_code` and `promo_code` are not). */
+const LOGIN_CODE_WORDS = new Set(['login', 'signin', 'sign', 'verification', 'verify', 'confirmation', 'security', 'recovery', 'backup', 'onetime', 'twofactor', 'twostep', 'sms', 'reset', 'access', 'otp', 'totp', 'mfa', '2fa', 'pass']);
+/** Whether an argument's name says it is a login code (`login_code`, `verificationCode`, `otp`, `2fa`, `mfa_code`, `pin`): its value is never shown, like a password. */
+function isLoginCodeKey(key: string): boolean {
+    const words = key
+        .replace(/([a-z\d])([A-Z])/g, '$1_$2')
+        .toLowerCase()
+        .split(/[^a-z0-9]+/)
+        .filter(Boolean);
+    if (words.some((word) => word === 'otp' || word === 'totp' || word === '2fa' || word === 'mfa' || word === 'pin' || word === 'passcode')) return true;
+    if (words.includes('code') && (words.some((word) => LOGIN_CODE_WORDS.has(word)) || /onetime|twofactor|twostep/.test(words.join('')))) return true;
+    // One word with the name run together (`logincode`, `verificationcode`)
+    return words.some((word) => word.endsWith('code') && word.length > 4 && LOGIN_CODE_WORDS.has(word.slice(0, -4)));
+}
+/** An argument the step never shows: a key, token or password, or a code to sign in with. */
+const isHiddenArgument = (key: string): boolean => SECRET_KEY.test(key) || isLoginCodeKey(key);
 const LINES_MAX = 6;
 const LINE_TEXT_MAX = 160;
 
 /** One argument or result as a plain line: words, numbers and short lists, never a block of JSON. */
-function plainValue(value: unknown): string | undefined {
+function plainValue(value: unknown, key?: string): string | undefined {
+    // A bare `code` that holds only digits (4 to 10) is read as a code to sign in with, not program code or a country code; `postal_code` and the like are other names
+    if (key !== undefined && key.toLowerCase() === 'code' && (typeof value === 'number' || typeof value === 'string') && /^\d{4,10}$/.test(String(value).trim())) return undefined;
     if (typeof value === 'number' || typeof value === 'boolean') return String(value);
     if (Array.isArray(value)) {
-        const parts = value.map((item) => (typeof item === 'string' || typeof item === 'number' ? plainValue(item) : undefined));
+        const parts = value.map((item) => (typeof item === 'string' || typeof item === 'number' ? plainValue(item, key) : undefined));
         return parts.length > 0 && parts.every((part) => part !== undefined) ? oneLine(parts.join(', '), LINE_TEXT_MAX) : undefined;
     }
     if (typeof value !== 'string') return undefined;
@@ -423,7 +501,8 @@ function plainValue(value: unknown): string | undefined {
     if (/^\s*[[{]/.test(value)) return undefined;
     const bare = bareLinks(value);
     if (TOKEN_LIKE.test(bare)) return undefined;
-    return oneLine(bare, LINE_TEXT_MAX);
+    // A label in capitals reads as a word ("INBOX" is "Inbox"); anything else ("USD", a code, an answer) stays as it ran
+    return oneLine(key !== undefined && readsAsWords(key) ? plainWords(bare) : bare, LINE_TEXT_MAX);
 }
 
 /** What a tool's answer says when it is plain text; an answer that is data (JSON) says nothing here. */
@@ -442,23 +521,43 @@ function plainAnswer(result: unknown): string | undefined {
 /**
  * What a call sent and got back, as labelled plain lines for a step opened in a direct message (#2061). Only the person
  * whose reply it is reads this, so an address stays; a key, token or password never does, and data (JSON) is never shown.
+ * What the tool answered is left out unless `resultIsSafeToShow` says its answer is an explicit safe summary.
  */
-export function stepDetails(rawArgs: unknown, result?: unknown): StepLine[] | undefined {
+export function stepDetails(rawArgs: unknown, result?: unknown, resultIsSafeToShow = false, appName?: string): StepLine[] | undefined {
     const lines: StepLine[] = [];
-    for (const [key, value] of Object.entries(parseArgs(rawArgs))) {
-        if (lines.length >= LINES_MAX) break;
-        if (SECRET_KEY.test(key)) continue;
-        const text = plainValue(value);
-        if (text) lines.push({ label: tidyName(key), text });
+    const args = parseArgs(rawArgs);
+    const batch = describeBatch(args, appName);
+    // A batch call shows what each of its tools was asked; the model's own notes on it are never shown
+    const shownArgs = batch ? batchExtras(args) : args;
+    if (batch) {
+        batch.calls.forEach((inner, index) => {
+            if (lines.length >= LINES_MAX) return;
+            const parts: string[] = [];
+            for (const [key, value] of Object.entries(inner.args)) {
+                if (isHiddenArgument(key)) continue;
+                const text = plainValue(value, key);
+                if (text) parts.push(`${plainLabel(tidyName(key))} ${text}`);
+            }
+            lines.push({ label: batch.names[index], text: parts.length ? oneLine(parts.join(' · '), LINE_TEXT_MAX) ?? 'Nothing to fill in' : 'Nothing to fill in' });
+        });
     }
-    const answer = plainAnswer(result);
+    for (const [key, value] of Object.entries(shownArgs)) {
+        if (lines.length >= LINES_MAX) break;
+        if (isHiddenArgument(key)) continue;
+        const text = plainValue(value, key);
+        if (text) lines.push({ label: plainLabel(tidyName(key)), text });
+    }
+    // A tool server's answer is its own words and can carry a password or a code in plain text, so it is shown only for a tool
+    // whose answer is known to be a safe summary (none of the tool servers' tools are, for now)
+    const answer = resultIsSafeToShow ? plainAnswer(result) : undefined;
     if (answer) lines.push({ label: 'Result', text: answer });
     return lines.length ? lines : undefined;
 }
 
 function oneLine(value: unknown, max = DETAIL_MAX): string | undefined {
     if (typeof value !== 'string') return undefined;
-    const line = value.replace(/\s+/g, ' ').trim();
+    // No part of a key, token or code in what a step shows (a tool's own words reach the chat's steps line): hidden before it is cut to length
+    const line = hideSecrets(value).replace(/\s+/g, ' ').trim();
     if (!line) return undefined;
     const chars = Array.from(line);
     return chars.length > max ? `${chars.slice(0, max - 1).join('').trimEnd()}…` : line;

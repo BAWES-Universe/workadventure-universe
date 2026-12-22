@@ -12,6 +12,7 @@
     import { selectedChatMessageToReply } from "../../Stores/ChatStore";
     import LL from "../../../../i18n/i18n-svelte";
     import { GuestBrickChatRoom } from "../../Bricks/GuestBrickChatRoom";
+    import { PendingBrickChatRoom } from "../../Bricks/PendingBrickChat";
     import KeyPasteStrip from "../../Bricks/Apps/KeyPasteStrip.svelte";
     import { looksLikeAKeyPastedWords } from "../../Bricks/Apps/KeyShapes";
     import { openAppsPage } from "../../Bricks/Apps/OpenApps";
@@ -42,6 +43,7 @@
     import { isVoiceNoteFileName, type VoiceNoteDetails } from "../../VoiceNote/VoiceNote";
     import { askForNotifications, replyMoment } from "../../../Notification/Push/NotificationAsk";
     import { typingExceptWorkingBots, workingBotIds } from "../../Bots/BotTyping";
+    import { holdsKeys, uploadAvailability } from "./ComposerRules";
     import { appendEmoji } from "./AppendEmoji";
     import { withoutBlankEdges } from "./BlankEdges";
     import { withWordsAdded } from "./ComposerWords";
@@ -119,6 +121,7 @@
     }
 
     let fileAttachementEnabled = false;
+    let voiceUploadEnabled = false;
     let isUploading = false;
     let uploadError: string | null = null;
     // The files an upload failed for, each with why, so the line can be rebuilt when one of them is removed.
@@ -177,7 +180,8 @@
     const hasSpaceDrafts = spaceGenerationOf(room) !== undefined;
     // The chat with the Brick for guests is kept on the device for a guest and goes with them: an unsent line is not saved
     // under a key every guest on the device would share, and nothing is left behind when the chat is dropped (#1997).
-    const keepsDraft = room.id !== GUEST_BRICK_ID;
+    // The screen of a Brick's chat being made keeps none either: what is typed there goes to the real chat's box when it takes over.
+    const keepsDraft = room.id !== GUEST_BRICK_ID && !(room instanceof PendingBrickChatRoom);
     // The stay the composer opened in: text left when that stay ends is kept there as unsent, never sent on.
     const mountSessionId = room instanceof ProximityChatRoom ? room.currentSessionId : undefined;
     // Back with the same people within a few minutes: what you'd typed before walking away goes back in here.
@@ -250,7 +254,7 @@
 
     // Something that looks like a key, written to a Brick: held here and never sent (game #2044). The server takes it out too.
     // Tracked on its own: a partner that turns out to be a bot after the box opened holds the text too (Sentry on #2048)
-    $: keysHeldHere = partner?.isBot === true || room instanceof GuestBrickChatRoom;
+    $: keysHeldHere = holdsKeys(partner, room instanceof GuestBrickChatRoom || room instanceof PendingBrickChatRoom);
     $: keyHeld = keysHeldHere && looksLikeAKeyPastedWords(message);
 
     function clearHeldKey() {
@@ -436,6 +440,54 @@
                 const sentFiles = files;
                 clearUploadError();
                 isUploading = true;
+                if (destination.room instanceof MatrixChatRoom && messageToSend.trim().length !== 0) {
+                    // Files with words in a chat room (a Brick's chat too): ONE message, the words as the first file's caption.
+                    // Sent apart, the Brick would answer the file alone before it ever read the question.
+                    // When it fails nothing was sent, so the words and the files stay in the box for another try.
+                    try {
+                        const notUploaded = await destination.room.sendFilesWithWords(fileList, messageToSend);
+                        // Only what went leaves the box: a file attached while this one was going up stays, and so does
+                        // a later file that did not upload (the words went with the first file, so they are cleared)
+                        const failedFiles = notUploaded.map((at) => sentFiles[at]).filter((one) => one !== undefined);
+                        const keptIds = new Set(failedFiles.map(({ id }) => id));
+                        const sentIds = new Set(sentFiles.map(({ id }) => id).filter((id) => !keptIds.has(id)));
+                        files = files.filter(({ id }) => !sentIds.has(id));
+                        filesPreview = filesPreview.filter(({ id }) => !sentIds.has(id));
+                        clearComposerIfUnchanged(submittedDraft);
+                        const moment = partner ? replyMoment(partner, get(destination.room.name)) : undefined;
+                        if (moment) askForNotifications(moment);
+                        if (failedFiles.length > 0) {
+                            const failure = new UploadFailure("other", undefined, "matrix-error");
+                            showUploadError(
+                                uploadFailureLine(
+                                    failedFiles.map(({ file }) => file),
+                                    [failure]
+                                ),
+                                new Map(failedFiles.map(({ id }) => [id, failure]))
+                            );
+                            reportUploadFailure([failure], failedFiles.length);
+                        }
+                    } catch (error: unknown) {
+                        console.error("Error sending files with words:", error);
+                        const failure =
+                            error instanceof UploadFailure
+                                ? error
+                                : new UploadFailure("other", undefined, "matrix-error");
+                        const failures = [failure];
+                        showUploadError(
+                            uploadFailureLine(
+                                sentFiles.map(({ file }) => file),
+                                failures
+                            ),
+                            new Map(sentFiles.map(({ id }) => [id, failure]))
+                        );
+                        reportUploadFailure(failures, sentFiles.length);
+                    } finally {
+                        isUploading = false;
+                    }
+                    // The words went with the file, or stay in the box: either way none is sent on their own below.
+                    return;
+                }
                 destination.room
                     .sendFiles(fileList)
                     .then(() => {
@@ -491,6 +543,19 @@
             message = "";
         }
         composerDraftStore.clearIfUnchanged(draftRoomId, submittedDraft);
+        forgetSentDraft(submittedDraft);
+    }
+
+    /**
+     * The composer may have closed while the message went up, and saved its words as the draft of this chat on the way out:
+     * once they are sent, that saved copy must not bring them back. Only a copy that still says what was sent goes; words
+     * typed since (here or in a box opened again) stay.
+     */
+    function forgetSentDraft(sent: string) {
+        if (!keepsDraft || hasSpaceDrafts) return;
+        draftMessageService
+            .deleteDraftIfMessage(draftId, sent)
+            .catch((error) => console.error("Could not clear the sent draft:", error));
     }
 
     function unselectChatMessageToReply() {
@@ -538,24 +603,28 @@
     let checkedTextOnly: boolean | undefined;
     async function checkUploads(textOnlyNow: boolean): Promise<void> {
         const ask = ++uploadCheck;
-        const isUploadEnabled = !textOnlyNow && gameManager.getCurrentGameScene().room.isChatUploadEnabled;
-        let enabled = isUploadEnabled;
+        const roomUploads = gameManager.getCurrentGameScene().room.isChatUploadEnabled;
+        let uploaderConfigured = true;
         // Check CDN config for proximity chat before enabling the button
         // The nearby chat and the Brick for guests send files through the uploader: only when its bucket is set up
-        if ((room instanceof ProximityChatRoom || room instanceof GuestBrickChatRoom) && isUploadEnabled) {
+        if ((room instanceof ProximityChatRoom || room instanceof GuestBrickChatRoom) && roomUploads) {
             try {
                 const configResponse = await fetch(`${UPLOADER_URL}/config`);
                 if (configResponse.ok) {
                     const config = await configResponse.json();
-                    enabled = config.cdnConfigured;
+                    uploaderConfigured = config.cdnConfigured;
                 } else {
-                    enabled = false;
+                    uploaderConfigured = false;
                 }
             } catch {
-                enabled = false;
+                uploaderConfigured = false;
             }
         }
-        if (ask === uploadCheck) fileAttachementEnabled = enabled;
+        if (ask !== uploadCheck) return;
+        // Voice notes go through the same uploader but are not files: a room that takes notes and no files keeps its mic
+        const available = uploadAvailability(textOnlyNow, roomUploads, uploaderConfigured);
+        fileAttachementEnabled = available.files;
+        voiceUploadEnabled = available.voice;
     }
     $: if (checkedTextOnly !== undefined && textOnly !== checkedTextOnly) {
         checkedTextOnly = textOnly;
@@ -584,6 +653,11 @@
                     selectedChatMessageToReply.set(loadReplyMessage ?? null);
                 }
             }
+        }
+        // The screen of a Brick's chat being made, shown again: what was typed and not sent when it was left comes back
+        if (room instanceof PendingBrickChatRoom) {
+            const kept = room.takeLeftTyped();
+            if (kept) message = kept;
         }
         draftLoaded = true;
     });
@@ -776,6 +850,11 @@
         emoteMenuStore.closeEmoteMenu();
     }
 
+    /** What is in the box now and not sent: the screen of a Brick's chat being made hands it to the real chat. */
+    export function currentText(): string {
+        return keyHeld ? "" : message;
+    }
+
     /** Words the person chose to edit (a voice bot's draft, #1664): into the box, after anything already typed, ready to change and send. */
     export async function putText(words: string) {
         message = withWordsAdded(message, words);
@@ -875,7 +954,7 @@
     let voiceActive = false;
     $: canRecordVoice =
         allowVoiceNotes &&
-        fileAttachementEnabled &&
+        voiceUploadEnabled &&
         !isUploading &&
         !(room instanceof ProximityChatRoom ? false : disabled) &&
         isEmptyMessage(message) &&

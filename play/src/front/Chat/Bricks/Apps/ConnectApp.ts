@@ -2,7 +2,7 @@ import { get } from "svelte/store";
 import { botApiService } from "../../../external-modules/bots/services/BotApiService";
 import { loadMyApps, myAppsFailed, myAppsStore } from "./AppsStore";
 import type { Connectable } from "./Connectable";
-import { signInInPopup } from "./Reconnect";
+import { newPopupName, signInInPopup } from "./Reconnect";
 
 /**
  * "Connect" on an app of "Connect another" (game #2001): the app's own sign-in page opens in a window, the way a bot's app signs
@@ -21,7 +21,9 @@ export type ConnectResult =
     | { status: "connected"; appId: string }
     | { status: "stopped" }
     | { status: "blocked" }
-    | { status: "unchecked" };
+    | { status: "unchecked" }
+    /** An App that needs no sign-in could not be connected: no window was involved, so it is not said to be a blocked one. */
+    | { status: "failed" };
 
 /** Where the window is sent back to after a ready-made app's sign-in: the game's own page that tells this window and closes. */
 const RETURN_PAGE = "/oauth-popup-callback.html?oauth=success";
@@ -54,7 +56,8 @@ function waitForPopup(popup: Window): Promise<"done" | "stopped"> {
             resolve(result);
         };
         const onMessage = (event: MessageEvent) => {
-            if (event.origin !== window.location.origin) return;
+            // Only this sign-in's own window: another sign-in's return is never this one's
+            if (event.origin !== window.location.origin || event.source !== popup) return;
             const type = (event.data as { type?: unknown } | null)?.type;
             if (type === "oauth-success") finish("done");
             else if (type === "oauth-failure") finish("stopped");
@@ -73,12 +76,15 @@ const text = (value: unknown): string | undefined => (typeof value === "string" 
 
 /** An app of the list a super admin keeps: the connection is made while its window is already open. */
 async function connectListed(app: Connectable): Promise<ConnectResult> {
-    const made = botApiService.connectListedApp(app.key);
-    // A window the browser would not open never waits for it: a failure then must not go unhandled
-    made.catch(() => undefined);
-    // Not awaited before the window opens: signInInPopup opens it first, then waits for the connection
-    const result = await signInInPopup(made);
-    if (result !== "done") return result === "blocked" ? { status: "blocked" } : { status: "stopped" };
+    // Made only once the window is open: a window the browser blocks never leaves a connection behind that nobody signs in to
+    let made: Promise<string> | undefined;
+    const result = await signInInPopup(() => {
+        made = botApiService.connectListedApp(app.key);
+        // A failure is said by the sign-in ("blocked"): it must not also go unhandled
+        made.catch(() => undefined);
+        return made;
+    });
+    if (result !== "done" || !made) return result === "blocked" ? { status: "blocked" } : { status: "stopped" };
     return { status: "connected", appId: await made };
 }
 
@@ -87,8 +93,9 @@ async function connectListed(app: Connectable): Promise<ConnectResult> {
  * already signed in there. The provider sends the window back to the game's own return page.
  */
 async function connectReadyMade(app: Connectable): Promise<ConnectResult> {
-    const popup = window.open("", "oauth-popup", "width=600,height=700");
-    if (!popup) return { status: "blocked" };
+    // An App that needs no sign-in opens no window: there is nothing a blocked pop-up could stop
+    const popup = app.noSignIn ? null : window.open("", newPopupName(), "width=600,height=700");
+    if (!popup && !app.noSignIn) return { status: "blocked" };
     let appId: string;
     try {
         const answer = (await botApiService.connectReadyMadeApp(app.key, `${window.location.origin}${RETURN_PAGE}`)) as
@@ -100,16 +107,25 @@ async function connectReadyMade(app: Connectable): Promise<ConnectResult> {
         const signInUrl = text(answer?.redirectUrl);
         // Already signed in at the app: nothing to open
         if (!signInUrl) {
-            closeQuietly(popup);
+            if (popup) closeQuietly(popup);
             await loadMyApps(true);
             return { status: "connected", appId };
+        }
+        // A sign-in page Orbit sends for an App that said it needs none cannot be opened from here (the tap is long gone): it is
+        // said as a connection that did not go through, never as a blocked window, and the list learns what Orbit made
+        if (!popup) {
+            console.warn("A sign-in page came back for an App that needs none");
+            await loadMyApps(true);
+            return { status: "failed" };
         }
         popup.location.href = signInUrl;
     } catch (error) {
         console.warn("Could not start the sign-in", error);
-        closeQuietly(popup);
-        return { status: "blocked" };
+        if (popup) closeQuietly(popup);
+        // No window was opened for an App that needs no sign-in, so nothing was blocked: the connection did not go through
+        return app.noSignIn ? { status: "failed" } : { status: "blocked" };
     }
+    if (!popup) return { status: "failed" };
     if ((await waitForPopup(popup)) === "stopped") return { status: "stopped" };
     await loadMyApps(true);
     // A read that failed leaves the list as it was, so it cannot say whether the sign-in counted: once more, then say so

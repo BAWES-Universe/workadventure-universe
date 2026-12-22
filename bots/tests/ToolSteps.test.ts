@@ -2,6 +2,8 @@
  * The steps line of a reply (#1545): plain words for each call, what it was about, how it ended, and the one-line summary.
  */
 import { describe, expect, it } from 'vitest';
+import { artifactCutOffResult, ARTIFACT_CUT_OFF_MESSAGE } from '../ai/ArtifactTools';
+import { MAKE_FILE_CUT_OFF_MESSAGE } from '../ai/MakeFileTool';
 import { ReplySteps, describeStep, resultOf, showsAsStep, stepDetails, summaryOf, tidyName } from '../ai/ToolSteps';
 
 describe('a forget that removed nothing, as the line shows it (CodeRabbit)', () => {
@@ -11,13 +13,44 @@ describe('a forget that removed nothing, as the line shows it (CodeRabbit)', () 
         expect(steps.field().steps[0].done).toBe('Forgot');
         steps.finish([resultOf('f', { forgotten: [], unclear: true })]);
         const step = steps.field().steps[0];
-        expect(step).toMatchObject({ state: 'failed', done: 'Forgot nothing yet' });
+        // Asking which memory is meant changed nothing, and is not a failed step
+        expect(step).toMatchObject({ state: 'done', done: 'Forgot nothing yet' });
         expect(step.note).toContain('Nothing forgotten');
+        steps.end(1000);
+        expect(steps.text()).not.toContain("didn't work");
         // Forgot for real: the label stays
         const again = new ReplySteps(0);
         again.start([describeStep({ id: 'g', name: 'forget_memory', arguments: { about: 'coffee' } })]);
         again.finish([resultOf('g', { forgotten: ['x'], count: 1 })]);
         expect(again.field().steps[0]).toMatchObject({ state: 'done', done: 'Forgot' });
+    });
+});
+
+describe('the summary of forgets that ended in different words (Sentry)', () => {
+    it('counts a forget that removed something apart from one that found nothing, instead of one label over both', () => {
+        const steps = new ReplySteps(0);
+        steps.start([
+            describeStep({ id: 'a', name: 'forget_memory', arguments: { about: 'coffee' } }),
+            describeStep({ id: 'b', name: 'forget_memory', arguments: { about: 'tea' } }),
+        ]);
+        steps.finish([resultOf('a', { forgotten: ['x'], count: 1 }), resultOf('b', { forgotten: [], unclear: true })]);
+        steps.end(1000);
+        const line = steps.field().line;
+        expect(line).toBe('Forgot · Forgot nothing yet');
+        expect(line).not.toMatch(/2 times/);
+    });
+});
+
+describe('a step never shows part of a key, token or login code (mock "tell once", frame 1)', () => {
+    it("the tool's own words and the steps line are cleaned where the line is made", () => {
+        expect(describeStep({ id: 'a', name: 'generate_music', arguments: '{"prompt":"a song about the key re_XWcA8Yvo1234 and login code is 482913"}' }, 'Make a song').detail).toBe('a song about the key [hidden] and login code is [hidden]');
+        const steps = new ReplySteps();
+        // Even a detail that reached the line by a route that skipped the reader is cleaned when the field is made
+        steps.start([{ id: 'b', doing: 'Using a tool', done: 'Used a tool', detail: 'token: Zx81aQ92mLp0Rt5v', group: 'tool:x', kind: 'write' } as never]);
+        expect(JSON.stringify(steps.field())).not.toMatch(/Zx81aQ92|mLp0Rt5v/);
+        // Nothing of the token stays next to the mark: the detail is the word and the mark, exactly
+        expect(JSON.stringify(steps.field())).toContain('token: [hidden]');
+        expect(JSON.stringify(steps.field())).not.toMatch(/\[hidden\][A-Za-z0-9]/);
     });
 });
 
@@ -46,6 +79,14 @@ describe('ToolSteps', () => {
         expect(describeStep({ id: 'a', name: 'doc_lookup' }).kind).toBe('search');
         expect(describeStep({ id: 'a', name: 'fetch_page' }, 'Open a page').kind).toBe('read');
         expect(describeStep({ id: 'a', name: 'generate_music' }).kind).toBe('write');
+        // Listing and getting are reading (game #2131: "Fetch emails and list labels" is not a write)
+        expect(describeStep({ id: 'a', name: 'GMAIL_LIST_LABELS' }).kind).toBe('read');
+        expect(describeStep({ id: 'a', name: 'get_weather' }).kind).toBe('read');
+        // The first verb decides: a list being made is a write, and a provider whose name starts with "get" is not a reader
+        expect(describeStep({ id: 'a', name: 'GMAIL_CREATE_LIST' }).kind).toBe('write');
+        expect(describeStep({ id: 'a', name: 'add_to_list' }).kind).toBe('write');
+        expect(describeStep({ id: 'a', name: 'GETRESPONSE_CREATE_CONTACT' }).kind).toBe('write');
+        expect(describeStep({ id: 'a', name: 'GETRESPONSE_LIST_CONTACTS' }, undefined, 'GetResponse').kind).toBe('read');
         expect(describeStep({ id: 'a', name: 'webSearch' }).kind).toBe('search');
         // Whole words only: these merely contain "read" or "load"
         expect(describeStep({ id: 'a', name: 'upload_file' }).kind).toBe('write');
@@ -229,36 +270,60 @@ describe('waiting, times and what a step did (#2061)', () => {
     it('gives each finished step its time, and the whole reply its time once it ends', () => {
         const steps = new ReplySteps(1000);
         steps.start([describeStep({ id: 'a', name: 'get_draft' })], 1000);
-        expect(steps.field().steps[0].secs).toBeUndefined();
-        expect(steps.field().took).toBeUndefined();
+        expect(steps.field().steps[0].ms).toBeUndefined();
+        expect(steps.field().tookMs).toBeUndefined();
         steps.finish([resultOf('a', { ok: true })], 2340);
-        expect(steps.field().steps[0].secs).toBe(1.3);
+        expect(steps.field().steps[0].ms).toBe(1340);
         steps.end(10_020);
-        expect(steps.field().took).toBe(9);
+        expect(steps.field().tookMs).toBe(9020);
     });
 
     it('times each call by when it settled, not by when the slowest one beside it did', () => {
         const steps = new ReplySteps(0);
         steps.start([describeStep({ id: 'a', name: 'get_draft' }), describeStep({ id: 'b', name: 'get_draft' })], 0);
         steps.finish([{ ...resultOf('a', { ok: true }), at: 200 }, { ...resultOf('b', { ok: true }), at: 30_000 }], 30_500);
-        expect(steps.field().steps.map((step) => step.secs)).toEqual([0.2, 30]);
+        expect(steps.field().steps.map((step) => step.ms)).toEqual([200, 30_000]);
     });
 
     it('times a step the answer or a failure ended before its result came', () => {
         const ended = new ReplySteps(0);
         ended.start([describeStep({ id: 'a', name: 'get_draft' })], 0);
         ended.end(4200);
-        expect(ended.field().steps[0]).toMatchObject({ state: 'done', secs: 4.2 });
+        expect(ended.field().steps[0]).toMatchObject({ state: 'done', ms: 4200 });
         const stopped = new ReplySteps(0);
         stopped.start([describeStep({ id: 'a', name: 'get_draft' })], 0);
         stopped.stop(7000);
-        expect(stopped.field().steps[0]).toMatchObject({ state: 'failed', secs: 7 });
+        expect(stopped.field().steps[0]).toMatchObject({ state: 'failed', ms: 7000 });
+    });
+
+    // Matrix refuses an event that carries a number with a fraction (canonical JSON, room version 6 and later) with a 400, so
+    // every edit after the first finished step was refused and the line kept spinning after the answer came
+    it('carries only whole numbers, so Matrix takes every update of the line', () => {
+        const fractions = (value: unknown, path = 'field'): string[] => {
+            if (typeof value === 'number') return Number.isInteger(value) ? [] : [`${path} = ${value}`];
+            if (Array.isArray(value)) return value.flatMap((item, i) => fractions(item, `${path}[${i}]`));
+            if (value && typeof value === 'object') return Object.entries(value).flatMap(([key, inner]) => fractions(inner, `${path}.${key}`));
+            return [];
+        };
+        // Odd moments, as a real clock gives them: a call of 1.337 s, one cut at 2.0004 s, and an answer at 29 min 1.5 s
+        const steps = new ReplySteps(1_764_772_861_123.4);
+        steps.start([describeStep({ id: 'a', name: 'generate_music', arguments: '{"prompt":"boom-bap"}' }), describeStep({ id: 'b', name: 'get_draft' })], 1_764_772_861_123.4);
+        expect(fractions(steps.field())).toEqual([]);
+        steps.finish([{ ...resultOf('a', { ok: true }), at: 1_764_772_862_460.7 }], 1_764_772_862_461);
+        expect(fractions(steps.field())).toEqual([]);
+        steps.end(1_764_774_602_623.9);
+        expect(fractions(steps.field())).toEqual([]);
+        const stopped = new ReplySteps(0.5);
+        stopped.start([describeStep({ id: 'a', name: 'get_draft' })], 0.5);
+        stopped.stop(2000.4);
+        expect(fractions(stopped.field())).toEqual([]);
     });
 
     it('lists what a call sent as plain lines, keeping an address but never a key, a token or data', () => {
         const lines = stepDetails(
             { to: 'info@meetingcpp.com', subject: 'Review draft', api_key: 'abc', note: 'x'.repeat(30) + '1', options: { a: 1 }, tags: ['a', 'b'], link: 'https://x.test/p?token=zz#h' },
-            [{ type: 'text', text: 'Draft updated' }]
+            [{ type: 'text', text: 'Draft updated' }],
+            true
         );
         expect(lines).toEqual([
             { label: 'To', text: 'info@meetingcpp.com' },
@@ -269,13 +334,48 @@ describe('waiting, times and what a step did (#2061)', () => {
         ]);
     });
 
+    it.each(['login_code', 'loginCode', 'verification_code', 'verificationCode', 'otp', 'OTP', 'totp_code', '2fa', '2fa_code', 'mfa_code', 'sms_code', 'recovery_code', 'one_time_code', 'security-code', 'pin', 'passcode', 'logincode', 'passCode', 'pass_code', 'pass-code'])(
+        'never shows an argument named for a login code (CodeRabbit on #2207): %s',
+        (key) => {
+            expect(stepDetails({ [key]: '482913', note: 'fine' })).toEqual([{ label: 'Note', text: 'fine' }]);
+            // also in a batch call's own arguments
+            const batch = stepDetails({ tools: [{ tool_slug: 'send_message', arguments: { [key]: '482913', to: 'a@b.test' } }] }, undefined, false, 'Mail');
+            // the batch filter really ran (the other argument is shown), and the code is not
+            expect(JSON.stringify(batch ?? [])).toContain('a@b.test');
+            expect(JSON.stringify(batch ?? [])).not.toContain('482913');
+        }
+    );
+
+    it.each([['482913'], [482913], ['1234'], ['0123456789']])('never shows a bare "code" that holds only a login-code sized number (Opus on #2209): %s', (value) => {
+        expect(stepDetails({ code: value, note: 'fine' })).toEqual([{ label: 'Note', text: 'fine' }]);
+        const batch = stepDetails({ tools: [{ tool_slug: 'send_message', arguments: { code: value, to: 'a@b.test' } }] }, undefined, false, 'Mail');
+        expect(JSON.stringify(batch ?? [])).toContain('a@b.test');
+        expect(JSON.stringify(batch ?? [])).not.toContain(String(value));
+    });
+
+    it.each([['print(1)'], ['123'], ['12345678901'], ['abc123'], ['KW']])('still shows a bare "code" that is program code or too short or long to be a login code: %s', (value) => {
+        expect(stepDetails({ code: value })?.[0].text).toContain(value);
+    });
+
+    it.each([['postal_code', '11001'], ['country_code', 'KW'], ['status_code', '404'], ['promo_code', 'SPRING'], ['language_code', 'en'], ['zip', '90210']])('keeps an argument that only has "code" in its name visible: %s', (key, value) => {
+        const lines = stepDetails({ [key]: value });
+        expect(lines?.[0].text).toContain(value);
+    });
+
     it('never shows JSON held in an argument, so a password under a key it cannot see stays hidden', () => {
         expect(stepDetails({ payload: '{"password":"hunter2"}', list: ['[1,2]', 'ok'], note: 'fine' })).toEqual([{ label: 'Note', text: 'fine' }]);
     });
 
     it('shows no result that is data, and nothing when there is nothing to show', () => {
-        expect(stepDetails({}, [{ type: 'text', text: '{"data":{"id":"r1"}}' }])).toBeUndefined();
+        expect(stepDetails({}, [{ type: 'text', text: '{"data":{"id":"r1"}}' }], true)).toBeUndefined();
         expect(stepDetails('{"subject":"Hi"}', undefined)).toEqual([{ label: 'Subject', text: 'Hi' }]);
+    });
+
+    it('leaves out what a tool answered unless its answer is known to be a safe summary, so a password in plain text never reaches a step', () => {
+        const answer = [{ type: 'text', text: 'Your new password is correct horse battery' }];
+        expect(stepDetails({ subject: 'Hi' }, answer)).toEqual([{ label: 'Subject', text: 'Hi' }]);
+        expect(stepDetails({}, answer)).toBeUndefined();
+        expect(stepDetails({ subject: 'Hi' }, answer, true)).toEqual([{ label: 'Subject', text: 'Hi' }, { label: 'Result', text: 'Your new password is correct horse battery' }]);
     });
 
     it('carries what a step did into the field it sends', () => {
@@ -283,5 +383,105 @@ describe('waiting, times and what a step did (#2061)', () => {
         steps.start([describeStep({ id: 'a', name: 'update_draft' })], 0);
         steps.finish([{ ...resultOf('a', { ok: true }), shows: [{ label: 'To', text: 'a@b.co' }] }], 500);
         expect(steps.field().steps[0].shows).toEqual([{ label: 'To', text: 'a@b.co' }]);
+    });
+});
+
+describe('a batch call by what its tools do (game #2131)', () => {
+    const fetch = { tool_slug: 'GMAIL_FETCH_EMAILS', arguments: { query: 'is:unread', label_ids: ['INBOX'] } };
+    const labels = { tool_slug: 'GMAIL_LIST_LABELS', arguments: {} };
+    const call = (tools: unknown[], extra: Record<string, unknown> = {}) => ({ id: 'c1', name: 'COMPOSIO_MULTI_EXECUTE_TOOL', arguments: JSON.stringify({ tools, ...extra }) });
+
+    it('says the same action once, with how many times', () => {
+        expect(describeStep(call([fetch, fetch]), undefined, 'Gmail').done).toBe('Used Fetch emails 2 times');
+        expect(describeStep(call([fetch, labels, fetch]), undefined, 'Gmail').done).toBe('Used Fetch emails and 2 more');
+        expect(describeStep(call([labels, fetch]), undefined, 'Gmail').done).toBe('Used List labels and fetch emails');
+    });
+
+    it('tells a write from a read by its action, not by the App name or a list noun', () => {
+        const make = { tool_slug: 'GETRESPONSE_CREATE_LIST', arguments: {} };
+        expect(describeStep(call([make]), undefined, 'GetResponse').kind).toBe('write');
+        expect(describeStep(call([labels, make]), undefined, 'GetResponse').kind).toBe('write');
+        expect(describeStep(call([labels]), undefined, 'Gmail').kind).toBe('read');
+    });
+
+    it('names the step by its action, in the same words as the card', () => {
+        const one = describeStep(call([fetch]), 'Multi Execute Composio Tools', 'Gmail');
+        expect(one).toMatchObject({ doing: 'Using Fetch emails', done: 'Used Fetch emails', kind: 'read' });
+        expect(describeStep(call([fetch, labels]), 'Multi Execute Composio Tools', 'Gmail').done).toBe('Used Fetch emails and list labels');
+        expect(describeStep(call([fetch, labels, labels]), undefined, 'Gmail').done).toBe('Used Fetch emails and 2 more');
+    });
+
+    it('is a write when any of its tools writes, a search when any searches, else a read', () => {
+        expect(describeStep(call([fetch, { tool_slug: 'GMAIL_SEND_EMAIL', arguments: {} }]), undefined, 'Gmail').kind).toBe('write');
+        expect(describeStep(call([{ tool_slug: 'GMAIL_SEARCH_PEOPLE', arguments: {} }, fetch]), undefined, 'Gmail').kind).toBe('search');
+    });
+
+    it('never shows the provider in a tool title', () => {
+        expect(describeStep({ id: 'x', name: 'COMPOSIO_SEARCH_TOOLS', arguments: '{}' }, 'Search Composio Tools').doing).toBe('Using Search Tools');
+        expect(describeStep({ id: 'x', name: 'COMPOSIO_SEARCH_TOOLS', arguments: '{}' }).doing).toBe('Using Search tools');
+        expect(describeStep({ id: 'x', name: 'x', arguments: '{}' }, 'Composio').doing).toBe('Using a tool');
+    });
+
+    it('renames a call announced before its tools were known once they are', () => {
+        const steps = new ReplySteps(0);
+        steps.start([describeStep({ id: 'c1', name: 'COMPOSIO_MULTI_EXECUTE_TOOL', arguments: '{"tools":[{"tool_s' }, 'Multi Execute Composio Tools', 'Gmail')]);
+        expect(steps.field().steps[0].doing).toBe('Using Multi Execute Tools');
+        steps.start([describeStep(call([fetch]), 'Multi Execute Composio Tools', 'Gmail')]);
+        expect(steps.field().steps).toHaveLength(1);
+        expect(steps.field().steps[0]).toMatchObject({ doing: 'Using Fetch emails', done: 'Used Fetch emails', kind: 'read' });
+        steps.finish([resultOf('c1', { successful: true })], 1000);
+        steps.end(2000);
+        expect(steps.field().line).toBe('Used Fetch emails');
+    });
+
+    it('shows what each tool was asked in plain lines, and never the model\'s own notes', () => {
+        const lines = stepDetails(call([fetch, labels], { thought: 'Look at the inbox', current_step: 'FETCHING_EMAILS', session_id: 's', sync_response_to_workbench: true }).arguments, undefined, false, 'Gmail');
+        expect(lines).toEqual([
+            { label: 'Fetch emails', text: 'Query is:unread · Labels Inbox' },
+            { label: 'List labels', text: 'Nothing to fill in' },
+        ]);
+    });
+
+    it('reads labels and capital words plainly in what a step sent', () => {
+        expect(stepDetails({ currency: 'USD', status: 'OPEN' })).toEqual([{ label: 'Currency', text: 'USD' }, { label: 'Status', text: 'Open' }]);
+        expect(stepDetails({ label_ids: ['INBOX', 'CATEGORY_UPDATES'], user_id: 'me' })).toEqual([
+            { label: 'Labels', text: 'Inbox, Category updates' },
+            { label: 'User', text: 'me' },
+        ]);
+    });
+});
+
+describe('looking for an artifact from earlier in the chat (game #2173)', () => {
+    it('is a step the line shows, in plain words', () => {
+        expect(showsAsStep('list_artifacts', false)).toBe(true);
+        const step = describeStep({ id: 'l1', name: 'list_artifacts', arguments: {} });
+        expect(step).toMatchObject({ id: 'l1', doing: 'Looking for an artifact', done: 'Looked for an artifact', group: 'list_artifacts', kind: 'search' });
+        const steps = new ReplySteps(0);
+        steps.start([step]);
+        steps.finish([resultOf('l1', { artifacts: [] })]);
+        steps.end(1000);
+        expect(steps.field().line).toBe('Looked for an artifact');
+    });
+});
+
+describe('a make or change cut off at the length limit, as the line shows it (8 Dec)', () => {
+    it('says it in plain words and never shows the instruction meant for the model', () => {
+        const made = resultOf('a', artifactCutOffResult(), 'make_artifact');
+        expect(made).toEqual({ id: 'a', ok: false, done: "Couldn't finish the artifact", note: 'Too long for one reply. Nothing was saved' });
+        const changed = resultOf('b', artifactCutOffResult(), 'change_artifact');
+        expect(changed).toEqual({ id: 'b', ok: false, done: "Couldn't finish the change", note: 'Too long for one reply. Nothing was saved' });
+        expect(JSON.stringify([made, changed])).not.toContain(ARTIFACT_CUT_OFF_MESSAGE.slice(0, 20));
+        expect(JSON.stringify(made)).not.toMatch(/build it in parts/i);
+    });
+
+    it('says a file cut off the same way in its own words, never the instruction for the model', () => {
+        const file = resultOf('f', { error: MAKE_FILE_CUT_OFF_MESSAGE, cutOff: true }, 'make_file');
+        expect(file).toEqual({ id: 'f', ok: false, done: "Couldn't finish the file", note: 'Too long for one reply. Nothing was sent' });
+        expect(JSON.stringify(file)).not.toContain(MAKE_FILE_CUT_OFF_MESSAGE.slice(0, 20));
+    });
+
+    it('leaves other tools and other errors as they were', () => {
+        expect(resultOf('c', artifactCutOffResult(), 'read_artifact')).not.toMatchObject({ done: "Couldn't finish the artifact" });
+        expect(resultOf('d', { error: 'Something else' }, 'make_artifact')).not.toMatchObject({ done: "Couldn't finish the artifact" });
     });
 });

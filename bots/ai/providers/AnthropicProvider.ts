@@ -17,6 +17,7 @@ import type { AIProvider } from '../AIProvider';
 import type { AIProviderConfig, AIStreamChunk, AIResponse, ToolCall } from '../types';
 import { decryptApiKey } from '../encryption';
 import { fetchFor, providerErrorText, statusFromError } from './ownKeyHttp';
+import { refusalReason } from '../replyProblem';
 import { statedOutputCeiling } from './OpenAIProvider';
 import { linkExternalAbort } from './abortUtils';
 import { tooLongOf, withStepsAsText, type ReplySteps } from '../replySteps';
@@ -447,6 +448,12 @@ export class AnthropicProvider implements AIProvider {
                             const block: ClaudeContentBlock | undefined = event.content_block;
                             if (block?.type === 'tool_use') {
                                 toolBlocks.set(event.index, { id: block.id || '', name: block.name || '', json: '' });
+                                // The call has begun though its arguments are not written yet (a whole page can take a minute): say
+                                // so now, so the steps line starts at once. The complete call comes at the block's stop.
+                                if (block.id && block.name) {
+                                    const began: ToolCall = { id: block.id, name: originalNames.get(block.name) ?? block.name, arguments: '', began: true };
+                                    yield { content: '', done: false, toolCalls: [began] };
+                                }
                             }
                             break;
                         }
@@ -529,7 +536,7 @@ export class AnthropicProvider implements AIProvider {
                     error: !externallyCancelled,
                     ...(externallyCancelled ? { cancelled: true } : {}),
                     errorStatus: statusFromError(error),
-                    ...(externallyCancelled ? {} : { ...tooLongOf(error?.message), errorText: providerErrorText(error) }),
+                    ...(externallyCancelled ? {} : { ...tooLongOf(error?.message), errorText: providerErrorText(error), refusal: refusalReason(error?.message) }),
                 },
             };
         } finally {

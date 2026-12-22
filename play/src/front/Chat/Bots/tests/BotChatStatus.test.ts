@@ -18,6 +18,38 @@ describe("botIdFromChatId", () => {
         expect(botIdFromChatId("@robot_1:matrix.bawes.net")).toBeUndefined();
         expect(botIdFromChatId(undefined)).toBeUndefined();
     });
+
+    it("takes a bot ID only on the game's own Matrix server", () => {
+        expect(botIdFromChatId(BOT_CHAT_ID, "matrix.bawes.net")).toBe(BOT);
+        expect(botIdFromChatId(BOT_CHAT_ID, "Matrix.Bawes.Net")).toBe(BOT);
+        // A federated server can name a user bot_..., but it is never one of ours
+        expect(botIdFromChatId(`@bot_${BOT}:external.example`, "matrix.bawes.net")).toBeUndefined();
+        expect(botIdFromChatId(`@bot_${BOT}:matrix.bawes.net.evil.example`, "matrix.bawes.net")).toBeUndefined();
+        expect(botIdFromChatId(`@bot_${BOT}:matrix.bawes.net:8448`, "matrix.bawes.net")).toBeUndefined();
+        // A game page with no Matrix server set takes nobody for a bot
+        expect(botIdFromChatId(BOT_CHAT_ID, null)).toBeUndefined();
+    });
+
+    it("reads the server from the page's settings", () => {
+        const page = window as unknown as { env?: { MATRIX_DOMAIN?: string } };
+        const before = page.env;
+        try {
+            page.env = { MATRIX_DOMAIN: "matrix.bawes.net" };
+            expect(botIdFromChatId(BOT_CHAT_ID)).toBe(BOT);
+            expect(botIdFromChatId(`@bot_${BOT}:external.example`)).toBeUndefined();
+            expect(
+                readBotStatusNote(`@bot_${BOT}:external.example`, {
+                    msgtype: "m.notice",
+                    body: "x",
+                    "universe.bot_status": { state: "resting", title: "Resting", text: "x" },
+                })
+            ).toBeUndefined();
+            page.env = {};
+            expect(botIdFromChatId(BOT_CHAT_ID)).toBeUndefined();
+        } finally {
+            page.env = before;
+        }
+    });
 });
 
 describe("readBotStatusNote", () => {
@@ -27,6 +59,14 @@ describe("readBotStatusNote", () => {
         expect(readBotStatusNote(BOT_CHAT_ID, { msgtype: "m.notice", body: "x", "universe.bot_status": note })).toEqual(
             note
         );
+    });
+
+    it("reads the 'Cut off' note of an answer whose server went away after paid work began (a note about one message, like trouble)", () => {
+        const cut = { state: "unsure", title: "Cut off", text: "Guide was cut off while answering." };
+        expect(readBotStatusNote(BOT_CHAT_ID, { msgtype: "m.notice", body: "x", "universe.bot_status": cut })).toEqual(
+            cut
+        );
+        expect(availabilityFromNote("unsure")).toBeUndefined();
     });
 
     it("ignores the same content from a person, as text, or with an unknown state", () => {
@@ -47,6 +87,7 @@ describe("availabilityFromNote", () => {
         expect(availabilityFromNote("unready")).toBe("unready");
         expect(availabilityFromNote("gone")).toBe("gone");
         expect(availabilityFromNote("trouble")).toBeUndefined();
+        expect(availabilityFromNote("unsure")).toBeUndefined();
         expect(availabilityFromNote("no_access")).toBeUndefined();
     });
 });

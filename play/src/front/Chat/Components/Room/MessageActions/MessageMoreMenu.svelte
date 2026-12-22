@@ -3,14 +3,16 @@
     import type { ChatMessage } from "../../../Connection/ChatConnection";
     import LL from "../../../../../i18n/i18n-svelte";
     import { runPinAction } from "../Details/Pins";
-    import { availableActions, copyText, deleteMessage, editMessage } from "./availableActions";
-    import { IconCopy, IconPencil, IconPin, IconPinnedOff, IconTrash } from "@wa-icons";
+    import { availableActions, copyText, deleteMessage, editMessage, forwardMessage } from "./availableActions";
+    import { IconArrowForwardUp, IconCopy, IconPencil, IconPin, IconPinnedOff, IconTrash } from "@wa-icons";
 
     /** The hover bar's "More" menu: the actions that are used less often than reacting, replying and saving. */
     export let message: ChatMessage;
     /** The "More" button: pressing it again toggles the menu instead of closing and reopening it. */
     export let trigger: HTMLElement;
     export let onClose: () => void;
+    /** Forward is the first row: the bar had no room for its arrow. */
+    export let withForward = false;
 
     const actions = availableActions(message);
     let menuEl: HTMLDivElement;
@@ -42,6 +44,11 @@
 <svelte:window on:pointerdown|capture={onWindowPointerDown} on:keydown={onKeyDown} />
 
 <div bind:this={menuEl} class="more-menu" role="menu" aria-label={$LL.chat.messageActions.more()}>
+    {#if withForward && $actions.forward}
+        <button role="menuitem" on:click={() => run(() => forwardMessage(message))} data-testid="moreForwardButton">
+            <span>{$LL.chat.forward.action()}</span><IconArrowForwardUp font-size={16} />
+        </button>
+    {/if}
     {#if $actions.copyText !== undefined}
         {@const text = $actions.copyText}
         <button role="menuitem" on:click={() => run(() => copyText(text))} data-testid="copyMessageTextButton">

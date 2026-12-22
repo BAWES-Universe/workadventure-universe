@@ -40,6 +40,8 @@ export interface MyApp {
     keyLast4: string | null;
     keyMode: "test" | "live" | null;
     bricks: AppBrick[];
+    /** A super admin switched it off in Universe: its Bricks cannot use it for now. Absent until Orbit says. */
+    switchedOff?: boolean;
 }
 
 export interface BrickChoice {
@@ -199,6 +201,7 @@ export function parseMyApp(value: unknown): MyApp | undefined {
         keyLast4: text(value.keyLast4) ?? null,
         keyMode: value.keyMode === "test" || value.keyMode === "live" ? value.keyMode : null,
         bricks,
+        switchedOff: value.switchedOff === true,
     };
 }
 

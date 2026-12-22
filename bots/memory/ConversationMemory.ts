@@ -8,11 +8,18 @@
  * - Relationship context (how they met, important events)
  */
 
+import { HIDDEN, hideSecrets, withoutKeySplitters } from '../server/hideSecretsInChat';
+import { STAND_CLOSE, STAND_OPEN, hiddenBetweenDifferences, hiddenWhere, maybeHidden, readEitherWithoutStandIns, withoutToolMarkers } from '../server/hiddenReadings';
 import { withoutFileNotes } from '../services/ChatFiles';
+import { birthdayDateIn, birthdayIsToday, DISLIKE_LABEL, dislikeLabel, nameIn, plainThing, stateIn, tastesIn, visionNoteOf } from './PersonalInfoRules';
+
+/** How many things they do not like are kept. */
+const MAX_DISLIKES = 10;
 import { copyHeard, heardAlso, heardByBoth, mayUse, nothingSaid, type Heard, type MemoryView } from './Heard';
 
 /** Recent messages a reply reads until Orbit serves the bot's own number: the recommended "Messages it remembers". */
 const DEFAULT_HISTORY_WINDOW = 20;
+
 export interface ConversationMessage {
     message: string;
     sender: 'bot' | 'person';
@@ -26,6 +33,8 @@ export interface ConversationMessage {
     mimeType?: string;
     /** Where it was said and who else was there (#1993). None: from before this was kept, so private. */
     heard?: Heard;
+    /** A reply of the bot made from a file review's notes (the person's own file material): a later reply that reads this line is made from them too, and is held back from a room someone joined. */
+    fromReview?: boolean;
 }
 
 export interface EmotionalWound {
@@ -115,6 +124,8 @@ export interface PendingMedia {
     again?: boolean;
     /** What the file is called, when it has a name of its own (a file sent again); otherwise the link's last part. */
     name?: string;
+    /** Set when it was made for the one person this memory is about (an answer for them alone, #1993): whatever turn sends it later, it goes to them alone, as they are in the space then. The id is only a marker; it is not used to address it, since a player id can belong to someone else after a restore. */
+    audience?: number;
 }
 
 export interface BotPlayerMemory {
@@ -152,8 +163,28 @@ export interface BotPlayerMemory {
     // turn is in. Runtime only: nothing here is saved.
     pendingArtifacts?: Array<{ id: string; version: number; title: string; kind: 'app' | 'page' | 'markdown' | 'svg'; maker: string }>;
     dmRoomId?: string;
+    /** The Matrix event of the message this turn answers (the start of a computer job is keyed by it). Runtime only. */
+    dmEventId?: string;
+    /** When that message was written (its `origin_server_ts`). Runtime only. */
+    dmEventTs?: number;
     /** What a direct-message turn did about Bricks (game #1996): one it made, a suggestion to show. Goes out with the reply. Runtime only. */
     pendingBricks?: import('../ai/BrickTools').BrickNote[];
+    /**
+     * Orbit refused to carry a job on in this turn and a new job is a sensible next step (GPT's sixth answer, finding 6): the reply carries a separate "Start a new job" button for
+     * the job of this title. Nothing is started by it. Runtime only.
+     */
+    pendingNewJob?: { title: string; running?: string; ask?: boolean };
+    /** The line that asked “Start a new job?” in this turn (the start was not made): asked once however often the model calls. Runtime only. */
+    newJobAskedLine?: string;
+    /** The reply cards (`show_cards`) this turn made: they go out with the reply as its `universe.blocks` field. Runtime only. */
+    pendingCards?: import('../ai/ReplyCards').PendingCards;
+    /** The web addresses (by `linkKey`) this turn's own web lookups (page reading, a search) showed the Brick: a card's picture is looked for only at one of them. Runtime only. */
+    linksSeen?: Set<string>;
+    /**
+     * This turn is the person's tap on "Start a new job" (GPT's sixth answer, finding 6): the job is started afresh, so "try again" is NOT offered to the model in it (a
+     * continuation would be refused again). Set for the turn only. Runtime only.
+     */
+    newJobAsked?: { title: string };
     /** The artifacts the person pointed at by replying to their card in the turn being answered (game #1781), from the
      * chat app. Their pasted links come from the history. Started fresh with each turn. Runtime only. */
     pointedArtifacts?: string[];
@@ -163,6 +194,25 @@ export interface BotPlayerMemory {
     /** The Instant App runs of the turn being answered, by tool and arguments, so asking the model again for the same turn (a repeated
      * reply is regenerated) never runs or pays a second time. Cleared when the next turn starts. Runtime only. */
     instantCalls?: Map<string, Promise<Record<string, unknown>>>;
+    /** The start keys of the computer jobs asked for in this chat, by chat and title, so asking again (a reply written again, a tool call retried, the person asking again) sends
+     * the key of the first ask and Orbit answers with the job it made, never a second. An ask whose outcome is open keeps its key for ten minutes; a settled one is cleared when the
+     * next turn starts. Runtime only. */
+    computerStarts?: Map<string, { key: string; at: number; open: boolean }>;
+    /** The confirmations of the computer jobs the reply being written names (see `ConfirmationQueue`): sent once that reply is delivered to the person's chat, dropped when it is not or
+     * a newer message replaces it. Runtime only. */
+    computerConfirmations?: import('../ai/ComputerTools').ConfirmationQueue;
+    /** Brick's controls of its computer jobs in this chat (see `ComputerControlTools`): the question it asked before cancelling or stopping, which only the person's next message can
+     * answer, and this turn's controls, so a reply asked again never pauses, cancels or passes a message on twice. Runtime only. */
+    computerControls?: import('../ai/ComputerControlTools').ControlState;
+    /** "Try again" (piece 8): the ended job Orbit named for THIS turn, when the person asked to try it again (`ComputerTryAgain`); `use_computer` with `try_again` carries it on. Set fresh each turn. Runtime only. */
+    computerRetry?: { id: string; title: string };
+    /** The ended jobs the last "which job do you mean?" named, in its order, so the answer picks one by its number (see `ComputerToolContext.endedShown`). Runtime only. */
+    computerEndedShown?: { ids?: string[]; at?: number; seq?: number };
+    /** The jobs of an App that someone else asked for in the turn being answered and that may have run (no answer came back), by job and
+     * inputs: the same one is not sent again in this turn (#2006). Cleared when the next turn starts. Runtime only. */
+    sharedUncertain?: Set<string>;
+    /** The same, while it is still on its way: a second ask for the same job and inputs in the round waits for it. Runtime only. */
+    sharedInFlight?: Map<string, Promise<unknown>>;
     /** The Instant tasks of the turn being answered (the key their runs carry, their receipt, whether a rule ended them). Started fresh with each
      * turn, kept for a repeat of the same one. The turn that started it holds it too, so a newer turn never ends an older one's tasks. Runtime only. */
     instantTurn?: import('../ai/InstantTools').InstantTurn;
@@ -176,6 +226,9 @@ export interface BotPlayerMemory {
     /** The artifact cards put in this chat again this turn (#1815), by id, so each goes once however often the model asks.
      * Cleared when the next turn starts. Runtime only. */
     cardsAgain?: Map<string, Promise<Record<string, unknown>>>;
+    /** The files make_file made this turn, by what they were made from, so the same turn asked again (or the model calling it twice) sends each
+     * one once. Cleared when the next turn starts. Runtime only. */
+    filesMade?: Map<string, Promise<Record<string, unknown>>>;
 }
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -186,6 +239,65 @@ export function formatHistoryTime(timestamp: number): string {
     const hh = String(d.getUTCHours()).padStart(2, '0');
     const mm = String(d.getUTCMinutes()).padStart(2, '0');
     return `${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}, ${d.getUTCFullYear()}, ${hh}:${mm}`;
+}
+
+/**
+ * A tool marker with a number in it (`[get_2]`) is stood in for by STAND_OPEN + its digits + STAND_CLOSE while a bot message is read for keys and codes: private-use characters, which the hider does not read through
+ * (a zero-width stand-in is taken out by the hider itself as soon as the text holds any key, and its digits would stay glued to a code next to it).
+ */
+/** Stands in for a "[hidden]" the bot wrote itself while the two readings of its message are laid over each other. */
+const OWN_HIDDEN = '\ue002';
+const STAND_RUN = /\ue000\d*\ue001?|\ue001/g;
+/** `<think>…</think>` blocks taken out, in one pass (a regex tries every unclosed opener against the whole rest of the text). An opener with no closer stays, as it did. */
+function withoutThinkBlocks(text: string): string {
+    let out = '';
+    let last = 0;
+    let open = -1;
+    for (const m of text.matchAll(/<think>|<\/think>/gi)) {
+        const index = m.index ?? 0;
+        if (open < 0) {
+            if (m[0].length === 7) open = index;
+        } else if (m[0].length === 8) {
+            out += text.slice(last, open);
+            last = index + 8;
+            open = -1;
+        }
+    }
+    return out + text.slice(last);
+}
+/** What is left of a text to read once what the hider hid is taken away: the more of it, the less was hidden. */
+const visibleLetters = (text: string): number => text.split(HIDDEN).join('').replace(/[^\p{L}\p{N}]/gu, '').length;
+
+/**
+ * The text read with the bot's own "[hidden]" (stood in for by OWN_HIDDEN) taken out, as a key split by one is one key; what that reading hid is laid back over the text with the stand-ins in it
+ * (a stand-in is hidden where the characters on both sides of it are). Null when there is none; `mask` is null when the reading cannot be laid over the text.
+ */
+function readWithoutOwnHidden(text: string): { out: string; mask: Uint8Array | null } | null {
+    if (!text.includes(OWN_HIDDEN)) return null;
+    const joined = text.split(OWN_HIDDEN).join('');
+    // A tool marker the bot's own "[hidden]" held open (`[ge[hidden]t_2]`) is whole once the gap is closed, and goes: what is read is then not the text with stretches hidden, so no mask
+    const gapless = withoutToolMarkers(joined, false);
+    const out = hideSecrets(gapless);
+    if (gapless !== joined) return { out, mask: null };
+    const maskless = maybeHidden(gapless, out);
+    if (!maskless) return { out, mask: null };
+    const mask = new Uint8Array(text.length);
+    let at = 0;
+    for (let i = 0; i < text.length; i++) {
+        if (text[i] === OWN_HIDDEN) mask[i] = at > 0 && at < gapless.length && maskless[at - 1] && maskless[at] ? 1 : 0;
+        else mask[i] = maskless[at++];
+    }
+    return { out, mask };
+}
+/** The text with a stretch hidden where either reading may have hidden it (null when a reading cannot be laid over the text). A reading is what the hider returned, or the mask of it already laid over the text. */
+function hiddenByEither(text: string, outs: (string | Uint8Array)[]): string | null {
+    const either = new Uint8Array(text.length);
+    for (const out of outs) {
+        const mask = typeof out === 'string' ? maybeHidden(text, out) : out;
+        if (!mask) return null;
+        for (let i = 0; i < mask.length; i++) if (mask[i]) either[i] = 1;
+    }
+    return hiddenWhere(text, either);
 }
 
 export class ConversationMemory {
@@ -240,25 +352,61 @@ export class ConversationMemory {
     }
 
     /**
-     * Clean bot message before storing (remove think tags, tool markers, etc.)
+     * Clean bot message before storing (remove think tags, tool markers, etc.). With `standIn`, a marker with a number in it (`[get_2]`) is not taken out but stood in for
+     * (STAND_OPEN, its digits, STAND_CLOSE), so the message can be read for keys and codes with that marker's place and number still in it.
      */
-    private cleanBotMessage(message: string): string {
+    private dropMarkers(message: string, standIn: boolean): string {
         let cleaned = message;
-        
+
         // Remove <think>...</think> tags and their content
-        cleaned = cleaned.replace(/<think>[\s\S]*?<\/think>/gi, '');
-        
-        // Remove tool markers
-        cleaned = cleaned.replace(/\[END_TOOL_REQUEST\]/g, '');
-        cleaned = cleaned.replace(/\[END_TOOL_RESPONSE\]/g, '');
-        cleaned = cleaned.replace(/\[get_\w+\]/g, '');
-        cleaned = cleaned.replace(/\[People on map:.*?\]/g, '');
-        
-        // Clean up extra whitespace
-        cleaned = cleaned.replace(/\n{3,}/g, '\n\n');
-        cleaned = cleaned.trim();
-        
+        cleaned = withoutThinkBlocks(cleaned);
+
+        // Remove tool markers (a marker that was cut open by another one inside it is taken out too, a numbered one stood in for while the message is read)
+        cleaned = withoutToolMarkers(cleaned, standIn);
         return cleaned;
+    }
+
+    private tidyBotMessage(cleaned: string): string {
+        // Clean up extra whitespace
+        return cleaned.replace(/\n{3,}/g, '\n\n').trim();
+    }
+
+    /**
+     * What a bot said, cleaned and with every key, token, password and login code hidden. The cleaning takes a tool marker out, and what it takes out can matter either way:
+     * a key whose halves a marker holds apart is one key only once the marker is gone, and a password whose only digit is in a marker (`[get_2]`) is one only while the marker's number is still there
+     * (the private-reply path has no read before this). So the message is read both ways, and a stretch is hidden if either way hides it. A message with no numbered marker is read once, after the cleaning.
+     */
+    private hiddenBotMessage(message: string): string {
+        // The stand-in characters are the code's own: any in what the bot said is read as a blank and as nothing (see readEitherWithoutStandIns)
+        return readEitherWithoutStandIns(message, (text) => this.hiddenBotMessageRead(text));
+    }
+
+    private hiddenBotMessageRead(message: string): string {
+        // The stand-in characters are the code's own: any in what the bot said is gone by now (see readEitherWithoutStandIns), so only the stand-ins are read as stand-ins (and a real digit next to one is never lost).
+        // A "[hidden]" the bot wrote itself (its history holds some) is put aside while the readings are laid over each other, so it is not taken for a stretch the hider hid.
+        // (invisible characters that split a key, or a marker, are taken out first, as the hider reads without them)
+        const marked = this.dropMarkers(withoutKeySplitters(message), true);
+        // Without its stand-ins a marker that was cut open by a numbered one is whole again, and goes
+        const plain = withoutToolMarkers(marked.replace(STAND_RUN, ''), false);
+        const numbered = marked.includes(STAND_OPEN);
+        if (!numbered && !plain.includes(HIDDEN)) return hideSecrets(this.tidyBotMessage(hideSecrets(plain)));
+        const aside = (text: string): string => text.split(HIDDEN).join(OWN_HIDDEN);
+        const back = (text: string): string => text.split(OWN_HIDDEN).join(HIDDEN);
+        const plainAside = aside(plain);
+        const afterAside = hideSecrets(plainAside);
+        // A numbered marker's number counts for the read; it is taken out of what is kept, and what is left is read once more
+        const readings: string[] = numbered ? [afterAside, hideSecrets(withoutToolMarkers(hideSecrets(aside(marked)).replace(STAND_RUN, ''), false))] : [afterAside];
+        // The bot's own "[hidden]" is read as a gap too (a key split by one is one key)
+        const gap = readWithoutOwnHidden(plainAside);
+        const gapHides = gap !== null && gap.out !== plainAside.split(OWN_HIDDEN).join('');
+        if (readings.every((reading) => reading === afterAside) && !gapHides) return hideSecrets(this.tidyBotMessage(back(afterAside)));
+        // Each way hides what the others cannot (a key whose halves a marker or a "[hidden]" holds apart; a password whose only digit is in a marker): a stretch is hidden if any way hides it
+        const either = hiddenByEither(plainAside, gapHides && gap.mask ? [...readings, gap.mask] : readings);
+        if (either !== null && !(gapHides && !gap.mask)) return hideSecrets(this.tidyBotMessage(back(either)));
+        // The readings cannot be laid over the text: the one that shows least is kept, and what lies between where it and each other reading first and last differ is hidden in it
+        const all = gapHides && !gap.mask ? [...readings, gap.out] : readings;
+        const [shows, ...others] = [...all].sort((x, y) => visibleLetters(x) - visibleLetters(y));
+        return hideSecrets(this.tidyBotMessage(back(others.reduce((kept, other) => (kept === other ? kept : hiddenBetweenDifferences(kept, other)), shows))));
     }
 
     /** How many recent messages this bot's replies read ("Messages it remembers", Orbit #666); 20 until Orbit says. */
@@ -288,6 +436,11 @@ export class ConversationMemory {
         return undefined;
     }
 
+    /** Whether a reply of the bot made from a file review's notes is still in the history this person's next reply reads (it leaves the history with the line itself). */
+    holdsReviewWords(botId: string, playerId: number): boolean {
+        return this.getMemory(botId, playerId)?.conversationHistory.some((line) => line.fromReview === true) === true;
+    }
+
     /**
      * Add a message to conversation history
      */
@@ -300,7 +453,9 @@ export class ConversationMemory {
         /** False for a line the system wrote in the person's turn (about a card they tapped): nothing is learned about them from it. */
         learn = true,
         /** Who heard it when it was said, for a line kept a while after (its files were read first). Otherwise asked now. */
-        arrived?: { heard: Heard | undefined }
+        arrived?: { heard: Heard | undefined },
+        /** The line was made from a file review's notes, or (a line the system wrote about an approved file card) names the person's file: kept marked, so a later reply that reads it from the history is held to the same check. */
+        fromReview = false
     ): void {
         const memory = this.getOrCreateMemory(botId, playerId);
         const now = Date.now();
@@ -308,7 +463,8 @@ export class ConversationMemory {
         // Clean bot messages before storing (remove think tags and other artifacts)
         let cleanedMessage = message;
         if (sender === 'bot') {
-            cleanedMessage = this.cleanBotMessage(message);
+            // What a bot said is kept without any part of a key, token, password or login code, so no later reply can read one back (the person's own words are theirs)
+            cleanedMessage = this.hiddenBotMessage(message);
         }
 
         // Where it is said and who else is there (#1993): kept with the line, and with what is learned from it
@@ -321,6 +477,7 @@ export class ConversationMemory {
             timestamp: now,
             spaceName,
             ...(heard ? { heard } : {}),
+            ...(fromReview ? { fromReview: true } : {}),
         });
 
         // Trim history if too long: never below what this bot's replies read
@@ -352,7 +509,7 @@ export class ConversationMemory {
      */
     forgetThings?(botId: string, playerId: number, keys: ReadonlySet<string>, kinds: ReadonlyMap<string, string>): Promise<number>;
     /** As forgetThings, and how many of them Orbit has not taken yet: those are tried again, but not if this process restarts. */
-    forgetThingsReported?(botId: string, playerId: number, keys: ReadonlySet<string>, kinds: ReadonlyMap<string, string>): Promise<{ went: number; waiting: number }>;
+    forgetThingsReported?(botId: string, playerId: number, keys: ReadonlySet<string>, kinds: ReadonlyMap<string, string>): Promise<{ went: number; waiting: number; durable?: boolean }>;
 
     /**
      * A reply only this person read, in a space where other people were (#1993): kept as said with nobody else there,
@@ -384,11 +541,16 @@ export class ConversationMemory {
         spaceName?: string
     ): void {
         const memory = this.getOrCreateMemory(botId, playerId);
-        // Find the most recent person message (the message the image came with)
+        // Find the most recent person message (the message the image came with): one said in the same space, so a summary
+        // of a picture sent in a private talk is never put on a line said in a group while the picture was being read
         for (let i = memory.conversationHistory.length - 1; i >= 0; i--) {
             const entry = memory.conversationHistory[i];
-            if (entry.sender === 'person') {
-                const note = `\n[Image description: ${description}]`;
+            if (entry.sender === 'person' && (spaceName === undefined || entry.spaceName === spaceName)) {
+                // A short summary with no contact details: a picture may hold other people's e-mail addresses and numbers, and
+                // its whole text is not something to keep in what the bot reads back every turn
+                const kept = visionNoteOf(description);
+                if (!kept) return;
+                const note = `\n[Image description: ${kept}]`;
                 entry.message = entry.message.endsWith('\n')
                     ? `${entry.message}${note.trimStart()}`
                     : `${entry.message}${note}`;
@@ -482,13 +644,13 @@ export class ConversationMemory {
         const heard = typeof where === 'string' ? this.heardIn(botId, playerId, where) : copyHeard(where);
         const info = memory.personalInfo;
 
+        // What the person says about themselves and only that (PersonalInfoRules): not what a line says about the bot, about
+        // someone else, or about a task, and nothing said with a "not" kept as if it were said without one.
         // Extract birthday - check for simple "its my birthday" first
         // Only trigger once per conversation (check if already set today)
         const alreadyKnowsBirthdayToday = memory.personalInfo.facts.get('birthday_today') === 'true';
-        
-        if (!alreadyKnowsBirthdayToday && (
-            /(?:it'?s|today'?s?) (?:my )?birthday/i.test(lowerMessage) || 
-            /(?:my )?birthday (?:is )?today/i.test(lowerMessage))) {
+
+        if (!alreadyKnowsBirthdayToday && birthdayIsToday(message)) {
             // Today is their birthday!
             const today = new Date().toLocaleDateString('en-US', { month: 'long', day: 'numeric' });
             this.stampInfo(info, 'birthday', heard, memory.personalInfo.birthday !== today, at);
@@ -498,76 +660,101 @@ export class ConversationMemory {
             memory.personalInfo.facts.set('birthday_mentioned_at', Date.now().toString());
             this.addImportantEvent(memory, 'birthday_today', `Player said today is their birthday!`, heard);
         } else if (!alreadyKnowsBirthdayToday) {
-            // Check for specific date mentions
-            const birthdayPatterns = [
-                /(?:my|it'?s) (?:birthday|bday) (?:is|on|was)? ?([a-z]+ \d{1,2}|january \d{1,2}|february \d{1,2}|march \d{1,2}|april \d{1,2}|may \d{1,2}|june \d{1,2}|july \d{1,2}|august \d{1,2}|september \d{1,2}|october \d{1,2}|november \d{1,2}|december \d{1,2})/i,
-                /(?:my|it'?s) (?:birthday|bday) (?:is|on|was)? ?(\d{1,2}\/\d{1,2}|\d{1,2}-\d{1,2})/,
-            ];
-
-            for (const pattern of birthdayPatterns) {
-                const match = message.match(pattern);
-                if (match && match[1]) {
-                    this.stampInfo(info, 'birthday', heard, memory.personalInfo.birthday !== match[1], at);
-                    memory.personalInfo.birthday = match[1];
-                    memory.personalInfo.lastInfoUpdate = Date.now();
-                    this.addImportantEvent(memory, 'birthday_mentioned', `Player mentioned birthday: ${match[1]}`, heard);
-                    break;
-                }
-            }
-        }
-
-        // Extract name
-        const namePatterns = [
-            /(?:my|i'?m|call me|name is|name'?s) ([A-Z][a-z]+)/,
-            /(?:i'?m|i am) ([A-Z][a-z]+)/,
-        ];
-
-        for (const pattern of namePatterns) {
-            const match = message.match(pattern);
-            if (match && match[1] && match[1].length > 1 && match[1].length < 20) {
-                this.stampInfo(info, 'name', heard, memory.personalInfo.name !== match[1], at);
-                memory.personalInfo.name = match[1];
+            const date = birthdayDateIn(message);
+            if (date) {
+                this.stampInfo(info, 'birthday', heard, memory.personalInfo.birthday !== date, at);
+                memory.personalInfo.birthday = date;
                 memory.personalInfo.lastInfoUpdate = Date.now();
-                break;
+                this.addImportantEvent(memory, 'birthday_mentioned', `Player mentioned birthday: ${date}`, heard);
             }
         }
 
-        // Extract preferences (likes/dislikes)
-        if (lowerMessage.includes('like') || lowerMessage.includes('love') || lowerMessage.includes('favorite')) {
-            // Simple extraction - can be enhanced with NLP
-            const likeMatch = message.match(/(?:like|love|favorite) (?:is |are )?([^.!?]+)/i);
-            if (likeMatch && likeMatch[1]) {
-                if (!memory.personalInfo.preferences) {
-                    memory.personalInfo.preferences = [];
+        // Extract name: only when they say it is their own ("my name is Sara", "call me Sara", "I'm Sara")
+        const name = nameIn(message);
+        if (name) {
+            this.stampInfo(info, 'name', heard, memory.personalInfo.name !== name, at);
+            memory.personalInfo.name = name;
+            memory.personalInfo.lastInfoUpdate = Date.now();
+        }
+
+        // Extract likes and dislikes. What they like and then say they do not (or the other way round) moves to the other list.
+        const { likes, dislikes } = tastesIn(message);
+        for (const like of likes) {
+            // The same thing ("pizza" and "pizza (favorite food)" are one): said again with other capitals it is stamped under the spelling that is kept
+            const kept = (info.preferences ?? []).find((one) => plainThing(one).toLowerCase() === plainThing(like).toLowerCase());
+            if (kept !== undefined && kept.toLowerCase() === like.toLowerCase()) {
+                this.stampInfo(info, `pref:${kept}`, heard, false, at);
+            } else if (kept !== undefined && plainThing(like) === like) {
+                // "I like pizza" after "my favorite food is pizza": nothing is new, so nothing changes: not who heard the favorite, and not
+                // the line it was drawn from (that would tell Forget it was said again after it was forgotten)
+            } else {
+                // New, or a favorite that says more than the plain like kept: it replaces it, with the stamp of the line it came from
+                if (kept !== undefined) {
+                    info.preferences = (info.preferences ?? []).filter((one) => one !== kept);
+                    if (info.heard) delete info.heard[`pref:${kept}`];
+                    if (info.drawnFrom) delete info.drawnFrom[`pref:${kept}`];
                 }
-                const preference = likeMatch[1].trim();
-                const known = memory.personalInfo.preferences.includes(preference);
-                this.stampInfo(info, `pref:${preference}`, heard, !known, at);
-                if (!known) {
-                    memory.personalInfo.preferences.push(preference);
-                    memory.personalInfo.lastInfoUpdate = Date.now();
-                }
+                this.stampInfo(info, `pref:${like}`, heard, true, at);
+                (info.preferences ??= []).push(like);
+                info.lastInfoUpdate = Date.now();
             }
+            this.dropDislike(info, like);
+        }
+        for (const dislike of dislikes) {
+            this.addDislike(info, dislike, heard, at);
+            this.dropLike(info, dislike);
         }
 
         // Extract emotional/physical states (facts)
-        const statePatterns = [
-            /i'?m (hungry|sad|happy|tired|excited|angry|frustrated|worried|scared|nervous|thirsty|bored|lonely|confused|sick|ill|fine|okay|ok)/i,
-            /i am (hungry|sad|happy|tired|excited|angry|frustrated|worried|scared|nervous|thirsty|bored|lonely|confused|sick|ill|fine|okay|ok)/i,
-            /i feel (hungry|sad|happy|tired|excited|angry|frustrated|worried|scared|nervous|thirsty|bored|lonely|confused|sick|ill|fine|okay|ok)/i,
-        ];
-
-        for (const pattern of statePatterns) {
-            const match = message.match(pattern);
-            if (match && match[1]) {
-                const state = match[1].toLowerCase();
-                this.stampInfo(info, 'fact:current_state', heard, memory.personalInfo.facts.get('current_state') !== state, at);
-                memory.personalInfo.facts.set('current_state', state);
-                memory.personalInfo.facts.set(`${state}_mentioned_at`, Date.now().toString());
-                memory.personalInfo.lastInfoUpdate = Date.now();
-                break;
-            }
+        const state = stateIn(message);
+        if (state) {
+            this.stampInfo(info, 'fact:current_state', heard, memory.personalInfo.facts.get('current_state') !== state, at);
+            memory.personalInfo.facts.set('current_state', state);
+            memory.personalInfo.facts.set(`${state}_mentioned_at`, Date.now().toString());
+            memory.personalInfo.lastInfoUpdate = Date.now();
         }
+    }
+
+    /** What they do not like: one fact for each thing, so each keeps where it was said (and who may hear it) and can be forgotten alone. The latest few are kept. */
+    private addDislike(info: PersonalInfo, dislike: string, heard: Heard | undefined, at: number): void {
+        const label = dislikeLabel(dislike);
+        const stored = info.facts.get(label);
+        const known = stored?.toLowerCase() === dislike.toLowerCase();
+        this.stampInfo(info, `fact:${label}`, heard, !known, at);
+        // Said again or new, it counts as the latest, so the oldest is the one that goes. The spelling already kept stays.
+        info.facts.delete(label);
+        info.facts.set(label, known && stored ? stored : dislike);
+        if (!known) info.lastInfoUpdate = Date.now();
+        const labels = [...info.facts.keys()].filter((key) => key.startsWith(DISLIKE_LABEL));
+        for (const oldest of labels.slice(0, Math.max(0, labels.length - MAX_DISLIKES))) {
+            info.facts.delete(oldest);
+            if (info.heard) delete info.heard[`fact:${oldest}`];
+            if (info.drawnFrom) delete info.drawnFrom[`fact:${oldest}`];
+        }
+    }
+
+    /** They now say they do not like it: it is no longer something they like. */
+    private dropLike(info: PersonalInfo, thing: string): void {
+        const before = info.preferences?.length ?? 0;
+        info.preferences = (info.preferences ?? []).filter((kept) => {
+            // A favorite is kept as "pizza (favorite food)": it is the same thing as "pizza"
+            if (plainThing(kept).toLowerCase() !== plainThing(thing).toLowerCase()) return true;
+            if (info.heard) delete info.heard[`pref:${kept}`];
+            if (info.drawnFrom) delete info.drawnFrom[`pref:${kept}`];
+            return false;
+        });
+        if (info.preferences.length !== before) info.lastInfoUpdate = Date.now();
+    }
+
+    /** They now say they like it: it is no longer something they do not like. */
+    private dropDislike(info: PersonalInfo, thing: string): void {
+        const plain = plainThing(thing);
+        const label = dislikeLabel(plain);
+        if (info.facts.get(label)?.toLowerCase() !== plain.toLowerCase()) return;
+        info.facts.delete(label);
+        if (info.heard) delete info.heard[`fact:${label}`];
+        if (info.drawnFrom) delete info.drawnFrom[`fact:${label}`];
+        info.lastInfoUpdate = Date.now();
     }
 
     /**
@@ -1067,6 +1254,11 @@ export class ConversationMemory {
             personalDetails.push(`They like: ${personalInfo.preferences.join(', ')}`);
         }
 
+        const dislikes = [...personalInfo.facts.entries()].filter(([key]) => key.startsWith(DISLIKE_LABEL)).map(([, value]) => value);
+        if (dislikes.length > 0) {
+            personalDetails.push(`They don't like: ${dislikes.join(', ')}`);
+        }
+
         // Natural facts recall (especially current state)
         const currentState = personalInfo.facts.get('current_state');
         if (currentState) {
@@ -1076,7 +1268,7 @@ export class ConversationMemory {
         // Add other notable facts naturally
         const otherFacts: string[] = [];
         for (const [key, value] of personalInfo.facts.entries()) {
-            if (key !== 'current_state' && !key.endsWith('_mentioned_at') && !key.startsWith('birthday_')) {
+            if (key !== 'current_state' && !key.startsWith(DISLIKE_LABEL) && !key.endsWith('_mentioned_at') && !key.startsWith('birthday_')) {
                 otherFacts.push(`${key}: ${value}`);
             }
         }

@@ -91,6 +91,19 @@ export function looksLikeLink(link: string): boolean {
     }
 }
 
+/**
+ * Where a link goes (its host and port, lower case), or "" when it is not a link. A key or header typed for one app is only for
+ * that destination: when the link moves to another one, they are not carried over.
+ */
+export function destinationOf(link: string): string {
+    if (!looksLikeLink(link)) return "";
+    try {
+        return new URL(link.trim()).host.toLowerCase();
+    } catch {
+        return "";
+    }
+}
+
 /** Orbit refuses these as extra headers, because the way in is kept apart and locked */
 const RESERVED_HEADERS = ["authorization", "proxy-authorization", "cookie", "set-cookie", "x-api-key"];
 
@@ -200,4 +213,29 @@ export function parseThings(answer: unknown): string[] | undefined {
 export function parseNewAppId(answer: unknown): string | undefined {
     const id = (answer as { id?: unknown } | null | undefined)?.id;
     return typeof id === "string" && id ? id : undefined;
+}
+
+/**
+ * The word an App's own website says about it ("buffer" for https://www.buffer.com/pricing): the name a person would look for in
+ * the Apps list. Only the part that names the site (the label before its ending, after any www, mcp or api), never a path.
+ */
+export function listedGuess(link: string): string {
+    if (!looksLikeLink(link)) return "";
+    let host: string;
+    try {
+        host = new URL(link.trim()).hostname.toLowerCase();
+    } catch {
+        return "";
+    }
+    const parts = host.split(".").filter(Boolean);
+    if (parts.length < 2) return "";
+    // example.co.uk: the label before a two-part ending
+    const second = parts[parts.length - 2];
+    const label =
+        ["co", "com", "org", "net", "gov", "ac"].includes(second) &&
+        parts[parts.length - 1].length === 2 &&
+        parts.length >= 3
+            ? parts[parts.length - 3]
+            : second;
+    return /^[a-z0-9][a-z0-9-]{1,40}$/.test(label) ? label : "";
 }

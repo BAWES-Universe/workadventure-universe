@@ -38,6 +38,7 @@
     import BrickFilesGroup from "../../../Chat/Bricks/BrickFilesGroup.svelte";
     import BrickGoalsGroup from "../../../Chat/Bricks/BrickGoalsGroup.svelte";
     import BrickMemoryGroup from "../../../Chat/Bricks/BrickMemoryGroup.svelte";
+    import BrickAppsRow from "../../../Chat/Bricks/Apps/BrickAppsRow.svelte";
     import ComputerGroup from "../../../Chat/Bricks/Computer/ComputerGroup.svelte";
     import BrickMadeFrom from "../../../Chat/Bricks/Templates/BrickMadeFrom.svelte";
     import BrickTemplateGroup from "../../../Chat/Bricks/Templates/BrickTemplateGroup.svelte";
@@ -53,6 +54,7 @@
     import PageGroup from "./page/PageGroup.svelte";
     import BehaviorGroup from "./page/BehaviorGroup.svelte";
     import MindGroup from "./page/MindGroup.svelte";
+    import VisionGroup from "./page/VisionGroup.svelte";
     import SayGroup from "./page/SayGroup.svelte";
     import VoiceGroup from "./page/VoiceGroup.svelte";
     import ToolsGroup from "./page/ToolsGroup.svelte";
@@ -95,6 +97,12 @@
     let currentBot: BotData | null = null;
     /** What "Runs on" offers this bot, as the Mind group loads it: the Tools group's reply limits come from it */
     let aiOptions: BotAiOptions | null = null;
+    /** The bot `aiOptions` were loaded for: another bot on the panel must not be shown the previous one's answer */
+    let aiOptionsBotId: string | undefined | null = null;
+    $: if (currentBot && currentBot.id !== aiOptionsBotId) {
+        aiOptionsBotId = currentBot.id;
+        aiOptions = null;
+    }
     // A named function, not one written inline: Svelte hands an inline one to the Mind group again each time `aiOptions`
     // changes (#1540)
     function takeAiOptions(loaded: BotAiOptions | null) {
@@ -260,7 +268,11 @@
         // calls flushPendingSaves() itself first: Svelte runs a parent's onDestroy before its children's, so by now
         // BotEditor would no longer be listening for the store update this makes.
         flushPendingSaves();
+        retired = true;
     });
+
+    /** Set when the view is gone: a save that ends after that never starts another from a view nobody sees. */
+    let retired = false;
 
     /** Run pending debounced saves now rather than dropping them */
     export function flushPendingSaves() {
@@ -483,6 +495,16 @@
         }, 1000);
     }
 
+    /**
+     * A name typed while a save was out is only compared with the name Orbit had acknowledged before it: typing B and then back
+     * to A while B was on its way scheduled nothing, and Orbit kept B. When a save ends, what the page shows is compared with the
+     * name Orbit has now, and saved if they differ.
+     */
+    function saveNewerNameLater(botId: string) {
+        if (retired || currentBot?.id !== botId) return;
+        if ((currentBot.name?.trim() || "") !== lastSavedName) handleNameChange();
+    }
+
     function flushNameSave() {
         const botId = currentBot?.id;
         const newName = currentBot?.name?.trim() || "";
@@ -497,6 +519,7 @@
                 if (currentBot?.id !== botId) return;
                 if (saved) {
                     lastSavedName = newName;
+                    saveNewerNameLater(botId);
                 } else if ((currentBot.name?.trim() || "") === newName) {
                     // Only the name that failed goes back: one typed since stays, and saves in its turn
                     currentBot = { ...currentBot, name: lastSavedName || "" };
@@ -532,10 +555,11 @@
 
                 // Update store with the saved name. The server will have respawned the bot with the new name
                 upsertBot({ ...latestPreview, name: newName });
+                saveNewerNameLater(botId);
             } catch (error) {
                 console.error("[BotDetailView] Failed to save bot name:", error);
-                // Revert name on error
-                if (currentBot && currentBot.id === botId) {
+                // Revert name on error: only the name that failed, a newer one typed since stays and is saved in its turn
+                if (currentBot && currentBot.id === botId && (currentBot.name?.trim() || "") === newName) {
                     currentBot.name = lastSavedName || "";
                     currentBot = currentBot; // Trigger reactivity
                 }
@@ -977,7 +1001,7 @@
         <div class="bp-groups">
             {#if brick}
                 <!-- A Brick's page, in the mock's order: Mind, Personality, Voice, Behavior, Computer, Memory, Files, Permissions
-                     and Companion are here. Usage, Apps and Goals and tasks come with their own issues; Template (#2008) is the last group before Advanced settings -->
+                     and Companion are here. Usage comes with its own issue; Apps (a row that opens its own screen) follow Computer; Template (#2008) is the last group before Advanced settings -->
                 <MindGroup
                     bot={currentBot}
                     open={openGroup === "mind"}
@@ -985,6 +1009,13 @@
                     onChange={(next) => apply(next)}
                     onOptions={takeAiOptions}
                     brick
+                />
+                <VisionGroup
+                    bot={currentBot}
+                    {aiOptions}
+                    open={openGroup === "vision"}
+                    onToggle={toggleGroup}
+                    onChange={(next) => apply(next)}
                 />
                 <SayGroup bot={currentBot} open={openGroup === "say"} onToggle={toggleGroup} onChange={apply} />
                 <VoiceGroup bot={currentBot} open={openGroup === "voice"} onToggle={toggleGroup} brick />
@@ -1004,6 +1035,10 @@
                         open={openGroup === "computer"}
                         onToggle={toggleGroup}
                     />
+                {/if}
+                <!-- The apps it can use: a row that opens the Brick's own Apps screen -->
+                {#if currentBot?.id && brick.openBrickApps}
+                    <BrickAppsRow botId={currentBot.id} onOpen={brick.openBrickApps} />
                 {/if}
                 <!-- What it keeps for its owner: goals, briefings, watches and reminders (game #2002), then what it
                      remembers about them and its files (game #2003) -->
@@ -1075,6 +1110,13 @@
                     onChange={(next) => apply(next)}
                     onOptions={takeAiOptions}
                 />
+                <VisionGroup
+                    bot={currentBot}
+                    {aiOptions}
+                    open={openGroup === "vision"}
+                    onToggle={toggleGroup}
+                    onChange={(next) => apply(next)}
+                />
                 <SayGroup bot={currentBot} open={openGroup === "say"} onToggle={toggleGroup} onChange={apply} />
                 <VoiceGroup bot={currentBot} open={openGroup === "voice"} onToggle={toggleGroup} />
                 <BehaviorGroup
@@ -1084,16 +1126,19 @@
                     onChange={(next) => apply(next)}
                     onEditRoute={editRoute}
                 />
-                <ToolsGroup
-                    bot={currentBot}
-                    open={openGroup === "tools"}
-                    onToggle={toggleGroup}
-                    onChange={(next) => apply(next)}
-                    wide={!$mobileLayoutStore}
-                    {onToolCount}
-                    {aiOptions}
-                    onOpenScreen={(screen) => (toolsScreen = screen)}
-                />
+                <!-- Its list of tool servers belongs to one bot: another bot starts it over (no old bot's sign-in lines) -->
+                {#key currentBot?.id}
+                    <ToolsGroup
+                        bot={currentBot}
+                        open={openGroup === "tools"}
+                        onToggle={toggleGroup}
+                        onChange={(next) => apply(next)}
+                        wide={!$mobileLayoutStore}
+                        {onToolCount}
+                        {aiOptions}
+                        onOpenScreen={(screen) => (toolsScreen = screen)}
+                    />
+                {/key}
                 {#if askLimit && currentBot}
                     <LimitSuggestion
                         name={currentBot.name || "Bot"}

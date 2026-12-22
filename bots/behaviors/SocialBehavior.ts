@@ -132,6 +132,13 @@ export class SocialBehavior extends BaseBehavior {
                     }
                     this.bot.stop();
                     
+                    // The arrival is said once per trip: later ticks at the target only keep facing it. While an earlier goodbye is still being made, the claim is kept for this trip (the check is first, so it is not used up)
+                    if (this.isLeading && this.leadingTarget && (this.isSendingGoodbye || !this.claimArrival())) {
+                        this.facePosition(targetPos);
+                        this.onBotPositionUpdated();
+                        return;
+                    }
+                    
                     // If leading to a person, send goodbye message to follower, then return
                     if (this.isLeading && this.leadingTarget?.type === 'person') {
                         // Leading to a person - send goodbye message to follower, then return
@@ -144,15 +151,14 @@ export class SocialBehavior extends BaseBehavior {
                         if (followers.length > 0) {
                             // Send goodbye message FIRST (before ending leading)
                             // This ensures the person is still following and in the space
+                            const trip = this.tripCount;
                             this.sendPersonArrivalMessage(targetPersonName, followers).then(() => {
                                 // After message sent, end leading and return
-                                this.endLeading();
-                                this.returnAfterLeading();
+                                this.finishTrip(trip);
                             }).catch(error => {
                                 console.error(`[SocialBehavior] Error sending person arrival message:`, error);
                                 // Still end leading and return even if message failed
-                                this.endLeading();
-                                this.returnAfterLeading();
+                                this.finishTrip(trip);
                             });
                         } else {
                             // No followers found, just end leading and return
@@ -170,15 +176,14 @@ export class SocialBehavior extends BaseBehavior {
                         if (followers.length > 0) {
                             // Send arrival and goodbye message FIRST (before ending leading)
                             // This ensures the person is still following and in the space
+                            const trip = this.tripCount;
                             this.sendAreaArrivalMessage(areaName, followers).then(() => {
                                 // After message sent, end leading and return
-                                this.endLeading();
-                                this.returnAfterLeading();
+                                this.finishTrip(trip);
                             }).catch(error => {
                                 console.error(`[SocialBehavior] Error sending area arrival message:`, error);
                                 // Still end leading and return even if message failed
-                                this.endLeading();
-                                this.returnAfterLeading();
+                                this.finishTrip(trip);
                             });
                         } else {
                             // No followers found, just end leading and return

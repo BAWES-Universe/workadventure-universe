@@ -16,9 +16,9 @@ const SETTINGS: Record<ToolHeading, ToolSetting> = { looksUp: 'rightAway', makes
 function policy(overrides: Partial<Omit<ServerPolicy, 'tools'>> & { tools?: Array<[string, Partial<PolicyTool>]> } = {}): ServerPolicy {
     const { tools: given = [], ...rest } = overrides;
     const tools = new Map<string, PolicyTool>(
-        given.map(([name, tool]) => [name, { name, fingerprint: 'fp', heading: 'looksUp', suggestedHeading: null, confirmed: true, ...tool }])
+        given.map(([name, tool]) => [name, { name, fingerprint: 'fp', heading: 'looksUp', suggestedHeading: null, confirmed: true, setting: null, ...tool }])
     );
-    return { serverId: 's1', state: 'confirmed', policyRevision: 7, settings: SETTINGS, ...rest, tools };
+    return { serverId: 's1', kind: 'tools', state: 'confirmed', policyRevision: 7, settings: SETTINGS, ...rest, tools };
 }
 
 const MEMBER = { signedIn: true, identifier: 'mishari' };
@@ -88,6 +88,18 @@ describe('a confirmed tool', () => {
     it('is blocked when Off even for a manager', async () => {
         const { gate } = gateFor(policy({ settings: { ...SETTINGS, makesNew: 'off' }, tools: [['tool', { heading: 'makesNew' }]] }));
         expect(await gate.decide(call({ person: MANAGER }))).toMatchObject({ kind: 'refuse', why: 'off' });
+    });
+
+    it("takes the tool's own choice over its heading's, both ways (a person's own App, like a ready-made App's actions)", async () => {
+        const offOnItsOwn = gateFor(policy({ tools: [['tool', { heading: 'looksUp', setting: 'off' }]] }));
+        expect(await offOnItsOwn.gate.decide(call())).toMatchObject({ kind: 'refuse', why: 'off' });
+        const asksOnItsOwn = gateFor(policy({ tools: [['tool', { heading: 'looksUp', setting: 'asksFirst' }]] }));
+        expect(await asksOnItsOwn.gate.decide(call())).toMatchObject({ kind: 'ask', heading: 'looksUp', notReviewed: false });
+        const rightAwayOnItsOwn = gateFor(policy({ settings: { ...SETTINGS, changesThings: 'asksFirst' }, tools: [['tool', { heading: 'changesThings', setting: 'rightAway' }]] }));
+        expect(await rightAwayOnItsOwn.gate.decide(call())).toMatchObject({ kind: 'run', heading: 'changesThings', policyRevision: 7, fingerprint: 'fp' });
+        // Its permission still counts, whatever its own choice
+        const noPermission = gateFor(policy({ tools: [['tool', { heading: 'changesThings', setting: 'rightAway' }]] }), { allowed: () => false });
+        expect(await noPermission.gate.decide(call())).toMatchObject({ kind: 'refuse', why: 'no_permission' });
     });
 
     it('is not the tool that was confirmed when it changed since: it needs a review again', async () => {
@@ -180,6 +192,16 @@ describe('a tool nobody confirmed', () => {
         expect(await gate.decide(call({ fingerprint: 'new', person: MANAGER }))).toMatchObject({ kind: 'ask', notReviewed: true, fingerprint: 'new' });
     });
 
+    it('does not let a manager try a tool turned off on its own', async () => {
+        const { gate } = gateFor(policy({ tools: [['tool', { confirmed: false, heading: null, suggestedHeading: 'looksUp', setting: 'off' }]] }));
+        expect(await gate.decide(call({ person: MANAGER }))).toMatchObject({ kind: 'refuse', why: 'off' });
+    });
+
+    it("does not let a tool's own choice open a heading that is turned off, for a tool nobody reviewed", async () => {
+        const { gate } = gateFor(policy({ settings: { ...SETTINGS, deletesOrSends: 'off' }, tools: [['tool', { confirmed: false, heading: 'deletesOrSends', setting: 'rightAway', fingerprint: 'old' }]] }));
+        expect(await gate.decide(call({ person: MANAGER, fingerprint: 'new' }))).toMatchObject({ kind: 'refuse', why: 'off' });
+    });
+
     it('does not let a manager try a tool whose heading is turned off', async () => {
         const { gate } = gateFor(policy({ settings: { ...SETTINGS, deletesOrSends: 'off' }, tools: [['tool', { confirmed: false, heading: null }]] }));
         expect(await gate.decide(call({ person: MANAGER }))).toMatchObject({ kind: 'refuse', why: 'off' });
@@ -235,5 +257,227 @@ describe('offers', () => {
         expect(await gate.offers(call({ toolName: 'look' }))).toBe(true);
         expect(await gate.offers(call({ toolName: 'edit' }))).toBe(true);
         expect(await gate.offers(call({ toolName: 'make' }))).toBe(false);
+    });
+});
+
+describe("a ready-made App's actions on a Brick (Ask, Do, Ignore)", () => {
+    const APP_SETTINGS: Record<ToolHeading, ToolSetting> = { looksUp: 'rightAway', makesNew: 'rightAway', changesThings: 'asksFirst', deletesOrSends: 'asksFirst' };
+    const gmail = (tools: Array<[string, Partial<PolicyTool>]> = [], settings = APP_SETTINGS) =>
+        policy({
+            kind: 'appActions',
+            settings,
+            tools: [
+                ['GMAIL_FETCH_EMAILS', { heading: 'looksUp', title: 'Fetch emails', fingerprint: 'row-1' }],
+                ['GMAIL_CREATE_EMAIL_DRAFT', { heading: 'makesNew', title: 'Create email draft', fingerprint: 'row-2' }],
+                ['GMAIL_ADD_LABEL_TO_EMAIL', { heading: 'changesThings', title: 'Add label to email', fingerprint: 'row-3' }],
+                ['GMAIL_REPLY_TO_THREAD', { heading: 'deletesOrSends', title: 'Reply to thread', fingerprint: 'row-4' }],
+                ['GMAIL_DELETE_MESSAGE', { heading: 'deletesOrSends', title: 'Delete message', fingerprint: 'row-5' }],
+                ...tools,
+            ],
+        });
+    const batch = (...slugs: string[]) => ({ tools: slugs.map((slug) => ({ tool_slug: slug, arguments: { id: slug } })), thought: 'x' });
+    const appCall = (overrides: Partial<GateCall> = {}) => call({ toolName: 'COMPOSIO_MULTI_EXECUTE_TOOL', fingerprint: 'fp-batch', botName: 'Sam', appName: 'Gmail', ...overrides });
+
+    it('offers the batch tool and runs the link’s own lookups, never asking for a review', async () => {
+        const { gate, check } = gateFor(gmail());
+        expect(await gate.decide(appCall())).toMatchObject({ kind: 'run' });
+        expect(await gate.decide(appCall({ toolName: 'COMPOSIO_SEARCH_TOOLS' }))).toMatchObject({ kind: 'run', heading: 'looksUp' });
+        expect(await gate.decide(appCall({ toolName: 'UNIVERSE_CODE_JOB_START' }))).toMatchObject({ kind: 'run', heading: 'looksUp' });
+        expect(await gate.decide(appCall({ toolName: 'COMPOSIO_MANAGE_CONNECTIONS' }))).toMatchObject({ kind: 'run', heading: 'changesThings' });
+        // Lookups need no permission; changing the App's connection needs the person's "change"
+        expect(check).toHaveBeenCalledTimes(1);
+        expect(check.mock.calls[0][1]).toBe('change');
+    });
+
+    it('holds the link’s own tools to their heading: Off and the person’s permissions still count', async () => {
+        const off = gateFor(gmail([], { ...APP_SETTINGS, changesThings: 'off' }));
+        expect(await off.gate.decide(appCall({ toolName: 'COMPOSIO_MANAGE_CONNECTIONS' }))).toMatchObject({ kind: 'refuse', why: 'off' });
+        expect(await off.gate.decide(appCall({ toolName: 'COMPOSIO_SEARCH_TOOLS' }))).toMatchObject({ kind: 'run' });
+        const lookupsOff = gateFor(gmail([], { ...APP_SETTINGS, looksUp: 'off' }));
+        expect(await lookupsOff.gate.decide(appCall({ toolName: 'UNIVERSE_CODE_JOB_START' }))).toMatchObject({ kind: 'refuse', why: 'off' });
+        const { gate, check } = gateFor(gmail());
+        check.mockResolvedValue({ allowed: false, kind: 'refused', code: 'not_allowed', line: "You can't change things here." });
+        expect(await gate.decide(appCall({ toolName: 'COMPOSIO_MANAGE_CONNECTIONS' }))).toMatchObject({ kind: 'refuse', why: 'no_permission' });
+    });
+
+    it('asks first before reconnecting an App that already works, as Changes things says, and runs a plain connection check', async () => {
+        const manage = (args?: unknown) => appCall({ toolName: 'COMPOSIO_MANAGE_CONNECTIONS', fingerprint: 'fp-connect', ...(args !== undefined ? { args } : {}) });
+        const { gate } = gateFor(gmail());
+        expect(await gate.decide(manage({ toolkits: ['gmail'], reinitiate_all: true }))).toMatchObject({ kind: 'ask', heading: 'changesThings', notReviewed: false, fingerprint: 'fp-connect' });
+        expect(await gate.decide(manage({ toolkits: ['gmail'], reinitiate_all: 'true' }))).toMatchObject({ kind: 'ask', heading: 'changesThings' });
+        // Inputs it can't read can't show it is only a check
+        expect(await gate.decide(manage('reinitiate everything'))).toMatchObject({ kind: 'ask', heading: 'changesThings' });
+        expect(await gate.decide(manage({ toolkits: ['gmail'] }))).toMatchObject({ kind: 'run', heading: 'changesThings' });
+        expect(await gate.decide(manage({ toolkits: ['gmail'], reinitiate_all: false }))).toMatchObject({ kind: 'run' });
+        expect(await gate.decide(manage({ toolkits: ['gmail'], reinitiate_all: 'false' }))).toMatchObject({ kind: 'run' });
+        expect(await gate.decide(manage())).toMatchObject({ kind: 'run' });
+        const rightAway = gateFor(gmail([], { ...APP_SETTINGS, changesThings: 'rightAway' }));
+        expect(await rightAway.gate.decide(manage({ reinitiate_all: true }))).toMatchObject({ kind: 'run', heading: 'changesThings' });
+        const off = gateFor(gmail([], { ...APP_SETTINGS, changesThings: 'off' }));
+        expect(await off.gate.decide(manage({ reinitiate_all: true }))).toMatchObject({ kind: 'refuse', why: 'off' });
+        const { gate: noRight, check } = gateFor(gmail());
+        check.mockResolvedValue({ allowed: false, kind: 'refused', code: 'not_allowed', line: "You can't change things here." });
+        expect(await noRight.decide(manage({ reinitiate_all: true }))).toMatchObject({ kind: 'refuse', why: 'no_permission' });
+    });
+
+    it('judges any other tool of the provider on the link as an unknown action: its name, else Deletes or sends out', async () => {
+        const { gate } = gateFor(gmail());
+        expect(await gate.decide(appCall({ toolName: 'COMPOSIO_REMOTE_WORKBENCH' }))).toMatchObject({ kind: 'ask', heading: 'deletesOrSends' });
+        const off = gateFor(gmail([], { ...APP_SETTINGS, deletesOrSends: 'off' }));
+        expect(await off.gate.decide(appCall({ toolName: 'COMPOSIO_REMOTE_WORKBENCH' }))).toMatchObject({ kind: 'refuse', why: 'off' });
+    });
+
+    it('splits a batch: reads run, what asks first asks, what is Off is refused with its words', async () => {
+        const off = gmail([], { ...APP_SETTINGS, deletesOrSends: 'asksFirst' });
+        off.tools.get('GMAIL_DELETE_MESSAGE')!.setting = 'off';
+        const { gate } = gateFor(off);
+        const split = await gate.split(appCall({ args: batch('GMAIL_FETCH_EMAILS', 'GMAIL_REPLY_TO_THREAD', 'GMAIL_DELETE_MESSAGE') }));
+        expect(split.kind).toBe('parts');
+        const parts = (split as Extract<typeof split, { kind: 'parts' }>).parts;
+        expect(parts.map((part) => [part.slug, part.decision.kind])).toEqual([
+            ['GMAIL_FETCH_EMAILS', 'run'],
+            ['GMAIL_REPLY_TO_THREAD', 'ask'],
+            ['GMAIL_DELETE_MESSAGE', 'refuse'],
+        ]);
+        expect((parts[2].decision as { line: string }).line).toBe('Delete message is off for Sam in Gmail.');
+        expect(parts[1].decision).toMatchObject({ heading: 'deletesOrSends', notReviewed: false, policyRevision: 7, fingerprint: 'fp-batch' });
+    });
+
+    it('takes an action’s own choice over its heading’s, both ways', async () => {
+        const served = gmail();
+        served.tools.get('GMAIL_REPLY_TO_THREAD')!.setting = 'rightAway';
+        served.tools.get('GMAIL_FETCH_EMAILS')!.setting = 'asksFirst';
+        const { gate } = gateFor(served);
+        const split = (await gate.split(appCall({ args: batch('GMAIL_FETCH_EMAILS', 'GMAIL_REPLY_TO_THREAD') }))) as Extract<Awaited<ReturnType<ToolGate['split']>>, { kind: 'parts' }>;
+        expect(split.parts.map((part) => part.decision.kind)).toEqual(['ask', 'run']);
+    });
+
+    it('judges an action with no row by its name, else as Deletes or sends out', async () => {
+        const { gate } = gateFor(gmail([], { ...APP_SETTINGS, deletesOrSends: 'off' }));
+        const split = (await gate.split(appCall({ args: batch('GMAIL_SEND_EMAIL', 'GMAIL_SOMETHING_NEW') }))) as Extract<Awaited<ReturnType<ToolGate['split']>>, { kind: 'parts' }>;
+        expect(split.parts.map((part) => [part.heading, part.decision.kind])).toEqual([
+            ['deletesOrSends', 'refuse'],
+            ['deletesOrSends', 'refuse'],
+        ]);
+    });
+
+    it('still needs the permission an action’s heading needs, whatever its setting', async () => {
+        const served = gmail();
+        served.tools.get('GMAIL_REPLY_TO_THREAD')!.setting = 'rightAway';
+        const { gate } = gateFor(served, { allowed: (action) => action !== 'deleteOrSend' });
+        const split = (await gate.split(appCall({ args: batch('GMAIL_FETCH_EMAILS', 'GMAIL_REPLY_TO_THREAD') }))) as Extract<Awaited<ReturnType<ToolGate['split']>>, { kind: 'parts' }>;
+        expect(split.parts.map((part) => part.decision.kind)).toEqual(['run', 'refuse']);
+        expect((split.parts[1].decision as { why: string }).why).toBe('no_permission');
+    });
+
+    it('never judges a batch inside a batch as an action', async () => {
+        const { gate } = gateFor(gmail());
+        const split = (await gate.split(appCall({ args: batch('COMPOSIO_MULTI_EXECUTE_TOOL') }))) as Extract<Awaited<ReturnType<ToolGate['split']>>, { kind: 'parts' }>;
+        expect(split.parts[0].decision.kind).toBe('refuse');
+    });
+
+    it('refuses a batch with nothing in it, and leaves any other call whole', async () => {
+        const { gate } = gateFor(gmail());
+        expect(await gate.split(appCall({ args: { tools: [] } }))).toMatchObject({ kind: 'refuse' });
+        expect(await gate.split(appCall({ toolName: 'COMPOSIO_SEARCH_TOOLS', args: {} }))).toEqual({ kind: 'whole' });
+        const own = gateFor(policy());
+        expect(await own.gate.split(appCall({ args: batch('GMAIL_FETCH_EMAILS') }))).toEqual({ kind: 'whole' });
+    });
+
+    it('judges a card of several actions again as a whole: any part that may not run now stops it', async () => {
+        const served = gmail();
+        const { gate } = gateFor(served);
+        expect(await gate.decide(appCall({ args: batch('GMAIL_REPLY_TO_THREAD', 'GMAIL_ADD_LABEL_TO_EMAIL') }))).toMatchObject({ kind: 'ask', heading: 'deletesOrSends' });
+        served.tools.get('GMAIL_ADD_LABEL_TO_EMAIL')!.setting = 'off';
+        expect(await gate.decide(appCall({ args: batch('GMAIL_REPLY_TO_THREAD', 'GMAIL_ADD_LABEL_TO_EMAIL') }))).toMatchObject({ kind: 'refuse', why: 'off' });
+    });
+
+    it('judges one action saved on its own card by its slug', async () => {
+        const { gate } = gateFor(gmail());
+        expect(await gate.decide(appCall({ toolName: 'GMAIL_ADD_LABEL_TO_EMAIL' }))).toMatchObject({ kind: 'ask', heading: 'changesThings', fingerprint: 'fp-batch' });
+        expect(await gate.decide(appCall({ toolName: 'GMAIL_FETCH_EMAILS' }))).toMatchObject({ kind: 'run', heading: 'looksUp' });
+    });
+
+    it('lets nothing through when Orbit can’t be asked', async () => {
+        const { gate } = gateFor(new ToolPolicyUnavailable());
+        expect(await gate.split(appCall({ args: batch('GMAIL_FETCH_EMAILS') }))).toMatchObject({ kind: 'refuse', decision: { why: 'cannot_check' } });
+    });
+});
+
+describe('a GitHub change that may touch a workflow (Change workflow files, consensus 9 Dec 2026)', () => {
+    const github = (settings: Record<ToolHeading, ToolSetting> = { ...SETTINGS, changesThings: 'rightAway' }, own: ToolSetting | null = null) =>
+        policy({
+            kind: 'appActions',
+            settings,
+            tools: [
+                ['github_write_files', { heading: 'changesThings', title: 'Commit files', fingerprint: 'row-w', setting: own }],
+                ['github_read_file', { heading: 'looksUp', title: 'Read a file', fingerprint: 'row-r' }],
+            ],
+        });
+    const commit = (overrides: Partial<GateCall> = {}) =>
+        call({ toolName: 'github_write_files', fingerprint: 'row-w', botName: 'Builder', appName: 'GitHub', args: { repo: 'acme/tools', files: [{ path: '.github/workflows/ci.yml', content: 'x' }] }, ...overrides });
+    const gateWith = (served: ServerPolicy, answer: Awaited<ReturnType<NonNullable<ConstructorParameters<typeof ToolGate>[2]['checkGitHubWorkflows']>>> | Error) => {
+        const checkGitHubWorkflows = vi.fn(async () => {
+            if (answer instanceof Error) throw answer;
+            return answer;
+        });
+        const gate = new ToolGate({ read: vi.fn(async () => served) } as never, { check: vi.fn(async () => ({ allowed: true, kind: 'allowed' })) } as never, { canManageBotTools: vi.fn(async () => false), checkGitHubWorkflows }, () => 1_000);
+        return { gate, checkGitHubWorkflows };
+    };
+
+    it('makes ONE card that also asks about the workflow, whether Commit files itself runs right away or asks first', async () => {
+        const runs = gateWith(github(), { ask: true });
+        expect(await runs.gate.decide(commit())).toEqual({ kind: 'ask', heading: 'changesThings', notReviewed: false, policyRevision: 7, fingerprint: 'row-w', coversWorkflows: true });
+        const asks = gateWith(github({ ...SETTINGS, changesThings: 'asksFirst' }), { ask: true });
+        expect(await asks.gate.decide(commit())).toEqual({ kind: 'ask', heading: 'changesThings', notReviewed: false, policyRevision: 7, fingerprint: 'row-w', coversWorkflows: true });
+        // Orbit is asked with the call as it is
+        expect(runs.checkGitHubWorkflows).toHaveBeenCalledWith(expect.objectContaining({ toolName: 'github_write_files', args: commit().args }));
+    });
+
+    it('keeps the action’s own choice when the change touches no workflow', async () => {
+        expect(await gateWith(github(), { ask: false }).gate.decide(commit())).toMatchObject({ kind: 'run' });
+        const asks = await gateWith(github({ ...SETTINGS, changesThings: 'asksFirst' }), { ask: false }).gate.decide(commit());
+        expect(asks).toMatchObject({ kind: 'ask' });
+        expect((asks as { coversWorkflows?: boolean }).coversWorkflows).toBeUndefined();
+    });
+
+    it('marks an asking call whose check Orbit could not finish; a call that runs right away, or a finished check, is as it was', async () => {
+        const asks = await gateWith(github({ ...SETTINGS, changesThings: 'asksFirst' }), { ask: false, unchecked: true }).gate.decide(commit());
+        expect(asks).toEqual({ kind: 'ask', heading: 'changesThings', notReviewed: false, policyRevision: 7, fingerprint: 'row-w', workflowUnchecked: true });
+        expect((asks as { coversWorkflows?: boolean }).coversWorkflows).toBeUndefined();
+        // Right away shows no card, and the run checks again (Orbit asks for its card then)
+        expect(await gateWith(github(), { ask: false, unchecked: true }).gate.decide(commit())).toMatchObject({ kind: 'run' });
+        // Absent (an older Orbit, or the check finished) is the normal path
+        const done = await gateWith(github({ ...SETTINGS, changesThings: 'asksFirst' }), { ask: false }).gate.decide(commit());
+        expect((done as { workflowUnchecked?: boolean }).workflowUnchecked).toBeUndefined();
+    });
+
+    it('refuses with Orbit’s words when nothing may run, and lets nothing through when Orbit can’t say', async () => {
+        expect(await gateWith(github(), { ask: false, stop: 'Changing workflow files is off for Builder in GitHub. Nothing was changed.' }).gate.decide(commit())).toEqual({
+            kind: 'refuse',
+            why: 'off',
+            line: 'Changing workflow files is off for Builder in GitHub. Nothing was changed.',
+        });
+        expect(await gateWith(github(), null).gate.decide(commit())).toEqual({ kind: 'refuse', why: 'cannot_check', line: CANNOT_CHECK_TOOL_LINE });
+        expect(await gateWith(github(), new Error('down')).gate.decide(commit())).toMatchObject({ kind: 'refuse', why: 'cannot_check' });
+    });
+
+    it('asks Orbit nothing for a tool that changes no branch, for a tool only offered, or when the action is Off', async () => {
+        const { gate, checkGitHubWorkflows } = gateWith(github({ ...SETTINGS, changesThings: 'rightAway' }, 'off'), { ask: true });
+        expect(await gate.decide(commit())).toMatchObject({ kind: 'refuse', why: 'off' });
+        expect(await gate.decide(call({ toolName: 'github_read_file', fingerprint: 'row-r', args: { repo: 'acme/tools', path: 'a' } }))).toMatchObject({ kind: 'run' });
+        expect(await gate.offers(commit({ args: undefined }))).toBe(false);
+        expect(checkGitHubWorkflows).not.toHaveBeenCalled();
+    });
+
+    it('keeps the decision as it was for a server that is not Universe’s own GitHub (a person’s own server may name its tools the same)', async () => {
+        expect(await gateWith(github(), 'not_github').gate.decide(commit())).toMatchObject({ kind: 'run' });
+        const asks = await gateWith(github({ ...SETTINGS, changesThings: 'asksFirst' }), 'not_github').gate.decide(commit());
+        expect(asks).toMatchObject({ kind: 'ask' });
+        expect((asks as { coversWorkflows?: boolean }).coversWorkflows).toBeUndefined();
+    });
+
+    it('keeps the decision when Orbit lets this person not use the App at all: Orbit refuses the run itself the same way', async () => {
+        expect(await gateWith(github(), 'not_allowed').gate.decide(commit())).toMatchObject({ kind: 'run' });
     });
 });

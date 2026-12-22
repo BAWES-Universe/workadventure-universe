@@ -14,9 +14,16 @@ export interface RfbConnection {
     disconnect(): void;
 }
 
+/** The part of a WebSocket the screen's own connection uses, so the page can also send its own (text) messages on the same socket. */
+export interface ScreenSocket {
+    readonly readyState: number;
+    send(data: string): void;
+}
+
+/** The viewer takes a web address, or a socket the page opened itself (noVNC attaches to it, and the page keeps sending its own text messages on it). */
 export type RfbConstructor = new (
     target: HTMLElement,
-    url: string,
+    urlOrSocket: string | (ScreenSocket & WebSocket),
     options?: { wsProtocols?: string[] }
 ) => RfbConnection;
 

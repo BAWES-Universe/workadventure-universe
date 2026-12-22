@@ -8,7 +8,8 @@ import { ADMIN_API_TOKEN, ADMIN_API_URL } from "../enums/EnvironmentVariable";
  * `code` is Orbit's error code (not_found, version_not_found...); `status` is the HTTP status the browser gets.
  */
 export class ArtifactsError extends Error {
-    constructor(public readonly code: string, public readonly status: number) {
+    /** `unsure`: a start's refusal that may still have made an order (Orbit says so), so the buyer can be offered Check payment */
+    constructor(public readonly code: string, public readonly status: number, public readonly unsure = false) {
         super(code);
         this.name = "ArtifactsError";
     }
@@ -30,6 +31,10 @@ export interface ArtifactViewer {
 
 const VersionView = z.object({
     number: z.number(),
+    // The title the artifact had when this version was made (Publish round 2); an Orbit that does not say it yet counts as none
+    title: z.string().nullable().optional(),
+    // The last time this version was published, for "Was published <time>"; none if it never was
+    publishedAt: z.string().nullable().optional(),
     summary: z.string().nullable(),
     askedByName: z.string().nullable(),
     sizeBytes: z.number(),
@@ -60,6 +65,16 @@ const ArtifactView = z.object({
     changeScope: z.string(),
     chatKind: z.string().nullable(),
     expiresAt: z.string().nullable(),
+    // What the owner published (game #2115), or none. `available` is told to its owner only: false when that version is gone.
+    // An Orbit that does not say it yet counts as nothing published.
+    published: z
+        .object({ version: z.number(), at: z.string(), available: z.boolean().optional() })
+        .nullable()
+        .optional(),
+    // An older page whose link shows every change right away (Publish round 2); an Orbit that does not say it yet has none
+    followsLatest: z.boolean().optional(),
+    // When it last changed, for "Edited <time>" and "Published <time>" in the window's header
+    updatedAt: z.string().optional(),
 });
 
 const Rights = z.object({
@@ -91,22 +106,67 @@ export type OpenedArtifact = Omit<z.infer<typeof Opened>, "version"> & {
 const Shared = z.object({ artifact: ArtifactView });
 export type SharedArtifact = z.infer<typeof Shared>;
 
-/** Who can open it: just its owner (game #1994), people in the chat it was made in, or anyone with the link. */
 /**
  * A page that takes payments, as the game's window may know it (game #2044): whether it does, the checkout the owner's amount
  * made, and where an order stands. Nothing of the key, the amount's terms or the service's own answer comes through.
  */
 const PayAnswer = z.object({
     enabled: z.boolean().optional(),
-    orderId: z.string().optional(),
+    orderId: z.string().nullable().optional(),
     checkoutUrl: z.string().nullable().optional(),
     app: z.string().optional(),
-    status: z.enum(["checking", "paid", "not_paid", "cant_confirm"]).optional(),
+    status: z.enum(["checking", "paid", "not_paid", "cant_confirm", "none"]).optional(),
     testPayment: z.boolean().optional(),
+    /**
+     * How long the window may wait before asking about an order again, in milliseconds. The window keeps it between one and
+     * thirty seconds itself, so an odd number (a fraction, a negative, a huge one) is only a hint it ignores and must never
+     * cost the answer its status (a paid order told as a failed request)
+     */
+    pollAfterMs: z
+        .unknown()
+        .transform((ms) => (typeof ms === "number" && Number.isFinite(ms) ? ms : undefined))
+        .optional(),
+    /**
+     * A `checking` answer for an order that closed while its payment service has still not had the last word: there is no checkout to go on with and
+     * nothing to wait on for twenty minutes. Only `true` is kept: anything else is no reason to lose the rest of the answer
+     */
+    longWait: z
+        .unknown()
+        .transform((value) => (value === true ? true : undefined))
+        .optional(),
+    /** When a restored purchase was paid, for "Your purchase from 19 Nov is back." */
+    paidAt: z.string().nullable().optional(),
+    /** A start sent again found the order it had made */
+    reused: z.boolean().optional(),
+    /** What Orbit used for the person who asked (a real account, or the recovery code): the asking person's kind, not the order's */
+    // A word this does not know is dropped (see `pay`), never a reason to lose the rest of the answer (a paid status)
+    buyer: z.string().optional(),
+    /** A restore found the buyer's own order (`own`) or the one of a receipt link they opened (`receipt`); a word this does not know is dropped (see `pay`) */
+    via: z.string().optional(),
 });
-export type ArtifactPayAnswer = z.infer<typeof PayAnswer>;
+export type ArtifactPayAnswer = Omit<z.infer<typeof PayAnswer>, "buyer" | "via"> & {
+    buyer?: "account" | "guest";
+    via?: "own" | "receipt";
+};
 
-export const OPEN_SCOPES = ["me", "chat", "link"] as const;
+/** What the window may ask of the payment side of a page: one of start, order, check or restore (see `pay`). */
+export interface ArtifactPayRequest {
+    start?: boolean;
+    order?: string;
+    intentId?: string;
+    check?: boolean;
+    restore?: boolean;
+    recoveryCode?: string;
+    receiptCode?: string;
+    /** With a start: the version the window has open (Orbit never charges terms set on a newer one on it) */
+    shownVersion?: number;
+}
+
+/**
+ * Who can open it: just its owner (game #1994), people in the chat it was made in, anyone with the link, or anyone with the
+ * link and only the version its owner published (game #2115).
+ */
+export const OPEN_SCOPES = ["me", "chat", "link", "public"] as const;
 /** Who can ask for changes: only its owner, or everyone who can open it, in its chat. */
 export const CHANGE_SCOPES = ["owner", "openers"] as const;
 
@@ -137,7 +197,11 @@ const VersionList = z.object({ versions: z.array(VersionView) });
 const VersionCode = z.object({ version: VersionView, content: z.string() });
 export type ArtifactVersionCode = z.infer<typeof VersionCode>;
 
-const OrbitErrorBody = z.object({ error: z.string() });
+const OrbitErrorBody = z.object({
+    error: z.string(),
+    // Only a real `true` counts (see `call`); any other value never costs the error its code
+    unsure: z.unknown().optional(),
+});
 
 /**
  * Orbit cannot keep files private as it is set up (it does not know its own address). Not a breakdown: the browser is
@@ -204,11 +268,38 @@ export class ArtifactsService {
     }
 
     /**
-     * The payment side of a page (game #2044). With neither `start` nor `order`: whether the page takes payments. `start`
-     * makes a checkout for the owner's amount (the viewer sends no amount); `order` asks where an order stands.
+     * The owner publishes a version (game #2115): the one they were looking at, or the latest. From then on people who open
+     * it only by its link see that version. The answer is the artifact as it now is.
      */
-    pay(id: string, request: { start?: boolean; order?: string }, viewer: ArtifactViewer): Promise<ArtifactPayAnswer> {
-        return this.call(`/api/artifacts/${encodeURIComponent(id)}/pay`, { viewer, ...request }, PayAnswer);
+    publish(id: string, version: number | undefined, viewer: ArtifactViewer): Promise<SharedArtifact> {
+        return this.call(`/api/artifacts/${encodeURIComponent(id)}/publish`, { viewer, version }, Shared);
+    }
+
+    /**
+     * The owner takes the page back from everyone who has its link (Publish round 2): visitors, those who have it open too, are
+     * told it is not there at their next look. The answer is the artifact as it now is.
+     */
+    unpublish(id: string, viewer: ArtifactViewer): Promise<SharedArtifact> {
+        return this.call(`/api/artifacts/${encodeURIComponent(id)}/unpublish`, { viewer }, Shared);
+    }
+
+    /**
+     * The payment side of a page (game #2044). With nothing asked: whether the page takes payments. `start` makes a checkout
+     * for the owner's amount (the viewer sends no amount; the window's own `intentId` makes a start sent again find the
+     * order it made); `order` asks where an order stands; `check` (with `intentId`) asks about the order that wish made;
+     * `restore` asks for this buyer's purchase. A guest's window sends its `recoveryCode`.
+     */
+    async pay(id: string, request: ArtifactPayRequest, viewer: ArtifactViewer): Promise<ArtifactPayAnswer> {
+        const { buyer, via, ...answer } = await this.call(
+            `/api/artifacts/${encodeURIComponent(id)}/pay`,
+            { viewer, ...request },
+            PayAnswer
+        );
+        return {
+            ...answer,
+            ...(buyer === "account" || buyer === "guest" ? { buyer } : {}),
+            ...(via === "own" || via === "receipt" ? { via } : {}),
+        };
     }
 
     /** The code of one version, for the Code view. */
@@ -218,10 +309,11 @@ export class ArtifactsService {
 
     /**
      * The artifacts made in this chat that the person may open, newest change first, a page at a time (the chat's
-     * Artifacts group and list). `offset` is where the page starts: the `next` of the page before.
+     * Artifacts group and list). `offset` is where the page starts: the `next` of the page before. In a direct chat
+     * with a bot, `botId` adds what that bot made for the person in their other chats, as the bot itself can send it.
      */
-    listInChat(viewer: ArtifactViewer, offset = 0): Promise<ChatArtifactPage> {
-        return this.call("/api/artifacts/chat", { viewer, offset }, ChatArtifactPage);
+    listInChat(viewer: ArtifactViewer, offset = 0, botId?: string): Promise<ChatArtifactPage> {
+        return this.call("/api/artifacts/chat", { viewer, offset, ...(botId ? { botId } : {}) }, ChatArtifactPage);
     }
 
     /**
@@ -235,7 +327,7 @@ export class ArtifactsService {
     private async call<T>(
         path: string,
         body: unknown,
-        answer: z.ZodType<T>,
+        answer: z.ZodType<T, z.ZodTypeDef, unknown>,
         method: "post" | "put" = "post"
     ): Promise<T> {
         if (!this.isEnabled()) {
@@ -250,7 +342,11 @@ export class ArtifactsService {
             if (isAxiosError(e) && e.response) {
                 const error = OrbitErrorBody.safeParse(e.response.data);
                 if (e.response.status >= 400 && e.response.status < 500) {
-                    throw new ArtifactsError(error.success ? error.data.error : "refused", e.response.status);
+                    throw new ArtifactsError(
+                        error.success ? error.data.error : "refused",
+                        e.response.status,
+                        error.success && error.data.unsure === true
+                    );
                 }
                 if (error.success && error.data.error === PRIVATE_FILES_OFF) {
                     throw new ArtifactsError(PRIVATE_FILES_OFF, e.response.status);

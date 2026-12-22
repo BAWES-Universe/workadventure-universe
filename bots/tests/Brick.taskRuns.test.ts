@@ -14,6 +14,7 @@ import {
     MODEL_KINDS,
     RUNNABLE_KINDS,
     dueRunOf,
+    failedNoticeOf,
     failedText,
     heldNoticeOf,
     heldText,
@@ -21,6 +22,7 @@ import {
     type BrickSpeaker,
     type BrickTaskModel,
     type DueRun,
+    type FailedNotice,
     type HeldNotice,
     type RunReport,
     type TaskOutcome,
@@ -64,6 +66,24 @@ const heldNotice = (over: Partial<HeldNotice> = {}): HeldNotice => ({
 });
 
 describe('how a check ends', () => {
+    it('what a check says and keeps never holds part of a key, token or login code, even one cut at the length limit (mock "tell once", frame 1)', () => {
+        const told = readFinish({ result: 'tell_them', message: 'Postline: your key pl_7Hq2Xk9â€¦ was found public and revoked. Your bank: login code 482913 was asked for.' }, 'schedule');
+        expect(told).toMatchObject({ ok: true, result: { kind: 'tell', message: 'Postline: your key [hidden] was found public and revoked. Your bank: login code [hidden] was asked for.' } });
+        const goal = readFinish(
+            { result: 'reached', message: 'Done.', evidence: 'The mail says token: Zx81aQ92mLp0Rt5v was issued', status_line: 'key re_XWcA8Yvo1234 is live', steps: [{ text: 'Rotate re_XWcA8Yvo1234', state: 'done' }], waiting_for: 'password: hunter2x' },
+            'goal'
+        );
+        expect(JSON.stringify(goal)).not.toMatch(/pl_7Hq2|Zx81aQ92|re_XWcA|hunter2x|482913/);
+        // A key that straddles the length limit is hidden whole, not cut into a showing half
+        const straddle = readFinish({ result: 'tell_them', message: `${'a '.repeat(595)}key re_XWcA8Yvo1234abcdefghij and more` }, 'watch');
+        expect(straddle.ok && straddle.result.kind === 'tell' ? straddle.result.message : '').not.toMatch(/re_XW|re_/);
+    });
+
+    it('the rules of a check say never to show part of a key or code', () => {
+        const prompt = taskPrompt({ kind: 'schedule', words: 'my inbox', condition: null, outcome: null, steps: [], statusLine: null, timeZone: 'Asia/Kuwait', late: false, fresh: false, dueAt: '2026-12-06T10:00:00Z' } as never, { name: 'Email', instructions: '' }, new Date('2026-12-06T10:00:00Z'));
+        expect(prompt).toContain('Never show any part of a key, token, password or login code you read');
+    });
+
     it('reads each result for the kind of run it is, and tells the model what to fix', () => {
         expect(readFinish({ result: 'nothing_new' }, 'watch')).toMatchObject({ ok: true, result: { kind: 'nothing_new' } });
         // A briefing is always delivered, also when empty
@@ -151,10 +171,10 @@ describe('what Orbit hands out for a model', () => {
 
 // --- the runner, with a fake model ----------------------------------------------------------------------------------------------------------
 
-function setUp(due: DueRun[], model: BrickTaskModel['run'], over: { say?: BrickSpeaker['say']; check?: () => Promise<{ ok: boolean; reason?: string }>; held?: HeldNotice[]; tell?: boolean; askPerson?: 'unsure' | 'date_passed' | null; keepAsked?: boolean } = {}) {
+function setUp(due: DueRun[], model: BrickTaskModel['run'], over: { say?: BrickSpeaker['say']; check?: () => Promise<{ ok: boolean; reason?: string }>; held?: HeldNotice[]; failed?: FailedNotice[]; tell?: boolean; askPerson?: 'unsure' | 'date_passed' | null; keepAsked?: boolean } = {}) {
     const reports: Array<{ runId: string; report: RunReport }> = [];
     const api: BrickRunnerApi = {
-        claimDue: vi.fn(async (_kinds: readonly string[]) => ({ runs: due, held: over.held ?? [] })),
+        claimDue: vi.fn(async (_kinds: readonly string[]) => ({ runs: due, held: over.held ?? [], failed: over.failed ?? [] })),
         checkRun: vi.fn((over.check ?? (async () => ({ ok: true }))) as BrickRunnerApi['checkRun']),
         keepDelivered: vi.fn(async () => true),
         keepTold: vi.fn(async () => true),
@@ -542,6 +562,28 @@ describe('the model of a check', () => {
         return { runner, ai, readPage };
     }
 
+    it('a model that said it cannot use tools inside a successful stream is turned down for good, like the same refusal as a 400', async () => {
+        for (const refusal of ['model cannot use tools', 'model cannot use tools; fields: tools']) {
+            const { runner } = modelWith(async () => ({ ended: 'failed', error: 'The model did not answer', refusal }));
+            expect(await runner.run(run(), async () => true)).toEqual({ kind: 'failed', error: 'The AI this Brick thinks with turned this check down' });
+        }
+        const { runner: chat } = modelWith(async () => ({ ended: 'failed', error: 'no', status: 400, refusal: 'model cannot use tools' }));
+        expect(await chat.run(run(), async () => true)).toEqual({ kind: 'failed', error: 'The AI this Brick thinks with turned this check down' });
+    });
+
+    it('any other failure inside a stream, with no status, stays a retry and never counts against the task', async () => {
+        for (const ended of [
+            { ended: 'failed', error: 'The model did not answer' },
+            { ended: 'failed', error: 'x', refusal: 'busy or rate limited' },
+            { ended: 'failed', error: 'x', refusal: 'tools not supported' },
+            { ended: 'failed', error: 'x', refusal: 'needs the Responses API' },
+            { ended: 'failed', error: 'x', refusal: 'a request field is refused; fields: tools' },
+        ]) {
+            const { runner } = modelWith(async () => ended);
+            expect(await runner.run(run(), async () => true)).toEqual({ kind: 'unsure' });
+        }
+    });
+
     it('gives the model its own context and the runâ€™s id, runs its tools, and reads how it ended', async () => {
         const { runner, ai, readPage } = modelWith(async (opts) => {
             expect(await opts.runTool(READ_PAGE_TOOL, { url: 'https://example.com' })).toContain('KWD 86');
@@ -554,6 +596,25 @@ describe('the model of a check', () => {
         expect(opts).toMatchObject({ botId: 'brick-1', providerId: 'universe-ai', final: FINISH_CHECK_TOOL, usage: { runId: 'run-1', attempt: 1, userId: 'sara-uuid' } });
         expect(opts.system.startsWith('You are Brick.')).toBe(true);
         expect(readPage).toHaveBeenCalledWith('brick-1', 'https://example.com');
+    });
+
+    it('gives a web page the room a chat reply has, and says when it cut it', async () => {
+        const sentence = 'Price list. ';
+        for (const [length, cut] of [[60_000, false], [200_000, true]] as const) {
+            const content = sentence.repeat(Math.ceil(length / sentence.length)).slice(0, length);
+            const readPage = vi.fn(async () => ({ content }));
+            const ai = {
+                runBrickTask: vi.fn(async (opts: any) => {
+                    const text: string = await opts.runTool(READ_PAGE_TOOL, { url: 'https://example.com' });
+                    // Whole page, valid JSON, when it fits; cut with the chat notice when it does not
+                    if (cut) expect(text).toMatch(/Only the first 72,000 of 200,0\d\d characters fit/);
+                    else expect(JSON.parse(text)).toEqual({ content });
+                    return { ended: 'final' };
+                }),
+            };
+            await new ModelTaskRunner({ ai: ai as never, brick: async () => brick, readPage }).run(run(), async () => true);
+            expect(ai.runBrickTask).toHaveBeenCalledTimes(1);
+        }
     });
 
     it('refuses a tool it was not given, and tells the model what to fix in a result it cannot use', async () => {
@@ -622,6 +683,35 @@ describe('each model call of a run is on the books, one row each, under the runâ
     const base = { botId: 'brick-1', providerId: 'universe-ai', system: 's', user: 'u', tools: [], maxSteps: 4, final: 'finish_check', usage: { runId: 'run-1', attempt: 2, userId: 'sara-uuid' } };
     const done = (tokens: number) => ({ content: '', done: true, metadata: { tokensUsed: tokens, promptTokens: tokens - 10, completionTokens: 10 } });
 
+    it('gives the rounds of a run the room a chat reply has: older answers are set aside to a line, a longer one is cut and says so', async () => {
+        const seen: { content: string; name: string }[][] = [];
+        const ai = Object.create(AIService.prototype) as AIService;
+        let call = 0;
+        Object.assign(ai, {
+            resolveProvider: vi.fn(async () => ({ resting: false, source: 'universe-ai', config: { providerId: 'deepseek-flash', limits: { roomChars: 1_000 } } })),
+            meteredStream: async function* (_l: unknown, _p: unknown, _s: unknown, _u: string, _c: unknown, _t: unknown, _sig: unknown, _i: unknown, steps?: { steps: { results: { content: string; name: string }[] }[] }) {
+                seen.push((steps?.steps ?? []).flatMap((step) => step.results.map((result) => ({ ...result }))));
+                call++;
+                yield { content: call < 3 ? 'x'.repeat(300) : '', done: false, toolCalls: [{ id: `c${call}`, name: call < 3 ? 'search' : 'finish_check', arguments: call < 3 ? '{}' : '{"result":"nothing_new"}' }] };
+                yield { content: '', done: true, metadata: { tokensUsed: 10, promptTokens: 5, completionTokens: 5 } };
+            },
+            trackUsage: vi.fn(async () => undefined),
+        });
+        const answers = ['A'.repeat(600), 'B'.repeat(700)];
+        let n = 0;
+        const runTool = vi.fn(async (name: string) => (name === 'search' ? answers[n++] : '{"ok":true}'));
+        const base = { botId: 'brick-1', providerId: 'universe-ai', system: 's', user: 'u', tools: [], maxSteps: 4, final: 'finish_check', usage: { runId: 'run-1', attempt: 1 } };
+        expect(await (ai as unknown as Pick<AIService, 'runBrickTask'>).runBrickTask({ ...base, permit: async () => true, runTool })).toEqual({ ended: 'final' });
+        // Round two still sees round one whole; round three sees round one's answer set aside to a line and round two's cut to what is left of
+        // the room beside what the model said in both (700 would fit alone, but not with the 600 it said before it, and 600 more it said now)
+        expect(seen[0]).toEqual([]);
+        expect(seen[1].map((result) => result.content)).toEqual(['A'.repeat(600)]);
+        expect(seen[2][0].content).toMatch(/^\[search: 600 characters, set aside to make room/);
+        expect(seen[2][1].content).toContain('Only the first');
+        expect(seen[2][1].content.startsWith('B'.repeat(100))).toBe(true);
+        expect(seen[2][1].content.length).toBeLessThan(700);
+    });
+
     it('goes on after a tool, ends after finish_check ran, and books each call on the task channel with its own id', async () => {
         const { ai, tracked } = service([
             [{ content: '', done: false, toolCalls: [{ id: 'c1', name: 'read_web_page', arguments: '{"url":"https://x.test"}' }] }, done(100)],
@@ -637,6 +727,42 @@ describe('each model call of a run is on the books, one row each, under the runâ
             { channel: 'task', runId: 'run-1', eventId: '2.2', userId: 'sara-uuid' },
         ]);
         expect(tracked.map((args) => args[2].tokensUsed)).toEqual([100, 150]);
+    });
+
+    it('keeps a `{}` that arrives in the middle of a call\'s streamed arguments, and skips only the placeholder it opens with', async () => {
+        const { ai } = service([
+            [
+                { content: '', done: false, toolCalls: [{ id: 'c1', name: 'finish_check', arguments: '{}' }] },
+                { content: '', done: false, toolCalls: [{ id: 'c1', name: '', arguments: '{"result":"tell_them","extra":' }] },
+                { content: '', done: false, toolCalls: [{ id: 'c1', name: '', arguments: '{}' }] },
+                { content: '', done: false, toolCalls: [{ id: 'c1', name: '', arguments: '}' }] },
+                done(100),
+            ],
+        ]);
+        const runTool = vi.fn(async (_name: string, _args?: Record<string, unknown>) => '{"ok":true}');
+        await ai.runBrickTask({ ...base, permit: async () => true, runTool });
+        expect(runTool.mock.calls[0][1]).toEqual({ result: 'tell_them', extra: {} });
+    });
+
+    it('runs nothing for a call that only began (Claude names a call at its block start): a stream that broke before it was complete leaves no call', async () => {
+        const { ai } = service([[{ content: '', done: false, toolCalls: [{ id: 'c1', name: 'read_web_page', arguments: '', began: true }] }, done(100)]]);
+        const runTool = vi.fn(async () => '{}');
+        await ai.runBrickTask({ ...base, permit: async () => true, runTool });
+        expect(runTool).not.toHaveBeenCalled();
+    });
+
+    it('runs the complete call once when its block start came first, with the arguments that followed', async () => {
+        const { ai } = service([
+            [
+                { content: '', done: false, toolCalls: [{ id: 'c1', name: 'finish_check', arguments: '', began: true }] },
+                { content: '', done: false, toolCalls: [{ id: 'c1', name: 'finish_check', arguments: '{"result":"nothing_new"}' }] },
+                done(100),
+            ],
+        ]);
+        const runTool = vi.fn(async (_name: string, _args?: Record<string, unknown>) => '{"ok":true}');
+        await ai.runBrickTask({ ...base, permit: async () => true, runTool });
+        expect(runTool).toHaveBeenCalledTimes(1);
+        expect(runTool.mock.calls[0][1]).toEqual({ result: 'nothing_new' });
     });
 
     it('does not go on when the finish was refused: the model is told and calls it again', async () => {
@@ -680,6 +806,15 @@ describe('each model call of a run is on the books, one row each, under the runâ
         expect(twice.asked).toHaveLength(2);
     });
 
+    it('says which refusal the provider reported when a stream failed without a status', async () => {
+        const { ai } = service([[{ content: '', done: true, metadata: { error: true, errorText: 'no', refusal: 'model cannot use tools', tokensUsed: 0 } }]]);
+        const ended = await ai.runBrickTask({ ...base, permit: async () => true, runTool: async () => '{}' });
+        expect(ended).toMatchObject({ ended: 'failed', refusal: 'model cannot use tools' });
+        expect(ended).not.toHaveProperty('status');
+        const { ai: plain } = service([[{ content: '', done: true, metadata: { error: true, errorText: 'no', tokensUsed: 0 } }]]);
+        expect(await plain.runBrickTask({ ...base, permit: async () => true, runTool: async () => '{}' })).not.toHaveProperty('refusal');
+    });
+
     it('says which status the provider answered with when a call failed', async () => {
         const { ai } = service([[{ content: '', done: true, metadata: { error: true, errorText: 'no', errorStatus: 401, tokensUsed: 0 } }]]);
         expect(await ai.runBrickTask({ ...base, permit: async () => true, runTool: async () => '{}' })).toMatchObject({ ended: 'failed', status: 401 });
@@ -716,3 +851,53 @@ describe('each model call of a run is on the books, one row each, under the runâ
 
 beforeEach(() => vi.spyOn(console, 'warn').mockImplementation(() => undefined));
 afterEach(() => vi.restoreAllMocks());
+
+describe('a run Orbit gave up on with no report is told once', () => {
+    const failedNotice = (over: Partial<FailedNotice> = {}): FailedNotice => ({
+        runId: 'run-77',
+        itemId: 'item-9',
+        brickId: 'brick-1',
+        userId: 'user-1',
+        matrixUserId: '@sara:matrix.test',
+        kind: 'reminder',
+        words: 'Call the bank',
+        timeZone: 'Asia/Kuwait',
+        error: 'the chat was not there',
+        ...over,
+    });
+
+    it('keeps only a notice that has what saying it needs', () => {
+        expect(failedNoticeOf(failedNotice())).toEqual(failedNotice());
+        expect(failedNoticeOf({ ...failedNotice(), runId: '' })).toBeNull();
+        expect(failedNoticeOf({ ...failedNotice(), kind: 'quest' })).toBeNull();
+        expect(failedNoticeOf({ ...failedNotice(), matrixUserId: undefined, error: undefined })).toMatchObject({ matrixUserId: null, error: 'it did not work' });
+    });
+
+    it('says it in the failure words under the run\'s own told id, and tells Orbit only after it went out', async () => {
+        const { runner, say, api } = setUp([], result({ kind: 'unsure' }), { failed: [failedNotice()] });
+        await runner.tick();
+        expect(say).toHaveBeenCalledWith('brick-1', '@sara:matrix.test', failedText({ words: 'Call the bank', kind: 'reminder' }, 'the chat was not there'), 'brick-told:run-77');
+        expect(api.keepTold).toHaveBeenCalledWith('run-77');
+    });
+
+    it('does not promise another try for a reminder Orbit gave up on, but does for something that comes round again', () => {
+        const reminder = failedText({ words: 'Call the bank', kind: 'reminder' }, 'the chat was not there');
+        expect(reminder).toContain('Call the bank');
+        expect(reminder).not.toMatch(/try again at the next time/);
+        expect(reminder).toMatch(/won't try it again on my own/);
+        expect(failedText({ words: 'Send the report', kind: 'schedule' }, 'x')).toMatch(/try again at the next time/);
+    });
+
+    it('is handed out again when it could not be said just now, and kept as told when it can never be said', async () => {
+        const blip = setUp([], result({ kind: 'unsure' }), { failed: [failedNotice()], say: async () => ({ ok: false, reason: 'unsure' }) });
+        await blip.runner.tick();
+        expect(blip.api.keepTold).not.toHaveBeenCalled();
+        const noChat = setUp([], result({ kind: 'unsure' }), { failed: [failedNotice({ matrixUserId: null })] });
+        await noChat.runner.tick();
+        expect(noChat.say).not.toHaveBeenCalled();
+        expect(noChat.api.keepTold).toHaveBeenCalledWith('run-77');
+        const refused = setUp([], result({ kind: 'unsure' }), { failed: [failedNotice()], say: async () => ({ ok: false, reason: 'not_allowed' }) });
+        await refused.runner.tick();
+        expect(refused.api.keepTold).toHaveBeenCalledWith('run-77');
+    });
+});

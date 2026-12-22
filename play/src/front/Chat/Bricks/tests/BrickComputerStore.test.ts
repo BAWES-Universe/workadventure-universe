@@ -4,7 +4,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const game = vi.hoisted(() => ({
     getBrickComputer: vi.fn<(brickId: string) => Promise<unknown>>(),
     brickComputerAction:
-        vi.fn<(brickId: string, action: string, shown?: { what: string; where: string }) => Promise<unknown>>(),
+        vi.fn<
+            (
+                brickId: string,
+                action: string,
+                shown?: { what: string; where: string },
+                commandId?: string,
+                confirmedJobIds?: string[]
+            ) => Promise<unknown>
+        >(),
     dismissBrickComputerNotice: vi.fn<(brickId: string, jobId: string) => Promise<unknown>>(),
 }));
 vi.mock("../../../external-modules/bots/services/BotApiService", () => ({ botApiService: game }));
@@ -13,6 +21,7 @@ import {
     brickComputerAction,
     brickComputerOf,
     brickComputers,
+    brickTakeOver,
     dismissComputerNotice,
     followBrickComputer,
     loadBrickComputer,
@@ -51,6 +60,48 @@ describe("the Bricks' computers store (#2000)", () => {
         expect(game.brickComputerAction).not.toHaveBeenCalled();
     });
 
+    // GPT's seventh note, D2: Stop names the jobs the person saw; Orbit ends only those
+    it("sends Stop with the jobs the person saw, and never a Stop that names none (the computer is read again instead)", async () => {
+        game.brickComputerAction.mockResolvedValue(computer({ machine: "resting", job: null }));
+        expect(await brickComputerAction(BRICK, "stop", undefined, ["j1", "j2"])).toBe(true);
+        expect(game.brickComputerAction).toHaveBeenCalledWith(BRICK, "stop", undefined, expect.any(String), [
+            "j1",
+            "j2",
+        ]);
+        game.brickComputerAction.mockClear();
+        game.getBrickComputer.mockResolvedValue(computer({ machine: "working", job: runningJob }));
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        expect(await brickComputerAction(BRICK, "stop")).toBe(false);
+        expect(await brickComputerAction(BRICK, "stop", undefined, [])).toBe(false);
+        expect(game.brickComputerAction).not.toHaveBeenCalled();
+        expect(game.getBrickComputer).toHaveBeenCalledTimes(2);
+        expect(brickComputerOf(BRICK)?.job?.id).toBe("j1");
+        warn.mockRestore();
+    });
+
+    it("reads the computer again after a Stop that left jobs (they began after the tap), so they show as running", async () => {
+        game.brickComputerAction.mockResolvedValue({
+            ...computer({ machine: "resting", job: null }),
+            stopped: 1,
+            left: [{ id: "j2", title: "Hotel" }],
+        });
+        game.getBrickComputer.mockResolvedValue(
+            computer({ machine: "working", job: { ...runningJob, id: "j2", title: "Hotel" } })
+        );
+        expect(await brickComputerAction(BRICK, "stop", undefined, ["j1"])).toBe(true);
+        expect(game.getBrickComputer).toHaveBeenCalledTimes(1);
+        expect(brickComputerOf(BRICK)?.job?.id).toBe("j2");
+        // Nothing left: the answer is the picture, no second read
+        game.getBrickComputer.mockClear();
+        game.brickComputerAction.mockResolvedValue({
+            ...computer({ machine: "resting", job: null }),
+            stopped: 1,
+            left: [],
+        });
+        expect(await brickComputerAction(BRICK, "stop", undefined, ["j2"])).toBe(true);
+        expect(game.getBrickComputer).not.toHaveBeenCalled();
+    });
+
     it("keeps what it had when a read fails", async () => {
         game.getBrickComputer.mockResolvedValueOnce(computer({ machine: "working", job: runningJob }));
         await loadBrickComputer(BRICK);
@@ -85,6 +136,66 @@ describe("the Bricks' computers store (#2000)", () => {
         expect(await brickComputerAction(BRICK, "fill-details")).toBe(false);
         expect(game.getBrickComputer).toHaveBeenCalledTimes(1);
         warn.mockRestore();
+    });
+
+    describe("the honest check before a take over", () => {
+        const refused = (reason: string) => Object.assign(new Error("refused"), { status: 409, reason });
+        const waitingForYou = { ...runningJob, status: "waiting", control: "person" };
+
+        it("takes over, takes over anyway and restarts through the calls Orbit knows, and reads the computer again each time", async () => {
+            game.brickComputerAction.mockResolvedValue({ job: waitingForYou });
+            game.getBrickComputer.mockResolvedValue(computer({ machine: "working", job: waitingForYou }));
+            expect(await brickTakeOver(BRICK, "take-over")).toBe("ok");
+            expect(await brickTakeOver(BRICK, "take-over-anyway")).toBe("ok");
+            expect(await brickTakeOver(BRICK, "restart")).toBe("ok");
+            expect(game.brickComputerAction.mock.calls.map((call) => call[1])).toEqual([
+                "take-over",
+                "take-over-anyway",
+                "restart",
+            ]);
+            expect(game.getBrickComputer).toHaveBeenCalledTimes(3);
+        });
+
+        it("a program still running is the check asking, not a failure: the page is read again and shows the question", async () => {
+            game.brickComputerAction.mockRejectedValue(refused("still_running"));
+            game.getBrickComputer.mockResolvedValue(
+                computer({ machine: "working", job: waitingForYou, check: { state: "blocked", restartOffered: true } })
+            );
+            const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+            expect(await brickTakeOver(BRICK, "take-over")).toBe("still-running");
+            expect(brickComputerOf(BRICK)?.check).toEqual({ state: "blocked", restartOffered: true });
+            warn.mockRestore();
+        });
+
+        it("a computer that could not be made ready is told apart from any other failure", async () => {
+            const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+            game.getBrickComputer.mockResolvedValue(computer());
+            game.brickComputerAction.mockRejectedValue(refused("not_secured"));
+            expect(await brickTakeOver(BRICK, "take-over")).toBe("not-ready");
+            game.brickComputerAction.mockRejectedValue(refused("not_offered"));
+            expect(await brickTakeOver(BRICK, "restart")).toBe("failed");
+            game.brickComputerAction.mockRejectedValue(new Error("Orbit did not answer in time"));
+            expect(await brickTakeOver(BRICK, "take-over")).toBe("failed");
+            game.brickComputerAction.mockResolvedValue({ nothing: "useful" });
+            expect(await brickTakeOver(BRICK, "take-over")).toBe("failed");
+            warn.mockRestore();
+        });
+
+        it("a computer with more than one job on it (Orbit's 409 shared) gets its own result, not the generic failure, and the page is read again", async () => {
+            const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+            game.getBrickComputer.mockResolvedValue(computer());
+            game.getBrickComputer.mockClear();
+            game.brickComputerAction.mockRejectedValue(refused("shared"));
+            expect(await brickTakeOver(BRICK, "take-over")).toBe("shared");
+            expect(await brickTakeOver(BRICK, "take-over-anyway")).toBe("shared");
+            expect(game.getBrickComputer).toHaveBeenCalledTimes(2);
+            // only a 409 says it: the same word with another status is still a failure
+            game.brickComputerAction.mockRejectedValue(
+                Object.assign(new Error("refused"), { status: 400, reason: "shared" })
+            );
+            expect(await brickTakeOver(BRICK, "take-over")).toBe("failed");
+            warn.mockRestore();
+        });
     });
 
     it("follows quickly while a job runs, slowly when idle, and stops when asked", async () => {
@@ -226,7 +337,7 @@ describe("the Bricks' computers store (#2000)", () => {
             game.getBrickComputer.mockReturnValueOnce(poll.promise);
             const reading = loadBrickComputer(OTHER);
             game.brickComputerAction.mockResolvedValue(computer({ machine: "resting", job: null }));
-            expect(await brickComputerAction(OTHER, "stop")).toBe(true);
+            expect(await brickComputerAction(OTHER, "stop", undefined, ["j1"])).toBe(true);
             expect(brickComputerOf(OTHER)?.job).toBeNull();
             // The read, sent before the tap, now answers with the job still running
             poll.settle(computer({ machine: "working", job: runningJob }));
@@ -251,7 +362,7 @@ describe("the Bricks' computers store (#2000)", () => {
         it("shows a read that was sent after a tap even when the tap's answer comes last", async () => {
             const tap = later<unknown>();
             game.brickComputerAction.mockReturnValueOnce(tap.promise);
-            const tapping = brickComputerAction(OTHER, "stop");
+            const tapping = brickComputerAction(OTHER, "stop", undefined, ["j1"]);
             game.getBrickComputer.mockResolvedValueOnce(computer({ machine: "working", job: runningJob }));
             await loadBrickComputer(OTHER);
             expect(brickComputerOf(OTHER)?.machine).toBe("working");
@@ -266,7 +377,7 @@ describe("the Bricks' computers store (#2000)", () => {
             await loadBrickComputer(OTHER);
             expect(brickComputerOf(OTHER)?.machine).toBe("working");
             game.brickComputerAction.mockResolvedValue(computer({ machine: "resting", job: null }));
-            await brickComputerAction(OTHER, "stop");
+            await brickComputerAction(OTHER, "stop", undefined, ["j1"]);
             expect(brickComputerOf(OTHER)?.machine).toBe("resting");
         });
 

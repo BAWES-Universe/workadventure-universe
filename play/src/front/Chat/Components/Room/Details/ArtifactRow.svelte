@@ -5,6 +5,7 @@
     import type { ArtifactChat, ChatArtifact } from "../../../../Artifacts/ArtifactApi";
     import { artifactBadge, artifactKindName } from "../../../../Artifacts/artifactBadge";
     import { artifactKindOf } from "../../../../Artifacts/artifactCard";
+    import { publishLineOf } from "../../../../Artifacts/publishState";
     import { openArtifactFromCard } from "../../../../Artifacts/openArtifact";
     import { sentLabel } from "./SharedItems";
 
@@ -20,14 +21,35 @@
 
     $: kind = artifactKindOf(artifact.kind);
     $: badge = artifactBadge(kind, $LL);
-    $: details = [
-        showMaker ? $LL.chat.artifacts.by({ maker: artifact.makerName }) : artifactKindName(kind, $LL),
-        $LL.chat.artifacts.versionRow({ version: artifact.version }),
-        artifact.yours ? undefined : artifact.owner?.name ?? undefined,
-        sentLabel(new Date(artifact.updatedAt), $locale),
-    ]
-        .filter(Boolean)
-        .join(" · ");
+    // Your artifacts say who sees each one (Publish round 2): "By Scout · Published · Unpublished changes", "By Scout · Just you"
+    $: publishKind = showMaker
+        ? publishLineOf({
+              openScope: artifact.openScope,
+              published: artifact.published,
+              followsLatest: artifact.followsLatest,
+              version: artifact.version,
+          })
+        : undefined;
+    $: publishText =
+        publishKind === "justYou"
+            ? $LL.chat.artifacts.justYou()
+            : publishKind === "live"
+            ? $LL.chat.artifacts.liveLink()
+            : publishKind === "notPublished"
+            ? $LL.chat.artifacts.notPublishedShort()
+            : publishKind === "published" || publishKind === "publishedChanges"
+            ? $LL.chat.artifacts.tagPublished()
+            : $LL.chat.artifacts.openChat();
+    $: details = showMaker
+        ? [$LL.chat.artifacts.by({ maker: artifact.makerName }), publishText].join(" · ")
+        : [
+              artifactKindName(kind, $LL),
+              $LL.chat.artifacts.versionRow({ version: artifact.version }),
+              artifact.yours ? undefined : artifact.owner?.name ?? undefined,
+              sentLabel(new Date(artifact.updatedAt), $locale),
+          ]
+              .filter(Boolean)
+              .join(" · ");
     $: isOpen = $coWebsites.some(
         (coWebsite) => coWebsite instanceof ArtifactCoWebsite && coWebsite.artifactId === artifact.id
     );
@@ -56,7 +78,12 @@
     </span>
     <span class="flex min-w-0 flex-1 flex-col">
         <span class="truncate text-sm text-white/90">{artifact.title}</span>
-        <span class="truncate text-[11px] text-white/45">{details}</span>
+        <span class="truncate text-[11px] text-white/45" data-testid="chatArtifactLine"
+            >{details}{#if publishKind === "publishedChanges"}&nbsp;·&nbsp;<span
+                    class="dot"
+                    aria-hidden="true"
+                />{$LL.chat.artifacts.unpublishedChanges()}{/if}</span
+        >
     </span>
 </button>
 
@@ -72,6 +99,15 @@
     .artifact-row.open {
         background: rgba(134, 41, 252, 0.16);
         border-color: rgba(167, 139, 250, 0.45);
+    }
+    .dot {
+        display: inline-block;
+        width: 7px;
+        height: 7px;
+        margin-inline-end: 5px;
+        border-radius: 50%;
+        background: #fbbf24;
+        vertical-align: 1px;
     }
     .artifact-row:focus-visible {
         outline: 2px solid rgba(196, 181, 253, 0.9);

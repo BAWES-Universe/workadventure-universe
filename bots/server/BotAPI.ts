@@ -16,11 +16,14 @@ import { MCPConnector } from '../mcp/MCPConnector';
 import { BotBusyError, BotCannotCallError, BotUnavailableError } from '../utils/summonErrors';
 import { helloSourceOf, typedVoiceName, type HelloSource, type VoiceHello } from '../voice/VoiceHello';
 import { buildVoiceHello } from '../voice/VoiceHelloWiring';
+import { LoadMeter } from '../services/filereading/LoadMeter';
 import { GuestBrickService, GUEST_FILES_MAX, isGuestBrickId, readCarriedLines, readCarriedPart } from './GuestBrickService';
 import { buildCarryCopy, buildGuestBrickMedia, CarryNotNowError, copyCarriedMedia, type CarryCopy } from './GuestBrickMedia';
 import type { CarriedPart, GuestChatNote } from '../matrix/MatrixDmBridge';
 
 /** The id the game makes for a guest at their first visit (a uuid): a member's token names an email or an account instead. */
+/** The name a caller gives its own call (a UUID, as the game makes it): short, and only characters a space name can hold once encoded */
+const isCallId = (value: unknown): value is string => typeof value === 'string' && /^[0-9a-zA-Z_-]{8,64}$/.test(value);
 const GUEST_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export interface BotAPIRequest extends Request {
@@ -296,13 +299,19 @@ function sameRoomAddress(a: string, b: string): boolean {
 }
 
 /**
- * Whether a bot save puts the bot on a person's own AI key it isn't on yet (a ref starting "key-", #374). Orbit judges that by
- * who is saving (only the key's owner, who made the bot, in a universe the key is lent to), and the admin token is nobody,
- * so such a save goes with the person's own session. Every other save keeps the admin token, as before.
+ * Whether a bot save puts one of the person's own keys to work: a new "Runs on" key (a ref starting "key-"), or a Vision pick of
+ * "Another model" (a key too). Those are judged by who is saving, so they go to Orbit with the person's session; every other
+ * save keeps going with the admin token, as it always has.
  */
-export function putsBotOnPersonalKey(existing: BotConfiguration, updates: Partial<BotConfiguration>): boolean {
+export function changesPersonalKey(existing: BotConfiguration, updates: Partial<BotConfiguration>): boolean {
     const ref = updates.aiProviderRef;
-    return typeof ref === 'string' && ref.startsWith('key-') && ref !== existing.aiProviderRef;
+    if (typeof ref === 'string' && ref.startsWith('key-') && ref !== existing.aiProviderRef) return true;
+    const vision = updates.behaviorConfig?.vision;
+    if (vision && typeof vision === 'object' && vision.choice === 'another') {
+        const before = existing.behaviorConfig?.vision;
+        return !(before && before.choice === 'another' && before.keyId === vision.keyId && before.model === vision.model);
+    }
+    return false;
 }
 
 export class BotAPI {
@@ -454,6 +463,11 @@ export class BotAPI {
             res.json({ status: 'ok', timestamp: new Date().toISOString() });
         });
         
+        // How the bot server is holding up while it reads files (the operator's view; counts and timings only, nothing of a file or a person)
+        this.app.get('/api/file-reading/stats', requireOperator, (req, res) => {
+            res.json(LoadMeter.shared().snapshot(req.query.reset === '1'));
+        });
+
         // Debug endpoint to check environment variables
         this.app.get('/api/debug/env', (req, res) => {
             res.json({
@@ -664,9 +678,13 @@ export class BotAPI {
         this.app.post('/api/bots/:botId/call', identifySummoner, async (req: BotAPIRequest, res: Response) => {
             try {
                 const { botId } = req.params;
-                const { playerUuid } = req.body ?? {};
+                const { playerUuid, callId } = req.body ?? {};
                 if (!playerUuid || typeof playerUuid !== 'string') {
                     res.status(400).json({ error: 'Missing required field: playerUuid' });
+                    return;
+                }
+                if (callId !== undefined && !isCallId(callId)) {
+                    res.status(400).json({ error: 'callId is not one a call can carry' });
                     return;
                 }
                 if (req.sessionUuid !== playerUuid && req.gameIdentifier !== playerUuid) {
@@ -694,7 +712,7 @@ export class BotAPI {
                     return;
                 }
 
-                const call = await this.botManager.startCall(botId, playerUuid);
+                const call = await this.botManager.startCall(botId, playerUuid, callId);
                 res.json({ botId, started: true, spaceName: call.spaceName });
             } catch (error: any) {
                 if (error instanceof BotCannotCallError) {
@@ -714,16 +732,20 @@ export class BotAPI {
         this.app.post('/api/bots/:botId/call/end', identifySummoner, async (req: BotAPIRequest, res: Response) => {
             try {
                 const { botId } = req.params;
-                const { playerUuid } = req.body ?? {};
+                const { playerUuid, callId } = req.body ?? {};
                 if (!playerUuid || typeof playerUuid !== 'string') {
                     res.status(400).json({ error: 'Missing required field: playerUuid' });
+                    return;
+                }
+                if (callId !== undefined && !isCallId(callId)) {
+                    res.status(400).json({ error: 'callId is not one a call can carry' });
                     return;
                 }
                 if (req.sessionUuid !== playerUuid && req.gameIdentifier !== playerUuid) {
                     res.status(403).json({ error: 'You can only end your own call', code: 'not_you' });
                     return;
                 }
-                res.json({ botId, ended: await this.botManager.endCall(botId, playerUuid) });
+                res.json({ botId, ended: await this.botManager.endCall(botId, playerUuid, callId) });
             } catch (error: any) {
                 console.error('[BotAPI] Error ending a call:', error);
                 res.status(500).json({ error: 'The call could not be ended', code: 'failed' });
@@ -1596,11 +1618,13 @@ export class BotAPI {
                     }
                 }
                 
-                const actingSession = putsBotOnPersonalKey(existingConfig, updatesToApply) ? req.sessionToken : undefined;
+                // Orbit only lets a person put their own key on a bot (or pick their own key for its images), and the
+                // admin token is nobody. So when this save changes one of those, it goes with the person's session.
+                const actingSession = changesPersonalKey(existingConfig, updatesToApply) ? req.sessionToken : undefined;
                 try {
                     await this.adminApiService.saveBotConfiguration(finalConfigToSave, actingSession);
                 } catch (error) {
-                    // Orbit said why it refused (a key that isn't theirs or isn't lent here): pass it on instead of a bare 500
+                    // Orbit says why it refused (a key that isn't theirs, a model that can't see images): pass it on, don't hide it
                     if (error instanceof BotConfigRefused) {
                         res.status(400).json({ error: error.message });
                         return;
