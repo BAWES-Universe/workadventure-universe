@@ -36,6 +36,16 @@ beforeEach(() => {
 });
 
 describe('BotManager calls', () => {
+    it('finds the live call of an account with a bot, for their direct messages with it', async () => {
+        const { manager } = setup();
+        const { spaceName } = await manager.startCall('b1', 'uuid-1', undefined, 'account-1');
+        expect(manager.callOf('b1', 'account-1')?.spaceName).toBe(spaceName);
+        expect(manager.callOf('b1', 'account-2')).toBeUndefined();
+        expect(manager.callOf('b2', 'account-1')).toBeUndefined();
+        await manager.endCall('b1', 'uuid-1');
+        expect(manager.callOf('b1', 'account-1')).toBeUndefined();
+    });
+
     it('opens a call-only connection and joins a private space made for this caller and bot', async () => {
         const { manager, build, clients } = setup();
         const { spaceName } = await manager.startCall('b1', 'uuid-1');

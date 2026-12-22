@@ -1,4 +1,5 @@
 import { createHash } from 'crypto';
+import { CALL_SPOKEN_KEY, callSpokenOf } from '../../libs/shared-utils/src/Space/callSpaceName';
 import { isOurFileAddress, ourFetch } from '../services/OurAddresses';
 import axios from 'axios';
 import * as Sentry from '@sentry/node';
@@ -1010,7 +1011,11 @@ export class MatrixDmBridge implements MatrixEventHandler {
                     words = SOMEONE_JOINED_REVIEW_LINE;
                     keep = reply.keepWarning ? (eventId?: string) => reply.keepWarning?.(SOMEONE_JOINED_REVIEW_LINE, eventId) : undefined;
                 }
-                const sent = await this.say(botId, () => this.client.sendText(botUserId, roomId, words));
+                const sent = await this.say(botId, () =>
+                    reply.spokenInCall
+                        ? this.client.sendMessage(botUserId, roomId, { msgtype: 'm.text', body: words, [CALL_SPOKEN_KEY]: { v: 1 } })
+                        : this.client.sendText(botUserId, roomId, words)
+                );
                 if (!sent) return;
                 // The id Matrix gave the event: the job this reply names is confirmed (and a control question counted as asked) by that event, as in an ordinary reply
                 keep?.(typeof sent === 'string' ? sent : undefined);
@@ -2910,7 +2915,10 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 throw error;
             }
             paidBegun = true;
+            // A line the person said in a call, sent by their game into this chat (#2004)
+            const spokenTurn = catchUp ? undefined : callSpokenOf(content[CALL_SPOKEN_KEY])?.turnId;
             const reply = await this.deps.reply(botId, person, text, attachments, {
+                ...(spokenTurn ? { spoken: { turnId: spokenTurn, words: String(content.body ?? '') } } : {}),
                 roomId: event.room_id,
                 ...(event.event_id ? { eventId: event.event_id } : {}),
                 // The moment of consent a start key carries (GPT's seventh and eighth notes, A2): the event's own time, and nothing else. An event with no time of its own, or one kept for a
@@ -3072,6 +3080,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
             // carries only picture references, never a word or a note field
             const reportsHere = reports.length > 0 && this.stillTheirs(event.room_id, botUserId, person.matrixUserId) ? reports : [];
             const reportField = reportsHere.length > 0 ? { [BRICK_REPORTS_KEY]: reportsHere } : {};
+            // Said in the person's call: the mic mark shows beside it (#2004)
+            const spokenField = reply.spokenInCall ? { [CALL_SPOKEN_KEY]: { v: 1 } } : {};
             if (reply.roomLink && reply.text) {
                 // A reply that names the bot's room carries it, so the game shows a card to go there.
                 wordsEvent = await out.sendMessage(botUserId, event.room_id, {
@@ -3080,16 +3090,17 @@ export class MatrixDmBridge implements MatrixEventHandler {
                     [ROOM_LINK_KEY]: reply.roomLink,
                     ...cardsField,
                     ...reportField,
+                    ...spokenField,
                 });
             } else if (reply.text && reply.ideas) {
                 // A Brick's fixed "what I can do": the game shows its ideas to tap with it (#1995)
-                wordsEvent = await out.sendMessage(botUserId, event.room_id, { msgtype: 'm.text', body: reply.text, [BRICK_IDEAS_KEY]: true, ...cardsField, ...reportField });
+                wordsEvent = await out.sendMessage(botUserId, event.room_id, { msgtype: 'm.text', body: reply.text, [BRICK_IDEAS_KEY]: true, ...cardsField, ...reportField, ...spokenField });
             } else if (reply.text && reply.bricks?.some((note) => note.kind === 'made')) {
                 // The Bricks this reply made: the game shows a line for each, one tap from its chat (#1996)
                 const made = reply.bricks.flatMap((note) => (note.kind === 'made' ? [{ id: note.id, name: note.name, line: note.line, look: note.look, made: note.made }] : []));
-                wordsEvent = await out.sendMessage(botUserId, event.room_id, { msgtype: 'm.text', body: reply.text, [BRICK_MADE_KEY]: made, ...cardsField, ...reportField });
-            } else if (reply.text && (reportsHere.length > 0 || cardsField[REPLY_BLOCKS_FIELD])) {
-                wordsEvent = await out.sendMessage(botUserId, event.room_id, { msgtype: 'm.text', body: reply.text, ...cardsField, ...reportField });
+                wordsEvent = await out.sendMessage(botUserId, event.room_id, { msgtype: 'm.text', body: reply.text, [BRICK_MADE_KEY]: made, ...cardsField, ...reportField, ...spokenField });
+            } else if (reply.text && (reportsHere.length > 0 || cardsField[REPLY_BLOCKS_FIELD] || reply.spokenInCall)) {
+                wordsEvent = await out.sendMessage(botUserId, event.room_id, { msgtype: 'm.text', body: reply.text, ...cardsField, ...reportField, ...spokenField });
             } else if (reply.text) {
                 wordsEvent = await out.sendText(botUserId, event.room_id, reply.text);
             }

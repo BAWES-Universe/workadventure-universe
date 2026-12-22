@@ -53,6 +53,8 @@ export interface BotInstance {
 interface LiveCall {
     client: BotClient;
     spaceName: string;
+    /** The account that called, as Orbit verified it: the person's direct messages with the bot find their call by it. */
+    account?: string;
     /** Which call this is, as its caller named it when it asked (the space's name carries it): an end request for another call leaves it alone. */
     callId: string;
     /** Hangs the call up if its caller never joins the space; cleared when they do, or when the call ends. */
@@ -1253,7 +1255,15 @@ export class BotManager {
         }
     }
 
-    async startCall(botId: string, callerUuid: string, callId?: string): Promise<{ spaceName: string }> {
+    /** The live call this account has with this bot, if any. */
+    callOf(botId: string, account: string): { client: BotClient; spaceName: string } | undefined {
+        for (const [key, call] of this.calls) {
+            if (call.account === account && key.startsWith(callKey(botId, ''))) return call;
+        }
+        return undefined;
+    }
+
+    async startCall(botId: string, callerUuid: string, callId?: string, account?: string): Promise<{ spaceName: string }> {
         const key = callKey(botId, callerUuid);
         // Registered at once, before anything is awaited: a hang-up or a newer start cancels it
         const starting: { cancelled: boolean; callId?: string } = { cancelled: false, callId };
@@ -1264,7 +1274,10 @@ export class BotManager {
         if (starting.cancelled) throw new BotUnavailableError('The call was ended before it started');
         const cancelledError = () => new BotUnavailableError('The call was ended before it started');
         try {
-            return await this.startCallSetUp(botId, callerUuid, key, starting, cancelledError, callId ?? randomUUID());
+            const started = await this.startCallSetUp(botId, callerUuid, key, starting, cancelledError, callId ?? randomUUID());
+            const call = this.calls.get(key);
+            if (call?.spaceName === started.spaceName) call.account = account;
+            return started;
         } finally {
             if (this.startingCalls.get(key) === starting) this.startingCalls.delete(key);
         }

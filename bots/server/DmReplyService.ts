@@ -13,7 +13,7 @@ import { hideSecrets } from './hideSecretsInChat';
 import type { GitHubAccessCard } from '../mcp/GitHubAccessCard';
 import { BaseBehavior } from '../behaviors/BaseBehavior';
 import { BotClient } from '../client/BotClient';
-import { parseEmotionsFromResponse, appendStreamedChunk } from '../ai/EmotionParser';
+import { parseEmotionsFromResponse, appendStreamedChunk, moodOf } from '../ai/EmotionParser';
 import { cardTextsOf, wholeReplyOf, cardsForReply, shieldCards, type PendingCards, type ReplyCardsToSend } from '../ai/ReplyCards';
 import { rememberAskedNewJob, rememberComputerOffer } from '../ai/ComputerRequest';
 import { ROOM_CARD_MARK } from '../ai/AIService';
@@ -130,6 +130,10 @@ export interface DmAttachment {
 }
 
 export interface DmReplyHooks {
+    /** This message was made from words the person said in a call: the stretch of speech it came from. */
+    spoken?: { turnId: string; words: string };
+    /** A later message of the person's is being answered together with this one. */
+    onMoreWords?: () => void;
     /** Text the bot says before it runs a tool ("Let me look that up"), sent as its own message like a bubble. */
     /** `fromReview` is true when the reply so far was made from a file review's notes (the person's own file material): the chat sends it only while the room is still theirs alone. */
     onInterimMessage?: (text: string, fromReview?: boolean) => Promise<void>;
@@ -165,6 +169,10 @@ export interface DmReplyHooks {
 
 export interface DmReply {
     text: string;
+    /** How the bot feels as it says this (#1667), for the face on the call bar. */
+    mood?: string;
+    /** It was said in the person's live call: the chat shows the mic mark beside it. */
+    spokenInCall?: boolean;
     /** Media the bot's tools produced, to send after the text. */
     media: PendingMedia[];
     /** The AI provider failed on this message, so there is no answer; the person can send it again. */
@@ -251,7 +259,7 @@ const MAX_LAST_FILES = 500;
 export class DmReplyService extends BaseBehavior {
     private queues = new Map<string, Promise<unknown>>();
     /** Per chat, the words that wait behind the answer in progress, to be answered together once it is done. */
-    private waiting = new Map<string, { texts: string[]; pointed: string[]; note: boolean; starter: boolean; answer: Promise<DmReply | null> }>();
+    private waiting = new Map<string, { texts: string[]; pointed: string[]; note: boolean; starter: boolean; answer: Promise<DmReply | null>; moreWords?: () => void }>();
     /**
      * What a model reads of the files a guest sent the Brick for guests (plan v3 section 5): the same reading every bot does (the
      * text of each file, then the pictures for a model that sees them), from bytes the caller already read and checked. Nothing
@@ -366,6 +374,7 @@ export class DmReplyService extends BaseBehavior {
         // Nor a "Start a new job" they tapped: its title, its event and its fresh start belong to that one reply, and words typed beside it are answered on their own
         if (waiting && attachments.length === 0 && waiting.note === !!hooks.note && !hooks.namesFile && !waiting.starter && !hooks.starter && !hooks.makeOffered && !hooks.connectedApp && !hooks.newJobAsked) {
             waiting.texts.push(text);
+            waiting.moreWords?.();
             // A card replied to in a message that waits is pointed at by the one answer that covers it (game #1781)
             waiting.pointed.push(...(hooks.pointedArtifactIds ?? []));
             return waiting.answer.then((reply) => ({
@@ -375,8 +384,9 @@ export class DmReplyService extends BaseBehavior {
             }));
         }
         const previous = this.queues.get(key);
-        const batch = { texts: [text], pointed: [...(hooks.pointedArtifactIds ?? [])], note: !!hooks.note, starter: !!hooks.starter || !!hooks.makeOffered || !!hooks.connectedApp || !!hooks.newJobAsked } as {
+        const batch = { texts: [text], pointed: [...(hooks.pointedArtifactIds ?? [])], note: !!hooks.note, starter: !!hooks.starter || !!hooks.makeOffered || !!hooks.connectedApp || !!hooks.newJobAsked, moreWords: hooks.onMoreWords } as {
             texts: string[];
+            moreWords?: () => void;
             pointed: string[];
             note: boolean;
             starter: boolean;
@@ -798,12 +808,14 @@ export class DmReplyService extends BaseBehavior {
         }
 
         let replyText = '';
+        let replyMood: string | undefined;
         let askedForRoom = false;
         // A failure past the stream still stops the line, so it never spins on
         try {
             const responseTime = latency || Date.now() - startTime;
             const parsed = parseEmotionsFromResponse(fullMessage);
             replyText = parsed.cleanedResponse;
+            replyMood = moodOf(parsed.emotions);
             memory.updateEmotionsFromAI(
                 botId,
                 playerId,
@@ -984,6 +996,7 @@ export class DmReplyService extends BaseBehavior {
         if (replyText.trim()) silent.keyFailure?.noticeFailed?.();
         return {
             text: replyText,
+            ...(replyMood ? { mood: replyMood } : {}),
             media,
             newJobDelivered: () => {
                 if (newJob?.ask && askedLine) rememberAskedNewJob(askedLine, hooks.roomId, newJob.title);

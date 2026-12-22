@@ -101,6 +101,19 @@ describe('MatrixDmBridge', () => {
         bridge = new MatrixDmBridge(config, client as never, deps);
     });
 
+    it('passes on which stretch of a call a line was said in, and marks the answer that was said there (#2004)', async () => {
+        await bridge.onEvent(invite());
+        deps.reply.mockResolvedValue({ text: 'It is 3 pm.', media: [], spokenInCall: true });
+        await bridge.onEvent({ ...message('what time is it'), content: { msgtype: 'm.text', body: 'what time is it', 'universe.spoken': { v: 1, turnId: 't1' } } });
+        expect(deps.reply.mock.calls[0][4].spoken).toEqual({ turnId: 't1', words: 'what time is it' });
+        expect(client.sendMessage.mock.calls.map((call: any[]) => call[2])).toContainEqual({ msgtype: 'm.text', body: 'It is 3 pm.', 'universe.spoken': { v: 1 } });
+        deps.reply.mockClear();
+        deps.reply.mockResolvedValue({ text: 'Typed back.', media: [] });
+        await bridge.onEvent(message('typed'));
+        expect(deps.reply.mock.calls[0][4].spoken).toBeUndefined();
+        expect(client.sendText).toHaveBeenCalledWith(BOT_USER, ROOM, 'Typed back.');
+    });
+
     it('shows the fixed reply limit card instead of an answer, and does not try the message again (#1159)', async () => {
         await bridge.onEvent(invite());
         deps.reply.mockResolvedValue({ text: '', media: [], replyLimit: { limit: 'universe-ai', resetsAt: '2026-10-27T20:20:00.000Z', who: 'member' } });

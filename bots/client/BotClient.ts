@@ -3325,6 +3325,35 @@ export class BotClient {
         this.onCallJoined?.(spaceName);
     }
 
+    /**
+     * Whether this call's voice heard the caller say exactly these words, as that stretch of speech. Answers true once for
+     * each stretch: it is how a line in their direct messages is known to have been said in the call.
+     */
+    heardInCall(spaceName: string, turnId: string, words: string): boolean {
+        const caller = this.callerIds.get(spaceName);
+        return !!caller && this.voice?.acceptSpoken(spaceName, caller, turnId, words) === 'new';
+    }
+
+    /**
+     * A reply to the caller's direct message that belongs to the live call: it is said in the call, with its mood beside the
+     * bot's face. The words also go into the call's space, which only the two of them are in. Undefined with nobody calling.
+     */
+    startCallReply(spaceName: string): { moreWords(): void; say(text: string, mood?: string): boolean } | undefined {
+        const caller = this.callerIds.get(spaceName);
+        if (!caller) return undefined;
+        const responseId = `bot-${this.config.botId}-player-${BotClient.playerIdOf(caller)}-call-${uuidv4()}`;
+        this.speech?.begin(responseId);
+        return {
+            moreWords: () => this.speech?.restart(responseId),
+            say: (text, mood) => {
+                if (!this.spaces.has(spaceName) || !this.speech) return false;
+                // Sending the finished reply is what has it said (see sendStreamMessage)
+                this.sendStreamMessage(spaceName, responseId, '', true, text, false, undefined, undefined, undefined, mood);
+                return true;
+            },
+        };
+    }
+
     /** The call is over: the bot leaves its space and closes its connection. Never throws. */
     async endCall(spaceName: string): Promise<void> {
         try {

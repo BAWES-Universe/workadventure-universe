@@ -21,6 +21,7 @@ import { brickChangedEverywhere, listenForBrickChanges } from './brickChanges';
 import { BrickRunner } from './BrickRunner';
 import { ComputerReports } from './ComputerReports';
 import { movementLogger } from '../utils/MovementLogger';
+import { sayingCallReplies } from './CallReplies';
 import { DmReplyService, instructionsFor, type DmRoomLink } from './DmReplyService';
 import { ModelTaskRunner } from './BrickTaskModel';
 import { TaskApps } from './BrickTaskApps';
@@ -332,7 +333,8 @@ async function setupMatrix(): Promise<void> {
         readyApps: (botId, userUuid) => adminApiService.claimReadyAppAsks(botId, userUuid),
         confirmReadyApps: (botId, userUuid, keys) => adminApiService.confirmReadyAppAsks(botId, userUuid, keys),
         releaseReadyApps: (botId, userUuid, keys) => adminApiService.releaseReadyAppAsks(botId, userUuid, keys),
-        reply: (botId, person, text, attachments, hooks) => dmReplyService.reply(botId, person, text, attachments, hooks),
+        // A line said in a live call is answered out loud there too (#2004)
+        reply: sayingCallReplies(botManager, (botId, person, text, attachments, hooks) => dmReplyService.reply(botId, person, text, attachments, hooks)),
         rooms: botRegistry,
         uploadAttachment,
         noteHearing: (noteHearing = sharedNoteHearing(adminApiService)) ?? undefined,

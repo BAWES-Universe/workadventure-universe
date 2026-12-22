@@ -110,6 +110,12 @@ export class BotSpeech {
         if (!this.started.has(responseId)) remember(this.started, responseId, this.now());
     }
 
+    /** The reply now covers words said after it began (several messages answered together): talking is judged from here. */
+    restart(responseId: string): void {
+        this.started.delete(responseId);
+        this.begin(responseId);
+    }
+
     /** A tool round or a retry is under way for this person's turn: whatever finishes meanwhile is chat only. */
     hold(spaceName: string, playerId: number): void {
         this.held.add(`${spaceName}\n${playerId}`);

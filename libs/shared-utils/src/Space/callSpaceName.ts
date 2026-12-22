@@ -50,3 +50,17 @@ export function parseCallSpaceName(spaceName: string): CallSpaceParts | undefine
 
 /** What a bot's sign-in token calls it: the id of a bot is what comes after this. */
 export const BOT_IDENTIFIER_PREFIX = "bot-";
+
+/**
+ * The field a chat message carries when it is a line of a call, so the chat shows the mic mark beside it. The caller's own
+ * line names the stretch of speech it was made from (`turnId`), which is how the bot server knows to say the answer out loud.
+ */
+export const CALL_SPOKEN_KEY = "universe.spoken";
+
+/** The field's value on a line of a call, or undefined when the message is not one. */
+export function callSpokenOf(value: unknown): { turnId?: string } | undefined {
+    if (!value || typeof value !== "object") return undefined;
+    const { v, turnId } = value as { v?: unknown; turnId?: unknown };
+    if (v !== 1) return undefined;
+    return typeof turnId === "string" && turnId !== "" && turnId.length <= 200 ? { turnId } : {};
+}
