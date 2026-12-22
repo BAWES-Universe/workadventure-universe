@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { keepAllowlisted, reportFailure, setFailureSender } from "../src/ReportFailure";
+import { failureCode, keepAllowlisted, reportFailure, setFailureSender } from "../src/ReportFailure";
 
 describe("the report of one of our own failures", () => {
     it("sends the place, a code and our frames, never the error's words, once in ten minutes", () => {
@@ -30,5 +30,32 @@ describe("the report of one of our own failures", () => {
             contexts: {},
         });
         expect(keepAllowlisted({ breadcrumbs: [1] })).toEqual({ breadcrumbs: [1] });
+    });
+
+    it("removes what a request put on the event: its address, who asked and their room", () => {
+        const event = {
+            tags: { report: "allowlisted", area: "a", userUuid: "sara@example.com", roomId: "r" },
+            transaction: "GET /user/sara@example.com",
+            server_name: "host",
+        };
+        expect(keepAllowlisted(event)).toEqual({
+            tags: { report: "allowlisted", area: "a" },
+            extra: { heldSinceLast: 0 },
+            contexts: {},
+        });
+    });
+
+    it("takes no frame from a message, even one changed after the stack was read, and no key as a code", () => {
+        const send = vi.fn();
+        setFailureSender(send);
+        const error = new Error("refused\n    at sara@example.com (secret:1:1)");
+        const read = error.stack;
+        error.message = "refused";
+        expect(read).toContain("secret:1:1");
+        reportFailure("back/Test", "Frames", error);
+        const [sent] = send.mock.calls[0] as [Error];
+        expect(sent.stack).not.toContain("secret:1:1");
+        expect(failureCode({ code: "sk-live-abc123", name: "Error" })).toBe("Error");
+        expect(failureCode({ code: "ERR_BAD_REQUEST", response: { status: 404 } })).toBe("http_404");
     });
 });

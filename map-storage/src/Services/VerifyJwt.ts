@@ -39,7 +39,6 @@ export async function verifyJWT(req: Request, res: Response, next: NextFunction)
     } catch (err) {
         if (err instanceof z.ZodError) {
             console.error("Invalid Jwt format zodError", err.errors);
-            reportFailure("map-storage/Services/VerifyJwt", "Invalid Jwt format zodError", err);
             return await sendHtmlError(res, "Invalid JWT format", 400);
         }
         console.error("Forbidden", err);

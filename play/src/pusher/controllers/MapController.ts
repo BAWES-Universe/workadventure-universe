@@ -3,7 +3,6 @@ import { z } from "zod";
 import type { Request, Response } from "express";
 import { JsonWebTokenError } from "jsonwebtoken";
 import Debug from "debug";
-import { reportFailure } from "@workadventure/shared-utils";
 import { DISABLE_ANONYMOUS } from "../enums/EnvironmentVariable";
 import { adminService } from "../services/AdminService";
 import { validateQuery } from "../services/QueryValidator";
@@ -85,7 +84,6 @@ export class MapController extends BaseHttpController {
             } catch (error) {
                 if (error instanceof JsonWebTokenError) {
                     console.warn("Invalid token received", error);
-                    reportFailure("play/pusher/controllers/MapController", "Invalid token received", error);
                     res.status(401);
                     res.send("The Token is invalid");
                     return;

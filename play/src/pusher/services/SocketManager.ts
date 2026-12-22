@@ -1933,11 +1933,12 @@ export class SocketManager implements ZoneEventListener {
                 `No member found for uuid ${getMemberQuery.uuid}. Probably the user doesn’t exist in the administration console`,
                 e
             );
-            reportFailure(
-                "play/pusher/services/SocketManager",
-                "No member found for uuid …. Probably the user doesn’t exist in the administrati…",
-                e
-            );
+            if ((e as { response?: { status?: number } }).response?.status !== 404)
+                reportFailure(
+                    "play/pusher/services/SocketManager",
+                    "No member found for uuid …. Probably the user doesn’t exist in the administrati…",
+                    e
+                );
             return undefined; // Ensure a value is returned in the catch block
         }
     }

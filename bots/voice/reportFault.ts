@@ -21,7 +21,7 @@ export function reportVoiceFault(fault: VoiceFault, now = Date.now()): void {
     if (last !== undefined && now - last < EVERY_MS) return;
     lastSent.set(fault, now);
     try {
-        Sentry.captureMessage(WHAT[fault], { level: 'error', fingerprint: ['voice-fault', fault], tags: { area: 'voice', code: fault } });
+        Sentry.captureMessage(WHAT[fault], { level: 'error', fingerprint: ['voice-fault', fault], tags: { area: 'voice', code: fault, report: 'allowlisted' } });
     } catch {
         // Telling Sentry never makes a failure worse
     }

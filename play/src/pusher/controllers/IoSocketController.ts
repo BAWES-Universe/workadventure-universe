@@ -135,11 +135,6 @@ export class IoSocketController {
                         data = jwtTokenManager.verifyAdminSocketToken(token);
                     } catch (e) {
                         console.error(`Admin socket access refused: ${describeError(e)}`);
-                        reportFailure(
-                            "play/pusher/controllers/IoSocketController",
-                            "Admin socket access refused: …",
-                            e
-                        );
                         ws.send(
                             JSON.stringify({
                                 type: "Error",
@@ -1083,11 +1078,12 @@ export class IoSocketController {
                                                         error.response?.status,
                                                         error.response?.data
                                                     );
-                                                    reportFailure(
-                                                        "play/pusher/controllers/IoSocketController",
-                                                        "Token refresh failed for access token: … with response =>",
-                                                        error
-                                                    );
+                                                    if (error.response?.data?.error !== "invalid_grant")
+                                                        reportFailure(
+                                                            "play/pusher/controllers/IoSocketController",
+                                                            "Token refresh failed for access token: … with response =>",
+                                                            error
+                                                        );
                                                 }
                                                 const answerMessage: AnswerMessage = {
                                                     id: message.message.queryMessage.id,

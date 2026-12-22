@@ -44,11 +44,12 @@ export class AdminVerifyDomainService implements VerifyDomainInterface {
                     `Invalid redirection URL. Domain provided is unknown. This might be a hacking attempt.`,
                     err
                 );
-                reportFailure(
-                    "play/pusher/services/verifyDomain/AdminVerifyDomainService",
-                    "Invalid redirection URL. Domain provided is unknown. This might be a hacking at…",
-                    err
-                );
+                if (!(err?.response?.status >= 400 && err.response.status < 500))
+                    reportFailure(
+                        "play/pusher/services/verifyDomain/AdminVerifyDomainService",
+                        "Invalid redirection URL. Domain provided is unknown. This might be a hacking at…",
+                        err
+                    );
                 return false;
             });
     }

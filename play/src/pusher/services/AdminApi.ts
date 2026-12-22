@@ -215,11 +215,6 @@ class AdminApi implements AdminInterface {
 
                     resolve(0);
                     console.warn(`Admin API server does not implement capabilities, default to basic capabilities`);
-                    reportFailure(
-                        "play/pusher/services/AdminApi",
-                        "Admin API server does not implement capabilities, default to basic capabilities",
-                        ex
-                    );
                     return;
                 }
 
@@ -231,6 +226,7 @@ class AdminApi implements AdminInterface {
                     );
 
                 warnIssued = true;
+                reportFailure("play/pusher/services/AdminApi", "Could not reach the Admin API server", ex);
 
                 setTimeout(() => {
                     queryCapabilities(resolve).catch((e) => {

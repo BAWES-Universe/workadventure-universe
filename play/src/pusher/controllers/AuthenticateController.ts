@@ -290,11 +290,12 @@ export class AuthenticateController extends BaseHttpController {
                         return { authToken, accessToken: refreshed.access_token, checked };
                     } catch (refreshErr) {
                         console.warn("OIDC silent refresh failed, forcing re-login", refreshErr);
-                        reportFailure(
-                            "play/pusher/controllers/AuthenticateController",
-                            "OIDC silent refresh failed, forcing re-login",
-                            refreshErr
-                        );
+                        if ((refreshErr as { error?: unknown }).error !== "invalid_grant")
+                            reportFailure(
+                                "play/pusher/controllers/AuthenticateController",
+                                "OIDC silent refresh failed, forcing re-login",
+                                refreshErr
+                            );
                         return null;
                     }
                 };

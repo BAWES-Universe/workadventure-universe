@@ -13,7 +13,6 @@ import { merge } from "lodash";
 import { applyFieldMask } from "protobuf-fieldmask";
 import { z } from "zod";
 import { Deferred } from "ts-deferred";
-import { reportFailure } from "@workadventure/shared-utils";
 import type { Socket } from "../services/SocketManager";
 import { forgetSpeakInvitation, recordSpeakInvitation } from "./MegaphoneRights";
 import type { EventProcessor } from "./EventProcessor";
@@ -109,11 +108,6 @@ export class SpaceToFrontDispatcher implements SpaceToFrontDispatcherInterface {
                         this.updateUser(updateSpaceUserMessage.user, updateSpaceUserMessage.updateMask);
                     } catch (err) {
                         console.warn("User not found, maybe left the space", err);
-                        reportFailure(
-                            "play/pusher/models/SpaceToFrontDispatcher",
-                            "User not found, maybe left the space",
-                            err
-                        );
                     }
                     break;
                 }
