@@ -211,7 +211,7 @@ const approvals = new ToolApprovals({
                 return askAgainWhenOn(adminApiService, botId, playerUuid, args, async (shown) => {
                     const first = fileJobEntry(botId, COMPUTER_FILE_JOB_TOOL);
                     if (!first) return { error: 'That could not be asked.' };
-                    const proposed = await approvals.propose({ botId, roomId: shown.room, person: { uuid: playerUuid }, toolName: COMPUTER_FILE_JOB_TOOL, toolTitle: first.title, entry: first, args: { ...shown }, decision: fileJobVerdict(COMPUTER_FILE_JOB_TOOL), ...(use.spoken !== undefined ? { spoken: use.spoken } : {}) });
+                    const proposed = await approvals.propose({ botId, roomId: shown.room, person: { uuid: playerUuid }, toolName: COMPUTER_FILE_JOB_TOOL, toolTitle: first.title, entry: first, args: { ...shown }, decision: fileJobVerdict(COMPUTER_FILE_JOB_TOOL), ...(use.spoken !== undefined ? { spoken: use.spoken } : {}), askedAt: use.askedAt ?? 0 });
                     return proposed.kind === 'run' ? { error: 'That could not be asked.' } : proposed.result;
                 });
             }
