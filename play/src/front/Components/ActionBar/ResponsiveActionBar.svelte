@@ -82,7 +82,7 @@
     // menu on the way (Explore shortening its name can avoid that, #1734). The 4px keep rounding from flipping it back.
     $: if (
         mode === "shrunk" &&
-        !$mobileLayoutStore &&
+        (!$mobileLayoutStore || !centred) &&
         actionBarWidth - leftDivWidth - Math.max(wideMinWidth, centerDivWidth + rightContentWidth) >= 4
     ) {
         logger("Switching back to wide mode: everything fits centred");

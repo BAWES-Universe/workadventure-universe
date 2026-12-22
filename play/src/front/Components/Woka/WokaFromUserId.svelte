@@ -12,13 +12,14 @@
     export let resolved = false;
 
     let src: string;
-    $: resolved = !!src;
     let unsubscribe: Unsubscriber | undefined;
     let shownFor: number | string | undefined;
 
     // The person card stays open when it turns to someone else: the picture follows whoever it shows now, instead
     // of keeping the first person's.
     $: if (userId !== shownFor) show(userId);
+    // After the line above, which may have the picture at once.
+    $: resolved = !!src;
 
     function show(id: number | string) {
         shownFor = id;

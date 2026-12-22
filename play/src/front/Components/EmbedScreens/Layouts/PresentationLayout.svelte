@@ -17,6 +17,8 @@
     import { chatSheetHeightStore, chatSheetLayoutStore } from "../../../Chat/ChatSheetStore";
 
     export let inPictureInPicture: boolean;
+    /** How much of the start side a panel beside the tabs covers, in px: the videos stay clear of it. */
+    export let panelWidth = 0;
 
     let camContainer: HTMLDivElement;
     let highlightScreen: HTMLDivElement;
@@ -87,6 +89,8 @@
             ? "height: calc(100vh - 80px);"
             : sheetOpen
             ? `height: calc(100% - ${$chatSheetHeightStore}px - 12px - env(safe-area-inset-top, 0px));`
+            : panelWidth > 0 && !inPictureInPicture
+            ? `padding-inline-start: ${panelWidth}px;`
             : "";
 </script>
 

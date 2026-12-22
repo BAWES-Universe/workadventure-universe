@@ -73,6 +73,12 @@
         $windowSize.height - $tallestSheetHeightStore >= 72 + MIN_MAP_ABOVE_BAR;
     $: roomStripHeightStore.set(ridesSheet ? barHeight : 0);
     onDestroy(() => roomStripHeightStore.set(0));
+    // Beside a panel on a small window, the bar keeps what no tab has: Leave loses its word first, then the room's pill goes
+    // (its list of people is in Chats).
+    const ROOM_FOR_LEAVE_WORD = 580;
+    const ROOM_FOR_PILL = 480;
+    $: shortDoor = phoneTabs || (actionBarWidth > 0 && actionBarWidth < ROOM_FOR_LEAVE_WORD);
+    $: pillFits = !(actionBarWidth > 0 && actionBarWidth < ROOM_FOR_PILL);
     $: rightItems = tabs
         ? $rightActionBarMenuItems.filter((item) => item.id !== "explore" && !phoneTabs)
         : $rightActionBarMenuItems;
@@ -333,8 +339,8 @@
 
             <div class="flex justify-end gap-1 md:gap-2 xl:gap-4 {phoneTabs ? 'me-1.5' : ''}">
                 {#if tabs}
-                    {#if !phoneTabs}<RoomPill />{/if}
-                    <RoomDoor iconOnly={phoneTabs} />
+                    {#if !phoneTabs && pillFits}<RoomPill />{/if}
+                    <RoomDoor iconOnly={shortDoor} />
                 {:else if swapped}
                     <div class="flex relative transition-all duration-150 z-[2]" data-testid="chat-action">
                         <ChatMenuItem chatEnabledInAdmin={showChatButton} last={true} />

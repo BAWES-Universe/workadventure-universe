@@ -50,7 +50,7 @@
     import { botCallStore } from "../Chat/Bricks/Call/CallStore";
     import { expressTrayStore } from "../Stores/ExpressStore";
     import { homeRailWidthStore } from "../Home/HomeNavSize";
-    import { chatOrPanelOpenStore } from "../Home/HomePanelStore";
+    import { chatOrPanelOpenStore, homeNavShownStore } from "../Home/HomePanelStore";
     import { lookingInStore } from "../Home/LookIn";
     import ActionBar from "./ActionBar/ActionBar.svelte";
     import EditMode from "./MapEditor/EditMode/EditMode.svelte";
@@ -160,6 +160,12 @@
             : windowMaximised
             ? 0
             : $homeRailWidthStore;
+    // On a desktop the chat floats over the map and nothing moves for it. With the tabs it is open most of the time, so the
+    // videos sit beside it, not under it.
+    $: panelOverMap =
+        desktop && $homeNavShownStore && $chatOrPanelOpenStore && !windowMaximised
+            ? $chatSidebarWidthStore + $chatFloatInsetStore - $homeRailWidthStore
+            : 0;
     // The room editor floats over the map on the right, like a window: nothing moves for it.
     const marginRight = 0;
     // A maximised window takes the whole screen, over the chat too: the last thing you asked to see.
@@ -275,7 +281,7 @@
 
             {#if !$highlightFullScreen}
                 <PictureInPicture let:inPictureInPicture>
-                    <PresentationLayout {inPictureInPicture} />
+                    <PresentationLayout {inPictureInPicture} panelWidth={panelOverMap} />
                 </PictureInPicture>
             {/if}
 
