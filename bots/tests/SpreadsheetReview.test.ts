@@ -171,7 +171,7 @@ describe('a file’s own words in a sentence', () => {
     it('are one line, without quotes or direction marks, short and listed only so far', async () => {
         const result = await run(sheet([[nasty, 'x'.repeat(500)], ['a', 'b']]), split());
         const options = (result as Extract<SheetOpResult, { status: 'ask' }>).options;
-        const said = words.askColumn(options);
+        const said = words.askColumn(options as string[]);
         expect(said.en).not.toMatch(/[\n\u202E"]/);
         expect(said.en.length).toBeLessThan(400);
         const many = words.askColumn(Array.from({ length: 300 }, (_, i) => `column ${i} ${'y'.repeat(200)}`));
