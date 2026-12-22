@@ -1,12 +1,12 @@
 <script lang="ts">
     import { onMount } from "svelte";
     import LL, { locale } from "../../../i18n/i18n-svelte";
-    import UsageRecovery from "./UsageRecovery.svelte";
-    import { goalRecoveryText } from "./UsageRecovery";
     import type { TranslationFunctions } from "../../../i18n/i18n-types";
     import PageButton from "../../external-modules/bots/components/page/PageButton.svelte";
     import PageGroup from "../../external-modules/bots/components/page/PageGroup.svelte";
     import { warningMessageStore } from "../../Stores/ErrorStore";
+    import UsageRecovery from "./UsageRecovery.svelte";
+    import { goalRecoveryText } from "./UsageRecovery";
     import { openBrickChat } from "./BrickChat";
     import {
         brickGoalsList,
@@ -70,10 +70,9 @@
     function tap(item: GoalItem, action: GoalTap) {
         if (busy.has(item.id)) return;
         busy = new Set([...busy, item.id]);
-        list
-            .tap(item.id, action, (resumesAt) => {
-                paused = { itemId: item.id, botId: item.brickId, product: "goals", resumesAt };
-            })
+        list.tap(item.id, action, (resumesAt) => {
+            paused = { itemId: item.id, botId: item.brickId, product: "goals", resumesAt };
+        })
             .then((result) => {
                 if (result === "started" || (result === "taken" && paused?.itemId === item.id)) paused = undefined;
                 const problem = sayTapProblem(result, $LL);

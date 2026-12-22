@@ -13,14 +13,13 @@
     let failedToOpen = false;
     let state: "new" | "pending" | "sent" | "failed" = "new";
 
-    async function ask() {
+    function ask() {
         if (state === "pending" || state === "sent") return;
         state = "pending";
-        try {
-            state = (await botApiService.askForAppUsage(notice.product, notice.botId)) ? "sent" : "failed";
-        } catch {
-            state = "failed";
-        }
+        botApiService
+            .askForAppUsage(notice.product, notice.botId)
+            .then((sent) => (state = sent ? "sent" : "failed"))
+            .catch(() => (state = "failed"));
     }
 
     async function connect() {

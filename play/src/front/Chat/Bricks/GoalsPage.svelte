@@ -1,12 +1,12 @@
 <script lang="ts">
     import { onMount } from "svelte";
     import LL, { locale } from "../../../i18n/i18n-svelte";
-    import UsageRecovery from "./UsageRecovery.svelte";
-    import { goalRecoveryText } from "./UsageRecovery";
     import type { TranslationFunctions } from "../../../i18n/i18n-types";
     import PanelHeader from "../../Components/MapEditor/EditMode/PanelHeader.svelte";
     import PageButton from "../../external-modules/bots/components/page/PageButton.svelte";
     import { warningMessageStore } from "../../Stores/ErrorStore";
+    import UsageRecovery from "./UsageRecovery.svelte";
+    import { goalRecoveryText } from "./UsageRecovery";
     import {
         groupGoalItems,
         myGoalsList,
