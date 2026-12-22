@@ -32,6 +32,10 @@ function few(items: readonly string[]): { shown: string[]; more: number } {
     return { shown: items.slice(0, MAX_LISTED).map(fileWord), more: Math.max(0, items.length - MAX_LISTED) };
 }
 
+/** The most rows offered as the column names, and the most of each row's words said. */
+const MAX_HEADER_CHOICES = 5;
+const MAX_HEADER_NAMES = 4;
+
 const unlisted = (more: number): Line => (more ? { en: ` (${more} more not listed.)`, ar: ` (وهناك ${more} غير مذكورة.)` } : { en: '', ar: '' });
 
 const join = (lines: Line[]): Line => ({ en: lines.map((line) => line.en).join(' '), ar: lines.map((line) => line.ar).join(' ') });
@@ -109,6 +113,11 @@ export function splitDone(files: number, facts: SheetFacts): Line {
     const once: Line = facts.blankPart
         ? { en: `Every row appears once${links.en}.`, ar: `كل صف موجود مرة واحدة${links.ar}.` }
         : { en: `Every row appears once under its ${inSentence(column)}${links.en}.`, ar: `كل صف موجود مرة واحدة تحت ${q(column)} الخاص به${links.ar}.` };
+    // Rows above the column names go into every file: "every row appears once" would not be true of them
+    if (facts.titleRows) {
+        once.en = once.en.replace(/^Every row /, 'Every row below the column names ');
+        once.ar = once.ar.replace(/^كل صف /, 'كل صف تحت أسماء الأعمدة ');
+    }
     const lines: Line[] = [{ en: `I made ${withKey} ${noun}.`, ar: `أعددت ${arFiles(withKey)}.` }, once];
     if (facts.blankPart) {
         const n = facts.blankPart.rows;
@@ -240,6 +249,20 @@ export function askColumn(options: readonly string[]): Line {
     return {
         en: `Should I split by ${enList(shown, 'or')}?${unlisted(more).en}`,
         ar: `هل أقسّم حسب ${arList(shown.map(q), 'أم')}؟${unlisted(more).ar}`,
+    };
+}
+
+/** Which of the rows that could be the column names holds them: each row with its number and the first things it says. */
+export function askHeaderRow(rows: ReadonlyArray<{ row: number; names: string[] }>): Line {
+    const shown = rows.slice(0, MAX_HEADER_CHOICES).map(({ row, names }) => {
+        const some = names.slice(0, MAX_HEADER_NAMES).map(fileWord);
+        const rest = names.length > some.length ? ', …' : '';
+        return { en: `row ${row} (${some.join(', ')}${rest})`, ar: `الصف ${row} (${some.map(q).join('، ')}${rest})` };
+    });
+    const more = unlisted(Math.max(0, rows.length - shown.length));
+    return {
+        en: `Which row has the column names: ${enList(shown.map((one) => one.en), 'or')}?${more.en}`,
+        ar: `أي صف فيه أسماء الأعمدة: ${arList(shown.map((one) => one.ar), 'أم')}؟${more.ar}`,
     };
 }
 

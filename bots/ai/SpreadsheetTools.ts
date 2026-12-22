@@ -61,6 +61,7 @@ export function spreadsheetToolDefinitions(): Array<{ type: 'function'; function
                             properties: {
                                 tab: { type: 'string', description: 'The tab to split. Leave out when the file has one tab with data.' },
                                 column: { type: 'string', description: 'The column name whose values make the files, like "Project ID".' },
+                                header_row: { type: 'integer', description: 'The row that has the column names. Only when this tool asked which row and they answered.' },
                             },
                         },
                         name: { type: 'string', description: 'For a copy: the new file\'s name, if they asked for one.' },
@@ -142,8 +143,18 @@ export function takeSheetParts(memory: object | undefined): SheetMedia[] {
     return parts;
 }
 
-/** The most files one split posts at once into a space: the same number one direct-message reply carries. */
+/** The most files one reply posts into a space: the same number one direct-message reply carries. */
 const MAX_FILES_PER_REPLY = 5;
+/** How many files the calls of one reply have posted: kept beside the reply's own made files, and cleared with them. */
+const postedIn = new WeakMap<Promise<Record<string, unknown>>, number>();
+const POSTED = 'sheet:posted';
+
+function postedCounter(turn: Map<string, Promise<Record<string, unknown>>>): { count: () => number; add: (n: number) => void } {
+    let marker = turn.get(POSTED);
+    if (!marker) turn.set(POSTED, (marker = Promise.resolve({})));
+    const key = marker;
+    return { count: () => postedIn.get(key) ?? 0, add: (n) => void postedIn.set(key, (postedIn.get(key) ?? 0) + n) };
+}
 
 /** Which files of a set already reached the person, so "send the rest" sends only the rest. */
 const progress = new WeakMap<object, Map<string, { digest: string; sent: Set<string> }>>();
@@ -214,7 +225,7 @@ export interface SheetRun {
 const SHORT_ID = /^f[1-9][0-9]{0,9}$/;
 const text = (value: unknown): string => (typeof value === 'string' ? value.trim() : '');
 
-type Request = { op: 'copy'; tabs?: string[]; name?: string } | { op: 'split'; tab?: string; column?: string } | { op: 'edit'; changes: CellChange[]; valuesOnly: boolean };
+type Request = { op: 'copy'; tabs?: string[]; name?: string } | { op: 'split'; tab?: string; column?: string; headerRow?: number } | { op: 'edit'; changes: CellChange[]; valuesOnly: boolean };
 
 /** What the model asked for, checked; a line saying what is wrong when it can't be run. */
 function requestOf(name: string, args: Record<string, unknown>): Request | { error: string } {
@@ -222,7 +233,13 @@ function requestOf(name: string, args: Record<string, unknown>): Request | { err
         if (args.split !== undefined && args.split !== null) {
             if (typeof args.split !== 'object' || Array.isArray(args.split)) return { error: 'split must be an object with the column (and the tab).' };
             const split = args.split as Record<string, unknown>;
-            return { op: 'split', ...(text(split.tab) ? { tab: text(split.tab) } : {}), ...(text(split.column) ? { column: text(split.column) } : {}) };
+            const headerRow = Number(split.header_row);
+            return {
+                op: 'split',
+                ...(text(split.tab) ? { tab: text(split.tab) } : {}),
+                ...(text(split.column) ? { column: text(split.column) } : {}),
+                ...(Number.isInteger(headerRow) && headerRow > 0 ? { headerRow } : {}),
+            };
         }
         if (args.tabs !== undefined && args.tabs !== null && (!Array.isArray(args.tabs) || args.tabs.some((tab) => !text(tab)))) return { error: 'tabs must be a list of tab names.' };
         const tabs = Array.isArray(args.tabs) ? args.tabs.map(text) : [];
@@ -315,6 +332,7 @@ async function work(name: string, ref: string, request: Request, context: SheetR
     switch (result.status) {
         case 'ask':
             if (result.options.length === 0) return { outcome: 'not_done', say: words.declinedLine([{ reason: 'empty_tab' }], [], []) };
+            if (result.about === 'row') return { outcome: 'ask', say: words.askHeaderRow(result.options) };
             return { outcome: 'ask', say: result.about === 'column' ? words.askColumn(result.options) : words.askTab(result.options) };
         case 'declined':
             return { outcome: 'not_done', say: words.declinedLine(result.problems, result.otherTabs, result.tabs ?? []), ...(result.otherTabs.length ? { otherTabs: result.otherTabs } : {}) };
@@ -375,41 +393,66 @@ async function deliver(
         else if (sheets.audienceChanged()) stopped = 'joined';
         return stopped === undefined;
     };
+    const posted = postedCounter(sheets.turn);
     for (const made of pending) {
         // A space takes each file at once, so its limit is kept here; a direct message's reply keeps its own
-        if (!queued && going.length >= MAX_FILES_PER_REPLY) {
+        if (!queued && posted.count() >= MAX_FILES_PER_REPLY) {
             stopped = 'full';
             break;
         }
         if (!(await gate())) break;
+        // Its place is taken before anything is waited on: two calls of one reply run side by side
+        let taken = false;
+        const release = () => {
+            if (taken) posted.add(-1);
+            taken = false;
+        };
+        if (!queued) {
+            if (posted.count() >= MAX_FILES_PER_REPLY) {
+                stopped = 'full';
+                break;
+            }
+            posted.add(1);
+            taken = true;
+        }
         const built: BuiltFile = { name: made.name, format: 'xlsx', mimeType: XLSX_MIME, bytes: Buffer.from(made.base64, 'base64'), tabs: made.tabs.length };
         let sent: SheetSendOutcome;
         try {
             const link = await sheets.upload(built);
             if (!link) {
+                release();
                 stopped = 'failed';
                 break;
             }
             // The upload took time: asked at the moment it goes
-            if (!(await gate())) break;
+            if (!(await gate())) {
+                release();
+                break;
+            }
             sent = await sheets.send(built, link, name, { forOne: sheets.forOne, stillAllowed, sent: () => held.sent.add(made.name) });
         } catch (error) {
             console.warn('[SpreadsheetTools] Could not send a file:', error instanceof Error ? error.name : 'error');
+            release();
             stopped = 'failed';
             break;
         }
         if ('full' in sent) {
+            release();
             stopped = 'full';
             break;
         }
         if ('refused' in sent) {
+            release();
             stopped = sheets.audienceChanged() ? 'joined' : 'failed';
             break;
         }
         going.push(made.name);
         // Into a space it has gone; with a direct message's reply it has not yet, and is noted when it has
         if (sent.state === 'sent') held.sent.add(made.name);
-        else queued = true;
+        else {
+            release();
+            queued = true;
+        }
     }
     const waiting = pending.map((file) => file.name).filter((one) => !going.includes(one));
     const operation = request.op;

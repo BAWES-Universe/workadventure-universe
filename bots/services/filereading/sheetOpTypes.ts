@@ -17,7 +17,7 @@ export type CellChange = {
 
 export type SheetOp = { /** The source file's name without its extension, for naming what is made. */ base: string } & (
     | { op: 'copy'; tabs?: string[]; name?: string }
-    | { op: 'split'; tab?: string; column?: string }
+    | { op: 'split'; tab?: string; column?: string; headerRow?: number }
     | { op: 'edit'; changes: CellChange[]; valuesOnly: boolean }
 );
 
@@ -121,6 +121,8 @@ export type SheetOpResult =
     | { status: 'ok'; digest: string; files: SheetFile[]; facts: SheetFacts }
     /** Something only the person can say. */
     | { status: 'ask'; about: 'tab' | 'column'; options: string[] }
+    /** More than one row could hold the column names: each with its number in the sheet and what it says. */
+    | { status: 'ask'; about: 'row'; options: Array<{ row: number; names: string[] }> }
     | { status: 'declined'; problems: Problem[]; /** Tabs that could be done on their own. */ otherTabs: string[]; /** Tab names that exist, for a name that didn't. */ tabs?: string[] }
     /** A change that would lose something: nothing was written. */
     | { status: 'unsafe'; losses: Loss[]; valuesCopyPossible: boolean }
