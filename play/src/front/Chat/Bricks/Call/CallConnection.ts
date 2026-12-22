@@ -4,7 +4,7 @@ import { v4 as uuidv4 } from "uuid";
 import type { CallFailure, CallResult } from "../../../external-modules/bots/services/callFailure";
 import type { CallMicGate } from "../../../Space/CallMicGate";
 import { micOwner, isLive } from "./CallSession";
-import type { botCallStore } from "./CallStore";
+import type { botCallStore, CallRoom } from "./CallStore";
 import { watchBotSpeaking, type CallPeersLike } from "./CallSpeaking";
 
 /**
@@ -40,6 +40,11 @@ export interface CallDeps {
     joinSpace(spaceName: string, signal: AbortSignal): Promise<CallSpaceLike>;
     leaveSpace(space: CallSpaceLike): Promise<void>;
     setGate(gate: CallMicGate | undefined): void;
+    /**
+     * What the call carries besides its sound (CallChat): the person's words into the chat, Stop speaking, hold, and what
+     * the bot is busy with. Answers with what stops it.
+     */
+    carry?(botId: string, space: CallSpaceLike, room: CallRoom | undefined): () => void;
     /**
      * The person's microphone setting. A call needs it on to be heard: tapping Call turns it on if it was off, and the
      * call turns it off again when it ends, only if the call was the one that turned it on.
@@ -81,8 +86,8 @@ export const PENDING_CALL_SPACE = "call__pending";
 export function createCallConnection(deps: CallDeps) {
     let active: { botId: string; stop: () => void } | undefined;
 
-    async function begin(botId: string, botName: string): Promise<BeginResult> {
-        if (active || !deps.store.start(botId, botName)) return { ok: false, failure: "already_on_a_call" };
+    async function begin(botId: string, botName: string, room?: CallRoom): Promise<BeginResult> {
+        if (active || !deps.store.start(botId, botName, room)) return { ok: false, failure: "already_on_a_call" };
 
         // Names this call to the bot server, for the start and for every hang-up of it
         const callId = uuidv4();
@@ -185,6 +190,7 @@ export function createCallConnection(deps: CallDeps) {
         deps.setGate({ spaceName: space.getName(), owner: "bot" });
 
         const live = space;
+        if (deps.carry) cleanups.push(deps.carry(botId, live, room));
         // The bot speaking is something happening in the call, so a quiet stretch does not begin while it talks
         if (live.spacePeerManager) {
             cleanups.push(

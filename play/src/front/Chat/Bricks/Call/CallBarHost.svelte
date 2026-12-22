@@ -1,10 +1,12 @@
 <script lang="ts">
     import { onDestroy, onMount } from "svelte";
+    import { readable } from "svelte/store";
     import LL from "../../../../i18n/i18n-svelte";
     import { requestedMicrophoneState } from "../../../Stores/MediaStore";
     import { openBrickChat } from "../BrickChat";
+    import { openChatRoom } from "../../Utils";
     import CallBar from "./CallBar.svelte";
-    import { botCallStore } from "./CallStore";
+    import { botCallStore, callFeelingStore, callStopSpeakingStore } from "./CallStore";
     import { callConnection } from "./CallHost";
 
     /**
@@ -25,6 +27,8 @@
     });
 
     $: call = $botCallStore;
+    // The floating bar is drawn away from the chat, so it takes the bot's face from the call's own chat
+    $: roomPicture = call?.room?.pictureStore ?? readable(undefined);
     $: endedLine =
         call?.state.phase === "ended"
             ? call.state.endedBy === "quiet"
@@ -39,10 +43,12 @@
     <CallBar
         state={call.state}
         botName={call.botName}
-        {picture}
+        picture={picture ?? $roomPicture}
         {now}
         {floating}
-        stoppable={false}
+        feeling={$callFeelingStore}
+        stoppable={!!$callStopSpeakingStore}
+        onStopSpeaking={() => $callStopSpeakingStore?.()}
         micOn={$requestedMicrophoneState}
         onResume={() => botCallStore.send({ type: "resume", now: Date.now() })}
         onEnd={() => callConnection.end()}
@@ -51,7 +57,10 @@
             else requestedMicrophoneState.enableMicrophone();
         }}
         onOpen={() => {
-            if (floating && call) void openBrickChat(call.botId);
+            if (!floating || !call) return;
+            // Back to the call's own chat, whoever's bot it is
+            if (call.room) void openChatRoom(call.room.id);
+            else void openBrickChat(call.botId);
         }}
     />
 {:else if endedLine}

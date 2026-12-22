@@ -30,6 +30,7 @@ import { derived, get, readable, writable } from "svelte/store";
 import type { MediaEventContent, MediaEventInfo } from "matrix-js-sdk/lib/@types/media";
 import { MapStore, SearchableArrayStore } from "@workadventure/store-utils";
 import { CARD_PICTURES_EVENT } from "@workadventure/shared-utils/src/ReplyCards";
+import { CALL_SPOKEN_KEY } from "@workadventure/shared-utils/src/Space/callSpaceName";
 import type { RoomMessageEventContent } from "matrix-js-sdk/lib/@types/events";
 import type {
     ChatRoom,
@@ -1100,6 +1101,19 @@ export class MatrixChatRoom
                 name: app.name,
             } as never
         );
+    }
+
+    /**
+     * Words the person said in a call with this chat's bot (game #2004): their message, marked so it shows the mic, and
+     * naming the stretch of speech so the bot server answers it out loud too.
+     */
+    async sendSpoken(words: string, turnId: string): Promise<void> {
+        await this.matrixRoom.client.sendMessage(this.matrixRoom.roomId, {
+            body: words,
+            msgtype: MsgType.Text,
+            formatted_body: words,
+            [CALL_SPOKEN_KEY]: { v: 1, turnId },
+        } as RoomMessageEventContent);
     }
 
     sendMessage(message: string) {

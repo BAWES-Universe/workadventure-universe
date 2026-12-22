@@ -75,6 +75,19 @@ describe("carrying a call with a Brick (game #2004)", () => {
         expect(t.state()?.phase).toBe("on");
     });
 
+    it("starts what the call carries with the chat it belongs to, and stops it when the call ends", async () => {
+        const t = setup();
+        const stopCarrying = vi.fn();
+        const carry = vi.fn().mockReturnValue(stopCarrying);
+        const room = { id: "!dm" } as never;
+        const connection = createCallConnection({ ...t.deps, carry });
+        await connection.begin("b1", "Nora", room);
+        expect(carry).toHaveBeenCalledWith("b1", t.fake.space, room);
+        expect(get(t.store)?.room).toBe(room);
+        connection.end();
+        expect(stopCarrying).toHaveBeenCalledOnce();
+    });
+
     it("is on at once when the bot was already in the space", async () => {
         const t = setup({ space: fakeSpace(["bot"]) });
         await t.connection.begin("b1", "Nora");
