@@ -337,4 +337,29 @@ describe('BotClient: a bot only hears the person talking to it', () => {
         expect(t.onChatMessage).toHaveBeenCalledTimes(1);
         expect(t.onChatMessage.mock.calls[0][2]).toBe(KHALID);
     });
+
+    it('takes a reply to its own artifact card as said to it, without the name, and tells the bot which card', async () => {
+        const t = setup();
+        await t.receive(joined(KHALID));
+        await t.receive(joined(SARA));
+        (t.bot as unknown as { spaces: Map<string, string> }).spaces.set(SPACE, 'room_1');
+        const art = '0b7c1d2e-1111-4222-8333-944455556666';
+        const reply = (senderUserId: string, message: string) => {
+            const chat = chatFrom(KHALID, message);
+            Object.assign(chat.publicEvent.spaceEvent.event.spaceMessage, {
+                replyTo: { id: 'm1', senderUserId, message: `::artifact:${art}:2:app::Quests board` },
+            });
+            return chat;
+        };
+
+        // Another bot's card is that bot's business
+        await t.receive(reply('room_2', 'make the tiles bigger'));
+        t.nothingKept();
+
+        await t.receive(reply('room_1', 'make the tiles bigger'));
+        expect(t.onChatMessage).toHaveBeenCalledTimes(1);
+        expect(t.onChatMessage.mock.calls[0][1]).toBe(
+            `make the tiles bigger\n(Replying to the card of the artifact "Quests board", version 2, artifact id ${art}.)`,
+        );
+    });
 });
