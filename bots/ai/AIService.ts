@@ -5314,7 +5314,16 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         // A model that answers in words instead of calling a tool is asked once more, then it is a no
         let user = opts.user;
         let nudged = false;
-        for (let round = 1; round <= opts.maxSteps; round++) {
+        // The last round is for ending the run: a run that used every round on reading would otherwise end with nothing to show for any
+        // of it. Only the ending tool is offered then and nothing else is run. One round more, once, when the ending was not accepted.
+        const finishing = opts.tools.filter((tool) => tool?.function?.name === opts.final);
+        let asksAgain = 1;
+        let limit = opts.maxSteps;
+        for (let round = 1; round <= limit; round++) {
+            const last = round >= opts.maxSteps;
+            const asked = last
+                ? `${user}\n\nThis is the last step of this check, so end it now by calling ${opts.final}. Say what you found and what you could not get to.`
+                : user;
             if (opts.signal?.aborted) return { ended: 'failed', error: 'stopped' };
             if (!(await opts.permit())) return { ended: 'not_permitted' };
             // One ledger for each call: each is a usage row of its own
@@ -5326,7 +5335,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
             const calls = new Map<string, { id: string; name: string; arguments: string }>();
             let failed: string | null = null;
             try {
-                for await (const chunk of this.meteredStream(ledger, config.providerId, opts.system, user, config, opts.tools, opts.signal, undefined, rounds.steps.length > 0 ? rounds : undefined)) {
+                for await (const chunk of this.meteredStream(ledger, config.providerId, opts.system, asked, config, last ? finishing : opts.tools, opts.signal, undefined, rounds.steps.length > 0 ? rounds : undefined)) {
                     if (chunk.content) content += chunk.content;
                     for (const call of chunk.toolCalls ?? []) {
                         // A call that only began (its arguments are still being written) is not a call: nothing here shows a steps line, and a
@@ -5375,7 +5384,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
             }
             const pending = Array.from(calls.values()).filter((call) => call.name.trim() !== '');
             if (pending.length === 0) {
-                if (nudged || round >= opts.maxSteps) return { ended: 'no_tool' };
+                if (nudged || round >= limit) return { ended: 'no_tool' };
                 nudged = true;
                 user = `${opts.user}\n\nAnswer by calling a tool this time: end the check by calling ${opts.final}, not with plain words.`;
                 continue;
@@ -5387,7 +5396,8 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                 const args = this.safeParseToolArgs(call.arguments || '{}');
                 let text: string;
                 try {
-                    text = await opts.runTool(call.name, args);
+                    // A call from memory of an earlier round: nothing is run that no later round could read
+                    text = last && call.name !== opts.final ? JSON.stringify({ error: `This check is out of steps: call ${opts.final}.` }) : await opts.runTool(call.name, args);
                 } catch (error) {
                     text = JSON.stringify({ error: 'That did not work just now.' });
                     console.warn(`[AIService] A step of a goal or task failed (${call.name}):`, error instanceof Error ? error.message : error);
@@ -5400,6 +5410,11 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                 }
             }
             if (finished) return { ended: 'final' };
+            // The ending was refused (it needs fixing) with no round left to fix it in
+            if (last && asksAgain > 0 && results.some((result) => result.name === opts.final)) {
+                asksAgain--;
+                limit++;
+            }
             room.add(stepOf(round, content, pending, results, reasoning));
         }
         return { ended: 'steps' };
