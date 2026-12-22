@@ -16,7 +16,7 @@ import { MAX_MADE_FILE_BYTES, MAX_MADE_FILE_CELLS, MAX_MADE_FILE_TABS, MAX_SHEET
 import { describeLink } from './LinkText';
 import { ByteBudget, meterOfficeFile } from './ZipInspector';
 import { READ_LIMITS } from './limits';
-import { columnLetters, readRawWorkbook, type DefaultFont, type RawSheet, type RawWorkbook } from './workbookParts';
+import { columnLetters, readRawWorkbook, type DefaultFont, type RawSheet, type RawWorkbook, type SheetFormat } from './workbookParts';
 import { ReadRefusal, type ReadJob, type ReadOutput } from './types';
 import type { CellChange, Loss, Problem, SheetFacts, SheetFile, SheetOp, SheetOpResult, TabFacts } from './sheetOpTypes';
 
