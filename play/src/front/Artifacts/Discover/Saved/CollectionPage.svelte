@@ -1,6 +1,7 @@
 <script lang="ts">
     import { locale } from "../../../../i18n/i18n-svelte";
     import { savedWords } from "../../../../i18n/savedGallery";
+    import { discoverWords } from "../../../../i18n/discover";
     import { openCard } from "../target";
     import {
         asCard,
@@ -8,6 +9,8 @@
         deleteCollection,
         listCollections,
         move,
+        refusal,
+        versions,
         type Collection,
         type Entry,
     } from "./api";
@@ -23,7 +26,7 @@
     let busy = false;
     export let reviewed: Pick<Entry, "kind" | "subjectId" | "version"> | undefined;
     export let review: (entry: Entry) => void;
-    let error: "failed" | "notSaved" | "publicRule" | "unavailable" | undefined;
+    let error: "failed" | "unavailable" | ReturnType<typeof refusal> | undefined;
     $: w = savedWords($locale);
 
     function accept(result: Collection) {
@@ -59,7 +62,7 @@
         try {
             accept(await task);
         } catch (reason) {
-            error = (reason as { status?: number })?.status === 409 ? "publicRule" : "notSaved";
+            error = refusal(reason);
         } finally {
             busy = false;
         }
@@ -153,8 +156,22 @@
                                         on:click={() => entry.makerHandle && requestedMaker.set(entry.makerHandle)}
                                         ><bdi>{entry.makerName || entry.makerHandle}</bdi></button
                                     >
-                                {:else if entry.makerName}<small><bdi>{entry.makerName}</bdi></small>{/if}
+                                {:else if entry.makerName}<small
+                                        ><bdi
+                                            >{entry.makerHandle === null
+                                                ? discoverWords($locale).member
+                                                : entry.makerName}</bdi
+                                        ></small
+                                    >{/if}
                                 {#if entry.brickName}<small> · <bdi>{entry.brickName}</bdi></small>{/if}
+                                {@const pair = versions(entry)}
+                                {#if pair}
+                                    <small class="versions"
+                                        >{w.versions
+                                            .replace("{saved}", pair.saved.toLocaleString($locale))
+                                            .replace("{newer}", pair.newer.toLocaleString($locale))}</small
+                                    >
+                                {/if}
                             {/if}
                         </div>
                     </div>
@@ -167,7 +184,13 @@
                                     disabled={busy}
                                     on:click={() =>
                                         change(
-                                            collectionRequest({ action: "replace", ...ref, version: entry.version })
+                                            collectionRequest({
+                                                action: "replace",
+                                                ...ref,
+                                                version: entry.version,
+                                                listingId: entry.listingId ?? undefined,
+                                                epoch: entry.epoch ?? undefined,
+                                            })
                                         )}>{w.accept}</button
                                 >
                             {:else}
@@ -243,6 +266,9 @@
         height: 26px;
         font-weight: 700;
         flex: none;
+    }
+    .versions {
+        display: block;
     }
     .review {
         border: 1px dashed #e4b740;

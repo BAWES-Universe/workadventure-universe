@@ -24,8 +24,10 @@ import locate from "./locate";
 import dailyPublishing from "./dailyPublishing";
 import discover from "./discover";
 import discoverShare from "./discoverShare";
+import savedGallery from "./savedGallery";
 
 const ca_ES = merge(en_US, {
+    savedGallery,
     discoverShare,
     discover,
     dailyPublishing,

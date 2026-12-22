@@ -30,8 +30,10 @@ import install from "./install";
 import dailyPublishing from "./dailyPublishing";
 import discover from "./discover";
 import discoverShare from "./discoverShare";
+import savedGallery from "./savedGallery";
 
 const en_US: BaseTranslation = {
+    savedGallery,
     discoverShare,
     discover,
     dailyPublishing,

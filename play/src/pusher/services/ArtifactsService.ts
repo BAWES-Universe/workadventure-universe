@@ -239,7 +239,9 @@ export class ArtifactsService {
         body: object,
         viewer: ArtifactViewer,
         answer: z.ZodTypeAny,
-        privacy?: { dnt: boolean; gpc: boolean }
+        privacy?: { dnt: boolean; gpc: boolean },
+        // The reasons for a refusal that the game may be told. Every other refusal stays indistinguishable.
+        reasons: readonly string[] = []
     ): Promise<unknown> {
         if (!this.baseUrl || !this.token) throw new ArtifactsError("unavailable", 503);
         try {
@@ -260,7 +262,11 @@ export class ArtifactsService {
             return answer.parse(response.data);
         } catch (error) {
             const status = isAxiosError(error) ? error.response?.status : undefined;
-            if (status && status >= 400 && status < 500) throw new ArtifactsError("refused", status);
+            if (isAxiosError(error) && status && status >= 400 && status < 500) {
+                const body = OrbitErrorBody.safeParse(error.response?.data);
+                const reason = body.success && reasons.includes(body.data.error) ? body.data.error : "refused";
+                throw new ArtifactsError(reason, status);
+            }
             throw new ArtifactsError("unavailable", 502);
         }
     }

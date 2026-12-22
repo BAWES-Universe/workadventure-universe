@@ -7,6 +7,7 @@ import Discover from "../Discover.svelte";
 import OpenActions from "../OpenActions.svelte";
 import { starChanged } from "../model";
 import MakerVisit from "./MakerVisit.svelte";
+import ListedCard from "./ListedCard.svelte";
 import {
     asCard,
     copyPublicAddress,
@@ -46,6 +47,7 @@ const page: Entry = {
     title: "Pixel Quiz",
     version: 3,
     listingId: "listed-page",
+    epoch: 1,
     makerName: "Sara",
     makerHandle: "sara",
     brickName: "Scout",
@@ -88,6 +90,7 @@ const maker: Maker = {
     collections: [{ ...curated, curated: false, state: "public" }],
     pin: { artifactId: "quiz", title: "Pixel Quiz", why: "A new ending", kind: "app", version: 3 },
 };
+const refusals: Record<string, string> = {};
 const cursor = { listedAt: "2026-12-15", listingId: "last" };
 let view: { $destroy: () => void } | undefined;
 let current: Collection;
@@ -134,6 +137,7 @@ beforeEach(async () => {
     fixture.token = "session";
     fixture.signedIn = true;
     current = { ...privateCollection };
+    for (const action of Object.keys(refusals)) delete refusals[action];
     settings = null;
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: fixture.share } });
     vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
@@ -145,7 +149,7 @@ beforeEach(async () => {
             return {
                 ok: false,
                 status: (error as { status?: number })?.status ?? 503,
-                json: () => Promise.resolve({ error: "refused" }),
+                json: () => Promise.resolve({ error: (error as { code?: string })?.code ?? "refused" }),
             };
         }
     });
@@ -168,6 +172,8 @@ beforeEach(async () => {
             return { maker };
         }
         if (path !== "collections") throw new Error("Unknown route");
+        const refusal = refusals[body.action as string];
+        if (refusal) throw Object.assign(new Error("Refused"), { status: 409, code: refusal });
         switch (body.action) {
             case "curated":
                 return { collections: [curated] };
@@ -361,8 +367,102 @@ describe("Saving in Discover", () => {
         await click(w.accept);
         await shown(w.checking);
         expect(called("replace")).toEqual([
-            { action: "replace", id: "one", kind: "artifact", subjectId: "quiz", version: 3 },
+            {
+                action: "replace",
+                id: "one",
+                kind: "artifact",
+                subjectId: "quiz",
+                version: 3,
+                listingId: "listed-page",
+                epoch: 1,
+            },
         ]);
+    });
+    it("replaces a public choice with what Orbit requires, through the pusher's own request and answer shapes", async () => {
+        // Orbit #1143 (decide in lib/discover-collections.ts): a public or curated choice is replaced only by naming
+        // the listing and epoch there are now. The pusher drops whatever its two shapes do not carry.
+        const now = { ...page, version: 4, listingId: "listed-again", epoch: 7 };
+        const answer = () => ({ collection: { ...current, state: "public", entries: [{ ...now }] } });
+        current = { ...current, state: "public", entries: [{ ...now, reviewReplacement: true }] };
+        const orbit = vi.fn((body: Record<string, unknown>) => {
+            if (body.action === "mine") return { collections: [current] };
+            if (body.action !== "replace" || body.listingId !== now.listingId || body.epoch !== now.epoch)
+                throw Object.assign(new Error("Refused"), { status: 409 });
+            current = answer().collection as Collection;
+            return answer();
+        });
+        fixture.post.mockImplementation((path: string, body) => {
+            if (path === "discover/shelves") return { shelves: [] };
+            if (path === "discover/page" || path === "discover/starred") return { items: [], next: null };
+            if (path === "discover/detail") return { item: asCard(now), collections: [] };
+            if (body.action === "curated") return { collections: [] };
+            const request = galleryRequest("collections", body, true);
+            if (!request) throw Object.assign(new Error("Invalid"), { status: 400 });
+            return request.output.parse(orbit(request.body));
+        });
+        mount();
+        await click("myCollections");
+        await shown(w.replacement);
+        document.querySelector<HTMLButtonElement>("button.row")?.click();
+        await click(w.replacement);
+        await click(w.accept);
+        await vi.waitFor(() => expect(lookup(w.accept)).toBeUndefined());
+        expect(orbit).toHaveBeenCalledWith(expect.objectContaining({ listingId: "listed-again", epoch: 7 }));
+        expect(document.body.textContent).not.toContain(w.publicRule);
+    });
+    it.each([
+        ["not_listed", w.publicRule],
+        ["changed", w.changed],
+        ["refused", w.notSaved],
+    ])("says why publishing was refused (%s)", async (code, words) => {
+        current = { ...current, entries: [{ ...page, version: 2, newerVersion: 3 }] };
+        refusals.publish = code;
+        mount();
+        await click("myCollections");
+        await shown("Game night");
+        document.querySelector<HTMLButtonElement>("button.row")?.click();
+        await shown(w.versions.replace("{saved}", "2").replace("{newer}", "3"));
+        await click(w.publish);
+        await shown(words);
+    });
+    it("says a maker without a public name in the person's own words", async () => {
+        current = {
+            ...current,
+            entries: [{ ...page, makerName: "Sent by Orbit", makerHandle: null, brickName: null }],
+        };
+        mount();
+        await click("myCollections");
+        await shown("Game night");
+        document.querySelector<HTMLButtonElement>("button.row")?.click();
+        await shown("A Universe member");
+        expect(document.body.textContent).not.toContain("Sent by Orbit");
+    });
+    it("shows the saved and newer versions the right way round", async () => {
+        current = { ...current, entries: [{ ...page, version: 5, savedVersion: 4 }, template] };
+        mount();
+        await click("myCollections");
+        await shown("Game night");
+        document.querySelector<HTMLButtonElement>("button.row")?.click();
+        await shown(w.versions.replace("{saved}", "4").replace("{newer}", "5"));
+        expect(document.querySelectorAll(".versions")).toHaveLength(1);
+    });
+    it.each([
+        ["full", w.full],
+        ["too_many", w.tooMany],
+    ])("says which limit was reached (%s)", async (code, words) => {
+        current = { ...current, entries: [] };
+        refusals[code === "full" ? "add" : "create"] = code;
+        view = new OpenActions({ target: document.body, props: { id: "quiz", version: 3 } });
+        await click("collectionAdd");
+        await shown("Game night");
+        if (code === "full") document.querySelector<HTMLButtonElement>("dialog button.row")?.click();
+        else {
+            document.querySelectorAll<HTMLButtonElement>("dialog button.row")[1].click();
+            await tick();
+            await input(0, "One more");
+            await click(w.create);
+        }
+        await shown(words);
     });
     it("a second replacement needs a fresh review, and access loss hides the acceptance action", async () => {
         current = { ...current, state: "public", entries: [{ ...page, reviewReplacement: true }] };
@@ -495,6 +595,22 @@ describe("Maker visibility", () => {
         const guest = galleryRequest("collections", { action: "get", id: "one" }, false);
         expect(guest?.output.safeParse({ collection: privateCollection }).success).toBe(false);
         expect(guest?.output.safeParse({ collection: curated }).success).toBe(true);
+    });
+    it("says on the opt-in what the page adds to the visit card", async () => {
+        mount();
+        await click("myMakerPage");
+        await shown(w.optInVisitNote);
+    });
+    it("asks nothing per card when the list already carries this person's star", async () => {
+        const read = galleryRequest("makers", { action: "get", handle: "sara" }, true);
+        const sent = { maker: { ...maker, items: [{ ...page, starred: true }] } };
+        const entry = (read?.output.parse(sent) as { maker: Maker }).maker.items[0];
+        expect(entry.starred).toBe(true);
+        expect(asCard(entry).starred).toBe(true);
+        const card = new ListedCard({ target: document.body, props: { entry, onOpen: vi.fn() } });
+        view = card;
+        await tick();
+        expect(fixture.post).not.toHaveBeenCalled();
     });
     it("keeps matching Arabic controls, including D13 and opt-out", () => {
         const ar = savedWords("ar-SA");

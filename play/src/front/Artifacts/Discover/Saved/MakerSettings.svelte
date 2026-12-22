@@ -53,7 +53,7 @@
 <div class="stack">
     <h2>{w.yourPage}</h2>
     {#if profile !== undefined}
-        <p>{w.optInNote}</p>
+        <p>{w.optInNote} {w.optInVisitNote}</p>
         <form class="stack box" on:submit|preventDefault={() => update("save")}>
             <label
                 >{w.handle}

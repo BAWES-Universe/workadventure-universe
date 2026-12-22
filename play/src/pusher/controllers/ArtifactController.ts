@@ -480,7 +480,9 @@ export class ArtifactController extends BaseHttpController {
                             `/api/${endpoint}`,
                             request.body,
                             viewer(request.chat),
-                            request.output
+                            request.output,
+                            undefined,
+                            ["not_listed", "changed", "full", "too_many"]
                         );
                     },
                     true,
