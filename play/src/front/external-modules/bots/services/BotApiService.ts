@@ -3450,6 +3450,9 @@ export class BotApiService {
 // ─── MCP Server Types ─────────────────────────────────────────────────────────────
 
 export interface McpServer {
+    connectionId?: string | null;
+    /** This App belongs to this one map bot. A team or lent App stays managed in Apps. */
+    mapApp?: boolean;
     id: string;
     name: string;
     serverUrl: string;
@@ -3476,6 +3479,7 @@ export interface McpServer {
 }
 
 export interface CreateMcpServerDto {
+    requestKey?: string;
     name: string;
     serverUrl: string;
     authType: "none" | "bearer" | "api-key" | "oauth";

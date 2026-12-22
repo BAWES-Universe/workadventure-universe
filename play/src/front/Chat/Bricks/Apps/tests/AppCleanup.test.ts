@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const game = vi.hoisted(() => ({
+    createBotMcpServer: vi.fn(async () => ({ id: "grant" })),
+    deleteBotMcpServer: vi.fn(async () => undefined),
     addMyApp: vi.fn<(app: unknown) => Promise<unknown>>(),
     disconnectMyApp: vi.fn<(id: string) => Promise<unknown>>(),
 }));
@@ -25,6 +27,14 @@ describe("taking away an App nobody finished (#2001)", () => {
         game.disconnectMyApp.mockReset();
         resetCleanupsForTests();
         setCleanupDelaysForTests([1]);
+    });
+
+    it("looks up an unanswered map add by the same key and only deletes the bot's own grant", async () => {
+        await findAndRemove(body, "map");
+        expect(game.createBotMcpServer).toHaveBeenCalledWith("map", body);
+        expect(game.deleteBotMcpServer).toHaveBeenCalledWith("map", "grant");
+        expect(game.addMyApp).not.toHaveBeenCalled();
+        expect(game.disconnectMyApp).not.toHaveBeenCalled();
     });
 
     it("asks again until Orbit confirms the delete", async () => {
