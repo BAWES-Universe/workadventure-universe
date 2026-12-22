@@ -920,7 +920,10 @@ export class MatrixDmBridge implements MatrixEventHandler {
         const asked = connectedAppOf(event.content);
         if (!asked) return;
         // The line below is "from the system": the App's name in it is Orbit's own name for it, never words from the person's event (which can hold anything). Without Orbit's name it is the App's key
-        const offer = this.appOfferSpoken.get(`${event.room_id}|${event.sender}|${asked.app}`);
+        const offered = `${event.room_id}|${event.sender}|${asked.app}`;
+        const offer = this.appOfferSpoken.get(offered);
+        // Used once: the next offer of this App starts from how it is asked for then
+        this.appOfferSpoken.delete(offered);
         const connected = { app: asked.app, name: await this.trustedAppName(event, asked.app), ...(offer?.spoken === false ? { spoken: false as const, askedAt: offer.askedAt } : {}) };
         // The hook of the ORIGINAL event goes with the continuation: once the Brick has begun the paid turn that carries on, no other server is handed the event and answers it a second time
         await this.handledOnce(event.event_id, hooks, async (tracked) => {
@@ -3210,7 +3213,10 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 // The card carries its transaction id, so a card that got through while its answer was lost can be found in the room (Sentry on 21de3f046)
                 const content = { msgtype: 'm.text', body: ask || name, [APP_OFFER_KEY]: { topic: appTopic, app, name, connectKind, state, connectionId, ask, asked, other }, [NOTICE_TXN_KEY]: txnId };
                 // What this offer was made for stays with it, for the line that carries on once the App is connected
-                this.appOfferSpoken.set(`${event.room_id}|${event.sender}|${app}`, { spoken: reply.askedOutLoud !== false, askedAt: reply.askedAt });
+                const offered = `${event.room_id}|${event.sender}|${app}`;
+                // Shown again for the same App: it stays as first asked, as a card does, and spoken once said
+                const held = this.appOfferSpoken.get(offered);
+                this.appOfferSpoken.set(offered, { spoken: reply.askedOutLoud !== false || held?.spoken === true, askedAt: held ? held.askedAt : reply.askedAt });
                 if (this.appOfferSpoken.size > MAX_APP_OFFERS) this.appOfferSpoken.delete(this.appOfferSpoken.keys().next().value as string);
                 await out
                     .sendMessage(botUserId, event.room_id, content, txnId)
