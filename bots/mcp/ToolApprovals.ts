@@ -355,10 +355,9 @@ export class ToolApprovals {
             // is that card: no second card, so one tap can never run it twice
             const sameCard = this.findWaiting(botId, roomId, person.uuid, entry.serverId, toolName, args, decision, base.conversationKey);
             if (sameCard) {
-                // What carries on from its tap follows how it was asked for last: by voice, or typed again (then as of now)
+                // Asked for again by voice: what carries on from its tap is taken as said. Never the other way round: a
+                // typed turn that asks again may be the model repeating what was said, which cannot be told apart here
                 if (input.spoken) sameCard.spoken = true;
-                // Only a new typed ask does that: not Review again on an older card (it passes that card's time), nor a goal's check
-                else if (input.spoken === false && input.askedAt === undefined && !task) Object.assign(sameCard, { spoken: false, askedAt: Date.now() });
                 // The same call asked twice can get different checks: when this one could not finish its check, the waiting card says so too
                 if (decision.workflowUnchecked && !decision.coversWorkflows && !this.dispatching.has(sameCard.facts.action.id) && sameCard.waiting && !sameCard.closing && !sameCard.facts.lines.some((line) => line.text === WORKFLOW_UNCHECKED_LINE)) {
                     sameCard.facts = { ...sameCard.facts, lines: withWorkflowLine(sameCard.facts.lines, false, true) };

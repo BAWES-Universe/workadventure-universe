@@ -565,17 +565,20 @@ export class DmReplyService extends BaseBehavior {
         this.loadedBots.add(botId);
     }
 
+    /** When each chat last heard words said out loud. Kept here by person, not on the chat's memory or player number, which can be dropped and read back from before them. */
+    private lastSpokenAt?: Map<string, number>;
+
     /** Whether this turn counts as said out loud: a typed message or a tap clears it; a system line takes the mark kept with what raised it, unknown counting as spoken. */
-    private markSpoken(botId: string, playerId: number, hooks: DmReplyHooks): void {
+    private markSpoken(botId: string, playerId: number, person: DmPerson, hooks: DmReplyHooks): void {
         const held = this.conversationMemory?.getMemory(botId, playerId);
-        const spoken = this.spokenTurn(botId, playerId, hooks);
+        const spoken = this.spokenTurn(botId, person, hooks);
         if (held) held.dmSpoken = spoken;
         // Only words said now are stamped: a system line counted as spoken for want of a mark says nothing about what was said
-        if (held && spoken && !hooks.note) held.dmSpokenAt = Date.now();
+        if (spoken && !hooks.note) (this.lastSpokenAt ??= new Map()).set(`${botId}|${person.matrixUserId}`, Date.now());
     }
 
-    private spokenTurn(botId: string, playerId: number, hooks: DmReplyHooks): boolean {
-        return spokenTurnOf(hooks, (askedAt) => askedAt >= STARTED_AT && (this.conversationMemory?.getMemory(botId, playerId)?.dmSpokenAt ?? -1) < askedAt);
+    private spokenTurn(botId: string, person: DmPerson, hooks: DmReplyHooks): boolean {
+        return spokenTurnOf(hooks, (askedAt) => askedAt >= STARTED_AT && (this.lastSpokenAt?.get(`${botId}|${person.matrixUserId}`) ?? -1) < askedAt);
     }
 
     private async replyNow(botId: string, person: DmPerson, text: string, attachments: DmAttachment[], hooks: DmReplyHooks): Promise<DmReply | null> {
@@ -599,7 +602,7 @@ export class DmReplyService extends BaseBehavior {
             if (Date.now() - lastMet > NEW_CONVERSATION_AFTER_MS) memory.startConversation(botId, playerId);
             // Their tap, not words they typed: nothing is learned about them from it
             memory.addMessage(botId, playerId, text, 'person', DM_SPACE_NAME, false);
-            this.markSpoken(botId, playerId, hooks);
+            this.markSpoken(botId, playerId, person, hooks);
             if (memory.getMemory(botId, playerId)?.userUuid !== person.uuid) {
                 withUuid.setUserUuid?.(botId, playerId, person.uuid, !person.isGuest);
             }
@@ -617,7 +620,7 @@ export class DmReplyService extends BaseBehavior {
             const offered = hooks.makeOffered;
             const admin = this.adminApiService;
             memory.addMessage(botId, playerId, text, 'person', DM_SPACE_NAME, false);
-            this.markSpoken(botId, playerId, hooks);
+            this.markSpoken(botId, playerId, person, hooks);
             let said = false;
             const keepAs = (words: string) => () => {
                 if (said) return;
@@ -730,7 +733,7 @@ export class DmReplyService extends BaseBehavior {
             turnMemory.dmRoomId = hooks.roomId;
             turnMemory.dmEventId = hooks.eventId;
             turnMemory.dmEventTs = hooks.eventTs;
-            this.markSpoken(botId, playerId, hooks);
+            this.markSpoken(botId, playerId, person, hooks);
             // Only this turn's reply: a card pointed at earlier is not pointed at again by the next message
             turnMemory.pointedArtifacts = hooks.pointedArtifactIds ?? [];
             turnMemory.pendingArtifacts = [];
@@ -1083,7 +1086,7 @@ export class DmReplyService extends BaseBehavior {
             ...(bricks.length ? { bricks } : {}),
             ...(newJob && replyText.trim() ? { newJob } : {}),
             ...(claimOffer ? { claimOffer } : {}),
-            ...(claimApp ? { claimApp, askedOutLoud: turnMemory?.dmSpoken ?? this.spokenTurn(botId, playerId, hooks), askedAt: Date.now() } : {}),
+            ...(claimApp ? { claimApp, askedOutLoud: turnMemory?.dmSpoken ?? this.spokenTurn(botId, person, hooks), askedAt: Date.now() } : {}),
             ...(releaseOffer ? { releaseOffer } : {}),
             ...(releaseApp ? { releaseApp } : {}),
             ...(reportsDelivered ? { reportsDelivered } : {}),

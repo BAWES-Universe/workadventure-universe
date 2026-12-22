@@ -207,6 +207,15 @@ describe('a line from the system after something said in a call (#2004)', () => 
         expect(t.spoken()).toBe(true);
     });
 
+    it('still knows something was said after the chat’s memory was dropped', async () => {
+        const t = await chat();
+        const noteAskedAt = Date.now();
+        await t.say('pay the invoice', { outLoud: true });
+        (t.dm as any).conversationMemory = new (await import('../memory/ConversationMemory')).ConversationMemory();
+        await t.say(note, { note: true, noteSpoken: false, noteAskedAt });
+        expect(t.spoken()).toBe(true);
+    });
+
     it('does not let a line of unknown origin make a newly typed request count as spoken', async () => {
         const t = await chat();
         const noteAskedAt = Date.now();
