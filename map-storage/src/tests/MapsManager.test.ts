@@ -287,5 +287,10 @@ describe("saving loaded maps", () => {
         await vi.advanceTimersByTimeAsync(30_000);
         expect(mapsManager.getGameMap(key)).toBeUndefined();
         expect(fileSystem.writeStringAsFile).not.toHaveBeenCalled();
+        // The edit is not in the new file, so it is kept beside it.
+        expect(fileSystem.writeStringAsFileIfAbsent).toHaveBeenCalledWith(
+            expect.stringMatching(/map\.wam\.unsaved-[0-9a-f]{12}\.bak$/),
+            expect.stringContaining('"chair"')
+        );
     });
 });

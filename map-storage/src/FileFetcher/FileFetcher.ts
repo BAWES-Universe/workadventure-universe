@@ -36,7 +36,7 @@ export function checkWam(fileSystem: FileSystemInterface) {
 
 // The editor's RPCs name a map by URL.hostname, which has no port: a forwarded host can carry one.
 function editorKey(req: Request): string {
-    const hostname = new URL(`http://${storageDomain(req)}`).hostname;
+    const hostname = storageDomain(req).split(",")[0].trim().replace(/:\d+$/, "").toLowerCase();
     return mapPathUsingDomainWithPrefix(req.path, hostname);
 }
 

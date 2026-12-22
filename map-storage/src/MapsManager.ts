@@ -489,6 +489,8 @@ class MapsManager {
                     }
                 }
             }
+            const unsaved = this.getUnsavedWam(key);
+            if (unsaved) await this.keepCopy(key, "unsaved", JSON.stringify(unsaved));
             this.clearAfterUpload(key);
         });
     }

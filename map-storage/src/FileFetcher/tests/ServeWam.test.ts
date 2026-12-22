@@ -34,3 +34,26 @@ it("reads the file under the forwarded host, as uploads do, and the editor copy 
         server.close();
     }
 });
+
+it("serves the room when two proxies each added a forwarded host", async () => {
+    const app = express();
+    app.set("trust proxy", true);
+    const editorCopy = vi.fn().mockReturnValue(undefined);
+    const serveStaticFile = vi.fn((_key: string, res: express.Response) => {
+        res.send({});
+    });
+    app.get(/.*\.wam$/, serveWam({ serveStaticFile } as unknown as FileSystemInterface, editorCopy));
+    const server = app.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("Missing test server address");
+    try {
+        const response = await fetch(`http://127.0.0.1:${address.port}/a/map.wam`, {
+            headers: { "X-Forwarded-Host": "Maps.example.test:8443, proxy.internal" },
+        });
+        expect(response.status).toBe(200);
+        expect(editorCopy).toHaveBeenCalledWith("maps.example.test/a/map.wam");
+    } finally {
+        server.close();
+    }
+});
