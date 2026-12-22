@@ -223,6 +223,11 @@
 
     /** What the row of one of the person's own Apps says under its name, and the badge at its end */
     function yourLine(app: MyApp): string {
+        const pages = app.pages ? text.pages.onList({ count: app.pages }) : "";
+        return [standingLine(app), pages].filter(Boolean).join(" · ");
+    }
+
+    function standingLine(app: MyApp): string {
         const stands = standingOf(app);
         const names = app.bricks.map((brick) => brick.botName);
         if (stands === "off") return words.switchedOffLine();
@@ -231,13 +236,7 @@
             return names.length > 0
                 ? words.signInEndedLine({ names: namesLine(names, text.and(), (count) => text.more({ count })) })
                 : words.signInEndedNoBrick();
-        return [
-            app.source === "link" ? text.addedByYou() : "",
-            usedBy(names),
-            app.pages ? text.pages.onList({ count: app.pages }) : "",
-        ]
-            .filter(Boolean)
-            .join(" · ");
+        return [app.source === "link" ? text.addedByYou() : "", usedBy(names)].filter(Boolean).join(" · ");
     }
 
     function yourBadge(stands: Standing): { label: string; tone: "ok" | "warn" | "muted" } {

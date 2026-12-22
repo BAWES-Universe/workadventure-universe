@@ -1071,6 +1071,37 @@ describe('in a Brick’s owner chat (AIService)', () => {
         expect(new Set(orbit.instantRun.mock.calls.map((c) => c[1].callId)).size).toBe(3);
     });
 
+    it('every step that shares a run is told when Orbit is checking it, also one that joins late', async () => {
+        vi.useFakeTimers();
+        try {
+            let land: (answer: InstantRunAnswer) => void = () => undefined;
+            const instantRun = vi
+                .fn()
+                .mockResolvedValueOnce({ status: 'checking' })
+                .mockImplementationOnce(() => new Promise<InstantRunAnswer>((resolve) => (land = resolve)));
+            const { ai } = service({ instantRun });
+            ai.noteBrick(BRICK, { isDefault: false });
+            const [first, second, late, after] = [vi.fn(), vi.fn(), vi.fn(), vi.fn()];
+            const ask = (onChecking: () => void) => ai.runInstantToolCall('instant_app_exa_search', { query: 'q' }, { ...where, onChecking });
+            const runs = [ask(first), ask(second)];
+            await vi.advanceTimersByTimeAsync(60_000);
+            expect(instantRun).toHaveBeenCalledTimes(2);
+            expect(first).toHaveBeenCalledTimes(1);
+            expect(second).toHaveBeenCalledTimes(1);
+            runs.push(ask(late));
+            await vi.advanceTimersByTimeAsync(0);
+            expect(late).toHaveBeenCalledTimes(1);
+            land({ status: 'done', data: 1, chargedMicros: 1 });
+            await Promise.all(runs);
+            // A run that has landed is not being checked any more
+            await ask(after);
+            expect(after).not.toHaveBeenCalled();
+            expect(instantRun).toHaveBeenCalledTimes(2);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
     it('a refused run may be asked again later, and credit that ran out is read again from Orbit', async () => {
         const refused: InstantRunAnswer = { status: 'refused', reason: 'paused', message: 'This is paused for now.', stop: false, renewsAt: undefined, canAskForMore: undefined };
         const { ai, orbit } = service({ instantRun: vi.fn().mockResolvedValueOnce(refused).mockResolvedValue({ status: 'done', data: 1, chargedMicros: 1 }) });

@@ -450,6 +450,9 @@ const appsOf = (entry: ToolServerEntry): ToolServerEntry[] => [entry, ...(entry.
 type AppPart = JudgedPart & { entry: ToolServerEntry; whole?: true };
 
 
+/** Who waits on each Instant run in flight: every step that shares a run is told when Orbit is checking whether it ran */
+const instantChecks = new WeakMap<Promise<Record<string, unknown>>, { said: boolean; waiting: Array<() => void> }>();
+
 export class AIService {
     private adminApiService: AdminApiService;
     private conversationMemory: ConversationMemory;
@@ -5026,7 +5029,17 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
 
         const repeatKey = `${name}:${stableJson(args)}`;
         const earlier = memory?.instantCalls?.get(repeatKey);
-        if (earlier) return earlier;
+        if (earlier) {
+            const shared = instantChecks.get(earlier);
+            if (shared?.said) where.onChecking?.();
+            else if (where.onChecking) shared?.waiting.push(where.onChecking);
+            return earlier;
+        }
+        const checks = { said: false, waiting: where.onChecking ? [where.onChecking] : [] };
+        const checking = () => {
+            checks.said = true;
+            for (const tell of checks.waiting.splice(0)) tell();
+        };
 
         const run = (async (): Promise<Record<string, unknown>> => {
             // The turn this run belongs to, taken before anything is awaited: a newer turn starting meanwhile never lends its task or receipt to it
@@ -5052,7 +5065,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                 if (mine.ended.length > 0 || (mine.running ?? 0) > 1) void renewInstantReceipt(admin, botId, userId, mine);
                 // Read when the answer comes, not before it is awaited: runs of one task can be in flight together, and one that lands first counts. A run
                 // of this task still out (it may have taken something, and is not confirmed yet) is checked on too: this one is not the only run in flight
-                ran = await runInstantTool({ admin, botId, who: { requesterKey: userId }, tool, arguments: args, taskKey: mine.key, receiptLink: opened?.link, taskUnsure: () => mine.ended.includes('unsure') || (mine.running ?? 0) > 1, onChecking: where.onChecking });
+                ran = await runInstantTool({ admin, botId, who: { requesterKey: userId }, tool, arguments: args, taskKey: mine.key, receiptLink: opened?.link, taskUnsure: () => mine.ended.includes('unsure') || (mine.running ?? 0) > 1, onChecking: checking });
                 // Steps of this task that already worked can be named on their own; the task is not said to have worked or failed as a whole.
                 // Every step landed so far counts, also those of runs that started after this one (this run is not in the list yet)
                 const mixed = mixedTaskNote(mine.ended, ran.ended);
@@ -5084,6 +5097,9 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
             return result;
         })();
         if (memory) (memory.instantCalls ??= new Map()).set(repeatKey, run);
+        instantChecks.set(run, checks);
+        // A run that has landed is no longer being checked: a step that reads its answer later is not retitled
+        void run.finally(() => instantChecks.delete(run)).catch(() => undefined);
         return run;
     }
 

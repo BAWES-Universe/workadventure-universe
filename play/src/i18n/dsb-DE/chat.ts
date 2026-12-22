@@ -199,6 +199,38 @@ const chat: DeepPartial<Translation["chat"]> = {
                 repoKeyRemoveFailed: "Kluc njedajo se rowno wótwónoźeś. Wopytaj hyšći raz.",
             },
             lead: "Zwězaj App jano jaden raz. Pótom wuběraj, kótare twójich Brickow a botow smějo ju wužywaś.",
+            pages: {
+                title: "Boki, kótarež ju wužywaju",
+                opens: "Wócynja płaśenje {app} za {amount}",
+                paidToday: "źinsa zapłaśone: {count}",
+                testToday: "testowe płaśenja źinsa: {count}",
+                stopped: "Zastajony. Pótłocenje na Płaśiś tam pokazujo „Płaśenja njejsu k dispoziciji“",
+                notTaking: "Njepśiwzejo płaśenja. Wuměń kluc abo popšos swójogo Brick, aby ju znowego zarědował",
+                stopUnconfirmed: "Njejo se dało wobkšuśiś, až bok jo zastajony. Pótłoc znowego na Zastajiś.",
+                stopGone:
+                    "Njejo se dało wobkšuśiś, až bok jo zastajony. Snaź něnto drugu App wužywa, togodla pśeglědaj swóje druge Apps.",
+                waitsForPublish: "Woglědarje mógu płaśiś, za tym až sy ju wózjawił",
+                stop: "Zastajiś",
+                note: "Bok nigda njama twój kluc. Jeje tłocašk Płaśiś se Universe pšaša, a Universe wócynja płaśenje {app} jano za to jadno pśedawanje. Pó zastajenju pokazujo pótłocenje na Płaśiś „Płaśenja njejsu k dispoziciji“.",
+                onList: "boki: {count}",
+                loadFailed: "Boki, kótarež ju wužywaju, njejsu se dali zacytaś.",
+                disconnectStop: "Twóje Bricks a {pages} ju ned wěcej njewužywaju.",
+                disconnectStays:
+                    "Wóstanjo online: {pages}. Pótłocenje na Płaśiś tam pokazujo „Płaśenja njejsu k dispoziciji“.",
+                disconnectStaysUnnamed:
+                    "Boki, kótarež wóstanu online: {count}. Pótłocenje na Płaśiś tam pokazujo „Płaśenja njejsu k dispoziciji“.",
+                disconnectOpen:
+                    "Płaśenje, kótarež jo něchten južo pla {app} wócynił, móžo se hyšći radźiś. Pó źělenju njamóžo Universe jo wobkšuśiś, togodla pśeglědaj pla {app}.",
+                disconnectKey:
+                    "Twój kluc pla {app} hyšći funkcioněrujo. Wulašuj jen teke tam, jolic jen wěcej njetrjebaš.",
+                disconnectFoot: "Twóje Bricks a boki ju ned wěcej njewužywaju.",
+                namedPage: "bok {page}",
+                pagesCount: "twóje boki ({count})",
+                onePage: "twój bok",
+                keyStoppedTitle: "Kluc wěcej njefunkcioněrujo",
+                keyStoppedLine:
+                    "{app} jo jen wótpokazał ({time}). Wuměń jen, aby twóje Bricks a boki mógli {app} zasej wužywaś.",
+            },
             directory: {
                 searchCount: "{count} Apps pśepytaś",
                 search: "Apps pśepytaś",

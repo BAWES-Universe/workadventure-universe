@@ -39,6 +39,38 @@ const chat: DeepPartial<Translation["chat"]> = {
                 repoKeyRemoveFailed: "No s'ha pogut treure la clau ara. Torna-ho a provar.",
             },
             lead: "Connecta una App només una vegada. Després tria quins dels teus Bricks i bots la poden fer servir.",
+            pages: {
+                title: "Pàgines que la fan servir",
+                opens: "Obre el pagament de {app} per {amount}",
+                paidToday: "{count} pagat(s) avui",
+                testToday: "{count} pagament(s) de prova avui",
+                stopped: "Aturada. En prémer Paga allà apareix «Pagaments no disponibles»",
+                notTaking: "No accepta pagaments. Substitueix la clau o demana al teu Brick que la torni a configurar",
+                stopUnconfirmed: "No s'ha pogut confirmar que la pàgina s'ha aturat. Torna a prémer Atura.",
+                stopGone:
+                    "No s'ha pogut confirmar que la pàgina s'ha aturat. Potser ara fa servir una altra App, així que revisa les altres Apps.",
+                waitsForPublish: "Els visitants podran pagar quan la publiquis",
+                stop: "Atura",
+                note: "Una pàgina mai no té la teva clau. El seu botó Paga ho demana a Universe, i Universe obre el pagament de {app} només per a aquella venda. Després d'aturar-la, en prémer Paga apareix «Pagaments no disponibles».",
+                onList: "{count} pàgina/es",
+                loadFailed: "No s'han pogut carregar les pàgines que la fan servir.",
+                disconnectStop: "Els teus Bricks i {pages} deixen de fer-la servir a l'instant.",
+                disconnectStays:
+                    "{pages} {{count:continua|continuen}} en línia, i en prémer Paga allà apareix «Pagaments no disponibles».",
+                disconnectStaysUnnamed:
+                    "{count} pàgina/es {{count:continua|continuen}} en línia, i en prémer Paga allà apareix «Pagaments no disponibles».",
+                disconnectOpen:
+                    "Un pagament que algú ja ha obert a {app} encara es pot completar. Universe no el podrà confirmar un cop desconnectada, així que revisa-ho a {app}.",
+                disconnectKey:
+                    "La teva clau continua funcionant a {app}. Esborra-la també allà si ja no la necessites.",
+                disconnectFoot: "Els teus Bricks i pàgines deixen de fer-la servir a l'instant.",
+                namedPage: "la pàgina {page}",
+                pagesCount: "les teves {count} pàgines",
+                onePage: "la teva pàgina",
+                keyStoppedTitle: "La clau ha deixat de funcionar",
+                keyStoppedLine:
+                    "{app} l'ha rebutjada a les {time}. Substitueix-la perquè els teus Bricks i pàgines puguin tornar a fer servir {app}.",
+            },
             directory: {
                 searchCount: "Cerca entre {count} Apps",
                 search: "Cerca Apps",

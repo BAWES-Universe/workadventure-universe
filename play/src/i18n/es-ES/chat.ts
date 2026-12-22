@@ -39,6 +39,37 @@ const chat: DeepPartial<Translation["chat"]> = {
                 repoKeyRemoveFailed: "No se pudo quitar la clave ahora. Inténtalo de nuevo.",
             },
             lead: "Conecta una App una sola vez. Luego elige cuáles de tus Bricks y bots pueden usarla.",
+            pages: {
+                title: "Páginas que la usan",
+                opens: "Abre el pago de {app} por {amount}",
+                paidToday: "{count} pagado(s) hoy",
+                testToday: "{count} pago(s) de prueba hoy",
+                stopped: "Detenida. Al pulsar Pagar allí aparece «Pagos no disponibles»",
+                notTaking: "No acepta pagos. Sustituye la clave o pide a tu Brick que la configure de nuevo",
+                stopUnconfirmed: "No se pudo confirmar que la página se detuvo. Pulsa Detener otra vez.",
+                stopGone:
+                    "No se pudo confirmar que la página se detuvo. Puede que ahora use otra App, así que revisa tus otras Apps.",
+                waitsForPublish: "Los visitantes podrán pagar cuando la publiques",
+                stop: "Detener",
+                note: "Una página nunca tiene tu clave. Su botón Pagar se lo pide a Universe, y Universe abre el pago de {app} solo para esa venta. Tras detenerla, al pulsar Pagar aparece «Pagos no disponibles».",
+                onList: "{count} página(s)",
+                loadFailed: "No se pudieron cargar las páginas que la usan.",
+                disconnectStop: "Tus Bricks y {pages} dejan de usarla al instante.",
+                disconnectStays:
+                    "{pages} {{count:sigue|siguen}} en línea, y al pulsar Pagar allí aparece «Pagos no disponibles».",
+                disconnectStaysUnnamed:
+                    "{count} página(s) {{count:sigue|siguen}} en línea, y al pulsar Pagar allí aparece «Pagos no disponibles».",
+                disconnectOpen:
+                    "Un pago que alguien ya abrió en {app} aún puede completarse. Universe no podrá confirmarlo una vez desconectada, así que revísalo en {app}.",
+                disconnectKey: "Tu clave sigue funcionando en {app}. Bórrala también allí si ya no la necesitas.",
+                disconnectFoot: "Tus Bricks y páginas dejan de usarla al instante.",
+                namedPage: "la página {page}",
+                pagesCount: "tus {count} páginas",
+                onePage: "tu página",
+                keyStoppedTitle: "La clave dejó de funcionar",
+                keyStoppedLine:
+                    "{app} la rechazó a las {time}. Sustitúyela para que tus Bricks y páginas puedan volver a usar {app}.",
+            },
             directory: {
                 searchCount: "Buscar entre {count} Apps",
                 search: "Buscar Apps",

@@ -198,6 +198,37 @@ const chat: DeepPartial<Translation["chat"]> = {
                 repoKeyRemoveFailed: "Kluč njeda so runje wotstronić. Spytaj hišće raz.",
             },
             lead: "Zwjazuj App jenož jedyn króć. Potom wuběraj, kotre twojich Brickow a botow smě ju wužiwać.",
+            pages: {
+                title: "Strony, kotrež ju wužiwaja",
+                opens: "Wočinja płaćenje {app} za {amount}",
+                paidToday: "dźensa zapłaćene: {count}",
+                testToday: "testowe płaćenja dźensa: {count}",
+                stopped: "Zastajena. Kliknjenje na Płaćić tam pokazuje „Płaćenja k dispoziciji njejsu“",
+                notTaking: "Njepřijimuje płaćenja. Wuměń kluč abo poproš swój Brick, zo by ju znowa zarjadował",
+                stopUnconfirmed: "Njeda so wobkrućić, zo je strona zastajena. Klikńće znowa na Zastajić.",
+                stopGone:
+                    "Njeda so wobkrućić, zo je strona zastajena. Snano nětko druhu App wužiwa, tohodla přepruwuj swoje druhe Apps.",
+                waitsForPublish: "Wopytowarjo móža płaćić, po tym zo sy ju wozjewił",
+                stop: "Zastajić",
+                note: "Strona nihdy twój kluč nima. Jeje tłóčatko Płaćić so Universe praša, a Universe wočinja płaćenje {app} jenož za to jedne předawanje. Po zastajenju pokazuje kliknjenje na Płaćić „Płaćenja k dispoziciji njejsu“.",
+                onList: "strony: {count}",
+                loadFailed: "Strony, kotrež ju wužiwaja, njedachu so začitać.",
+                disconnectStop: "Twoje Bricks a {pages} ju hnydom wjace njewužiwaja.",
+                disconnectStays:
+                    "Online wostanje: {pages}. Kliknjenje na Płaćić tam pokazuje „Płaćenja k dispoziciji njejsu“.",
+                disconnectStaysUnnamed:
+                    "Strony, kotrež online wostanu: {count}. Kliknjenje na Płaćić tam pokazuje „Płaćenja k dispoziciji njejsu“.",
+                disconnectOpen:
+                    "Płaćenje, kotrež je něchtó hižo pola {app} wočinił, móže so hišće poradźić. Po dźělenju njemóže Universe je wobkrućić, tohodla přepruwuj pola {app}.",
+                disconnectKey: "Twój kluč pola {app} hišće funguje. Zhašej jón tež tam, jeli jón wjace njetrjebaš.",
+                disconnectFoot: "Twoje Bricks a strony ju hnydom wjace njewužiwaja.",
+                namedPage: "strona {page}",
+                pagesCount: "twoje strony ({count})",
+                onePage: "twoja strona",
+                keyStoppedTitle: "Kluč wjace njefunguje",
+                keyStoppedLine:
+                    "{app} je jón wotpokazał ({time}). Wuměń jón, zo bychu twoje Bricks a strony {app} zaso wužiwać móhli.",
+            },
             directory: {
                 searchCount: "{count} Apps přepytać",
                 search: "Apps přepytać",

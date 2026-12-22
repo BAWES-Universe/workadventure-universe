@@ -106,8 +106,21 @@
     // Each reading of the page is numbered: only the latest one is shown, so a slow older answer (one started on coming back
     // from GitHub, say) never lands over what a newer one already showed
     let reading = 0;
+    let latestRead: Promise<void> = Promise.resolve();
 
-    async function load() {
+    function load(): Promise<void> {
+        latestRead = readPage();
+        return latestRead;
+    }
+
+    /** The newest reading has answered: one that a later reading replaced shows nothing of its own */
+    async function readSettled(): Promise<void> {
+        const waited = latestRead;
+        await waited;
+        if (waited !== latestRead) await readSettled();
+    }
+
+    async function readPage() {
         const mine = ++reading;
         try {
             const parsed = parseMyAppPage(await botApiService.getMyApp(appId));
@@ -145,6 +158,8 @@
     $: listRead = !!pageUses && !pageUsesFailed && !loadFailed;
     $: listed = listRead ? activePages : [];
     $: livePages = listRead ? activePages.length : app?.pages ?? 0;
+    // Pages ever set up with this key, stopped ones included; an unread list cannot rule them out
+    $: hadPages = app?.kind === "direct" && (!listRead || (pageUses?.length ?? 0) > 0);
 
     /**
      * Stop one page. The list is read again whether or not the answer came: a Stop that reached Orbit is shown as stopped,
@@ -169,6 +184,7 @@
                 console.warn("Could not read the page again after a change", error)
             );
             if (!failed) return;
+            await readSettled();
             // With no fresh list nobody can say either way. A page gone from a fresh one may have been moved to another app,
             // where it still takes payments
             const row = pageUses?.find((one) => one.id === jobId);
@@ -182,13 +198,16 @@
     }
 
     function pageLine(one: PageUse): string {
-        const state = !one.active
-            ? text.pages.stopped()
-            : !one.takesPayments
-            ? text.pages.notTaking()
-            : text.pages.opens({ app: app?.name ?? "", amount: `${one.amount} ${one.currency}` });
+        const price = `${one.amount} ${one.currency}`;
+        const opens = one.active && one.takesPayments;
         return [
-            state,
+            opens
+                ? text.pages.opens({ app: app?.name ?? "", amount: price })
+                : one.active
+                ? text.pages.notTaking()
+                : text.pages.stopped(),
+            // The sentence about a checkout names the price; a page that opens none still shows it
+            opens ? "" : price,
             one.active && one.takesPayments && one.waitsForPublish ? text.pages.waitsForPublish() : "",
             one.paidToday ? text.pages.paidToday({ count: one.paidToday }) : "",
             one.testPaidToday ? text.pages.testToday({ count: one.testPaidToday }) : "",
@@ -204,20 +223,32 @@
         return date.toDateString() === new Date().toDateString() ? time : `${dayOf(at, $locale)}, ${time}`;
     }
 
-    /** What disconnecting does, in the confirmation. With pages taking payments, it says what happens to them too. */
-    function disconnectLines(of: MyApp, live: PageUse[], count: number): { text: string; bold: string[] }[] {
+    /**
+     * What disconnecting does, in the confirmation: who loses the app, and what happens to the pages. A checkout already
+     * opened and the key itself outlast the last Stop, so both are said while any page is listed or the list is unread.
+     */
+    function disconnectLines(
+        of: MyApp,
+        live: PageUse[],
+        count: number,
+        hadPages: boolean
+    ): { text: string; bold: string[] }[] {
+        const names = losers(of);
+        const who =
+            names.length > 0
+                ? text.directory.disconnectWho({
+                      names: namesLine(names, text.and(), (count) => text.more({ count })),
+                      app: of.name,
+                  })
+                : undefined;
+        const after = [
+            { text: text.pages.disconnectOpen({ app: of.name }), bold: [] },
+            { text: text.pages.disconnectKey({ app: of.name }), bold: [] },
+        ];
         if (count === 0) {
             return [
-                {
-                    text:
-                        losers(of).length > 0
-                            ? text.directory.disconnectWho({
-                                  names: namesLine(losers(of), text.and(), (count) => text.more({ count })),
-                                  app: of.name,
-                              })
-                            : text.directory.disconnectNoOne({ app: of.name }),
-                    bold: [],
-                },
+                { text: who ?? text.directory.disconnectNoOne({ app: of.name }), bold: [] },
+                ...(hadPages ? after : []),
             ];
         }
         // Without the list there are no titles to name, only how many
@@ -236,9 +267,10 @@
             : text.pages.disconnectStaysUnnamed({ count });
         return [
             { text: text.pages.disconnectStop({ pages }), bold: count === 1 && titles[0] ? [titles[0]] : [] },
+            // "Your Bricks" names nobody and leaves out the bots it is lent to: they are named as they always were
+            ...(who ? [{ text: who, bold: [] }] : []),
             { text: stays, bold: [] },
-            { text: text.pages.disconnectOpen({ app: of.name }), bold: [] },
-            { text: text.pages.disconnectKey({ app: of.name }), bold: [] },
+            ...after,
         ];
     }
 
@@ -669,7 +701,8 @@
             {/if}
 
             {#if app.kind === "direct"}
-                {#if pageUses && pageUses.length > 0}
+                <!-- A list that could not be read again is not shown: its rows and Stop buttons would pass for current -->
+                {#if listRead && pageUses && pageUses.length > 0}
                     <AppSection title={text.pages.title()} testId="appPages" />
                     {#each pageUses as one (one.id)}
                         <AppRow title={one.title} hint={pageLine(one)} icon={IconFileText} testId="appPageUse">
@@ -878,7 +911,7 @@
 {:else if app && sheet?.kind === "disconnect"}
     <ConfirmSheet
         title={text.disconnectTitle({ app: app.name })}
-        lines={disconnectLines(app, listed, livePages)}
+        lines={disconnectLines(app, listed, livePages, hadPages)}
         cancelLabel={text.directory.keepIt()}
         confirmLabel={text.disconnectConfirm()}
         onCancel={() => (sheet = undefined)}
