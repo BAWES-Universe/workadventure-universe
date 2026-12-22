@@ -246,6 +246,51 @@ describe("AIService – a make cut off at the length limit is never reported as 
         log.mockRestore();
     });
 
+    describe("a file written in parts (#2346)", () => {
+        const LONG = { ...LIMITS, steps: 10 };
+        const calls = (name: string, args: unknown) => async function* () {
+            yield { content: "", done: false, toolCalls: [{ id: `call_${Math.random()}`, name, arguments: JSON.stringify(args) }] };
+            yield { content: "", done: true, metadata: { tokensUsed: 5, latency: 10, error: false } };
+        };
+        const start = calls("make_artifact", { title: "Tap", kind: "app", content: "<h1>Tap</h1>\n<!-- [[PART: a]] -->\n<!-- [[PART: b]] -->" });
+        /** The id the draft was given, read from what the model was told. */
+        const draftId = () => /id (draft-[a-z0-9-]+)/.exec(JSON.stringify(mockGenerateStream.mock.calls.at(-1)))![1];
+        const writes = (part: string, cut = false) => async function* () {
+            yield { content: "", done: false, toolCalls: [{ id: `call_${part}`, name: "change_artifact", arguments: JSON.stringify({ id: draftId(), part, content: `<p>${part}</p>` }) }] };
+            yield { content: "", done: true, metadata: { tokensUsed: 5, latency: 10, error: false, truncated: cut } };
+        };
+
+        it("saves it once when every part is written, and reports how far it got on the way", async () => {
+            const { admin, memory } = buildMocks(LONG);
+            mockGenerateStream.mockImplementationOnce(start).mockImplementationOnce(writes("a")).mockImplementationOnce(writes("b")).mockImplementationOnce(says("Here is your tap game."));
+            const chunks = await reply(new AIService(memory, admin, "http://admin.local"));
+            expect(admin.makeArtifact).toHaveBeenCalledTimes(1);
+            expect(chunks.flatMap((chunk) => (chunk.build ? [[chunk.build.state, chunk.build.done, chunk.build.total]] : []))).toEqual([["building", 0, 2], ["building", 1, 2], ["done", 0, 0]]);
+            expect(said(chunks)).toContain("Here is your tap game.");
+            const steps = chunks.flatMap((chunk) => chunk.toolStepResults ?? []).map((step: any) => step.done);
+            expect(steps).toContain("Planned 2 parts");
+            expect(steps).toContain("Wrote part 1 of 2");
+        });
+
+        it("ends with one plain line, never a success story, when a part is cut off", async () => {
+            const { admin, memory } = buildMocks(LONG);
+            mockGenerateStream.mockImplementationOnce(start).mockImplementationOnce(writes("a")).mockImplementationOnce(writes("b", true)).mockImplementationOnce(says("All done, open the card!"));
+            const chunks = await reply(new AIService(memory, admin, "http://admin.local"));
+            expect(admin.makeArtifact).not.toHaveBeenCalled();
+            expect(said(chunks)).toBe("I couldn't finish Tap. The part I finished is kept.");
+            expect(chunks.filter((chunk) => chunk.build).at(-1).build).toMatchObject({ state: "unfinished", done: 1, total: 2 });
+            // No second try from the start: what is written is kept
+            expect(mockGenerateStream).toHaveBeenCalledTimes(4);
+        });
+
+        it("says so in Arabic to an Arabic message when the model stops before the end", async () => {
+            const { admin, memory } = buildMocks(LONG);
+            mockGenerateStream.mockImplementationOnce(start).mockImplementationOnce(says("تم."));
+            const chunks = await reply(new AIService(memory, admin, "http://admin.local"), "اصنع لعبة النقر من فضلك");
+            expect(said(chunks)).toBe("لم أتمكن من إكمال Tap.");
+        });
+    });
+
     it("lets held words out before the step of the next call, which proves they were narration", async () => {
         const { admin, memory } = buildMocks();
         const service = new AIService(memory, admin, "http://admin.local");

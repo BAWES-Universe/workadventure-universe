@@ -138,6 +138,16 @@ export interface ToolCall {
     began?: true;
 }
 
+/** A file written in parts, as far as it got: `done` of `total` parts. */
+export interface DraftBuild {
+    id: string;
+    title: string;
+    kind: 'app' | 'page' | 'markdown' | 'svg';
+    done: number;
+    total: number;
+    state: 'building' | 'unfinished' | 'done';
+}
+
 /**
  * What a provider said a call used (#1173). Each figure is absent when the provider did not say. Cached, cache-write and
  * reasoning tokens are parts of the prompt and completion totals, not extra.
@@ -188,6 +198,10 @@ export interface AIStreamChunk {
      * without `reset`, when calls begin: their name is known and their arguments are still coming in.
      */
     toolSteps?: ToolStep[];
+    /** How far a file written in parts has got (#2346): after each part, and once when it is saved or left unfinished. */
+    build?: DraftBuild;
+    /** The model is thinking: sent when its provider first says so in a call, never with what it thinks. */
+    thinking?: true;
     /** How the calls of the last round ended: sent once they ran, before the bot carries on. */
     toolStepResults?: ToolStepResult[];
     toolCalls?: ToolCall[]; // Tool calls requested by AI

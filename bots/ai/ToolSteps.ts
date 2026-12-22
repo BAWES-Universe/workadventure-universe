@@ -247,6 +247,10 @@ export function tidyName(name: string): string {
 export function resultOf(id: string, result: unknown, name?: string): ToolStepResult {
     if (result && typeof result === 'object' && !Array.isArray(result)) {
         const r = result as Record<string, unknown>;
+        // A step of a file written in parts: what was planned or written, never "Made an artifact" before it is whole (#2346)
+        if (r.draft === true && !r.error && typeof r.total === 'number') {
+            return { id, ok: true, done: typeof r.written === 'string' ? `Wrote part ${r.done} of ${r.total}` : `Planned ${r.total} parts` };
+        }
         // A make or change cut off at the reply's length limit: said in the person's words, never the model's instruction to build it in parts
         if (r.cutOff === true && (name === MAKE_ARTIFACT_TOOL || name === CHANGE_ARTIFACT_TOOL)) {
             return { id, ok: false, done: cutOffStepDone(name), note: r.broke === true ? BROKE_OFF_STEP_NOTE : CUT_OFF_STEP_NOTE };

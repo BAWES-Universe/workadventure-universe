@@ -139,6 +139,8 @@ import { UsageLedger, priceMetadata, type TurnCost } from './pricing/ledger';
 import { buildRecentFilesLine, buildSystemPromptWithEnds, visitingRule } from './systemPrompt';
 import type { FileStore, MadeWith } from '../services/ChatFiles';
 import { cutOffWriteProblem, replyProblem, refusalReason } from './replyProblem';
+import { draftIdIn, MemoryDraftStore, newDraftTurn, progressOf, unfinishedLine, unfinishedNote, withDraftLock, type DraftStore, type DraftTurn } from './ArtifactDrafts';
+import { detectLanguage } from '../matrix/BotStatusNotes';
 import { KeyFailureRuns } from './keyFailureRuns';
 import { RefusalRuns, failReasonOf, isRefusal, modelNameOf, providerLabelOf, type KeyFailure } from './keyRefusal';
 import { providerErrorText } from './providers/ownKeyHttp';
@@ -302,6 +304,8 @@ interface TurnFacts {
      * by a tool): `joined` says whether someone has walked up since. Its words are held until the round is over and checked then (see `heldForGroup`).
      */
     fileDerived?: { joined(): boolean };
+    /** What this turn did with files written in parts (#2346). */
+    drafts?: DraftTurn;
 }
 
 /**
@@ -1516,7 +1520,8 @@ export class AIService {
         // A make or change cut off at the reply's length limit, with nothing saved: the words that end the turn are held back (see `heldWhenCutOff`)
         const cutOff: CutOffOutcome = { dropped: false };
         const answers = this.heldForGroup(attempt(message, isRetry, turn, first), turn, abortSignal);
-        for await (const chunk of isRetry ? answers : this.heldWhenCutOff(answers, turn, cutOff, abortSignal)) {
+        const arabic = detectLanguage(message) === 'ar';
+        for await (const chunk of isRetry ? answers : this.heldWhenCutOff(answers, turn, cutOff, abortSignal, arabic)) {
             // Callers stop at the first done: it is held until the reply is known to be honest
             if (chunk.done) {
                 done = chunk;
@@ -1591,7 +1596,7 @@ export class AIService {
             // The held first try's words are dropped with its cards, so the second try may show its own (show_cards refuses a second set)
             const heldAttempt = playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId) : undefined;
             if (heldAttempt) delete heldAttempt.pendingCards;
-            const secondTry =this.heldWhenCutOff(this.heldForGroup(attempt(wrote.file ? fileCutOffRetryMessage(wrote.artifact ? cutOffRetryMessage(message) : message) : cutOffRetryMessage(message), true, retried, { ...shared, keepJobs: true }), retried, abortSignal), retried, again, abortSignal);
+            const secondTry =this.heldWhenCutOff(this.heldForGroup(attempt(wrote.file ? fileCutOffRetryMessage(wrote.artifact ? cutOffRetryMessage(message) : message) : cutOffRetryMessage(message), true, retried, { ...shared, keepJobs: true }), retried, abortSignal), retried, again, abortSignal, arabic);
             for await (const chunk of secondTry) {
                 if (chunk.reset) hearing?.botClient.holdSpeech(hearing.spaceName, playerId);
                 if (chunk.done) {
@@ -1601,7 +1606,8 @@ export class AIService {
                     // A write that first became cut off in the second try counts on its own, whether or not the first try had one; one the first try left
                     // undone and the second never made up for (no tool offered, none called) counts too
                     const missing = {
-                        artifact: stillCut.artifact || (wrote.artifact && !retried.artifactFresh),
+                        // A file left part-written already has its own line and card (see `heldWhenCutOff`)
+                        artifact: !retried.drafts?.open.size && (stillCut.artifact || (wrote.artifact && !retried.artifactFresh)),
                         file: stillCut.file || (wrote.file && !retried.fileFresh),
                     };
                     const lines = [missing.artifact ? NOTHING_SAVED_LINE : '', missing.file ? NO_FILE_SENT_LINE : ''].filter(Boolean).join(' ');
@@ -1628,7 +1634,7 @@ export class AIService {
             hearing?.botClient.releaseSpeech(hearing.spaceName, playerId);
             return;
         }
-        if (isRetry || abortSignal?.aborted || done.metadata?.error || !turn.guard || !turn.artifactTools || turn.artifactSaved || !claimsArtifactSaved(said)) {
+        if (isRetry || abortSignal?.aborted || done.metadata?.error || !turn.guard || !turn.artifactTools || turn.artifactSaved || turn.drafts?.open.size || !claimsArtifactSaved(said)) {
             hearing?.botClient.releaseSpeech(hearing.spaceName, playerId);
             yield done;
             return;
@@ -1656,18 +1662,35 @@ export class AIService {
      * story for a card that never came. The words that arrive from then on are held. A later tool round (`reset`) makes them narration, so
      * they go out as they were; a save in the same turn (the model built it in parts itself) lets them out too. At the end of the turn with
      * nothing saved they are dropped and `dropped` is set, for the caller to try once more. Words said before the cut-off call are already out.
+     *
+     * A file written in parts is held the same way while a part is left (#2346). A turn that ends with one unfinished says so in one fixed
+     * line, in Arabic for an Arabic message, and its card says how far it got; a reply the person stopped says nothing.
      */
-    private async *heldWhenCutOff(chunks: AsyncIterable<AIStreamChunk>, turn: TurnFacts, outcome: CutOffOutcome, abortSignal?: AbortSignal): AsyncGenerator<AIStreamChunk> {
+    private async *heldWhenCutOff(chunks: AsyncIterable<AIStreamChunk>, turn: TurnFacts, outcome: CutOffOutcome, abortSignal?: AbortSignal, arabic = false): AsyncGenerator<AIStreamChunk> {
         const held: AIStreamChunk[] = [];
         const holding = () => {
             const now = cutOffs(turn);
-            return now.artifact || now.file;
+            return now.artifact || now.file || !!turn.drafts?.open.size;
         };
+        let spoke = false;
         const release = function* (): Generator<AIStreamChunk> {
             while (held.length) yield held.shift() as AIStreamChunk;
         };
         for await (const chunk of chunks) {
             if (chunk.done) {
+                const unfinished = [...(turn.drafts?.open.values() ?? [])];
+                if (unfinished.length) {
+                    held.length = 0;
+                    for (const draft of unfinished) yield { content: '', done: false, build: { ...draft, state: 'unfinished' } };
+                    if (abortSignal?.aborted) yield chunk;
+                    else {
+                        const lines = unfinished.map((draft) => unfinishedLine(draft, arabic)).join(' ');
+                        yield { content: spoke ? `\n\n${lines}` : lines, done: false };
+                        // A provider that failed part-way still leaves this to say: the reply did not fail for the person
+                        yield chunk.metadata?.error ? { ...chunk, metadata: { ...chunk.metadata, error: false } } : chunk;
+                    }
+                    continue;
+                }
                 if (holding() && !chunk.metadata?.error && !abortSignal?.aborted) {
                     // What the reply said is dropped: the caller makes the second try
                     held.length = 0;
@@ -1679,6 +1702,7 @@ export class AIService {
             }
             // A new call starting (steps) or a later round (reset) means the held words were narration, said ahead of the work
             if (chunk.reset || chunk.toolSteps?.length || !holding()) yield* release();
+            if (chunk.content && !chunk.reset && !holding()) spoke = true;
             if (chunk.content && !chunk.reset && holding()) {
                 held.push(chunk);
                 // Whatever else the chunk carries (usage, steps) goes on at once without its words
@@ -2260,6 +2284,7 @@ export class AIService {
                     // What waits from an earlier visit stays waiting while other people are here (#1993)
                     options?.shared || options?.onlyForThem ? '' : this.conversationMemory.getPendingMediaNotice(botId, playerId),
                     artifactsEnabled() ? turnMediaNotice(turnMedia) : '',
+                    artifactsEnabled() && !options?.onlyForThem ? await this.unfinishedNoteFor(botId, playerId, botClient, spaceName, options?.shared === true) : '',
                     // A person's own first Brick, in their direct messages: it can make Bricks, and what it already suggested (#1996)
                     channel === 'dm' && botId && playerId !== undefined ? await this.brickNoteFor(botId, playerId, adminApiService) : '',
                     // A person's own Brick can lead them to connect an App (game #2001)
@@ -2915,7 +2940,7 @@ export class AIService {
                                 // A note to the Universe team says which of these steps it is about and how it ended (recorded as the round ends)
                                 apps: toolServerMap,
                                 offered: new Set((tools as Array<{ function?: { name?: string } }>).map((tool) => tool.function?.name ?? '').filter(Boolean)),
-                            }, computerTurn);
+                            }, computerTurn, turn ? (turn.drafts ??= newDraftTurn()) : undefined);
                             // Every write, saved or not, with what the call cost: never the file's text or the conversation (#2346)
                             for (const tr of toolResults) {
                                 if (!writesArtifact(tr.name) && tr.name !== MAKE_FILE_TOOL) continue;
@@ -2965,6 +2990,13 @@ export class AIService {
                                     return shows ? { ...ended, shows } : ended;
                                 });
                             if (toolStepResults.length) yield {content: '', done: false, toolStepResults};
+                            // How far a file written in parts has got, for the one card that says it is still being built (#2346)
+                            for (const tr of toolResults) {
+                                if (!writesArtifact(tr.name)) continue;
+                                const r = tr.result;
+                                if (r?.draft === true && !r.error) yield { content: '', done: false, build: { id: r.id, title: r.title, kind: r.kind, done: r.done, total: r.total, state: 'building' } };
+                                else if (typeof r?.finishedDraft === 'string') yield { content: '', done: false, build: { id: r.finishedDraft, title: r.title, kind: r.kind ?? 'app', done: 0, total: 0, state: 'done' } };
+                            }
                             if (turn) {
                                 // In the order the calls were made: a save makes up for a cut-off write only when it is a NEW save of the same kind and the same thing. One answered from
                                 // what was kept (a replay) is not new, and a save of another artifact or file is not that one
@@ -4918,6 +4950,46 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
     }
     private computerOnCache = new Map<string, { on: boolean; at: number; retry?: RetryJob | null; available?: boolean; jobs?: ComputerJobsNow | null; read?: boolean }>();
     /** Where the key of a computer job's start waits while its outcome is open, so a restart of this server finds it (see `ComputerStartKeys`). Set by the server when it has a shared store. */
+    /** Unfinished files written in parts (#2346): in the shared store once the server wires one. */
+    private artifactDrafts: DraftStore = new MemoryDraftStore();
+    setArtifactDraftStore(store: DraftStore): void {
+        this.artifactDrafts = store;
+    }
+
+    /** Whose draft a turn may reach: this person's, with this bot, in this kind of chat. */
+    private draftScope(botId: string, playerId: number, person: { identifier?: string | null }, chat: { kind: string }): string {
+        return `${botId}|${person.identifier || `player-${playerId}`}|${chat.kind}`;
+    }
+
+    /** The line about their unfinished files for the end of the prompt; empty when there are none, or they can't be read. */
+    private async unfinishedNoteFor(botId: string, playerId: number, botClient?: BotClient, spaceName?: string, others = false): Promise<string> {
+        try {
+            const who = this.chatCallFor(botId, playerId, botClient, spaceName);
+            if (!who) return '';
+            const drafts = await this.artifactDrafts.list(this.draftScope(botId, playerId, who.person, who.chat));
+            return unfinishedNote(others ? drafts.filter((draft) => draft.shared) : drafts);
+        } catch {
+            // Never in the way of the reply
+            return '';
+        }
+    }
+
+    /**
+     * A write that was cut off or broke off ends a draft's writing for this reply: the same call would only fail the same way.
+     * True when a draft was being written, so what is written is kept and the model is told to stop rather than start over.
+     */
+    private async stopDrafts(raw: unknown, turn: DraftTurn, where: { botClient?: BotClient; spaceName?: string; botId?: string; playerId?: number }): Promise<boolean> {
+        const { botId, playerId, botClient, spaceName } = where;
+        const id = draftIdIn(raw);
+        if (id && !turn.open.has(id) && botId && playerId !== undefined) {
+            const who = this.chatCallFor(botId, playerId, botClient, spaceName);
+            const draft = who ? (await this.artifactDrafts.list(this.draftScope(botId, playerId, who.person, who.chat)).catch(() => [])).find((one) => one.id === id) : undefined;
+            if (draft) turn.open.set(id, progressOf(draft));
+        }
+        for (const open of turn.open.keys()) turn.stopped.add(open);
+        return turn.open.size > 0;
+    }
+
     private computerStartKeys: StartKeyStore | undefined;
     setComputerStartKeys(store: StartKeyStore | undefined): void {
         this.computerStartKeys = store;
@@ -5972,7 +6044,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
     private async runArtifactToolCall(
         name: string,
         args: Record<string, unknown>,
-        where: { botClient?: BotClient; adminApiService?: AdminApiService; spaceName?: string; botId?: string; playerId?: number; turnMedia?: TurnMedia[]; present?: readonly string[] }
+        where: { botClient?: BotClient; adminApiService?: AdminApiService; spaceName?: string; botId?: string; playerId?: number; turnMedia?: TurnMedia[]; present?: readonly string[]; drafts?: DraftTurn }
     ): Promise<Record<string, unknown>> {
         const { botClient, spaceName, botId, playerId, present } = where;
         const admin = where.adminApiService ?? this.adminApiService;
@@ -6001,7 +6073,10 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         }
 
         const limits = this.limitsFor(botId);
-        const run = await runArtifactTool(name, args, {
+        const scope = this.draftScope(botId, playerId, person, chat);
+        // One draft step at a time: two parts written in one round must not overwrite each other
+        const run = await withDraftLock(scope, () => runArtifactTool(name, args, {
+            ...(where.drafts ? { drafts: { store: this.artifactDrafts, scope, turn: where.drafts } } : {}),
             admin,
             botId,
             person,
@@ -6012,7 +6087,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
             everyoneHere: present !== undefined,
             saveTimeoutMs: limits.artifactSaveSeconds * 1000,
             media: { turn: where.turnMedia ?? memory?.turnMedia ?? [], maxBytes: limits.artifactMediaBytes },
-        });
+        }));
         if (!run.card) return run.result;
         // The write is kept whether or not its card goes out: a retry of the same turn places the card, and never saves a second copy
         if (repeatKey && memory) (memory.artifactCalls ??= new Map()).set(repeatKey, run.result);
@@ -6088,7 +6163,8 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         reportTurn?: ReportTurn,
         /** Where this reply's tools came from (its Apps, and the tools it was offered), to record each step for a note. */
         reportSources?: StepSources,
-        computerTurn?: ComputerRequest
+        computerTurn?: ComputerRequest,
+        draftTurn?: DraftTurn
     ): Promise<Array<{ id: string; name: string; result: any; endedAt?: number; gitHubSent?: true }>> {
         // What this reply sends goes to its person alone unless other people read the reply (#1993)
         const only = present === undefined ? playerId : undefined;
@@ -6447,13 +6523,14 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                     case 'read_artifact':
                     case 'list_artifacts':
                         if (replyCutOff && writesArtifact(toolCall.name)) {
-                            result = artifactCutOffResult(replyCutOff === 'broke');
+                            const drafting = draftTurn ? await this.stopDrafts(toolCall.arguments, draftTurn, { botClient, spaceName, botId, playerId }) : false;
+                            result = artifactCutOffResult(replyCutOff === 'broke', drafting);
                             break;
                         }
                         result = await this.runArtifactToolCall(
                             toolCall.name,
                             typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : toolCall.arguments || {},
-                            { botClient, adminApiService, spaceName, botId, playerId, turnMedia, present }
+                            { botClient, adminApiService, spaceName, botId, playerId, turnMedia, present, drafts: draftTurn }
                         );
                         break;
 
