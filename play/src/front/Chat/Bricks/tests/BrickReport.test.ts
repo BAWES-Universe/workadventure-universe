@@ -319,6 +319,20 @@ describe("the line under the answer and what was sent", () => {
         finish(live);
         await first;
         expect(get(privateReceipts).get("note-r")).toMatchObject({ status: "fixed" });
+        // A later read that gets no answer does not cancel an earlier one still on its way
+        game.status
+            .mockImplementationOnce(
+                () =>
+                    new Promise((resolve) => {
+                        finish = resolve;
+                    })
+            )
+            .mockResolvedValueOnce(null);
+        const slow = readReportStatus("note-r", "key");
+        await readReportStatus("note-r", "key");
+        finish(live);
+        await slow;
+        expect(get(privateReceipts).get("note-r")).toEqual(receipt);
     });
 
     it("a note with no words and not tried again shows neither", async () => {

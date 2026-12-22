@@ -290,6 +290,8 @@ function forVisitor(failed: Record<string, unknown>): Record<string, unknown> {
         error: own && typeof failed.error === 'string' ? failed.error : SHARED_FAILED_LINE,
         ...(typeof failed.outcome === 'string' ? { outcome: failed.outcome } : {}),
         ...(own && typeof failed.hint === 'string' ? { hint: failed.hint } : {}),
+        // Which refusal it was carries nothing of the owner's, and a note about it needs it
+        ...(failed.status === 400 || failed.status === 429 ? { status: failed.status } : {}),
     };
 }
 

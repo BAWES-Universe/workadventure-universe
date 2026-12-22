@@ -40,20 +40,22 @@ export async function sendReportWords(
     return answer.outcome;
 }
 
-/** The newest status read asked for each note, so a slower earlier one can't put back what it saw. */
-const latestRead = new Map<string, number>();
+/** For each note, how many status reads were asked and the newest one Orbit answered: a slower earlier read can't put back what it saw. */
+const readsAsked = new Map<string, number>();
+const readAnswered = new Map<string, number>();
 
 /** Reads what became of a note from Orbit, so this device shows what another did. Nothing changes when Orbit can't say (false). */
 export async function readReportStatus(id: string, key: string): Promise<boolean> {
-    const read = (latestRead.get(id) ?? 0) + 1;
-    latestRead.set(id, read);
+    const read = (readsAsked.get(id) ?? 0) + 1;
+    readsAsked.set(id, read);
     const status = await botApiService.brickReportStatus(id, key);
     if (status?.state === "taken_back") markTakenBack(id);
     else if (status?.state === "live") {
         if (status.words) markWords(id, status.words);
     }
-    // An answer from Orbit replaces what was held, with nothing when it gives no receipt. A read overtaken by a later one changes nothing
-    if (status && latestRead.get(id) === read) {
+    // An answer from Orbit replaces what was held, with nothing when it gives no receipt. A read a later one already answered changes nothing
+    if (status && read > (readAnswered.get(id) ?? 0)) {
+        readAnswered.set(id, read);
         const receipt = status.state === "live" ? status.receipt : undefined;
         privateReceipts.update((now) => {
             const next = new Map(now);
