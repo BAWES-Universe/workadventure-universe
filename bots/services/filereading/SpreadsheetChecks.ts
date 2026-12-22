@@ -153,11 +153,15 @@ function inReadingOrder(refs: Iterable<string>): string[] {
 
 // ---------------------------------------------------------------------------------------------------------------- counting
 
+/** A web address somewhere in a longer text. Such a cell is not one "with a web address" as they are counted, and is said apart. */
+const ADDRESS_IN_TEXT = /(?:https?:\/\/|\bwww\.)[^\s/$.?#]+\.[^\s]+/i;
+
 function countTab(sheet: Sheet): TabCount {
     const rows = new Set<number>();
     const addresses = new Set<string>();
     let addressCells = 0;
     let clickable = 0;
+    let mentioned = 0;
     const uncounted: string[] = [];
     for (const ref of inReadingOrder(refsOf(sheet))) {
         const cell = sheet.tab.cells.get(ref);
@@ -167,12 +171,15 @@ function countTab(sheet: Sheet): TabCount {
         if (one.unknown) uncounted.push(ref);
         const opens = describeLink(one.link)?.kind === 'web';
         const typed = one.kind === 's' && isWebAddressText(String(one.value)) ? String(one.value).trim() : '';
-        if (!opens && !typed) continue;
+        if (!opens && !typed) {
+            if (one.kind === 's' && ADDRESS_IN_TEXT.test(String(one.value))) mentioned += 1;
+            continue;
+        }
         addressCells += 1;
         if (opens) clickable += 1;
         addresses.add(opens ? one.link : typed);
     }
-    return { name: oneLineName(sheet.tab.name), rows: rows.size, addressCells, clickable, destinations: addresses.size, uncounted: uncounted.slice(0, listed()), uncountedCount: uncounted.length };
+    return { name: oneLineName(sheet.tab.name), rows: rows.size, addressCells, clickable, destinations: addresses.size, mentioned, uncounted: uncounted.slice(0, listed()), uncountedCount: uncounted.length };
 }
 
 function count(loaded: Loaded, op: SheetCheckOp): SheetCheckResult {
@@ -199,7 +206,6 @@ interface Pairing {
     pairs: Array<[number, number]>;
     /** Tabs with something on them that only one of the two files has, when whole files are compared. */
     only: Difference[];
-    whole: boolean;
 }
 
 /** The tabs hidden in either file, a name both hide counted once. */
@@ -222,7 +228,7 @@ function pairTabs(file: Loaded, source: Loaded, op: SheetCheckOp): Pairing | She
     };
     const hidden = hiddenNames(file, source);
     const one = (a: number, b: number): Pairing | SheetCheckResult =>
-        same && a === b ? { status: 'declined', problems: [{ reason: 'no_such_tab' }], tabs: visibleNames(file.source).map((name) => oneLineName(name)) } : { pairs: [[a, b]], only: [], whole: false };
+        same && a === b ? { status: 'declined', problems: [{ reason: 'no_such_tab' }], tabs: visibleNames(file.source).map((name) => oneLineName(name)) } : { pairs: [[a, b]], only: [] };
 
     if (asked.file || asked.source) {
         const first: Side = asked.file ? 'file' : 'source';
@@ -246,7 +252,14 @@ function pairTabs(file: Loaded, source: Loaded, op: SheetCheckOp): Pairing | She
     }
 
     if (same) return data.file.length === 2 ? one(data.file[0], data.file[1]) : ask('file');
-    if (data.file.length === 1 && data.source.length === 1) return one(data.file[0], data.source[0]);
+    if (data.file.length === 1 && data.source.length === 1) {
+        // A tab hidden in the other file is not swapped for the one tab that shows there: that would be another tab's cells
+        for (const [from, to] of [['file', 'source'], ['source', 'file']] as const) {
+            const twin = findTab(loaded[to].source, loaded[from].source.book.tabs[data[from][0]].name);
+            if (typeof twin !== 'number' && twin.reason === 'hidden_tab') return { status: 'declined', problems: [{ reason: 'hidden_tab', tab: oneLineName(twin.tab ?? '') }] };
+        }
+        return one(data.file[0], data.source[0]);
+    }
 
     // Whole files: tabs are paired by name. A tab with anything on it that has no partner is a difference
     const pairs: Array<[number, number]> = [];
@@ -265,7 +278,7 @@ function pairTabs(file: Loaded, source: Loaded, op: SheetCheckOp): Pairing | She
         if (!partners.has(at) && !hidden.has(fold(name))) only.push({ kind: 'tab_removed', tab: oneLineName(name) });
     }
     if (!pairs.length) return data.source.length ? ask('source') : ask('file');
-    return { pairs, only, whole: true };
+    return { pairs, only };
 }
 
 // --------------------------------------------------------------------------------------------------------------- comparing
@@ -278,6 +291,7 @@ class Findings {
     uncheckedCells: Array<{ tab: string; cell: string }> = [];
     uncheckedTabs: string[] = [];
     shownDifferently: Array<{ tab: string; cell: string }> = [];
+    shownDifferentlyCount = 0;
     links = false;
     formulas = false;
     reordered = false;
@@ -288,6 +302,11 @@ class Findings {
         // One cell, counted once, however many ways it differs
         this.total += 1;
         for (const difference of differences) if (this.shown.length < listed()) this.shown.push(difference);
+    }
+
+    differentlyShown(tab: string, cell: string): void {
+        this.shownDifferentlyCount += 1;
+        if (this.shownDifferently.length < listed()) this.shownDifferently.push({ tab, cell });
     }
 
     unchecked(tab: string, cell: string): void {
@@ -317,7 +336,7 @@ function byPlace(file: Sheet, source: Sheet, refs: readonly string[], findings: 
         const kinds = (['added', 'removed', 'value', 'link'] as const).filter((kind) => result[kind]);
         findings.add(...kinds.map((kind) => ({ kind, tab, cell: ref })));
         if (kinds.length) differed?.add(ref);
-        if (result.shown && findings.shownDifferently.length < listed()) findings.shownDifferently.push({ tab, cell: ref });
+        if (result.shown) findings.differentlyShown(tab, ref);
     }
 }
 
@@ -336,7 +355,7 @@ interface Keyed {
 const holdsData = (cell: Cell): boolean => hasContent({ ...cell, notes: undefined });
 
 /** A tab laid out by the column its rows are matched by, or why that can't be done. */
-function keyed(sheet: Sheet, side: Side, wanted: string): Keyed | SheetCheckResult {
+function keyed(sheet: Sheet, side: Side, wanted: string, headerRow?: number): Keyed | SheetCheckResult {
     const rows: Rows = new Map();
     const content = new Set<number>();
     for (const [ref, cell] of sheet.tab.cells) {
@@ -346,7 +365,8 @@ function keyed(sheet: Sheet, side: Side, wanted: string): Keyed | SheetCheckResu
         if (holdsData(cell)) content.add(at.r);
     }
     const withContent: Rows = new Map([...rows].filter(([row]) => content.has(row)));
-    const found = findColumn(withContent, wanted);
+    const found = findColumn(withContent, wanted, headerRow);
+    if ('headers' in found) return { status: 'ask', about: 'row', side, options: found.headers.map((one) => ({ row: one.row, names: one.names.map((name) => oneLineName(name)) })) };
     if ('options' in found) return found.options.length ? { status: 'ask', about: 'column', options: found.options.map((one) => oneLineName(one)) } : { status: 'declined', problems: [{ reason: 'empty_tab', tab: oneLineName(sheet.tab.name) }] };
     const headerCells = rows.get(found.row)!;
     const titles = [...headerCells].filter(([, cell]) => hasContent(cell)).sort(([a], [b]) => a - b);
@@ -403,10 +423,10 @@ function repeats(sheet: Sheet, table: Keyed): number {
     return filled.size - table.rows.size;
 }
 
-function byKey(file: Sheet, source: Sheet, wanted: string, findings: Findings): SheetCheckResult | { column: string } {
-    const a = keyed(file, 'file', wanted);
+function byKey(file: Sheet, source: Sheet, wanted: string, findings: Findings, headerRow?: number): SheetCheckResult | { column: string } {
+    const a = keyed(file, 'file', wanted, headerRow);
     if (!isKeyed(a)) return a;
-    const b = keyed(source, 'source', wanted);
+    const b = keyed(source, 'source', wanted, headerRow);
     if (!isKeyed(b)) return b;
     const heading = (sheet: Sheet, table: Keyed): string => String(sheet.tab.cells.get(address(table.header, table.keyColumn))?.v ?? '').trim();
     // Both must be matched by the column of the same name
@@ -440,7 +460,7 @@ function byKey(file: Sheet, source: Sheet, wanted: string, findings: Findings): 
             // Among matched rows a cell that only one of them has is a different value
             const kinds: Array<'value' | 'link'> = [...(result.value || result.added || result.removed ? (['value'] as const) : []), ...(result.link ? (['link'] as const) : [])];
             findings.add(...kinds.map((kind) => (key === null ? { kind, tab, cell: ref } : { kind, tab, key, column: column.name })));
-            if (result.shown && findings.shownDifferently.length < listed()) findings.shownDifferently.push({ tab, cell: ref });
+            if (result.shown) findings.differentlyShown(tab, ref);
         }
     };
     // The column names themselves
@@ -460,7 +480,7 @@ function byKey(file: Sheet, source: Sheet, wanted: string, findings: Findings): 
 function compare(file: Loaded, source: Loaded, op: SheetCheckOp, identical: boolean): SheetCheckResult {
     const pairing = pairTabs(file, source, op);
     if ('status' in pairing) return pairing;
-    const { pairs, only, whole } = pairing;
+    const { pairs, only } = pairing;
     // Rows by a column, and cells by address, are of one tab
     if ((op.key || op.expected?.length) && pairs.length + only.length > 1) {
         return { status: 'ask', about: 'tab', side: 'source', options: visibleNames(source.source).map((name) => oneLineName(name)) };
@@ -487,7 +507,7 @@ function compare(file: Loaded, source: Loaded, op: SheetCheckOp, identical: bool
             continue;
         }
         if (op.key) {
-            const result = byKey(one, other, op.key, findings);
+            const result = byKey(one, other, op.key, findings, op.headerRow);
             if ('status' in result) return result;
             keyColumn = result.column;
         } else byPlace(one, other, inReadingOrder([...refsOf(one), ...refsOf(other)]), findings, differed);
@@ -508,9 +528,11 @@ function compare(file: Loaded, source: Loaded, op: SheetCheckOp, identical: bool
         uncheckedCells: findings.uncheckedCells,
         uncheckedCount: findings.uncheckedCount,
         shownDifferently: findings.shownDifferently,
+        shownDifferentlyCount: findings.shownDifferentlyCount,
         links: findings.links,
         formulas: findings.formulas,
-        hiddenTabs: whole ? hiddenNames(file, source).size : 0,
+        // Said whenever they asked about the files and not about a tab: what is hidden was never looked at
+        hiddenTabs: identical || op.tab || op.against?.tab ? 0 : hiddenNames(file, source).size,
         expectedSame: findings.uncheckedTabs.length ? [] : expected.filter((ref) => !differed.has(ref)).map((cell) => ({ tab, cell })),
         ...(keyColumn ? { keyColumn } : {}),
         ...(findings.reordered ? { reordered: true } : {}),

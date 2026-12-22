@@ -50,6 +50,7 @@ export function spreadsheetCheckDefinition(): { type: 'function'; function: { na
                     },
                     key: { type: 'string', description: 'Only with "against": match rows by this column (like "Project ID") instead of by their place. Use it for a part of a split file, or when rows may have moved.' },
                     expected: { type: 'array', items: { type: 'string' }, description: 'Only with "against": the cells that were meant to differ, like ["B7","D12"].' },
+                    header_row: { type: 'integer', description: 'Only with "key", when this tool asked which row has the column names and they answered: that row.' },
                 },
                 required: ['id'],
             },
@@ -96,11 +97,12 @@ function requestOf(args: Record<string, unknown>): Request | { error: string } {
     if (!against && (key || expected.length)) return { error: 'key and expected are for comparing: give "against" too.' };
     if (key && expected.length) return { error: 'Cell addresses in expected are for comparing by place: leave out key.' };
     const count = args.count === 'links' || args.count === 'rows' ? args.count : undefined;
+    const headerRow = key && Number.isInteger(Number(args.header_row)) && Number(args.header_row) > 0 ? Number(args.header_row) : undefined;
     return {
         id,
         ...(sourceId ? { sourceId } : {}),
         count,
-        op: { ...(text(args.tab) ? { tab: text(args.tab) } : {}), ...(against ? { against } : {}), ...(key ? { key } : {}), ...(expected.length ? { expected } : {}) },
+        op: { ...(text(args.tab) ? { tab: text(args.tab) } : {}), ...(against ? { against } : {}), ...(key ? { key } : {}), ...(headerRow ? { headerRow } : {}), ...(expected.length ? { expected } : {}) },
     };
 }
 
@@ -171,7 +173,12 @@ async function check(request: Request, context: SheetCheckRun): Promise<Record<s
         case 'ask':
             return {
                 outcome: 'ask',
-                say: result.about === 'column' ? words.askMatchColumn(result.options) : words.askCompareTab(result.options, result.side === 'file' ? name : names.source ?? name),
+                say:
+                    result.about === 'row'
+                        ? words.askHeaderRow(result.options)
+                        : result.about === 'column'
+                          ? words.askMatchColumn(result.options)
+                          : words.askCompareTab(result.options, result.side === 'file' ? name : names.source ?? name),
             };
         case 'unsupported':
             return { outcome: 'not_done', say: words.cannotMatchRows(result, names) };

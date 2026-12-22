@@ -17,7 +17,7 @@ export type CellChange = {
 
 export type SheetOp = { /** The source file's name without its extension, for naming what is made. */ base: string } & (
     | { op: 'copy'; tabs?: string[]; name?: string }
-    | { op: 'split'; tab?: string; column?: string }
+    | { op: 'split'; tab?: string; column?: string; headerRow?: number }
     | { op: 'edit'; changes: CellChange[]; valuesOnly: boolean }
 );
 
@@ -121,6 +121,8 @@ export type SheetOpResult =
     | { status: 'ok'; digest: string; files: SheetFile[]; facts: SheetFacts }
     /** Something only the person can say. */
     | { status: 'ask'; about: 'tab' | 'column'; options: string[] }
+    /** More than one row could hold the column names: each with its number in the sheet and what it says. */
+    | { status: 'ask'; about: 'row'; options: Array<{ row: number; names: string[] }> }
     | { status: 'declined'; problems: Problem[]; /** Tabs that could be done on their own. */ otherTabs: string[]; /** Tab names that exist, for a name that didn't. */ tabs?: string[] }
     /** A change that would lose something: nothing was written. */
     | { status: 'unsafe'; losses: Loss[]; valuesCopyPossible: boolean }
@@ -137,6 +139,8 @@ export interface SheetCheckOp {
     against?: { tab?: string; otherFile: boolean };
     /** Match rows by this column's values instead of by their place. */
     key?: string;
+    /** With `key`: the row that holds the column names, once they were asked which. */
+    headerRow?: number;
     /** Cell addresses that were meant to differ. */
     expected?: string[];
     /** Where the second file's bytes start. Set by the bot server when it puts the two together. */
@@ -153,6 +157,8 @@ export interface TabCount {
     clickable: number;
     /** How many different addresses they hold. */
     destinations: number;
+    /** Cells whose text only mentions a web address among other words: in none of the numbers above. */
+    mentioned: number;
     /** Cells that could not be worked out, so the counts are "at least": the first of them, and how many in all. */
     uncounted: string[];
     uncountedCount: number;
@@ -183,6 +189,8 @@ export interface SheetComparison {
     uncheckedCount: number;
     /** Same number, shown differently. Not a difference in value. */
     shownDifferently: Array<{ tab: string; cell: string }>;
+    /** How many there are in all; the list holds the first of them. */
+    shownDifferentlyCount: number;
     /** Links were among what was compared. */
     links: boolean;
     /** A formula was compared by the value it was saved with. */
@@ -200,6 +208,8 @@ export interface SheetComparison {
 export type SheetCheckResult =
     | { status: 'ask'; about: 'tab'; side: 'file' | 'source'; options: string[] }
     | { status: 'ask'; about: 'column'; options: string[] }
+    /** More than one row could hold the column names, in the file or the source. */
+    | { status: 'ask'; about: 'row'; side: 'file' | 'source'; options: Array<{ row: number; names: string[] }> }
     | { status: 'declined'; problems: Problem[]; tabs?: string[] }
     /** `tabCount` is every visible tab asked about; `tabs` holds the first of them. */
     | { status: 'counted'; tabs: TabCount[]; tabCount: number; hiddenTabs: number; uncheckedTabs: string[] }

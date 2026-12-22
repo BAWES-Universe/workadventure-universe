@@ -643,7 +643,7 @@ function ownEventToRedact(event: MatrixEvent, userId: string): boolean {
 }
 
 /** What a Brick says instead of a file review's notes when someone else joined the chat while it wrote */
-export const SOMEONE_JOINED_REVIEW_LINE = "Someone else has joined this chat, so I won't read a file review out here. Ask me again when it's just us.";
+export const SOMEONE_JOINED_REVIEW_LINE = "Someone else has joined this chat, so I won't talk about your file here. Ask me again when it's just us.";
 
 export class MatrixDmBridge implements MatrixEventHandler {
     private roomBots = new Map<string, string>();

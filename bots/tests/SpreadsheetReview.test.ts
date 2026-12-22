@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { AIService, readsForTheGroup } from '../ai/AIService';
+import { AIService, readsForThePerson, readsForTheGroup } from '../ai/AIService';
 import { formatSpreadsheetResult } from '../ai/SpreadsheetTools';
 import * as words from '../ai/SpreadsheetWords';
 import { MCPConnector } from '../mcp/MCPConnector';
@@ -58,7 +58,7 @@ describe('which row holds the column names', () => {
 
     it('is not a row after a blank line in the middle of a table', async () => {
         const grouped: Rows = [['Name', 'Item'], ['a', 'x'], ['b', 'y'], ['c', 'z'], [null, null], ['Project ID', 'Lamp'], ['d', 'w']];
-        expect(await run(sheet(grouped), split('Project ID'))).toMatchObject({ status: 'ask', about: 'column', options: ['Name', 'Item'] });
+        expect(await run(sheet(grouped), split('Project ID'))).toMatchObject({ status: 'ask', about: 'row', options: [{ row: 1, names: ['Name', 'Item'] }, { row: 6, names: ['Project ID', 'Lamp'] }] });
     });
 
     it('is found again by the words it was said with', async () => {
@@ -68,7 +68,46 @@ describe('which row holds the column names', () => {
 
     it('is not a data row that happens to be wider', async () => {
         const result = await run(sheet([['Name', 'Item'], ['a', 'Project ID', 'urgent'], ['b', 'Lamp']]), split('Project ID'));
-        expect(result).toMatchObject({ status: 'ask', about: 'column', options: ['Name', 'Item'] });
+        expect(result).toMatchObject({ status: 'ask', about: 'row', options: [{ row: 1, names: ['Name', 'Item'] }, { row: 2, names: ['a', 'Project ID', 'urgent'] }] });
+    });
+
+    const asksRows = (rows: number[]) => ({ status: 'ask', about: 'row', options: rows.map((row) => expect.objectContaining({ row })) });
+    const at = (column: string | undefined, headerRow: number) => ({ op: 'split', headerRow, ...(column ? { column } : {}) }) as never;
+
+    it('asks when a row of data is wider than the column names, and never offers data as column names', async () => {
+        const unnamed = sheet([['Name', 'Type'], ['Acme', 'Client', 'x'], ['Beta', 'Partner', 'y'], ['Cee', 'Partner', 'z']]);
+        expect(await run(unnamed, split('Client'))).toMatchObject(asksRows([1, 2]));
+        expect(await run(unnamed, split())).toEqual({ status: 'ask', about: 'column', options: ['Name', 'Type'] });
+        const chosen = made(await run(unnamed, at('Type', 1)));
+        expect(chosen.facts).toMatchObject({ column: 'Type', rows: 3 });
+    });
+
+    it('asks when a title holds the name the column has', async () => {
+        const book = sheet([['Client', 'Acme'], [null, null], ['Item', 'Client', 'Qty'], ['Desk', 'Ann', 1], ['Lamp', 'Bo', 2]]);
+        expect(await run(book, split('Client'))).toMatchObject(asksRows([1, 3]));
+        const result = made(await run(book, at('Client', 3)));
+        expect(result.facts).toMatchObject({ column: 'Client', titleRows: 1, rows: 2 });
+        const said = words.splitDone(2, result.facts);
+        expect(said.en).toContain('Every row below the column names appears once');
+        expect(said.ar).toContain('كل صف تحت أسماء الأعمدة');
+    });
+
+    it('asks once under a title as wide as the table, and then splits', async () => {
+        const book = sheet([['Report', 'Q3'], ['Project ID', 'Item'], ['P1', 'Desk'], ['P2', 'Lamp']]);
+        expect(await run(book, split('Project ID'))).toMatchObject(asksRows([1, 2]));
+        expect(made(await run(book, at('Project ID', 2))).facts).toMatchObject({ column: 'Project ID', titleRows: 1, rows: 2 });
+    });
+
+    it('asks, and is no dead end, under four rows of title', async () => {
+        const book = sheet([['Report', 'Q3'], ['Made by', 'Ann'], ['Region', 'North'], ['Status', 'Draft'], ['Project ID', 'Item'], ['P1', 'Desk'], ['P2', 'Lamp']]);
+        expect(await run(book, split('Project ID'))).toMatchObject(asksRows([1, 5]));
+        expect(made(await run(book, at('Project ID', 5))).facts).toMatchObject({ column: 'Project ID', titleRows: 4, rows: 2 });
+    });
+
+    it('asks which row in words that carry each row’s first names', () => {
+        const said = words.askHeaderRow([{ row: 1, names: ['Report', 'Q3'] }, { row: 2, names: ['Project ID', 'Item', 'Qty', 'Due', 'Note'] }]);
+        expect(said.en).toBe('Which row has the column names: row 1 (Report, Q3) or row 2 (Project ID, Item, Qty, Due, …)?');
+        expect(said.ar).toContain('أي صف فيه أسماء الأعمدة');
     });
 });
 
@@ -231,6 +270,16 @@ describe('in the bot server', () => {
         expect(rest.say.en).toBe('2 more files are with this message, so that’s all 7.');
     });
 
+    it('posts five files in one reply however many calls ask', async () => {
+        const bot = client();
+        const ai = service(person());
+        await bubble(ai, call('copy_spreadsheet', { split: { tab: 'Orders', column: 'Project ID' } }), bot);
+        const again = await bubble(ai, call('copy_spreadsheet', { split: { tab: 'Orders', column: 'project id' } }), bot);
+        await bubble(ai, splitOf('Salaries'), bot);
+        expect(sent(bot)).toHaveLength(5);
+        expect(again.stopped).toBe('full');
+    });
+
     it('stops sending once the person stops the reply', async () => {
         const stop = new AbortController();
         const bot = client();
@@ -268,5 +317,35 @@ describe('in the bot server', () => {
         const admit = vi.spyOn(ParserPool.prototype, 'admit');
         await bubble(service(person()), splitOf('Orders'), client());
         expect(admit.mock.calls[0][0].reserveBytes).toBeGreaterThan(64 * 1024 * 1024);
+    });
+});
+
+describe('what a second read found', () => {
+    it('keeps a tab’s default column width and row height, and refuses what it can’t keep', async () => {
+        const sized = await patched(sheet([['Name', 'Item'], ['a', 'Desk']]), (parts) => swap(parts, 'xl/worksheets/sheet1.xml', '<sheetData', '<sheetFormatPr defaultColWidth="40" defaultRowHeight="30" customHeight="1"/><sheetData'));
+        for (const op of [edit('B2'), { op: 'copy' } as never]) {
+            const file = made(await run(sized, op)).files[0];
+            const xml = (await partsOf(bytesOf(file))).get('xl/worksheets/sheet1.xml') as string;
+            expect(xml).toContain('<sheetFormatPr defaultColWidth="40" defaultRowHeight="30" customHeight="1"/>');
+        }
+        const withSetting = (element: string) => patched(sheet([['Name', 'Item'], ['a', 'Desk']]), (parts) => swap(parts, 'xl/workbook.xml', '<sheets>', `${element}<sheets>`));
+        for (const element of ['<calcPr calcMode="manual"/>', '<calcPr fullPrecision="0"/>', '<bookViews><workbookView showSheetTabs="0"/></bookViews>']) {
+            expect((await run(await withSetting(element), edit('B2'))).status, element).toBe('unsafe');
+        }
+        expect((await run(await withSetting('<calcPr calcId="191029"/>'), edit('B2'))).status).toBe('ok');
+    });
+
+    it('takes a formula saved with an empty value as one with no value', async () => {
+        const unsaved = await patched(workbook([{ name: 'Orders', rows: [['a', 'b'], [1, 2]], with: (s) => (s.B2 = { t: 'n', v: 2, f: 'A2*2' }) }]), (parts) =>
+            swap(parts, 'xl/worksheets/sheet1.xml', /<c r="B2"[^>]*>[\s\S]*?<\/c>/, '<c r="B2"><f>A2*2</f><v></v></c>')
+        );
+        expect(await run(unsaved, { op: 'copy' } as never)).toMatchObject({ status: 'declined', problems: [{ reason: 'formula_without_value', cell: 'B2' }] });
+        const manual = await patched(unsaved, (parts) => swap(parts, 'xl/workbook.xml', '<sheets>', '<calcPr calcMode="manual"/><sheets>'));
+        expect(await run(manual, edit('A2', 'x'))).toMatchObject({ status: 'unsafe', valuesCopyPossible: false });
+    });
+
+    it('holds a direct message’s words about a spreadsheet, like a review’s', () => {
+        expect(readsForThePerson('copy_spreadsheet')).toBe(true);
+        expect(readsForThePerson('edit_spreadsheet_copy')).toBe(true);
     });
 });

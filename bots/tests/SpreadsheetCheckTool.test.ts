@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { AIService } from '../ai/AIService';
+import { AIService, readsForThePerson } from '../ai/AIService';
 import { SPREADSHEET_CUT_OFF_MESSAGE } from '../ai/SpreadsheetTools';
 import { CHECK_STOPPED, counted } from '../ai/SpreadsheetWords';
 import { MCPConnector } from '../mcp/MCPConnector';
@@ -247,7 +247,7 @@ describe('check_spreadsheet in a parser process', () => {
 
 describe('the Arabic for exactly two cells', () => {
     const arabic = (addressCells: number, clickable: number, destinations = addressCells) =>
-        counted({ status: 'counted', tabs: [{ name: 'Orders', rows: 3, addressCells, clickable, destinations, uncounted: [], uncountedCount: 0 }], tabCount: 1, hiddenTabs: 0, uncheckedTabs: [] }, 'links').ar;
+        counted({ status: 'counted', tabs: [{ name: 'Orders', rows: 3, addressCells, clickable, destinations, mentioned: 0, uncounted: [], uncountedCount: 0 }], tabCount: 1, hiddenTabs: 0, uncheckedTabs: [] }, 'links').ar;
 
     it('uses the dual, and the plural from three', () => {
         expect(arabic(2, 2)).toContain('كلتاهما قابلتان للنقر.');
@@ -255,5 +255,11 @@ describe('the Arabic for exactly two cells', () => {
         expect(arabic(2, 0, 1)).toContain('ولا واحدة منهما قابلة للنقر. وعدد العناوين المختلفة فيهما: 1.');
         expect(arabic(3, 3)).toContain('كلها قابلة للنقر.');
         expect(arabic(3, 1)).toContain('واحدة منها قابلة للنقر.');
+    });
+});
+
+describe('a check in a direct message', () => {
+    it('is held, like a review’s notes, if someone else has joined before the words go', () => {
+        expect(readsForThePerson('check_spreadsheet')).toBe(true);
     });
 });

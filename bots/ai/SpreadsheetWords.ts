@@ -32,6 +32,10 @@ function few(items: readonly string[]): { shown: string[]; more: number } {
     return { shown: items.slice(0, MAX_LISTED).map(fileWord), more: Math.max(0, items.length - MAX_LISTED) };
 }
 
+/** The most rows offered as the column names, and the most of each row's words said. */
+const MAX_HEADER_CHOICES = 5;
+const MAX_HEADER_NAMES = 4;
+
 const unlisted = (more: number): Line => (more ? { en: ` (${more} more not listed.)`, ar: ` (وهناك ${more} غير مذكورة.)` } : { en: '', ar: '' });
 
 const join = (lines: Line[]): Line => ({ en: lines.map((line) => line.en).join(' '), ar: lines.map((line) => line.ar).join(' ') });
@@ -109,6 +113,11 @@ export function splitDone(files: number, facts: SheetFacts): Line {
     const once: Line = facts.blankPart
         ? { en: `Every row appears once${links.en}.`, ar: `كل صف موجود مرة واحدة${links.ar}.` }
         : { en: `Every row appears once under its ${inSentence(column)}${links.en}.`, ar: `كل صف موجود مرة واحدة تحت ${q(column)} الخاص به${links.ar}.` };
+    // Rows above the column names go into every file: "every row appears once" would not be true of them
+    if (facts.titleRows) {
+        once.en = once.en.replace(/^Every row /, 'Every row below the column names ');
+        once.ar = once.ar.replace(/^كل صف /, 'كل صف تحت أسماء الأعمدة ');
+    }
     const lines: Line[] = [{ en: `I made ${withKey} ${noun}.`, ar: `أعددت ${arFiles(withKey)}.` }, once];
     if (facts.blankPart) {
         const n = facts.blankPart.rows;
@@ -243,6 +252,20 @@ export function askColumn(options: readonly string[]): Line {
     };
 }
 
+/** Which of the rows that could be the column names holds them: each row with its number and the first things it says. */
+export function askHeaderRow(rows: ReadonlyArray<{ row: number; names: string[] }>): Line {
+    const shown = rows.slice(0, MAX_HEADER_CHOICES).map(({ row, names }) => {
+        const some = names.slice(0, MAX_HEADER_NAMES).map(fileWord);
+        const rest = names.length > some.length ? ', …' : '';
+        return { en: `row ${row} (${some.join(', ')}${rest})`, ar: `الصف ${row} (${some.map(q).join('، ')}${rest})` };
+    });
+    const more = unlisted(Math.max(0, rows.length - shown.length));
+    return {
+        en: `Which row has the column names: ${enList(shown.map((one) => one.en), 'or')}?${more.en}`,
+        ar: `أي صف فيه أسماء الأعمدة: ${arList(shown.map((one) => one.ar), 'أم')}؟${more.ar}`,
+    };
+}
+
 export function askTab(options: readonly string[]): Line {
     const { shown, more } = few(options);
     return { en: `Which tab should I split: ${enList(shown, 'or')}?${unlisted(more).en}`, ar: `أي ورقة أقسّم: ${arList(shown.map(q), 'أم')}؟${unlisted(more).ar}` };
@@ -356,8 +379,20 @@ const arCount = (n: number, one: string, two: string, few: string, many: string)
 /** What the person asked to have counted; left out, both. */
 export type CountOf = 'links' | 'rows' | undefined;
 
+/** The cells that mention an address among other words: said beside the count, so "none" is never said of a tab that has one. */
+function mentions({ name, mentioned: m, addressCells: n }: TabCount): Line {
+    const more = n > 0 ? { en: `${m} more`, ar: 'أخرى ' } : { en: `${m}`, ar: '' };
+    return {
+        en: `${more.en} ${m === 1 ? 'cell' : 'cells'} on ${name} ${m === 1 ? 'mentions' : 'mention'} a web address among other words; I didn’t count ${m === 1 ? 'it' : 'them'}.`,
+        ar: `في ${q(name)} خلايا ${more.ar}تذكر عنوان ويب ضمن نص آخر (${m})، ولم أحتسبها.`,
+    };
+}
+
 function linkCounts(tab: TabCount): Line[] {
     const { name, addressCells: n, clickable: k } = tab;
+    if (n === 0 && tab.mentioned > 0) {
+        return [{ en: `No cell on ${name} is a web address on its own or a clickable link.`, ar: `لا توجد في ${q(name)} خلية هي عنوان ويب وحده أو رابط قابل للنقر.` }, mentions(tab)];
+    }
     const least = tab.uncountedCount > 0;
     if (n === 0) {
         return least
@@ -385,6 +420,7 @@ function linkCounts(tab: TabCount): Line[] {
     } else {
         lines.push({ en: `${k} of them ${k === 1 ? 'is' : 'are'} clickable.`, ar: `${some} قابلة للنقر.` });
     }
+    if (tab.mentioned > 0) lines.push(mentions(tab));
     if (tab.destinations < n) lines.push({ en: `They hold ${tab.destinations} different ${tab.destinations === 1 ? 'address' : 'addresses'}.`, ar: `وعدد العناوين المختلفة ${n === 2 ? 'فيهما' : 'فيها'}: ${tab.destinations}.` });
     return lines;
 }
@@ -568,7 +604,11 @@ export function compared(result: SheetComparison, names: Compared): Line {
     }
     if (result.shownDifferently.length) {
         const where = cellsOn(result.shownDifferently);
-        lines.push({ en: `Same number, shown differently: ${where.en}.`, ar: `الرقم نفسه لكنه يظهر بشكل مختلف: ${where.ar}.` });
+        const more = result.shownDifferentlyCount - result.shownDifferently.length;
+        lines.push({
+            en: `Same number, shown differently: ${where.en}${more > 0 ? `, and ${more} more` : ''}.`,
+            ar: `الرقم نفسه لكنه يظهر بشكل مختلف: ${where.ar}${more > 0 ? `، و${more} غيرها` : ''}.`,
+        });
     }
     if (result.formulas) lines.push({ en: 'Formulas were compared by their saved values, not recalculated.', ar: 'قارنت الصيغ بقيمها المحفوظة دون إعادة حساب.' });
     if (result.reordered) lines.push({ en: 'The rows are in a different order.', ar: 'ترتيب الصفوف مختلف.' });

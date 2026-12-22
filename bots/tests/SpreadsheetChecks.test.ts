@@ -399,3 +399,63 @@ describe('checking what the other tools made, and a file a spreadsheet app made'
         expect((await against(await run(file, { op: 'copy' }), file)).result.verdict).toBe('matched');
     });
 });
+
+describe('what a second read found', () => {
+    /** A formula nobody has worked out, as openpyxl saves one: an empty value beside it. */
+    const unworked = (formula: string) =>
+        patched(workbook([{ name: 'Orders', rows: [['Project ID', 'Qty', 'Total'], ['P1', 2, 4]], with: (s) => (s.C2 = { t: 'n', v: 4, f: 'B2*2' }) }]), (parts) =>
+            swap(parts, 'xl/worksheets/sheet1.xml', /<c r="C2"[^>]*>[\s\S]*?<\/c>/, `<c r="C2"><f>${formula}</f><v></v></c>`)
+        );
+
+    it('never says formulas saved with an empty value match, by place or by column', async () => {
+        const [a, b] = [await unworked('B2*2'), await unworked('B2*999')];
+        for (const op of [{ against: { otherFile: true } }, { against: { otherFile: true }, key: 'Project ID' }]) {
+            const result = (await check(op, a, b)) as SheetComparison;
+            expect(result.verdict).toBe('incomplete');
+            expect(words.compared(result, NAMES).en).not.toMatch(/All values|same values/);
+        }
+        const blank = workbook([{ name: 'Orders', rows: [['Project ID', 'Qty', 'Total'], ['P1', 2]] }]);
+        expect(((await check({ against: { otherFile: true } }, a, blank)) as SheetComparison).verdict).toBe('incomplete');
+    });
+
+    const rows: Rows = [['Project ID', 'Qty'], ['P1', 2]];
+    const withHidden = (other: number, visible = 'Orders') => workbook([{ name: visible, rows }, { name: 'Lookup', rows: [['a'], [other]], hidden: true }]);
+
+    it('says it didn’t check hidden tabs when each file has one tab to show', async () => {
+        const result = (await check({ against: { otherFile: true } }, withHidden(1), withHidden(2))) as SheetComparison;
+        expect(result.hiddenTabs).toBe(1);
+        expect(words.compared(result, NAMES).en).toContain('I didn’t check 1 hidden tab.');
+    });
+
+    it('does not swap a hidden tab for the one that shows', async () => {
+        const source = workbook([{ name: 'Orders', rows, hidden: true }, { name: 'Old', rows }]);
+        const result = await check({ against: { otherFile: true } }, workbook([{ name: 'Orders', rows }]), source);
+        expect(result).toMatchObject({ status: 'declined', problems: [{ reason: 'hidden_tab', tab: 'Orders' }] });
+    });
+
+    it('does not say a tab has no web addresses when its text mentions one', async () => {
+        const { result, say } = await counts(workbook([{ name: 'Orders', rows: [['Note'], ['See https://example.com/a for it']] }]), 'links');
+        expect(result.tabs[0]).toMatchObject({ addressCells: 0, mentioned: 1 });
+        expect(say.en).not.toContain('has no cells with web addresses');
+        expect(say.en).toContain('1 cell on Orders mentions a web address among other words');
+        const both = await counts(workbook([{ name: 'Orders', rows: [['Note'], ['https://example.com/b'], ['See www.example.com for it']] }]), 'links');
+        expect(both.say.en).toContain('1 more cell on Orders mentions');
+        expect(both.say.ar).toContain('ضمن نص آخر');
+    });
+
+    it('says how many more are shown differently than it lists', async () => {
+        const table = (format: string) =>
+            workbook([{ name: 'Orders', rows: Array.from({ length: 300 }, () => [0.5]), with: (s) => { for (let r = 1; r <= 300; r++) s[`A${r}`].z = format; } }]);
+        const result = (await check({ against: { otherFile: true } }, table('0%'), table('0.00'))) as SheetComparison;
+        expect(result.shownDifferentlyCount).toBe(300);
+        expect(words.compared(result, NAMES).en).toContain(`and ${300 - result.shownDifferently.length} more.`);
+    });
+
+    it('asks which row names the columns before matching rows by one', async () => {
+        const titled = workbook([{ name: 'Orders', rows: [['Report', 'Q3'], ['Project ID', 'Qty'], ['P1', 2]] }]);
+        const asked = await check({ against: { otherFile: true }, key: 'Project ID' }, titled, titled.slice());
+        expect(asked).toMatchObject({ status: 'ask', about: 'row', options: [{ row: 1 }, { row: 2 }] });
+        const told = (await check({ against: { otherFile: true }, key: 'Project ID', headerRow: 2 }, titled, titled.slice())) as SheetComparison;
+        expect(told.verdict).toBe('matched');
+    });
+});

@@ -40,7 +40,13 @@ export interface RawSheet {
     rightToLeft: boolean;
     /** What a rewrite of this tab would lose. */
     losses: Set<Loss>;
+    /** The tab's default column width and row height, which a rewrite has to be given back. */
+    format?: SheetFormat;
 }
+
+export type SheetFormat = Record<string, string>;
+/** The attributes of `sheetFormatPr` that decide what a tab looks like. */
+const SHEET_FORMAT_ATTRS = ['baseColWidth', 'defaultColWidth', 'defaultRowHeight', 'customHeight', 'zeroHeight', 'thickTop', 'thickBottom'];
 
 export interface RawWorkbook {
     sheets: RawSheet[];
@@ -378,7 +384,9 @@ function readSheet(sheet: RawSheet, xml: string, relations: Map<string, Relation
             raw.v = shared.text;
             raw.rich = shared.rich;
         } else if (raw.t === 'inlineStr') raw.v = decodeEscapes(cell.inline);
-        else if (cell.hasValue) raw.v = raw.t === 'str' ? decodeEscapes(cell.value) : cell.value;
+        // A formula nobody has worked out is saved with an empty value by some writers (openpyxl): no value at all, unlike an
+        // empty text a formula did give (`t="str"`)
+        else if (cell.hasValue && !(raw.formula && raw.t !== 'str' && cell.value === '')) raw.v = raw.t === 'str' ? decodeEscapes(cell.value) : cell.value;
         if (raw.rich) sheet.losses.add('formatting');
         usedStyles.add(raw.style);
         sheet.cells.set(ref, raw);
@@ -426,9 +434,11 @@ function readSheet(sheet: RawSheet, xml: string, relations: Map<string, Relation
             } else if (name === 'sheetView' && !closing) {
                 if (attrs.rightToLeft === '1' || attrs.rightToLeft === 'true') sheet.rightToLeft = true;
                 if (attrs.showGridLines === '0' || attrs.showGridLines === 'false' || !ordinaryView(attrs)) sheet.losses.add('otherSettings');
-            } else if (name === 'sheetFormatPr' && !closing && on(attrs.zeroHeight)) {
+            } else if (name === 'sheetFormatPr' && !closing) {
                 // Every row not listed is hidden: a rewrite would show them all
-                sheet.losses.add('otherSettings');
+                if (on(attrs.zeroHeight)) sheet.losses.add('otherSettings');
+                const kept = SHEET_FORMAT_ATTRS.flatMap((one) => (attrs[one] !== undefined && /^(?:\d+(?:\.\d+)?|true|false)$/.test(attrs[one]) && one !== 'zeroHeight' ? [[one, attrs[one]]] : []));
+                if (kept.length) sheet.format = Object.fromEntries(kept) as SheetFormat;
             } else if (name === 'pane' && !closing) sheet.losses.add('frozenRows');
             else if (name === 'pageSetUpPr' && !closing && on(attrs.fitToPage)) sheet.losses.add('printSettings');
         },
@@ -523,6 +533,15 @@ export async function readRawWorkbook(data: Buffer, deadline: number): Promise<R
         // "Open as read-only" and a password to change it
         else if (tag.name === 'fileSharing') {
             if (on(tag.attrs.readOnlyRecommended) || tag.attrs.reservationPassword || tag.attrs.hashValue) losses.add('protection');
+        } else if (tag.name === 'calcPr') {
+            // Formulas worked out only when asked, or with the rounded numbers as shown: a rewrite loses both settings
+            const manual = !!tag.attrs.calcMode && tag.attrs.calcMode !== 'auto';
+            if (manual || tag.attrs.fullPrecision === '0' || tag.attrs.fullPrecision === 'false' || on(tag.attrs.iterate)) losses.add('otherSettings');
+        } else if (tag.name === 'workbookView') {
+            // The row of tabs or a scroll bar switched off, or the whole window hidden
+            const off = (value: string | undefined) => value === '0' || value === 'false';
+            if (off(tag.attrs.showSheetTabs) || off(tag.attrs.showHorizontalScroll) || off(tag.attrs.showVerticalScroll) || (!!tag.attrs.visibility && tag.attrs.visibility !== 'visible'))
+                losses.add('otherSettings');
         } else if (tag.name === 'externalReference') losses.add('outsideLinks');
         else if (tag.name === 'pivotCache') losses.add('pivotTables');
     });

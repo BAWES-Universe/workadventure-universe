@@ -320,6 +320,12 @@ const SOMEONE_CAME = "Someone else just joined, so it wasn't sent. Say so in one
 const CHAT_FILES_FULL = 'There are already as many files waiting to go with this reply as it can carry. Send it in the next one.';
 const SOMEONE_CAME_READING = "Someone else just joined, so I'm not going to say what I found in your files here. Ask me again and I'll answer for everyone who is here now.";
 /** The tools that read what only the people who were here for it may be told (find, open, read, list, and a spreadsheet's names and cells). */
+/**
+ * A tool whose answer is the one person's own file material: in a direct message the words written from it go only while the chat is
+ * still the two of theirs.
+ */
+export const readsForThePerson = (name: string): boolean =>
+    name === START_REVIEW_TOOL || name === KEEP_NOTE_TOOL || name === FINISH_REVIEW_TOOL || name === READ_REVIEW_TOOL || name === CHECK_SPREADSHEET_TOOL || isSpreadsheetTool(name);
 export const readsForTheGroup = (name: string): boolean =>
     name === FIND_FILES_TOOL || name === OPEN_FILE_TOOL || name === READ_ARTIFACT_TOOL || name === LIST_ARTIFACTS_TOOL || name === CHECK_SPREADSHEET_TOOL || isSpreadsheetTool(name);
 /**
@@ -2700,8 +2706,9 @@ export class AIService {
                                 readForTheGroup = true;
                                 if (turn) turn.fileDerived = { joined: () => this.someoneCameSince(botClient, spaceName, playerId, present) };
                             }
-                            // A review's notes were read into this turn (the person's own file material): the bridge checks right before the words go that nobody joined
-                            if (channel === 'dm' && toolResults.some((tr) => tr.name === START_REVIEW_TOOL || tr.name === KEEP_NOTE_TOOL || tr.name === FINISH_REVIEW_TOOL || tr.name === READ_REVIEW_TOOL)) {
+                            // A review's notes were read into this turn, or a spreadsheet of theirs was (the person's own file material): the bridge checks right before
+                            // the words go that nobody joined
+                            if (channel === 'dm' && toolResults.some((tr) => readsForThePerson(tr.name))) {
                                 yield { content: '', done: false, usedReviewNotes: true };
                             }
                             const sharedLine = sharedLineOf(toolResults) || (readForTheGroup && this.someoneCameSince(botClient, spaceName, playerId, present) ? SOMEONE_CAME_READING : '');
