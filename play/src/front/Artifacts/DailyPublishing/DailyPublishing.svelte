@@ -18,6 +18,9 @@
     export let tab: (typeof tabs)[number] = "yours";
     export let savedExpanded = false;
     let me: Personal | undefined;
+    // Library is for a team's members only. Until the server has said so for this opening it is not offered at all (a visitor, a
+    // person with no team, an answer that failed or has not come yet), and what it shows is gone the moment that stops being true.
+    let access: "unknown" | "member" | "none" = "unknown";
     let error = false;
     let starting = false;
     let chatError = false;
@@ -31,8 +34,6 @@
     let signedIn = localUserStore.isLogged();
 
     $: words = wordsFor($locale);
-    $: hasTeam = signedIn && !!me?.teams.length;
-    $: if (visible && tab === "library" && (!signedIn || error || (me && !hasTeam))) tab = "yours";
     $: last = $list.artifacts[0];
     $: days = byDate(me?.days ?? []);
     $: selected = days.get(dayKey);
@@ -41,23 +42,39 @@
     $: dates = current ? monthGrid(current) : [];
     $: first = me?.days[0]?.date.slice(0, 7);
     $: weekly = me?.week.filter((key) => days.has(key)) ?? [];
+    // First: closing the window forgets who the person is for Library, and the two lines after it must see that in the same turn.
     $: if (visible) void refresh();
     else clear();
+    $: shown = tabs.filter((name) => name !== "library" || access === "member");
+    $: if (access === "none" && tab === "library") leaveLibrary();
+
+    function leaveLibrary() {
+        tab = "yours";
+        dayKey = "";
+        profile = false;
+        share = undefined;
+    }
 
     function clear() {
         request++;
         me = undefined;
+        access = "unknown";
         share = undefined;
         clearTimeout(timer);
     }
 
-    async function refresh() {
+    // `recheck`: ask again whether the person is still in a team. Until the answer comes, the earlier one is not trusted, so a
+    // window that comes back to the front shows no Library (and none of its content) until the server has said so again. A result
+    // the person has just earned by a successful action (shared) is not a reason to doubt: it keeps the Library they are in.
+    async function refresh(recheck = true) {
         clearTimeout(timer);
         const turn = ++request;
+        if (recheck) access = "unknown";
         signedIn = localUserStore.isLogged();
         error = false;
         if (!signedIn) {
             clear();
+            access = "none";
             return;
         }
         const now = new Date();
@@ -70,11 +87,15 @@
         }, midnight.getTime() - now.getTime());
         try {
             const result = await loadPersonal();
-            if (turn === request) me = result;
+            if (turn === request) {
+                me = result;
+                access = result.teams.length ? "member" : "none";
+            }
         } catch {
             if (turn === request) {
                 error = true;
                 me = undefined;
+                access = "none";
             }
         }
     }
@@ -96,7 +117,7 @@
     // Library and Discover own their destination and focusing the selected card.
     // Only a publish response for the current local day may announce completion.
     export async function shared(result: ShareResult, creditedDate?: string) {
-        const task = refresh();
+        const task = refresh(false);
         const turn = request;
         await task;
         if (turn === request && me) share = { result, earned: creditedDate === me.today && dayDone(me) };
@@ -153,7 +174,7 @@
     dir={$locale.startsWith("ar") ? "rtl" : "ltr"}
 >
     <nav aria-label={words.activity}>
-        {#each tabs.filter((name) => name !== "library" || hasTeam) as name (name)}
+        {#each shown as name (name)}
             <button
                 type="button"
                 class:picked={tab === name}
@@ -175,14 +196,14 @@
         </div>
     {/if}
     {#if error && tab !== "discover"}
-        <p role="alert">{words.failed} <button type="button" on:click={refresh}>{words.retry}</button></p>
+        <p role="alert">{words.failed} <button type="button" on:click={() => refresh()}>{words.retry}</button></p>
     {/if}
     {#if tab === "discover"}
         <slot name="discover" />
     {:else if tab === "library"}
-        {#if me && hasTeam}
+        {#if access === "member"}
             <slot name="library" />
-            {#key me}<TeamActivity {me} {words} locale={$locale} {openTeamCopy} />{/key}
+            {#if me}{#key me}<TeamActivity {me} {words} locale={$locale} {openTeamCopy} />{/key}{/if}
         {/if}
     {:else if selected && me}
         <button class="back" type="button" on:click={() => (dayKey = "")}>{words.close}</button>
