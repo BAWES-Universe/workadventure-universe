@@ -45,6 +45,13 @@ describe('a step', () => {
         expect(stepMessages(undefined)).toEqual([]);
     });
 
+    it('gives Gemini its thought signature back, and no other endpoint a field it does not know', () => {
+        const extra = { google: { thought_signature: 'sig-a' } };
+        const steps = { steps: [stepOf(1, '', [{ id: 'c', name: 'read_web_page', arguments: '{}', extra }], [{ id: 'c', name: 'read_web_page', text: 'ok' }])], after: '' };
+        expect((stepMessages(steps, { extra: true })[0] as any).tool_calls[0].extra_content).toEqual(extra);
+        expect((stepMessages(steps)[0] as any).tool_calls[0]).not.toHaveProperty('extra_content');
+    });
+
     it('sends back only arguments a provider takes: repaired when the stream cut them, else an empty object', () => {
         const callWith = (args: string) => stepOf(1, '', [{ id: 'c', name: 'make_artifact', arguments: args }], [{ id: 'c', name: 'make_artifact', text: 'saved' }]).calls[0]!.arguments;
         expect(callWith('{"title":"Plan","html":"<p>hi')).toBe(JSON.stringify({ title: 'Plan', html: '<p>hi' }));

@@ -31,6 +31,15 @@ export function isOpenAIHost(endpoint: string | undefined): boolean {
     }
 }
 
+/** Google's own OpenAI-compatible address, which wants each tool call's `extra_content` (the thought signature) sent back. */
+export function isGeminiHost(endpoint: string | undefined): boolean {
+    try {
+        return new URL(endpoint ?? '').hostname === 'generativelanguage.googleapis.com';
+    } catch {
+        return false;
+    }
+}
+
 /**
  * Prompt tokens the provider served from its cache, or undefined when the
  * response carries no cache figure. DeepSeek reports prompt_cache_hit_tokens;
@@ -404,7 +413,8 @@ export class OpenAIProvider implements AIProvider {
                 { role: 'system', content: systemPrompt },
                 { role: 'user', content: userMessage },
                 // The reply's steps so far, with the reasoning a thinking model gave for each (it wants it back)
-                ...stepMessages(steps, { reasoning: true }),
+                // Gemini alone takes its own extra field back; another endpoint may refuse a field it doesn't know
+                ...stepMessages(steps, { reasoning: true, extra: isGeminiHost(config.endpoint) }),
             ],
             stream,
         };
@@ -599,6 +609,7 @@ export class OpenAIProvider implements AIProvider {
                                     id: tc.id,
                                     name: tc.function?.name || '',
                                     arguments: tc.function?.arguments || '',
+                                    ...(tc.extra_content ? { extra: tc.extra_content } : {}),
                                 }));
                                 yield {content: '', done: false, toolCalls};
                             }

@@ -396,12 +396,14 @@ export const ARTIFACT_CUT_OFF_MESSAGE =
  * What a make or change that was cut off returns. `cutOff` marks it for the turn (a hard fact, not the reply's wording) and
  * for the steps line, which says it in the person's words instead of the model's instruction.
  */
-export function artifactCutOffResult(): { error: string; cutOff: true } {
-    return { error: ARTIFACT_CUT_OFF_MESSAGE, cutOff: true };
+export function artifactCutOffResult(broke = false): { error: string; cutOff: true; broke?: true } {
+    return { error: ARTIFACT_CUT_OFF_MESSAGE, cutOff: true, ...(broke ? { broke: true as const } : {}) };
 }
 
 /** The steps line for a make or change that was cut off: what the person reads, never the model's instruction. */
 export const CUT_OFF_STEP_NOTE = 'Too long for one reply. Nothing was saved';
+/** The same when the reply broke off before the call was whole. */
+export const BROKE_OFF_STEP_NOTE = 'The reply broke off. Nothing was saved';
 export function cutOffStepDone(name: string): string {
     return name === CHANGE_ARTIFACT_TOOL ? "Couldn't finish the change" : "Couldn't finish the artifact";
 }
@@ -416,7 +418,7 @@ export const STILL_CUT_OFF_BOTH_SAID = "I couldn't finish them: it was too long 
 export function fileCutOffRetryMessage(original: string): string {
     return (
         `${original}\n\n[Your last try at this was cut off at the length limit while you were writing the file, so nothing was sent and nothing has been said to them yet. ` +
-        `Make it again now as several smaller files with make_file (one per section or tab), each well under the length limit, keeping everything they asked for, with nothing left out or made simpler. Keep your thinking short. ` +
+        `Make it again now as several smaller files with make_file (one per section or tab), each well under the length limit, keeping everything they asked for, with nothing left out or made simpler. ` +
         `If you cannot, say so in one short line. Never say a file was made or sent unless the tool said it was.]`
     );
 }

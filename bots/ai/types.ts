@@ -128,6 +128,8 @@ export interface ToolCall {
     id: string;
     name: string;
     arguments: string; // JSON string
+    /** What the provider put on the call and wants back with it: Gemini's `extra_content` holds the thought signature, and Gemini 3 refuses the next round without it. */
+    extra?: Record<string, unknown>;
     /**
      * Set by a provider that knows a call has begun while its arguments are still being written (Claude's `content_block_start`):
      * it only names the call so the steps line can start now. It is never run or stored as a call; the complete call that follows

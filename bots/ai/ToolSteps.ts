@@ -3,7 +3,7 @@
  * message per call. Each step says what the bot does in plain words, about what, and whether it worked. The game draws
  * it from the `universe.steps` field of one direct message that the bot server updates in place.
  */
-import { CHANGE_ARTIFACT_TOOL, CUT_OFF_STEP_NOTE, LIST_ARTIFACTS_TOOL, MAKE_ARTIFACT_TOOL, cutOffStepDone } from './ArtifactTools';
+import { BROKE_OFF_STEP_NOTE, CHANGE_ARTIFACT_TOOL, CUT_OFF_STEP_NOTE, LIST_ARTIFACTS_TOOL, MAKE_ARTIFACT_TOOL, cutOffStepDone } from './ArtifactTools';
 import { MAKE_BRICK_TOOL } from './BrickTools';
 import { MAKE_FILE_TOOL } from './MakeFileTool';
 import { REPORT_TOOL } from './ReportTools';
@@ -249,10 +249,12 @@ export function resultOf(id: string, result: unknown, name?: string): ToolStepRe
         const r = result as Record<string, unknown>;
         // A make or change cut off at the reply's length limit: said in the person's words, never the model's instruction to build it in parts
         if (r.cutOff === true && (name === MAKE_ARTIFACT_TOOL || name === CHANGE_ARTIFACT_TOOL)) {
-            return { id, ok: false, done: cutOffStepDone(name), note: CUT_OFF_STEP_NOTE };
+            return { id, ok: false, done: cutOffStepDone(name), note: r.broke === true ? BROKE_OFF_STEP_NOTE : CUT_OFF_STEP_NOTE };
         }
         // A file made with make_file cut off the same way: nothing was sent
-        if (r.cutOff === true && name === MAKE_FILE_TOOL) return { id, ok: false, done: "Couldn't finish the file", note: 'Too long for one reply. Nothing was sent' };
+        if (r.cutOff === true && name === MAKE_FILE_TOOL) {
+            return { id, ok: false, done: "Couldn't finish the file", note: r.broke === true ? 'The reply broke off. Nothing was sent' : 'Too long for one reply. Nothing was sent' };
+        }
         // A card is waiting for someone's OK: nothing ran, so the step must not read "Used ..." (#1657)
         if (r.status === 'waiting_for_ok') return { id, ok: false, waiting: true, note: 'Waiting for your OK. Nothing ran yet' };
         // Forgetting that removed nothing (asked which memory they mean, a question, already gone): the step must not read
