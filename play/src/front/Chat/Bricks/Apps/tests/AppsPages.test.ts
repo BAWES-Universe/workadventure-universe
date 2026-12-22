@@ -1110,6 +1110,25 @@ describe("the Apps pages (#2001)", () => {
             expect(allById("appPageStop")).toHaveLength(1);
         });
 
+        it("does not say nothing changed when it cannot tell whether the page stopped", async () => {
+            game.stopAppPage.mockRejectedValue(new Error("lost"));
+            await open();
+            game.getAppPages.mockRejectedValue(new Error("down"));
+            await click("appPageStop", 0);
+            expect(game.warn).toHaveBeenCalledWith("Couldn't confirm the page stopped. Tap Stop again.");
+            // The old titles are not repeated: only Orbit's own count is said
+            await click("appDisconnect");
+            expect(words(byId("appDisconnectSheet"))).toContain("Your Bricks and your 2 pages stop using it at once.");
+        });
+
+        it("says nothing when the page is gone from the fresh list", async () => {
+            game.stopAppPage.mockRejectedValue(new Error("gone"));
+            await open();
+            game.getAppPages.mockResolvedValue({ pages: [both[1]] });
+            await click("appPageStop", 0);
+            expect(game.warn).not.toHaveBeenCalled();
+        });
+
         it("never says a page opens checkout when it would refuse, or before its visitors can pay", async () => {
             game.getAppPages.mockResolvedValue({
                 pages: [
@@ -1119,7 +1138,9 @@ describe("the Apps pages (#2001)", () => {
             });
             await open();
             const [cookie, tea] = allById("appPageUse").map((row) => words(row));
-            expect(cookie).toContain("Cookie box Not taking payments. Ask your Brick to set it up again");
+            expect(cookie).toContain(
+                "Cookie box Not taking payments. Replace the key, or ask your Brick to set it up again"
+            );
             expect(cookie).not.toContain("checkout");
             expect(tea).toContain("Visitors can pay after you publish it · 3 paid today · 1 test payment today");
         });

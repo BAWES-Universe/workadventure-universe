@@ -140,8 +140,10 @@
         }
     }
     $: activePages = (pageUses ?? []).filter((one) => one.active);
-    // Until the pages are read (or when they cannot be), the app's own count says whether any are live
-    $: livePages = pageUses ? activePages.length : app?.pages ?? 0;
+    // Until the pages are read, or when the latest reading failed, the app's own count says how many are live and no old
+    // titles are named
+    $: listed = pageUses && !pageUsesFailed ? activePages : [];
+    $: livePages = pageUses && !pageUsesFailed ? activePages.length : app?.pages ?? 0;
 
     /**
      * Stop one page. The list is read again whether or not the answer came: a Stop that reached Orbit is shown as stopped,
@@ -162,7 +164,10 @@
             await Promise.all([load(), loadMyApps(true)]).catch((error: unknown) =>
                 console.warn("Could not read the page again after a change", error)
             );
-            if (failed && pageUses?.find((one) => one.id === jobId)?.active !== false) {
+            if (!failed) return;
+            // A page that is gone from a fresh list takes nothing; with no fresh list, nobody can say either way
+            if (loadFailed || pageUsesFailed) warningMessageStore.addWarningMessage(text.pages.stopUnconfirmed());
+            else if (pageUses?.find((one) => one.id === jobId)?.active) {
                 warningMessageStore.addWarningMessage(text.workFailed());
             }
         } finally {
@@ -868,7 +873,7 @@
 {:else if app && sheet?.kind === "disconnect"}
     <ConfirmSheet
         title={text.disconnectTitle({ app: app.name })}
-        lines={disconnectLines(app, activePages, livePages)}
+        lines={disconnectLines(app, listed, livePages)}
         cancelLabel={text.directory.keepIt()}
         confirmLabel={text.disconnectConfirm()}
         onCancel={() => (sheet = undefined)}
