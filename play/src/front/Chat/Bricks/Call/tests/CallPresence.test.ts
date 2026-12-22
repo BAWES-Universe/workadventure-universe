@@ -1,7 +1,7 @@
 import { Subject } from "rxjs";
 import { writable } from "svelte/store";
 import { describe, expect, it, vi } from "vitest";
-import { shareOnACall } from "../CallPresence";
+import { shareInConversation, shareOnACall } from "../CallPresence";
 
 function fakeSpace() {
     return { emitUpdateUser: vi.fn(), reconnected: new Subject<void>() };
@@ -64,5 +64,23 @@ describe("telling the world a person is on a call (game #2004)", () => {
         const space = fakeSpace();
         shareOnACall(space, onACall)();
         expect(Object.keys(space.emitUpdateUser.mock.calls[0][0])).toEqual(["onACall"]);
+    });
+});
+
+describe("telling the world a person is talking (a room card's quiet)", () => {
+    it("says when they start and stop, under its own flag, and again after a reconnect", () => {
+        const talking = writable(false);
+        const space = fakeSpace();
+        const stop = shareInConversation(space, talking);
+        expect(space.emitUpdateUser).not.toHaveBeenCalled();
+
+        talking.set(true);
+        expect(space.emitUpdateUser).toHaveBeenLastCalledWith({ inConversation: true });
+        space.reconnected.next();
+        expect(space.emitUpdateUser).toHaveBeenCalledTimes(2);
+
+        talking.set(false);
+        expect(space.emitUpdateUser).toHaveBeenLastCalledWith({ inConversation: false });
+        stop();
     });
 });

@@ -44,6 +44,8 @@ export const CLIENT_UPDATABLE_SPACE_USER_FIELDS: ReadonlySet<string> = new Set<k
     "attendeeCamera",
     // On a call with a Brick (game #2004): a passing label next to the person's status, only in the world space (see below).
     "onACall",
+    // Whether this person is talking right now, for a room card's "quiet": only in the world space, like onACall.
+    "inConversation",
 ]);
 
 /**
@@ -385,7 +387,7 @@ export class Space implements SpaceForSpaceConnectionInterface {
                     !updateSpaceUserMessage.user?.attendeeCamera ||
                     canShowCameraToSpeakersIn(this.localName, client.getUserData())) &&
                 // "On a call" is a label for the people list of the world, so it is taken nowhere else
-                (field !== "onACall" || this.localName === WORLD_SPACE_NAME)
+                ((field !== "onACall" && field !== "inConversation") || this.localName === WORLD_SPACE_NAME)
         );
         if (changedFields.length !== updateSpaceUserMessage.updateMask.length) {
             const message = `[Space.applyAndGetUpdatedFieldsForUserFromUpdateSpaceUserMessage] User ${

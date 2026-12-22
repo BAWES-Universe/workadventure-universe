@@ -10,6 +10,7 @@ export function mapExtendedSpaceUserToChatUser(user: SpaceUserExtended): AdminUs
         pictureStore: user.pictureStore,
         availabilityStatus: user.reactiveUser.availabilityStatus,
         onACall: user.reactiveUser.onACall,
+        inConversation: user.reactiveUser.inConversation,
         roomName: user.roomName,
         playUri: user.playUri,
         username: user.name,

@@ -1,7 +1,11 @@
+import { derived, readable, type Readable } from "svelte/store";
 import { countPeopleAndBots } from "../UserProvider/WorldUserProvider";
 
 /** Who is in each room, by the room's address, as the chat's people list keeps it. */
-export type UsersByRoom = Map<string | undefined, { users: { isBot?: boolean }[] }>;
+export type UsersByRoom = Map<
+    string | undefined,
+    { users: { isBot?: boolean; inConversation?: Readable<boolean | undefined> }[] }
+>;
 
 /** A room's address without what does not say which room it is (where you arrive in it, its options). */
 function roomAddress(url: string): string | undefined {
@@ -22,4 +26,15 @@ export function peopleInRoom(usersByRoom: UsersByRoom, url: string): number {
         if (playUri !== undefined && roomAddress(playUri) === wanted) people += countPeopleAndBots(entry.users).people;
     }
     return people;
+}
+
+/** Whether nobody in the room at `url` is talking. Changes as people start and stop. */
+export function quietIn(usersByRoom: UsersByRoom, url: string): Readable<boolean> {
+    const wanted = roomAddress(url);
+    const talking: Readable<boolean | undefined>[] = [];
+    for (const [playUri, entry] of usersByRoom) {
+        if (!wanted || playUri === undefined || roomAddress(playUri) !== wanted) continue;
+        for (const user of entry.users) if (!user.isBot && user.inConversation) talking.push(user.inConversation);
+    }
+    return talking.length ? derived(talking, (values) => !values.some(Boolean)) : readable(true);
 }

@@ -4,7 +4,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { tick } from "svelte";
-import { readable } from "svelte/store";
+import { get, readable, writable } from "svelte/store";
 import { buildReplyBlocks, parseReplyBlocks, type ReplyCard } from "@workadventure/shared-utils/src/ReplyCards";
 
 let strings: "en-US" | "ar-SA" = "en-US";
@@ -30,7 +30,7 @@ vi.mock("../../LinkPreview/openChatLinkHere", () => ({ openChatLinkHere: vi.fn()
 import ReplyCardsView from "../ReplyCards/ReplyCards.svelte";
 import { REPLY_CARDS_CONTEXT, type CardPick, type ReplyCardsActions } from "../ReplyCards/replyCardsContext";
 import { firstLinkIsInACard } from "../ReplyCards/replyCardLinks";
-import { peopleInRoom } from "../roomPeople";
+import { peopleInRoom, quietIn } from "../roomPeople";
 
 const compare: ReplyCard = {
     kind: "compare",
@@ -206,5 +206,24 @@ describe("who is in a room", () => {
     it("says none for a room it knows nothing about, or an address that is none", () => {
         expect(peopleInRoom(rooms, "https://play.test/@/other/world/room")).toBe(0);
         expect(peopleInRoom(rooms, "not an address")).toBe(0);
+    });
+});
+
+describe("whether a room is quiet", () => {
+    const url = "https://play.test/@/a/b/lounge";
+
+    it("is quiet until someone there starts talking, whatever a Brick or another room is doing", () => {
+        const talking = writable(false);
+        const rooms = new Map([
+            [url + "#start", { users: [{ inConversation: talking }, { isBot: true, inConversation: readable(true) }] }],
+            ["https://play.test/@/a/b/hall", { users: [{ inConversation: readable(true) }] }],
+        ]);
+        const quiet = quietIn(rooms, url);
+        expect(get(quiet)).toBe(true);
+        const seen: boolean[] = [];
+        const stop = quiet.subscribe((value) => seen.push(value));
+        talking.set(true);
+        stop();
+        expect(seen).toEqual([true, false]);
     });
 });

@@ -983,6 +983,7 @@ const chat: BaseTranslation = {
         nowIn: "Now in",
         inThisRoom: "You're in this room",
         peopleInRoom: "{count:number} {{person|people}} here now",
+        quietRoom: "quiet",
     },
     botSteps: {
         doneCount: "{done} of {total} done",

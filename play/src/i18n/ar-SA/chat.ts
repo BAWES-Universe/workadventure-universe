@@ -598,6 +598,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         nowIn: "موجود الآن في",
         inThisRoom: "أنت في هذه الغرفة",
         peopleInRoom: "عدد الأشخاص هنا الآن: {count}",
+        quietRoom: "هادئة",
     },
     session: {
         live: "مباشر",
