@@ -223,6 +223,7 @@ import { installRoomJoinedStore } from "../../Install/InstallRoomJoined";
 import { chatBeforeRoomStore } from "../../Home/ChatBeforeRoom";
 import { roomHasChatStore } from "../../Home/HomePanelStore";
 import { lookingInStore, startLookingIn, stopLookingIn } from "../../Home/LookIn";
+import { roomPictureChanged } from "../../Home/Pictures/RoomPictures";
 import { startObjectSounds } from "./objectSoundsForScene";
 import type { ObjectSounds } from "./ObjectSounds";
 import { releaseSpawnSilence, seedSpawnSilence } from "./SpawnSilence";
@@ -2785,7 +2786,7 @@ export class GameScene extends DirtyScene {
         });
         if (this.cleanupDone) return;
         if (picture && !get(errorScreenStore)) {
-            softReconnect.start(picture, () => showReconnectingScreen());
+            softReconnect.start(picture, () => showReconnectingScreen(), true);
             gameManager.keepReplacedGameScene(this);
         }
         this.cleanupClosingScene(true);
@@ -2962,7 +2963,10 @@ export class GameScene extends DirtyScene {
             //this.reposition();
         });
 
+        let wasEditing = false;
         this.mapEditorModeStoreUnsubscriber = mapEditorModeStore.subscribe((isOn) => {
+            if (wasEditing && !isOn) roomPictureChanged(this.roomUrl);
+            wasEditing = isOn;
             if (isOn) {
                 // Building the room is being in it.
                 this.walkIn();

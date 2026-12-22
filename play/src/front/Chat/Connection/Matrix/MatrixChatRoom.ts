@@ -54,6 +54,7 @@ import {
     type BrickOffer,
 } from "../../Bricks/Brick";
 import { selectedRoomStore } from "../../Stores/SelectRoomStore";
+import { homeNavShownStore } from "../../../Home/HomePanelStore";
 import { gameManager } from "../../../Phaser/Game/GameManager";
 import { localUserStore } from "../../../Connection/LocalUserStore";
 import { MessageNotification } from "../../../Notification/MessageNotification";
@@ -765,7 +766,9 @@ export class MatrixChatRoom
             if (!content || (!readBotSteps(senderID, content) && !readNoteTranscript(senderID, content))) {
                 this.notifyNewMessage(message);
                 message.notified = true;
-                if (!isAChatRoomIsVisible() && get(selectedRoomStore)?.id !== "proximity") {
+                // With the tabs the list of chats is a place people stay in: its row says there is a message, and nothing
+                // opens over what they are reading.
+                if (!get(homeNavShownStore) && !isAChatRoomIsVisible() && get(selectedRoomStore)?.id !== "proximity") {
                     selectedRoomStore.set(this);
                     navChat.switchToChat();
                 }

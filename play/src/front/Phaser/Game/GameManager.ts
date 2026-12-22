@@ -38,6 +38,7 @@ import { chatBeforeRoomStore } from "../../Home/ChatBeforeRoom";
 import { roomHasChatStore } from "../../Home/HomePanelStore";
 import { opensOnHome } from "../../Home/HomeStart";
 import { startLookingIn, walkedIntoRoom } from "../../Home/LookIn";
+import { forgetRoomPictures } from "../../Home/Pictures/RoomPictures";
 import { GameScene } from "./GameScene";
 /**
  * This class should be responsible for any scene starting/stopping
@@ -449,6 +450,7 @@ export class GameManager {
      * Currently, this logs out from the Matrix client.
      */
     public async logout(): Promise<void> {
+        await forgetRoomPictures();
         if (this._chatConnection) {
             try {
                 this._chatConnection.clearListener();

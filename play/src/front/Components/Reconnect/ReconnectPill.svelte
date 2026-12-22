@@ -26,6 +26,9 @@
             {#if pill === "reconnecting"}
                 <IconLoader2 class="reconnect-pill-spin text-[#c4b5fd]" font-size="17" aria-hidden="true" />
                 {$LL.warning.reconnectingTitle()}
+            {:else if pill === "leaving"}
+                <IconLoader2 class="reconnect-pill-spin text-[#c4b5fd]" font-size="17" aria-hidden="true" />
+                {$LL.home.place.leaving()}
             {:else if pill === "offline"}
                 <IconWifiOff class="text-[#c4b5fd]" font-size="17" aria-hidden="true" />
                 {$LL.warning.offlineTitle()}

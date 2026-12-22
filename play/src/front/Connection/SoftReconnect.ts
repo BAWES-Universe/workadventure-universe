@@ -50,7 +50,7 @@ export function stillCopy(element: HTMLElement): HTMLElement {
     return copy;
 }
 
-export type ReconnectPill = "reconnecting" | "offline" | "back";
+export type ReconnectPill = "reconnecting" | "offline" | "back" | "leaving";
 
 export interface SoftReconnectState {
     /** Shown while the game gets back in; gone once it is. */
@@ -76,8 +76,9 @@ export interface SoftReconnect extends Readable<SoftReconnectState | undefined> 
      * The connection dropped: keep the room on screen with this picture. Calls showFullScreen if getting back in
      * lasts longer than FULL_SCREEN_AFTER_MS. The waits only start once the page is on screen: a drop seen in the
      * background (or as the app comes back) gets the same pill and the same 10 seconds once the person looks.
+     * `leaving`: the person pressed Leave (GameScene.leaveToLookIn), so the pill says that and never "Back in".
      */
-    start(picture: RoomPicture, showFullScreen: () => void): void;
+    start(picture: RoomPicture, showFullScreen: () => void, leaving?: boolean): void;
     /** The room is still being rebuilt behind the picture. */
     isWaiting(): boolean;
     /**
@@ -101,6 +102,7 @@ export function createSoftReconnect(env: SoftReconnectEnv): SoftReconnect {
     let stopListening: (() => void)[] = [];
     let pillShown = false;
     let dropped: number | undefined;
+    let isLeaving = false;
 
     const update = (next: SoftReconnectState | undefined) => {
         state = next;
@@ -112,12 +114,13 @@ export function createSoftReconnect(env: SoftReconnectEnv): SoftReconnect {
         for (const stop of stopListening) stop();
         stopListening = [];
     };
-    const networkPill = (): ReconnectPill => (env.isOnline() ? "reconnecting" : "offline");
+    const networkPill = (): ReconnectPill => (!env.isOnline() ? "offline" : isLeaving ? "leaving" : "reconnecting");
 
     return {
         subscribe,
-        start(picture, showFullScreen) {
+        start(picture, showFullScreen, leaving = false) {
             stopWaiting();
+            isLeaving = leaving;
             pillShown = false;
             dropped = undefined;
             update({ picture });
@@ -154,7 +157,7 @@ export function createSoftReconnect(env: SoftReconnectEnv): SoftReconnect {
             dropped = undefined;
             if (!state?.picture) return false;
             stopWaiting();
-            if (!pillShown) {
+            if (!pillShown || isLeaving) {
                 update(undefined);
                 return true;
             }

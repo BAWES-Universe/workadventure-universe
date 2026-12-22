@@ -167,9 +167,16 @@
     );
     $: hereShown = shown(hereAll);
 
+    // Online without being in a room: they have the app open, or look in a room without having walked in.
+    $: noRoomAll = sortPeople(
+        onlinePeople.filter((person) => !person.primary.playUri),
+        friendUuids
+    );
+    $: noRoomShown = shown(noRoomAll);
+
     $: elsewhereGroups = Array.from(
         onlinePeople
-            .filter((person) => person.primary.playUri !== currentRoomUrl)
+            .filter((person) => person.primary.playUri && person.primary.playUri !== currentRoomUrl)
             .reduce((groups, person) => {
                 const uri = person.primary.playUri ?? "";
                 const group = groups.get(uri) ?? {
@@ -200,7 +207,11 @@
     $: elsewhereOpen = isSearching ? elsewhereShown.length > 0 : $peopleSectionsOpenStore.elsewhere;
     $: offlineOpen = isSearching ? offlineShown.length > 0 : $peopleSectionsOpenStore.offline;
     $: nothingMatches =
-        isSearching && hereShown.length === 0 && elsewhereShown.length === 0 && offlineShown.length === 0;
+        isSearching &&
+        hereShown.length === 0 &&
+        noRoomShown.length === 0 &&
+        elsewhereShown.length === 0 &&
+        offlineShown.length === 0;
 
     // Friends. Guests only ever see Everyone.
     $: friendsList = $friendsStore.status === "signedOut" ? undefined : $friendsStore.list;
@@ -214,7 +225,7 @@
     // Friends online in this world, as the world's own list sees them (by account, their primary session).
     $: worldSightings = new Map<string, WorldSighting & { person: Person }>(
         onlinePeople
-            .filter((person) => !person.isMe && person.primary.uuid && person.primary.playUri)
+            .filter((person) => !person.isMe && person.primary.uuid)
             .map((person) => [
                 person.primary.uuid ?? "",
                 {
@@ -224,6 +235,8 @@
                     roomName:
                         person.primary.playUri === currentRoomUrl
                             ? hereEntry?.roomName?.trim() || mapRoomName || ""
+                            : !person.primary.playUri
+                            ? $LL.chat.directChat.status.chatOnly()
                             : roomNameOf(
                                   person.primary.playUri ?? "",
                                   $usersByRoom.get(person.primary.playUri)?.roomName ?? person.primary.roomName
@@ -375,6 +388,23 @@
                         {isMatrixChatEnabled}
                         {isSearching}
                         testId="peopleHere"
+                    />
+                </section>
+            {/if}
+
+            {#if noRoomAll.length > 0 && (!isSearching || noRoomShown.length > 0)}
+                <section class="flex flex-col" data-testid="peopleNoRoom">
+                    <h3 class="m-0 flex h-11 items-center gap-2.5 px-4 text-sm font-bold text-white/85">
+                        <span class="u-eyebrow truncate">{$LL.chat.friends.online()}</span>
+                        <span class="u-count shrink-0 font-normal">{noRoomAll.length}</span>
+                    </h3>
+                    <PeopleAndBots
+                        all={noRoomAll}
+                        shown={noRoomShown}
+                        {isMatrixChatEnabled}
+                        {isSearching}
+                        peopleHeader={false}
+                        testId="peopleNoRoom"
                     />
                 </section>
             {/if}

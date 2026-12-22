@@ -17,6 +17,7 @@ const home: BaseTranslation = {
     place: {
         walkIn: "Walk in",
         leave: "Leave",
+        leaving: "Leaving the room",
         leaveHint: "Leave this room. You can go on looking in, and nobody sees you.",
         youAreHere: "You're here",
         lookingIn: "Looking in",

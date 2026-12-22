@@ -90,6 +90,11 @@ export function groupSessions<T extends Session>(
         const primary =
             list.find((session) => isThisTab(session, me)) ??
             mostAvailable(list.filter(onMap), statusOf) ??
+            // In a room before only looking in one (Home/LookIn.ts): that is where they can be reached.
+            mostAvailable(
+                list.filter((session) => !!session.playUri),
+                statusOf
+            ) ??
             mostAvailable(list, statusOf) ??
             list[0];
         const others = list

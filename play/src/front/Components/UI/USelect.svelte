@@ -1,6 +1,7 @@
 <script lang="ts">
     import { onDestroy, tick } from "svelte";
     import type { ComponentType } from "svelte";
+    import { pageHeight } from "../../Home/HomeNavSize";
     import { IconCheck, IconChevronDown } from "@wa-icons";
 
     /**
@@ -67,7 +68,7 @@
     // The part of the screen the list can show in: the window, cut by any scrolling panel the field sits in
     function visibleBounds(): { top: number; bottom: number } {
         let top = 0;
-        let bottom = window.innerHeight;
+        let bottom = pageHeight();
         // The page itself is the window, so the walk stops before <body>; a panel with no height cuts nothing
         for (
             let element = root.parentElement;
