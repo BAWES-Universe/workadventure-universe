@@ -34,6 +34,13 @@ import { FileNotFoundError } from "./FileNotFoundError";
 
 const limit = pLimit(10);
 
+function applyDirtyWamToStored(stored: string, dirty: WAMFileFormat): WAMFileFormat {
+    const raw = JSON.parse(stored) as WAMFileFormat;
+    const known = WAMFileFormat.parse(wamFileMigration.migrate(JSON.parse(stored)));
+    const editorChanges = jsonpatch.compare(known, dirty);
+    return jsonpatch.applyPatch(raw, editorChanges, true, false).newDocument;
+}
+
 function directoryRoot(key: string) {
     return hasS3Bucket() ? key : path.posix.normalize("/" + key).slice(1);
 }
@@ -127,6 +134,7 @@ export class UploadController {
                     }
 
                     const errors: { [key: string]: Partial<OrganizedErrors> } = {};
+                    const wamContents = new Map<string, string>();
 
                     for (const zipEntry of zipEntries) {
                         // Let's validate the archive
@@ -176,6 +184,8 @@ export class UploadController {
                                         },
                                     ],
                                 };
+                            } else {
+                                wamContents.set(zipEntry.path, content);
                             }
                             continue;
                         }
@@ -221,8 +231,10 @@ export class UploadController {
                             // Retire the old editor copy before another edit or URL patch can use it.
                             promises.push(
                                 editionLocks.waitForLock(key, async () => {
-                                    await this.fileSystem.writeFile(zipEntry, key);
-                                    mapsManager.clearAfterUpload(key);
+                                    const content = wamContents.get(zipEntry.path);
+                                    if (content === undefined)
+                                        throw new Error(`Validated WAM missing: ${zipEntry.path}`);
+                                    await this.writeWamReplacement(key, content);
                                 })
                             );
                             const wamUrl = `${req.protocol}://${req.hostname}${directory}/${zipEntry.path}`;
@@ -385,12 +397,14 @@ export class UploadController {
                                 res.status(412).send("File already exists.");
                                 return;
                             }
+                        } else if (extension === ".wam") {
+                            await this.writeWamReplacement(virtualPath, content);
                         } else {
                             await this.fileSystem.writeStringAsFile(virtualPath, content);
                         }
 
                         if (extension === ".wam" && wamFile) {
-                            mapsManager.clearAfterUpload(virtualPath);
+                            if (ifNoneMatch === "*") mapsManager.clearAfterUpload(virtualPath);
                             uploadDetector.refresh(this.getFullUrlFromRequest(req)).catch((err) => {
                                 console.error(`[${new Date().toISOString()}]`, err);
                                 Sentry.captureException(err);
@@ -419,6 +433,28 @@ export class UploadController {
                     });
             }
         );
+    }
+
+    private async writeWamReplacement(key: string, content: string): Promise<void> {
+        try {
+            await this.fileSystem.writeStringAsFile(key, content);
+        } catch (writeError) {
+            // S3 can commit an overwrite before losing its response. Block the resident editor until
+            // the exact attempted bytes can be confirmed, just as for an uncertain PATCH.
+            const resident = mapsManager.getGameMap(key);
+            if (resident) mapsManager.markPendingPatch(key, content);
+            let current: string;
+            try {
+                current = await this.fileSystem.readFileAsString(key);
+            } catch (readError) {
+                Sentry.captureException(readError);
+                throw writeError;
+            }
+            if (resident) mapsManager.reconcilePendingPatch(key, current);
+            if (current !== content) throw writeError;
+            return;
+        }
+        mapsManager.clearAfterUpload(key);
     }
 
     // Deferred confirmation must not keep the HTTP request or response alive.
@@ -465,11 +501,14 @@ export class UploadController {
                     const version = {};
                     const stored = await this.fileSystem.readFileAsString(virtualPath, version);
                     mapsManager.reconcilePendingPatch(virtualPath, stored);
-                    const source =
-                        mapsManager.getUnsavedWam(virtualPath, stored) ?? (JSON.parse(stored) as WAMFileFormat);
                     const operations = req.body as Operation[];
                     const linkOnly =
                         operations.length === 1 && operations[0]?.op === "replace" && operations[0].path === "/mapUrl";
+                    const dirty = mapsManager.getUnsavedWam(virtualPath, stored);
+                    const source =
+                        linkOnly && dirty
+                            ? applyDirtyWamToStored(stored, dirty)
+                            : dirty ?? (JSON.parse(stored) as WAMFileFormat);
                     // A URL-only patch must preserve even fields unknown to this build. The validator below
                     // checks the result without re-serializing the migrated version over the original.
                     const content = linkOnly ? source : wamFileMigration.migrate(source);

@@ -124,21 +124,30 @@ describe("WAM writes", () => {
                     height: 32,
                     visible: true,
                     properties: [{ id: "door", type: "exit", url: "./next.wam", areaName: "start" }],
+                    futureArea: { nested: true },
                 },
             ],
             vendor: { extra: true },
             extraField: "leave alone",
         };
-        await disk.writeStringAsFile(key, JSON.stringify(loaded ? blank : latest));
-        if (loaded) getUnsavedWam.mockReturnValueOnce(latest);
+        const dirty = structuredClone(latest);
+        dirty.lastCommandId = "dirty edit";
+        delete (dirty as Partial<typeof latest>).extraField;
+        delete (dirty.areas[0] as Partial<(typeof latest.areas)[0]>).futureArea;
+        await disk.writeStringAsFile(key, JSON.stringify(latest));
+        if (loaded) getUnsavedWam.mockReturnValueOnce(dirty);
         const response = await fetch(loaded ? url.replace("rooms/a", "rooms//a") : url, {
             method: "PATCH",
             headers: { "Content-Type": "application/json-patch+json" },
             body: JSON.stringify([{ op: "replace", path: "/mapUrl", value: "./new.tmj" }]),
         });
         expect(response.status).toBe(200);
-        expect(JSON.parse(await disk.readFileAsString(key))).toEqual({ ...latest, mapUrl: "./new.tmj" });
-        expect(getUnsavedWam).toHaveBeenCalledWith(key, JSON.stringify(loaded ? blank : latest));
+        expect(JSON.parse(await disk.readFileAsString(key))).toEqual({
+            ...latest,
+            lastCommandId: loaded ? "dirty edit" : "edit",
+            mapUrl: "./new.tmj",
+        });
+        expect(getUnsavedWam).toHaveBeenCalledWith(key, JSON.stringify(latest));
         expect(clearAfterUpload).toHaveBeenCalledWith(key);
     });
 
@@ -276,7 +285,6 @@ describe("WAM writes", () => {
         }
     });
 });
-
 describe("S3 conditional write", () => {
     it.each([
         { head: 200, put: 200, created: false },
@@ -311,3 +319,4 @@ describe("S3 conditional write", () => {
         }
     });
 });
+

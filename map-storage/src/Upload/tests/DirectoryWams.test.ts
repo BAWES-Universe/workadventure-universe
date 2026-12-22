@@ -167,6 +167,66 @@ describe("folder changes and unsaved edits", () => {
         }
     );
 
+    it.each(["PUT", "ZIP"])("reconciles an ambiguous %s replacement before another edit", async (method) => {
+        await disk.writeStringAsFile(key, blank);
+        const old = await mapsManager.getOrLoadGameMap(key);
+        old.updateLastCommandIdProperty("unsaved");
+        const replacement = JSON.stringify({
+            ...JSON.parse(blank),
+            areas: [
+                {
+                    id: "replacement",
+                    name: "new",
+                    x: 0,
+                    y: 0,
+                    width: 32,
+                    height: 32,
+                    visible: true,
+                    properties: [],
+                },
+            ],
+        });
+        let stored = blank;
+        let loseConfirmation = true;
+        vi.spyOn(disk, "writeStringAsFile").mockImplementation((_name, bytes) => {
+            stored = bytes;
+            return Promise.reject(new Error("lost replacement response"));
+        });
+        vi.spyOn(disk, "readFileAsString").mockImplementation(() => {
+            if (loseConfirmation) {
+                loseConfirmation = false;
+                return Promise.reject(new Error("confirmation unavailable"));
+            }
+            return Promise.resolve(stored);
+        });
+        vi.mocked(fileSystem.readFileAsString).mockImplementation(() => Promise.resolve(stored));
+
+        let response: Response;
+        if (method === "PUT") {
+            response = await fetch(url + "/" + key, {
+                method,
+                headers: { "Content-Type": "application/json" },
+                body: replacement,
+            });
+        } else {
+            const archive = archiver("zip");
+            const chunks: Buffer[] = [];
+            archive.on("data", (chunk: Buffer) => chunks.push(chunk));
+            archive.append(replacement, { name: "map.wam" });
+            await archive.finalize();
+            const body = new FormData();
+            body.append("directory", "/rooms/a");
+            body.append("file", new Blob([new Uint8Array(Buffer.concat(chunks))]), "maps.zip");
+            response = await fetch(url + "/upload", { method: "POST", body });
+        }
+
+        expect(response.status).toBe(500);
+        expect(mapsManager.getGameMap(key)).toBe(old);
+        const next = await mapsManager.getOrLoadGameMap(key);
+        expect(next).not.toBe(old);
+        expect(next.getWam()?.areas?.[0]).toMatchObject({ id: "replacement" });
+    });
+
     it("evicts nested maps and keeps new loads waiting until the directory has been deleted", async () => {
         await edit(key);
         await edit(sibling);
