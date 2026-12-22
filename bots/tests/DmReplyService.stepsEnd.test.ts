@@ -207,6 +207,14 @@ describe('a line from the system after something said in a call (#2004)', () => 
         expect(t.spoken()).toBe(true);
     });
 
+    it('does not let a line of unknown origin make a newly typed request count as spoken', async () => {
+        const t = await chat();
+        const noteAskedAt = Date.now();
+        await t.say(note, { note: true });
+        await t.say(note, { note: true, noteSpoken: false, noteAskedAt });
+        expect(t.spoken()).toBe(false);
+    });
+
     it('is spoken when nothing knows (a restart, an older card)', async () => {
         const t = await chat();
         await t.say(note, { note: true });

@@ -570,7 +570,8 @@ export class DmReplyService extends BaseBehavior {
         const held = this.conversationMemory?.getMemory(botId, playerId);
         const spoken = this.spokenTurn(botId, playerId, hooks);
         if (held) held.dmSpoken = spoken;
-        if (held && spoken) held.dmSpokenAt = Date.now();
+        // Only words said now are stamped: a system line counted as spoken for want of a mark says nothing about what was said
+        if (held && spoken && !hooks.note) held.dmSpokenAt = Date.now();
     }
 
     private spokenTurn(botId: string, playerId: number, hooks: DmReplyHooks): boolean {

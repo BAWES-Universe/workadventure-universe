@@ -385,6 +385,16 @@ describe('how a card asked for again is carried on (#2004)', () => {
         await settle();
         expect(outcomes[0]).toMatchObject({ spoken: second });
     });
+
+    it('keeps the older ask’s time when Review again finds the same card waiting', async () => {
+        const { approvals, sent, outcomes } = setup();
+        await approvals.propose(input({ spoken: true }));
+        await approvals.propose(input({ spoken: false, askedAt: 5 }));
+        expect(sent).toHaveLength(1);
+        await approvals.handleTap('b1', ROOM, SARA, tap('act_1', 1, { action: 'decide', option: 'approve' }));
+        await settle();
+        expect(outcomes[0]).toMatchObject({ spoken: true });
+    });
 });
 
 describe('Create (approve)', () => {

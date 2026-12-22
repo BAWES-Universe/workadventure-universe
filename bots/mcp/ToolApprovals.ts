@@ -357,7 +357,8 @@ export class ToolApprovals {
             if (sameCard) {
                 // What carries on from its tap follows how it was asked for last: by voice, or typed again (then as of now)
                 if (input.spoken) sameCard.spoken = true;
-                else if (input.spoken === false) Object.assign(sameCard, { spoken: false, askedAt: Date.now() });
+                // Only a new typed ask does that: not Review again on an older card (it passes that card's time), nor a goal's check
+                else if (input.spoken === false && input.askedAt === undefined && !task) Object.assign(sameCard, { spoken: false, askedAt: Date.now() });
                 // The same call asked twice can get different checks: when this one could not finish its check, the waiting card says so too
                 if (decision.workflowUnchecked && !decision.coversWorkflows && !this.dispatching.has(sameCard.facts.action.id) && sameCard.waiting && !sameCard.closing && !sameCard.facts.lines.some((line) => line.text === WORKFLOW_UNCHECKED_LINE)) {
                     sameCard.facts = { ...sameCard.facts, lines: withWorkflowLine(sameCard.facts.lines, false, true) };
@@ -416,7 +417,8 @@ export class ToolApprovals {
                 nearby,
                 ...(input.ownersCard ? { ownersCard: true } : {}),
                 ...(input.spoken !== undefined ? { spoken: input.spoken } : {}),
-                askedAt: input.askedAt ?? Date.now(),
+                // A goal's card is raised by a check, not asked for in the chat: with no time, what carries on from it counts as spoken
+                ...(task ? {} : { askedAt: input.askedAt ?? Date.now() }),
                 ...(input.batch ? { batch: input.batch, lineTitle: cardTitle(toolName, input.toolTitle) } : {}),
             };
             if (nearby) {
