@@ -1514,17 +1514,17 @@ const mapEditor: BaseTranslation = {
                         dmHint: "One to one with this Brick, from anywhere. Needs sign-in",
                         summon: "Summon",
                         summonHint: "Bring this Brick to you, anywhere in this Brick's room",
-                        change: "Have this Brick change things",
+                        change: "Ask this Brick to create and edit in Apps",
                         changeHint:
                             "With this Brick's apps under Makes new things and Changes things, like adding a Linear issue",
-                        deleteOrSend: "Have this Brick delete or send",
+                        deleteOrSend: "Ask this Brick to delete and send in Apps",
                         deleteOrSendHint:
                             "With this Brick's apps under Deletes or sends out, like sending an email or deleting a page",
                         manage: "Manage this Brick",
                         manageHint: "Change what this Brick says and where this Brick stands",
                         /** The short names a row's line on the bot page uses */
-                        changeShort: "Change things",
-                        deleteOrSendShort: "Delete or send",
+                        changeShort: "Create and edit",
+                        deleteOrSendShort: "Delete and send",
                     },
                     valueNo: "No",
                     valueDefault: "Default",
