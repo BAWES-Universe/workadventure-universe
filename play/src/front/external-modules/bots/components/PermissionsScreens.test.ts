@@ -434,6 +434,23 @@ describe("the Permissions screens", () => {
         expect(get(botPermissionsStore)?.data?.rules[0].call).toBe("yes");
     });
 
+    it("does not say Call is No for a role when Everyone's row on this bot says Yes", async () => {
+        const everyone = rule({
+            id: "r0",
+            roleId: "role-everyone",
+            role: { key: "everyone", name: "Everyone", color: "" },
+            call: "yes",
+        });
+        await open(permissions({ rules: [everyone, rule()] }));
+        const component = new BotRuleScreen({
+            target,
+            props: { botId: "b1", botName: "Linear SH", ruleId: "r1", onClose: vi.fn() },
+        });
+        destroy = () => component.$destroy();
+        await settle();
+        expect(byTestId("bot-rule-default-line")[2].textContent).toBe("Default here means Yes, from Everyone");
+    });
+
     it("shows the two rows for changing, and deleting or sending, between Summon and Manage, and saves them", async () => {
         await open(permissions({ rules: [rule()] }));
         mocks.saveBotRule.mockResolvedValue(rule({ deleteOrSend: "yes" }));
