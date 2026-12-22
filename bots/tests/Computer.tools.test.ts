@@ -926,6 +926,17 @@ describe('asking Orbit for a computer (#2000)', () => {
         warn.mockRestore();
         expect(request).toHaveBeenCalledWith(expect.objectContaining({ method: 'post', data: {} }));
     });
+
+    it('asks Orbit to sweep Instant Apps, waits longer for it, and never throws', async () => {
+        process.env.BOT_SERVICE_TOKEN = 'secret';
+        request.mockRejectedValueOnce(new Error('down'));
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        await expect(service().sweepInstant()).resolves.toBeUndefined();
+        warn.mockRestore();
+        expect(request).toHaveBeenLastCalledWith(
+            expect.objectContaining({ method: 'post', url: expect.stringContaining('/api/instant/sweep'), timeout: 60_000 })
+        );
+    });
 });
 
 describe('the pretend runner (development only)', () => {
