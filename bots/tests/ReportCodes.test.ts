@@ -153,3 +153,11 @@ it('keeps the count of every diagnostic it has tried, however many came after', 
     }
     expect(send).toHaveBeenCalledTimes(rows.length * MAX_SEND_TRIES);
 });
+
+it('tells of a built idea as an idea, not as a fixed problem', async () => {
+    forgetReportTries();
+    const notice = { key: 'e'.repeat(64), address: 'fixture', botId: 'first', release: 'v1.44.3', idea: true };
+    const say = vi.fn().mockResolvedValue(true);
+    await deliverReports(vi.fn().mockResolvedValue({ notice }), say, vi.fn(), 'v1.44.3', saidNotices());
+    expect(say.mock.calls[0][2]).toBe('An idea you sent is now in v1.44.3.\nفكرة أرسلتها أصبحت متاحة في الإصدار v1.44.3.');
+});

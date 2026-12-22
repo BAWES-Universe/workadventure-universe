@@ -17,7 +17,7 @@ interface Diagnostic {
 
 export interface ReportWork {
     diagnostic?: Diagnostic;
-    notice?: { key: string; botId: string; address: string; release: string };
+    notice?: { key: string; botId: string; address: string; release: string; idea?: boolean };
 }
 
 /** Reconstruct the final payload at the transport boundary. Neither the SDK's global scope nor
@@ -139,7 +139,9 @@ export async function deliverReports(
     const event = diagnostic && diagnosticEvent(diagnostic);
     if (event?.event_id) await deliverDiagnostic({ ...event, event_id: event.event_id }, work, send);
     if (notice && VERSION.test(notice.release) && /^[0-9a-f]{64}$/.test(notice.key)) {
-        const words = 'A problem you reported is fixed in ' + notice.release + '.\nتم إصلاح مشكلة أبلغت عنها في الإصدار ' + notice.release + '.';
+        const words = notice.idea
+            ? 'An idea you sent is now in ' + notice.release + '.\nفكرة أرسلتها أصبحت متاحة في الإصدار ' + notice.release + '.'
+            : 'A problem you reported is fixed in ' + notice.release + '.\nتم إصلاح مشكلة أبلغت عنها في الإصدار ' + notice.release + '.';
         let done = await said.has(notice.key).catch(() => false);
         if (!done && (await say(notice.botId, notice.address, words, notice.key).catch(() => false))) {
             await said.add(notice.key);
