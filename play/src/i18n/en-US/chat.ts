@@ -1205,6 +1205,20 @@ const chat: BaseTranslation = {
         },
         // A Brick's own page, and deleting it with Undo
         backToBricks: "Back to Bricks",
+        // Under an answer in which a Brick changed its own name, look or personality at its owner's ask
+        changed: {
+            done: "Done",
+            title: "Here is what changed",
+            name: "Name",
+            look: "Look",
+            personality: "Personality",
+            seeOnPage: "Changed. Open its page to see it",
+            undo: "Undo",
+            undone: "Undone",
+            back: "Everything is back as it was",
+            again: "Change it again",
+            failed: "Could not save it. Try again.",
+        },
         openItsChat: "Open its chat",
         openChatOf: "Open {name}",
         // A note the Brick sent to the Universe team (mock "Brick reports inbox"): the line under its answer, and what was sent
