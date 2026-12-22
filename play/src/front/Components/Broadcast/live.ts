@@ -27,7 +27,15 @@ export function startLiveBroadcast(reach: BroadcastReach): boolean {
         reachLabel: reachName(reach, get(broadcastReachInfoStore)),
         startedAt: Date.now(),
     });
+    tellFriends(window.location.href);
     return true;
+}
+
+/** For "A friend goes live" (#863). Loaded when needed: the service brings far more than a broadcast needs. */
+function tellFriends(playUri: string): void {
+    import("../../external-modules/bots/services/BotApiService")
+        .then(({ botApiService }) => botApiService.reportPushLive(playUri))
+        .catch((error) => console.warn("Broadcast: friends were not told", error));
 }
 
 /** Ends the live broadcast: the tile and the Live pill go, the bar's buttons lose their ring. */
