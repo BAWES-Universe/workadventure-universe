@@ -455,7 +455,7 @@
                 </div>
                 <div class="rail">
                     {#each start.slice(0, HOME_SHELF) as item, index (item.id)}
-                        <article class="card">
+                        <article class="lib-card">
                             <button type="button" class="face" data-testid="libraryCard" on:click={() => open(item)}>
                                 <LibraryCover title={item.title} kind={item.kind} />
                                 <span class="name" dir="auto">{item.title}</span>
@@ -966,7 +966,7 @@
         scrollbar-width: thin;
         scrollbar-color: #665a88 transparent;
     }
-    .card {
+    .lib-card {
         position: relative;
         flex: 0 0 clamp(132px, 42%, 168px);
         min-width: 0;
@@ -1024,7 +1024,7 @@
         background: #0a0814bf;
         border: 1px solid #ffffff33;
     }
-    .card .dots {
+    .lib-card .dots {
         position: absolute;
         top: 6px;
         inset-inline-end: 6px;

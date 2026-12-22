@@ -22,6 +22,7 @@
     import Sheet from "./Sheet.svelte";
     import LibraryCover from "./LibraryCover.svelte";
     import TeamCopyUpdate from "./TeamCopyUpdate.svelte";
+    import { IconAlertTriangle, IconCheck } from "@wa-icons";
 
     /**
      * The team Library's part of Share: give a team its own copy of the version on show, or send a newer one to the copy it
@@ -195,8 +196,11 @@
                 <b dir="auto">{title}</b>
                 <small
                     >{editedAt
-                        ? fill(words.edited, { number: version, when: whenWords(editedAt, $locale, words, true) })
-                        : fill(words.version, { number: version })}</small
+                        ? fill(words.edited, {
+                              number: version.toLocaleString($locale),
+                              when: whenWords(editedAt, $locale, words, true),
+                          })
+                        : fill(words.version, { number: version.toLocaleString($locale) })}</small
                 >
             </div>
         </div>
@@ -210,7 +214,7 @@
         {/if}
         <div class="fact">
             <small>{words.whoTitle}</small>
-            <span>{fill(words.who, { team: team.name, count: team.members })}</span>
+            <span>{fill(words.who, { team: team.name, count: team.members.toLocaleString($locale) })}</span>
         </div>
         {#if shelves.length}
             <label class="fact">
@@ -224,8 +228,10 @@
                 </select>
             </label>
         {/if}
-        <p class="good">{fill(words.keepNote, { team: team.name })}</p>
-        <p class="warn">{words.warning}</p>
+        <p class="good">
+            <IconCheck font-size="16" /><span>{fill(words.keepNote, { team: team.name })}</span>
+        </p>
+        <p class="warn"><IconAlertTriangle font-size="16" /><span>{words.warning}</span></p>
         <p class="quiet">{fill(words.notCarried, { maker: makerName })}</p>
         {#if failed}<p role="alert">{failed}</p>{/if}
         <div class="acts">
@@ -293,6 +299,8 @@
         color: #fff;
         font: inherit;
         font-size: 13px;
+        appearance: auto;
+        color-scheme: dark;
     }
     button {
         margin: 0;

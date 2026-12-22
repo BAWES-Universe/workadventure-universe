@@ -119,7 +119,9 @@
                 <small>{words.changes}</small>
                 {#each changes as change (change.number)}
                     <span dir="auto"
-                        >{change.summary || change.title || fill(words.version, { number: change.number })}</span
+                        >{change.summary ||
+                            change.title ||
+                            fill(words.version, { number: change.number.toLocaleString($locale) })}</span
                     >
                     {#if change.askedByName}
                         <span class="quiet">{fill(words.changeBy, { maker: makerName, name: change.askedByName })}</span
@@ -256,6 +258,12 @@
         display: flex;
         gap: 8px;
         padding: 12px;
+    }
+    /* On a phone the chat button floats over the window's lower corner: these two stay clear of it */
+    @media (max-width: 767px) {
+        .acts {
+            padding-bottom: 80px;
+        }
     }
     .acts button {
         flex: 1;

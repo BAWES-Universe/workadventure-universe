@@ -9,8 +9,8 @@
     let before: Element | null = null;
     onMount(() => {
         before = document.activeElement;
-        // The safe choice comes first in every sheet, so it is the one that gets the keyboard
-        box.querySelector<HTMLElement>("button, input, select")?.focus();
+        // The safe choice comes first among a sheet's buttons, so it is the one that gets the keyboard
+        box.querySelector<HTMLElement>(".acts button, button, input")?.focus();
         return () => {
             if (before instanceof HTMLElement && before.isConnected) before.focus();
         };
@@ -118,6 +118,14 @@
         border: 1px solid #4ade8059;
         color: #dcfce7;
         font-size: 13px;
+        display: flex;
+        gap: 8px;
+        align-items: flex-start;
+    }
+    .sheet :global(.good svg),
+    .sheet :global(.warn svg) {
+        flex: none;
+        margin-top: 1px;
     }
     .sheet :global(.warn) {
         background: #fbbf241a;
@@ -157,6 +165,16 @@
         padding: 4px 0;
         border: 0;
         background: #1a1726;
+        color-scheme: dark;
+    }
+    .sheet :global(.fact select) {
+        appearance: auto;
+    }
+    /* On a phone the chat button floats over the window's lower corner: the sheet's buttons stay clear of it */
+    @media (max-width: 767px) {
+        .over {
+            padding-bottom: 80px;
+        }
     }
     .sheet :global(.thumb) {
         display: flex;

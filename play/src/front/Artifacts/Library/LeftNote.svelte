@@ -35,7 +35,9 @@
         <IconInfoCircle font-size="18" />
         <span>
             <b>{fill(words.youLeft, { team: note.name })}</b>
-            {note.items === 1 ? words.youLeftBodyOne : fill(words.youLeftBody, { count: note.items })}
+            {note.items === 1
+                ? words.youLeftBodyOne
+                : fill(words.youLeftBody, { count: note.items.toLocaleString($locale) })}
         </span>
     </div>
 {/if}
