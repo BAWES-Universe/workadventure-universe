@@ -1,6 +1,6 @@
 import { once } from "node:events";
 import type { Server } from "node:http";
-import { S3 } from "@aws-sdk/client-s3";
+import { S3, S3ServiceException } from "@aws-sdk/client-s3";
 import express from "express";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FileNotFoundError } from "../FileNotFoundError";
@@ -118,6 +118,29 @@ describe("the startup bucket check", () => {
         const files = await bucket("ignores conditions");
         await files.checkBucket();
         expect(console.error).toHaveBeenCalledWith(expect.stringContaining("ignores If-None-Match, ignores If-Match"));
+    });
+
+    it("does not take 403 for missing after a check that failed on credentials", async () => {
+        const files = await bucket("none");
+        // Credentials fail during the check: every request answers 403.
+        let failing = true;
+        s3.middlewareStack.add(
+            (next) => (args) =>
+                failing
+                    ? Promise.reject(
+                          new S3ServiceException({
+                              name: "Forbidden",
+                              $fault: "client",
+                              $metadata: { httpStatusCode: 403 },
+                          })
+                      )
+                    : next(args),
+            { step: "initialize" }
+        );
+        vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        await files.checkBucket();
+        await expect(files.isFile("absent.wam")).rejects.toMatchObject({ name: "Forbidden" });
+        failing = false;
     });
 
     it("reads 403 as missing when that is how the bucket answers for a missing key", async () => {

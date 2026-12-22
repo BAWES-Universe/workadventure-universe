@@ -106,6 +106,19 @@ describe("a map file written by another writer", () => {
         expect([...copies]).toEqual([[expect.stringMatching(/map\.wam\.replaced-[0-9a-f]{12}\.bak$/), theirs]]);
     });
 
+    it("keeps a copy of our version when an older file is written back", async () => {
+        const older = JSON.parse(initial) as Record<string, unknown>;
+        await place("NEW");
+        await vi.advanceTimersByTimeAsync(15_000);
+        otherWriter(older);
+        await place("after");
+        await mapsManager.flushLoadedMaps();
+        expect(Object.keys(saved().entities)).toEqual(["after"]);
+        const kept = [...copies.values()].map((copy) => (JSON.parse(copy) as { entities: object }).entities);
+        expect(kept).toContainEqual(expect.objectContaining({ NEW: chair(10) }));
+        expect([...copies.keys()]).toEqual([expect.stringMatching(/map\.wam\.replaced-[0-9a-f]{12}\.bak$/)]);
+    });
+
     it("does not bring back a removed file, and keeps the unsaved copy beside it", async () => {
         await place("first");
         stored = undefined;

@@ -202,12 +202,14 @@ class MapsManager {
             throw new Error("Map replaced during save with an unreadable file: " + key, { cause: error });
         }
 
-        const { merged, clashed } = mergeWam(
+        const { merged, clashed, superseded } = mergeWam(
             JSON.parse(source.base) as WAMFileFormat,
             ours,
             JSON.parse(theirs) as WAMFileFormat
         );
         if (clashed) await this.keepCopy(key, "replaced", stored);
+        // The old container writes without conditions, so its older file can look like deletions.
+        if (superseded) await this.keepCopy(key, "replaced", JSON.stringify(ours));
         if (this.loadedMaps.get(key) !== map) return;
 
         const next = new GameMap(this.getMockITiledMap(), merged);

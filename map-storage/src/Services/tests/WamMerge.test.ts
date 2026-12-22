@@ -42,3 +42,14 @@ it("says when both sides changed the same value, and keeps the editor's", () => 
     expect(merged.areas[0].x).toBe(1);
     expect(clashed).toBe(true);
 });
+
+it("keeps both items that share an id instead of turning them into one", () => {
+    const base = wam([area("a", 0)]);
+    const theirs = wam([area("a", 1), area("a", 2)]);
+    const { merged, clashed } = mergeWam(base, wam([area("a", 3)]), theirs);
+    expect(clashed).toBe(true);
+    expect(merged.areas.map(({ x }) => x)).toEqual([3]);
+    const other = mergeWam(base, theirs, wam([area("a", 3)]));
+    expect(other.merged.areas.map(({ x }) => x)).toEqual([1, 2]);
+    expect(other.clashed).toBe(true);
+});

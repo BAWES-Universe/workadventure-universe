@@ -10,7 +10,12 @@ function isFields(value: unknown): value is Fields {
 
 /** Areas and properties are lists, but each item has an id: they merge item by item. */
 function isIdList(value: unknown): value is Item[] {
-    return Array.isArray(value) && value.every((item) => isFields(item) && typeof item.id === "string");
+    return (
+        Array.isArray(value) &&
+        value.every((item) => isFields(item) && typeof item.id === "string") &&
+        // Two items with one id would become one. Such a list is compared as a whole value instead.
+        new Set(value.map((item: Item) => item.id)).size === value.length
+    );
 }
 
 function byId(list: unknown): Fields {
@@ -42,25 +47,48 @@ function mergeFields(base: Fields, ours: Fields, theirs: Fields, clash: () => vo
     );
 }
 
+/** Whether `next` still has everything `previous` had. Additions do not count. */
+function keepsAll(previous: unknown, next: unknown): boolean {
+    if (isIdList(previous) && isIdList(next)) return keepsAll(byId(previous), byId(next));
+    if (isFields(previous) && isFields(next)) {
+        return Object.keys(previous).every((key) => keepsAll(previous[key], next[key]));
+    }
+    return isDeepStrictEqual(previous, next);
+}
+
+/**
+ * Puts the editor's changes since `base` onto `raw`, the file as it is written, matching list items by id: a file can
+ * still hold settings that loading drops, and fields this build does not know.
+ */
+export function overlayWam(base: WAMFileFormat, ours: WAMFileFormat, raw: WAMFileFormat): WAMFileFormat {
+    const plain = (wam: WAMFileFormat) => JSON.parse(JSON.stringify(wam)) as Fields;
+    return merge(plain(base), plain(ours), raw, () => undefined) as WAMFileFormat;
+}
+
 /**
  * Three-way merge of a room's file: `base` is what this editor started from, `ours` is the editor now and `theirs` is
  * what someone else has written since. Changes to different things are all kept. `clashed` says both sides changed the
- * same thing, so part of `theirs` is not in the result and a copy of it must be kept.
+ * same thing, so part of `theirs` is not in the result and a copy of it must be kept. `superseded` says something in
+ * `ours` was removed or changed: an older file written back looks just like that, so a copy of `ours` must be kept.
  */
 export function mergeWam(
     base: WAMFileFormat,
     ours: WAMFileFormat,
     theirs: WAMFileFormat
-): { merged: WAMFileFormat; clashed: boolean } {
+): { merged: WAMFileFormat; clashed: boolean; superseded: boolean } {
     // Undefined fields do not exist in a file.
     const plain = ({ lastCommandId: _, ...wam }: WAMFileFormat) => JSON.parse(JSON.stringify(wam)) as Fields;
     let clashed = false;
-    const result = merge(plain(base), plain(ours), plain(theirs), () => {
+    const editor = plain(ours);
+    const result = merge(plain(base), editor, plain(theirs), () => {
         clashed = true;
     }) as Fields;
+    const superseded = !keepsAll(editor, result);
     // Connected editors sync from their own last command.
     const lastCommandId = ours.lastCommandId !== base.lastCommandId ? ours.lastCommandId : theirs.lastCommandId;
     if (lastCommandId !== undefined) result.lastCommandId = lastCommandId;
     const parsed = WAMFileFormat.safeParse(result);
-    return parsed.success ? { merged: parsed.data, clashed } : { merged: ours, clashed: true };
+    return parsed.success
+        ? { merged: parsed.data, clashed, superseded }
+        : { merged: ours, clashed: true, superseded: false };
 }

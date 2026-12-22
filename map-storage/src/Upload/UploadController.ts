@@ -28,6 +28,7 @@ import { passportAuthenticator } from "../Services/Authentication";
 import { uploadDetector } from "../Services/UploadDetector";
 import type { MapListService } from "../Services/MapListService";
 import { mapsManager } from "../MapsManager";
+import { overlayWam } from "../Services/WamMerge";
 import { _axios } from "../Services/axiosInstance";
 import type { FileSystemInterface } from "./FileSystemInterface";
 import { FileNotFoundError } from "./FileNotFoundError";
@@ -37,8 +38,7 @@ const limit = pLimit(10);
 function applyDirtyWamToStored(stored: string, dirty: WAMFileFormat): WAMFileFormat {
     const raw = JSON.parse(stored) as WAMFileFormat;
     const known = WAMFileFormat.parse(wamFileMigration.migrate(JSON.parse(stored)));
-    const editorChanges = jsonpatch.compare(known, dirty);
-    return jsonpatch.applyPatch(raw, editorChanges, true, false).newDocument;
+    return overlayWam(known, dirty, raw);
 }
 
 function directoryRoot(key: string) {
@@ -876,6 +876,13 @@ export class UploadController {
                 const from = directoryRoot(virtualPath);
                 const to = directoryRoot(newVirtualPath);
                 await withDirectoryChange([from, to], async () => {
+                    // Moving nothing must not read as success. A file, or everything below a folder.
+                    const folder = virtualPath === "" || virtualPath.endsWith("/") ? virtualPath : virtualPath + "/";
+                    if (!(await this.fileSystem.exist(folder)) && !(await this.fileSystem.isFile(virtualPath))) {
+                        res.status(404).send("Source does not exist!");
+                        return;
+                    }
+
                     const loaded = mapsManager.getLoadedMaps();
                     if (loaded.some((key) => atOrBelow(to, key)) || (await this.fileSystem.exist(newVirtualPath))) {
                         res.status(409).send("Destination already exist!");

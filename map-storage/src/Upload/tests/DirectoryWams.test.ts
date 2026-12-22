@@ -362,6 +362,62 @@ describe("folder changes and unsaved edits", () => {
         }
     );
 
+    it("answers 404, not success, for a move that would move nothing", async () => {
+        await disk.writeStringAsFile(key, blank);
+        const response = await fetch(url + "/move", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ source: "rooms/my room/map.wam", destination: "other/map.wam" }),
+        });
+        expect(response.status).toBe(404);
+        expect(await disk.exist(key)).toBe(true);
+    });
+
+    it.each(["removed", "changed"])(
+        "switches the map with an unsaved setting %s beside an old Jitsi setting",
+        async (change) => {
+            const setting = (id: string) => ({ id, type: "openWebsite", link: "https://example.test/" + id });
+            const jitsi = { id: "j", type: "jitsiRoomProperty", roomName: "old", jitsiRoomConfig: {} };
+            const area = { id: "area", name: "area", x: 0, y: 0, width: 32, height: 32, visible: true };
+            await disk.writeStringAsFile(
+                key,
+                JSON.stringify({
+                    ...(JSON.parse(blank) as object),
+                    areas: [{ ...area, custom: "kept", properties: [jitsi, setting("s1"), setting("s2")] }],
+                })
+            );
+            const map = await mapsManager.getOrLoadGameMap(key);
+            const properties = map.getWam()?.areas[0].properties;
+            if (!properties) throw new Error("Missing properties");
+            if (change === "removed") properties.splice(1, 1);
+            else if (properties[1].type === "openWebsite") properties[1].link = "https://example.test/new";
+            const response = await fetch(url + "/" + key, {
+                method: "PATCH",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify([{ op: "replace", path: "/mapUrl", value: "./next.tmj" }]),
+            });
+            expect(response.status).toBe(200);
+            const stored = JSON.parse(await disk.readFileAsString(key)) as {
+                mapUrl: string;
+                areas: { custom: string; properties: { id: string; link?: string }[] }[];
+            };
+            expect(stored.mapUrl).toBe("./next.tmj");
+            expect(stored.areas[0].custom).toBe("kept");
+            expect(stored.areas[0].properties.map(({ id, link }) => [id, link])).toEqual(
+                change === "removed"
+                    ? [
+                          ["j", undefined],
+                          ["s1", "https://example.test/s1"],
+                      ]
+                    : [
+                          ["j", undefined],
+                          ["s1", "https://example.test/s1"],
+                          ["s2", "https://example.test/new"],
+                      ]
+            );
+        }
+    );
+
     it("keeps a dirty WAM paired with a ZIP's TMJ and evicts only omitted WAMs", async () => {
         await edit(key);
         const omitted = "rooms/a/deleted.wam";

@@ -52,12 +52,14 @@ export class S3FileSystem implements FileSystemInterface {
             this.s3.send(new PutObjectCommand({ ...target, ...condition, Body: "{}" }));
         const unsupported = (error: unknown) => statusOf(error) === 400 || statusOf(error) === 501;
         const problems: string[] = [];
+        // Believed only once the whole check has passed: failing credentials also answer 403.
+        let forbiddenIfMissing = false;
         try {
             try {
                 await this.s3.send(new HeadObjectCommand(target));
             } catch (error) {
                 if (statusOf(error) === 403) {
-                    this.missingIsForbidden = true;
+                    forbiddenIfMissing = true;
                     problems.push("answers 403 for a missing file (grant s3:ListBucket)");
                 } else if (statusOf(error) !== 404) {
                     throw error;
@@ -117,6 +119,7 @@ export class S3FileSystem implements FileSystemInterface {
                 }
             }
 
+            this.missingIsForbidden = forbiddenIfMissing;
             if (problems.length) {
                 const message = `Map storage bucket ${problems.join(", ")}. Saving continues with less protection.`;
                 console.error(`[${new Date().toISOString()}] ${message}`);
