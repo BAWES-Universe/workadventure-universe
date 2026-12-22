@@ -195,6 +195,17 @@ describe("the line under the answer and what was sent", () => {
         expect(byId("privateReceipt")).toBeNull();
     });
 
+    it("says a report closed as works-as-meant is closed, not fixed", async () => {
+        game.status.mockResolvedValueOnce({
+            state: "live",
+            words: "",
+            receipt: { reference: "RC-1234ABCD", status: "not_a_problem", frequency: "recorded" },
+        });
+        part = new BrickReportSheet({ target, props: { isOpen: true, report, messageAt: NOW }, intro: false });
+        await settle();
+        expect(text()).toContain("Closed: works as meant");
+    });
+
     it("shows the note as kept, what is never sent, and the person's words as they would go, not sent yet", async () => {
         part = new BrickReportSheet({ target, props: { isOpen: true, report, messageAt: NOW }, intro: false });
         await settle();

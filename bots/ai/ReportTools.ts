@@ -326,7 +326,7 @@ export async function runReportTool(args: Record<string, unknown>, context: Repo
         if (!tool || typeof symptom !== 'string' || !REPORT_FAILURES.some((f) => reasonsFor(tool, f).includes(symptom))) return { sent: false, found: false };
         try {
             const known = await context.admin.lookupReportCase?.(tool, symptom, effect);
-            const status = oneOf(known?.status, ['new', 'working', 'fixed'] as const);
+            const status = oneOf(known?.status, ['new', 'working', 'fixed', 'not_a_problem'] as const);
             const frequency = oneOf(known?.frequency, ['recurring', 'recorded'] as const);
             return status && frequency ? { sent: false, found: true, tool, code: symptom, effect, status, frequency, cameBack: known?.cameBack === true } : { sent: false, found: false };
         } catch {

@@ -56,6 +56,13 @@ it('a different Brick can look up a symptom without sending a report or reading 
     expect(context.notes).toEqual([]);
 });
 
+it('a report closed as works-as-meant is found with that status, not as unknown', async () => {
+    const lookupReportCase = vi.fn().mockResolvedValue({ status: 'not_a_problem', frequency: 'recorded' });
+    const context = { botId: 'second', userId: 'owner-uuid', admin: { lookupReportCase, sendBrickReport: vi.fn() }, notes: [] };
+    const lookup = { tool: 'use_computer', code: 'stale_job' };
+    expect(await runReportTool({ kind: 'problem', area: 'computer', effect: 'stopped', lookup }, context)).toMatchObject({ found: true, status: 'not_a_problem' });
+});
+
 it('a symptom is looked up only in the Brick owner\'s own chat, never in anyone else\'s', async () => {
     const lookupReportCase = vi.fn().mockResolvedValue({ status: 'fixed', frequency: 'recorded' });
     const sendBrickReport = vi.fn();

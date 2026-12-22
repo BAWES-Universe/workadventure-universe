@@ -1221,7 +1221,12 @@ const chat: BaseTranslation = {
                 start_expired: "Job start expired",
             },
             update: "Check for an update",
-            progress: { new: "Received", working: "In progress", fixed: "Marked fixed" },
+            progress: {
+                new: "Received",
+                working: "In progress",
+                fixed: "Marked fixed",
+                not_a_problem: "Closed: works as meant",
+            },
             frequency: { recorded: "Recorded", recurring: "Reported again" },
             kind: "Kind",
             title: "Title",

@@ -767,7 +767,12 @@ export class BotApiService {
     ): Promise<{
         state: "live" | "taken_back" | "not_found";
         words: string;
-        receipt?: { symptom?: "stale_job" | "start_failed" | "start_unknown" | "start_expired"; reference: string; status: "new" | "working" | "fixed"; frequency: "recorded" | "recurring" };
+        receipt?: {
+            symptom?: "stale_job" | "start_failed" | "start_unknown" | "start_expired";
+            reference: string;
+            status: "new" | "working" | "fixed" | "not_a_problem";
+            frequency: "recorded" | "recurring";
+        };
     } | null> {
         const data = await this.brickReportCall<{
             state?: unknown;
@@ -781,10 +786,16 @@ export class BotApiService {
             data.state === "live" &&
             typeof reference === "string" &&
             /^RC-[A-F0-9]{8}$/.test(reference) &&
-            (status === "new" || status === "working" || status === "fixed") &&
+            (status === "new" || status === "working" || status === "fixed" || status === "not_a_problem") &&
             (frequency === "recorded" || frequency === "recurring")
         ) {
-            const reason = symptom === "stale_job" || symptom === "start_failed" || symptom === "start_unknown" || symptom === "start_expired" ? symptom : undefined;
+            const reason =
+                symptom === "stale_job" ||
+                symptom === "start_failed" ||
+                symptom === "start_unknown" ||
+                symptom === "start_expired"
+                    ? symptom
+                    : undefined;
             return { ...basic, receipt: { reference, status, frequency, symptom: reason } };
         }
         return basic;
