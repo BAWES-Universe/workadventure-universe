@@ -5,6 +5,8 @@
  * its words is still read, and shows those words. Nothing in here talks to a server or reads a store, so every rule can be
  * unit tested.
  */
+import { shortDay } from "./Brick";
+import type { PausedWhy } from "./Computer/BrickComputer";
 
 export type UsageWords = "plenty" | "half" | "low" | "out";
 
@@ -90,7 +92,8 @@ export type ActivityOutcome =
     | "unconfirmed"
     | "stopped"
     | "deciding"
-    | "refund_pending";
+    | "refund_pending"
+    | "paused";
 export type ActivityPayer = "you" | "universe" | "sponsor";
 
 /** One line of a receipt: what was used and what it took ("Nothing" is a note). */
@@ -123,6 +126,12 @@ export interface ActivityAction {
     amountMicros: number | null;
 }
 
+/** One part of a computer job that ran in parts because it was paused: when it began and ended (ISO). */
+export interface RunPart {
+    from: string;
+    to: string;
+}
+
 /** One task, in Activity. */
 export interface ActivityItem {
     id: string;
@@ -152,6 +161,10 @@ export interface ActivityItem {
     unknownOutcome: boolean;
     /** Each Instant action of the task; empty for a task with none (an older Orbit, or a computer's) */
     actions: ActivityAction[];
+    /** Set on a paused computer job's receipt so far: what paused it. */
+    paused?: PausedWhy;
+    /** Set on a finished job that ran in two or more parts. */
+    parts?: RunPart[];
 }
 
 /** This month's computer time. Only for someone whose Brick uses a computer. */
@@ -191,6 +204,8 @@ const WORDS: UsageWords[] = ["plenty", "half", "low", "out"];
 const ACTIVITY_MAX = 50;
 const BOTS_MAX = 50;
 const LINES_MAX = 12;
+/** A job paused more often than this says no times (the line would not be read) */
+const PARTS_MAX = 12;
 /** Names and titles are one short line each */
 const TEXT_MAX = 120;
 
@@ -348,6 +363,7 @@ function parseActions(value: unknown): ActivityAction[] {
 }
 
 const KNOWN_OUTCOMES = new Set([
+    "paused",
     "done",
     "partial",
     "refunded",
@@ -360,6 +376,51 @@ const KNOWN_OUTCOMES = new Set([
 /** An outcome word that says something this page has no reading for; a missing one, or one of the known words, is not. */
 const isUnknownOutcome = (outcome: unknown): boolean =>
     typeof outcome === "string" && outcome.trim() !== "" && !KNOWN_OUTCOMES.has(outcome);
+
+/** The parts of a job: every one readable and in order, and at least two, or none are said (a list with a part left out would be wrong). */
+function parseParts(value: unknown): RunPart[] | undefined {
+    if (!Array.isArray(value) || value.length < 2 || value.length > PARTS_MAX) return undefined;
+    const parts: RunPart[] = [];
+    for (const item of value) {
+        const from = isRaw(item) ? when(item.from) : null;
+        const to = isRaw(item) ? when(item.to) : null;
+        if (!from || !to || new Date(from) > new Date(to)) return undefined;
+        parts.push({ from, to });
+    }
+    return parts;
+}
+
+/** What paused it, when Orbit says the task is paused; a reason it does not name is the person's own Pause. */
+function pausedWhyOf(item: Raw): PausedWhy | undefined {
+    if (item.outcome !== "paused") return undefined;
+    const why = isRaw(item.paused) ? item.paused.why : undefined;
+    return why === "allowance" || why === "rule" ? why : "person";
+}
+
+/**
+ * "10:02 AM" and "10:13 AM" for one part, with the first one's AM or PM left out when the second says the same ("10:02 to 10:13 AM"). A
+ * part that began or ended on another day than the receipt says its day too.
+ */
+export function partTimes(part: RunPart, receiptAt: string, locale: string | undefined): { from: string; to: string } {
+    const format = new Intl.DateTimeFormat(locale || undefined, { hour: "numeric", minute: "2-digit" });
+    const from = new Date(part.from);
+    const to = new Date(part.to);
+    const period = (date: Date) => format.formatToParts(date).find((each) => each.type === "dayPeriod")?.value;
+    const day = (date: Date, time: string) =>
+        date.toDateString() === new Date(receiptAt).toDateString() ? time : `${shortDay(date, locale)}, ${time}`;
+    let start = format.format(from);
+    const first = period(from);
+    if (first && first === period(to) && from.toDateString() === to.toDateString() && start.endsWith(first)) {
+        start = start.slice(0, -first.length).trim();
+    }
+    return { from: day(from, start), to: day(to, format.format(to)) };
+}
+
+/** "A and B", "A, B and C", as the language joins a list. */
+export function listText(items: string[], locale: string | undefined): string {
+    const tag = !locale || locale.toLowerCase().startsWith("en") ? "en-GB" : locale;
+    return new Intl.ListFormat(tag, { style: "long", type: "conjunction" }).format(items);
+}
 
 function parseActivity(value: unknown): ActivityItem[] {
     if (!Array.isArray(value)) return [];
@@ -390,18 +451,21 @@ function parseActivity(value: unknown): ActivityItem[] {
         // An unconfirmed task whose hold was released is sent as "refunded" (the money was given back), and it is still one whose delivery
         // nobody could confirm: the outcome is looked at first, so "Couldn't confirm", its note and its steps are not lost behind "Refunded".
         // The money line stays the refund's (state)
-        const outcome: ActivityOutcome =
-            item.outcome === "unconfirmed"
-                ? "unconfirmed"
-                : state === "refunded"
-                ? "refunded"
-                : partly
-                ? "partial"
-                : item.outcome === "failed"
-                ? "failed"
-                : item.outcome === "stopped" || item.outcome === "deciding" || item.outcome === "refund_pending"
-                ? item.outcome
-                : "done";
+        const paused = state === "done" ? pausedWhyOf(item) : undefined;
+        const parts = parseParts(item.parts);
+        const outcome: ActivityOutcome = paused
+            ? "paused"
+            : item.outcome === "unconfirmed"
+            ? "unconfirmed"
+            : state === "refunded"
+            ? "refunded"
+            : partly
+            ? "partial"
+            : item.outcome === "failed"
+            ? "failed"
+            : item.outcome === "stopped" || item.outcome === "deciding" || item.outcome === "refund_pending"
+            ? item.outcome
+            : "done";
         out.push({
             id,
             title,
@@ -414,6 +478,8 @@ function parseActivity(value: unknown): ActivityItem[] {
             ...(refundPendingMicros ? { refundPendingMicros } : {}),
             unknownOutcome: state !== "refunded" && outcome === "done" && isUnknownOutcome(item.outcome),
             actions,
+            ...(paused ? { paused } : {}),
+            ...(parts ? { parts } : {}),
             spentMicros: micros(item.spentMicros) ?? null,
             category: item.category === "apps" || item.category === "computer" ? item.category : null,
             payer: item.payer === "universe" ? "universe" : item.payer === "sponsor" ? "sponsor" : "you",

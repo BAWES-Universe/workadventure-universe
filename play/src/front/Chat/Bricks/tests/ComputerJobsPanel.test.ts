@@ -440,6 +440,29 @@ describe("the job controls on a Brick's computer", () => {
         expect(game.brickComputerJobAction).not.toHaveBeenCalled();
     });
 
+    it("heads a paused job's Activity with the computer time it used so far (steering mock, picture 22)", async () => {
+        game.getBrickComputerJobActivity.mockResolvedValue({ steps: [] });
+        await openJobs(computer({ machine: "resting", queued: [{ ...visaPaused, pausedSeconds: 660 }] }));
+        row("visa")?.querySelector<HTMLElement>('[data-testid="computerJobOpen"]')?.click();
+        await settle();
+        const heading = words(inSheet("computerJobActivity")?.querySelector<HTMLElement>(".ja-sub") ?? null);
+        expect(heading).toBe("Paused · 11 minutes so far");
+        // Nothing on record can prove what did or didn't reach a site, so the page says nothing about it
+        expect(words(inSheet("computerJobActivity"))).not.toMatch(/reached the site/i);
+    });
+
+    it("keeps the reason before the time for a job this month's time paused", async () => {
+        game.getBrickComputerJobActivity.mockResolvedValue({ steps: [] });
+        await openJobs(
+            computer({ machine: "resting", queued: [{ ...visaPaused, pausedWhy: "allowance", pausedSeconds: 30 }] })
+        );
+        row("visa")?.querySelector<HTMLElement>('[data-testid="computerJobOpen"]')?.click();
+        await settle();
+        expect(words(inSheet("computerJobActivity")?.querySelector<HTMLElement>(".ja-sub") ?? null)).toBe(
+            "Paused · this month's computer time is used up · 1 minute so far"
+        );
+    });
+
     it("says when a job has done nothing yet", async () => {
         game.getBrickComputerJobActivity.mockResolvedValueOnce({ steps: [] });
         await openJobs(computer({ job: { ...taxi, id: "fresh" } }));

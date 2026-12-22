@@ -1829,6 +1829,11 @@ const chat: BaseTranslation = {
             // Activity: what one job has done so far
             activityBack: "Back to the jobs",
             activityNone: "Nothing done yet. Its steps show here as it works.",
+            // Under a paused job's title in its Activity: the computer time it used so far
+            activityPausedFor: "Paused · {time:string} so far",
+            activityTimeAfter: "{line:string} · {time:string} so far",
+            activityMinutes: "{count:number} {{minute|minutes}}",
+            activityHours: "{count:number} {{hour|hours}}",
             activityFailed: "What it has done couldn't be read just now.",
             activityRetry: "Try again",
             // Asked first: Stop that would end several jobs, and Cancel of a job that has run (steering mock, approved 23 Nov)
@@ -2032,6 +2037,18 @@ const chat: BaseTranslation = {
             activityRefundPendingNoAmount: "Refund pending",
             activityCouldntConfirm: "Couldn't confirm",
             amountUnavailable: "amount unavailable",
+            // A paused computer job's receipt so far, and a job that ran in parts because it was paused
+            activityPaused: "Paused",
+            soFar: "{amount:string} so far",
+            receiptPausedByYou:
+                "Paused by you. Nothing is counted while it's paused, and nothing is held for it. Carrying on adds to this same receipt.",
+            receiptPausedMonth:
+                "Paused: this month's computer time is used up. Nothing is counted while it's paused, and nothing is held for it. Carrying on adds to this same receipt.",
+            receiptPausedRule:
+                "Paused: it reached the spending limit you set. Nothing is counted while it's paused, and nothing is held for it. Carrying on adds to this same receipt.",
+            partTimes: "{from:string} to {to:string}",
+            receiptRanInParts:
+                "Ran in {count:number} parts: {parts:string}. The time in between, while it was paused, wasn't counted.",
             paidByYou: "Paid by you",
             paidByUniverse: "Paid by Universe",
             paidByName: "Paid by {name}",

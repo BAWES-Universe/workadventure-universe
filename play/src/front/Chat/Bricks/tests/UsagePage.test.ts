@@ -1562,4 +1562,83 @@ describe("the Usage page (#1999)", () => {
         arrow?.click();
         expect(back).toHaveBeenCalled();
     });
+
+    // Local times, so the words are the same wherever the test runs
+    const localTime = (hour: number, minute: number) => {
+        const day = new Date();
+        day.setHours(hour, minute, 0, 0);
+        return day.toISOString();
+    };
+    const visa = (over: Record<string, unknown> = {}) => ({
+        id: "act_job_visa",
+        title: "Visa form",
+        at: localTime(10, 13),
+        state: "done",
+        category: "computer",
+        payer: "you",
+        spentMicros: 20_000,
+        lines: [{ label: "Computer, 11 minutes", amountMicros: 20_000 }],
+        ...over,
+    });
+    const receipt = () => byId("usageReceipt")?.textContent?.replace(/\s+/g, " ").trim() ?? "";
+    const hint = () => target.querySelector('[data-activity="act_job_visa"] .m')?.textContent?.replace(/\s+/g, " ");
+
+    it("shows a paused job's receipt so far, and what paused it (steering mock, picture 25)", async () => {
+        game.getMyUsage.mockResolvedValue(
+            usage({ activity: [visa({ outcome: "paused", outcomeText: "Paused", paused: { why: "person" } })] })
+        );
+        await open({ receiptId: "act_job_visa" });
+        expect(hint()).toBe("Today, 10:13 AM · Paused · $0.02 so far · Computer");
+        expect(receipt()).toContain("Computer, 11 minutes$0.02");
+        expect(receipt()).toContain(
+            "Paused by you. Nothing is counted while it's paused, and nothing is held for it. Carrying on adds to this same receipt."
+        );
+        expect(Array.from(target.querySelectorAll(".rfoot .paid"), (each) => each.textContent)).toEqual([
+            "Paused",
+            "Paid by you",
+        ]);
+    });
+
+    it("says why when the month or the person's own limit paused it, and no amount that is not recorded", async () => {
+        game.getMyUsage.mockResolvedValue(
+            usage({
+                activity: [visa({ outcome: "paused", paused: { why: "allowance" }, spentMicros: null, lines: [] })],
+            })
+        );
+        await open({ receiptId: "act_job_visa" });
+        expect(hint()).toBe("Today, 10:13 AM · Paused · Computer");
+        expect(receipt()).toContain("Paused: this month's computer time is used up. Nothing is counted");
+    });
+
+    it("says the parts a finished job ran in, and that the paused time wasn't counted (picture 26)", async () => {
+        game.getMyUsage.mockResolvedValue(
+            usage({
+                activity: [
+                    visa({
+                        at: localTime(11, 52),
+                        spentMicros: 40_000,
+                        parts: [
+                            { from: localTime(10, 2), to: localTime(10, 13) },
+                            { from: localTime(11, 40), to: localTime(11, 52) },
+                        ],
+                    }),
+                ],
+            })
+        );
+        await open({ receiptId: "act_job_visa" });
+        expect(hint()).toBe("Today, 11:52 AM · $0.04 · Computer");
+        expect(byId("usageReceiptParts")?.textContent?.replace(/\s+/g, " ")).toBe(
+            "Ran in 2 parts: 10:02 to 10:13 AM and 11:40 to 11:52 AM. The time in between, while it was paused, wasn't counted."
+        );
+    });
+
+    it("says no parts when one of them can't be read", async () => {
+        game.getMyUsage.mockResolvedValue(
+            usage({
+                activity: [visa({ parts: [{ from: localTime(10, 2), to: localTime(10, 13) }, { from: "soon" }] })],
+            })
+        );
+        await open({ receiptId: "act_job_visa" });
+        expect(byId("usageReceiptParts")).toBeNull();
+    });
 });
