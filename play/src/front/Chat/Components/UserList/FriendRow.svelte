@@ -29,10 +29,12 @@
         IconChevronDown,
         IconDoorIn,
         IconForbid,
+        IconInfoCircle,
         IconMessage,
         IconUserCircle,
         IconUserMinus,
         IconUsersPlus,
+        IconVolumeOff,
         IconWalk,
     } from "@wa-icons";
 
@@ -54,7 +56,11 @@
     $: friend = entry.friend;
     $: online = isOnline(entry.status);
     $: session = entry.session;
-    $: canReach = online && !!session && !entry.locationUnknown;
+    // No link: a house rule there hides which room they are in, so there is nowhere to walk or go.
+    $: canReach = online && !!session?.playUri && !entry.locationUnknown;
+    // In a quiet room (a house rule) invites don't arrive: Invite says so instead.
+    $: quietSession = online ? friend.presence?.sessions.find((s) => s.quiet) : undefined;
+    $: quiet = !!quietSession;
     $: canWalk = canReach && entry.group === "here";
     $: canGo = canReach && entry.group !== "here";
     $: canMessage = isMatrixChatEnabled && !!friend.chatId;
@@ -119,8 +125,9 @@
             ? [
                   {
                       key: "invite",
-                      label: $LL.chat.friends.ring.ring(),
-                      icon: IconUsersPlus,
+                      label: quiet ? $LL.chat.houseRules.quietRoom() : $LL.chat.friends.ring.ring(),
+                      icon: quiet ? IconVolumeOff : IconUsersPlus,
+                      disabled: quiet,
                       act: () => ringStore.ring(friend.uuid, friend.name).catch((e) => console.error(e)),
                   },
               ]
@@ -236,6 +243,16 @@
             />
         </div>
     </div>
+    {#if quiet}
+        <p class="m-0 flex gap-2 px-2 pb-1 text-xs text-white/55" data-testid={`friend-quiet-${friend.name}`}>
+            <IconInfoCircle font-size="14" class="mt-0.5 shrink-0" />
+            <span>
+                {quietSession?.roomName
+                    ? $LL.chat.houseRules.friendIn({ userName: friend.name, room: quietSession.roomName })
+                    : $LL.chat.houseRules.friendQuiet({ userName: friend.name })}
+            </span>
+        </p>
+    {/if}
     {#if sessionsOpen && otherSessions.length > 0}
         <ul class="m-0 list-none p-0 ps-11">
             {#each otherSessions as other, index (other.playUri + index)}
@@ -246,14 +263,16 @@
                         aria-hidden="true"
                     />
                     <span class="min-w-0 flex-auto truncate">{placeOf(other, "otherWorlds")}</span>
-                    <button
-                        type="button"
-                        class="u-cta-secondary m-0 flex h-7 [@media(pointer:coarse)]:h-11 shrink-0 items-center gap-1 rounded-lg px-2 text-xs font-bold"
-                        on:click={() => go(other)}
-                    >
-                        <IconDoorIn font-size="14" />
-                        {$LL.chat.friends.go()}
-                    </button>
+                    {#if other.playUri}
+                        <button
+                            type="button"
+                            class="u-cta-secondary m-0 flex h-7 [@media(pointer:coarse)]:h-11 shrink-0 items-center gap-1 rounded-lg px-2 text-xs font-bold"
+                            on:click={() => go(other)}
+                        >
+                            <IconDoorIn font-size="14" />
+                            {$LL.chat.friends.go()}
+                        </button>
+                    {/if}
                 </li>
             {/each}
         </ul>

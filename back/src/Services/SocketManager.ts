@@ -717,6 +717,7 @@ export class SocketManager {
                 case "friendMessageQuery":
                 case "ringQuery":
                 case "ringReplyQuery":
+                case "houseRulesQuery":
                 case "searchMemberQuery":
                 case "getMemberQuery":
                 case "searchTagsQuery":

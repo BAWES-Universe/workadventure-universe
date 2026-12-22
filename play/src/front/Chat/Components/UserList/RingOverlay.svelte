@@ -12,6 +12,7 @@
         ringToastsStore,
     } from "../../Stores/RingStore";
     import type { RingToast } from "../../Stores/RingStore";
+    import QuietRoomNotice from "../../../Components/HouseRules/QuietRoomNotice.svelte";
     import FriendAvatar from "./FriendAvatar.svelte";
     import RequestArrivalCard from "./RequestArrivalCard.svelte";
     import { goToPersonRoom, walkToPerson } from "./PersonNavigation";
@@ -114,6 +115,7 @@
     class="pointer-events-none fixed inset-x-0 top-[calc(env(safe-area-inset-top,0px)+8px)] z-[700] flex flex-col items-center gap-2 px-2 md:top-[88px]"
     data-testid="ringOverlay"
 >
+    <QuietRoomNotice />
     {#if card}
         {#key card.ringId}
             <section

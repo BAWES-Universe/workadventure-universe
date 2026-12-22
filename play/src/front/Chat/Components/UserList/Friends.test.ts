@@ -20,7 +20,7 @@ const SAME_WORLD = "https://play.test/@/bawes/hub/cafe";
 const OTHER_WORLD = "https://play.test/@/nebula/library/main";
 
 function session(playUri: string, status = AvailabilityStatus.ONLINE): FriendSession {
-    return { playUri, universeName: "U", worldName: "W", roomName: "R", availabilityStatus: status };
+    return { playUri, universeName: "U", worldName: "W", roomName: "R", availabilityStatus: status, quiet: false };
 }
 
 function friend(name: string, sessions: FriendSession[] = [], extra: Partial<Friend> = {}): Friend {

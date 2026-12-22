@@ -3,7 +3,7 @@ import type { FriendsUpdateMessage, RingAnswer, RingReplyAnswer } from "@workadv
 import { AvailabilityStatus } from "@workadventure/messages";
 import type { SocketData } from "../models/Websocket/SocketData";
 import { cleanRoomName } from "./FriendsPresence";
-import type { FriendPlace, OrbitFriendRelationship } from "./FriendsService";
+import type { FriendPlace, OrbitFriendRelationship, RingReach } from "./FriendsService";
 import { FriendsError } from "./FriendsService";
 
 type RingsSocketData = Pick<
@@ -27,6 +27,8 @@ export interface FriendsRingsDependencies<S extends RingsSocket> {
     getSettings(userUuid: string): Promise<{ ringFrom: string }>;
     /** Display names of a room; null when unknown. Should not reject. */
     lookupPlace(playUri: string): Promise<FriendPlace | null>;
+    /** What the house rules of the rooms the target is in say about this caller. May reject. */
+    getRingReach(callerUuid: string, playUris: string[]): Promise<RingReach>;
     now?: () => number;
     newId?: () => string;
     /** How long the friend's card rings. */
@@ -134,6 +136,14 @@ export class FriendsRings<S extends RingsSocket> {
             return refusal("busy");
         }
 
+        // House rules where they are: a quiet room takes no invites, and a place can keep them to its members.
+        // Nothing is rung when Orbit cannot be asked.
+        const theirRooms = this.roomsOf(targetUuid);
+        const reach = await this.deps.getRingReach(callerUuid, theirRooms);
+        if (reach !== "ok") {
+            return refusal(reach === "off" ? "quiet" : "not_allowed");
+        }
+
         const callerData = callerSocket.getUserData();
         const playUri = callerData.roomId;
         const place = await this.deps.lookupPlace(playUri);
@@ -149,6 +159,10 @@ export class FriendsRings<S extends RingsSocket> {
         const targetSockets = this.deps.socketsOf(targetUuid);
         if (targetSockets.length === 0) {
             return refusal("offline");
+        }
+        // They moved while Orbit was asked: that room's rules are not known yet, so not now.
+        if (this.roomsOf(targetUuid).some((room) => !theirRooms.includes(room))) {
+            return refusal("busy");
         }
         if (BUSY_STATUSES.includes(this.deps.statusOf(targetUuid)) || this.ringByTarget.has(targetUuid)) {
             return refusal("busy");
@@ -175,7 +189,8 @@ export class FriendsRings<S extends RingsSocket> {
                         fromUuid: callerUuid,
                         fromName: callerData.name,
                         playUri,
-                        roomName: place?.room || cleanRoomName(callerData.roomName),
+                        // A house rule can hide the caller's room: the card then says their world only.
+                        roomName: place?.hideRoomName ? "" : place?.room || cleanRoomName(callerData.roomName),
                         worldName: place?.world ?? "",
                         universeName: place?.universe ?? "",
                         expiresInMs: this.ringMs,
@@ -347,6 +362,10 @@ export class FriendsRings<S extends RingsSocket> {
             return refusal("not_friends");
         }
         return undefined;
+    }
+
+    private roomsOf(userUuid: string): string[] {
+        return Array.from(new Set(this.deps.socketsOf(userUuid).map((socket) => socket.getUserData().roomId)));
     }
 
     /** The caller's own checks, which need no call to Orbit; run again once Orbit answered. */

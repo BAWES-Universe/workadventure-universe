@@ -42,6 +42,7 @@ import type {
     FriendSearchResult,
     FriendSettings,
     FriendSettingsUpdate,
+    HouseRules,
     RingAnswer,
     RingReplyAnswer,
     FriendsUpdateMessage,
@@ -1761,6 +1762,18 @@ export class RoomConnection implements RoomConnection {
             throw new Error("Unexpected answer");
         }
         return answer.friendSettingsAnswer.settings;
+    }
+
+    /** The house rules of this room; undefined when it has none. */
+    public async queryHouseRules(): Promise<HouseRules | undefined> {
+        const answer = await this.query({
+            $case: "houseRulesQuery",
+            houseRulesQuery: {},
+        });
+        if (answer.$case !== "houseRulesAnswer") {
+            throw new Error("Unexpected answer");
+        }
+        return answer.houseRulesAnswer.rules;
     }
 
     public async queryRing(targetUuid: string): Promise<RingAnswer> {

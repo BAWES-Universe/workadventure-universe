@@ -93,7 +93,22 @@ describe("computePresence", () => {
             worldName: "Office",
             roomName: "Garden",
             availabilityStatus: AvailabilityStatus.BUSY,
+            quiet: false,
         });
+    });
+
+    it("follows the house rules of the room: quiet, and the world only with no link", () => {
+        const ruled = new Map<string, FriendPlace | null>([
+            [ROOM_A, { universe: "Acme", world: "Office", room: "Lobby", quiet: true }],
+            [ROOM_B, { universe: "Acme", world: "Office", room: "Garden", hideRoomName: true }],
+        ]);
+        const presence = computePresence(
+            [session(ROOM_A, AvailabilityStatus.ONLINE, 2), session(ROOM_B, AvailabilityStatus.ONLINE, 1)],
+            true,
+            ruled
+        );
+        expect(presence.sessions[0]).toMatchObject({ playUri: ROOM_A, roomName: "Lobby", quiet: true });
+        expect(presence.sessions[1]).toMatchObject({ playUri: "", roomName: "", worldName: "Office", quiet: false });
     });
 
     it("takes the most available status of the sessions", () => {

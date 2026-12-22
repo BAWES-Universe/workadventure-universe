@@ -152,11 +152,14 @@ export class SocketManager implements ZoneEventListener {
         getRelationship: (userUuid, targetUuid) => friendsService.getRelationship(userUuid, targetUuid),
         getSettings: (userUuid) => friendsService.getSettings(userUuid),
         lookupPlace: (playUri) => this.friendsPresence.placeOf(playUri),
+        getRingReach: (callerUuid, playUris) => friendsService.getRingReach(callerUuid, playUris),
     });
     private readonly friendActionLimiter = new PerSocketRateLimiter<Socket>(20, 60_000);
     private readonly friendSearchLimiter = new PerSocketRateLimiter<Socket>(10, 60_000);
     private readonly ringLimiter = new PerSocketRateLimiter<Socket>(10, 60_000);
     private readonly friendMetLimiter = new PerSocketRateLimiter<Socket>(20, 60_000);
+    // Asked once on the way into a room; the room is left and entered with a new socket each time.
+    private readonly houseRulesLimiter = new PerSocketRateLimiter<Socket>(10, 60_000);
 
     constructor(private _spaceConnection = new SpaceConnection()) {
         clientEventsEmitter.registerToClientJoin((clientUUid: string, roomId: string) => {
@@ -1768,6 +1771,37 @@ export class SocketManager implements ZoneEventListener {
             ringReplyAnswer: this.friendsRings.reply(client, query.ringId, query.action),
         };
     }
+
+    /** The house rules of the room this socket is in: the pusher says which room and who, never the browser. */
+    async handleHouseRulesQuery(client: Socket): Promise<AnswerMessage["answer"]> {
+        // Without an admin there are no house rules.
+        if (!friendsService.isEnabled()) {
+            return { $case: "houseRulesAnswer", houseRulesAnswer: {} };
+        }
+        if (!this.houseRulesLimiter.take(client)) {
+            return { $case: "error", error: { message: "rate_limited" } };
+        }
+        const { userUuid, roomId } = client.getUserData();
+        try {
+            const rules = await friendsService.getHouseRules(userUuid, roomId);
+            return {
+                $case: "houseRulesAnswer",
+                houseRulesAnswer: {
+                    rules: rules
+                        ? {
+                              ...rules,
+                              rings: rules.rings ?? "",
+                              friendRequests: rules.friendRequests ?? "",
+                              elsewhere: rules.elsewhere ?? "",
+                          }
+                        : undefined,
+                },
+            };
+        } catch (e) {
+            return this.friendsErrorAnswer("handleHouseRulesQuery", e);
+        }
+    }
+
 
     /** Invites and friend links need an admin but not a signed-in player: guests can use them. */
     private refuseRingQuery(): AnswerMessage["answer"] | undefined {

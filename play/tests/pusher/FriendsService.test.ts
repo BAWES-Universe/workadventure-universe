@@ -240,6 +240,23 @@ describe("FriendsService", () => {
             status: 404,
         });
     });
+
+    it("asks Orbit whether the house rules let a ring through, with every room", async () => {
+        const http = { get: vi.fn(() => Promise.resolve({ data: { rings: "off" } })), post: vi.fn(), put: vi.fn() };
+        const service = new FriendsService("https://orbit.test", "token", http);
+        await expect(service.getRingReach("alice", ["a", "b"])).resolves.toBe("off");
+        const [url, config] = http.get.mock.calls[0] as unknown as [string, { params: URLSearchParams }];
+        expect(url).toBe("https://orbit.test/api/house-rules/rings");
+        expect(config.params.toString()).toBe("actorUuid=alice&playUri=a&playUri=b");
+    });
+
+    it("takes an Orbit from before house rules as having none, and any other failure as a failure", async () => {
+        const old = serviceRejecting(orbitError(404, "<html>Not found</html>")).service;
+        await expect(old.getRingReach("alice", ["a"])).resolves.toBe("ok");
+        await expect(old.getHouseRules("alice", "a")).resolves.toBeNull();
+        const down = orbitError(500, { error: "boom" });
+        await expect(serviceRejecting(down).service.getRingReach("alice", ["a"])).rejects.toBe(down);
+    });
 });
 
 describe("PerSocketRateLimiter", () => {

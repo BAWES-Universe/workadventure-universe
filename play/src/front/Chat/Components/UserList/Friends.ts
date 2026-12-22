@@ -65,6 +65,7 @@ export function placeFriends(
                 worldName: "",
                 roomName: sighting.roomName,
                 availabilityStatus: sighting.status,
+                quiet: false,
             };
             return {
                 friend,

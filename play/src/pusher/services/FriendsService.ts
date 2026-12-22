@@ -104,6 +104,9 @@ export const FriendPlace = z.object({
     universe: z.string(),
     world: z.string(),
     room: z.string(),
+    // House rules there: invites don't arrive; someone inside shows as in the world, never the room.
+    quiet: z.boolean().optional(),
+    hideRoomName: z.boolean().optional(),
 });
 export type FriendPlace = z.infer<typeof FriendPlace>;
 
@@ -150,6 +153,31 @@ export const OrbitFriendLink = z.object({
 export type OrbitFriendLink = z.infer<typeof OrbitFriendLink>;
 
 const OrbitMessageFirst = z.object({ chatId: z.string() });
+/** The house rules of one room, as Orbit words them for the player or guest in it. */
+export const OrbitHouseRules = z.object({
+    roomName: z.string(),
+    worldName: z.string(),
+    universeName: z.string(),
+    setBy: z.enum(["universe", "world"]),
+    rings: z.enum(["off", "members"]).nullable(),
+    ringsMembersOf: z.string(),
+    friendRequests: z.enum(["off", "members"]).nullable(),
+    friendRequestsMembersOf: z.string(),
+    findByNameOff: z.boolean(),
+    hideRoomName: z.boolean(),
+    elsewhere: z.enum(["friends", "friends_and_members"]).nullable(),
+});
+export type OrbitHouseRules = z.infer<typeof OrbitHouseRules>;
+
+const OrbitHouseRulesAnswer = z.object({ rules: OrbitHouseRules.nullable() });
+// ok | off (a quiet room, world or universe) | members (only members of the place may)
+const OrbitRingReach = z.object({ rings: z.enum(["ok", "off", "members"]) });
+export type RingReach = z.infer<typeof OrbitRingReach>["rings"];
+
+/** An Orbit from before house rules answers 404 with no error code of its own: no place has rules there. */
+function withoutHouseRules(e: unknown): boolean {
+    return isAxiosError(e) && e.response?.status === 404 && !OrbitErrorBody.safeParse(e.response.data).success;
+}
 
 const OrbitErrorBody = z.object({ error: z.string() });
 
@@ -294,6 +322,40 @@ export class FriendsService {
                 { headers: this.headers() }
             );
             return OrbitMessageFirst.parse(response.data).chatId;
+        });
+    }
+
+    /** The house rules of a room; null when it has none. */
+    getHouseRules(userUuid: string, playUri: string): Promise<OrbitHouseRules | null> {
+        return this.call(async () => {
+            try {
+                const response = await this.http.get(this.url("/api/house-rules/here"), {
+                    headers: this.headers(),
+                    params: { userUuid, playUri },
+                });
+                return OrbitHouseRulesAnswer.parse(response.data).rules;
+            } catch (e) {
+                if (withoutHouseRules(e)) return null;
+                throw e;
+            }
+        });
+    }
+
+    /** Whether the house rules let this caller invite someone who is in these rooms. */
+    getRingReach(actorUuid: string, playUris: string[]): Promise<RingReach> {
+        return this.call(async () => {
+            const params = new URLSearchParams({ actorUuid });
+            for (const playUri of playUris) params.append("playUri", playUri);
+            try {
+                const response = await this.http.get(this.url("/api/house-rules/rings"), {
+                    headers: this.headers(),
+                    params,
+                });
+                return OrbitRingReach.parse(response.data).rings;
+            } catch (e) {
+                if (withoutHouseRules(e)) return "ok" as const;
+                throw e;
+            }
         });
     }
 

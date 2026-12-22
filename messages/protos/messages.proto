@@ -592,6 +592,7 @@ message QueryMessage {
     FriendMetQuery friendMetQuery = 30;
     FriendLinkQuery friendLinkQuery = 31;
     FriendMessageQuery friendMessageQuery = 32;
+    HouseRulesQuery houseRulesQuery = 33;
   }
 }
 
@@ -670,6 +671,8 @@ message FriendSession {
   string worldName = 3;
   string roomName = 4;
   AvailabilityStatus availabilityStatus = 5;
+  // House rules there: a quiet room, invites don't arrive.
+  bool quiet = 6;
 }
 
 message FriendPresence {
@@ -828,7 +831,7 @@ message RingQuery {
 }
 
 message RingAnswer {
-  // ringing | not_friends | not_allowed | offline | busy | already_ringing | too_soon
+  // ringing | not_friends | not_allowed | offline | busy | already_ringing | too_soon | quiet (a house rule)
   string outcome = 1;
   string ringId = 2;
   // For too_soon: when they can be rung again.
@@ -949,7 +952,36 @@ message AnswerMessage {
     FriendMetAnswer friendMetAnswer = 28;
     FriendLinkAnswer friendLinkAnswer = 29;
     FriendMessageAnswer friendMessageAnswer = 30;
+    HouseRulesAnswer houseRulesAnswer = 31;
   }
+}
+
+// The house rules of the room you are in.
+message HouseRulesQuery {
+}
+
+message HouseRulesAnswer {
+  // Missing when this room has no rules.
+  optional HouseRules rules = 1;
+}
+
+// What a universe, world or room makes quieter for everyone inside it.
+message HouseRules {
+  string roomName = 1;
+  string worldName = 2;
+  string universeName = 3;
+  // Whose admins set it: world | universe
+  string setBy = 4;
+  // "" (no rule) | off | members
+  string rings = 5;
+  // For members: the world or universe whose members may.
+  string ringsMembersOf = 6;
+  string friendRequests = 7;
+  string friendRequestsMembersOf = 8;
+  bool findByNameOff = 9;
+  bool hideRoomName = 10;
+  // When only this room holds invites back: who may invite you elsewhere in this world. "" | friends | friends_and_members
+  string elsewhere = 11;
 }
 
 

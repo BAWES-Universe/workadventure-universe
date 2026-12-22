@@ -966,6 +966,11 @@ export class IoSocketController {
                                             this.sendAnswerMessage(socket, answerMessage);
                                             break;
                                         }
+                                        case "houseRulesQuery": {
+                                            answerMessage.answer = await socketManager.handleHouseRulesQuery(socket);
+                                            this.sendAnswerMessage(socket, answerMessage);
+                                            break;
+                                        }
                                         case "ringReplyQuery": {
                                             answerMessage.answer = socketManager.handleRingReplyQuery(
                                                 socket,

@@ -88,7 +88,8 @@ export function isBotSocket(data: Pick<SocketData, "tags" | "userUuid">): boolea
 
 const ROOM_NAME_MAX_LENGTH = 80;
 const DEFAULT_COALESCE_MS = 500;
-const DEFAULT_PLACES_TTL_MS = 10 * 60 * 1000;
+// Short: a place's house rules (quiet, hidden room name) come with its names.
+const DEFAULT_PLACES_TTL_MS = 60 * 1000;
 const DEFAULT_PLACES_FAILURE_TTL_MS = 30 * 1000;
 const DEFAULT_PLACES_TIMEOUT_MS = 3000;
 const PLACES_CACHE_SWEEP_SIZE = 5000;
@@ -154,12 +155,15 @@ export function computePresence(
             .sort((a, b) => b.joinedAt - a.joinedAt)
             .map((session): FriendSession => {
                 const place = places.get(session.playUri);
+                // A house rule can hide the room: the world only, with no link that would name it.
+                const hidden = place?.hideRoomName === true;
                 return {
-                    playUri: session.playUri,
+                    playUri: hidden ? "" : session.playUri,
                     universeName: place?.universe ?? "",
                     worldName: place?.world ?? "",
-                    roomName: place?.room || session.roomName,
+                    roomName: hidden ? "" : place?.room || session.roomName,
                     availabilityStatus: session.availabilityStatus,
+                    quiet: place?.quiet === true,
                 };
             }),
     };
