@@ -1,6 +1,7 @@
 import { derived, get, readable, type Readable, type Writable } from "svelte/store";
 import type { SpaceInterface } from "../../../Space/SpaceInterface";
 import { parseBotVoiceDraft } from "../../Bots/BotVoiceDraft";
+import { parseBotVoiceStatus } from "../../Bots/VoiceMode";
 import { isWaiting, type BotAsk } from "../../Bots/BotAsk";
 import { stoppedIfStale, workKindOf, type BotSteps } from "../../Bots/BotSteps";
 import type { BotFeeling } from "../../Bots/BotMood";
@@ -24,6 +25,9 @@ export interface CallChatDeps {
     /** How often a card's time running out is looked for. */
     tickMs?: number;
 }
+
+/** A voice that says it is paused for this long is gone: a reconnect or new settings pass through "paused" for a moment. */
+export const VOICE_GONE_MS = 5000;
 
 /** A card raised this long before the call began, by the chat server's clock, still counts as raised in it. */
 const CLOCK_SLACK_MS = 60_000;
@@ -62,7 +66,9 @@ function botMessages(messages: Readable<readonly ChatMessage[]>): Readable<Busy[
  *     server answers it there and out loud;
  *   - the bar says what the bot is busy with from that chat's steps line, and that it waits for an OK from its card;
  *   - Stop speaking stops the reply being said;
- *   - on hold the bot is told to stop listening and speaking, and to start again on Resume.
+ *   - on hold the bot is told to stop listening and speaking, and to start again on Resume;
+ *   - the call ends, with the bar's "unavailable" line, when the bot's voice stops (paused, refused, its replies used up),
+ *     and when the chat is no longer the two of them alone, so nothing said is written where others read it.
  * Only this person's own bot is listened to. Answers with what stops it all.
  */
 export function carryCall(deps: CallChatDeps): () => void {
@@ -76,6 +82,13 @@ export function carryCall(deps: CallChatDeps): () => void {
         space.emitPrivateMessage({ $case: "voiceModeChoice", voiceModeChoice: { mode, listen: "", stopSpeaking } }, to);
     };
 
+    let held = false;
+    let over = false;
+    const unavailable = (): void => {
+        over = true;
+        store.send({ type: "end", by: "unavailable" });
+    };
+
     const sent = new Set<string>();
     // One after the other, so the chat keeps the order they were said in
     let sending: Promise<unknown> = Promise.resolve();
@@ -86,8 +99,39 @@ export function carryCall(deps: CallChatDeps): () => void {
         if (draft?.kind !== "final" || draft.text.trim() === "" || sent.has(draft.turnId)) return;
         sent.add(draft.turnId);
         sending = sending
-            .then(() => room?.sendSpoken?.(draft.text, draft.turnId))
+            .then(async () => {
+                if (over) return;
+                // False: someone else is in the chat now, so the words were not sent
+                if ((await room?.sendSpoken?.(draft.text, draft.turnId)) === false) unavailable();
+            })
             .catch((error: unknown) => console.error("Could not send what was said in the call:", error));
+    });
+
+    let voice: string | undefined;
+    let gone: ReturnType<typeof setTimeout> | undefined;
+    const watchGone = (): void => {
+        if (voice !== "paused") return;
+        gone ??= setTimeout(() => {
+            gone = undefined;
+            // On hold nothing is heard or said anyway: looked at again on Resume
+            if (!held) unavailable();
+        }, VOICE_GONE_MS);
+    };
+    const statuses = space.observePrivateEvent("botVoiceStatus").subscribe((event) => {
+        if (event.sender.uuid !== botUuid || event.botVoiceStatus.botId !== botId) return;
+        const state = parseBotVoiceStatus(event.botVoiceStatus, event.sender.name)?.state;
+        if (!state) return;
+        const before = voice;
+        voice = state;
+        if (state === "paused") {
+            watchGone();
+            return;
+        }
+        clearTimeout(gone);
+        gone = undefined;
+        // The bot is sent our saved Voice choice as it connects (VoiceBots), which may be one that takes no microphone or
+        // says nothing. A call is both, so the call says so after it
+        if (before === undefined || (before !== "connecting" && state === "connecting")) tell(held ? "off" : "talk");
     });
 
     let speaking: string | undefined;
@@ -116,7 +160,6 @@ export function carryCall(deps: CallChatDeps): () => void {
     let latest: Busy[] = [];
     let reported = "";
     let wasOn = false;
-    let held = false;
     const report = (): void => {
         const call = get(store as Readable<{ state: { phase: string; startedAt: number } } | undefined>);
         if (call?.state.phase !== "on") return;
@@ -154,6 +197,7 @@ export function carryCall(deps: CallChatDeps): () => void {
         } else if (phase === "on" && held) {
             held = false;
             tell("talk");
+            watchGone();
         }
         const on = phase === "on";
         const cameOn = on && !wasOn;
@@ -167,6 +211,8 @@ export function carryCall(deps: CallChatDeps): () => void {
 
     return () => {
         drafts.unsubscribe();
+        statuses.unsubscribe();
+        clearTimeout(gone);
         replies.unsubscribe();
         stopMessages?.();
         stopCall();

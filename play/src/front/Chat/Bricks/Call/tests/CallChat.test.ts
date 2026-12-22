@@ -15,9 +15,10 @@ function setup() {
     store.start("b1", "Brick");
     const drafts = new Subject<unknown>();
     const replies = new Subject<unknown>();
+    const statuses = new Subject<unknown>();
     const emitPrivateMessage = vi.fn();
     const space = {
-        observePrivateEvent: () => drafts,
+        observePrivateEvent: (name: string) => (name === "botVoiceStatus" ? statuses : drafts),
         observePublicEvent: () => replies,
         emitPrivateMessage,
         usersStore: writable(
@@ -28,7 +29,7 @@ function setup() {
         ),
     } as unknown as CallChatSpace;
     const messages = writable<unknown[]>([]);
-    const sendSpoken = vi.fn().mockResolvedValue(undefined);
+    const sendSpoken = vi.fn().mockResolvedValue(true);
     const room = { id: "!dm", messages, sendSpoken } as unknown as CallRoom;
     const stopSpeaking = writable<(() => void) | undefined>(undefined);
     const feeling = writable<BotFeeling | undefined>(undefined);
@@ -46,6 +47,8 @@ function setup() {
         drafts.next({ sender, botVoiceDraft: { botId: "b1", botName: "Brick", turnId, state, text } });
     const reply = (stream: Record<string, unknown>, sender = BOT.spaceUserId) =>
         replies.next({ sender, spaceStreamMessage: { responseId: "r1", ...stream } });
+    const status = (state: string, sender = BOT) =>
+        statuses.next({ sender, botVoiceStatus: { botId: "b1", botName: "Brick", state } });
     const choices = () =>
         emitPrivateMessage.mock.calls.map(([message, to]) => ({ ...message.voiceModeChoice, to: to as string }));
     return {
@@ -57,6 +60,7 @@ function setup() {
         stop,
         draft,
         reply,
+        status,
         choices,
         connect: () => store.send({ type: "connected", now }),
         later: (ms: number) => (now += ms),
@@ -168,5 +172,80 @@ describe("On a call under a person's name on the map", () => {
         flag.set(false);
         expect(caption).toBeUndefined();
         stop();
+    });
+});
+
+describe("a call that can no longer be heard or answered", () => {
+    beforeEach(() => {
+        vi.useFakeTimers();
+    });
+    afterEach(() => {
+        vi.useRealTimers();
+    });
+
+    it("ends as unavailable when the bot's voice stays paused: refused, out of replies or gone", () => {
+        const t = setup();
+        t.connect();
+        t.status("paused", ME);
+        t.status("connecting");
+        t.status("on");
+        t.status("paused");
+        vi.advanceTimersByTime(4999);
+        expect(get(t.store)?.state.phase).toBe("on");
+        vi.advanceTimersByTime(1);
+        expect(get(t.store)?.state).toMatchObject({ phase: "ended", endedBy: "unavailable" });
+        t.stop();
+    });
+
+    it("goes on through a pause that passes: a reconnect or new settings", () => {
+        const t = setup();
+        t.connect();
+        t.status("on");
+        t.status("paused");
+        t.status("connecting");
+        t.status("on");
+        vi.advanceTimersByTime(60_000);
+        expect(get(t.store)?.state.phase).toBe("on");
+        t.stop();
+    });
+
+    it("does not end while on hold, and ends on Resume if the voice is still gone", () => {
+        const t = setup();
+        t.connect();
+        t.status("on");
+        t.store.send({ type: "meeting-joined" });
+        t.status("paused");
+        vi.advanceTimersByTime(60_000);
+        expect(get(t.store)?.state.phase).toBe("hold");
+        t.store.send({ type: "resume", now: 1_000_000 });
+        vi.advanceTimersByTime(5000);
+        expect(get(t.store)?.state).toMatchObject({ phase: "ended", endedBy: "unavailable" });
+        t.stop();
+    });
+
+    it("has the bot listen and speak whatever Voice choice was saved, and keeps it quiet on hold", () => {
+        const t = setup();
+        t.connect();
+        t.status("connecting");
+        t.status("on");
+        t.status("connecting");
+        expect(t.choices().map((choice) => choice.mode)).toEqual(["talk", "talk"]);
+        t.store.send({ type: "meeting-joined" });
+        t.status("on");
+        t.status("connecting");
+        expect(t.choices().map((choice) => choice.mode)).toEqual(["talk", "talk", "off", "off"]);
+        t.stop();
+    });
+
+    it("writes nothing more and ends when the chat is no longer the two of them", async () => {
+        const t = setup();
+        t.connect();
+        t.sendSpoken.mockResolvedValueOnce(false);
+        t.draft("t1", "final", "the code is 1234");
+        t.draft("t2", "final", "and more");
+        await vi.advanceTimersByTimeAsync(0);
+        expect(t.sendSpoken).toHaveBeenCalledTimes(1);
+        expect(get(t.store)?.state).toMatchObject({ phase: "ended", endedBy: "unavailable" });
+        t.stop();
     });
 });

@@ -1105,15 +1105,18 @@ export class MatrixChatRoom
 
     /**
      * Words the person said in a call with this chat's bot (game #2004): their message, marked so it shows the mic, and
-     * naming the stretch of speech so the bot server answers it out loud too.
+     * naming the stretch of speech so the bot server answers it out loud too. Spoken words go only into the chat of the
+     * two of them: with anyone else joined or invited, nothing is sent and the answer is false.
      */
-    async sendSpoken(words: string, turnId: string): Promise<void> {
+    async sendSpoken(words: string, turnId: string): Promise<boolean> {
+        if (this.matrixRoom.getJoinedMemberCount() + this.matrixRoom.getInvitedMemberCount() !== 2) return false;
         await this.matrixRoom.client.sendMessage(this.matrixRoom.roomId, {
             body: words,
             msgtype: MsgType.Text,
             formatted_body: words,
             [CALL_SPOKEN_KEY]: { v: 1, turnId },
         } as RoomMessageEventContent);
+        return true;
     }
 
     sendMessage(message: string) {

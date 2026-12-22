@@ -14,6 +14,7 @@ import type { Readable } from "svelte/store";
 import { derived, get, writable } from "svelte/store";
 import type { Subscription } from "rxjs";
 import { isAreaSpaceName } from "@workadventure/shared-utils/src/Space/areaSpaceName";
+import { isCallSpaceName } from "@workadventure/shared-utils/src/Space/callSpaceName";
 import { localUserStore } from "../../Connection/LocalUserStore";
 import type { SpaceInterface, SpaceUserExtended } from "../../Space/SpaceInterface";
 import { blackListManager } from "../../WebRtc/BlackListManager";
@@ -169,10 +170,21 @@ export const voiceBotSpaceUserIdsStore: Readable<ReadonlySet<string>> = derived(
     return ids;
 });
 
-/** The voice bots whose sound does not play for us: our choice is not to hear them. */
+/**
+ * The voice bots whose sound does not play for us: our choice is not to hear them. A call we asked for (#2004) is
+ * always heard: the choice is about bubbles and meetings.
+ */
 export const silencedVoiceBotsStore: Readable<ReadonlySet<string>> = derived(
-    [voiceBotSpaceUserIdsStore, voiceChoiceStore],
-    ([$ids, $choice]) => (choiceHearsBot($choice) ? new Set<string>() : $ids)
+    [views, voiceChoiceStore],
+    ([$views, $choice]) => {
+        const ids = new Set<string>();
+        if (choiceHearsBot($choice)) return ids;
+        for (const [space, view] of $views) {
+            if (isCallSpaceName(space.getName())) continue;
+            for (const id of view.botSpaceUserIds) ids.add(id);
+        }
+        return ids;
+    }
 );
 
 // ---- following a space ----
