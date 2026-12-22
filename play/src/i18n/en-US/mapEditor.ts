@@ -1511,6 +1511,8 @@ const mapEditor: BaseTranslation = {
                         chatHint: "In this bot's bubble on the map",
                         dm: "Direct messages",
                         dmHint: "One to one with this bot, from anywhere. Needs sign-in",
+                        call: "Call",
+                        callHint: "Talk to this bot out loud, from anywhere. Needs sign-in, and a bot with a voice",
                         summon: "Summon",
                         summonHint: "Bring this bot to you, anywhere in this bot's room",
                         change: "Have this bot change things",
@@ -1530,6 +1532,8 @@ const mapEditor: BaseTranslation = {
                     valueYes: "Yes",
                     defaultYes: "Default here means Yes, from {from:string}",
                     defaultNo: "Default here means No",
+                    callDefaultNo:
+                        "Default here means No, so only you and this bot's managers can call. Voice, access and usage settings still apply",
                     defaultPerson: "Default here means what their roles give",
                     ruleFor: "{name:string}'s rules for {bot:string}",
                     remove: "Remove {name:string}",

@@ -34,6 +34,8 @@
             ? access.actions.chat()
             : action === "dm"
             ? access.actions.dm()
+            : action === "call"
+            ? access.actions.call()
             : action === "summon"
             ? access.actions.summon()
             : action === "change"
@@ -48,6 +50,8 @@
             ? access.actions.chatHint()
             : action === "dm"
             ? access.actions.dmHint()
+            : action === "call"
+            ? access.actions.callHint()
             : action === "summon"
             ? access.actions.summonHint()
             : action === "change"
@@ -62,7 +66,9 @@
         if (!rule || !data) return "";
         const found = defaultFor(action, rule, data.roles);
         if (!found) return access.defaultPerson();
-        return found.allowed && found.from ? access.defaultYes({ from: found.from }) : access.defaultNo();
+        if (found.allowed && found.from) return access.defaultYes({ from: found.from });
+        // No role gives Call, so its line also says who can still call
+        return action === "call" ? access.callDefaultNo() : access.defaultNo();
     }
 
     let removing = false;
