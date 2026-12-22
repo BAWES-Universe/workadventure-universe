@@ -28,7 +28,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { resolve4, resolve6 } from 'dns/promises';
 import { extractWebContent } from './WebPageExtractor';
-import { zipReadingOn } from './filereading/limits';
+import { READ_LIMITS, zipReadingOn } from './filereading/limits';
 import { DOWNLOAD_CAP_BYTES, ParserPool, PoolRefusal, type Priority, type Ticket } from './filereading/ParserPool';
 import { READER_LABEL, ReadRefusal, type ReadOutcome, type ReaderKind } from './filereading/types';
 import type { SheetCheckOp, SheetCheckResult, SheetOp, SheetOpResult } from './filereading/sheetOpTypes';
@@ -241,7 +241,8 @@ export class FileParser {
      */
     static async runSheetOp(url: string, op: SheetOp, options: ParseOptions = {}): Promise<SheetOpResult> {
         const pool = ParserPool.shared();
-        const made = 2 * MAX_MADE_FILE_BYTES;
+        // A split answers with many files at once, up to what a reader may write back; a copy or a change with one
+        const made = op.op === 'split' ? READ_LIMITS.maxOutputBytes : 2 * MAX_MADE_FILE_BYTES;
         let ticket: Ticket | null = null;
         try {
             if (options.signal?.aborted) throw new PoolRefusal('cancelled', 'the read was cancelled');

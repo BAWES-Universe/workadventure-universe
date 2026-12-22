@@ -85,6 +85,8 @@ describe('a spreadsheet file going out in a direct message', () => {
         await bridge.onEvent(say('split it'));
         expect(filesSent(client)).toEqual(['fine.xlsx']);
         expect(gone.sheetPart.sent).not.toHaveBeenCalled();
+        // The words went before the files: the one that did not go is said too
+        expect(client.sendText).toHaveBeenLastCalledWith(BOT_USER, ROOM, '1 of those files didn’t go through. Say “send the rest” and I’ll try again.');
     });
 
     it('is not counted when the chat server would not take it', async () => {
@@ -111,6 +113,7 @@ describe('a spreadsheet file going out in a direct message', () => {
         await bridge.onEvent(say('split it'));
         expect(filesSent(client)).toEqual([]);
         expect(file.sheetPart.sent).not.toHaveBeenCalled();
+        expect(client.sendText).toHaveBeenLastCalledWith(BOT_USER, ROOM, 'Someone else joined this chat, so I didn’t send your files.');
     });
 });
 

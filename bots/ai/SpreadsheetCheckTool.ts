@@ -110,6 +110,14 @@ function isWorkbook(file: BotFileView): boolean {
 
 const sameStore = (a: BotFileView['store'], b: BotFileView['store']): boolean => JSON.stringify(a) === JSON.stringify(b);
 
+/** Every word the reader took from a file, made fit to be said (as copy and split say them). What is not a file's word is unchanged by it. */
+function said<T>(value: T): T {
+    if (typeof value === 'string') return words.fileWord(value) as T;
+    if (Array.isArray(value)) return value.map((one: unknown) => said(one)) as T;
+    if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([key, one]) => [key, said(one)])) as T;
+    return value;
+}
+
 /** Runs one check. Orbit's refusals are thrown to the caller, which words them like every file tool's. */
 export async function runSpreadsheetCheck(args: Record<string, unknown>, context: SheetCheckRun): Promise<Record<string, unknown>> {
     const request = requestOf(args);
@@ -135,7 +143,7 @@ async function check(request: Request, context: SheetCheckRun): Promise<Record<s
 
     let result: SheetCheckResult;
     try {
-        result = await FileParser.runSheetCheck(urls, request.op, context.reader);
+        result = said(await FileParser.runSheetCheck(urls, request.op, context.reader));
     } catch (error) {
         const outcome = error instanceof PoolRefusal ? error.outcome : 'crashed';
         const known = outcome === 'busy' || outcome === 'timeout' || outcome === 'safety_limit' ? outcome : 'other';
@@ -152,9 +160,9 @@ async function check(request: Request, context: SheetCheckRun): Promise<Record<s
         }
     }
 
-    const name = oneLineName(files[0].name);
+    const name = words.fileWord(oneLineName(files[0].name));
     // The same file has no second name; a second file that is the source is named, even when its name is the same
-    const names: words.Compared = { file: name, ...(files[1] ? { source: oneLineName(files[1].name) } : {}) };
+    const names: words.Compared = { file: name, ...(files[1] ? { source: words.fileWord(oneLineName(files[1].name)) } : {}) };
     switch (result.status) {
         case 'counted':
             return { outcome: 'checked', say: words.counted(result, request.count) };

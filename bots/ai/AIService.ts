@@ -319,8 +319,9 @@ const SOMEONE_CAME = "Someone else just joined, so it wasn't sent. Say so in one
 /** The one line everyone reads instead of a reply built from files or pages when someone walked up while it was made (#1993). */
 const CHAT_FILES_FULL = 'There are already as many files waiting to go with this reply as it can carry. Send it in the next one.';
 const SOMEONE_CAME_READING = "Someone else just joined, so I'm not going to say what I found in your files here. Ask me again and I'll answer for everyone who is here now.";
-/** The tools that read what only the people who were here for it may be told (find, open, read, list). */
-const readsForTheGroup = (name: string): boolean => name === FIND_FILES_TOOL || name === OPEN_FILE_TOOL || name === CHECK_SPREADSHEET_TOOL || name === READ_ARTIFACT_TOOL || name === LIST_ARTIFACTS_TOOL;
+/** The tools that read what only the people who were here for it may be told (find, open, read, list, and a spreadsheet's names and cells). */
+export const readsForTheGroup = (name: string): boolean =>
+    name === FIND_FILES_TOOL || name === OPEN_FILE_TOOL || name === READ_ARTIFACT_TOOL || name === LIST_ARTIFACTS_TOOL || name === CHECK_SPREADSHEET_TOOL || isSpreadsheetTool(name);
 /**
  * The tool names an analytics event may carry (#1841): only the bot's own tools, which are named here and reviewed. The name of a tool
  * from an App or another tool server is the server's to choose, and a name the model made up is the model's: a name that is a valid
