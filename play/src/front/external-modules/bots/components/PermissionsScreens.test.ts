@@ -212,7 +212,7 @@ describe("the Permissions screens", () => {
         await open(permissions({ rules: [rule({ change: "yes", deleteOrSend: "yes" })] }));
         mount();
         await settle();
-        expect(byTestId("bot-access-rule")[0].textContent).toContain("Change things, Delete or send");
+        expect(byTestId("bot-access-rule")[0].textContent).toContain("Create and edit, Delete and send");
     });
 
     it("asks before making the bot private, naming who is left, and saves only on the button", async () => {
@@ -420,8 +420,8 @@ describe("the Permissions screens", () => {
             "Chat nearby",
             "Direct messages",
             "Summon",
-            "Have this Brick change things",
-            "Have this Brick delete or send",
+            "Ask this Brick to create and edit in Apps",
+            "Ask this Brick to delete and send in Apps",
             "Manage this Brick",
         ]);
         expect(text()).toContain(
