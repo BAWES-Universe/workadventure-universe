@@ -254,8 +254,10 @@ describe("the Usage page (#1999)", () => {
             )
         );
         await open();
-        expect(text()).toContain("Quick connect allowance");
-        expect(text()).toContain("left of $5");
+        expect(text()).toContain("App allowance");
+        expect(text()).toContain("of your $5 left this month");
+        // No bar for a balance that is not known
+        expect(byId("usageQuickBar")).toBeNull();
         expect(text()).toContain("Renews");
         expect(text()).toContain("Quick connect pauses.");
         expect(byId("quickWarning")?.textContent).toContain("Nearly used up");
