@@ -35,7 +35,10 @@ export function workingBotIds(messages: Readable<readonly ChatMessage[]>): Reada
                         timer = undefined;
                     }
                     const value = last;
-                    if (value?.state === "working" && currentStep(value) && !stoppedIfStale(value, Date.now()).stale) {
+                    // The line also says it for itself while the bot thinks or writes a long file (#2346)
+                    const saysIt =
+                        !!value && (!!currentStep(value) || !!value.now || value.build?.state === "building");
+                    if (value?.state === "working" && saysIt && !stoppedIfStale(value, Date.now()).stale) {
                         working.add(id);
                         const wait = msUntilStale(value, Date.now());
                         if (wait !== undefined) {
