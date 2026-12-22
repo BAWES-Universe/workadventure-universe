@@ -282,6 +282,7 @@ async function shownFor(args: Raw, context: TeamToolContext): Promise<TeamChange
     const removing = Array.isArray(args.remove) ? args.remove.map(str).filter(Boolean) : [];
     const stopping = str(args.stop_everyone_in);
     const leaving = args.leave === true || !!str(args.hand_to);
+    if (leaving && stopping) say(`Stopping sharing with everyone in "${stopping}" and leaving ${brick.name} go on two cards. Ask which they want first.`);
     if (!runs && (wanted.length || everyone || changes.length || removing.length || stopping || Object.keys(settings).length)) {
         say(`They only use ${brick.name}: only someone who runs it can change it or who is in it. Tell them that in one plain sentence.`);
     }

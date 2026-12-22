@@ -231,5 +231,6 @@ describe('what a shared Brick is told', () => {
         expect(both.shown).toBeUndefined();
         expect(both.answer.error).toContain('two cards');
         expect((await propose('holder', { leave: true, hand_to: 'Sara', remove: ['Sara'] }, team)).answer.error).toContain('two cards');
+        expect((await propose('holder', { leave: true, stop_everyone_in: 'Sunset Studio' }, team)).answer.error).toContain('two cards');
     });
 });

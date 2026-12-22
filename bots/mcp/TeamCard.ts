@@ -149,6 +149,8 @@ export function teamArgsOf(value: unknown): TeamChangeArgs | null {
         if (leave.holder && !handTo) return null;
         // Who it goes to is not also given another part or taken out on the same card: what happens would depend on the order
         if (handTo && [...(args.parts ?? []), ...(args.remove ?? [])].some((one) => one.uuid === handTo.uuid)) return null;
+        // Nor is sharing with a universe stopped beside leaving: that runs first and can take out the successor, or the leaver
+        if (args.stop) return null;
         args.leave = { holder: leave.holder, ...(handTo ? { handTo } : {}), ...(leave.ask ? { ask: true } : {}) };
     }
 
