@@ -31,7 +31,7 @@ services:
           - "matrix.workadventure.localhost"
           - "pusher.workadventure.localhost"
   play:
-    image: thecodingmachine/nodejs:v2-22-bullseye
+    image: thecodingmachine/nodejs:v2-22-trixie
     command: npm run dev
     # Uncomment to run the production build in dev (along STARTUP_COMMAND_4 and NODE_OPTIONS)
     #command: npm run start
