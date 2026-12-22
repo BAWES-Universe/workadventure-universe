@@ -485,6 +485,65 @@ describe("FriendsPresence", () => {
         expect(presencesSentTo(sent, watcher)[0]?.presence?.sessions[0]).toMatchObject({ playUri: "", roomName: "" });
     });
 
+    it("sends the names once Orbit answers again, and nothing while it does not", async () => {
+        const lookupPlaces = vi.fn((uris: string[]) => Promise.resolve(lookupFrom(uris)));
+        lookupPlaces.mockRejectedValue(new Error("Orbit is down"));
+        const { presence, sent } = setup(lookupPlaces);
+        vi.spyOn(console, "warn").mockImplementation(() => {});
+        const watcher = new FakeSocket("bob");
+        presence.watch(watcher, [{ uuid: "alice", shareLocation: true }]);
+        presence.track(new FakeSocket("alice", ROOM_A));
+        await vi.advanceTimersByTimeAsync(600);
+        expect(presencesSentTo(sent, watcher)).toHaveLength(1);
+
+        await vi.advanceTimersByTimeAsync(65_000);
+        expect(lookupPlaces.mock.calls.length).toBeGreaterThan(2);
+        expect(presencesSentTo(sent, watcher)).toHaveLength(1);
+
+        lookupPlaces.mockImplementation((uris) => Promise.resolve(lookupFrom(uris)));
+        await vi.advanceTimersByTimeAsync(30_000);
+        expect(presencesSentTo(sent, watcher)).toHaveLength(2);
+        expect(presencesSentTo(sent, watcher)[1]?.presence?.sessions[0]).toMatchObject({
+            playUri: ROOM_A,
+            roomName: "Lobby",
+        });
+
+        const asked = lookupPlaces.mock.calls.length;
+        await vi.advanceTimersByTimeAsync(120_000);
+        expect(lookupPlaces).toHaveBeenCalledTimes(asked);
+        expect(presencesSentTo(sent, watcher)).toHaveLength(2);
+    });
+
+    it("names the rooms later for a friends list that went out without them", async () => {
+        const lookupPlaces = vi.fn((uris: string[]) => Promise.resolve(lookupFrom(uris)));
+        lookupPlaces.mockRejectedValueOnce(new Error("Orbit is down"));
+        const { presence, sent } = setup(lookupPlaces);
+        vi.spyOn(console, "warn").mockImplementation(() => {});
+        presence.track(new FakeSocket("alice", ROOM_A));
+        await vi.advanceTimersByTimeAsync(600);
+        const friends = [{ uuid: "alice", shareLocation: true }];
+        const watcher = new FakeSocket("bob");
+        expect((await presence.presencesOf(friends)).get("alice")?.sessions[0]?.roomName).toBe("");
+        presence.watch(watcher, friends);
+
+        await vi.advanceTimersByTimeAsync(30_000);
+        expect(presencesSentTo(sent, watcher).map((p) => p?.presence?.sessions[0]?.roomName)).toEqual(["Lobby"]);
+    });
+
+    it("stops asking once nobody is watching", async () => {
+        const lookupPlaces = vi.fn(() => Promise.reject(new Error("Orbit is down")));
+        const { presence } = setup(lookupPlaces);
+        vi.spyOn(console, "warn").mockImplementation(() => {});
+        const watcher = new FakeSocket("bob");
+        presence.watch(watcher, [{ uuid: "alice", shareLocation: true }]);
+        presence.track(new FakeSocket("alice", ROOM_A));
+        await vi.advanceTimersByTimeAsync(600);
+
+        presence.untrack(watcher);
+        await vi.advanceTimersByTimeAsync(120_000);
+        expect(lookupPlaces).toHaveBeenCalledTimes(1);
+    });
+
     it("answers a user's status and a room's names for rings", async () => {
         const { presence, lookupPlaces } = setup();
         expect(presence.statusOf("alice")).toBe(AvailabilityStatus.UNCHANGED);

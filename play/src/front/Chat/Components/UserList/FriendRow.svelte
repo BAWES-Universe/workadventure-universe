@@ -20,7 +20,7 @@
     import FriendAvatar from "./FriendAvatar.svelte";
     import FriendMenuButton from "./FriendMenuButton.svelte";
     import type { PlacedFriend } from "./Friends";
-    import { isOnline, lastSeenDay, profileTakesFirstSpot } from "./Friends";
+    import { isOnline, lastSeenDay, otherSessionsOf, profileTakesFirstSpot } from "./Friends";
     import { statusLabel } from "./PersonStatus";
     import { goToPersonRoom, walkToPerson } from "./PersonNavigation";
     import { runFriendAction } from "./FriendActions";
@@ -70,12 +70,7 @@
     $: profileButton = profileTakesFirstSpot(canViewProfile, canWalk, canGo);
     // Their other tabs, by room: the session to reach them at can come from the world's list, not from presence.
     $: otherSessions =
-        !entry.locationUnknown && !presenceUnavailable
-            ? (friend.presence?.sessions ?? []).filter(
-                  // One with no link and no name (the server could not say where) has nothing to show.
-                  (s) => s.playUri !== session?.playUri && (s.playUri || s.worldName || s.roomName)
-              )
-            : [];
+        !entry.locationUnknown && !presenceUnavailable ? otherSessionsOf(friend.presence?.sessions ?? [], session) : [];
     let sessionsOpen = false;
 
     function placeOf(s: FriendSession | undefined, group: PlacedFriend["group"]): string {
@@ -265,7 +260,9 @@
                         style="background:{getColorHexOfStatus(other.availabilityStatus)}"
                         aria-hidden="true"
                     />
-                    <span class="min-w-0 flex-auto truncate">{placeOf(other, "otherWorlds")}</span>
+                    <span class="min-w-0 flex-auto truncate">
+                        {placeOf(other, "otherWorlds") || $LL.chat.friends.online()}
+                    </span>
                     {#if other.playUri}
                         <button
                             type="button"

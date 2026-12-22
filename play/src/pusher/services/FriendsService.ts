@@ -174,10 +174,22 @@ const OrbitHouseRulesAnswer = z.object({ rules: OrbitHouseRules.nullable() });
 const OrbitRingReach = z.object({ rings: z.enum(["ok", "off", "members"]) });
 export type RingReach = z.infer<typeof OrbitRingReach>["rings"];
 
-/** An Orbit from before house rules answers 404 with no error code of its own: no place has rules there. */
+/**
+ * An Orbit from before house rules has no house-rules routes: its web framework answers 404, saying who it is, and no
+ * place has rules there. Any other 404 (a proxy while Orbit is being redeployed, say) is not an answer: the lookup
+ * failed. Orbit's own refusals carry an error code and are not this either.
+ */
 function withoutHouseRules(e: unknown): boolean {
-    return isAxiosError(e) && e.response?.status === 404 && !OrbitErrorBody.safeParse(e.response.data).success;
+    return (
+        isAxiosError(e) &&
+        e.response?.status === 404 &&
+        e.response.headers["x-powered-by"] === "Next.js" &&
+        !OrbitErrorBody.safeParse(e.response.data).success
+    );
 }
+
+/** How long Orbit has to answer a lookup about places and their rules. */
+const PLACE_LOOKUP_TIMEOUT_MS = 10_000;
 
 const OrbitErrorBody = z.object({ error: z.string() });
 
@@ -272,18 +284,12 @@ export class FriendsService {
     /** Display names of rooms by play URI (at most FRIEND_PLACES_MAX_URIS); null for a room Orbit does not know. */
     getPlaces(playUris: string[]): Promise<Record<string, FriendPlace | null>> {
         return this.call(async () => {
-            try {
-                const response = await this.http.post(
-                    this.url("/api/friends/places"),
-                    { playUris },
-                    { headers: this.headers() }
-                );
-                return OrbitFriendPlaces.parse(response.data).places;
-            } catch (e) {
-                // An Orbit without this route has no house rules either: every room is one it does not know.
-                if (withoutHouseRules(e)) return Object.fromEntries(playUris.map((playUri) => [playUri, null]));
-                throw e;
-            }
+            const response = await this.http.post(
+                this.url("/api/friends/places"),
+                { playUris },
+                { headers: this.headers(), timeout: PLACE_LOOKUP_TIMEOUT_MS }
+            );
+            return OrbitFriendPlaces.parse(response.data).places;
         });
     }
 
@@ -338,6 +344,7 @@ export class FriendsService {
                 const response = await this.http.get(this.url("/api/house-rules/here"), {
                     headers: this.headers(),
                     params: { userUuid, playUri },
+                    timeout: PLACE_LOOKUP_TIMEOUT_MS,
                 });
                 return OrbitHouseRulesAnswer.parse(response.data).rules;
             } catch (e) {
@@ -356,6 +363,7 @@ export class FriendsService {
                 const response = await this.http.get(this.url("/api/house-rules/rings"), {
                     headers: this.headers(),
                     params,
+                    timeout: PLACE_LOOKUP_TIMEOUT_MS,
                 });
                 return OrbitRingReach.parse(response.data).rings;
             } catch (e) {

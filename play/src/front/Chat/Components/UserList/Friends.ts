@@ -99,6 +99,21 @@ export function placeFriends(
 }
 
 /**
+ * A friend's sessions besides the one their row is about, by room. A session with no link (a house rule hides the
+ * room, or the server could not say which it is) cannot be told from another one, so each counts: only one of them is
+ * left out, and only when it stands for the row's own session.
+ */
+export function otherSessionsOf(sessions: readonly FriendSession[], at: FriendSession | undefined): FriendSession[] {
+    if (!at) return [...sessions];
+    if (at.playUri && sessions.some((s) => s.playUri === at.playUri)) {
+        return sessions.filter((s) => s.playUri !== at.playUri);
+    }
+    // The row's session is a linkless one of these, or the world's list knows the room presence keeps back.
+    const own = sessions.includes(at) ? sessions.indexOf(at) : sessions.findIndex((s) => !s.playUri);
+    return sessions.filter((_, index) => index !== own);
+}
+
+/**
  * View profile gets the first button spot (and leaves ⋯) on rows that have neither Walk to nor Go, so Message stays
  * in the same place on every row. Rows with Walk to or Go keep it in ⋯.
  */

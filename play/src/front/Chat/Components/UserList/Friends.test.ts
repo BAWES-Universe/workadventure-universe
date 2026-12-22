@@ -13,6 +13,7 @@ import {
     savedLook,
     worldOf,
     metWhen,
+    otherSessionsOf,
 } from "./Friends";
 
 const HERE = "https://play.test/@/bawes/hub/lobby";
@@ -129,6 +130,33 @@ describe("relativeTime", () => {
         expect(relativeTime("2026-10-03T12:00:00Z", now, "en")).toBe("yesterday");
         expect(relativeTime("", now, "en")).toBe("");
         expect(relativeTime("not a date", now, "en")).toBe("");
+    });
+});
+
+describe("otherSessionsOf", () => {
+    const at = (playUri: string, worldName = ""): FriendSession => ({
+        playUri,
+        universeName: "",
+        worldName,
+        roomName: "",
+        availabilityStatus: AvailabilityStatus.ONLINE,
+        quiet: false,
+    });
+
+    it("leaves out every tab in the row's room", () => {
+        const here = at("/@/u/w/a");
+        expect(otherSessionsOf([here, at("/@/u/w/a"), at("/@/u/w/b")], here)).toEqual([at("/@/u/w/b")]);
+    });
+
+    it("counts each session with no link, hidden or unnamed", () => {
+        const sessions = [at("", "Office"), at("", "Office"), at("")];
+        expect(otherSessionsOf(sessions, sessions[0])).toEqual([sessions[1], sessions[2]]);
+        expect(otherSessionsOf(sessions, sessions[2])).toEqual([sessions[0], sessions[1]]);
+    });
+
+    it("takes one session with no link as the one the world's list names", () => {
+        const sessions = [at("", "Office"), at("", "Office")];
+        expect(otherSessionsOf(sessions, at("/@/u/w/a"))).toEqual([sessions[1]]);
     });
 });
 

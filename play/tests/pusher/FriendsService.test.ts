@@ -5,9 +5,9 @@ import { FriendsError, FriendsService, PerSocketRateLimiter } from "../../src/pu
 
 vi.mock("../../src/pusher/enums/EnvironmentVariable", () => ({ ADMIN_API_URL: undefined, ADMIN_API_TOKEN: undefined }));
 
-function orbitError(status: number, data: unknown): AxiosError {
+function orbitError(status: number, data: unknown, headers: Record<string, string> = {}): AxiosError {
     const config = { headers: new AxiosHeaders() } as InternalAxiosRequestConfig;
-    const response: AxiosResponse = { status, statusText: "", data, headers: {}, config };
+    const response: AxiosResponse = { status, statusText: "", data, headers, config };
     return new AxiosError(`Request failed with status code ${status}`, "ERR_BAD_REQUEST", config, {}, response);
 }
 
@@ -250,14 +250,36 @@ describe("FriendsService", () => {
         expect(config.params.toString()).toBe("actorUuid=alice&playUri=a&playUri=b");
     });
 
-    it("takes an Orbit from before house rules as having none, and any other failure as a failure", async () => {
-        const old = serviceRejecting(orbitError(404, "<html>Not found</html>")).service;
+    it("takes an Orbit from before house rules as having none", async () => {
+        // What Orbit's framework answers for a route it does not have.
+        const unknownRoute = orbitError(404, "<html>Not found</html>", { "x-powered-by": "Next.js" });
+        const old = serviceRejecting(unknownRoute).service;
         await expect(old.getRingReach("alice", ["a"])).resolves.toBe("ok");
         await expect(old.getHouseRules("alice", "a")).resolves.toBeNull();
-        await expect(old.getPlaces(["a", "b"])).resolves.toEqual({ a: null, b: null });
-        const down = orbitError(500, { error: "boom" });
-        await expect(serviceRejecting(down).service.getRingReach("alice", ["a"])).rejects.toBe(down);
-        await expect(serviceRejecting(down).service.getPlaces(["a"])).rejects.toBe(down);
+        // The places route predates house rules, so no 404 says anything about them.
+        await expect(old.getPlaces(["a"])).rejects.toBe(unknownRoute);
+    });
+
+    it.each([
+        ["a proxy's own 404 while Orbit is being redeployed", orbitError(404, "404 page not found")],
+        ["a server error", orbitError(500, { error: "boom" })],
+    ])("takes %s as a failed lookup about places", async (_, failure) => {
+        const { service } = serviceRejecting(failure);
+        await expect(service.getRingReach("alice", ["a"])).rejects.toBe(failure);
+        await expect(service.getHouseRules("alice", "a")).rejects.toBe(failure);
+        await expect(service.getPlaces(["a"])).rejects.toBe(failure);
+    });
+
+    it("gives place lookups a time limit", async () => {
+        const { service, http } = serviceRejecting(new Error("slow"));
+        await expect(service.getPlaces(["a"])).rejects.toThrow("slow");
+        await expect(service.getRingReach("alice", ["a"])).rejects.toThrow("slow");
+        await expect(service.getHouseRules("alice", "a")).rejects.toThrow("slow");
+        const configs = [
+            (http.post.mock.calls[0] as unknown[])[2],
+            ...http.get.mock.calls.map((call) => (call as unknown[])[1]),
+        ];
+        expect(configs).toEqual(Array.from({ length: 3 }, () => expect.objectContaining({ timeout: 10_000 })));
     });
 });
 

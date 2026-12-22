@@ -198,6 +198,8 @@ export class FriendsPresence<S extends FriendsSocket> {
     private readonly visitors = new Map<S, { playUri: string; bot: boolean }>();
     private readonly places = new Map<string, { place: FriendPlace | null | undefined; expiresAt: number }>();
     private readonly placesInFlight = new Map<string, Promise<void>>();
+    // userUuid => rooms of theirs that went out unnamed because Orbit did not answer, to be asked about again
+    private readonly placeRetries = new Map<string, { playUris: string[] }>();
     // A friends list loaded before a block or a removal still has that person in it. Loads and unlinks are numbered on
     // one clock, so a load can tell it began before an unlink. Unlinks are only remembered while such a load runs.
     private clock = 0;
@@ -425,6 +427,11 @@ export class FriendsPresence<S extends FriendsSocket> {
             .filter((friend) => friend.shareLocation)
             .flatMap((friend) => this.sessionsOf(friend.uuid).map((session) => session.playUri));
         const places = await this.resolvePlaces(playUris);
+        for (const friend of friends) {
+            if (!friend.shareLocation) continue;
+            const unanswered = this.unansweredRooms(friend.uuid, places);
+            if (unanswered.length > 0) this.retryPlaces(friend.uuid, unanswered);
+        }
         return new Map(
             friends.map((friend) => [
                 friend.uuid,
@@ -487,6 +494,7 @@ export class FriendsPresence<S extends FriendsSocket> {
             return;
         }
         places = await this.placesFor(userUuid, userWatchers, places);
+        this.retryPlaces(userUuid, this.seesPlaces(userWatchers) ? this.unansweredRooms(userUuid, places) : []);
         const sessions = this.sessionsOf(userUuid);
         const visible = computePresence(sessions, true, places);
         const hidden = computePresence(sessions, false, places);
@@ -513,7 +521,7 @@ export class FriendsPresence<S extends FriendsSocket> {
         userWatchers: Map<S, { shareLocation: boolean }>,
         known: PlaceAnswers
     ): Promise<PlaceAnswers> {
-        if (!Array.from(userWatchers.values()).some((watch) => watch.shareLocation)) {
+        if (!this.seesPlaces(userWatchers)) {
             return known;
         }
         const missing = this.sessionsOf(userUuid)
@@ -523,6 +531,55 @@ export class FriendsPresence<S extends FriendsSocket> {
             return known;
         }
         return new Map([...known, ...(await this.resolvePlaces(missing))]);
+    }
+
+    private seesPlaces(userWatchers: Map<S, { shareLocation: boolean }> | undefined): boolean {
+        return Array.from(userWatchers?.values() ?? []).some((watch) => watch.shareLocation);
+    }
+
+    private unansweredRooms(userUuid: string, places: PlaceAnswers): string[] {
+        return this.sessionsOf(userUuid)
+            .map((session) => session.playUri)
+            .filter((playUri) => places.get(playUri) === undefined);
+    }
+
+    /**
+     * Watchers were given blank places: ask again once the failure period is over, until Orbit answers or nobody
+     * needs the answer any more. No rooms means everything has been named since.
+     */
+    private retryPlaces(userUuid: string, playUris: string[]): void {
+        const waiting = this.placeRetries.get(userUuid);
+        if (playUris.length === 0) {
+            this.placeRetries.delete(userUuid);
+        } else if (waiting) {
+            waiting.playUris = playUris;
+        } else {
+            const retry = { playUris };
+            this.placeRetries.set(userUuid, retry);
+            setTimeout(() => {
+                // Dropped, or replaced by a later one, since it was set.
+                if (this.placeRetries.get(userUuid) !== retry) return;
+                this.placeRetries.delete(userUuid);
+                this.pushOnceNamed(userUuid, retry.playUris).catch((e) => {
+                    console.error("FriendsPresence => error while pushing a presence", e);
+                });
+            }, this.placesFailureTtlMs);
+        }
+    }
+
+    /** Tells the watchers again only when one of the rooms that went out unnamed now has an answer. */
+    private async pushOnceNamed(userUuid: string, playUris: string[]): Promise<void> {
+        const current = new Set(this.sessionsOf(userUuid).map((session) => session.playUri));
+        const waiting = playUris.filter((playUri) => current.has(playUri));
+        if (waiting.length === 0 || !this.seesPlaces(this.watchers.get(userUuid))) {
+            return;
+        }
+        const places = await this.resolvePlaces(waiting);
+        if (waiting.some((playUri) => places.get(playUri) !== undefined)) {
+            await this.push(userUuid);
+        } else {
+            this.retryPlaces(userUuid, waiting);
+        }
     }
 
     /** Room names by play URI, from the cache or Orbit; never waits longer than placesTimeoutMs. */
