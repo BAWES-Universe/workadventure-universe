@@ -19,6 +19,12 @@ export const SHOW_MAX = 300;
 const PERSON_MAX = 60;
 const MAKER_MAX = 40;
 
+// The words around the owner's part of the brief: `brickBrief` writes them and `withoutOwnerWords` finds them again
+const toldHeading = (person: string): string => `What ${person} already told you:`;
+const closing = (person: string): string => `When ${person} says to start, begin with the first step at once. Don't ask again for anything above.`;
+const TOLD_HEADING = new RegExp(`(?:^|\\n)[ \\t]*${toldHeading('[^\\n]{1,60}?')}`);
+const CLOSING = new RegExp(closing('[^\\n]{1,60}?').replace(/\./g, '\\.'), 'g');
+
 const oneLine = (value: unknown, max: number): string => (typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().slice(0, max) : '');
 const block = (value: unknown, max: number): string => (typeof value === 'string' ? value.trim().slice(0, max) : '');
 
@@ -57,10 +63,10 @@ export function brickBrief(job: BrickJob, context: BrickBriefContext): string {
     const person = oneLine(context.person, PERSON_MAX) || 'the person';
     const maker = oneLine(context.maker, MAKER_MAX) || 'Another Brick';
     const head = `${maker} made you on ${day(context.madeAt)}, when ${person} asked for you in their chat with it.`;
-    const tail = `When ${person} says to start, begin with the first step at once. Don't ask again for anything above.`;
+    const tail = closing(person);
     const parts = [
         `Your job: ${oneLine(job.line, LINE_MAX)}`,
-        `What ${person} already told you: ${block(job.known, KNOWN_MAX)}`,
+        `${toldHeading(person)} ${block(job.known, KNOWN_MAX)}`,
         `Do first: ${oneLine(job.first, FIRST_MAX)}`,
         `Show ${person} first: ${oneLine(job.show, SHOW_MAX)}`,
     ];
@@ -70,6 +76,21 @@ export function brickBrief(job: BrickJob, context: BrickBriefContext): string {
     const room = Math.max(0, INSTRUCTIONS_MAX - fixed.length - 1);
     const how = block(job.instructions, room);
     return [head, parts[0], `${heading} ${how}`, ...parts.slice(1), tail].join('\n\n').slice(0, INSTRUCTIONS_MAX);
+}
+
+/**
+ * A Brick's instructions as anyone but its owner's own chat gets them: the brief without what the owner told the maker,
+ * the first steps and the line on starting, which are all between the "already told you" heading and the closing line.
+ * What the owner added after the closing line stays. With that line gone (an edited brief), everything from the heading
+ * on is left out. Instructions without the heading come back as they are.
+ */
+export function withoutOwnerWords(instructions: string): string {
+    const told = TOLD_HEADING.exec(instructions);
+    if (!told) return instructions;
+    // The last closing line: the owner's part is free text and could repeat it
+    const end = [...instructions.slice(told.index).matchAll(CLOSING)].pop();
+    const after = end ? instructions.slice(told.index + end.index + end[0].length) : '';
+    return `${instructions.slice(0, told.index).trimEnd()}${after}`;
 }
 
 /**

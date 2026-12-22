@@ -374,6 +374,40 @@ describe('A reply that made a Brick, or suggests one', () => {
         vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     });
 
+    it('adds what the owner told its maker in the owner\'s own chat, and in nobody else\'s', async () => {
+        const job = { line: "Keeps your mum's recipes", instructions: 'Keep each recipe.', known: 'Her mum has diabetes.', first: 'Ask for a recipe', show: 'A list' };
+        const whole = brickBrief(job, { maker: 'Brick', person: 'Alice', madeAt: new Date('2026-12-08T10:00:00Z') });
+        get.mockResolvedValue({ status: 200, data: { botId: BRICK, name: 'Recipe Brick', aiProviderRef: 'universe-ai', chatInstructions: whole, brick: { ownerId: 'user-alice', ownerUuid: 'uuid-alice', isDefault: false } } });
+        const config = (await new AdminApiService('http://orbit.test', 'admin-token').getBotConfiguration(BRICK, 5000, { bricks: true }))!;
+        // What every other path reads: map talk, visitors and their fallbacks
+        expect(config.chatInstructions).toContain('Keep each recipe.');
+        expect(config.chatInstructions).not.toContain('diabetes');
+
+        const told = async (talker: typeof person) => {
+            const { service, generate } = makeReplies(config as unknown as Record<string, unknown>);
+            await service.reply(BRICK, talker, 'Go ahead and start.', [], { roomId: ROOM });
+            return (generate.mock.calls[0] as unknown[])[3] as string;
+        };
+        expect(await told(person)).toContain('What Alice already told you: Her mum has diabetes.');
+        expect(await told({ ...person, uuid: 'uuid-bob' })).not.toContain('diabetes');
+        expect(await told({ ...person, isGuest: true })).not.toContain('diabetes');
+    });
+
+    it('holds the same words back from a Brick read for a room, as a visitor or living there', async () => {
+        const whole = brickBrief({ line: 'Recipes', instructions: 'Keep each recipe.', known: 'Her mum has diabetes.', first: 'Ask', show: 'A list' }, { maker: 'Brick', person: 'Alice', madeAt: new Date('2026-12-08T10:00:00Z') });
+        const company = { ownerUuid: 'uuid-alice', ownerName: 'Alice' };
+        vi.stubEnv('BOT_SERVICE_TOKEN', 'service');
+        const orbit = new AdminApiService('http://orbit.test', 'admin-token');
+        const entry = (where: Record<string, unknown>) => ({ botId: BRICK, roomUrl: 'http://play.test/_/a', chatInstructions: whole, brick: { ownerId: 'user-alice', isDefault: false, ...where } });
+        request.mockResolvedValueOnce({ status: 200, data: [entry({ visiting: company })] });
+        request.mockResolvedValueOnce({ status: 200, data: [entry({ home: company })] });
+        for (const [read] of [await orbit.getVisitingBricks('http://play.test/_/a', ['uuid-alice']), await orbit.getHomedBricks('http://play.test/_/a')]) {
+            expect(read.chatInstructions).not.toContain('diabetes');
+            expect(read.ownerChatInstructions).toBe(whole);
+        }
+        vi.unstubAllEnvs();
+    });
+
     it('tells the AI service before each answer whether this is a first Brick', async () => {
         const { service, noteBrick } = makeReplies(brickConfig);
         await service.reply(BRICK, person, 'hello', [], { roomId: ROOM });

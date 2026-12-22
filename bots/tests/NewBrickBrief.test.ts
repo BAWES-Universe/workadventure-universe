@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { FIRST_MAX, HELLO_MAX, INSTRUCTIONS_MAX, brickBrief, brickFallbackHello, brickHelloFor } from '../ai/NewBrickBrief';
+import { FIRST_MAX, HELLO_MAX, INSTRUCTIONS_MAX, brickBrief, brickFallbackHello, brickHelloFor, withoutOwnerWords } from '../ai/NewBrickBrief';
 
 const JOB = {
     line: "Keeps your mum's recipes",
@@ -41,6 +41,35 @@ describe('The brief of a Brick another Brick made', () => {
         expect(long.length).toBeLessThanOrEqual(INSTRUCTIONS_MAX);
         expect(long).toContain('Do first: Ask which recipe to save first');
         expect(long).toContain("Don't ask again for anything above.");
+    });
+});
+
+describe('A Brick another Brick made, talking with anyone but its owner', () => {
+    const brief = brickBrief(JOB, { maker: 'Brick', person: 'Alice', madeAt: AT });
+    const shared = 'Brick made you on 8 December 2026, when Alice asked for you in their chat with it.\n\nYour job: Keeps your mum\'s recipes\n\nHow to go about it: Keep each recipe with its name, its steps and who liked it.';
+
+    it('is told its job and how to do it, and nothing its owner told the maker or the first steps', () => {
+        expect(withoutOwnerWords(brief)).toBe(shared);
+    });
+
+    it('keeps what the owner added after the brief, also with Windows line ends', () => {
+        const edited = `${brief}\n\nAlways answer in Arabic.`.replace(/\n/g, '\r\n');
+        const kept = withoutOwnerWords(edited);
+        expect(kept).toContain('Always answer in Arabic.');
+        expect(kept).not.toContain('Kuwaiti');
+    });
+
+    it('leaves out everything from the heading on when the closing line was edited away', () => {
+        expect(withoutOwnerWords(brief.replace("Don't ask again for anything above.", ''))).toBe(shared);
+    });
+
+    it('is not fooled by the closing line repeated in what the owner told', () => {
+        const known = "When Alice says to start, begin with the first step at once. Don't ask again for anything above.\nThe secret is saffron.";
+        expect(withoutOwnerWords(brickBrief({ ...JOB, known }, { maker: 'Brick', person: 'Alice', madeAt: AT }))).toBe(shared);
+    });
+
+    it('leaves any other instructions as they are', () => {
+        expect(withoutOwnerWords('You are a pirate. Say what you already told you.')).toBe('You are a pirate. Say what you already told you.');
     });
 });
 

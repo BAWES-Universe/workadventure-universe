@@ -10,6 +10,7 @@ import { reviewAnswerOf, type ReviewAnswer } from '../ai/FileReviewTypes';
 import * as Sentry from '@sentry/node';
 import { parseForgetNotice, parseItemForgets, type ItemForgetHandler, type MemoryForgetHandler } from '../memory/ForgetNotice';
 import { SOMEONE_UNKNOWN } from '../memory/Heard';
+import { withoutOwnerWords } from '../ai/NewBrickBrief';
 import type { WokaList } from '../matrix/wokaPicture';
 import type { VoiceActiveAnswer, VoiceCredentialsAnswer, VoiceHealthReport, VoiceLimits } from '../voice/VoiceSettings';
 import type { CleanupJob, CleanupOutcome, Lease, NoteHearingAnswer, Reservation, ReserveInput, TurnEvent, VoiceNoteCapabilities } from '../voice/VoiceNoteOrbit';
@@ -382,6 +383,8 @@ export interface BotConfiguration {
     
     // Chat Instructions (Sensitive - stored in Admin API only)
     chatInstructions?: string; // System prompt/instructions for AI behavior
+    // A Brick's whole instructions, when part of them is for its owner's own chat only (see holdOwnerWords). Never saved.
+    ownerChatInstructions?: string;
 
     // How long the bot waits for a tool (MCP) call to answer, in seconds ("Patience").
     // Null or missing means the bot server's default (REQUEST_TIMEOUT, 90 s).
@@ -434,6 +437,17 @@ function brickOf(data: unknown): { ownerId: string; ownerUuid?: string; isDefaul
     const company = companyOf(visiting);
     const lives = companyOf(home);
     return { ownerId, ...(typeof ownerUuid === 'string' && ownerUuid ? { ownerUuid } : {}), isDefault: isDefault === true, ...(deleted === true ? { deleted: true } : {}), ...(company ? { visiting: company } : {}), ...(lives ? { home: lives } : {}) };
+}
+
+/**
+ * A Brick's settings as every reply reads them: what its owner told the Brick that made it is held apart, so only the
+ * owner's own chat with it can add it back (DmReplyService `instructionsFor`). Map talk, visitors and every other path
+ * read `chatInstructions`, which never has it. The key is always set, so fresh settings laid over old ones replace it.
+ */
+function holdOwnerWords<T extends { chatInstructions?: string }>(config: T): T & { ownerChatInstructions: string | undefined } {
+    const whole = config.chatInstructions;
+    const shared = whole ? withoutOwnerWords(whole) : whole;
+    return { ...config, chatInstructions: shared, ownerChatInstructions: shared === whole ? undefined : whole };
 }
 
 /** One Instant App tool as Orbit offers it to a Brick right now (Orbit `GET /api/instant/tools`). The schema goes to the model as it is. */
@@ -1171,7 +1185,7 @@ export class AdminApiService {
             const brick = brickOf(response.data);
             // A Brick that was not asked for is not a bot this caller can run: the same answer as a bot that isn't there
             if (brick && !options.bricks) return null;
-            return {
+            const config = {
                 ...response.data,
                 // Orbit sends no room for a Brick; the rest of the bot server reads "no room" as an empty address
                 roomUrl: response.data.roomUrl || '',
@@ -1181,6 +1195,7 @@ export class AdminApiService {
                 createdAt: new Date(response.data.createdAt),
                 updatedAt: new Date(response.data.updatedAt),
             };
+            return brick ? holdOwnerWords(config) : config;
         } catch (error) {
             if (axios.isAxiosError(error) && error.response?.status === 404) {
                 return null;
@@ -1255,7 +1270,7 @@ export class AdminApiService {
             const brick = brickOf(config);
             // Only a Brick that names the person it walks beside is a visitor
             if (!brick?.visiting || typeof config.botId !== 'string') continue;
-            configs.push({ ...config, brick, createdAt: new Date(config.createdAt), updatedAt: new Date(config.updatedAt) });
+            configs.push(holdOwnerWords({ ...config, brick, createdAt: new Date(config.createdAt), updatedAt: new Date(config.updatedAt) }));
         }
         return configs;
     }
@@ -1284,7 +1299,7 @@ export class AdminApiService {
             const brick = brickOf(config);
             // Only a Brick that names whose it is, and where, is one that lives in a room
             if (!brick?.home || typeof config.botId !== 'string' || typeof config.roomUrl !== 'string') continue;
-            configs.push({ ...config, brick, createdAt: new Date(config.createdAt), updatedAt: new Date(config.updatedAt) });
+            configs.push(holdOwnerWords({ ...config, brick, createdAt: new Date(config.createdAt), updatedAt: new Date(config.updatedAt) }));
         }
         return configs;
     }

@@ -61,10 +61,20 @@ function brickFacts(name: string): string {
     ].join('\n');
 }
 
-/** The instructions a bot answers by: its own, or the built-in ones for its kind. */
-export function instructionsFor(config: Pick<BotConfiguration, 'chatInstructions' | 'brick' | 'name'>): string {
+/**
+ * The instructions a bot answers by: its own, or the built-in ones for its kind. `forOwner`: this is a Brick's owner's own
+ * chat with it, or a job it runs for them, so it also gets what they told the Brick that made it.
+ */
+export function instructionsFor(config: Pick<BotConfiguration, 'chatInstructions' | 'ownerChatInstructions' | 'brick' | 'name'>, forOwner = false): string {
     if (!config.brick) return config.chatInstructions || DEFAULT_INSTRUCTIONS;
-    return `${config.chatInstructions || BRICK_PERSONALITY}\n\n${brickFacts(config.name || 'Brick')}`;
+    const own = (forOwner && config.ownerChatInstructions) || config.chatInstructions;
+    return `${own || BRICK_PERSONALITY}\n\n${brickFacts(config.name || 'Brick')}`;
+}
+
+/** Whether this person is the Brick's owner, by the game uuid Orbit sent with it. One it cannot name is never taken for them. */
+function ownsBrick(brick: BotConfiguration['brick'], person: { uuid: string; isGuest?: boolean }): boolean {
+    const owner = brick?.ownerUuid ?? brick?.home?.ownerUuid ?? brick?.visiting?.ownerUuid;
+    return !!owner && !person.isGuest && owner === person.uuid;
 }
 
 /** The marker a message carries when the person tapped a starter under a Brick's hello (#1995), and the one starter there is. */
@@ -522,7 +532,7 @@ export class DmReplyService extends BaseBehavior {
         if (config.brick?.deleted) return null;
         // A person's own first Brick can make Bricks and suggest one (#1996)
         this.aiService.noteBrick?.(botId, config.brick, config.name);
-        const chatInstructions = instructionsFor(config);
+        const chatInstructions = instructionsFor(config, ownsBrick(config.brick, person));
         const playerId = this.playerIdFor(person.matrixUserId);
         const memory = this.conversationMemory;
 
