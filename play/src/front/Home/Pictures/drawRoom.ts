@@ -263,7 +263,10 @@ export async function drawRoom(roomUrl: string, width: number, height: number): 
     const files = await filesOf(roomUrl);
     const { map, mapUrl, wam } = files;
     const size = mapSizeOf(map);
-    if (size.width === 0 || size.height === 0) throw new Error("The room's map is empty");
+    const { below, above } = drawnLayers(map);
+    if (size.width === 0 || size.height === 0 || below.length + above.length === 0) {
+        throw new Error("The room's map is empty");
+    }
     const view = viewAround(entranceOf(map, wam?.areas ?? []), size, VIEW_WIDTH, width / height);
     const tilesets = await tilesetsOf(map, mapUrl);
     const load = imageLoader();
@@ -273,7 +276,6 @@ export async function drawRoom(roomUrl: string, width: number, height: number): 
     full.context.fillStyle = map.backgroundcolor ?? "#000000";
     full.context.fillRect(0, 0, view.width, view.height);
     full.context.translate(-view.x, -view.y);
-    const { below, above } = drawnLayers(map);
     for (const layer of below) {
         // eslint-disable-next-line no-await-in-loop
         await drawLayer(full.context, layer, map, tilesets, view, load);
