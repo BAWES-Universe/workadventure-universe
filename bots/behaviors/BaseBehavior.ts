@@ -1675,6 +1675,7 @@ export abstract class BaseBehavior {
                 this.bot?.sendStreamMessage(spaceName, responseId, '', isFinal, text, false, undefined, false, JSON.stringify(field)),
             newResponseId: () => `bot-${botId}-player-${playerId}-steps-${crypto.randomUUID()}`,
             aborted: () => abortSignal?.aborted === true,
+            askedBy: playerId,
         });
     }
 

@@ -499,6 +499,7 @@ export class OpenAIProvider implements AIProvider {
         let tokensUsed = 0;
         let promptTokens = 0;
         let reasoning = '';
+        let thought = false;
         let usageDetail: AIUsageDetail = {};
         let completionTokens = 0;
         let responseModel = '';
@@ -591,6 +592,11 @@ export class OpenAIProvider implements AIProvider {
                             // A thinking model's reasoning: kept for the reply's next step, never shown
                             if (typeof delta?.reasoning_content === 'string') {
                                 reasoning += delta.reasoning_content;
+                            }
+                            // Said once a call, never with what was thought: the chat shows that the model is thinking (#2346)
+                            if (!thought && (delta?.reasoning_content || delta?.reasoning)) {
+                                thought = true;
+                                yield {content: '', done: false, thinking: true};
                             }
 
                             // YIELD directly per-chunk with event-loop yield so the frontend

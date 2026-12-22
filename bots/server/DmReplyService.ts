@@ -19,7 +19,8 @@ import { rememberAskedNewJob, rememberComputerOffer } from '../ai/ComputerReques
 import { ROOM_CARD_MARK } from '../ai/AIService';
 import type { ConversationMessage, PendingMedia } from '../memory/ConversationMemory';
 import type { ArtifactCard } from '../ai/ArtifactTools';
-import { ReplySteps, type StepsField } from '../ai/ToolSteps';
+import type { StepsField } from '../ai/ToolSteps';
+import { ReplyProgress } from '../ai/ReplyProgress';
 import type { ReplyLimitReached } from '../ai/types';
 import type { KeyFailure } from '../ai/keyRefusal';
 import type { ToolSignInCard, ToolSignInDelivery } from '../mcp/ToolSignInCard';
@@ -138,6 +139,8 @@ export interface DmReplyHooks {
      * sends the line, later ones update that same message. `text` is the line for chat apps that can't draw it.
      */
     onSteps?: (field: StepsField, text: string, fromReview?: boolean) => Promise<void>;
+    /** Aborted when the person taps Stop on this reply's line (#2346). */
+    signal?: AbortSignal;
     /** The Matrix room the message came in. Live artifacts made in this chat belong to it. */
     roomId?: string;
     /** The Matrix event of the message (its id): the key of a computer start made for it is made from it, so the same event delivered again makes no second job. */
@@ -190,6 +193,8 @@ export interface DmReply {
     cards?: ReplyCardsToSend;
     /** The person reached a reply limit (#1159): no AI was called, and the game shows the fixed card instead. */
     replyLimit?: ReplyLimitReached;
+    /** The person stopped the reply (#2346): no words and no note; only what was already saved goes. */
+    stopped?: true;
     /** The text is a Brick's fixed "what I can do" (#1995): the game shows its ideas to tap with it. */
     ideas?: boolean;
     /** What this turn did about Bricks (#1996): Bricks it made go with the text, a suggestion goes out as a card after it. */
@@ -398,6 +403,17 @@ export class DmReplyService extends BaseBehavior {
             if (this.queues.get(key) === next) this.queues.delete(key);
         }).catch(() => undefined);
         return next;
+    }
+
+    /** A reply the person stopped (#2346): the line says so, its words are dropped, and only what was already saved is sent. */
+    private async stoppedReply(botId: string, playerId: number, stopSteps: () => Promise<void>, toolSignInDelivery?: ToolSignInDelivery): Promise<DmReply> {
+        await stopSteps();
+        toolSignInDelivery?.(false);
+        const held = this.conversationMemory?.getMemory(botId, playerId);
+        const media = held?.pendingMedia?.splice(0) ?? [];
+        const artifacts = held?.pendingArtifacts?.splice(0) ?? [];
+        if (held) delete held.pendingCards;
+        return { text: '', media, stopped: true, ...(artifacts.length ? { artifacts } : {}) };
     }
 
     /** A stable negative player id per Matrix user. Map players have positive ids and tests use 999999. */
@@ -691,26 +707,27 @@ export class DmReplyService extends BaseBehavior {
         let toolSignInDelivery: ToolSignInDelivery | undefined;
         let githubAccess: GitHubAccessCard | undefined;
         // The bot's own "Show tool calls" switch (#742) decides whether this reply shows its steps line (#1545)
-        let steps: ReplySteps | undefined;
         let showSteps: boolean | undefined;
         const showStepsNow = async () => {
             // `usedReviewNotes` rides with the line: a step names what the Brick made or sent (a file made from a review's notes carries its name), so the chat holds it to the same room check
-            if (steps && hooks.onSteps) await hooks.onSteps(steps.field(), steps.text(), usedReviewNotes);
+            if (progress.steps && hooks.onSteps) await hooks.onSteps(progress.steps.field(), progress.steps.text(), usedReviewNotes);
         };
+        // What the line says while no call runs: thinking, or how far a file written in parts has got (#2346)
+        const progress = new ReplyProgress(() => void showStepsNow().catch(() => undefined));
         // The App the person just connected is the first thing the line says, shown whatever the bot's tool-calls switch says
         // (it is what they did, not a call the bot made), as in the mock: "Connected Google Calendar · Used Find Events"
         if (hooks.connectedApp && hooks.onSteps) {
             const id = `app-connected-${hooks.connectedApp.app}`;
-            steps = new ReplySteps();
-            steps.start([{ id, doing: `Connecting ${hooks.connectedApp.name}`, done: `Connected ${hooks.connectedApp.name}`, group: id }]);
-            steps.finish([{ id, ok: true }]);
+            progress.line().start([{ id, doing: `Connecting ${hooks.connectedApp.name}`, done: `Connected ${hooks.connectedApp.name}`, group: id }]);
+            progress.line().finish([{ id, ok: true }]);
             await showStepsNow();
         }
         // The system-note marker goes to every model call of this turn, a retry for repetition included
         const turnInstructions = hooks.note ? `${chatInstructions}${SYSTEM_NOTE_TURN}` : chatInstructions;
-        const stopSteps = async () => {
-            if (!steps) return;
-            steps.stop();
+        const stopSteps = async (byPerson = false) => {
+            progress.close();
+            if (!progress.steps) return;
+            progress.steps.stop(Date.now(), byPerson);
             await showStepsNow();
         };
 
@@ -726,13 +743,21 @@ export class DmReplyService extends BaseBehavior {
                 context,
                 undefined,
                 this.adminApiService ?? undefined,
-                undefined,
+                hooks.signal,
                 images.length ? images : undefined,
                 'dm',
                 config.toolTimeoutSeconds,
                 config.roomUrl,
                 peopleInRoom
             )) {
+                if (chunk.thinking) {
+                    progress.thinking();
+                    continue;
+                }
+                if (chunk.build) {
+                    progress.build(chunk.build);
+                    continue;
+                }
                 if (chunk.reset || chunk.toolSteps?.length) {
                     // The model said something before calling tools: in a bubble that stays as its own bubble. Calls that
                     // only began (their arguments are still coming in) say it now too, so the chat shows the work from the
@@ -741,17 +766,15 @@ export class DmReplyService extends BaseBehavior {
                     if (interim) await hooks.onInterimMessage?.(interim, usedReviewNotes);
                     if (chunk.toolSteps?.length) {
                         showSteps ??= await this.shouldShowToolCalls(botId);
-                        if (showSteps) {
-                            steps ??= new ReplySteps();
-                            steps.start(chunk.toolSteps);
-                            await showStepsNow();
-                        }
+                        const waited = progress.moved();
+                        if (showSteps) progress.line().start(chunk.toolSteps);
+                        if (showSteps || waited) await showStepsNow();
                     }
                     fullMessage = '';
                     continue;
                 }
                 if (chunk.toolStepResults) {
-                    if (steps?.finish(chunk.toolStepResults)) await showStepsNow();
+                    if (progress.steps?.finish(chunk.toolStepResults)) await showStepsNow();
                     continue;
                 }
                 if (chunk.usedReviewNotes) {
@@ -774,7 +797,10 @@ export class DmReplyService extends BaseBehavior {
                     toolSignInDelivery?.(false);
                     return { text: '', media: [], replyLimit: chunk.replyLimit };
                 }
-                if (chunk.content) fullMessage = appendStreamedChunk(fullMessage, chunk.content);
+                if (chunk.content) {
+                    fullMessage = appendStreamedChunk(fullMessage, chunk.content);
+                    if (progress.moved()) await showStepsNow();
+                }
                 if (chunk.metadata?.tokensUsed) tokensUsed = chunk.metadata.tokensUsed;
                 if (chunk.metadata?.latency) latency = chunk.metadata.latency;
                 if (chunk.metadata?.promptTokens) promptTokens = chunk.metadata.promptTokens;
@@ -785,11 +811,14 @@ export class DmReplyService extends BaseBehavior {
             }
         } catch (error) {
             console.error(`[DmReplyService] AI error for bot ${botId}:`, error);
+            if (hooks.signal?.aborted) return this.stoppedReply(botId, playerId, () => stopSteps(true), toolSignInDelivery);
             await stopSteps();
             // The reply failed before the card could go with it: it is shown at a later reply
             toolSignInDelivery?.(false);
             return { text: '', media: [], failed: true, ...this.keyFailureField(botId, playerId) };
         }
+        progress.close();
+        if (hooks.signal?.aborted) return this.stoppedReply(botId, playerId, () => stopSteps(true), toolSignInDelivery);
         if (providerFailed) {
             console.error(`[DmReplyService] AI provider failed for bot ${botId}; the answer so far is dropped`);
             await stopSteps();
@@ -918,8 +947,8 @@ export class DmReplyService extends BaseBehavior {
         };
 
         // The line folds into its summary as the answer arrives
-        if (steps) {
-            steps.end();
+        if (progress.steps) {
+            progress.steps.end();
             await showStepsNow();
         }
 

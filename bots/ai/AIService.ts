@@ -2589,6 +2589,7 @@ export class AIService {
                         streamCompleted = false;
                         break;
                     }
+                    if (chunk.thinking) yield { content: '', done: false, thinking: true };
                     // Collect tool calls first (before yielding content)
                     // Tool calls may be streamed with partial arguments, so we need to accumulate them by ID
                     if (chunk.toolCalls && chunk.toolCalls.length > 0) {
@@ -3168,6 +3169,7 @@ export class AIService {
                                         // The behavior forwards these to the frontend as they arrive.
                                         yield {content: resultChunk.content, done: false, metadata: undefined};
                                     }
+                                    if (resultChunk.thinking) yield { content: '', done: false, thinking: true };
                                     // Handle tool calls from follow-up response (multi-round tool calling)
                                     if (resultChunk.toolCalls && resultChunk.toolCalls.length > 0) {
                                         if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {

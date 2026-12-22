@@ -174,6 +174,7 @@ export class LMStudioProvider implements AIProvider {
         let responseModel = '';
         let streamEnded = false;
         let finishReason: string | undefined;
+        let thought = false;
         const timeout = config.settings?.timeout || this.DEFAULT_TIMEOUT;
         let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
         let timeoutId: ReturnType<typeof setTimeout> | undefined;
@@ -270,6 +271,12 @@ export class LMStudioProvider implements AIProvider {
                             // Track response model
                             if (json.model) {
                                 responseModel = json.model;
+                            }
+
+                            // Said once a call, never with what was thought (#2346)
+                            if (!thought && (delta?.reasoning_content || delta?.reasoning)) {
+                                thought = true;
+                                yield {content: '', done: false, thinking: true};
                             }
 
                             // YIELD directly per-chunk with event-loop yield so the frontend

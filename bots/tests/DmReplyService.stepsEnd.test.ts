@@ -401,3 +401,21 @@ describe('the steps line and a review\'s notes (CodeRabbit round 11)', () => {
         expect([...(dm2 as any).playerIds.values()].some((id: number) => memory2.holdsReviewWords(BOT, id))).toBe(true);
     });
 });
+
+describe('a reply the person stopped (#2346)', () => {
+    it.each([
+        ['that ends quietly', async function* (stopper: AbortController): AsyncGenerator<Chunk> { yield { content: 'Half an ans', done: false }; stopper.abort(); }],
+        ['whose provider call throws', async function* (stopper: AbortController): AsyncGenerator<Chunk> { stopper.abort(); throw new Error('aborted'); }],
+    ])('says nothing more, for one %s', async (_name, stream) => {
+        vi.spyOn(console, 'error').mockImplementation(() => undefined);
+        const stopper = new AbortController();
+        const dm = await service(async function* () {
+            yield { content: '', done: false, toolSteps: [start] };
+            yield* stream(stopper);
+        });
+        const fields: StepsField[] = [];
+        const reply = await (dm as any).replyNow(BOT, person, 'hello', [], { roomId: '!room', signal: stopper.signal, onSteps: async (field: StepsField) => void fields.push(JSON.parse(JSON.stringify(field))) });
+        expect(reply).toEqual({ text: '', media: [], stopped: true });
+        expect(fields.at(-1)).toMatchObject({ state: 'stopped', byPerson: true });
+    });
+});

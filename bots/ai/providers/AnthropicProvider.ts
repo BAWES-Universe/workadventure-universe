@@ -446,6 +446,8 @@ export class AnthropicProvider implements AIProvider {
                         }
                         case 'content_block_start': {
                             const block: ClaudeContentBlock | undefined = event.content_block;
+                            // The chat shows that the model is thinking, never what it thinks (#2346)
+                            if (block?.type === 'thinking' || block?.type === 'redacted_thinking') yield { content: '', done: false, thinking: true };
                             if (block?.type === 'tool_use') {
                                 toolBlocks.set(event.index, { id: block.id || '', name: block.name || '', json: '' });
                                 // The call has begun though its arguments are not written yet (a whole page can take a minute): say

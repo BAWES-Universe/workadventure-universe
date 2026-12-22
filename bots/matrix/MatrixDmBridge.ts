@@ -129,6 +129,8 @@ export const APP_OFFER_KEY = 'universe.app_offer';
  * Brick carries on with what they asked, and then says what it may do with it. No message of the person's goes with it.
  */
 export const APP_CONNECTED_EVENT = 'universe.app_connected';
+/** The person tapped Stop on the line of the reply being made for them (#2346). */
+export const STOP_EVENT = 'universe.stop';
 /** On the synthesized message that carries a Brick on after an App was connected: `{ app, name }` (never sent by a person). */
 export const APP_CONNECTED_KEY = 'universe.app_connected';
 
@@ -750,6 +752,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
     private handledEvents = new Set<string>();
     /** Joined members per room, kept current from membership events so a reply needs no extra homeserver call. */
     private roomMembers = new Map<string, Set<string>>();
+    /** The newest reply being made for each person in each room, so Stop (#2346) can reach it. */
+    private stoppable = new Map<string, AbortController>();
     /**
      * By room: the looks at who is in it that wait for the homeserver. Each one is given the joins and leaves that arrive meanwhile, so an
      * answer read before them never undoes them (a third person who joined is still counted).
@@ -867,6 +871,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
             await this.onTap(event, hooks);
             return;
         }
+        // Stop was acted on as the event arrived (`seen`), ahead of the reply it stops
+        if (event.type === STOP_EVENT) return;
         if (event.type === APP_CONNECTED_EVENT) {
             await this.onAppConnected(event, hooks);
         }
@@ -2263,6 +2269,11 @@ export class MatrixDmBridge implements MatrixEventHandler {
      * one leaving is still taken as there, which can only keep a card back. Never throws.
      */
     seen(event: MatrixEvent): void {
+        // Stop can't wait its turn behind the reply it stops (#2346): only the sender's own reply in that room, so nothing else is asked
+        if (event.type === STOP_EVENT) {
+            this.stoppable.get(`${event.room_id}|${event.sender}`)?.abort();
+            return;
+        }
         if (event.type !== 'm.room.member' || typeof event.state_key !== 'string' || event.content?.membership !== 'join') return;
         this.roomMembers.get(event.room_id)?.add(event.state_key);
         for (const look of this.memberLooks.get(event.room_id) ?? []) look.set(event.state_key, true);
@@ -2910,7 +2921,12 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 throw error;
             }
             paidBegun = true;
+            // Stop (#2346) reaches this reply while it is being made
+            const stopper = new AbortController();
+            const stopKey = `${event.room_id}|${person.matrixUserId}`;
+            this.stoppable.set(stopKey, stopper);
             const reply = await this.deps.reply(botId, person, text, attachments, {
+                signal: stopper.signal,
                 roomId: event.room_id,
                 ...(event.event_id ? { eventId: event.event_id } : {}),
                 // The moment of consent a start key carries (GPT's seventh and eighth notes, A2): the event's own time, and nothing else. An event with no time of its own, or one kept for a
@@ -2962,6 +2978,9 @@ export class MatrixDmBridge implements MatrixEventHandler {
                     if (typing) startTyping();
                     return stepsSent;
                 },
+            }).finally(() => {
+                // Only while this reply is being made: a later one has its own, and a finished one has nothing to stop
+                if (this.stoppable.get(stopKey) === stopper) this.stoppable.delete(stopKey);
             });
             // The Reconnect card for a manager (#1819): a notice after the reply. Its text is made first, and the room is checked
             // right before it goes: a third person who joined meanwhile must not read App names meant for the manager. How the
@@ -3006,6 +3025,11 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 answered = true;
                 // The card is their answer: the link to it is the proof a server that takes this event over reads (G2)
                 if (typeof limitEvent === 'string' && limitEvent) await hooks?.answered?.(limitEvent);
+                return;
+            }
+            // Stopped by the person with nothing saved to send: that is what they asked, so nothing is said and it is not asked again
+            if (reply?.stopped && !reply.media.length && !reply.artifacts?.length) {
+                answered = true;
                 return;
             }
             // No reply at all means the bot couldn't be set up to answer (no AI service here), and an empty one leaves the

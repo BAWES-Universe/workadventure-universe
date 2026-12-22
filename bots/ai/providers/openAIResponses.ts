@@ -211,6 +211,8 @@ export async function* responsesStream(
                 }
                 break;
             case 'response.output_item.added':
+                // The chat shows that the model is thinking, never what it thinks (#2346)
+                if (event.item?.type === 'reasoning') yield { content: '', done: false, thinking: true };
                 if (isCall(event.item)) {
                     // A second announcement of another call at the same place is a conflict. Keep what is stored: nothing is replaced.
                     if ([items.get(index), started.get(index)].some(earlier => earlier && !sameCall(earlier, event.item))) conflict = true;
