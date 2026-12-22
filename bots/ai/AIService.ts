@@ -7015,7 +7015,7 @@ ${toolsOffClosing()}`;
         const admin = adminApiService ?? this.adminApiService;
         if (!memory?.userUuid || !botId || !admin) return { success: false, error: 'A room cannot be shown here. Answer in words.' };
         const query = typeof args.query === 'string' ? args.query.slice(0, 200) : '';
-        const places = await admin.findPlaces(botId, memory.userUuid, { query });
+        const places = await admin.findPlaces(botId, memory.userUuid, { query, signedIn: memory.isGuest === false });
         if (!places) return { success: false, error: 'Rooms cannot be looked up right now. Say so, without naming a room you did not look up.' };
         const chosen = chooseRoom(places, query);
         if (chosen.show) {

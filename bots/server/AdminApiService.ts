@@ -1774,12 +1774,13 @@ export class AdminApiService {
 
     /**
      * The rooms this person may enter that match `query` (or the one at `roomUrl`), for their Brick's room card. Undefined when Orbit
-     * cannot say (an older Orbit, or a lookup that failed): no room is shown then.
+     * cannot say (an older Orbit, or a lookup that failed): no room is shown then. Without `signedIn` Orbit answers as to a guest.
      */
-    async findPlaces(botId: string, userId: string, ask: { query?: string; roomUrl?: string }): Promise<PlaceView[] | undefined> {
+    async findPlaces(botId: string, userId: string, ask: { query?: string; roomUrl?: string; signedIn: boolean }): Promise<PlaceView[] | undefined> {
         try {
             const response = await this.brickCall<{ places?: PlaceView[] }>('get', `api/bots/${encodeURIComponent(botId)}/places`, undefined, {
                 userId,
+                ...(ask.signedIn ? { signedIn: 'true' } : {}),
                 ...(ask.query !== undefined ? { q: ask.query } : {}),
                 ...(ask.roomUrl ? { roomUrl: ask.roomUrl } : {}),
             });

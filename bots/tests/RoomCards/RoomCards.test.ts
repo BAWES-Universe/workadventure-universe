@@ -3,6 +3,7 @@
  * Universe without the words ever waiting for it.
  */
 import { describe, expect, it, vi } from 'vitest';
+import { AdminApiService } from '../../server/AdminApiService';
 import { chooseRoom } from '../../ai/RoomCards';
 import { RETRY_AFTER_MS, ROOM_PICTURE_SIDE_PX, RoomPictures } from '../../services/RoomPictures';
 import type { PlaceView } from '../../server/AdminApiService';
@@ -79,5 +80,16 @@ describe('copying a room picture', () => {
             vi.useRealTimers();
             warn.mockRestore();
         }
+    });
+});
+
+describe('asking Orbit for rooms', () => {
+    it('says a person is signed in only when they are, so a guest or an id alone gets public rooms', async () => {
+        const call = vi.fn(async (..._args: unknown[]) => ({ data: { places: [] } }));
+        const ask = (signedIn: boolean) => AdminApiService.prototype.findPlaces.call({ brickCall: call } as unknown as AdminApiService, 'b1', 'u1', { query: 'lounge', signedIn });
+        await ask(true);
+        await ask(false);
+        expect(call.mock.calls[0][3]).toEqual({ userId: 'u1', signedIn: 'true', q: 'lounge' });
+        expect(call.mock.calls[1][3]).toEqual({ userId: 'u1', q: 'lounge' });
     });
 });

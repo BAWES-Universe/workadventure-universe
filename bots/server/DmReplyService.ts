@@ -1013,7 +1013,7 @@ export class DmReplyService extends BaseBehavior {
             pendingRoom || this.isInBotRoom(botId, person.uuid)
                 ? undefined
                 : await this.roomLinkFor(config.roomUrl, replyText, askedForRoom, `${botId}:${person.matrixUserId}`);
-        const roomLink = pendingRoom && replyText.trim() ? this.placeLink(pendingRoom) : ownRoomLink && (await this.withRoomPicture(ownRoomLink, botId, person.uuid));
+        const roomLink = pendingRoom && replyText.trim() ? this.placeLink(pendingRoom) : ownRoomLink && (await this.withRoomPicture(ownRoomLink, botId, person));
         // Each file the tools made goes on this person's list once it reached them, with the tool that made it
         const mediaSent = (item: PendingMedia) => {
             const admin = this.adminApiService;
@@ -1176,8 +1176,8 @@ export class DmReplyService extends BaseBehavior {
      * The bot's own room card with its picture, only for a person who may enter the room (Orbit says). The words never wait for a copy:
      * one not made yet is made now for the next card.
      */
-    private async withRoomPicture(link: DmRoomLink, botId: string, userId: string): Promise<DmRoomLink> {
-        const [place] = (await this.adminApiService?.findPlaces?.(botId, userId, { roomUrl: link.url })) ?? [];
+    private async withRoomPicture(link: DmRoomLink, botId: string, person: { uuid: string; isGuest: boolean }): Promise<DmRoomLink> {
+        const [place] = (await this.adminApiService?.findPlaces?.(botId, person.uuid, { roomUrl: link.url, signedIn: !person.isGuest })) ?? [];
         if (!place?.pictureUrl) return link;
         const picture = roomPictures.ready(place.pictureUrl);
         if (picture) return { ...link, picture };
