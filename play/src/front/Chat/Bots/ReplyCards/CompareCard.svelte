@@ -79,6 +79,8 @@
                                     : $LL.chat.replyCards.linkLabelNoShop({ title: column.title })}
                                 ><bdi>{column.title}</bdi></a
                             >
+                            <!-- Where the name leads, as the narrow layout shows it: both are words the reply chose -->
+                            <span class="site"><bdi dir="ltr">{site}</bdi></span>
                         {:else}
                             <bdi>{column.title}</bdi>
                         {/if}
@@ -188,6 +190,10 @@
     }
     th.name {
         font-weight: 700;
+    }
+    th.name .site {
+        display: block;
+        font-weight: 400;
     }
     /* A narrow card (a phone) has no room for columns: each fact is read in turn */
     .stacked {

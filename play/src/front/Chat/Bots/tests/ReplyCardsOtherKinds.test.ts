@@ -105,6 +105,12 @@ describe("the other reply cards", () => {
     }
     const text = () => target.textContent?.replace(/\s+/g, " ") ?? "";
 
+    it("shows where each name leads in the compare table, not only for the pick", async () => {
+        await draw(compare);
+        const sites = Array.from(target.querySelectorAll("table th.name .site"), (site) => site.textContent);
+        expect(sites).toEqual(["lumo-store.example", "atelier-home.example"]);
+    });
+
     it("draws a compare and sends the preference for the pick, once", async () => {
         await draw(compare);
         expect(target.querySelector('[data-testid="replyCardCompare"]')).not.toBeNull();
