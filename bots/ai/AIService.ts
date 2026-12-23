@@ -5405,6 +5405,14 @@ ${toolsOffClosing()}`;
      * are used up. Every model call is its own usage row on the task channel under the run's id, so what a run costs is on the books call by
      * call. `permit` is asked before every model call and every tool: a run that was paused, finished, deleted or changed stops there.
      */
+    /** Whether the reply limits (#1159) let this person have one more from this Brick, asked the way a chat reply asks. */
+    async replyAllowed(botId: string, providerId: string, userId: string): Promise<boolean> {
+        const resolved = await this.resolveProvider(providerId, botId, this.brickAsk(botId, userId));
+        if (resolved.resting) return false;
+        const allowance = await this.adminApiService?.checkReplyAllowance?.(botId, { userId, source: resolved.source });
+        return !(allowance && 'limit' in allowance);
+    }
+
     async runBrickTask(opts: {
         botId: string;
         providerId: string;
@@ -5416,7 +5424,8 @@ ${toolsOffClosing()}`;
         permit: () => Promise<boolean>;
         runTool: (name: string, args: Record<string, unknown>) => Promise<string>;
         final: string;
-        usage: { runId: string; attempt: number; userId?: string };
+        /** `channel: 'dm'`: something the person asked for just now (a handover note): counted as a chat reply, not as a task's run. */
+        usage: { runId: string; attempt: number; userId?: string; channel?: 'dm' };
     }): Promise<{ ended: 'final' | 'no_tool' | 'steps' | 'not_permitted' | 'resting' | 'failed'; error?: string; status?: number; refusal?: string }> {
         const resolved = await this.resolveProvider(opts.providerId, opts.botId);
         if (resolved.resting) return { ended: 'resting' };
@@ -5477,7 +5486,9 @@ ${toolsOffClosing()}`;
                     error: errored,
                 },
                 ledger.summary(),
-                { channel: 'task', runId: opts.usage.runId, eventId: `${opts.usage.attempt}.${round}`, ...(opts.usage.userId ? { userId: opts.usage.userId } : {}) }
+                opts.usage.channel === 'dm'
+                    ? { channel: 'dm', ...(opts.usage.userId ? { userId: opts.usage.userId } : {}) }
+                    : { channel: 'task', runId: opts.usage.runId, eventId: `${opts.usage.attempt}.${round}`, ...(opts.usage.userId ? { userId: opts.usage.userId } : {}) }
             );
             if (errored) {
                 return {

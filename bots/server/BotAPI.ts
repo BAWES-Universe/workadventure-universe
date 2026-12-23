@@ -2,6 +2,7 @@
  * BotAPI - REST API server for bot CRUD operations
  */
 
+import type { HandoverWriter } from './BrickHandover';
 import express, { type Request, type Response, type NextFunction } from 'express';
 import { timingSafeEqual } from 'crypto';
 import type { IncomingMessage } from 'http';
@@ -279,6 +280,8 @@ export interface BotAPIOptions {
     carryCopy?: (guestId: string, userUuid: string) => CarryCopy | null;
     /** What answers a guest in their Brick (game #1997). Left out, it is built from the bot server's own parts the first time it is asked for; null: off. */
     guestBrick?: GuestBrickService | null;
+    /** The handover note a Brick writes before it is deleted (universe-ux #145). Left out, not offered. */
+    handover?: Pick<HandoverWriter, 'draft'>;
     /** "Hear this voice say hello" on the bot page (#1852). Left out, it is built from the bot server's own parts the first time it is asked for; null: not available. */
     voiceHello?: VoiceHello | null;
 }
@@ -330,6 +333,7 @@ export class BotAPI {
     /** Per person, how many Brick changes they told in the current minute. */
     private brickChangedCounts = new Map<string, { count: number; since: number }>();
     private voiceHelloOption: BotAPIOptions['voiceHello'];
+    private handover: BotAPIOptions['handover'];
     private guestBrickOption: BotAPIOptions['guestBrick'];
     private carryCopyOption: BotAPIOptions['carryCopy'];
 
@@ -353,6 +357,7 @@ export class BotAPI {
         this.carryGuestChat = options.carryGuestChat;
         this.carryBrick = options.carryBrick;
         this.voiceHelloOption = options.voiceHello;
+        this.handover = options.handover;
         this.guestBrickOption = options.guestBrick;
         this.carryCopyOption = options.carryCopy;
 
@@ -1328,6 +1333,30 @@ export class BotAPI {
             } catch (error) {
                 console.error(`[BotAPI] Error keeping "Not now" for bot ${botId}:`, error);
                 res.status(502).json({ error: 'Could not keep that' });
+            }
+        });
+
+        // "Read it" before a Brick is deleted (universe-ux #145): a draft of its handover, for its owner only. Nothing is kept here
+        // or in Orbit until they tick lines and save them from their own session.
+        this.app.post('/api/bots/:botId/handover', requireSession, async (req: BotAPIRequest, res: Response) => {
+            const { botId } = req.params;
+            if (!/^[A-Za-z0-9_-]{1,64}$/.test(botId) || !req.sessionUuid) {
+                res.status(400).json({ error: 'Not a Brick id' });
+                return;
+            }
+            if (!this.handover) {
+                res.status(404).json({ error: 'Not available here' });
+                return;
+            }
+            try {
+                const answer = await this.handover.draft(botId, req.sessionUuid);
+                if (answer === 'not_theirs') res.status(404).json({ error: 'Brick not found' });
+                else if (answer === 'limit') res.status(429).json({ error: 'No replies left for now' });
+                else if (answer === 'failed') res.status(502).json({ error: 'Could not write it' });
+                else res.json(answer);
+            } catch (error) {
+                console.error(`[BotAPI] Error writing the handover of bot ${botId}:`, error instanceof Error ? error.message : 'unknown');
+                res.status(502).json({ error: 'Could not write it' });
             }
         });
 
