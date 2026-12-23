@@ -128,6 +128,47 @@ it('requires an actual second read of that invoice from that App before announci
     expect(await model.run(run(), async () => true)).toMatchObject({ result: { kind: 'tell', records: { raised: [bill] } } });
 });
 
+it.each([
+    ['unpaid', 'due'],
+    ['overdue', 'failed'],
+    ['bill', 'unpaid'],
+])('keeps what the model wrote when the App only has another word for owed, and keeps the App’s word: %s, %s', (said, app) => {
+    const row = { invoice_id: news.ref, status: app, date: at };
+    const result = decide({ ...proposed, raised: [{ ...news, state: said }], message: 'Zain, 40 KWD. Pay by Thursday.' }, run(), [JSON.stringify([row])]);
+    expect(result).toMatchObject({ kind: 'tell', message: 'Zain, 40 KWD. Pay by Thursday.', records: { raised: [{ ...news, state: app }] } });
+});
+
+it.each(['overdue', 'declined', 'past_due', 'outstanding'])('takes a later receipt over a word for owed: %s', (said) => {
+    const receipt = { invoice_id: news.ref, status: 'paid', date: dueAt };
+    const result = decide({ ...proposed, raised: [{ ...news, state: said }], message: 'This bill is not paid.' }, run(), [JSON.stringify([receipt])]);
+    expect(result).toMatchObject({ message: 'A later receipt shows the payment was settled.', records: { raised: [{ ...news, state: 'paid' }] } });
+});
+
+it.each(['refunded', 'disputed', 'overdue', 'declined'])('never lets an older paid row speak over a newer one that says %s', (newer) => {
+    const rows = [{ invoice_id: old.ref, status: 'paid', date: at }, { invoice_id: old.ref, status: newer, date: dueAt }];
+    const told = run({ checkpoint: checkpoint({ ...prior, state: 'paid', toldState: 'paid' }) });
+    for (const check of [run(), told]) {
+        const result = decide({ ...proposed, raised: [{ ...old, state: newer }], message: 'Zain: ' + newer + '.' }, check, [JSON.stringify(rows)]);
+        expect(result).toMatchObject({ kind: 'tell', message: 'Zain: ' + newer + '.', records: { raised: [{ ...old, state: newer }] } });
+    }
+});
+
+it('leaves a word that is not about money alone, even beside a paid row', () => {
+    const order = { invoice_id: news.ref, status: 'paid', date: at };
+    const result = decide({ ...proposed, raised: [{ ...news, state: 'new' }], message: 'A new order came in.' }, run(), [JSON.stringify([order])]);
+    expect(result).toMatchObject({ kind: 'tell', message: 'A new order came in.', records: { raised: [{ ...news, state: 'new' }] } });
+});
+
+it.each([
+    ['failed', 'unpaid'],
+    ['due', 'unpaid'],
+    ['paid', 'settled'],
+])('stays quiet about what was told as %s when the model now says %s and the App has not changed', (told, said) => {
+    const row = { invoice_id: old.ref, status: told, date: at };
+    const check = run({ checkpoint: checkpoint({ ...prior, state: told, toldState: told }) });
+    expect(decide({ ...proposed, raised: [{ ...old, state: said }] }, check, [JSON.stringify([row])])).toMatchObject({ kind: 'nothing_new' });
+});
+
 it('does not take a partial empty receipt search for a lookup that found no later receipt', async () => {
     const bill = { ...news, state: 'failed' };
     const finish = { ...proposed, raised: [bill] };

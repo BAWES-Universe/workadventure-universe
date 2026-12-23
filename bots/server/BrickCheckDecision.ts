@@ -47,6 +47,10 @@ function displayFor(args: Record<string, unknown>) {
     return { display, crossing };
 }
 
+/** Money owed, paid or taken back. Another word for the same one is no change, and what the model wrote about it stands. */
+const side = (state: string | undefined) => (state === 'paid' || state === 'settled' ? 'done' : state === 'reversed' ? 'reversed' : 'owed');
+const moved = (from: string | undefined, to: string | undefined) => side(from) !== side(to);
+
 function changeLine(one: RaisedRef): string {
     if (one.state === 'paid' || one.state === 'settled') return 'A later receipt shows the payment was settled.';
     if (one.state === 'reversed') return 'The payment was reversed.';
@@ -97,14 +101,14 @@ export function decideCheck(run: DueRun, result: TaskResult, reads: CheckReads, 
         const label = display.get(keyOf(original));
         if (label) labels.set(key, label);
         // A more recent receipt can supersede even an item the model left in held.
-        if (actual.state !== original.state) {
+        if (moved(original.state, actual.state)) {
             labels.set(key, { name: 'Payment', detail: changeLine(actual) });
             edit = true;
         }
         if (isRepeat(checkpoint, actual)) {
             held.set(key, actual);
             if (named.includes(original)) edit = true;
-        } else if (named.includes(original) || actual.state !== original.state || checkpoint?.told.some((old) => keyOf(old) === key && old.toldState && old.state !== actual.state)) {
+        } else if (named.includes(original) || moved(original.state, actual.state) || checkpoint?.told.some((old) => keyOf(old) === key && old.toldState && old.state !== actual.state)) {
             if (!named.includes(original)) edit = true;
             fresh.set(key, actual);
         }

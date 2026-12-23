@@ -598,6 +598,16 @@ describe('the model of a check', () => {
         expect(readPage).toHaveBeenCalledWith('brick-1', 'https://example.com');
     });
 
+    it('never says nothing new when the last step left something unread', async () => {
+        const { runner } = modelWith(async (opts) => {
+            await opts.runTool(READ_PAGE_TOOL, { url: 'https://example.com' });
+            opts.skipped();
+            await opts.runTool(FINISH_CHECK_TOOL, { result: 'nothing_new' });
+            return { ended: 'final' };
+        });
+        expect(await runner.run(run(), async () => true)).not.toMatchObject({ result: { kind: 'nothing_new' } });
+    });
+
     it('gives a web page the room a chat reply has, and says when it cut it', async () => {
         const sentence = 'Price list. ';
         for (const [length, cut] of [[60_000, false], [200_000, true]] as const) {
@@ -825,7 +835,6 @@ describe('each model call of a run is on the books, one row each, under the run�
             [
                 { content: '', done: false, toolCalls: [{ id: 'c1', name: 'finish_check', arguments: '{"result":"tell_them","message":"Price dropped"}' }] },
                 { content: '', done: false, toolCalls: [{ id: 'c2', name: 'finish_check', arguments: '{"result":"nothing_new"}' }] },
-                { content: '', done: false, toolCalls: [{ id: 'c3', name: 'read_web_page', arguments: '{}' }] },
                 done(100),
             ],
         ]);
@@ -899,5 +908,20 @@ describe('a run Orbit gave up on with no report is told once', () => {
         const refused = setUp([], result({ kind: 'unsure' }), { failed: [failedNotice()], say: async () => ({ ok: false, reason: 'not_allowed' }) });
         await refused.runner.tick();
         expect(refused.api.keepTold).toHaveBeenCalledWith('run-77');
+    });
+});
+
+describe('the number of steps a check may take', () => {
+    const base = { runId: 'r', itemId: 'i', brickId: 'b', userId: 'u', kind: 'watch', words: 'w', timeZone: 'UTC', dueAt: '2026-11-15T06:00:00Z', attempt: 1 };
+
+    it('is Orbit’s number when it sends a usable one, and the bot server’s own otherwise', async () => {
+        expect(dueRunOf({ ...base, maxRounds: 20 })?.maxRounds).toBe(20);
+        for (const maxRounds of [undefined, 1, 101, 2.5, '20']) expect(dueRunOf({ ...base, maxRounds })).not.toHaveProperty('maxRounds');
+        const brick: TaskBrick = { name: 'Brick', instructions: 'You are Brick.', providerId: 'universe-ai', deleted: false };
+        for (const [given, used] of [[20, 20], [undefined, 8]] as const) {
+            const runBrickTask = vi.fn(async (_opts: { maxSteps: number }) => ({ ended: 'no_tool' as const }));
+            await new ModelTaskRunner({ ai: { runBrickTask } as never, brick: async () => brick, readPage: async () => ({}) }).run(run(given ? { maxRounds: given } : {}), async () => true);
+            expect(runBrickTask.mock.calls[0][0].maxSteps).toBe(used);
+        }
     });
 });

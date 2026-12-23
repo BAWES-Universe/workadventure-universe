@@ -4,6 +4,10 @@ import { onlySeen, refOf, type RaisedRef } from './BrickCheckRecords';
 /** Same scratch-space bound as the original tell-once guard. An overflow makes the read partial. */
 const SEEN_MAX = 600_000;
 type Payment = { at: number; state: string };
+/** The words for money owed or a payment that did not go through, as a model may put it. */
+const OWED = ['bill', 'unpaid', 'due', 'payment_failed', 'failed', 'overdue', 'past_due', 'outstanding', 'declined', 'payment_declined'];
+/** The words of an App's row that say where the money stands. */
+const KNOWN = ['paid', 'settled', 'reversed', 'failed', 'unpaid', 'due'];
 type Read = { source?: string; ids: Set<string>; payments: Map<string, Payment>; lookup: string; complete: boolean };
 const ID_FIELD = /^(?:id|ids|ref|uid|(?:invoice|payment|transaction|thread|message|resource|order|alert|event|record|item|issue|task|ticket|external)_?(?:id|ids|ref|number))$/i;
 
@@ -41,7 +45,7 @@ function inspect(text: string, { ids, payments }: Read): 'ok' | 'partial' | 'fai
         const ref = row.invoiceId ?? row.invoice_id ?? row.paymentId ?? row.payment_id ?? row.id;
         const date = row.timestamp ?? row.created_at ?? row.date ?? row.at;
         const state = row.payment_status ?? row.status ?? row.state;
-        if (typeof ref !== 'string' || typeof date !== 'string' || typeof state !== 'string' || !['paid', 'settled', 'reversed', 'failed', 'unpaid', 'due'].includes(state)) continue;
+        if (typeof ref !== 'string' || typeof date !== 'string' || typeof state !== 'string') continue;
         const at = Date.parse(date);
         if (Number.isFinite(at) && at > (payments.get(ref)?.at ?? -Infinity)) payments.set(ref, { at, state });
     }
@@ -87,7 +91,9 @@ export class CheckReads {
                 const payment = read.payments.get(actual.ref);
                 if (payment && (!latest || payment.at > latest.at)) latest = payment;
             }
-            if (latest && actual.state && ['bill', 'payment_failed', 'failed', 'unpaid', 'due', 'paid', 'settled', 'reversed'].includes(actual.state)) actual.state = latest.state;
+            // The newest dated row decides, when its word and the model's are both about money. A newer word not known here (a refund, a
+            // dispute) leaves the model's: an older row must never speak over it
+            if (latest && KNOWN.includes(latest.state) && actual.state && (OWED.includes(actual.state) || KNOWN.includes(actual.state))) actual.state = latest.state;
             return [{ original, actual }];
         });
     }
