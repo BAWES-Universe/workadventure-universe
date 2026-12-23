@@ -76,6 +76,46 @@ describe('a note on an own speech server', () => {
         expect(await failed(worker([200, { text: 'one' }], [502, { error: 'provider', status: 500 }]).fetcher, speech(90))).toEqual({ status: 500, charged: 'yes' });
     });
 
+    it('is decoded up to the longest note as it is now, not as the server was started with', async () => {
+        const args: string[][] = [];
+        const run = async (_command: string, given: string[]) => {
+            args.push(given);
+            return { code: 0, stdout: new Uint8Array(20 * SECOND), stderr: '' };
+        };
+        const length = new NoteLength({ maxSeconds: 10, maxBytes: 1_000_000, run, prlimitPath: null });
+        const t = worker([200, { text: 'all of it' }]);
+        const hearer = new OwnServerNotes({ hearUrl: 'http://worker/hear', secret: 's', length, longestSeconds: async () => 600, fetcher: t.fetcher });
+        expect(await hearer.hear(SETTINGS, clip)).toMatchObject({ text: 'all of it', seconds: 20 });
+        expect(args[0][args[0].indexOf('-t') + 1]).toBe('602');
+    });
+
+    it('is never passed off as heard whole when it runs past the longest note', async () => {
+        const run = async () => ({ code: 0, stdout: new Uint8Array(12 * SECOND), stderr: '' });
+        const length = new NoteLength({ maxSeconds: 10, maxBytes: 1_000_000, run, prlimitPath: null });
+        expect(await length.muLaw(clip.bytes)).toBeNull();
+        expect((await length.muLaw(clip.bytes, 60))?.length).toBe(12 * SECOND);
+    });
+
+    it('ends inside the two minutes Orbit holds its hearing for, saying it was not heard', async () => {
+        const waits: number[] = [];
+        vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => {
+            waits.push(ms);
+            return new AbortController().signal;
+        });
+        let now = 0;
+        vi.spyOn(Date, 'now').mockImplementation(() => now);
+        const fetcher = vi.fn(async () => {
+            now += 50_000;
+            return new Response(JSON.stringify({ text: 'x' }), { status: 200 });
+        });
+        const error = (await notes(speech(200), fetcher as unknown as typeof fetch).hear(SETTINGS, clip).catch((caught: unknown) => caught)) as HearingError;
+        // Each piece is waited for only as long as is left, and no piece is sent once nothing is
+        expect(waits).toEqual([expect.any(Number), 60_000, 10_000]);
+        expect(fetcher).toHaveBeenCalledTimes(3);
+        expect(error.told).toMatchObject({ charged: 'yes', notTheKey: true });
+        vi.restoreAllMocks();
+    });
+
     it.runIf(existsSync('/usr/bin/ffmpeg'))('is decoded to what the worker takes: 16 kHz mu-law, one byte a sample', async () => {
         const wav = Buffer.alloc(44 + 2 * 8000);
         wav.write('RIFF', 0);

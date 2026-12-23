@@ -992,6 +992,56 @@ describe('a Brick set to say less, and "read it all" (approved item 59)', () => 
         expect(t.said[t.said.length - 1].text).toBe('Go on Thursday.');
     });
 
+    it('reads it to the asker alone once anyone there was not there for it', async () => {
+        const t = short();
+        const present = [7];
+        t.voice.peopleIn = () => present;
+        t.voice.personIn = (_space, player) => `room_${player}`;
+        await t.say(reply(1), 'The door code is in the drawer.');
+        await t.play();
+        present.push(8);
+        t.speech.readItAll(SPACE, 7);
+        await t.say(reply(2), 'Here it is.');
+        expect(t.said[t.said.length - 1]).toMatchObject({ text: 'The door code is in the drawer.', onlyFor: 'room_7' });
+    });
+
+    it('stops the part being read to everyone when someone walks in, and starts it again for the asker alone', async () => {
+        const t = short({ limits: { maxChars: 100 } });
+        const present = [7, 8];
+        t.voice.peopleIn = () => present;
+        t.voice.personIn = (_space, player) => `room_${player}`;
+        const retracted: string[] = [];
+        t.voice.retract = (_space, segmentId) => retracted.push(segmentId);
+        await t.say(reply(1), LONG);
+        await t.play();
+        t.speech.readItAll(SPACE, 7);
+        await t.say(reply(2), 'Here it is.');
+        const playing = t.said[t.said.length - 1];
+        expect(playing.onlyFor).toBeUndefined();
+        t.speech.heard(SPACE, playing.segmentId);
+        present.push(9);
+        t.speech.arrived(SPACE, 9);
+        expect(retracted).toEqual([playing.segmentId]);
+        expect(t.said[t.said.length - 1]).toMatchObject({ text: playing.text, onlyFor: 'room_7' });
+        await t.play();
+        expect(t.said[t.said.length - 1].onlyFor).toBe('room_7');
+    });
+
+    it('reads the next part to the asker alone when someone came in between parts', async () => {
+        const t = short({ limits: { maxChars: 100 } });
+        const present = [7];
+        t.voice.peopleIn = () => present;
+        t.voice.personIn = (_space, player) => `room_${player}`;
+        await t.say(reply(1), LONG);
+        await t.play();
+        t.speech.readItAll(SPACE, 7);
+        await t.say(reply(2), 'Here it is.');
+        expect(t.said[t.said.length - 1].onlyFor).toBeUndefined();
+        present.push(9);
+        await t.play();
+        expect(t.said[t.said.length - 1].onlyFor).toBe('room_7');
+    });
+
     it('forgets what was said once the bot leaves the space', async () => {
         const t = short();
         await t.say(reply(1), 'Go on Thursday.');

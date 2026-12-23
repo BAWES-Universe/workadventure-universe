@@ -98,17 +98,19 @@ export class NoteLength {
         this.prlimit = options.prlimitPath !== undefined ? options.prlimitPath : existsSync('/usr/bin/prlimit') ? '/usr/bin/prlimit' : null;
     }
 
-    /** `longestSeconds`: the longest voice note now (Orbit's Limits, read live), else the one this was made with. */
     /**
-     * The clip as 16 kHz mono G.711 mu-law, one byte a sample, decoded under the same bounds as `measure` and stopped past the
-     * longest note. Null when it can't be read.
+     * The clip as 16 kHz mono G.711 mu-law, one byte a sample, decoded under the same bounds as `measure`. `longestSeconds`
+     * as there. Null when it can't be read, or runs past the longest note: a part of it is never passed off as the whole.
      */
-    async muLaw(bytes: Uint8Array): Promise<Uint8Array | null> {
-        const { maxSeconds, maxBytes } = this.options;
+    async muLaw(bytes: Uint8Array, longestSeconds?: number): Promise<Uint8Array | null> {
+        const maxSeconds = longestSeconds ?? this.options.maxSeconds;
+        const { maxBytes } = this.options;
         if (bytes.byteLength === 0 || bytes.byteLength > maxBytes) return null;
         const most = (maxSeconds + MEASURE_SLACK_SECONDS + 2) * 16_000;
         const result = await this.onFile(bytes, (file) => ffmpegArgs(maxSeconds, file, ['-c:a', 'pcm_mulaw', '-f', 'mulaw']), most);
-        return !result || result.stopped || result.code !== 0 || result.stdout.byteLength === 0 ? null : result.stdout;
+        if (!result || result.stopped || result.code !== 0 || result.stdout.byteLength === 0) return null;
+        // ffmpeg stops a second past the limit's slack: output that long was cut there
+        return result.stdout.byteLength > (maxSeconds + MEASURE_SLACK_SECONDS) * 16_000 ? null : result.stdout;
     }
 
     /** Runs ffmpeg on the clip under its bounds. Undefined when it can't be run at all. */
@@ -132,6 +134,7 @@ export class NoteLength {
         }
     }
 
+    /** `longestSeconds`: the longest voice note now (Orbit's Limits, read live), else the one this was made with. */
     async measure(bytes: Uint8Array, longestSeconds?: number): Promise<MeasuredNote> {
         const maxSeconds = longestSeconds ?? this.options.maxSeconds;
         const { maxBytes } = this.options;

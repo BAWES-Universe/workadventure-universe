@@ -3,6 +3,7 @@
  */
 
 import { BotClient } from '../client/BotClient';
+import { inTurn, privateTurn, type PrivateTurn } from '../client/PrivateTurn';
 import type { PositionInterface } from '../../play/src/front/Connection/ConnexionModels';
 import type { SpaceUser } from '@workadventure/messages';
 import { PositionMessage_Direction } from '@workadventure/messages';
@@ -62,6 +63,8 @@ export interface ConversationState {
     heardAt?: number;
     /** The turn being answered was said by holding the bot's button: theirs to the bot alone */
     held?: boolean;
+    /** That private turn, so that what is done about it from outside (stopping it) stays in it */
+    turn?: PrivateTurn;
 }
 
 /**
@@ -108,6 +111,8 @@ export interface QueuedMessage {
     heard?: ReadonlyArray<Heard | undefined>;
     /** Said by holding the bot's button: answered on its own turn, to that person alone */
     held?: boolean;
+    /** The private turn it was said in, when it was held: it is answered in that turn (see PrivateTurn) */
+    turn?: PrivateTurn;
 }
 
 export interface BehaviorConfig {
@@ -1092,6 +1097,9 @@ export abstract class BaseBehavior {
             }
         }
         
+        // A walk asked for in a held turn ends with a line for its holder alone, wherever they are by then
+        const turn = privateTurn();
+        this.walkTurn = turn ? { playerId: turn.playerId, ...(turn.who !== undefined ? { who: turn.who } : {}) } : null;
         this.isLeading = true;
         this.tripCount++;
         this.arrivalClaimed = false;
@@ -1137,6 +1145,19 @@ export abstract class BaseBehavior {
      * True the first time it is asked on a trip, false after. The Brick's update runs every tick and the arrival message is a slow model
      * reply, so without this each tick at the target started another goodbye (20 to 50 in a minute in Khalid's chats).
      */
+    /** The private turn the walk under way was asked for in (see PrivateTurn). */
+    private walkTurn: PrivateTurn | null = null;
+
+    /**
+     * Says the end of a walk (`say`, to the people who followed). One asked for by holding the button is told to its
+     * holder alone, about them alone, or to nobody when they did not come.
+     */
+    protected sayArrival<T extends { userId: number }>(followers: T[], say: (followers: T[]) => Promise<void>): Promise<void> {
+        const turn = this.walkTurn;
+        const hearing = turn ? followers.filter((follower) => follower.userId === turn.playerId) : followers;
+        return inTurn(turn, () => say(hearing));
+    }
+
     protected finishTrip(trip: number): void {
         if (trip !== this.tripCount) return;
         this.endLeading();
@@ -1762,6 +1783,7 @@ export abstract class BaseBehavior {
         state.isGenerating = true;
         state.endedByPerson = false;
         state.held = false;
+        state.turn = undefined;
         // Where the person is now: they may have come back in a new bubble since the conversation began
         state.spaceName = spaceName;
         state.lastMessageTime = Date.now();
@@ -1879,7 +1901,7 @@ export abstract class BaseBehavior {
         while (currentRepetitionScore >= repetitionThreshold && regenerationAttempts < maxRegenerationAttempts && !abortSignal?.aborted) {
             regenerationAttempts++;
             if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
-                console.warn(`[${debugLabel}] ⚠️ High repetition (${(currentRepetitionScore * 100).toFixed(0)}%) detected for bot ${botId}, player ${playerId} (attempt ${regenerationAttempts}/${maxRegenerationAttempts}). Blocking response: "${currentMessage.substring(0, 50)}..."`);
+                console.warn(`[${debugLabel}] ⚠️ High repetition (${(currentRepetitionScore * 100).toFixed(0)}%) detected for bot ${botId}, player ${playerId} (attempt ${regenerationAttempts}/${maxRegenerationAttempts}). Blocking response: "${privateTurn() ? '(held)' : currentMessage.substring(0, 50)}..."`);
             }
 
             // BLOCK the duplicate - clear frontend buffer and start fresh
@@ -2101,18 +2123,18 @@ export abstract class BaseBehavior {
 
         state.isGenerating = false;
         state.abortController = undefined;
-        this.bot?.heldTurn?.(state.spaceName, senderId, false);
 
         if (!aborted) {
             // Only an answer to the person opens their follow-up window; a greeting or arrival line (the bot speaking
             // first) does not and never comes through here (game #1220 option b)
             // ...nor does a turn in which the person told the bot they are done (#1670)
             if (!state.endedByPerson) this.onAnswerFinished?.(senderId, state.spaceName);
-            // Drain LLM-generated answers first (one-shot, no new generation)
+            // Drain LLM-generated answers first (one-shot, no new generation). Only lines said to everyone have one, so
+            // they are nobody's private turn, whichever turn has just ended
             while (state.pendingAnswers.length > 0) {
                 const answer = state.pendingAnswers.shift()!;
                 const answerId = `bot-answer-${senderId}-${crypto.randomUUID()}`;
-                this.bot?.sendStreamMessage(state.spaceName, answerId, '', true, answer);
+                inTurn(null, () => this.bot?.sendStreamMessage(state.spaceName, answerId, '', true, answer));
             }
             if (state.messageQueue.length > 0) {
                 this.flushMessageQueue(senderId);
@@ -2126,7 +2148,7 @@ export abstract class BaseBehavior {
      *
      * @returns The action taken: 'generated' | 'queued' | 'cancelled'
      */
-    protected async safeGenerateResponse(
+    protected safeGenerateResponse(
         spaceName: string,
         senderId: number,
         originalMessage: string,
@@ -2143,6 +2165,28 @@ export abstract class BaseBehavior {
         answers?: ReadonlyArray<Heard | undefined>,
         /** Said by holding the bot's button (see onChatMessage) */
         held = false
+    ): Promise<'generated' | 'queued' | 'cancelled'> {
+        // A held turn, and all it does, is private to its holder (see PrivateTurn). The turn is the one the words came
+        // in with; one that is not known is made here, and sends nothing to anyone who is not the holder
+        const running = privateTurn();
+        const turn = !held ? null : running?.playerId === senderId ? running : this.bot?.privateTurnFor?.(spaceName, senderId) ?? { playerId: senderId, spaceName };
+        return inTurn(turn, () => this.generateInTurn(spaceName, senderId, originalMessage, augmentedMessage, botId, generator, url, mediaType, mimeType, galleryUrls, heardAt, answers, held));
+    }
+
+    private async generateInTurn(
+        spaceName: string,
+        senderId: number,
+        originalMessage: string,
+        augmentedMessage: string,
+        botId: string,
+        generator: (signal?: AbortSignal, images?: string[]) => Promise<void>,
+        url: string | undefined,
+        mediaType: string | undefined,
+        mimeType: string | undefined,
+        galleryUrls: string[] | undefined,
+        heardAt: number,
+        answers: ReadonlyArray<Heard | undefined> | undefined,
+        held: boolean
     ): Promise<'generated' | 'queued' | 'cancelled'> {
         this.pruneStaleConversations();
         // Taken before anything is awaited: the line was kept just now, and a later one may be kept while this one waits
@@ -2168,8 +2212,8 @@ export abstract class BaseBehavior {
         if (started) {
             started.heardAt = heardAt;
             started.held = held;
+            started.turn = privateTurn();
         }
-        this.bot?.heldTurn?.(spaceName, senderId, held);
         const capturedGen = started?.generation ?? 0;
         // The AbortController for THIS generation — passed to the stream so
         // cancel/update can actually stop the in-flight provider call.
@@ -2191,7 +2235,8 @@ export abstract class BaseBehavior {
             if (!stillCurrent) {
                 return 'cancelled';
             }
-            console.error(`[${this.constructor.name}] Error generating AI response:`, error);
+            // For a held turn, what went wrong and not its words: an error can quote what was said
+            console.error(`[${this.constructor.name}] Error generating AI response:`, privateTurn() ? (error as Error)?.name : error);
             this.bot?.stopTyping(spaceName);
             const errId = `bot-${botId}-player-${senderId}-${crypto.randomUUID()}`;
             this.bot?.sendStreamMessage(spaceName, errId, "I'm having trouble processing that. Could you rephrase?", true, "I'm having trouble processing that. Could you rephrase?");
@@ -2217,7 +2262,9 @@ export abstract class BaseBehavior {
             // doesn't get a phantom empty bubble plus a stuck partial one.
             // Falls back to a fresh id if no stream id was tracked yet.
             const finalizeId = state.activeResponseId || `bot-${botId}-player-${senderId}-abort-${crypto.randomUUID()}`;
-            this.bot.sendStreamMessage(state.spaceName, finalizeId, '', true, finalContent || '');
+            // In the turn of the answer being cut off, not of whatever cuts it off
+            const bot = this.bot;
+            inTurn(state.turn ?? (finalContent ? privateTurn() : null), () => bot.sendStreamMessage(state.spaceName, finalizeId, '', true, finalContent || ''));
         }
     }
 
@@ -2258,22 +2305,25 @@ export abstract class BaseBehavior {
         }
 
         const botId = this.bot?.getBotId() || '';
-        this.bot?.startTyping(state.spaceName);
-        void this.safeGenerateResponse(
-            state.spaceName,
-            senderId,
-            queued.originalMessage,
-            queued.message,
-            botId,
-            (signal, images) => this.generateAIResponseStream(state.spaceName, senderId, queued.message, botId, signal, images),
-            queued.url,
-            queued.mediaType,
-            queued.mimeType,
-            queued.galleryUrls,
-            queued.timestamp,
-            queued.heard ?? [undefined],
-            queued.held === true
-        );
+        // In the turn the words were said in, never the one whose end let them through
+        void inTurn(queued.turn, () => {
+            this.bot?.startTyping(state.spaceName);
+            return this.safeGenerateResponse(
+                state.spaceName,
+                senderId,
+                queued.originalMessage,
+                queued.message,
+                botId,
+                (signal, images) => this.generateAIResponseStream(state.spaceName, senderId, queued.message, botId, signal, images),
+                queued.url,
+                queued.mediaType,
+                queued.mimeType,
+                queued.galleryUrls,
+                queued.timestamp,
+                queued.heard ?? [undefined],
+                queued.held === true
+            );
+        });
     }
 
     /**
@@ -2302,7 +2352,8 @@ export abstract class BaseBehavior {
         // (it costs a call each) nor allowed to cancel or rewrite the answer: the answer may be the one to "stop", and
         // room talk would replace it with an answer to the talk. A TYPED line is never room talk: it is checked as always,
         // so a typed "stop" or "do this instead" still stops or changes the answer
-        if (this.bot?.mayEndFollowUp?.(state.spaceName, senderId) && this.bot.saidOutLoud?.(state.spaceName, senderId)) {
+        // A held line is never room talk: it was said to the bot alone, so a held "stop" stops
+        if (!held && this.bot?.mayEndFollowUp?.(state.spaceName, senderId) && this.bot.saidOutLoud?.(state.spaceName, senderId)) {
             // A full line is dropped without a word: "I'll answer once I've finished" would be spoken to a room that was only talking
             await this.enqueueMessage(senderId, originalMessage, augmentedMessage, url, mediaType, mimeType, galleryUrls, 'queue', true, heardAt, heard, held);
             return 'queued';
@@ -2427,7 +2478,7 @@ export abstract class BaseBehavior {
             return;
         }
 
-        state.messageQueue.push({ originalMessage, message, url, mediaType, mimeType, galleryUrls, classification, timestamp: heardAt, heard, ...(held ? { held } : {}) });
+        state.messageQueue.push({ originalMessage, message, url, mediaType, mimeType, galleryUrls, classification, timestamp: heardAt, heard, ...(held ? { held, turn: privateTurn() } : {}) });
     }
 
     /**
@@ -2456,7 +2507,8 @@ export abstract class BaseBehavior {
         if (state) {
             state.endedByPerson = true;
             // What they said after "stop" while the bot was thinking about it is not for the bot, unless it calls the bot by name
-            state.messageQueue = state.messageQueue.filter((queued) => this.bot?.isForBot(spaceName, playerId, queued.originalMessage) === true);
+            // A held line was said to the bot by holding its button, so it is for the bot without its name
+            state.messageQueue = state.messageQueue.filter((queued) => queued.held === true || this.bot?.isForBot(spaceName, playerId, queued.originalMessage) === true);
             state.pendingAnswers = [];
         }
         return true;

@@ -10,6 +10,7 @@ import type { AskField } from '../ApprovalCard';
 import type { GateDecision } from '../ToolGate';
 import type { ToolServerEntry } from '../MCPConnector';
 import { QuestionCards } from '../QuestionCards';
+import { inTurn } from '../../client/PrivateTurn';
 import { AIService } from '../../ai/AIService';
 
 vi.mock('../../client/BotClient', () => ({ BotClient: vi.fn() }));
@@ -102,8 +103,10 @@ interface Setup {
     gitHub: Array<{ place: { botId: string; roomId: string; person: Asker; nearby: boolean }; card: unknown }>;
 }
 
-function setup(options: { write?: (prompt: string) => string | null | Promise<string | null>; runResult?: unknown; cardFails?: boolean } = {}): Setup {
-    const orbit = new FakeOrbit();
+function setup(options: { write?: (prompt: string) => string | null | Promise<string | null>; runResult?: unknown; cardFails?: boolean; orbit?: FakeOrbit; audiences?: Map<string, string> } = {}): Setup {
+    const orbit = options.orbit ?? new FakeOrbit();
+    // The shared store: it outlives a bot server
+    const audiences = options.audiences ?? new Map<string, string>();
     const cards: Setup['cards'] = [];
     const replies: Setup['replies'] = [];
     const lines: string[] = [];
@@ -137,6 +140,7 @@ function setup(options: { write?: (prompt: string) => string | null | Promise<st
         tools: { find: async () => ENTRY, run },
         followUp: async () => undefined,
         gitHubCard: async (place, card) => void gitHub.push({ place, card }),
+        cardAudience: { keep: async (id, audience) => void audiences.set(id, audience), read: async (id) => audiences.get(id) ?? null },
         now: () => clock.now,
     });
     return { approvals, orbit, cards, replies, lines, dmSent, written, run, clock, gitHub };
@@ -169,6 +173,49 @@ describe('the card in a bubble', () => {
         await settle();
         expect(s.lines).toEqual([]);
         expect(s.replies.map((reply) => [reply.person.playerId, reply.text])).toEqual([[7, "Khalid, I didn't send the email."]]);
+    });
+
+    /** A card asked in one bot server, tapped "Don't send" in another that started since. */
+    async function declinedAfterRestart(asked: Partial<ProposeInput>, store: 'kept' | 'lost' = 'kept') {
+        const audiences = new Map<string, string>();
+        s = setup({ write: fits, audiences });
+        const before = s.orbit;
+        await proposeSaid(input(asked));
+        if (store === 'lost') audiences.clear();
+        s = setup({ write: fits, orbit: before, audiences });
+        await s.approvals.handleTap('b1', SPACE, KHALID, tap('act_1', 1, { action: 'decide', option: 'decline' }));
+        await settle();
+        await settle();
+        return { lines: s.lines, told: s.replies.map((reply) => [reply.person.playerId, reply.text]) };
+    }
+
+    it('asked by holding the button, stays its person\'s alone after a restart', async () => {
+        expect(await declinedAfterRestart({ alone: true })).toEqual({ lines: [], told: [[7, "Khalid, I didn't send the email."]] });
+    });
+
+    it('asked in front of everyone, is still said to everyone after a restart', async () => {
+        expect(await declinedAfterRestart({})).toEqual({ lines: ["Khalid, I didn't send the email."], told: [] });
+    });
+
+    it('with nothing kept about it, is its person\'s alone after a restart', async () => {
+        expect(await declinedAfterRestart({}, 'lost')).toEqual({ lines: [], told: [[7, "Khalid, I didn't send the email."]] });
+    });
+
+    it('asked again by holding the button, stays theirs alone after a restart', async () => {
+        const audiences = new Map<string, string>();
+        s = setup({ write: fits, audiences });
+        await proposeSaid(input());
+        await inTurn({ playerId: 7, spaceName: SPACE }, () => s.approvals.propose(input()));
+        expect([...audiences.values()]).toEqual(['alone']);
+    });
+
+    it('asked in a held turn, is its person\'s alone without being told so', async () => {
+        await inTurn({ playerId: 7, spaceName: SPACE }, () => proposeSaid(input()));
+        await s.approvals.handleTap('b1', SPACE, KHALID, tap('act_1', 1, { action: 'decide', option: 'decline' }));
+        await settle();
+        await settle();
+        expect(s.lines).toEqual([]);
+        expect(s.replies).toHaveLength(1);
     });
 
     it('goes to the person who asked, as the same card, saved for a bubble and never as a direct message', async () => {

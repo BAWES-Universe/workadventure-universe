@@ -165,6 +165,14 @@ describe('a held clip', () => {
         expect(s.settings.report).not.toHaveBeenCalled();
     });
 
+    it('books the hearing when the worker itself failed on the clip, as a voice note is booked', async () => {
+        const s = setup({ answer: { ok: false, http: 500 } });
+        s.calls.handlePrivateEvent(held(SECOND));
+        await settled();
+        expect(s.meter.add).toHaveBeenCalledWith(expect.objectContaining({ part: 'hearing', ms: 1000 }));
+        expect(s.settings.report).not.toHaveBeenCalled();
+    });
+
     it.each([
         ['from a bot', held(SECOND, { tags: ['bot'] })],
         ['meant for someone else', held(SECOND, {}, 'room_8')],
@@ -283,7 +291,7 @@ describe('the bot takes a held turn', () => {
         },
     });
 
-    async function bot(gate?: { check: ReturnType<typeof vi.fn> }) {
+    async function bot(gate?: { check: ReturnType<typeof vi.fn> }, person: { isPersonKnown?: () => boolean } = {}) {
         const client = new BotClient({
             botId: 'abc',
             name: 'Echo',
@@ -308,7 +316,7 @@ describe('the bot takes a held turn', () => {
         };
         internals.spaces.set(SPACE, BOT);
         internals.startVoice();
-        internals.behavior = { onSpaceUserJoined: vi.fn(async () => undefined), onChatMessage, getTalker: () => null, isPersonKnown: () => true, getPersonForAccess: () => ({}) };
+        internals.behavior = { onSpaceUserJoined: vi.fn(async () => undefined), onChatMessage, getTalker: () => null, isPersonKnown: person.isPersonKnown ?? (() => true), getPersonForAccess: () => ({}) };
         internals.accessGate = gate;
         Object.assign(internals.voice, { settings: settingsOf(), hearClip });
         await internals.handleSubMessage(joined(7));
@@ -330,6 +338,18 @@ describe('the bot takes a held turn', () => {
         expect([call[0], call[1], call[2], call[9]]).toEqual([SPACE, 'open the door', 7, true]);
         // No public event carries the words
         expect(t.events().filter((m) => m.publicEvent)).toEqual([]);
+    });
+
+    it('from someone who has only just arrived, once the game has said who they are', async () => {
+        const gate = { check: vi.fn(async () => ({ allowed: true, kind: 'allowed' })) };
+        let asked = 0;
+        const t = await bot(gate, { isPersonKnown: () => ++asked > 2 });
+        await t.internals.handleSubMessage(hold());
+        expect(gate.check).not.toHaveBeenCalled();
+        await new Promise((resolve) => setTimeout(resolve, 400));
+        expect(asked).toBe(3);
+        expect(gate.check).toHaveBeenCalledTimes(1);
+        expect(t.onChatMessage).toHaveBeenCalledTimes(1);
     });
 
     it('not from someone who may not chat with it: nothing is heard, and only they are told', async () => {

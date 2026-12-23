@@ -18,6 +18,8 @@
  *   When the voice cannot keep it to them (others would hear it), it is not said, and `onKeptQuiet` says so.
  * - A Brick may be set to say its answer in a sentence or two. "Read it all" then reads the reply before it in full, in parts: each
  *   part is one spoken reply, asked for and limited like any other, and the reading ends when someone talks or stops it.
+ *   A reply given to everyone is read again to everyone only while all of them were there for it: with anyone there who
+ *   was not, it is read to the person who asked and nobody else.
  */
 import { NOTHING_SAVED_LINE } from '../ai/ArtifactTools';
 import { spokenParts, spokenVersion } from './SpokenText';
@@ -35,6 +37,8 @@ export interface SpeechVoice {
     sharedWith?(spaceName: string, onlyFor: string): boolean;
     /** The players in the space now: who was there to see a reply when it was given (see "read it all"). */
     peopleIn?(spaceName: string): number[];
+    /** A player's id in the space, for audio that is theirs alone; undefined when they are not there. */
+    personIn?(spaceName: string, player: number): string | undefined;
     someoneSpeaking(spaceName: string): boolean;
     lastSpokenToAt(spaceName: string): number;
     /** Another voice bot is in this space: nothing is said out loud (#1670). */
@@ -122,6 +126,8 @@ export class BotSpeech {
     private readonly asked = new Set<string>();
     /** Replies to be read in full. */
     private readonly inFull = new Set<string>();
+    /** Replies that read an earlier reply given to everyone again, by response id: who was there for that one. */
+    private readonly readAgain = new Map<string, ReadonlySet<number>>();
     /** Readings whose next part is being asked for, by response id: stopping one here ends it. */
     private readonly continuing = new Map<string, string>();
     /**
@@ -218,11 +224,11 @@ export class BotSpeech {
                 // What was written for one person alone stays for them alone
                 only = earlier.onlyFor ?? onlyFor;
                 remember(this.inFull, responseId);
+                if (earlier.present && only === undefined) remember(this.readAgain, responseId, earlier.present);
             } else if (!this.said.has(responseId)) {
-                const finished = { reply, ...(onlyFor !== undefined ? { onlyFor } : {}) };
-                if (onlyFor === undefined) {
-                    remember(this.lastReply, spaceName, { ...finished, present: new Set([person, ...(this.voice.peopleIn?.(spaceName) ?? [])]) });
-                }
+                const finished: Finished =
+                    onlyFor !== undefined ? { reply, onlyFor } : { reply, present: new Set([person, ...(this.voice.peopleIn?.(spaceName) ?? [])]) };
+                if (onlyFor === undefined) remember(this.lastReply, spaceName, finished);
                 remember(this.lastReply, `${spaceName}\n${person}`, finished);
             }
         }
@@ -550,8 +556,9 @@ export class BotSpeech {
             const allowed = decision.action === 'speak';
             const wanted =
                 this.continuing.delete(responseId) && !this.voice.someoneSpeaking(spaceName) && this.voice.lastSpokenToAt(spaceName) <= reading.since && !this.voice.crowded?.(spaceName);
-            const { onlyFor } = reading;
-            if (allowed && wanted && !(onlyFor !== undefined && this.voice.sharedWith?.(spaceName, onlyFor))) {
+            // Asked again for each part: someone may have come in since the one before
+            const onlyFor = this.hearingOf(spaceName, responseId, reading.onlyFor);
+            if (allowed && wanted && onlyFor !== null && !(onlyFor !== undefined && this.voice.sharedWith?.(spaceName, onlyFor))) {
                 this.limits = { ...this.baseLimits, ...decision.limits };
                 if (this.send(spaceName, responseId, reading.parts[reading.next], { ...reading, next: reading.next + 1 }, onlyFor, turn.turnId)) return;
             }
@@ -563,6 +570,43 @@ export class BotSpeech {
         const ask = this.voice.beforeSpeaking;
         if (!ask) return go({ action: 'speak' });
         ask.call(this.voice, spaceName, turn).then(go, () => go({ action: 'text' }));
+    }
+
+    /**
+     * Whom a part of this reply is said to now: `onlyFor` as it was written, except that an earlier reply given to
+     * everyone is read to the person who asked alone once anyone is here who was not there for it. Null: it cannot be
+     * kept to them, so it is not said.
+     */
+    private hearingOf(spaceName: string, responseId: string, onlyFor: string | undefined): string | undefined | null {
+        const were = this.readAgain.get(responseId);
+        if (onlyFor !== undefined || !were) return onlyFor;
+        if ((this.voice.peopleIn?.(spaceName) ?? []).every((player) => were.has(player))) return undefined;
+        return this.askerIn(spaceName, responseId) ?? null;
+    }
+
+    private askerIn(spaceName: string, responseId: string): string | undefined {
+        const asker = playerOf(responseId);
+        return asker === undefined ? undefined : this.voice.personIn?.(spaceName, asker);
+    }
+
+    /**
+     * Someone came into the space. A part of an earlier reply they were not there for, being said to everyone, stops and
+     * starts again for the person who asked alone.
+     */
+    arrived(spaceName: string, player: number): void {
+        for (const [segmentId, space] of [...this.unfinished]) {
+            const segment = this.segments.get(segmentId);
+            if (space !== spaceName || !segment || segment.onlyFor !== undefined) continue;
+            const were = this.readAgain.get(segment.responseId);
+            if (!were || were.has(player)) continue;
+            this.unfinished.delete(segmentId);
+            this.quiet(segmentId);
+            this.segments.delete(segmentId);
+            this.voice.retract?.(spaceName, segmentId);
+            const asker = this.askerIn(spaceName, segment.responseId);
+            if (asker !== undefined && !this.voice.sharedWith?.(spaceName, asker) && this.send(spaceName, segment.responseId, segment.words, segment.reading, asker, segment.turnId)) continue;
+            if (!segment.heard) this.giveUp(spaceName, segment.responseId, segment.turnId);
+        }
     }
 
     /** Hands words to the voice. False when it would not take them. */
@@ -636,7 +680,8 @@ export class BotSpeech {
             return 'unsaid';
         }
         // Written for one person, and others would hear it now: it stays in that person's chat, and they are told why
-        if (onlyFor !== undefined && this.voice.sharedWith?.(spaceName, onlyFor)) {
+        const to = this.hearingOf(spaceName, responseId, onlyFor);
+        if (to === null || (to !== undefined && this.voice.sharedWith?.(spaceName, to))) {
             remember(this.said, responseId);
             this.giveUp(spaceName, responseId);
             this.onKeptQuiet?.(spaceName, responseId);
@@ -650,7 +695,7 @@ export class BotSpeech {
             first = parts[0] ?? words;
             reading = { parts, next: 1, since: this.now(), ...(onlyFor !== undefined ? { onlyFor } : {}) };
         }
-        if (!this.send(spaceName, responseId, first, reading, onlyFor)) {
+        if (!this.send(spaceName, responseId, first, reading, to)) {
             this.giveUp(spaceName, responseId);
             return 'unsaid';
         }

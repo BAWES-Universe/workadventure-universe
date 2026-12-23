@@ -512,8 +512,9 @@ export class VoiceCalls {
         const names = this.hearingNames(spaceName);
         const answer = await this.hearClip!({ recognition: names.length ? { ...setup.recognition, terms: names } : setup.recognition, audio: clip });
         const { providerId, owner } = active.providers.recognition;
-        // The hearing took this audio whatever came of the words: it is booked as a stretch of speech is
-        if (answer.ok || answer.provider || answer.sent) {
+        // The hearing took this audio whatever came of the words: it is booked as a stretch of speech is. A worker that failed
+        // on it (500) may have handed it over, as for a voice note (OwnServerNotes)
+        if (answer.ok || answer.provider || answer.sent || answer.http === 500) {
             const player = this.playerIdOf?.(personId) ?? 0;
             if (player) this.noteWho(player);
             this.meter?.add({ part: 'hearing', key: turnId, ms: clip.length / HELD_BYTES_PER_MS, who: player ? this.talkerFor(player) : null, owner });
@@ -1790,6 +1791,10 @@ export class VoiceCalls {
      */
     peopleIn(spaceName: string): number[] {
         return [...(this.roster.get(spaceName)?.keys() ?? [])].map((personId) => this.playerIdOf?.(personId) ?? 0).filter((player) => player > 0);
+    }
+
+    personIn(spaceName: string, player: number): string | undefined {
+        return [...(this.roster.get(spaceName)?.keys() ?? [])].find((personId) => this.playerIdOf?.(personId) === player);
     }
 
     sharedWith(spaceName: string, onlyFor: string): boolean {

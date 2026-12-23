@@ -1,8 +1,9 @@
 // Hold to talk: the worker turns one held clip into words through /hear, and touches nothing anyone could hear it on. The
 // hearing provider is a stand-in in memory: no key, no network, no spend.
 import { afterEach, describe, expect, it } from 'vitest';
-import { ConnectorRegistry, type RecognitionConnector } from '../src/connectors.ts';
-import { muLawToPcm, readHearRequest } from '../src/held.ts';
+import { ConnectorRegistry, Secret, type RecognitionConnector } from '../src/connectors.ts';
+import { HeldHearing, muLawToPcm, readHearRequest } from '../src/held.ts';
+import { OpenAiCompatibleRecognition } from '../src/openaiCompatible.ts';
 import { VoiceWorker, type WorkerOptions } from '../src/server.ts';
 
 const KEY = 'sk-hearing-held-key-123';
@@ -108,5 +109,55 @@ describe('a held clip', () => {
     it('reads mu-law and the request', () => {
         expect([...muLawToPcm(Uint8Array.from([0xff, 0x7f, 0x80, 0x00]))]).toEqual([0, 0, 32124, -32124]);
         expect(readHearRequest({ recognition, audio: '' })).toBe('audio is missing');
+    });
+});
+
+describe('how long a clip is waited for', () => {
+    /** Answers `after` ms once the clip is in, and keeps how long it was told it may take. */
+    const slow = (after: number, told: (number | undefined)[]): RecognitionConnector => ({
+        listen: (settings, events) => {
+            told.push(settings.answerWithinMs);
+            return { push: () => undefined, finish: () => void setTimeout(() => events.final('at last'), after), close: () => undefined };
+        },
+    });
+    const hearing = (adapter: string, connector: RecognitionConnector) => {
+        const connectors = new ConnectorRegistry();
+        connectors.registerRecognition(adapter, connector);
+        return new HeldHearing({ connectors, maxClipMs: 120_000, pace: 1000, maxAtOnce: 1, finalTimeoutMs: 20, inc: () => undefined });
+    };
+    const request = (adapter: string, seconds: number) => ({ recognition: { adapter, model: 'm' }, audio: clip(seconds) });
+
+    it('goes with its length on an own speech server, which answers once it has worked through it', async () => {
+        const told: (number | undefined)[] = [];
+        const own = hearing('openai-compatible', slow(100, told));
+        await expect(own.hear(request('openai-compatible', 60), new AbortController().signal)).resolves.toMatchObject({ text: 'at last' });
+        await expect(own.hear(request('openai-compatible', 1), new AbortController().signal)).resolves.toMatchObject({ text: 'at last' });
+        // The clip's length, and never less than any upload gets
+        expect(told).toEqual([60_000, 30_000]);
+    });
+
+    it('is as it was for a company that listens as the clip goes in', async () => {
+        const told: (number | undefined)[] = [];
+        await expect(hearing('test', slow(100, told)).hear(request('test', 1), new AbortController().signal)).rejects.toMatchObject({ kind: 'provider' });
+        expect(told).toEqual([undefined]);
+    });
+
+    it('is what the upload itself waits, when it is given', async () => {
+        const fetcher = async () => {
+            await new Promise((resolve) => setTimeout(resolve, 30));
+            return new Response(JSON.stringify({ text: 'at last' }));
+        };
+        const connector = new OpenAiCompatibleRecognition({ fetch: fetcher });
+        const heard = (answerWithinMs: number) =>
+            new Promise<string>((resolve) => {
+                const recognizer = connector.listen(
+                    { adapter: 'openai-compatible', model: 'm', key: new Secret(''), endpoint: 'https://speech.example.com/v1', answerWithinMs },
+                    { partial: () => undefined, final: resolve, failed: () => resolve('gave up') }
+                );
+                recognizer.push(new Int16Array(160));
+                recognizer.finish();
+            });
+        expect(await heard(5)).toBe('gave up');
+        expect(await heard(1000)).toBe('at last');
     });
 });

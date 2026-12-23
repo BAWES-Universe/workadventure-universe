@@ -2477,7 +2477,8 @@ export class AIService {
             // Hide bot conversations (#1166): a private bot sends no conversation or player ids to Sentry and no
             // text to PostHog. Anything else (usage counts, memory, errors) is unchanged.
             // An answer only its person reads is kept out of them the same way (#1993)
-            const privateBot = options?.onlyForThem === true || (await this.isPrivateBot(botId));
+            // ...and so is a held turn (see PrivateTurn)
+            const privateBot = options?.onlyForThem === true || (playerId !== undefined && botClient?.answersHeld?.(playerId) === true) || (await this.isPrivateBot(botId));
             // Every PostHog capture of this turn goes through here, so a private bot cannot miss one
             const captureGeneration: typeof captureAiGeneration = (params) => {
                 if (!privateBot) captureAiGeneration(params);

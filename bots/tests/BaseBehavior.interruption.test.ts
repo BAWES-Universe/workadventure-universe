@@ -11,6 +11,7 @@
  *  - flushMessageQueue: does not drop a message when a generation is active
  *  - abortCurrentStream: finalizes the active bubble id, not a phantom one
  */
+import { inTurn, privateTurn } from '../client/PrivateTurn';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 import { BaseBehavior, BUSY_LINE } from '../behaviors/BaseBehavior';
@@ -557,7 +558,7 @@ describe('a turn said by holding the button: answered to that person alone', () 
     const SPACE = 'bubble';
     function setup() {
         const behavior = new TestableBehavior();
-        const bot = { ...createBotMock(), heldTurn: vi.fn(), mayEndFollowUp: vi.fn(() => false), saidOutLoud: vi.fn(() => false) };
+        const bot = { ...createBotMock(), mayEndFollowUp: vi.fn(() => false), saidOutLoud: vi.fn(() => false) };
         const ai = createAiMock();
         behavior.setBot(bot as any);
         behavior.setServices(ai as any, {} as any);
@@ -570,14 +571,56 @@ describe('a turn said by holding the button: answered to that person alone', () 
     }
     const started = () => new Promise((resolve) => setTimeout(resolve, 0));
 
-    it('is flagged for the length of its answer', async () => {
+    it('runs as a private turn of its holder, to the end of its answer, and nothing after it does', async () => {
         const t = setup();
-        const done = t.generate(true, 'what is my code');
+        const seen: unknown[] = [];
+        let finish = () => {};
+        await Promise.all([
+            (t.behavior as any).safeGenerateResponse(SPACE, 42, 'q', 'q', 'bot-1', async () => {
+                await new Promise<void>((done) => (finish = done));
+                seen.push(privateTurn());
+            }, undefined, undefined, undefined, undefined, Date.now(), undefined, true),
+            started().then(() => finish()),
+        ]);
+        expect(seen).toEqual([{ playerId: 42, spaceName: SPACE }]);
+        expect(privateTurn()).toBeUndefined();
+    });
+
+    it('stops at once, though others are around and it was said out loud: a held "stop" is never room talk', async () => {
+        const t = setup();
+        t.bot.mayEndFollowUp.mockReturnValue(true);
+        t.bot.saidOutLoud.mockReturnValue(true);
+        void t.generate(false, 'tell us about the demo');
         await started();
-        expect(t.bot.heldTurn.mock.calls).toEqual([[SPACE, 42, true]]);
+        t.ai.quickClassify.mockResolvedValueOnce({ action: 'cancel', message: 'Stopping' });
+        expect(await t.generate(true, 'stop')).toBe('cancelled');
+        expect(t.behavior.getState(42).messageQueue).toEqual([]);
+    });
+
+    it('waiting in line, is kept when the person says they are done, though it does not name the bot', async () => {
+        const t = setup();
+        void t.generate(false, 'when is the demo?');
+        await started();
+        t.ai.quickClassify.mockResolvedValue({ action: 'queue', message: '' });
+        await t.generate(true, 'what is my code');
+        await t.generate(false, 'so anyway');
+        Object.assign(t.bot, { endFollowUp: vi.fn(() => true), isForBot: vi.fn(() => false) });
+        (t.behavior as any).personIsDone(SPACE, 42, { doneTalking: true });
+        expect(t.behavior.getState(42).messageQueue.map((q: any) => q.originalMessage)).toEqual(['what is my code']);
+    });
+
+    it('waiting in line, is answered in its own private turn, not in the one that let it through', async () => {
+        const t = setup();
+        const turns: unknown[] = [];
+        (t.behavior as any).generateAIResponseStream = vi.fn(async () => void turns.push(privateTurn()));
+        const first = t.generate(false, 'when is the demo?');
+        await started();
+        t.ai.quickClassify.mockResolvedValue({ action: 'queue', message: '' });
+        await inTurn({ playerId: 42, spaceName: SPACE, who: 'uuid-khalid' }, () => t.generate(true, 'what is my code'));
         t.answering[0]();
-        await done;
-        expect(t.bot.heldTurn.mock.calls.at(-1)).toEqual([SPACE, 42, false]);
+        await first;
+        await started();
+        expect(turns).toEqual([{ playerId: 42, spaceName: SPACE, who: 'uuid-khalid' }]);
     });
 
     it.each(['queue', 'answer', 'update'] as const)('is not spoken of in the bubble when a typed line arrives meanwhile (%s): it waits, and nothing is said about it', async (action) => {
@@ -626,20 +669,21 @@ describe('a turn said by holding the button: answered to that person alone', () 
         ['SocialBehavior', () => new SocialBehavior({ type: 'social' } as never)],
     ])('%s remembers its words as said with nobody else there', async (_name, make) => {
         const behavior = make() as any;
-        const bot = { ...createBotMock(), heldTurn: vi.fn(), getPlayerInfo: vi.fn(() => ({ name: 'Khalid' })) };
+        const bot = { ...createBotMock(), getPlayerInfo: vi.fn(() => ({ name: 'Khalid' })) };
         const memory = new ConversationMemory();
         memory.useHeard(() => ({ place: 'nearby', with: ['uuid-sara'] }));
         behavior.bot = bot;
         behavior.conversationMemory = memory;
         behavior.userIdToUuid.set(42, 'uuid-khalid');
         behavior.activeConversations.set(42, { playerId: 42, spaceName: SPACE, messageQueue: [], pendingAnswers: [], generation: 0, lastMessageTime: Date.now(), startTime: Date.now(), isGenerating: false, currentTask: '' });
-        behavior.generateAIResponseStream = vi.fn(async () => undefined);
+        const answered: (number | undefined)[] = [];
+        behavior.generateAIResponseStream = vi.fn(async () => void answered.push(privateTurn()?.playerId));
 
         await behavior.onChatMessage(SPACE, 'My code is 4411', 42, undefined, undefined, undefined, undefined, undefined, Date.now(), true);
         await behavior.onChatMessage(SPACE, 'The demo is on Sunday', 42);
 
         const lines = memory.getMemory('bot-1', 42)!.conversationHistory;
         expect(lines.map((line) => line.heard)).toEqual([{ place: 'nearby', with: [] }, { place: 'nearby', with: ['uuid-sara'] }]);
-        expect(bot.heldTurn.mock.calls.filter((call) => call[2])).toHaveLength(1);
+        expect(answered).toEqual([42, undefined]);
     });
 });

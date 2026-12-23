@@ -184,11 +184,11 @@ const questions = new QuestionCards({
     waitMinutes: async (botId) => (await orbitActions.cardSettings(botId)).cardWaitMinutes,
     onlyTheirs: (botId, roomId) => matrixBridge?.roomIsOnlyBrickAnd(botId, roomId) ?? false,
     // The bot goes on with the pick in the background: the tap that brought it is not held until the job is done
-    picked: async ({ botId, roomId, person, nearby, text }) => {
+    picked: async ({ botId, roomId, person, nearby, text, alone }) => {
         if (nearby) {
             if (person.playerId === undefined) return false;
             // Whether the bot took it on: false when the person left the bubble or chat is closed to them now
-            return (await botManager.getBot(botId)?.answerFromCard(roomId, person.playerId, text).catch(() => false)) ?? false;
+            return (await botManager.getBot(botId)?.answerFromCard(roomId, person.playerId, text, alone).catch(() => false)) ?? false;
         }
         void matrixBridge?.carryOnWith(roomId, person, text);
     },
@@ -227,6 +227,10 @@ const approvals = new ToolApprovals({
         mark: (actionId) => botRegistry.markTaskCardUnshown(actionId),
         marked: (actionId) => botRegistry.taskCardUnshown(actionId),
         clear: (actionId) => botRegistry.clearTaskCardUnshown(actionId),
+    },
+    cardAudience: {
+        keep: (actionId, audience) => botRegistry.keepCardAudience(actionId, audience),
+        read: (actionId) => botRegistry.cardAudience(actionId),
     },
     followUp: (outcome) => matrixBridge?.sayHowItEnded(outcome) ?? Promise.resolve(),
     // GitHub said no to a call the owner approved: their card, where the card that asked was

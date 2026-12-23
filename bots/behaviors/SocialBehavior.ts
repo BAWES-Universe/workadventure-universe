@@ -152,7 +152,7 @@ export class SocialBehavior extends BaseBehavior {
                             // Send goodbye message FIRST (before ending leading)
                             // This ensures the person is still following and in the space
                             const trip = this.tripCount;
-                            this.sendPersonArrivalMessage(targetPersonName, followers).then(() => {
+                            this.sayArrival(followers, (hearing) => this.sendPersonArrivalMessage(targetPersonName, hearing)).then(() => {
                                 // After message sent, end leading and return
                                 this.finishTrip(trip);
                             }).catch(error => {
@@ -177,7 +177,7 @@ export class SocialBehavior extends BaseBehavior {
                             // Send arrival and goodbye message FIRST (before ending leading)
                             // This ensures the person is still following and in the space
                             const trip = this.tripCount;
-                            this.sendAreaArrivalMessage(areaName, followers).then(() => {
+                            this.sayArrival(followers, (hearing) => this.sendAreaArrivalMessage(areaName, hearing)).then(() => {
                                 // After message sent, end leading and return
                                 this.finishTrip(trip);
                             }).catch(error => {
@@ -754,7 +754,7 @@ export class SocialBehavior extends BaseBehavior {
 
         const botId = this.bot.getBotId();
         if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
-            console.log(`[SocialBehavior] onChatMessage received: botId=${botId}, senderId=${senderId}, message="${message}", spaceName=${spaceName}`);
+            console.log(`[SocialBehavior] onChatMessage received: botId=${botId}, senderId=${senderId}, message="${held ? '(held)' : message}", spaceName=${spaceName}`);
         }
 
         // If the user sent a file/image/audio/video along with their message,

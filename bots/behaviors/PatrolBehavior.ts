@@ -116,7 +116,7 @@ export class PatrolBehavior extends BaseBehavior {
                             // Send goodbye message FIRST (before ending leading)
                             // This ensures the person is still following and in the space
                             const trip = this.tripCount;
-                            this.sendPersonArrivalMessage(targetPersonName, followers).then(() => {
+                            this.sayArrival(followers, (hearing) => this.sendPersonArrivalMessage(targetPersonName, hearing)).then(() => {
                                 // After message sent, end leading and return
                                 this.finishTrip(trip);
                             }).catch(error => {
@@ -141,7 +141,7 @@ export class PatrolBehavior extends BaseBehavior {
                             // Send arrival and goodbye message FIRST (before ending leading)
                             // This ensures the person is still following and in the space
                             const trip = this.tripCount;
-                            this.sendAreaArrivalMessage(areaName, followers).then(() => {
+                            this.sayArrival(followers, (hearing) => this.sendAreaArrivalMessage(areaName, hearing)).then(() => {
                                 // After message sent, end leading and return
                                 this.finishTrip(trip);
                             }).catch(error => {

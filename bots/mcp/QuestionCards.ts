@@ -13,6 +13,7 @@
  * says the question can't be shown again.
  */
 import type { ParsedTap, Tap } from './ApprovalCard';
+import { privateTurn } from '../client/PrivateTurn';
 import { answerText, askLine, buildQuestion, pickedChoices, questionEdit, questionNotice, type QuestionAnswer, type QuestionAsked, type QuestionField } from './QuestionCard';
 import { nameForLine } from './NearbyWords';
 import type { Asker, CardSurface, NearbySurface } from './ToolApprovals';
@@ -46,6 +47,8 @@ export interface QuestionPicked {
     person: Asker;
     nearby: boolean;
     text: string;
+    /** Asked in a held turn: what the bot makes of the pick is for this person alone (see PrivateTurn). */
+    alone?: boolean;
 }
 
 export interface QuestionDeps {
@@ -91,6 +94,8 @@ interface Card {
     eventId?: string;
     /** The card names the person's own file material: every send of it, the first and each later change, is held to the room still being only theirs. */
     onlyWhileAlone?: boolean;
+    /** See QuestionPicked.alone. */
+    alone?: boolean;
     answer?: QuestionAnswer;
     timer?: ReturnType<typeof setTimeout>;
 }
@@ -102,6 +107,8 @@ export class QuestionCards {
     private counter = 0;
     /** Questions being shown right now, so a second one asked at the same moment is not a second card. */
     private readonly showing = new Set<string>();
+    /** Of those, the ones a held turn asked for: their card is the holder's alone. */
+    private readonly showingAlone = new Set<string>();
     private readonly now: () => number;
 
     constructor(private readonly deps: QuestionDeps) {
@@ -125,11 +132,15 @@ export class QuestionCards {
         const { botId, roomId, person, asked } = input;
         const nearby = person.playerId !== undefined;
         if (nearby && !this.deps.nearby) return { kind: 'failed', result: NO_CARD_RESULT };
+        const held = nearby && privateTurn()?.playerId === person.playerId;
         // One question card at a time for a person in a chat: the same question again is that card, a different one waits for it
         const open = this.waitingOf(botId, roomId, person, nearby)[0];
+        // Asked again in a held turn: what comes of the card is theirs alone from now on
+        if (open && held) open.alone = true;
         if (open) return { kind: 'waiting', result: nearby ? WAITING_NEARBY_RESULT : WAITING_RESULT };
         // Two questions asked in the same round (parallel tool calls) are one card: the second finds the first still being shown
         const asking = JSON.stringify([botId, roomId, person.uuid, nearby]);
+        if (held) this.showingAlone.add(asking);
         if (this.showing.has(asking)) return { kind: 'waiting', result: nearby ? WAITING_NEARBY_RESULT : WAITING_RESULT };
         this.showing.add(asking);
         try {
@@ -145,6 +156,7 @@ export class QuestionCards {
                 console.warn('[QuestionCards] Could not show the question card:', errorText(error));
                 return { kind: 'failed', result: NO_CARD_RESULT };
             }
+            if (this.showingAlone.has(asking)) card.alone = true;
             this.keep(id, card);
             this.schedule(id, card);
             if (!nearby) return { kind: 'waiting', result: WAITING_RESULT };
@@ -154,6 +166,7 @@ export class QuestionCards {
             return { kind: 'failed', result: NO_CARD_RESULT };
         } finally {
             this.showing.delete(asking);
+            this.showingAlone.delete(asking);
         }
     }
 
@@ -293,7 +306,7 @@ export class QuestionCards {
         card.revision += 1;
         await this.redraw(id, card);
         const taken = await this.deps
-            .picked({ botId: card.botId, roomId: card.roomId, person: card.person, nearby: card.nearby, text: answerText(field, ids) })
+            .picked({ botId: card.botId, roomId: card.roomId, person: card.person, nearby: card.nearby, text: answerText(field, ids), ...(card.alone ? { alone: true } : {}) })
             .catch((error) => console.warn(`[QuestionCards] Could not take the pick on ${id} on to the bot:`, errorText(error)));
         if (taken !== false) return;
         // The bot never got the pick (the person left the bubble, or chat is closed to them now): the question is still open

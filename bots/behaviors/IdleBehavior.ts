@@ -111,7 +111,7 @@ export class IdleBehavior extends BaseBehavior {
                             }
                             // Send goodbye message, then end leading and return
                             const trip = this.tripCount;
-                            this.sendPersonArrivalMessage(targetPersonName, followers).then(() => {
+                            this.sayArrival(followers, (hearing) => this.sendPersonArrivalMessage(targetPersonName, hearing)).then(() => {
                                 if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
                                     console.log(`[IdleBehavior] ✅ Person arrival message sent, ending leading and returning`);
                                 }
@@ -150,7 +150,7 @@ export class IdleBehavior extends BaseBehavior {
                             }
                             // Send goodbye message, then end leading and return
                             const trip = this.tripCount;
-                            this.sendAreaArrivalMessage(areaName, followers).then(() => {
+                            this.sayArrival(followers, (hearing) => this.sendAreaArrivalMessage(areaName, hearing)).then(() => {
                                 if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
                                     console.log(`[IdleBehavior] ✅ Area arrival message sent, ending leading and returning`);
                                 }
@@ -373,7 +373,7 @@ export class IdleBehavior extends BaseBehavior {
 
         const botId = this.bot.getBotId();
         if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
-            console.log(`[IdleBehavior] onChatMessage: botId=${botId}, senderId=${senderId}, message="${message}", spaceName=${spaceName}`);
+            console.log(`[IdleBehavior] onChatMessage: botId=${botId}, senderId=${senderId}, message="${held ? '(held)' : message}", spaceName=${spaceName}`);
         }
 
         // Save the original message for persistence — augmented version

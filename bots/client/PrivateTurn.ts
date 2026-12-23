@@ -1,0 +1,30 @@
+/**
+ * A turn said by holding a bot's button (hold to talk), and all that carries on from it, is private to the holder and the
+ * bot. Privacy is a property of the turn: it goes with the work the turn starts (through every await, timer and queued
+ * line) and is kept with its reply and its cards. It is never worked out from who is there when something is sent, so no
+ * timing can make it public. When the holder is no longer there, nothing is sent at all.
+ *
+ * `BotClient` is where it is enforced: every way the bot puts something into a space asks `privateTurn` first.
+ */
+import { AsyncLocalStorage } from 'node:async_hooks';
+
+export interface PrivateTurn {
+    /** The holder: the one person anything from this turn may reach. */
+    readonly playerId: number;
+    /** The space it was said in. Left out for what reaches them later wherever they are (the end of a walk they asked for). */
+    readonly spaceName?: string;
+    /** Who the holder was when it started (their uuid): someone else given their number since is not them. */
+    readonly who?: string;
+}
+
+const turns = new AsyncLocalStorage<PrivateTurn | null>();
+
+/** Runs `work` as part of this private turn, or (null) as nobody's: what is queued from one turn never takes another's. */
+export function inTurn<T>(turn: PrivateTurn | null | undefined, work: () => T): T {
+    return turns.run(turn ?? null, work);
+}
+
+/** The private turn the running work belongs to, if any. */
+export function privateTurn(): PrivateTurn | undefined {
+    return turns.getStore() ?? undefined;
+}

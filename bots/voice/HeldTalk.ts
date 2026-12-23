@@ -41,14 +41,14 @@ export function workerHearUrl(bridgeUrl: string): string {
     return url.toString();
 }
 
-/** Never throws: a worker that can't be reached is a clip that was not heard. */
-export async function hearAtWorker(hearUrl: string, secret: string | undefined, request: HeldRequest, fetcher: typeof fetch = fetch): Promise<HeldAnswer> {
+/** Never throws: a worker that can't be reached is a clip that was not heard. `withinMs`: no longer than this is waited. */
+export async function hearAtWorker(hearUrl: string, secret: string | undefined, request: HeldRequest, fetcher: typeof fetch = fetch, withinMs?: number): Promise<HeldAnswer> {
     try {
         const response = await fetcher(hearUrl, {
             method: 'POST',
             headers: { 'content-type': 'application/json', ...(secret ? { authorization: `Bearer ${secret}` } : {}) },
             body: JSON.stringify({ recognition: request.recognition, audio: Buffer.from(request.audio).toString('base64') }),
-            signal: AbortSignal.timeout(Math.ceil(request.audio.length / HELD_BYTES_PER_MS) + HEAR_WAIT_MS),
+            signal: AbortSignal.timeout(Math.min(Math.ceil(request.audio.length / HELD_BYTES_PER_MS) + HEAR_WAIT_MS, Math.ceil(withinMs ?? Infinity))),
         });
         const body = (await response.json()) as { text?: unknown; error?: unknown; status?: unknown; rejected?: unknown };
         const text = typeof body.text === 'string' ? body.text : '';

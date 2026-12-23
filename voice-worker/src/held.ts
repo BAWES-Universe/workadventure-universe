@@ -7,6 +7,7 @@ import { OPENAI_COMPATIBLE_ADAPTER } from './openaiCompatible.ts';
 import type { RecognitionConfig } from './protocol.ts';
 import type { Recognizer } from './recognizer.ts';
 import { cleanTerms } from './terms.ts';
+import { DEFAULT_UPLOAD_TIMEOUT_MS } from './kit/uploadHearing.ts';
 
 /** The clip is 16 kHz mono, one byte a sample (G.711 mu-law). */
 export const HELD_BYTES_PER_SECOND = 16_000;
@@ -14,6 +15,8 @@ export const HELD_BYTES_PER_SECOND = 16_000;
 const PIECE_SAMPLES = 1600;
 /** The default for how much faster than it was said the clip is handed to the provider (`VOICE_HELD_PACE`). */
 export const DEFAULT_HELD_PACE = 3;
+/** How long the net waits past an upload's own time limit, so the upload's limit is the one that ends it. */
+const NET_MARGIN_MS = 1000;
 /** The default for how many clips are heard at once (`VOICE_MAX_HELD`). More are told to come back. */
 export const DEFAULT_MAX_HELD = 8;
 
@@ -108,8 +111,13 @@ export class HeldHearing {
         };
         const onAbort = (): void => fail(latest);
         signal.addEventListener('abort', onAbort, { once: true });
+        // An own speech server takes the whole clip in one upload and answers when it has worked through it: it is given as long
+        // as the clip lasts, and never less than any upload gets. The bot server waits longer still (the clip and 30 s more)
+        const own = request.recognition.adapter === OPENAI_COMPATIBLE_ADAPTER;
+        const uploadMs = Math.max(DEFAULT_UPLOAD_TIMEOUT_MS, ms);
+        const finalTimeoutMs = own ? Math.max(this.host.finalTimeoutMs, uploadMs + NET_MARGIN_MS) : this.host.finalTimeoutMs;
         try {
-            const settings: RecognitionSettings = { ...request.recognition, key: new Secret(request.recognition.key ?? '') };
+            const settings: RecognitionSettings = { ...request.recognition, key: new Secret(request.recognition.key ?? ''), ...(own ? { answerWithinMs: uploadMs } : {}) };
             try {
                 recognizer = connector.listen(settings, {
                     partial: (text) => (latest = text),
@@ -122,14 +130,14 @@ export class HeldHearing {
                 });
                 // Handed over a piece at a time: a provider listening live expects the audio to arrive over time. An own speech
                 // server takes it all in one upload, so there is nothing to wait for
-                const wait = request.recognition.adapter === OPENAI_COMPATIBLE_ADAPTER ? 0 : PIECE_SAMPLES / 16 / this.host.pace;
+                const wait = own ? 0 : PIECE_SAMPLES / 16 / this.host.pace;
                 for (let at = 0; at < pcm.length && !settled; at += PIECE_SAMPLES) {
                     recognizer.push(pcm.subarray(at, at + PIECE_SAMPLES));
                     if (wait) await sleep(wait);
                 }
                 if (!settled) {
                     recognizer.finish();
-                    timer = setTimeout(() => fail(latest), this.host.finalTimeoutMs);
+                    timer = setTimeout(() => fail(latest), finalTimeoutMs);
                 }
             } catch (error) {
                 // A connector that throws is a failure at the provider
