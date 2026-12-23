@@ -43,10 +43,10 @@ async function carry(call) {
         if (cookies.length) kept['set-cookie'] = cookies;
         let first = { status: answer.status, headers: kept };
         // What arrives while a piece is on its way goes with the next one
-        let held = [], done = false, wake = () => {};
+        let held = [], done = false, broken = false, wake = () => {};
         const reading = (async () => {
             for await (const part of answer.body ?? []) { held.push(Buffer.from(part)); wake(); }
-        })().finally(() => { done = true; wake(); });
+        })().catch(() => { broken = true; }).finally(() => { done = true; wake(); });
         while (true) {
             if (!held.length && !done) await new Promise((resolve) => (wake = resolve));
             const chunk = Buffer.concat(held); held = [];
@@ -59,7 +59,7 @@ async function carry(call) {
             if (last) break;
         }
         await reading;
-        console.log(JSON.stringify({ at: new Date().toISOString(), port: call.port, method: call.method, path: call.path.split('?')[0], status: answer.status, ms: Date.now() - started }));
+        console.log(JSON.stringify({ at: new Date().toISOString(), port: call.port, method: call.method, path: call.path.split('?')[0], status: answer.status, ...(broken ? { cut: true } : {}), ms: Date.now() - started }));
     } catch (error) {
         await push(call.id, 'the test tunnel could not carry this call', { end: true, status: 502, headers: { 'content-type': 'text/plain' } });
         console.log(JSON.stringify({ at: new Date().toISOString(), port: call.port, path: call.path.split('?')[0], error: String(error).slice(0, 120) }));
@@ -78,4 +78,5 @@ async function pull() {
         }
     }
 }
+process.on('unhandledRejection', (error) => console.error(new Date().toISOString(), 'unhandled', String(error).slice(0, 160)));
 for (let n = 0; n < 6; n++) void pull();
