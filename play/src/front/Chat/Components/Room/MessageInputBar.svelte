@@ -314,8 +314,10 @@
         const submittedDraft = message;
 
         const hasSomethingToSend = files.length > 0 || messageToSend.trim().length !== 0;
+        // A draft's reply this send goes without: it is this chat's again if nothing goes out
+        let unshown: string | undefined;
         if (hasSomethingToSend) {
-            forgetUnshownReply();
+            unshown = forgetUnshownReply();
             analyticsClient.chatMessageSent(room instanceof ProximityChatRoom ? "proximity" : "matrix");
         }
 
@@ -398,7 +400,7 @@
                     // go in galleryUrls. User's typed text becomes the message body.
                     const messageText = messageToSend.trim();
                     // Nothing goes out: the message stays picked for the next try
-                    if (succeeded.length === 0 && !messageText) giveReplyBack(reply);
+                    if (succeeded.length === 0 && !messageText) giveReplyBack(reply ?? unshown);
                     if (succeeded.length === 1 && messageText) {
                         // 1 file + text: merge into one message
                         const first = succeeded[0];
@@ -474,7 +476,7 @@
                         new Map(pendingFiles.map(({ id }) => [id, failure]))
                     );
                     reportUploadFailure(failures, pendingFiles.length);
-                    if (!messageToSend.trim() && isSendDestinationOpen(destination)) giveReplyBack(reply);
+                    if (!messageToSend.trim() && isSendDestinationOpen(destination)) giveReplyBack(reply ?? unshown);
                     // Don't return — still send text message below
                 } finally {
                     isUploading = false;
@@ -520,7 +522,7 @@
                             reportUploadFailure([failure], failedFiles.length);
                         }
                     } catch (error: unknown) {
-                        giveReplyBack(reply);
+                        giveReplyBack(reply ?? unshown);
                         console.error("Error sending files with words:", error);
                         const failure =
                             error instanceof UploadFailure
@@ -550,7 +552,7 @@
                         filesPreview = [];
                     })
                     .catch((error) => {
-                        giveReplyBack(reply);
+                        giveReplyBack(reply ?? unshown);
                         console.error("Error sending files:", error);
                         // The Brick for guests uploads here too: its refusal (too big, turned off) keeps its reason
                         const failure =
@@ -635,13 +637,16 @@
     }
 
     /**
-     * Nothing went: the message is picked again where this chat is on screen, unless another one is picked. When the chat
-     * was left meanwhile, it goes back into its draft, beside the words that did not go.
+     * Nothing went: the reply is this chat's again. Where the chat is on screen it is picked again, unless another one is
+     * (one not found yet, given by its id, is looked up again). When the chat was left meanwhile, it goes back into its
+     * draft, beside the words that did not go.
      */
-    function giveReplyBack(reply: ChatMessage | undefined) {
+    function giveReplyBack(reply: ChatMessage | string | undefined) {
         if (!reply) return;
-        if (!openBoxes.includes(draftRoomId)) keepReplyInDraft(reply.id);
-        else if (get(selectedChatMessageToReply) === null) selectedChatMessageToReply.set(reply);
+        if (!openBoxes.includes(draftRoomId)) keepReplyInDraft(typeof reply === "string" ? reply : reply.id);
+        else if (get(selectedChatMessageToReply) !== null) return;
+        else if (typeof reply !== "string") selectedChatMessageToReply.set(reply);
+        else if (!destroyed) restoreReply(reply).catch((error) => console.error(error));
     }
 
     /**
@@ -659,9 +664,15 @@
             .catch((error) => console.error("Could not keep the reply with the draft:", error));
     }
 
-    /** A draft's reply that could not be looked up is kept unshown: once something is sent without it, it is over. */
-    function forgetUnshownReply() {
-        if (get(selectedChatMessageToReply) === null) replyMessageId = null;
+    /**
+     * A draft's reply not looked up (yet) is held unshown: once something is sent without it, it is over. Returns its id,
+     * for a send that may turn out not to go.
+     */
+    function forgetUnshownReply(): string | undefined {
+        if (get(selectedChatMessageToReply) !== null || replyMessageId === null) return undefined;
+        const id = replyMessageId;
+        replyMessageId = null;
+        return id;
     }
 
     // A cleared or sent message box starts again with every preview on.
@@ -1125,7 +1136,7 @@
         const destination = captureSendDestination(room);
         const stayId = voiceSessionId;
         clearUploadError();
-        forgetUnshownReply();
+        const unshown = forgetUnshownReply();
         isUploading = true;
         sendingVoice = true;
         let reply: ChatMessage | undefined;
@@ -1169,7 +1180,7 @@
             analyticsClient.chatMessageSent(destination.room instanceof ProximityChatRoom ? "proximity" : "matrix");
             return true;
         } catch (error: unknown) {
-            if (isSendDestinationOpen(destination)) giveReplyBack(reply);
+            if (isSendDestinationOpen(destination)) giveReplyBack(reply ?? unshown);
             console.error("Error sending a voice note:", error);
             if (
                 destination.room instanceof ProximityChatRoom &&

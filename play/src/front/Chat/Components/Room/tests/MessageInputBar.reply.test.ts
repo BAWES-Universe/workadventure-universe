@@ -341,6 +341,59 @@ describe("a reply picked in one chat, when another chat is opened", () => {
         expect(drafts.get("!a-0")).toMatchObject({ message: "look at this", replyingToMessageId: null });
     });
 
+    it("gives a nearby file's reply back to its chat when the upload fails after it was left", async () => {
+        vi.spyOn(console, "error").mockImplementation(() => {});
+        const uploading = held<{ location: string; name: string; type: string }>();
+        upload.uploadToUploader.mockReturnValueOnce(uploading.promise);
+        const one = message("$near");
+        const nearby = nearbyChat(one);
+        const first = await openBox(nearby);
+        selectedChatMessageToReply.set(one);
+        await settle();
+
+        await sendFile(first.box, first.target);
+        closeBox(first.box);
+        uploading.reject(new Error("offline"));
+        await settle();
+
+        const again = await openBox(nearby);
+        expect(replyShown(again.target)).toContain("words of $near");
+    });
+
+    it("keeps a reply still being looked up when the files sent with it do not go", async () => {
+        vi.spyOn(console, "error").mockImplementation(() => {});
+        const looking = held<ChatMessage>();
+        const uploading = held<number[]>();
+        drafts.set("!a-0", { id: "!a-0", message: "look at this", replyingToMessageId: "$one" });
+        const room = chat("!a", () => looking.promise);
+        Object.assign(room, { sendFilesWithWords: () => uploading.promise });
+        const box = await openBox(room);
+
+        await sendFile(box.box, box.target);
+        uploading.reject(new Error("offline"));
+        await settle();
+        looking.resolve(message("$one"));
+        await settle();
+
+        expect(replyShown(box.target)).toContain("words of $one");
+    });
+
+    it("keeps it in the draft when that chat was left before the files failed", async () => {
+        vi.spyOn(console, "error").mockImplementation(() => {});
+        const uploading = held<number[]>();
+        drafts.set("!a-0", { id: "!a-0", message: "look at this", replyingToMessageId: "$one" });
+        const room = chat("!a", () => held<ChatMessage>().promise);
+        Object.assign(room, { sendFilesWithWords: () => uploading.promise });
+        const box = await openBox(room);
+
+        await sendFile(box.box, box.target);
+        closeBox(box.box);
+        uploading.reject(new Error("offline"));
+        await settle();
+
+        expect(drafts.get("!a-0")).toMatchObject({ message: "look at this", replyingToMessageId: "$one" });
+    });
+
     it("does not bring back a draft's reply that was looked up only after a send", async () => {
         const looking = held<ChatMessage>();
         drafts.set("!a-0", { id: "!a-0", message: "half a line", replyingToMessageId: "$one" });
