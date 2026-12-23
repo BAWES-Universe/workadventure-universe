@@ -373,6 +373,7 @@ test.describe("Profile menu: edit name, WOKA, companion, devices", () => {
             await tiles.nth(2).tap();
             await player.locator("button.selectCompanionSceneFormSubmit").tap();
         } else {
+            await player.locator("#companion-none").click();
             await player.keyboard.press("ArrowRight");
             await player.keyboard.press("ArrowRight");
             await expect(tiles.nth(2)).toHaveAttribute("aria-checked", "true");
