@@ -835,9 +835,13 @@ export abstract class BaseBehavior {
         const trip = this.guide;
         const calledBack = !!trip && this.guideOwner()?.uuid === playerUuid;
         if (trip && !calledBack) {
-            throw new BotBusyError(trip.isAsker(playerUuid, this.getUserIdForUuid(playerUuid)));
+            if (trip.isUnderWay()) {
+                throw new BotBusyError(trip.isAsker(playerUuid, this.getUserIdForUuid(playerUuid)));
+            }
+            // It got there: with an empty bubble it is free. Otherwise the engaged rule below answers.
+            if (actualEngagedCount === 0) trip.release();
         }
-        trip?.calledBack();
+        if (calledBack) trip?.calledBack();
 
         // If bot was returning (from summon or leading), cancel the return and start new summon
         // Allow summoning even if engaged when returning (returning is a transitional state)
@@ -1089,9 +1093,21 @@ export abstract class BaseBehavior {
     startLeading(asker: GuideAsker, target: GuideTarget): GuideTrip | null {
         if (!this.bot) return null;
 
+        // While it is on the way for someone, only they or its owner can send it elsewhere
+        const current = this.guide;
+        const uuid = this.bot.getPlayerInfo(asker.userId)?.uuid ?? '';
+        const takesOver = !!current?.isUnderWay() && !current.isAsker(uuid, asker.userId);
+        if (current && takesOver && this.guideOwner()?.uuid !== uuid) {
+            throw new Error(
+                `You are already taking someone else to ${current.place()}. Tell them you can take them once you are done.`
+            );
+        }
+
         // One trip at a time: the new one takes the place of the one before, and still goes back to where that one started
         const startPosition = this.leadingStartPosition;
-        this.guide?.cancel(asker.userId);
+        // The owner taking it over is a call back: whoever it was guiding is told why
+        if (takesOver) current?.calledBack();
+        else current?.cancel(asker.userId);
         this.leadingStartPosition = startPosition;
 
         // If bot was returning, cancel the return and start leading
@@ -1166,6 +1182,9 @@ export abstract class BaseBehavior {
         this.leadingTarget = previous.leadingTarget;
         this.leadingStartPosition = previous.leadingStartPosition;
         this.leadingSpaceName = previous.leadingSpaceName;
+        // The game does not say again who is in its bubble, and the trip would take it for empty
+        for (const [userId, at] of previous.engagedWithUsers) this.engagedWithUsers.set(userId, at);
+        this.isEngaged = previous.isEngaged;
         this.guide.moveTo(this.guideHost(this.bot));
     }
 

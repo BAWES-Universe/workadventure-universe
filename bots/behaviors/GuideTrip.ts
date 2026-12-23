@@ -66,6 +66,8 @@ export const GUIDE_RESUME_DISTANCE = 80;
 export const GUIDE_CATCH_UP_MS = 2_000;
 /** Less than this is not coming closer. */
 const CLOSER_STEP = 8;
+/** One tile, right beside it: Keep going walks them onto its tile, which from here brings them no closer. */
+const BESIDE_DISTANCE = 32;
 /** At the target, a follower this close has arrived with it. */
 export const GUIDE_ARRIVE_WITH_DISTANCE = 64;
 /** Once there, the asker further than this has walked off (the same as a summon). */
@@ -104,6 +106,8 @@ export class GuideTrip {
     private askerAt: PositionInterface | null = null;
     private stillSince = Date.now();
     private waitingSince = 0;
+    /** The furthest the asker has been during this wait. */
+    private widestGap = 0;
     /** When the forced follow was sent again, while its answer is awaited. */
     private askedAgainAt: number | null = null;
     private joinedBubble = false;
@@ -117,6 +121,8 @@ export class GuideTrip {
     /** While it stands for a lagging follower: the closest they have come, and since when. */
     private holding: { gap: number; since: number } | null = null;
     private atTargetSince: number | null = null;
+    /** Once there: since when nobody has been in its bubble. */
+    private emptySince: number | null = null;
 
     constructor(private host: GuideHost, private readonly asker: GuideAsker, private readonly target: GuideTarget) {
         this.askerUuid = host.bot.getPlayerInfo(asker.userId)?.uuid;
@@ -131,11 +137,17 @@ export class GuideTrip {
         return uuid === this.askerUuid || userId === this.asker.userId;
     }
 
+    /** Where it is taking them. */
+    place(): string {
+        return this.target.name;
+    }
+
     /** The behavior was rebuilt (a settings save): the trip goes on in the new one. */
     moveTo(host: GuideHost): void {
         this.host = host;
         this.joinedBubble = false;
         this.outOfBubbleSince = null;
+        this.emptySince = null;
     }
 
     /**
@@ -183,7 +195,7 @@ export class GuideTrip {
         const gap = distance(bot.getState().getPosition(), asker.position);
 
         if (this.phase === 'arrived') {
-            this.stay(gap);
+            this.stay(gap, now);
             return;
         }
         if (this.target.userId !== undefined) {
@@ -200,6 +212,7 @@ export class GuideTrip {
         }
 
         this.host.face(asker.position);
+        this.widestGap = Math.max(this.widestGap, gap);
         if (now - this.waitingSince >= this.host.waitMs()) {
             this.leave(GuideTripReason.GUIDE_WAITED);
         } else if (this.following) {
@@ -209,7 +222,12 @@ export class GuideTrip {
         } else if (this.askedAgainAt !== null) {
             if (gap > GUIDE_WAIT_DISTANCE) this.askedAgainAt = null;
             else if (now - this.askedAgainAt >= GUIDE_FOLLOW_ANSWER_MS) this.goOn();
-        } else if (inBubble && now - this.stillSince >= GUIDE_STILL_MS && now - this.waitingSince >= GUIDE_STILL_MS) {
+        } else if (
+            inBubble &&
+            (gap <= this.widestGap - CLOSER_STEP || gap <= BESIDE_DISTANCE) &&
+            now - this.stillSince >= GUIDE_STILL_MS &&
+            now - this.waitingSince >= GUIDE_STILL_MS
+        ) {
             this.askedAgainAt = now;
             this.askToFollow([this.asker.userId]);
         }
@@ -264,6 +282,11 @@ export class GuideTrip {
             this.send(newAskerId === this.asker.userId ? GuideTripState.GUIDE_ENDED : GuideTripState.GUIDE_LEFT);
         }
         this.finish('replaced', false);
+    }
+
+    /** Got there and nobody is with it: the trip goes without a word, for whoever calls it next. */
+    release(): void {
+        this.finish('released', false);
     }
 
     /** There is no way to the place. Away from its spot, it stays with them as after arriving, and goes back then. */
@@ -342,12 +365,18 @@ export class GuideTrip {
         this.host.bot.stopAndUpdate();
     }
 
-    private stay(gap: number): void {
+    private stay(gap: number, now: number): void {
         this.sendArrivalIfDue();
-        // Only distance counts: a bubble often breaks while they walk up, though they are right there
-        if (gap > WALKED_OFF_DISTANCE && !this.host.talkingWithOthers(this.asker.userId)) {
-            this.finish('released', true);
-        }
+        const others = this.host.talkingWithOthers(this.asker.userId);
+        if (others || this.host.inBubble(this.asker.userId)) this.emptySince = null;
+        else this.emptySince ??= now;
+        const leftEmpty =
+            this.emptySince !== null &&
+            now - this.emptySince >= this.host.waitMs() &&
+            !this.arrivalMessageDue &&
+            !this.host.isSendingArrival();
+        // Walking off goes by distance alone: a bubble often breaks while they walk up, though they are right there
+        if (leftEmpty || (gap > WALKED_OFF_DISTANCE && !others)) this.finish('released', true);
     }
 
     private isThere(): boolean {
@@ -408,6 +437,7 @@ export class GuideTrip {
     private wait(asker: PositionInterface): void {
         this.phase = 'waiting';
         this.waitingSince = Date.now();
+        this.widestGap = 0;
         this.stillSince = this.waitingSince;
         this.askedAgainAt = null;
         this.outOfBubbleSince = null;

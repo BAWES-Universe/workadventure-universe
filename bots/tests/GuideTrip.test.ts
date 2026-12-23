@@ -108,9 +108,12 @@ async function room(kind: 'visiting' | 'homed', options: { wall?: boolean; lag?:
         async deliver(message: unknown) {
             await inside.handleSubMessage(message);
         },
-        async lead(position: Point, extra: { arabic?: boolean; type?: 'area' | 'person'; userId?: number } = {}) {
+        async lead(
+            position: Point,
+            extra: { arabic?: boolean; type?: 'area' | 'person'; userId?: number; by?: number } = {}
+        ) {
             const done = bot.leadPersonToTarget(
-                { userId: 1, arabic: extra.arabic ?? false },
+                { userId: extra.by ?? 1, arabic: extra.arabic ?? false },
                 { type: extra.type ?? 'area', name: 'Stage', position: { ...position }, userId: extra.userId }
             );
             // Caught at once: a refusal comes while the clock is moved, before anyone awaits it
@@ -232,6 +235,8 @@ describe('a Brick guiding someone', () => {
         expect(world.states()).toEqual([GuideTripState.GUIDE_GOING, GuideTripState.GUIDE_WAITING]);
         expect(world.words()).toContain("Take your time, I'm here");
 
+        // They walk back up to it
+        world.asker.position = { x: stoppedAt.x - 30, y: stoppedAt.y };
         await world.run(12);
 
         expect(world.requests()[1]).toEqual(expect.objectContaining({ people: [1] }));
@@ -617,6 +622,194 @@ describe('a Brick guiding someone', () => {
         }
     );
 
+    const SARA = { userId: 3, name: 'Sara', uuid: 'uuid-sara' };
+    const addSara = (world: Awaited<ReturnType<typeof room>>, position: Point) => {
+        const sara = { ...SARA, position };
+        (world.bot as any).players.set(3, sara);
+        return sara;
+    };
+    const bubble = (world: Awaited<ReturnType<typeof room>>) =>
+        (world.behavior as any).engagedWithUsers as Map<number, unknown>;
+    /** Got there, and the asker stands five tiles off: still close, but in no bubble with it. */
+    const arriveAndStepAway = async (world: Awaited<ReturnType<typeof room>>) => {
+        await world.lead(STAGE);
+        await world.run(15);
+        world.following = false;
+        world.obeys = false;
+        world.asker.position = { x: world.at().x - 160, y: world.at().y };
+        await world.run(0.5);
+        expect(bubble(world).size).toBe(0);
+    };
+
+    it('once there, is free for a call as soon as nobody is in its bubble, and goes home after it', async () => {
+        const world = await room('homed');
+        await arriveAndStepAway(world);
+        const sara = addSara(world, { x: 1300, y: 800 });
+        const words = world.words();
+
+        await callFrom(world, sara.uuid, sara.position);
+
+        expect((world.behavior as any).getGuide()).toBeNull();
+        expect((world.behavior as any).isSummoned).toBe(true);
+        expect((world.behavior as any).originalPosition).toEqual({ x: 240, y: 480 });
+        expect(world.states()).toEqual([GuideTripState.GUIDE_GOING, GuideTripState.GUIDE_ARRIVED]);
+        expect(world.words()).toEqual(words);
+
+        await world.run(5);
+        (world.bot as any).players.delete(3);
+        await world.run(30);
+        expect(toHome(world.at())).toBeLessThan(60);
+    });
+
+    it('once there, is still busy while the asker or someone else is in its bubble', async () => {
+        const world = await room('homed');
+        await world.lead(STAGE);
+        await world.run(15);
+        const sara = addSara(world, { x: 1300, y: 800 });
+        const call = (uuid: string) => world.bot.summonToPlayer(uuid, sara.position);
+        // As the game tells it who is who
+        (world.behavior as any).userIdToUuid.set(1, world.asker.uuid);
+
+        await expect(call(sara.uuid)).rejects.toMatchObject({ withYou: false });
+        await expect(call(world.asker.uuid)).rejects.toMatchObject({ withYou: true });
+
+        world.following = false;
+        world.obeys = false;
+        world.asker.position = { x: world.at().x - 160, y: world.at().y };
+        await world.run(0.5);
+        bubble(world).set(4, { spaceName: 's#1' });
+        await expect(call(sara.uuid)).rejects.toMatchObject({ withYou: false });
+        expect((world.behavior as any).getGuide()).not.toBeNull();
+
+        bubble(world).clear();
+        await callFrom(world, sara.uuid, sara.position);
+        expect((world.behavior as any).isSummoned).toBe(true);
+    });
+
+    it('goes back by itself once nobody has been in its bubble for the waiting time', async () => {
+        const world = await room('homed');
+        // Another bot in the bubble is nobody
+        vi.spyOn(world.bot, 'isOtherBot').mockImplementation((userId) => userId === 5);
+        await arriveAndStepAway(world);
+        bubble(world).set(5, { spaceName: 's#1' });
+        await world.run(28);
+        expect(toStage(world.at())).toBeLessThan(60);
+        expect((world.behavior as any).getGuide()).not.toBeNull();
+
+        await world.run(3);
+        expect((world.behavior as any).getGuide()).toBeNull();
+        await world.run(40);
+        expect(toHome(world.at())).toBeLessThan(60);
+    });
+
+    it('starts the waiting time again when a bubble comes back', async () => {
+        const world = await room('homed');
+        await arriveAndStepAway(world);
+        await world.run(20);
+        bubble(world).set(4, { spaceName: 's#1' });
+        await world.run(2);
+        bubble(world).delete(4);
+        await world.run(25);
+        expect((world.behavior as any).getGuide()).not.toBeNull();
+
+        await world.run(8);
+        expect((world.behavior as any).getGuide()).toBeNull();
+    });
+
+    it('does not go back before an arrival message still being made, and then its own, are sent', async () => {
+        const world = await room('homed');
+        (world.behavior as any).isSendingArrival = true;
+        await arriveAndStepAway(world);
+        await world.run(40);
+        expect((world.behavior as any).getGuide()).not.toBeNull();
+        expect(world.arrivals).toEqual([]);
+
+        (world.behavior as any).isSendingArrival = false;
+        await world.run(1);
+        expect(world.arrivals).toEqual(['Stage']);
+        expect((world.behavior as any).getGuide()).toBeNull();
+    });
+
+    it('refuses to take someone else while on the way, leaving the trip as it was', async () => {
+        const world = await room('homed');
+        addSara(world, { x: 200, y: 480 });
+        await world.lead(STAGE);
+        await world.run(2);
+        const trip = (world.behavior as any).getGuide();
+        const sent = world.sent.length;
+
+        await expect(world.lead({ x: 1200, y: 800 }, { by: 3 })).rejects.toThrow(
+            'You are already taking someone else to Stage. Tell them you can take them once you are done.'
+        );
+
+        expect(world.sent).toHaveLength(sent);
+        expect((world.behavior as any).getGuide()).toBe(trip);
+        expect(world.bot.getIsFollowingPath()).toBe(true);
+        await world.run(13);
+        expect(world.states()).toEqual([GuideTripState.GUIDE_GOING, GuideTripState.GUIDE_ARRIVED]);
+        expect(toStage(world.at())).toBeLessThan(60);
+    });
+
+    it('lets its owner take it elsewhere mid-trip, telling the first person why', async () => {
+        const world = await room('visiting');
+        await world.lead(STAGE);
+        await world.run(2);
+
+        await world.lead({ x: 1200, y: 800 }, { by: 2 });
+
+        expect(world.words()).toContain('Friend needs me, sorry!');
+        expect(world.trips().map((trip) => [trip.person, trip.state, trip.reason])).toEqual([
+            [1, GuideTripState.GUIDE_GOING, GuideTripReason.GUIDE_NO_REASON],
+            [1, GuideTripState.GUIDE_LEFT, GuideTripReason.GUIDE_CALLED_BACK],
+            [2, GuideTripState.GUIDE_GOING, GuideTripReason.GUIDE_NO_REASON],
+        ]);
+    });
+
+    /** They let go of the follow and stand this far to the side of it, still in its bubble. */
+    const standAside = async (world: Awaited<ReturnType<typeof room>>, away: number) => {
+        await world.lead(STAGE);
+        await world.run(2);
+        await world.letGo();
+        const beside = (gap: number) => (world.asker.position = { x: world.at().x, y: world.at().y + gap });
+        beside(away);
+        await world.run(5);
+        expect(world.requests()).toHaveLength(1);
+        return beside;
+    };
+
+    it('leaves someone who stepped aside alone, until the waiting time ends it', async () => {
+        const world = await room('homed');
+        const beside = await standAside(world, 80);
+        beside(100);
+        await world.run(20);
+
+        expect(world.requests()).toHaveLength(1);
+        expect(world.states()).toEqual([GuideTripState.GUIDE_GOING, GuideTripState.GUIDE_WAITING]);
+
+        await world.run(8);
+        expect(world.trips().at(-1)).toMatchObject({ reason: GuideTripReason.GUIDE_WAITED });
+    });
+
+    it('goes on once someone who stepped aside comes closer', async () => {
+        const world = await room('homed');
+        const beside = await standAside(world, 100);
+        beside(60);
+        await world.run(2);
+
+        expect(world.requests()).toHaveLength(2);
+        expect(world.states().at(-1)).toBe(GuideTripState.GUIDE_GOING);
+    });
+
+    it('goes on once they are a tile from it, however little closer that is', async () => {
+        const world = await room('homed');
+        const beside = await standAside(world, 38);
+        beside(31);
+        await world.run(2);
+
+        expect(world.requests()).toHaveLength(2);
+        expect(world.states().at(-1)).toBe(GuideTripState.GUIDE_GOING);
+    });
+
     it('goes on with the trip when a settings save rebuilds its behavior', async () => {
         const world = await room('homed');
         await world.lead(STAGE);
@@ -631,5 +824,30 @@ describe('a Brick guiding someone', () => {
         expect(toStage(world.at())).toBeLessThan(60);
         expect(world.states()).toEqual([GuideTripState.GUIDE_GOING, GuideTripState.GUIDE_ARRIVED]);
         expect(arrivals).toEqual(['Stage']);
+    });
+
+    it('still knows who is in its bubble when a settings save rebuilds it once there', async () => {
+        const world = await room('homed');
+        await world.lead(STAGE);
+        await world.run(15);
+        const sara = addSara(world, { x: 1300, y: 800 });
+        const rebuilt: any = new HomedBrickBehavior({ type: 'idle', responseRadius: 0, greetingMessages: [] } as never);
+        world.bot.setBehavior(rebuilt);
+        world.behavior = rebuilt;
+        await world.run(45);
+
+        expect(toStage(world.at())).toBeLessThan(60);
+        await expect(world.bot.summonToPlayer(sara.uuid, sara.position)).rejects.toMatchObject({ withYou: false });
+
+        world.following = false;
+        world.obeys = false;
+        world.asker.position = { x: world.at().x - 160, y: world.at().y };
+        rebuilt.onSpaceUserLeft('s#1', 1);
+        await world.run(28);
+        expect(rebuilt.getGuide()).not.toBeNull();
+        await world.run(3);
+        expect(rebuilt.getGuide()).toBeNull();
+        await world.run(40);
+        expect(toHome(world.at())).toBeLessThan(60);
     });
 });

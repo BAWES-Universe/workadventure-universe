@@ -140,8 +140,10 @@ export class VisitingBrickBehavior extends IdleBehavior {
     }
 
     startLeading(asker: GuideAsker, target: GuideTarget): GuideTrip | null {
+        // A refused trip changes nothing
+        const trip = super.startLeading(asker, target);
         this.comingBack = false;
-        return super.startLeading(asker, target);
+        return trip;
     }
 
     update(deltaTime: number): void {
