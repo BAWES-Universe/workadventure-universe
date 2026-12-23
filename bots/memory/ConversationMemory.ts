@@ -24,6 +24,7 @@ const OPENING_ROOMS_KEPT = 8;
  * What is known of each direct chat's saved greeting, by room: `after` is the time of the last line said with this person before
  * the chat's first turn (where its greeting belongs), and `done` that nothing more is to be looked up. Only ever added to, so any
  * two copies of a person's memory join the same way in any order (`joinOpenings`), and none of them can undo what another knows.
+ * Past the cap, the rooms whose greeting belongs latest are the ones kept.
  */
 export type Openings = Record<string, { after: number; done?: true }>;
 
@@ -35,7 +36,9 @@ export function joinOpenings(...copies: Array<Openings | undefined>): Openings |
             joined.set(roomId, { after: Math.min(seen?.after ?? one.after, one.after), ...(seen?.done || one.done ? { done: true as const } : {}) });
         }
     }
-    return joined.size ? Object.fromEntries([...joined].slice(-OPENING_ROOMS_KEPT)) : undefined;
+    // Ordered by what the records say (never by which copy came first), so the cap keeps the same rooms whatever the order
+    const ordered = [...joined].sort(([a, one], [b, other]) => one.after - other.after || (a < b ? -1 : 1));
+    return ordered.length ? Object.fromEntries(ordered.slice(-OPENING_ROOMS_KEPT)) : undefined;
 }
 
 /** Recent messages a reply reads until Orbit serves the bot's own number: the recommended "Messages it remembers". */

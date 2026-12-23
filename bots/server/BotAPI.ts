@@ -278,6 +278,8 @@ export interface BotAPIOptions {
         /** Whether Orbit handed this guest's chat to this person: a saved greeting is taken back only then. */
         handed?: () => Promise<boolean>
     ) => Promise<'sent' | 'already' | 'wait' | 'not_brick'>;
+    /** Whether this hand-over (or part) is already in the chat, so only its clean-up is left and no media is copied for it. */
+    carryWritten?: (botId: string, chatId: string, carryId: string, part?: CarriedPart | null) => Promise<boolean>;
     /** Whether a guest's chat may be brought into this bot (the one Brick everyone gets, not deleted): asked before anything is copied. */
     carryBrick?: (botId: string) => Promise<boolean>;
     /**
@@ -338,6 +340,7 @@ export class BotAPI {
     private brickChanged: BotAPIOptions['brickChanged'];
     private carryGuestChat: BotAPIOptions['carryGuestChat'];
     private carryBrick: BotAPIOptions['carryBrick'];
+    private carryWritten: BotAPIOptions['carryWritten'];
     /** Per person, how many Brick changes they told in the current minute. */
     private brickChangedCounts = new Map<string, { count: number; since: number }>();
     private voiceHelloOption: BotAPIOptions['voiceHello'];
@@ -364,6 +367,7 @@ export class BotAPI {
         this.brickChanged = options.brickChanged;
         this.carryGuestChat = options.carryGuestChat;
         this.carryBrick = options.carryBrick;
+        this.carryWritten = options.carryWritten;
         this.voiceHelloOption = options.voiceHello;
         this.guestBrickOption = options.guestBrick;
         this.carryCopyOption = options.carryCopy;
@@ -1281,7 +1285,9 @@ export class BotAPI {
                 // The guest's pictures, files and notes are copied into this person's own storage, only when Orbit handed that
                 // guest's chat (`carryId` is the guest id) to them; without a way to copy, they come as words and "gone" bubbles
                 const copy = this.carryCopy(carryId, req.sessionUuid);
-                const kept = copy
+                // A part already in the chat is not said again, so a retry of its clean-up never waits on a copy of its media
+                const written = await this.carryWritten?.(botId, chatId, carryId, part);
+                const kept = copy && !written
                     ? await copyCarriedMedia(carryId, read, copy)
                     : read.map((line) => (line.media ? { ...line, media: line.media.map(({ receipt: _r, ...one }) => ({ ...one, gone: true as const })) } : line));
                 // The words are taken on the session alone; taking a saved greeting back for them needs Orbit's hand-over too

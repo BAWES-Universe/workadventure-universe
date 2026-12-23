@@ -3,7 +3,7 @@ import { BRICK_HELLO, readOpening, saveOpening, withdrawOpening } from '../matri
 import { MemoryCarryStore } from '../matrix/CarryRecords';
 import { MatrixDmBridge } from '../matrix/MatrixDmBridge';
 import type { MatrixEvent } from '../matrix/MatrixAppServiceRouter';
-import { ConversationMemory } from '../memory/ConversationMemory';
+import { ConversationMemory, joinOpenings } from '../memory/ConversationMemory';
 import { DmReplyService, STARTER_IDEAS } from '../server/DmReplyService';
 
 vi.mock('@sentry/node', () => ({ captureException: vi.fn() }));
@@ -288,6 +288,16 @@ describe('the first event in a Brick chat', () => {
         expect(client.sendMessage).toHaveBeenCalledTimes(1);
         expect(client.sendMessage.mock.calls[0][1]).toBe(roomId);
     });
+    it('says a part is written only once the homeserver has it, on this server and on another', async () => {
+        const { client, bridge, carry, anotherServer } = setup();
+        client.sendMessage.mockRejectedValueOnce(new Error('no answer'));
+        await expect(carry()).rejects.toThrow('no answer');
+        expect(await bridge.isCarried('berry', alice, 'guest-one')).toBe(false);
+        expect(await carry()).toBe('sent');
+        expect(await bridge.isCarried('berry', alice, 'guest-one')).toBe(true);
+        expect(await anotherServer().isCarried('berry', alice, 'guest-one')).toBe(true);
+        expect(await bridge.isCarried('berry', alice, 'guest-one', { from: 0, to: 1, last: true })).toBe(false);
+    });
     it('a part accepted in a chat that is closed now is done, and is not moved to another chat', async () => {
         const { client, carry, history, kept, bridge, anotherServer } = setup();
         history.push(first);
@@ -520,7 +530,18 @@ describe('the first event in a Brick chat', () => {
         client.getOldestMessages.mockRejectedValue(long);
         expect(await carry()).toBe('sent');
         expect(client.redactEvent).not.toHaveBeenCalled();
-        expect(await readOpening(client, room)).toEqual({ words: undefined });
+        // The reply's few pages running out is not "no greeting": it is read on at the next turn
+        expect(await readOpening(client, room)).toEqual({ failed: true });
+    });
+    it('keeps the same rooms past the cap whichever copy of the memory comes first', () => {
+        const rooms = (from: number, to: number) =>
+            Object.fromEntries(Array.from({ length: to - from + 1 }, (_, i) => [`!${from + i}`, { after: from + i }]));
+        const one = joinOpenings(rooms(1, 8), rooms(2, 9));
+        const other = joinOpenings(rooms(2, 9), rooms(1, 8));
+        expect(Object.keys(one!)).toEqual(Object.keys(rooms(2, 9)));
+        expect(other).toEqual(one);
+        // The earliest place and "settled" still win for a room both copies know
+        expect(joinOpenings({ '!a': { after: 5, done: true } }, { '!a': { after: 3 } })).toEqual({ '!a': { after: 3, done: true } });
     });
 
     function replyService(memory: ConversationMemory) {
@@ -665,7 +686,7 @@ describe('the first event in a Brick chat', () => {
             const read = readOpening(client, room);
             await vi.advanceTimersByTimeAsync(2000);
             expect(await read).toEqual({ failed: true });
-            expect(client.getOldestMessages).toHaveBeenCalledWith(bot, roomId, 8, expect.anything(), 3);
+            expect(client.getOldestMessages).toHaveBeenCalledWith(bot, roomId, 8, expect.anything(), 3, expect.anything());
         } finally {
             vi.useRealTimers();
         }

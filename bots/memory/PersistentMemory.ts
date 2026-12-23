@@ -731,7 +731,8 @@ export class PersistentMemory extends ConversationMemory {
 
     /**
      * What a look at a chat's saved greeting came to is written to every copy of this person's memory held here (the snapshot
-     * kept for them, and their other active chats): whichever of them is saved or restored next knows it.
+     * kept for them, and their other active chats): whichever of them is saved or restored next knows it. A copy without the
+     * greeting line this one holds is not told it is settled, so restoring from that copy looks the greeting up again.
      */
     setOpening(botId: string, playerId: number, roomId: string, state: 'settled' | 'owed', after?: number): void {
         super.setOpening(botId, playerId, roomId, state, after);
@@ -739,8 +740,15 @@ export class PersistentMemory extends ConversationMemory {
         if (!memory) return;
         const userUuid = this.personOf(`${botId}_${playerId}`, memory);
         const snapshot = this.loadedMemoriesByUuid.get(`${botId}_${userUuid}`);
+        const greeted = (of: BotPlayerMemory) => new Set(of.conversationHistory.map((line) => line.openingOf));
+        const mine = greeted(memory);
         for (const copy of [snapshot, ...this.otherMemories(botId, playerId, userUuid)]) {
-            if (copy) copy.relationship.openings = joinOpenings(copy.relationship.openings, memory.relationship.openings);
+            if (!copy) continue;
+            const theirs = greeted(copy);
+            const told = Object.entries(memory.relationship.openings ?? {}).map(
+                ([room, one]) => [room, mine.has(room) && !theirs.has(room) ? { after: one.after } : one] as const
+            );
+            copy.relationship.openings = joinOpenings(copy.relationship.openings, Object.fromEntries(told));
         }
     }
 

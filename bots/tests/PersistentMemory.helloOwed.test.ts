@@ -93,4 +93,21 @@ describe('PersistentMemory: the greeting a chat still owes', () => {
         memory.setUserUuid(BOT, DM, UUID, true);
         expect(memory.openingSettled(BOT, DM, ROOM)).toBe(true);
     });
+
+    it('looks the greeting up again when the only chat holding it is gone and an older copy is restored', () => {
+        const MAP = 7;
+        memory.setUserUuid(BOT, MAP, UUID, true);
+        memory.addMessage(BOT, MAP, 'on the map', 'person', 'world');
+        // The snapshot of the person is taken here, before the greeting is put in
+        memory.setUserUuid(BOT, DM, UUID, true);
+        memory.restoreOpening(BOT, DM, 'Hi, I am your Brick.', 'matrix-dm', 0, ROOM);
+        memory.setOpening(BOT, DM, ROOM, 'settled', 0);
+        expect(memory.openingSettled(BOT, DM, ROOM)).toBe(true);
+        expect(memory.openingSettled(BOT, MAP, ROOM)).toBe(false);
+        memory.clearMemory(BOT, DM);
+        memory.setUserUuid(BOT, DM, UUID, true);
+        expect(memory.getMemory(BOT, DM)!.conversationHistory.some((line) => line.openingOf === ROOM)).toBe(false);
+        expect(memory.openingSettled(BOT, DM, ROOM)).toBe(false);
+        expect(memory.helloOwedIn(BOT, DM, ROOM)).toBe(true);
+    });
 });

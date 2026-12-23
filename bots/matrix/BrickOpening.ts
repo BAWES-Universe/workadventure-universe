@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import type { MatrixAppServiceClient } from './MatrixAppServiceClient';
+import type { HistoryWalk, MatrixAppServiceClient } from './MatrixAppServiceClient';
 
 export const BRICK_HELLO = 'universe.brick_hello';
 export type OpeningStatus = 'saved' | 'existing' | 'wait' | 'unavailable';
@@ -80,11 +80,14 @@ async function arrivedLate(client: Reader, room: Room, eventId: string, txn: str
 /** A reply waits for the read-back this long at most, and the read-back goes back through this many pages of the history at most. */
 const READ_BACK_MS = 2000;
 const READ_BACK_PAGES = 3;
+/** Read-backs that ran out of pages, by room, so the next turn goes further back. The oldest are forgotten first (they start over). */
+const WALKS_KEPT = 500;
+const walks = new WeakMap<FirstReader, Map<string, HistoryWalk>>();
 
 /**
  * The saved greeting of a chat, for the reply that is about to be made: never a long wait for it. A read that takes too long counts
- * as one that could not be made (asked again next turn); a history too long for its few pages has its greeting far behind what the
- * Brick remembers, so it is settled as none.
+ * as one that could not be made (asked again next turn). So does a history too long for its few pages: they can be filled by edits
+ * and notices the Brick never remembers, so the next turn reads on from where this one stopped.
  */
 export async function readOpening(client: FirstReader, room: Room, withdraw?: Withdraw): Promise<OpeningRead> {
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -103,9 +106,16 @@ export async function readOpening(client: FirstReader, room: Room, withdraw?: Wi
 // something was said before (the same rule that takes it back, so the Brick never remembers a greeting the chat does not keep).
 async function lookForOpening(client: FirstReader, room: Room, withdraw?: Withdraw): Promise<OpeningRead> {
     if (!room.alone()) return { words: undefined };
+    const unfinished = walks.get(client) ?? new Map<string, HistoryWalk>();
+    walks.set(client, unfinished);
+    const key = JSON.stringify([room.bot, room.roomId]);
+    const walk = unfinished.get(key) ?? { found: [] };
+    unfinished.set(key, walk);
+    if (unfinished.size > WALKS_KEPT) unfinished.delete(unfinished.keys().next().value as string);
     try {
         // The room's very first words, wherever the history has got to since (the newest ones say nothing about what came first)
-        const oldest = await client.getOldestMessages(room.bot, room.roomId, 8, { types: SPOKEN_TYPES }, READ_BACK_PAGES);
+        const oldest = await client.getOldestMessages(room.bot, room.roomId, 8, { types: SPOKEN_TYPES }, READ_BACK_PAGES, walk);
+        unfinished.delete(key);
         const first = oldest[0];
         const content = first?.content;
         if (!isGreeting(first, room.bot)) {
@@ -122,9 +132,9 @@ async function lookForOpening(client: FirstReader, room: Room, withdraw?: Withdr
         )
             return { words: undefined };
         return { words: content.body };
-    } catch (error) {
-        // A look that could not be made is not an empty room: the caller keeps asking until it knows (unless it never can)
-        return tooLong(error) ? { words: undefined } : { failed: true };
+    } catch {
+        // A look that could not be made, or did not get to the beginning, is not an empty room: the caller keeps asking until it knows
+        return { failed: true };
     }
 }
 

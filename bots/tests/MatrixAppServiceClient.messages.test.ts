@@ -4,6 +4,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 const http = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn(), post: vi.fn() }));
 vi.mock('axios', () => ({ default: { create: () => http }, create: () => http }));
 
+import { readOpening } from '../matrix/BrickOpening';
 import { MatrixAppServiceClient } from '../matrix/MatrixAppServiceClient';
 
 const client = new MatrixAppServiceClient({ homeserverUrl: 'http://hs', domain: 'matrix.test', asToken: 't', hsToken: 'h' });
@@ -109,6 +110,26 @@ describe('MatrixAppServiceClient.getOldestMessages', () => {
         http.get.mockImplementation(async () => ({ data: { chunk: [], end: `tok${++n}` } }));
         await expect(client.getOldestMessages(USER, ROOM, 1, undefined, 3)).rejects.toMatchObject({ name: 'HistoryTooLong' });
         expect(http.get).toHaveBeenCalledTimes(3);
+    });
+});
+
+describe('the greeting read-back of a long history', () => {
+    beforeEach(() => {
+        http.get.mockReset();
+    });
+
+    it('goes further back each turn until it finds the greeting behind pages of edits and notices', async () => {
+        const greeting = { ...message('$hello'), content: { msgtype: 'm.text', body: 'Hi, I am your Brick.', 'universe.brick_hello': true } };
+        // Page 0 is the newest; page 6 holds the room's first message
+        http.get.mockImplementation(async (_url: string, config: { params: { from?: string } }) => {
+            const page = Number(config.params.from ?? 0);
+            return { data: page < 6 ? { chunk: [message(`$notice${page}`)], end: String(page + 1) } : { chunk: [greeting] } };
+        });
+        const room = { bot: USER, roomId: ROOM, alone: () => true };
+        expect(await readOpening(client, room)).toEqual({ failed: true });
+        expect(await readOpening(client, room)).toEqual({ failed: true });
+        expect(await readOpening(client, room)).toEqual({ words: 'Hi, I am your Brick.' });
+        expect(http.get.mock.calls.map(([, config]) => config.params.from)).toEqual([undefined, '1', '2', '3', '4', '5', '6']);
     });
 });
 

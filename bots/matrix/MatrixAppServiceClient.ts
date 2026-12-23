@@ -7,6 +7,9 @@ import { hideSecretsInContent, secretsHiddenCount } from '../server/hideSecretsI
 /** How many pages of a room's history one read follows before it gives up (each page asks for `limit` messages). */
 const MESSAGES_PAGE_CAP = 40;
 
+/** How far a walk back to a room's first messages has got (`getOldestMessages`): the next page to ask for, and the oldest seen so far. */
+export type HistoryWalk = { from?: string; found: MatrixEvent[] };
+
 /**
  * Calls the homeserver as the application service. Every call names the bot it acts for with ?user_id=, so one
  * token and one HTTP client serve every bot. Nothing here keeps a connection or a timer per bot.
@@ -279,17 +282,19 @@ export class MatrixAppServiceClient {
      * The first messages a room ever had, oldest first, read as a bot that is in it. `filter` as for `getRecentMessages` (also `not_senders`).
      * Not a forward read from the start (a homeserver may answer `dir=f` with no start token from the end of the room): the history is read backwards
      * to its beginning, keeping only the oldest `limit` matching messages. A history that cannot be read to its beginning within `maxPages`
-     * pages throws, so "not there" is never said about a read that did not finish.
+     * pages throws, so "not there" is never said about a read that did not finish. A caller that gives a `walk` (its own for this
+     * room, filter and limit) can ask again and have the read go on from the last page reached, instead of from the newest message.
      */
     async getOldestMessages(
         userId: string,
         roomId: string,
         limit = 8,
         filter?: { types?: string[]; senders?: string[]; not_senders?: string[] },
-        maxPages = MESSAGES_PAGE_CAP
+        maxPages = MESSAGES_PAGE_CAP,
+        walk?: HistoryWalk
     ): Promise<MatrixEvent[]> {
-        let found: MatrixEvent[] = [];
-        let from: string | undefined;
+        let found: MatrixEvent[] = walk?.found ?? [];
+        let from: string | undefined = walk?.from;
         for (let page = 0; page < maxPages; page++) {
             // eslint-disable-next-line no-await-in-loop
             const response = await this.http.get(`/_matrix/client/v3/rooms/${encodeURIComponent(roomId)}/messages`, {
@@ -299,8 +304,9 @@ export class MatrixAppServiceClient {
             found = [...found, ...((response.data?.chunk ?? []) as MatrixEvent[])].slice(-limit);
             const end = response.data?.end;
             // No `end` token (or one that goes nowhere): this was the beginning of the history
-            if (typeof end !== 'string' || end === '' || end === from) return found.reverse();
+            if (typeof end !== 'string' || end === '' || end === from) return [...found].reverse();
             from = end;
+            if (walk) Object.assign(walk, { from, found });
         }
         // Named, because asking again cannot change it: a caller that only tidies the start of a room may let it be
         const tooLong = new Error(`Matrix history of ${roomId} was not read to its beginning in ${maxPages} pages`);

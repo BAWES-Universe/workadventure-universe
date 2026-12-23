@@ -1276,8 +1276,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
         handed?: () => Promise<boolean>
     ): Promise<'sent' | 'already' | 'wait'> {
         if (botIdFromMatrixId(this.config.domain, matrixUserId)) return 'wait';
-        // A chat carried in parts (plan v3 section 7): each part is its own message, said once however often it is asked
-        const key = `${MatrixDmBridge.pair(botId, matrixUserId)}|${carryId}${part ? `|${part.from}-${part.to}` : ''}`;
+        const key = MatrixDmBridge.carryKey(botId, matrixUserId, carryId, part);
         if (this.carriedChats.has(key)) return 'already';
         // Taken before anything is looked at or sent, so two asks at once bring it once; the second waits for how the first ends
         // and says "already" only if it was sent (a device is told to drop its copy on "already", so it must be there)
@@ -1295,6 +1294,20 @@ export class MatrixDmBridge implements MatrixEventHandler {
         } finally {
             this.carrying.delete(key);
         }
+    }
+
+    /** A chat carried in parts (plan v3 section 7): each part is its own message, said once however often it is asked. */
+    private static carryKey(botId: string, matrixUserId: string, carryId: string, part?: CarriedPart | null): string {
+        return `${MatrixDmBridge.pair(botId, matrixUserId)}|${carryId}${part ? `|${part.from}-${part.to}` : ''}`;
+    }
+
+    /**
+     * Whether this hand-over (or this part of it) is recorded as in its chat: asking again only has clean-up left, so nothing of it
+     * needs copying again. A record that cannot be read says no.
+     */
+    async isCarried(botId: string, matrixUserId: string, carryId: string, part?: CarriedPart | null): Promise<boolean> {
+        const record = await this.carriedRoom(MatrixDmBridge.carryKey(botId, matrixUserId, carryId, part)).catch(() => null);
+        return record?.written === true;
     }
 
     private async sendCarried(
