@@ -68,6 +68,7 @@ async function main(which: string, tasks: string, songs: string, out: string) {
                 await pause(15_000);
                 await awake();
                 await tunnel(record);
+                await way.restarted?.();
             },
             sleepAndWake: async () => {
                 record.add("sleep", { status: (await api(`/v1/instances/${test.id}/sleep`, "POST")).status });

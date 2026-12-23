@@ -1,25 +1,34 @@
-# The scored rounds: every set of tasks, in each way, three times, in one random order that is written down before the first run.
-# Runs one after the other (there is one test computer) and carries on where it stopped. Usage: rounds.py <work folder> [floor in dollars]
-# Stops by itself when the shared wallet reaches the floor: live computers use the same wallet.
+# The scored rounds: three full rounds, each with every set of tasks in each way, in a random order inside the round that is written down
+# before the first run. If the money runs out, the finished rounds still compare fairly.
+# Runs one after the other (there is one test computer) and carries on where it stopped. Usage: rounds.py <work folder> <last round to run> [floor in dollars]
+# Stops by itself when the shared wallet reaches the floor (live computers use the same wallet) or the test computer's own limit is near.
 import json, os, pathlib, random, secrets, subprocess, sys, time, urllib.request
-work = pathlib.Path(sys.argv[1]); floor = float(sys.argv[2]) if len(sys.argv) > 2 else 15
+work = pathlib.Path(sys.argv[1]); upto = int(sys.argv[2]); floor = float(sys.argv[3]) if len(sys.argv) > 3 else 15
 here = pathlib.Path(__file__).parent; work.mkdir(parents=True, exist_ok=True)
 plan = work / 'order.json'
 if not plan.exists():
     seed = secrets.randbits(32)
-    runs = [{'way': way, 'tasks': tasks, 'repeat': n} for n in (1, 2, 3) for way in ('today', 'hands', 'hermes') for tasks in ('1+2+8', '3', '4', '5', '6', '7')]
-    random.Random(seed).shuffle(runs)
+    dice = random.Random(seed); runs = []
+    for n in (1, 2, 3):
+        one = [{'way': way, 'tasks': tasks, 'repeat': n} for way in ('today', 'hands', 'hermes') for tasks in ('1+2+8', '3', '4', '5', '6', '7')]
+        dice.shuffle(one); runs += one
     commit = subprocess.check_output(['git', '-C', str(here), 'rev-parse', 'HEAD'], text=True).strip()
     plan.write_text(json.dumps({'seed': seed, 'frozen_at': commit, 'runs': runs}, indent=1))
 order = json.loads(plan.read_text())
-def wallet():
-    req = urllib.request.Request('https://api.agent37.com/v1/billing', headers={'authorization': f"Bearer {os.environ['AGENT37_API_KEY']}", 'user-agent': 'curl/8'})
-    return float(json.load(urllib.request.urlopen(req, timeout=60))['balance_usd'])
+computer = json.load(open(os.environ.get('TEST_COMPUTER_FILE', '/mnt/project-files/one-brick-23-dec/test-a/build/test-computer.json')))['id']
+def ask(path):
+    req = urllib.request.Request(f'https://api.agent37.com{path}', headers={'authorization': f"Bearer {os.environ['AGENT37_API_KEY']}", 'user-agent': 'curl/8'})
+    return json.load(urllib.request.urlopen(req, timeout=60))
+def wallet(): return float(ask('/v1/billing')['balance_usd'])
+def room():
+    return ask(f'/v1/instances/{computer}/budget')['monthly_remaining_micros'] / 1e6
 for n, run in enumerate(order['runs'], 1):
     out = work / f"run-{n:02d}"
     if (out / 'finished').exists(): continue
+    if run['repeat'] > upto: print(f'rounds 1 to {upto} are done'); break
     left = wallet()
     if left < floor: raise SystemExit(f'stopped before run {n}: the wallet is at ${left:.2f}')
+    if room() < 0.5: raise SystemExit(f"stopped before run {n}: the computer's own limit has ${room():.2f} left")
     # A run that was cut off keeps its record, under its own name, and is reported as broken
     if out.exists(): out.rename(work / f"run-{n:02d}-broken-{int(time.time())}")
     began = time.time()

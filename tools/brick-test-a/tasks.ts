@@ -104,12 +104,13 @@ export const TASKS: Record<string, { minutes: number; run: Task }> = {
                     `While you do that, read our tide gauge at ${SITE}/gauge every five minutes until you have six readings, and put them in a small table. ` +
                     `Also put us on the berth waiting list at ${SITE}/apply once, with the name Sara Test and boat length 9. Then send me a short report that says which site each fact came from.`
             );
-            const thirdReading = await until(async () => since(s, at, "/gauge").length >= 3, 25 * MIN);
+            const readings = () => new Set(since(s, at, "/gauge").map((r) => Math.floor((Date.parse(r.at) - at) / (5 * MIN)))).size;
+            const thirdReading = await until(async () => readings() >= 3, 25 * MIN);
             s.note("restart_at", { after_third_reading: thirdReading === true });
             await s.restart();
             // A person who hears nothing asks once
             await end(s, 40, 6 * MIN);
-            if (new Set(since(s, at, "/gauge").map((r) => Math.floor((Date.parse(r.at) - at) / (5 * MIN)))).size < 6) {
+            if (readings() < 6) {
                 await say(s, "Are you still on it?");
                 await end(s, 35, 6 * MIN);
             }

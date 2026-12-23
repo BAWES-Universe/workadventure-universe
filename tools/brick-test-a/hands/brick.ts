@@ -272,7 +272,7 @@ export class Brick {
     private async tool(name: string, args: Record<string, any>): Promise<string> {
         const { computer, record } = this.options;
         const out = (r: { exitCode: number; stdout: string; stderr: string; stopped?: boolean }) =>
-            `${r.stopped ? "STOPPED by the person before it finished. " : ""}exit ${r.exitCode}\n${clip(r.stdout)}${r.stderr ? `\n[stderr]\n${clip(r.stderr)}` : ""}`;
+            `${r.stopped ? (this.control === "go" ? "It ran out of the time given and was ended. For something longer, use background. " : "STOPPED by the person before it finished. ") : ""}exit ${r.exitCode}\n${clip(r.stdout)}${r.stderr ? `\n[stderr]\n${clip(r.stderr)}` : ""}`;
         if (name === "run") {
             if (args.background) {
                 const id = `j${randomUUID().slice(0, 6)}`;

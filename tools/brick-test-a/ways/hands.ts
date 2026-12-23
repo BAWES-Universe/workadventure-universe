@@ -16,13 +16,12 @@ export class HandsWay implements Way {
 
     private async make(record: WayOptions["record"], remembers: boolean): Promise<void> {
         const { computer } = this.options;
-        const token = (await computer.exec('printf %s "$AGENT37_MANAGED_TOKEN"')).stdout.trim();
-        if (!token) throw new Error("the test computer has no AI token");
+        // The AI is reached through the same relay as today's way (today/local-services.mjs), which holds the test computer's own key.
         // The provider reads an encrypted key, as in the bot server
         process.env.ENCRYPTION_KEY = randomBytes(32).toString("hex");
         const iv = randomBytes(16);
         const cipher = createCipheriv("aes-256-gcm", Buffer.from(process.env.ENCRYPTION_KEY, "hex"), iv);
-        const data = Buffer.concat([cipher.update(token), cipher.final()]).toString("hex");
+        const data = Buffer.concat([cipher.update("set by the relay"), cipher.final()]).toString("hex");
         this.brick = new Brick({
             computer,
             record,
@@ -33,7 +32,7 @@ export class HandsWay implements Way {
                 return fails;
             },
             onSent: (sent) => this.chat.push({ at: sent.at, from: "brick", text: sent.text, files: sent.files }),
-            config: { providerId: "test", name: "test", type: "openai", enabled: true, endpoint: "https://api.agent37.com/llm/v1", apiKeyEncrypted: `${iv.toString("hex")}:${cipher.getAuthTag().toString("hex")}:${data}`, model: MODEL, temperature: 0.3, maxTokens: 32000, supportsStreaming: true, supportsVision: true, settings: { timeout: 600_000 } },
+            config: { providerId: "test", name: "test", type: "openai", enabled: true, endpoint: "http://127.0.0.1:4200/v1", apiKeyEncrypted: `${iv.toString("hex")}:${cipher.getAuthTag().toString("hex")}:${data}`, model: MODEL, temperature: 0.3, maxTokens: 32000, supportsStreaming: true, supportsVision: true, settings: { timeout: 600_000 } },
         });
     }
 

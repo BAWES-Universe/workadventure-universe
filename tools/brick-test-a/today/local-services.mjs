@@ -26,7 +26,13 @@ http.createServer(async (req, res) => {
     const send = async (key) => fetch(`https://api.agent37.com/llm${req.url}`, { method: req.method, headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' }, ...(body.length ? { body } : {}) });
     try {
         let answer = await send(token ?? (await freshToken()));
-        if (answer.status === 401) answer = await send(await freshToken());
+        // The key changes with every restart of the computer, and is readable again only when it is up: test plumbing, so no way pays for it
+        for (let i = 0; answer.status === 401 && i < 80; i++) {
+            const old = token;
+            await freshToken().catch(() => {});
+            if (!token || token === old) { token ||= old; await new Promise((go) => setTimeout(go, 3000)); }
+            answer = await send(token);
+        }
         res.writeHead(answer.status, { 'content-type': answer.headers.get('content-type') ?? 'application/json' });
         let tail = '', first = null;
         for await (const part of answer.body ?? []) { first ??= Date.now() - began; res.write(part); tail = (tail + Buffer.from(part).toString()).slice(-6000); }

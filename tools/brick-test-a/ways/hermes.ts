@@ -54,6 +54,11 @@ export class HermesWay implements Way {
         throw new Error("the computer did not come up");
     }
 
+    /** A restart gives the computer a new AI token. */
+    restarted(): Promise<void> {
+        return this.pointAtModel();
+    }
+
     async say(text: string, files: { name: string; bytes: Buffer }[] = []): Promise<void> {
         const line: ChatLine = { at: Date.now(), from: "person", text, files: files.map((f) => ({ ...f, sha256: sha256(f.bytes) })) };
         this.chat.push(line);

@@ -42,6 +42,8 @@ export interface Way {
     /** When work on the computer first started at or after `since`, or null. */
     workStarted(since: number): Promise<number | null>;
     trouble(what: Trouble): void;
+    /** Test plumbing after the computer was restarted under it. Nothing is said to the Brick. */
+    restarted?(): Promise<void>;
     /** The same chat in a later session, after the computer slept. */
     later(): Promise<void>;
     close(): Promise<void>;
