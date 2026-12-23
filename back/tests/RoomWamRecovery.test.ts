@@ -159,6 +159,56 @@ describe("GameRoom after a map-storage restart", () => {
         socketManager.leaveRoom(room, user);
     });
 
+    it.each(["getObjectSounds", "getAreaSpacePolicyFor"] as const)(
+        "does not let a join reply put unknown rights back over a recovery finished during %s",
+        async (step) => {
+            const id = `${roomId}-join-during-${step}`;
+            const details = vi.spyOn(adminApi, "fetchMapDetails").mockResolvedValue(bare);
+            vi.spyOn(mapFetcher, "fetchMap").mockResolvedValue(tmj);
+            vi.spyOn(mapFetcher, "fetchWamFile").mockResolvedValue(wam);
+            const room = await socketManager.getOrCreateRoom(id);
+            let release = () => {};
+            const gate = new Promise<void>((resolve) => {
+                release = resolve;
+            });
+            // The join takes its answer, then waits while the room recovers
+            const original = room[step].bind(room) as (...args: unknown[]) => Promise<unknown>;
+            const held = vi.spyOn(room, step).mockImplementationOnce((async (...args: unknown[]) => {
+                const answer = await original(...args);
+                await gate;
+                return answer;
+            }) as never);
+            const write = vi.fn<(message: ServerToClientMessage) => boolean>(() => true);
+            const joining = socketManager.handleJoinRoom(
+                { write, writable: true } as unknown as UserSocket,
+                JoinRoomMessage.fromPartial({
+                    roomId: id,
+                    userUuid: "resident",
+                    positionMessage: { x: 32, y: 32 },
+                })
+            );
+            await vi.waitFor(() => expect(held).toHaveBeenCalled());
+            details.mockResolvedValue(restored);
+            await socketManager.getOrCreateRoom(id);
+            expect(room.wamUrl).toBe(restored.wamUrl);
+            release();
+            const { user } = await joining;
+
+            // What the pusher ends up with: it applies the messages in the order they were sent
+            const unknown = write.mock.calls.flatMap(([{ message }]) => {
+                if (message?.$case === "roomJoinedMessage") {
+                    return [message.roomJoinedMessage.megaphoneSettings?.areaSpacesUnknown];
+                }
+                if (message?.$case !== "batchMessage") return [];
+                return message.batchMessage.payload.flatMap(({ message: sub }) =>
+                    sub?.$case === "megaphoneSettingsMessage" ? [sub.megaphoneSettingsMessage.areaSpacesUnknown] : []
+                );
+            });
+            expect(unknown.at(-1)).toBe(false);
+            socketManager.leaveRoom(room, user);
+        }
+    );
+
     it("keeps the resident and restores the saved areas, map and settings without waiting for another join", async () => {
         vi.useFakeTimers();
         vi.spyOn(console, "warn").mockImplementation(() => undefined);

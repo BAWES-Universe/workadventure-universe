@@ -220,6 +220,18 @@ export class SocketManager {
             });
         }
 
+        const objectSounds = await room.getObjectSounds();
+
+        // Read last, and again if everyone was told newer rules meanwhile: this user got those already, and the
+        // reply must not put earlier ones back over them. Nothing may be awaited between this and the write.
+        let areaPolicyVersion: number;
+        let areaPolicy: Awaited<ReturnType<GameRoom["getAreaSpacePolicyFor"]>>;
+        do {
+            areaPolicyVersion = room.areaPolicyVersion;
+            // eslint-disable-next-line no-await-in-loop -- each read must follow the one it replaces
+            areaPolicy = await room.getAreaSpacePolicyFor(user);
+        } while (areaPolicyVersion !== room.areaPolicyVersion);
+
         const roomJoinedMessage: Partial<RoomJoinedMessage> = {
             tag: joinRoomMessage.tag,
             userRoomToken: joinRoomMessage.userRoomToken,
@@ -236,10 +248,10 @@ export class SocketManager {
             playerVariable: playerVariablesMessage,
             megaphoneSettings: {
                 ...room.getMegaphoneSettingsFor(user.tags, user.permissions),
-                ...(await room.getAreaSpacePolicyFor(user)),
+                ...areaPolicy,
             },
             areaPropertyVariable: room.getAreaPropertyVariables(),
-            objectSounds: await room.getObjectSounds(),
+            objectSounds,
         };
 
         user.write({

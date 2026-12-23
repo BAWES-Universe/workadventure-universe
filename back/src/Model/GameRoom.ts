@@ -1701,7 +1701,12 @@ export class GameRoom implements BrothersFinder {
 
     private areaPolicyRetryTimer: ReturnType<typeof setTimeout> | undefined;
     private areaPolicyRetries = 0;
-    private areaPolicyVersion = 0;
+    private _areaPolicyVersion = 0;
+
+    /** Goes up each time everyone is about to be told the area rules again. */
+    get areaPolicyVersion(): number {
+        return this._areaPolicyVersion;
+    }
 
     /** Asks again, a few times with growing pauses, so people refused for lack of an answer are told once there is one. */
     private scheduleAreaPolicyRetry(): void {
@@ -1742,11 +1747,11 @@ export class GameRoom implements BrothersFinder {
     private async sendMegaphoneSettingsToUsers(): Promise<void> {
         // Two refreshes can overlap (two area edits in a row). Only the newest one tells the users, so an older read
         // that finishes late never puts an earlier rule back.
-        const version = ++this.areaPolicyVersion;
+        const version = ++this._areaPolicyVersion;
         await Promise.all(
             [...this.getUsers().values()].map(async (user) => {
                 const policy = await this.getAreaSpacePolicyFor(user);
-                if (version !== this.areaPolicyVersion) {
+                if (version !== this._areaPolicyVersion) {
                     return;
                 }
                 user.socket.write({
