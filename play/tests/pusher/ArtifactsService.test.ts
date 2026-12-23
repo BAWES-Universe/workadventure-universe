@@ -60,6 +60,24 @@ describe("ArtifactsService", () => {
         expect(sent).toEqual([{ viewer }, { viewer, seen: "proof" }]);
     });
 
+    it("opens without the proof when an Orbit from before proofs refuses it, and passes on any other refusal", async () => {
+        const post = vi
+            .fn()
+            .mockRejectedValueOnce(orbitError(400, { error: "invalid_request" }))
+            .mockResolvedValueOnce({ data: opened });
+        const service = new ArtifactsService("http://orbit", "token", { put: vi.fn(), post });
+        expect((await service.open(ID, viewer, undefined, "proof")).artifact.id).toBe(ID);
+        const sent = (post.mock.calls as unknown as [string, object][]).map(([, body]) =>
+            JSON.parse(JSON.stringify(body))
+        );
+        expect(sent).toEqual([{ viewer, seen: "proof" }, { viewer }]);
+
+        post.mockClear();
+        post.mockRejectedValue(orbitError(404, { error: "not_found" }));
+        await expect(service.open(ID, viewer, undefined, "proof")).rejects.toMatchObject({ code: "not_found" });
+        expect(post).toHaveBeenCalledTimes(1);
+    });
+
     it("asks for a page's checkout and an order's state as the viewer, and keeps only what the window may know (game #2044)", async () => {
         const answer = {
             orderId: "o1",

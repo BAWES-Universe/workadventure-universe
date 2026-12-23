@@ -159,7 +159,6 @@
     let watching = false;
     /** Its owner took the page back while a visitor had it open. */
     let offByOwner = false;
-    /** The name the page's owner goes by, kept for the screen that says it is gone. */
     let copied: "no" | "yes" | "failed" = "no";
     let copiedTimer: ReturnType<typeof setTimeout> | undefined;
     /** Counts the copies asked for and the times what they said was dropped: only the answer to the last copy still wanted is told. */

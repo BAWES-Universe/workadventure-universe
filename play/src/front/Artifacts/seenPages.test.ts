@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { rememberSeenPage, seenProofOf } from "./seenPages";
+import { forgetSeenPages, rememberSeenPage, seenProofOf } from "./seenPages";
 
 describe("pages this browser was shown by their link", () => {
     afterEach(() => localStorage.clear());
@@ -25,5 +25,11 @@ describe("pages this browser was shown by their link", () => {
         expect(seenProofOf("a")).toBeUndefined();
         rememberSeenPage("a", "proof-a");
         expect(seenProofOf("a")).toBe("proof-a");
+    });
+
+    it("forgets every page on sign-out", () => {
+        rememberSeenPage("a", "proof-a");
+        forgetSeenPages();
+        expect(seenProofOf("a")).toBeUndefined();
     });
 });

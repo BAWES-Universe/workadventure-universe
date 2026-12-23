@@ -32,3 +32,12 @@ export function rememberSeenPage(id: string, proof: string | undefined): void {
         // No storage (private window, full): nothing is remembered
     }
 }
+
+/** On sign-out: the next person on this device learns nothing of what was opened before them. */
+export function forgetSeenPages(): void {
+    try {
+        localStorage.removeItem(KEY);
+    } catch {
+        // No storage: nothing was remembered
+    }
+}
