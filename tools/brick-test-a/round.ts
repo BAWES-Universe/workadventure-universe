@@ -40,6 +40,8 @@ async function main(way: string, inputs: string, out: string) {
     };
 
     if (way === "hands") {
+        // The browser tool's script, put on the fresh computer before the clock starts (the product would have it in the computer's image)
+        await putFile(computer, `${computer.home}/.trial/browser.mjs`, readFileSync(join(__dirname, "hands/browser.mjs")));
         process.env.ENCRYPTION_KEY = randomBytes(32).toString("hex");
         const iv = randomBytes(16);
         const cipher = createCipheriv("aes-256-gcm", Buffer.from(process.env.ENCRYPTION_KEY, "hex"), iv);
