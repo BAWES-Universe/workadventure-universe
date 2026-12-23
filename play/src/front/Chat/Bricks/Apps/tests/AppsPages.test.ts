@@ -1196,6 +1196,34 @@ describe("the Apps pages (#2001)", () => {
             expect(game.markItemSoldOut).toHaveBeenCalledWith("job-cookie", "i1", true);
         });
 
+        it("says when only part of a sale was refunded, and it can still be marked as sent", async () => {
+            game.getPageSales.mockResolvedValue(
+                salesView({
+                    live: {
+                        orders: [
+                            sale({ state: "partly_refunded", sent: false }),
+                            sale({ id: "o2", state: "partly_refunded", sent: true }),
+                            sale({ id: "o3", state: "refunded", sent: false }),
+                        ],
+                        next: null,
+                    },
+                    test: { orders: [], next: null },
+                })
+            );
+            game.checkPageRefunds.mockResolvedValue({ refunded: [] });
+            game.markSale.mockResolvedValue({});
+            await open();
+            await click("appRowGo", 0);
+            await settle();
+            const [unsent, sent, whole] = allById("sale");
+            expect(words(unsent)).toContain("Partly refunded");
+            expect(words(unsent)).toContain("Mark as sent");
+            expect(words(sent)).not.toContain("Mark as sent");
+            expect(words(whole)).not.toContain("Mark as sent");
+            await click("saleMarkSent", 0);
+            expect(game.markSale).toHaveBeenCalledWith("o1", true);
+        });
+
         it("says when the payment service tells nothing about refunds, and asks it nothing", async () => {
             game.getPageSales.mockResolvedValue(salesView({ refundsReported: false }));
             await open();
@@ -1319,6 +1347,9 @@ describe("the Apps pages (#2001)", () => {
             expect(sheet).toContain("Cookie box stays up, and tapping Pay there says “Payments unavailable”.");
             expect(sheet).toContain("A checkout someone already opened at Tap may still go through.");
             expect(sheet).toContain("Your key still works at Tap.");
+            expect(sheet).toContain(
+                "Your past sales are kept. You'll see a page's sales again once it takes payments."
+            );
         });
 
         it("does not bring the old list back while a retry is still reading it", async () => {

@@ -2424,6 +2424,7 @@ const chat: BaseTranslation = {
                     "A checkout someone already opened at {app:string} may still go through. Universe can't confirm it once you disconnect, so check in {app:string}.",
                 disconnectOpenMaybe:
                     "If someone already has a checkout open at {app:string}, it may still go through. Universe can't confirm it once you disconnect, so check in {app:string}.",
+                disconnectSales: "Your past sales are kept. You'll see a page's sales again once it takes payments.",
                 disconnectKey: "Your key still works at {app:string}. Delete it there too if you no longer need it.",
                 disconnectKeyStopped:
                     "Disconnect doesn't switch your key off at {app:string}. Delete it there if you no longer need it.",
@@ -2451,6 +2452,7 @@ const chat: BaseTranslation = {
                 paid: "Paid",
                 checking: "Being checked",
                 sent: "Sent",
+                partlyRefunded: "Partly refunded",
                 refunded: "Refunded",
                 cantConfirm: "Couldn't confirm",
                 markSent: "Mark as sent",

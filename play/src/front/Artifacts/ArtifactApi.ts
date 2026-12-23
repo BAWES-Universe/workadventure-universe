@@ -292,7 +292,7 @@ export interface ArtifactPayRequest {
     /** With a start, on a page with items: what was picked and the total the buyer was shown (Orbit adds it up itself) */
     basket?: { items: { id: string; qty: number }[]; total: number; note?: string; contact?: string };
     /** After paying: how the seller can reach the buyer, and a note with the order. Only the seller is shown it. */
-    reach?: { contact: string; note?: string };
+    reach?: { contact?: string; note?: string };
 }
 
 /** Whether the page takes payments; `start` makes a checkout for the owner's amount, `order` asks where an order stands, `check` and `restore` get back to a purchase. */

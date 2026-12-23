@@ -1155,8 +1155,10 @@ export function pagePayments(options: PagePaymentsOptions): PagePayments {
         async leaveContact(contact, note) {
             if (destroyed) return false;
             try {
-                // A note left out keeps the one already with the order
-                const answer = await askWithin({ reach: { contact, ...(note.trim() ? { note } : {}) } });
+                // A field left blank is not sent: the order keeps what it has for it
+                const answer = await askWithin({
+                    reach: { ...(contact.trim() ? { contact } : {}), ...(note.trim() ? { note } : {}) },
+                });
                 return answer?.saved === true;
             } catch {
                 return false;

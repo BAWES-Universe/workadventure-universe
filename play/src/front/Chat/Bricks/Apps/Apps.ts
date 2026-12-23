@@ -257,12 +257,14 @@ export function parsePageUses(value: unknown): PageUse[] | undefined {
     });
 }
 
-export type SaleState = "paid" | "sent" | "refunded" | "checking" | "cant_confirm";
-const SALE_STATES: readonly string[] = ["paid", "sent", "refunded", "checking", "cant_confirm"];
+export type SaleState = "paid" | "sent" | "partly_refunded" | "refunded" | "checking" | "cant_confirm";
+const SALE_STATES: readonly string[] = ["paid", "sent", "partly_refunded", "refunded", "checking", "cant_confirm"];
 
 export interface Sale {
     id: string;
     state: SaleState;
+    /** Marked as sent by the seller: a partly refunded sale may still be to send */
+    sent: boolean;
     amount: string;
     currency: string;
     at: string;
@@ -318,6 +320,7 @@ function parseSalesList(value: unknown): SalesList | undefined {
         return {
             id,
             state: state as SaleState,
+            sent: item.sent === true || state === "sent",
             amount,
             currency,
             at,

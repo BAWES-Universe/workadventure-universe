@@ -79,6 +79,8 @@ describe("what the payment side of a page accepts", () => {
             chat: undefined,
             request: { reach, recoveryCode: code },
         });
+        // The contact is optional: a buyer may only add a note
+        expect(parsePayBody({ reach: { note: "Ring twice" } })?.request).toEqual({ reach: { note: "Ring twice" } });
         expect(parsePayBody({ reach, restore: true })).toBeNull();
         expect(parsePayBody({ reach: { contact: "x".repeat(201) } })).toBeNull();
         expect(parsePayBody({})).toEqual({ chat: undefined, request: {} });

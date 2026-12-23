@@ -181,7 +181,7 @@ export interface ArtifactPayRequest {
     /** With a start, on a page with items: what was picked and the total the buyer was shown */
     basket?: { items: { id: string; qty: number }[]; total: number; note?: string; contact?: string };
     /** After paying: how the seller can reach the buyer, and a note with the order */
-    reach?: { contact: string; note?: string };
+    reach?: { contact?: string; note?: string };
 }
 
 /**
