@@ -15,6 +15,7 @@ type FriendsSocketData = Pick<
     | "tags"
     | "characterTextures"
     | "lookingIn"
+    | "friendUuids"
 >;
 
 export interface FriendsSocket {
@@ -315,6 +316,8 @@ export class FriendsPresence<S extends FriendsSocket> {
             watched.add(friend.uuid);
         }
         this.watching.set(socket, watched);
+        // The same set, so whoever is blocked or removed later leaves both
+        socket.getUserData().friendUuids = watched;
     }
 
     /** A friends list is about to be loaded. Pass the number to withoutUnlinked, then to finishListLoad. */
@@ -470,6 +473,7 @@ export class FriendsPresence<S extends FriendsSocket> {
             }
         }
         this.watching.delete(socket);
+        socket.getUserData().friendUuids = undefined;
     }
 
     // A room change is a leave then a join: gathering changes for a moment sends watchers one update.

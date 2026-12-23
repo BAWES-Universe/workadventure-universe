@@ -535,6 +535,7 @@ export class IoSocketController {
                             backConnection: undefined,
                             callOnly: query.callOnly || undefined,
                             lookingIn: query.lookingIn || undefined,
+                            shareRoom: userData.status === "ok" ? userData.shareRoom : undefined,
                             // Looking in is no visit: Orbit hears of it when they walk in
                             recordVisit: query.lookingIn ? () => askOrbit(true) : undefined,
                             listenedZones: new Set<string>(),
@@ -783,6 +784,11 @@ export class IoSocketController {
                             }
                             case "walkInMessage": {
                                 socketManager.handleWalkIn(socket, message.message.walkInMessage);
+                                break;
+                            }
+                            case "watchRoomMessage": {
+                                const { watchRoomMessage } = message.message;
+                                socketManager.forwardMessageToBack(socket, { $case: "watchRoomMessage", watchRoomMessage });
                                 break;
                             }
                             case "userMovesMessage": {

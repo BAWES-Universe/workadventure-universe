@@ -163,6 +163,10 @@ export const isFetchMemberDataByUuidSuccessResponse = z.object({
     chatID: extendApi(z.string().optional(), {
         description: "ChatId of user",
     }),
+    shareRoom: extendApi(z.string().optional(), {
+        description:
+            'Who may see from outside which room this person is in: "everyone", "friends" or "nobody". Missing is everyone.',
+    }),
 });
 
 export const isFetchWorldChatMembers = z.object({

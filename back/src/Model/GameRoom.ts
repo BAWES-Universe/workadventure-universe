@@ -285,7 +285,8 @@ export class GameRoom implements BrothersFinder {
             joinRoomMessage.chatID,
             undefined,
             joinRoomMessage.permissions,
-            joinRoomMessage.lookingIn
+            joinRoomMessage.lookingIn,
+            joinRoomMessage.shareRoom
         );
 
         this.users.set(user.id, user);
@@ -308,7 +309,35 @@ export class GameRoom implements BrothersFinder {
             return;
         }
         user.walkIn(position);
+        this.lookersChanged();
         this.arrived(user);
+    }
+
+    /** Someone who only looks in has the room on their screen, or no longer has. */
+    public watch(user: User, watching: boolean): void {
+        if (user.disconnected || !user.lookingIn || user.watching === watching) {
+            return;
+        }
+        user.watching = watching;
+        this.lookersChanged();
+    }
+
+    /** How many people only look into the room, with it on their screen. One person with two tabs counts once. */
+    public get lookers(): number {
+        const lookers = new Set<string>();
+        for (const user of this.users.values()) {
+            if (user.lookingIn && user.watching) {
+                lookers.add(user.uuid);
+            }
+        }
+        return lookers.size;
+    }
+
+    /** Someone started or stopped looking in: the people in the room are told how many look in, never who. */
+    private lookersChanged(): void {
+        this.dispatchRoomMessage({
+            message: { $case: "lookersMessage", lookersMessage: { count: this.lookers } },
+        });
     }
 
     /** Someone now stands in the room: its areas count them, they may meet people, and the admins hear about it. */
@@ -368,6 +397,7 @@ export class GameRoom implements BrothersFinder {
 
         // Nobody ever saw a player who only looked in
         if (user.lookingIn) {
+            this.lookersChanged();
             return;
         }
 

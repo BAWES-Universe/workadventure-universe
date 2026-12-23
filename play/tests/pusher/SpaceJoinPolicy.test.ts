@@ -32,6 +32,13 @@ function join(localSpaceName: string, filterType = FilterType.ALL_USERS, propert
 }
 
 describe("checkSpaceJoin", () => {
+    it("lets nobody who only looks into the room join the chat or the call of an area in it", () => {
+        const area = areaSpaceName("Stage corner", ROOM);
+        expect(() => checkSpaceJoin(join(area), socketData())).not.toThrow();
+        expect(() => checkSpaceJoin(join(area), { ...socketData(), lookingIn: true })).toThrow(SpaceJoinRefusedError);
+        expect(() => checkSpaceJoin(join(WORLD_SPACE_NAME), { ...socketData(), lookingIn: true })).not.toThrow();
+    });
+
     describe("bubbles", () => {
         it("lets a member join the bubble the back asked it to join", () => {
             expect(() => checkSpaceJoin(join(BUBBLE, FilterType.ALL_USERS, MEDIA), socketData([BUBBLE]))).not.toThrow();

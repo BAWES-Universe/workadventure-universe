@@ -133,7 +133,7 @@ export function checkSpaceJoin(
         SocketData,
         "grantedBubbleSpaces" | "megaphoneChannels" | "refusedAreaSpaces" | "areaSpacePolicyUnknown"
     > &
-        Partial<Pick<SocketData, "userUuid" | "userIdentifier" | "tags" | "callOnly">>
+        Partial<Pick<SocketData, "userUuid" | "userIdentifier" | "tags" | "callOnly" | "lookingIn">>
 ): void {
     const { localSpaceName, filterType, propertiesToSync } = request;
 
@@ -141,6 +141,11 @@ export function checkSpaceJoin(
     // world's space or a bubble would list it among the room's people, which is exactly what it must never be.
     if (socketData.callOnly && !isCallSpaceName(localSpaceName)) {
         throw new SpaceJoinRefusedError(localSpaceName, "a call-only connection can only join a call");
+    }
+
+    // Someone who only looks in stands nowhere, so in no area either: its chat and its call are for who walked in
+    if (socketData.lookingIn && isAreaSpaceName(localSpaceName)) {
+        throw new SpaceJoinRefusedError(localSpaceName, "you only look into this room");
     }
 
     // The back has never been able to read the room's areas, so nothing says who may join this one yet

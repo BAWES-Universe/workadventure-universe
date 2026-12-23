@@ -45,6 +45,8 @@ export class User implements Movable, CustomJsonReplacerInterface {
     /** What this player may do in the world: Orbit's number, or what their tags stand for when it sent none. */
     public readonly permissions: number;
     public disconnected = false;
+    /** While they only look in: the room is on their screen (see GameRoom.watch). */
+    public watching = false;
     private isRoomJoinedMessage = false;
     private pendingMessages: NonNullable<ServerToClientMessage["message"]>[] = [];
     /**
@@ -76,7 +78,9 @@ export class User implements Movable, CustomJsonReplacerInterface {
         public readonly chatID?: string,
         private sayMessage?: SayMessage,
         permissions?: string,
-        private _lookingIn = false
+        private _lookingIn = false,
+        /** Who may see from outside which room they are in: "friends" or "nobody"; anything else is everyone. */
+        public readonly shareRoom = ""
     ) {
         this.permissions = permissionsFrom(permissions, tags);
         this.listenedZones = new Set<Zone>();
@@ -111,7 +115,8 @@ export class User implements Movable, CustomJsonReplacerInterface {
         chatID?: string,
         sayMessage?: SayMessage,
         permissions?: string,
-        lookingIn?: boolean
+        lookingIn?: boolean,
+        shareRoom?: string
     ): Promise<User> {
         const playersVariablesRepository = await getPlayersVariablesRepository();
         const variables = new PlayerVariables(uuid, roomUrl, roomGroup, playersVariablesRepository, isLogged);
@@ -141,7 +146,8 @@ export class User implements Movable, CustomJsonReplacerInterface {
             chatID,
             sayMessage,
             permissions,
-            lookingIn
+            lookingIn,
+            shareRoom
         );
     }
 

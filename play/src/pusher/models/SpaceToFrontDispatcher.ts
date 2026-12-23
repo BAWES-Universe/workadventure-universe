@@ -14,6 +14,7 @@ import { applyFieldMask } from "protobuf-fieldmask";
 import { z } from "zod";
 import { Deferred } from "ts-deferred";
 import type { Socket } from "../services/SocketManager";
+import { mayBeSeenBy } from "./SeenFromOutside";
 import { forgetSpeakInvitation, recordSpeakInvitation } from "./MegaphoneRights";
 import type { EventProcessor } from "./EventProcessor";
 import type { SpaceUserExtended, Space, PartialSpaceUser } from "./Space";
@@ -70,6 +71,8 @@ export interface SpaceToFrontDispatcherInterface {
     notifyMe(watcher: Socket, subMessage: SubMessage): void;
     notifyMeAddUser(watcher: Socket, user: SpaceUserExtended): void;
     notifyMeInit(watcher: Socket): Promise<void>;
+    /** Someone who only looked in walked in, or their friends are known now: tells them the rooms they may see now. */
+    showPlacesNowSeen(watcher: Socket): void;
     /**
      * Notify all watchers in this space. Notification is done only to watchers.
      */
@@ -335,7 +338,68 @@ export class SpaceToFrontDispatcher implements SpaceToFrontDispatcherInterface {
     }
 
     public notifyMe(watcher: Socket, subMessage: SubMessage) {
-        watcher.getUserData().emitInBatch(subMessage);
+        watcher.getUserData().emitInBatch(this.asSeenBy(watcher, subMessage));
+    }
+
+    /** What this watcher is told about the people here: without the room of anyone who does not share it with them. */
+    private asSeenBy(watcher: Socket, { message }: SubMessage): SubMessage {
+        switch (message?.$case) {
+            case "initSpaceUsersMessage": {
+                const { spaceName, users } = message.initSpaceUsersMessage;
+                return {
+                    message: {
+                        $case: "initSpaceUsersMessage",
+                        initSpaceUsersMessage: { spaceName, users: users.map((user) => this.personFor(watcher, user)) },
+                    },
+                };
+            }
+            case "addSpaceUserMessage": {
+                const { spaceName, user } = message.addSpaceUserMessage;
+                return {
+                    message: {
+                        $case: "addSpaceUserMessage",
+                        addSpaceUserMessage: { spaceName, user: user && this.personFor(watcher, user) },
+                    },
+                };
+            }
+            case "updateSpaceUserMessage": {
+                const { spaceName, user, updateMask } = message.updateSpaceUserMessage;
+                const known = user && this._space.users.get(user.spaceUserId);
+                if (!user || !known || !updateMask?.some((field) => field === "playUri" || field === "roomName")) break;
+                const { playUri, roomName } = this.personFor(watcher, known);
+                return {
+                    message: {
+                        $case: "updateSpaceUserMessage",
+                        updateSpaceUserMessage: { spaceName, user: { ...user, playUri, roomName }, updateMask },
+                    },
+                };
+            }
+        }
+        return { message };
+    }
+
+    private personFor(watcher: Socket, user: SpaceUser): SpaceUser {
+        if (user.shareRoom === undefined) return user;
+        const person = { ...user, shareRoom: undefined };
+        return mayBeSeenBy({ uuid: user.uuid, shareRoom: user.shareRoom }, watcher.getUserData())
+            ? person
+            : { ...person, playUri: "", roomName: undefined };
+    }
+
+    public showPlacesNowSeen(watcher: Socket) {
+        for (const { spaceUserId, uuid, shareRoom, playUri, roomName } of this._space.users.values()) {
+            if (shareRoom === undefined || !mayBeSeenBy({ uuid, shareRoom }, watcher.getUserData())) continue;
+            this.notifyMe(watcher, {
+                message: {
+                    $case: "updateSpaceUserMessage",
+                    updateSpaceUserMessage: {
+                        spaceName: this._space.localName,
+                        user: SpaceUser.fromPartial({ spaceUserId, playUri, roomName }),
+                        updateMask: ["playUri", "roomName"],
+                    },
+                },
+            });
+        }
     }
 
     public notifyMeAddUser(watcher: Socket, user: SpaceUserExtended) {

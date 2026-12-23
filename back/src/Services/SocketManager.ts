@@ -238,6 +238,7 @@ export class SocketManager {
             },
             areaPropertyVariable: room.getAreaPropertyVariables(),
             objectSounds: await room.getObjectSounds(),
+            lookers: room.lookers,
         };
 
         user.write({
@@ -425,6 +426,7 @@ export class SocketManager {
             characterTextures: user.characterTextures,
             position: ProtobufUtils.toPositionMessage(user.getPosition()),
             chatID: user.chatID,
+            shareRoom: user.shareRoom,
         };
         if (fromZone) {
             userJoinedZoneMessage.fromZone = SocketManager.toProtoZone(fromZone);

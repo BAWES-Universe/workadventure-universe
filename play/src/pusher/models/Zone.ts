@@ -20,6 +20,7 @@ import type {
 } from "@workadventure/messages";
 import { AvailabilityStatus } from "@workadventure/messages";
 import type { Socket } from "../services/SocketManager";
+import { mayBeSeenBy } from "./SeenFromOutside";
 
 export interface ZoneEventListener {
     onUserEnters(user: UserDescriptor, listener: Socket): void;
@@ -47,7 +48,8 @@ export class UserDescriptor {
         private companionTexture?: CompanionTextureMessage,
         private outlineColor?: number,
         private chatID?: string,
-        private sayMessage?: SayMessage
+        private sayMessage?: SayMessage,
+        private shareRoom = ""
     ) {
         if (!Number.isInteger(this.userId)) {
             throw new Error("UserDescriptor.userId is not an integer: " + this.userId);
@@ -71,8 +73,13 @@ export class UserDescriptor {
             message.companionTexture,
             message.hasOutline ? message.outlineColor : undefined,
             message.chatID,
-            message.sayMessage
+            message.sayMessage,
+            message.shareRoom
         );
+    }
+
+    public mayBeSeenBy(viewer: Parameters<typeof mayBeSeenBy>[1]): boolean {
+        return mayBeSeenBy({ uuid: this.userUuid, shareRoom: this.shareRoom }, viewer);
     }
 
     public update(userMovedMessage: UserMovedMessage): void {

@@ -557,6 +557,20 @@ describe("someone who only looks in", () => {
         expect(presence.snapshot().rooms).toEqual({ [ROOM_A]: { guests: 1, bots: 0 } });
     });
 
+    it("keeps the friends they may be shown up to date", () => {
+        const { presence } = setup();
+        const alice = new FakeSocket("alice", ROOM_A, { lookingIn: true });
+        presence.track(alice);
+        presence.watch(alice, [
+            { uuid: "bob", shareLocation: true },
+            { uuid: "carol", shareLocation: false },
+        ]);
+        expect([...(alice.data.friendUuids ?? [])]).toEqual(["bob", "carol"]);
+
+        presence.unlink("alice", "bob");
+        expect([...(alice.data.friendUuids ?? [])]).toEqual(["carol"]);
+    });
+
     it("can still be reached by an invite", () => {
         const { presence } = setup();
         const bob = new FakeSocket("bob", ROOM_A, { lookingIn: true });

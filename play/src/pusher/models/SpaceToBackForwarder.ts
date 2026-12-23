@@ -79,6 +79,7 @@ export class SpaceToBackForwarder implements SpaceToBackForwarderInterface {
                 characterTextures: socketData.characterTextures,
                 visitCardUrl: socketData.visitCardUrl ?? undefined,
                 chatID: socketData.chatID ?? undefined,
+                shareRoom: socketData.shareRoom || undefined,
             }),
             lowercaseName: socketData.name.toLowerCase(),
         };

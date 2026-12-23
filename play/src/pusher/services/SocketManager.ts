@@ -44,6 +44,7 @@ import type {
     SearchTagsAnswer,
     SearchTagsQuery,
     ServerToAdminClientMessage,
+    SayMessage,
     SetPlayerDetailsMessage,
     IceServersAnswer,
     UpdateSpaceUserMessage,
@@ -317,6 +318,7 @@ export class SocketManager implements ZoneEventListener {
                 lastCommandId: socketData.lastCommandId ?? "", // TODO: turn this into an optional field
                 chatID: socketData.chatID,
                 lookingIn: socketData.lookingIn === true,
+                shareRoom: socketData.shareRoom ?? "",
             };
 
             debug("Calling joinRoom '" + socketData.roomId + "'");
@@ -738,6 +740,9 @@ export class SocketManager implements ZoneEventListener {
             return;
         }
         socketData.lookingIn = undefined;
+        // People in the room see each other, whatever they share with those outside it
+        this.showWords(client);
+        this.showWhoMayBeSeen(client);
         this.forwardMessageToBack(client, { $case: "walkInMessage", walkInMessage });
         this.friendsPresence.walkedIn(client);
         socketData.recordVisit?.().catch((e) => {
@@ -766,6 +771,9 @@ export class SocketManager implements ZoneEventListener {
     }
 
     onEmote(emoteMessage: EmoteEventMessage, listener: Socket): void {
+        if (listener.getUserData().hiddenPeople?.has(emoteMessage.actorUserId)) {
+            return;
+        }
         emitInBatch(listener, {
             message: {
                 $case: "emoteEventMessage",
@@ -775,10 +783,17 @@ export class SocketManager implements ZoneEventListener {
     }
 
     onPlayerDetailsUpdated(playerDetailsUpdatedMessage: PlayerDetailsUpdatedMessage, listener: Socket): void {
+        if (listener.getUserData().hiddenPeople?.has(playerDetailsUpdatedMessage.userId)) {
+            return;
+        }
+        const { userId, details } = playerDetailsUpdatedMessage;
+        const kept = details?.sayMessage && this.keptUnheard(userId, details.sayMessage, listener);
         emitInBatch(listener, {
             message: {
                 $case: "playerDetailsUpdatedMessage",
-                playerDetailsUpdatedMessage,
+                playerDetailsUpdatedMessage: kept
+                    ? { userId, details: { ...details, sayMessage: undefined } }
+                    : playerDetailsUpdatedMessage,
             },
         });
     }
@@ -1018,16 +1033,83 @@ export class SocketManager implements ZoneEventListener {
         });
     }
 
+    /**
+     * Someone who only looks in is not told about the people who chose not to be seen from outside. They are kept aside,
+     * as they are now, for when this player walks in.
+     */
+    private keptHidden(user: UserDescriptor, listener: Socket): boolean {
+        const socketData = listener.getUserData();
+        if (user.mayBeSeenBy(socketData)) {
+            return false;
+        }
+        socketData.hiddenPeople ??= new Map();
+        socketData.hiddenPeople.set(user.userId, user);
+        return true;
+    }
+
+    /** What people say above their heads is said to the room: someone who only looks in reads it once they walk in. */
+    private keptUnheard(userId: number, words: SayMessage, listener: Socket): boolean {
+        const socketData = listener.getUserData();
+        if (!socketData.lookingIn) {
+            return false;
+        }
+        socketData.unheardWords ??= new Map();
+        if (words.message) {
+            socketData.unheardWords.set(userId, words);
+        } else {
+            socketData.unheardWords.delete(userId);
+        }
+        return true;
+    }
+
+    /** Someone walked in: the words that are above heads at this moment. */
+    private showWords(client: Socket): void {
+        const socketData = client.getUserData();
+        const words = socketData.unheardWords;
+        socketData.unheardWords = undefined;
+        for (const [userId, sayMessage] of words ?? []) {
+            this.onPlayerDetailsUpdated(
+                { userId, details: SetPlayerDetailsMessageTsProto.fromPartial({ sayMessage }) },
+                client
+            );
+        }
+    }
+
+    /** Whoever this player was not shown so far, and may see now, appears: on the map, and with their room in the lists. */
+    private showWhoMayBeSeen(client: Socket): void {
+        const socketData = client.getUserData();
+        for (const person of [...(socketData.hiddenPeople?.values() ?? [])]) {
+            if (person.mayBeSeenBy(socketData)) {
+                socketData.hiddenPeople?.delete(person.userId);
+                this.onUserEnters(person, client);
+            }
+        }
+        for (const spaceName of socketData.spaces) {
+            this.spaces.get(spaceName)?.dispatcher.showPlacesNowSeen(client);
+        }
+    }
+
     public onUserEnters(user: UserDescriptor, listener: Socket): void {
+        if (this.keptHidden(user, listener)) {
+            return;
+        }
+        const userJoinedMessage = user.toUserJoinedMessage();
+        if (userJoinedMessage.sayMessage && this.keptUnheard(user.userId, userJoinedMessage.sayMessage, listener)) {
+            userJoinedMessage.sayMessage = undefined;
+        }
         emitInBatch(listener, {
             message: {
                 $case: "userJoinedMessage",
-                userJoinedMessage: user.toUserJoinedMessage(),
+                userJoinedMessage,
             },
         });
     }
 
     public onUserMoves(user: UserDescriptor, listener: Socket): void {
+        if (listener.getUserData().hiddenPeople?.has(user.userId)) {
+            listener.getUserData().hiddenPeople?.set(user.userId, user);
+            return;
+        }
         emitInBatch(listener, {
             message: {
                 $case: "userMovedMessage",
@@ -1037,6 +1119,10 @@ export class SocketManager implements ZoneEventListener {
     }
 
     public onUserLeaves(userId: number, listener: Socket): void {
+        listener.getUserData().unheardWords?.delete(userId);
+        if (listener.getUserData().hiddenPeople?.delete(userId)) {
+            return;
+        }
         emitInBatch(listener, {
             message: {
                 $case: "userLeftMessage",
@@ -1556,6 +1642,8 @@ export class SocketManager implements ZoneEventListener {
                 .withoutUnlinked(load, userUuid, list.friends)
                 .map((friend) => ({ uuid: friend.uuid, shareLocation: friend.shareLocation }));
             this.friendsPresence.watch(client, watches);
+            // Friends may see more than anyone else who looks in
+            this.showWhoMayBeSeen(client);
             const presences = await this.friendsPresence.presencesOf(watches);
             // Looking up room names takes a moment: someone may have been blocked or removed meanwhile.
             const friends = this.friendsPresence.withoutUnlinked(load, userUuid, list.friends);

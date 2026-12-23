@@ -118,6 +118,45 @@ describe("looking in a room", () => {
     });
 });
 
+describe("how many look in", () => {
+    it("is told to everyone in the room as people start and stop, never who they are", async () => {
+        const { room } = await makeRoom();
+        const told: number[] = [];
+        vi.spyOn(room, "dispatchRoomMessage").mockImplementation(({ message }) => {
+            if (message?.$case === "lookersMessage") told.push(message.lookersMessage.count);
+        });
+        await join(room, "inside", false);
+        expect(told).toEqual([]);
+
+        const looker = await join(room, "looker", true);
+        const other = await join(room, "other", true);
+        // The same person in a second tab is still one person
+        const secondTab = await join(room, "other", true);
+        expect(room.lookers).toBe(0);
+        for (const user of [looker, other, secondTab]) room.watch(user, true);
+        expect(told).toEqual([1, 2, 2]);
+        expect(room.lookers).toBe(2);
+
+        room.walkIn(looker, at(110));
+        room.leave(secondTab);
+        room.leave(other);
+        expect(told).toEqual([1, 2, 2, 1, 1, 0]);
+    });
+
+    it("counts someone who looks in only while the room is on their screen", async () => {
+        const { room } = await makeRoom();
+        const looker = await join(room, "looker", true);
+        const inside = await join(room, "inside", false);
+
+        room.watch(looker, true);
+        room.watch(inside, true);
+        expect(room.lookers).toBe(1);
+        // Their phone shows another tab
+        room.watch(looker, false);
+        expect(room.lookers).toBe(0);
+    });
+});
+
 describe("walking in", () => {
     it("puts them in the room where they appear, and in a bubble with whoever is next to them", async () => {
         const { room, calls } = await makeRoom();
