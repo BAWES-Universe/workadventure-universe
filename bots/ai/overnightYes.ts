@@ -1,8 +1,8 @@
 /**
  * The yes that starts "go over our chats at night" (universe-ux #135). It spends on their key or share every night they talked, so
  * it is decided here, in code, never by the model: the Brick's first call puts a fixed question under its reply, and only the
- * person's first message sent after that reply reached them, read as a plain yes, lets a second call start it. Messages wait
- * behind the reply being made, so the order they are read in says nothing: the bot server's clock at each decides.
+ * person's next message, sent after that reply reached them and read as a plain yes, lets a second call start it. Messages wait
+ * behind the reply being made, so the order they are read in is not enough: see `sentAtOf`.
  */
 import { tokensOf, NEGATING } from './ComputerControlTools';
 
@@ -11,9 +11,9 @@ export interface OvernightAsk {
     turn: number;
     /** What they said this turn. */
     said: string;
-    /** When the reply carrying "Shall I start?" reached them (bot server clock), until a message answers it. */
+    /** When the reply carrying "Shall I start?" reached them (bot server clock), until their next message. */
     toldAt?: number;
-    /** This message is the first one they sent after the question reached them. */
+    /** This message is their next one after the question, and was sent after it reached them. */
     answering?: boolean;
     /** The turn a yes started nights in: the same call again in it says so without asking Orbit again. */
     startedTurn?: number;
@@ -37,12 +37,18 @@ export function isPlainStartYes(message: string): boolean {
 }
 
 /**
- * A new message from the person, and when it reached the bot server. It answers the question only when it arrived after the
- * question did; one typed while the Brick was still answering leaves the question standing. Without a time it never answers.
+ * The earlier of when a message was written (its Matrix time) and when it reached the bot server: after a question only when
+ * both are, so neither a message that waited nor one Matrix hands over late passes for a later one. Unknown: never after.
  */
-export function hearForOvernight(state: OvernightAsk, message: string, arrivedAt?: number): void {
-    state.answering = state.toldAt !== undefined && arrivedAt !== undefined && arrivedAt > state.toldAt;
-    if (state.answering) state.toldAt = undefined;
+export function sentAtOf(message: { dmArrivedAt?: number; dmEventTs?: number } | undefined): number | undefined {
+    const { dmArrivedAt, dmEventTs } = message ?? {};
+    return dmArrivedAt === undefined || dmEventTs === undefined ? undefined : Math.min(dmArrivedAt, dmEventTs);
+}
+
+/** A new message from the person. It ends the question, and answers it only when it was sent after the question reached them. */
+export function hearForOvernight(state: OvernightAsk, message: string, sentAt?: number): void {
+    state.answering = state.toldAt !== undefined && sentAt !== undefined && sentAt > state.toldAt;
+    state.toldAt = undefined;
     state.turn += 1;
     state.said = message;
 }

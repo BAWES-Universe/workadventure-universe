@@ -212,7 +212,7 @@ import {
 } from './InstantTools';
 import { brickFollowUpRules } from './brickRules';
 import { brickAbilitiesNote } from './BrickYou';
-import { hearForOvernight } from './overnightYes';
+import { hearForOvernight, sentAtOf } from './overnightYes';
 import { FORGET_SHARED_FACT_TOOL, SUGGEST_FACT_TOOL, isSharedFactTool, runSharedFactTool, sharedFactToolDefinitions, sharedFactsNote, type SharedFacts } from './SharedFactTools';
 import { MAKE_BRICK_TOOL, SUGGEST_BRICK_TOOL, brickToolDefinitions, brickToolsNote, isBrickTool, runBrickTool, type BrickNote } from './BrickTools';
 import { CHANGE_TASK_TOOL, KEEP_WORKDAYS_TOOL, MY_TASKS_TOOL, SET_BRIEFING_TOOL, SET_GOAL_TOOL, SET_REMINDER_TOOL, SET_WATCH_TOOL, THINK_OVERNIGHT_TOOL, isTaskTool, runTaskTool, taskSettingsFor, taskToolDefinitions, taskToolsNote, tasksAreOn, type TaskSettings } from './BrickTasks';
@@ -1990,8 +1990,8 @@ export class AIService {
             memory?.instantCalls?.clear();
             forgetSettledStarts(memory?.computerStarts);
             // A question Brick asked before cancelling or stopping a job is answered by this message only, and only when it is a clear yes (checked in code); this turn's controls start clean
-            startControlTurn(memory?.computerControls, message, memory?.dmArrivedAt);
-            if (memory) hearForOvernight((memory.overnightAsk ??= { turn: 0, said: '' }), message ?? '', memory.dmArrivedAt);
+            startControlTurn(memory?.computerControls, message, sentAtOf(memory));
+            if (memory) hearForOvernight((memory.overnightAsk ??= { turn: 0, said: '' }), message ?? '', sentAtOf(memory));
             memory?.sharedUncertain?.clear();
             memory?.sharedInFlight?.clear();
             memory?.sentAgain?.clear();

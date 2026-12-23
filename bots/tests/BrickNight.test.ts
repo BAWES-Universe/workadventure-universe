@@ -14,7 +14,7 @@ import { ModelTaskRunner, type TaskModelDeps } from '../server/BrickTaskModel';
 import { BrickRunner, MODEL_KINDS, dueRunOf, type BrickRunnerApi, type BrickSpeaker, type DueRun, type RunReport } from '../server/BrickRunner';
 import { THINK_OVERNIGHT_TOOL, runTaskTool, type TaskToolContext } from '../ai/BrickTasks';
 import { resultOf } from '../ai/ToolSteps';
-import { hearForOvernight, isPlainStartYes, mayStartOvernight, type OvernightAsk } from '../ai/overnightYes';
+import { hearForOvernight, isPlainStartYes, mayStartOvernight, sentAtOf, type OvernightAsk } from '../ai/overnightYes';
 import { DmReplyService } from '../server/DmReplyService';
 
 const night = (over: Partial<DueRun> = {}): DueRun => ({
@@ -260,9 +260,36 @@ describe('the chat tool', () => {
         hear('ok thank you', typedWhileAnswering);
         expect(await call()).toMatchObject({ on: false });
         expect(admin.setOvernight).not.toHaveBeenCalled();
-        // The question still stands for what they send after it, even though it was put again and that one is not delivered yet
+        // That message ended the question; it was put again, and only an answer to that one counts
+        deliver();
         hear('yes');
         expect(await call()).toMatchObject({ on: true });
+    });
+
+    it('ends the question at any next message, also one sent before it arrived or read before it did', async () => {
+        const { admin, call, hear, deliver, at, state } = chat();
+        hear('think about our chats at night');
+        await call();
+        const typedWhileAnswering = at();
+        deliver();
+        hear('and what is on my list?', typedWhileAnswering);
+        hear('yes');
+        expect(mayStartOvernight(state)).toBe(false);
+        // Read before the reply that carried the question was delivered: that question was never asked
+        await call();
+        hear('one more thing', at());
+        deliver();
+        hear('yes');
+        expect(mayStartOvernight(state)).toBe(false);
+        expect(admin.setOvernight).not.toHaveBeenCalled();
+    });
+
+    it('takes the earlier of the Matrix time and the arrival, and none when either is missing', () => {
+        expect(sentAtOf({ dmArrivedAt: 20, dmEventTs: 10 })).toBe(10);
+        expect(sentAtOf({ dmArrivedAt: 10, dmEventTs: 20 })).toBe(10);
+        expect(sentAtOf({ dmArrivedAt: 10 })).toBeUndefined();
+        expect(sentAtOf({ dmEventTs: 10 })).toBeUndefined();
+        expect(sentAtOf(undefined)).toBeUndefined();
     });
 
     it('takes no message whose time is not known as the answer', async () => {

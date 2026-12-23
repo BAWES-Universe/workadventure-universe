@@ -1348,6 +1348,7 @@ describe('in the chat (AIService)', () => {
         expect(cancels()).toHaveLength(0);
         // A yes typed before the question arrived, read after it: nothing ends, and it is asked again
         memory.dmArrivedAt = typedBefore;
+        memory.dmEventTs = typedBefore;
         await turn('yes');
         await ai.runComputerControlCall(CANCEL_JOB_TOOL, {}, { botId: BRICK, playerId: 1 });
         expect(cancels()).toHaveLength(0);
@@ -1355,6 +1356,16 @@ describe('in the chat (AIService)', () => {
         again.tell();
         await again.deliver('$e2');
         memory.dmArrivedAt = Date.now() + 1;
+        // Matrix handed it over late: it arrived after the question and was written before it
+        memory.dmEventTs = typedBefore;
+        await turn('yes');
+        await ai.runComputerControlCall(CANCEL_JOB_TOOL, {}, { botId: BRICK, playerId: 1 });
+        expect(cancels()).toHaveLength(0);
+        const third = memory.computerConfirmations as ConfirmationQueue;
+        third.tell();
+        await third.deliver('$e3');
+        memory.dmArrivedAt = Date.now() + 1;
+        memory.dmEventTs = Date.now() + 1;
         await turn('yes');
         await ai.runComputerControlCall(CANCEL_JOB_TOOL, {}, { botId: BRICK, playerId: 1 });
         expect(cancels()).toHaveLength(1);

@@ -349,17 +349,17 @@ export function askNamedBy(message: string, ask: Pick<ControlAsk, 'kind' | 'titl
 /**
  * A new message from the person (not a reply asked again): a question that was delivered now has its answer in this message, and only in this one, and only when this message is a clear
  * yes; any other message ends it. A question that was never delivered was never asked and goes; this turn's controls start clean, and a control that began on an older message is abandoned.
- * `arrivedAt`: when the message reached the bot server. Messages wait behind the reply being made, so one typed before the question arrived can be read after it: that one answers nothing,
+ * `sentAt`: when the message was sent (`sentAtOf`). Messages wait behind the reply being made, so one typed before the question arrived can be read after it: that one answers nothing,
  * and neither does a message whose time is not known.
  */
-export function startControlTurn(state: ControlState | undefined, message: string | undefined, arrivedAt: number | undefined): void {
+export function startControlTurn(state: ControlState | undefined, message: string | undefined, sentAt: number | undefined): void {
     if (!state) return;
     state.turn += 1;
     state.said = typeof message === 'string' ? message : '';
     state.narrowed = undefined;
     const answered = new Set<string>();
     // A yes that names another action ("yes, pause it") is no answer to a question about ending a job (a job whose own title says "pause" is not an action: see `namesAnotherAction`)
-    const told = [...state.asks].filter(([, ask]) => ask.told && !ask.answerable && arrivedAt !== undefined && ask.toldAt !== undefined && arrivedAt > ask.toldAt);
+    const told = [...state.asks].filter(([, ask]) => ask.told && !ask.answerable && sentAt !== undefined && ask.toldAt !== undefined && sentAt > ask.toldAt);
     if (isClearYes(message, told.flatMap(([, ask]) => ask.titles)) && !namesAnotherAction(message as string, told.map(([, ask]) => ask))) {
         // One question was asked: a yes answers it. Several were asked in one reply (cancel this job, cancel that one): a yes answers ONE of them, and only when it names that one alone; a
         // bare yes, or one that names more than one, answers none, and every question ends (they are asked again, so the person says which)
