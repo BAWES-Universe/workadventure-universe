@@ -17,7 +17,7 @@
         type OpenedArtifact,
     } from "../../Artifacts/ArtifactApi";
     import { artifactBadge } from "../../Artifacts/artifactBadge";
-    import { ARTIFACT_RELOADED, ARTIFACT_SANDBOX, artifactHolderDocument } from "../../Artifacts/artifactHolder";
+    import { ARTIFACT_RELOADED, artifactHolderDocument, HOLDER_SANDBOX } from "../../Artifacts/artifactHolder";
     import { pagePayments } from "../../Artifacts/PagePayments";
     import { describePayLine, type PayAction } from "../../Artifacts/payLineView";
     import { nearbyPeopleNames } from "../../Artifacts/nearbyPeople";
@@ -1650,16 +1650,14 @@
                 <!-- The locked box: its scripts run, but the page has no origin of its own, no network except common
                      libraries, and no way into the game. The address is outside the game's own. A link in it opens in
                      a new tab when tapped, as the other site itself (a booking, a map), never in place of the game.
+                     The frame here is a holder page of the game's with the artifact's frame in it (artifactHolder).
                      Each opening gets a frame of its own: the page of the one before goes at the switch, so nothing it says
                      afterwards comes from this window's frame, and a page heard here first spoke in the opening on show. -->
                 {#key opening}
                     <iframe
                         title={$LL.chat.artifacts.frameTitle({ title, maker: makerName })}
-                        srcdoc={artifactHolderDocument(
-                            opened.version.url,
-                            $LL.chat.artifacts.frameTitle({ title, maker: makerName })
-                        )}
-                        sandbox={ARTIFACT_SANDBOX}
+                        srcdoc={artifactHolderDocument(opened.version.url)}
+                        sandbox={HOLDER_SANDBOX}
                         referrerpolicy="no-referrer"
                         allow=""
                         data-testid="artifactFrame"

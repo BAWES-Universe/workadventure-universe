@@ -1,13 +1,33 @@
 import { describe, expect, it, vi } from "vitest";
-import { ARTIFACT_SANDBOX, artifactHolderDocument } from "../../../src/front/Artifacts/artifactHolder";
+import { ARTIFACT_SANDBOX, artifactHolderDocument, HOLDER_SANDBOX } from "../../../src/front/Artifacts/artifactHolder";
 
 const read = (holder: string) => new DOMParser().parseFromString(holder, "text/html");
 const policyOf = (holder: string) =>
     read(holder).querySelector('meta[http-equiv="Content-Security-Policy"]')?.getAttribute("content");
 
+/** Runs the holder's script against a stand-in page and window. */
+function runHolder() {
+    const script = read(artifactHolderDocument("https://files.test/1")).querySelector("script")?.textContent;
+    const inner = { postMessage: vi.fn() };
+    const page = { contentWindow: inner, title: "" };
+    const outer = { postMessage: vi.fn() };
+    const window = { frameElement: { title: "Menu by Omar" } };
+    let listener: (event: { source: unknown; data: unknown }) => void = () => {};
+    let loaded: () => void = () => {};
+    // eslint-disable-next-line @typescript-eslint/no-implied-eval
+    new Function("addEventListener", "parent", "document", "window", "grab", `${script ?? ""}\ngrab(loaded);`)(
+        (_type: string, added: typeof listener) => (listener = added),
+        outer,
+        { getElementById: () => page },
+        window,
+        (added: () => void) => (loaded = added)
+    );
+    return { inner, outer, page, window, say: listener, loaded };
+}
+
 describe("the holder page of an artifact's frame", () => {
     it("may hold only the artifact's own address", () => {
-        const holder = artifactHolderDocument("https://files.test/a1/v2/index.html?x=1", "Quests board");
+        const holder = artifactHolderDocument("https://files.test/a1/v2/index.html?x=1");
         expect(policyOf(holder)).toBe("frame-src https://files.test/a1/v2/index.html");
         const page = read(holder).getElementById("page");
         expect(page?.getAttribute("src")).toBe("https://files.test/a1/v2/index.html?x=1");
@@ -16,45 +36,56 @@ describe("the holder page of an artifact's frame", () => {
         expect(page?.getAttribute("referrerpolicy")).toBe("no-referrer");
     });
 
+    it("keeps the game's origin for the holder only, never for the artifact's own frame", () => {
+        expect(HOLDER_SANDBOX).toBe(`${ARTIFACT_SANDBOX} allow-same-origin`);
+        expect(ARTIFACT_SANDBOX).not.toContain("allow-same-origin");
+        expect(ARTIFACT_SANDBOX).not.toContain("allow-top-navigation");
+    });
+
     it("writes what would end a policy source as codes, and holds nothing for an address that is not a web one", () => {
-        expect(policyOf(artifactHolderDocument("https://files.test/a;b,c.html", "T"))).toBe(
+        expect(policyOf(artifactHolderDocument("https://files.test/a;b,c.html"))).toBe(
             "frame-src https://files.test/a%3Bb%2Cc.html"
         );
         for (const address of ["data:text/html,hi", "javascript:void 0", "not an address"]) {
-            expect(policyOf(artifactHolderDocument(address, "T"))).toBe("frame-src 'none'");
+            expect(policyOf(artifactHolderDocument(address))).toBe("frame-src 'none'");
         }
     });
 
-    it("keeps a title as text", () => {
-        const holder = artifactHolderDocument("https://files.test/1", '"><script>bad()</script>');
-        expect(read(holder).querySelectorAll("script")).toHaveLength(1);
-        expect(read(holder).getElementById("page")?.getAttribute("title")).toBe('"><script>bad()</script>');
+    it("keeps an address with quotes and tags as text", () => {
+        const address = `https://files.test/1?a="><script>bad()</script>&b='<meta>`;
+        const holder = read(artifactHolderDocument(address));
+        expect(holder.querySelectorAll("script")).toHaveLength(1);
+        expect(holder.querySelectorAll("meta")).toHaveLength(2);
+        expect(holder.querySelectorAll("iframe")).toHaveLength(1);
+        expect(holder.getElementById("page")?.getAttribute("src")).toBe(address);
     });
 
-    it("passes messages only between the page it holds and the window that holds it", () => {
-        const script = read(artifactHolderDocument("https://files.test/1", "T")).querySelector("script")?.textContent;
-        const inner = { postMessage: vi.fn() };
-        const outer = { postMessage: vi.fn() };
-        let listener: (event: { source: unknown; data: unknown }) => void = () => {};
-        let loaded: () => void = () => {};
-        // eslint-disable-next-line @typescript-eslint/no-implied-eval
-        new Function("addEventListener", "parent", "document", "grab", `${script ?? ""}\ngrab(loaded);`)(
-            (_type: string, added: typeof listener) => (listener = added),
-            outer,
-            { getElementById: () => ({ contentWindow: inner }) },
-            (added: () => void) => (loaded = added)
-        );
+    it("passes on only the payment messages, rebuilt from their own plain fields", () => {
+        const { inner, outer, say } = runHolder();
+        const asked = { universe: "use-app", app: "shop", request: "r1", session: "s1", restore: true };
+        say({ source: inner, data: { ...asked, type: "oauth-success", request: "r1", more: { deep: 1 } } });
+        for (const data of ["oauth-success", { type: "oauth-success" }, { universe: "other" }, null]) {
+            say({ source: inner, data });
+        }
+        expect(outer.postMessage.mock.calls).toEqual([[asked, "*"]]);
 
-        listener({ source: inner, data: "from the page" });
-        listener({ source: outer, data: "from the window" });
-        listener({ source: {}, data: "from anyone else" });
-        expect(outer.postMessage.mock.calls).toEqual([["from the page", "*"]]);
-        expect(inner.postMessage.mock.calls).toEqual([["from the window", "*"]]);
-
-        // The first load is the page arriving; a later one is told
-        loaded();
+        const told = { universe: "app-result", status: "paid", request: "r1", session: "s1", test: true };
+        say({ source: outer, data: told });
+        say({ source: outer, data: { type: "other" } });
+        say({ source: {}, data: told });
+        say({ source: {}, data: asked });
+        expect(inner.postMessage.mock.calls).toEqual([[told, "*"]]);
         expect(outer.postMessage).toHaveBeenCalledTimes(1);
+    });
+
+    it("names the page as its own frame is named, and says when the page loads again", () => {
+        const { outer, page, window, loaded } = runHolder();
         loaded();
-        expect(outer.postMessage).toHaveBeenLastCalledWith("universe-artifact-reloaded", "*");
+        expect(page.title).toBe("Menu by Omar");
+        expect(outer.postMessage).not.toHaveBeenCalled();
+        window.frameElement.title = "Menu by Sara";
+        loaded();
+        expect(page.title).toBe("Menu by Sara");
+        expect(outer.postMessage).toHaveBeenCalledWith("universe-artifact-reloaded", "*");
     });
 });

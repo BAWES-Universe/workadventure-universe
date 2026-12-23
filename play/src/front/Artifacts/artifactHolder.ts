@@ -1,26 +1,50 @@
 /**
  * The page an artifact's frame is held in. The game's own page may hold any site (maps embed all kinds), so an artifact
  * is not framed by it directly: it sits one level down, in a small page of the game's whose policy lets its one frame hold
- * the artifact's address and nothing else, as Orbit's shared page does. The holder also passes messages between the page
- * and the window, so the page still talks to its parent and hears its parent.
+ * the artifact's address and nothing else, as Orbit's shared page does. The holder also passes the page's payment messages
+ * between the page and the window, so the page still talks to its parent and hears its parent.
  */
 
 /** Sent by the holder when its frame loads again after the first time (a page that reloads itself). */
 export const ARTIFACT_RELOADED = "universe-artifact-reloaded";
 
-/** The same lock on the holder and on the page in it. */
+/** The lock on the artifact's own frame: its scripts run, and it has no origin of its own. */
 export const ARTIFACT_SANDBOX = "allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox";
 
+/**
+ * The lock on the holder, which alone also keeps the game's origin: a private page is sent so that only the game and
+ * Orbit may frame it, and the browser asks that of every page above it. Never for the artifact's own frame.
+ */
+export const HOLDER_SANDBOX = `${ARTIFACT_SANDBOX} allow-same-origin`;
+
+// Because the holder has the game's origin, what the page says must not reach the window as it is: only the payment
+// messages pass (see PagePayments), rebuilt from their own fields, and only plain values.
 const RELAY = `
 var loads = 0;
 function held() { return document.getElementById("page"); }
+function only(data, kind, fields) {
+    if (!data || data.universe !== kind) return null;
+    var out = { universe: kind };
+    fields.forEach(function (field) {
+        var value = data[field];
+        if (typeof value === "string" || typeof value === "boolean") out[field] = value;
+    });
+    return out;
+}
 addEventListener("message", function (event) {
     var page = held();
     if (!page) return;
-    if (event.source === page.contentWindow) parent.postMessage(event.data, "*");
-    else if (event.source === parent) page.contentWindow.postMessage(event.data, "*");
+    if (event.source === page.contentWindow) {
+        var asked = only(event.data, "use-app", ["app", "request", "session", "restore"]);
+        if (asked) parent.postMessage(asked, "*");
+    } else if (event.source === parent) {
+        var told = only(event.data, "app-result", ["status", "request", "session", "test"]);
+        if (told) page.contentWindow.postMessage(told, "*");
+    }
 });
 function loaded() {
+    // The window's frame carries the name of what is shown: taken from there, so a new name never draws the page again
+    if (window.frameElement) held().title = window.frameElement.title;
     if (loads++) parent.postMessage("${ARTIFACT_RELOADED}", "*");
 }
 `;
@@ -40,14 +64,14 @@ function sourceOf(address: string): string {
     }
 }
 
-export function artifactHolderDocument(address: string, title: string): string {
+export function artifactHolderDocument(address: string): string {
     return (
         `<!doctype html><html><head><meta charset="utf-8">` +
         `<meta http-equiv="Content-Security-Policy" content="${attribute(`frame-src ${sourceOf(address)}`)}">` +
         `<style>:root{color-scheme:normal}html,body{margin:0;height:100%;overflow:hidden;background:#0a0814}` +
         `iframe{display:block;width:100%;height:100%;border:0}</style>` +
         `<script>${RELAY}</script></head><body>` +
-        `<iframe id="page" title="${attribute(title)}" src="${attribute(address)}" sandbox="${ARTIFACT_SANDBOX}" ` +
+        `<iframe id="page" src="${attribute(address)}" sandbox="${ARTIFACT_SANDBOX}" ` +
         `referrerpolicy="no-referrer" allow="" onload="loaded()"></iframe>` +
         `</body></html>`
     );

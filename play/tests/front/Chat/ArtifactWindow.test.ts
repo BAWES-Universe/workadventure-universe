@@ -121,8 +121,9 @@ describe("the artifact window", () => {
 
         const frame = byTestId("artifactFrame") as HTMLIFrameElement;
         // A tapped link opens in a new tab as the other site itself; the frame never gets the game's origin or its tab
+        // The holder alone keeps the game's origin (see artifactHolder); the artifact's frame inside does not
         expect(frame.getAttribute("sandbox")).toBe(
-            "allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox"
+            "allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-same-origin"
         );
         expect(heldAddress(frame)).toBe("https://artifacts.test/v3.html");
         expect(byTestId("artifactOldNote")).toBeNull();
