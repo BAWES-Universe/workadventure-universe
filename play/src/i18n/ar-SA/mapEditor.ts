@@ -433,7 +433,7 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
                     payerTheirKeys: "مفاتيح {maker}",
                     payerUniverseAiAndYourKey: "ذكاء Universe ومفتاحك",
                     payerUniverseAiAndTheirKey: "ذكاء Universe ومفتاح {maker}",
-                    makerFallback: "صانع البوت",
+                    makerFallback: "صانع الـ Brick",
                     yourKey: "مفتاحك",
                     theirKey: "مفتاح {maker}",
                     pausedCredit: "متوقف مؤقتًا · رصيد {key} انتهى",
@@ -474,9 +474,9 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
                     doorNoteUniverseAi:
                         "مجاني لك. يحصل كل شخص على ما يصل إلى {replies} رد صوتي كل {hours} ساعات، ثم يجيبه {bot} بالنص.",
                     onNoteUniverseAi: "مجاني لك. يحصل كل شخص على ما يصل إلى {replies} رد صوتي كل {hours} ساعات.",
-                    notAllowedTitle: "البوتات الصوتية متوقفة في هذا الكون",
+                    notAllowedTitle: "Bricks الصوتية متوقفة في هذا الكون",
                     notAllowedLine:
-                        "يستطيع المشرف تشغيل «السماح بالبوتات الصوتية» من إعدادات الكون. يبقى {bot} يتحدث بالنص.",
+                        "يستطيع المشرف تشغيل «السماح بـ Bricks الصوتية» من إعدادات الكون. يبقى {bot} يتحدث بالنص.",
                     universeSettings: "إعدادات الكون",
                     noServiceTitle: "لم يُجهَّز أي صوت هنا بعد",
                     noServiceLine: "يبقى {bot} يتحدث بالنص. يتحول هذا الصف إلى قائمة أصوات تلقائيًا عندما يتوفر الصوت.",
@@ -531,7 +531,7 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
                     limitsYourKey: " هذه حدود مفتاحك.",
                     limitsTheirKey: " هذه حدود مفتاح {maker}.",
                     coManager:
-                        "فقط مفاتيح {maker} أو ذكاء Universe تستطيع دفع تكلفة صوت {bot}، لأن {maker} هو من صنعه. مفاتيحك تعمل على البوتات التي صنعتها.",
+                        "فقط مفاتيح {maker} أو ذكاء Universe تستطيع دفع تكلفة صوت {bot}، لأن {maker} هو من صنعه. مفاتيحك تعمل على Bricks التي صنعتها.",
                     more: "المزيد من إعدادات الصوت",
                     moreLine: "اللغة، من يدفع، الإصدارات",
                     moreLineModel: "اللغة، من يدفع، النموذج، الإصدارات",

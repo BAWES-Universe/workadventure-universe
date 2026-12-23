@@ -342,7 +342,10 @@ export class MapListService {
                 e
             );
             Sentry.captureException(
-                `Error while trying to read a cache file for domain ${domain}: ${JSON.stringify(e)}`
+                new Error(`Error while trying to read a cache file for domain ${domain}: ${describeCaught(e)}`, {
+                    cause: e,
+                }),
+                { extra: { domain } }
             );
             throw e;
         }

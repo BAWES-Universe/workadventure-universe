@@ -12,6 +12,12 @@ vi.hoisted(() => {
     process.env.ENABLE_WEB_HOOK = "true";
 });
 
+vi.mock("@sentry/node", async (importOriginal) => ({
+    ...(await importOriginal<Record<string, unknown>>()),
+    captureException: vi.fn(),
+}));
+
+import * as Sentry from "@sentry/node";
 import { MapListService } from "../MapListService";
 import { FileNotFoundError } from "../../Upload/FileNotFoundError";
 import type { FileSystemInterface, FileVersion } from "../../Upload/FileSystemInterface";
@@ -325,5 +331,37 @@ describe("a map list that could not be updated", () => {
         } finally {
             vi.useRealTimers();
         }
+    });
+});
+
+describe("MapListService.readCacheFile", () => {
+    it("reports and rethrows an S3 error whose response is circular instead of failing to stringify it", async () => {
+        const response: Record<string, unknown> = {};
+        const request: Record<string, unknown> = { res: response };
+        response.req = request;
+        const slowDown = Object.assign(new Error("UnknownError"), {
+            name: "SlowDown",
+            $response: { body: response },
+        });
+        const fileSystem = {
+            listFiles: vi.fn().mockResolvedValue([]),
+            readFileAsString: vi.fn().mockRejectedValue(slowDown),
+            writeStringAsFile: vi.fn().mockResolvedValue(undefined),
+        } as unknown as FileSystemInterface;
+        const webHookService = { callWebHook: vi.fn() } as unknown as WebHookService;
+        const service = new MapListService(fileSystem, webHookService);
+        const captureException = vi.mocked(Sentry.captureException);
+        captureException.mockClear();
+
+        const thrown = await service.readCacheFile("example.com").catch((e: unknown) => e);
+
+        expect(thrown).toBe(slowDown);
+        expect(captureException).toHaveBeenCalledTimes(1);
+        const [reported, hint] = captureException.mock.calls[0];
+        expect(reported).toBeInstanceOf(Error);
+        expect((reported as Error).message).toContain("Error while trying to read a cache file for domain example.com");
+        expect((reported as Error).message).toContain("UnknownError");
+        expect((reported as Error).cause).toBe(slowDown);
+        expect(hint).toEqual({ extra: { domain: "example.com" } });
     });
 });

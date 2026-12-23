@@ -59,7 +59,7 @@
         {/if}
     </span>
     <span class="bl-tx">
-        <span class="bl-t">{bot.name || "Bot"}</span>
+        <span class="bl-t">{bot.name || "Brick"}</span>
         <span class="bl-m">{bot.description?.trim() || brief}</span>
     </span>
     <!-- svelte-ignore a11y-click-events-have-key-events a11y-no-static-element-interactions -->
