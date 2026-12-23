@@ -9,6 +9,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 const game = vi.hoisted(() => ({
     getBrickComputer: vi.fn<(brickId: string) => Promise<unknown>>(),
     brickComputerAction: vi.fn<(...args: unknown[]) => Promise<unknown>>(),
+    getBrickComputerJobActivity: vi.fn<(brickId: string, jobId: string) => Promise<unknown>>(),
 }));
 // eslint-disable-next-line svelte/no-svelte-internal
 vi.mock("svelte", async () => await import("svelte/internal"));
@@ -20,8 +21,9 @@ import { loadLocale } from "../../../../i18n/i18n-util.sync";
 import { brickComputerOf, loadBrickComputer } from "../Computer/BrickComputerStore";
 import { endQuestion } from "../Computer/BrickComputer";
 import BrickComputerBar from "../Computer/BrickComputerBar.svelte";
+import ComputerGroup from "../Computer/ComputerGroup.svelte";
 import ComputerEndAsk from "../Computer/ComputerEndAsk.svelte";
-import { stopJobs } from "../Computer/EndComputerJobs";
+import { checkStopped, stopJobs } from "../Computer/EndComputerJobs";
 import { screenShared } from "../Computer/JobOnScreen";
 import { dismissStopped, forgetStoppedJobs, stoppedJobsStore, stoppedLine } from "../Computer/StoppedJobs";
 import { STOPPED_BRICK_JOBS_KEY } from "../../../Connection/StoppedBrickJobsKey";
@@ -48,6 +50,10 @@ const three = computer({
     queued: [inLine("j2", "Price check"), inLine("j3", "Flight search")],
 });
 
+/** Orbit's answer about one job that has left the computer. */
+const ending = (status: string, endedBy: string | null = null) => ({ job: { status, endedBy }, steps: [] });
+const stoppedByMe = () => Promise.resolve(ending("stopped", "person"));
+
 async function settle(): Promise<void> {
     for (let i = 0; i < 3; i++) {
         // eslint-disable-next-line no-await-in-loop
@@ -73,6 +79,8 @@ describe("what Stop stopped", () => {
     beforeEach(() => {
         setLocale("en-US");
         vi.clearAllMocks();
+        game.getBrickComputerJobActivity.mockImplementation(stoppedByMe);
+        screenShared.set(false);
         forgetStoppedJobs();
         target = document.createElement("div");
         document.body.appendChild(target);
@@ -136,6 +144,89 @@ describe("what Stop stopped", () => {
         byId("brickComputerBarStoppedDismiss")?.click();
         await settle();
         expect(byId("brickComputerBarStopped")).toBeNull();
+    });
+
+    it.each([
+        ["finished by itself", () => Promise.resolve(ending("done"))],
+        ["broke", () => Promise.resolve(ending("stopped", "error"))],
+        ["Orbit does not say who ended", () => Promise.resolve(ending("stopped"))],
+        ["cannot be asked about", () => Promise.reject(new Error("offline"))],
+    ])("does not call a job that left the computer stopped when it %s", async (_, answer) => {
+        await show(one);
+        game.getBrickComputerJobActivity.mockImplementation(answer);
+        // A Stop with no answer, and a read that no longer lists the job: after the refusal, and again on "Check again"
+        game.brickComputerAction.mockRejectedValue(new Error("no answer"));
+        game.getBrickComputer.mockResolvedValue(computer());
+        expect(await stopJobs(BRICK, ["j1"])).toBe("stopped");
+        expect(line()).toBeUndefined();
+        expect(await checkStopped(BRICK, ["j1"])).toBe("stopped");
+        expect(line()).toBeUndefined();
+        expect(game.getBrickComputerJobActivity).toHaveBeenCalledWith(BRICK, "j1");
+    });
+
+    it("counts only the latest Stop, and Stop again as part of it", async () => {
+        await show(one);
+        game.brickComputerAction.mockResolvedValue({ ...computer(), stopped: ["j1"], left: [] });
+        await stopJobs(BRICK, ["j1"]);
+        const more = computer({
+            machine: "working",
+            job: running("j2", "Price check"),
+            queued: [inLine("j3", "Flight search"), inLine("j4", "Visa form")],
+        });
+        await show(more);
+        game.brickComputerAction.mockRejectedValue(new Error("not ended"));
+        game.getBrickComputer.mockResolvedValue(
+            computer({ machine: "working", job: running("j3", "Flight search"), queued: [inLine("j4", "Visa form")] })
+        );
+        await stopJobs(BRICK, ["j2", "j3", "j4"]);
+        expect(line()?.line).toBe("Stopped 1 of 3. “Flight search” and “Visa form” are still running.");
+        // Stop again, for what is left: the same Stop
+        game.getBrickComputer.mockResolvedValue(computer({ machine: "working", job: running("j4", "Visa form") }));
+        await stopJobs(BRICK, ["j3", "j4"]);
+        expect(line()?.line).toBe("Stopped 2 of 3. “Visa form” is still running.");
+        await show(computer());
+        expect(line()?.line).toContain("“Weekly report”, “Price check”, and “Flight search”");
+    });
+
+    it("names no job in the bar, the card or the stopped line while the screen is shared", async () => {
+        await show(three);
+        game.brickComputerAction.mockRejectedValue(new Error("not ended"));
+        game.getBrickComputer.mockResolvedValue(
+            computer({
+                machine: "working",
+                job: { ...running("j3", "Flight search"), stepLabel: "Searching flights", stepDone: 1, stepTotal: 4 },
+            })
+        );
+        await stopJobs(BRICK, ["j1", "j2", "j3"]);
+        screenShared.set(true);
+        const brick = { id: BRICK, name: "Brick" };
+        const bar = new BrickComputerBar({ target, props: { brick } });
+        const card = new ComputerGroup({ target, props: { brick, open: true, onToggle: () => undefined } });
+        piece = {
+            $destroy: () => {
+                bar.$destroy();
+                card.$destroy();
+            },
+        };
+        await settle();
+        const named = /Flight search|Searching flights|Weekly report|Price check/;
+        expect(target.textContent).toContain("Stopped 2 of 3. One job is still running.");
+        expect(target.textContent).not.toMatch(named);
+        game.getBrickComputer.mockResolvedValue(
+            computer({ machine: "working", job: { ...running("j9", "Visa form"), stepDone: 1, stepTotal: 4 } })
+        );
+        await loadBrickComputer(BRICK);
+        await settle();
+        expect(byId("brickComputerBar")?.textContent).toContain("Working · step 1 of 4");
+        expect(target.textContent).not.toContain("Visa form");
+        await show(computer());
+        await settle();
+        expect(byId("brickComputerBarStopped")?.textContent).toContain("Stopped 2 jobs. Their files are kept.");
+        expect(byId("brickComputerStopped")?.textContent).toContain("Stopped 2 jobs. Their files are kept.");
+        expect(target.textContent).not.toMatch(named);
+        screenShared.set(false);
+        await settle();
+        expect(byId("brickComputerStopped")?.textContent).toContain("Weekly report");
     });
 
     it("records nothing when nothing stopped", async () => {

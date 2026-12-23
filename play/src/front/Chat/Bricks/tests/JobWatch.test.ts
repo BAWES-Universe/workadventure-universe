@@ -61,7 +61,7 @@ describe("watching your Bricks' jobs", () => {
         bricks("done-brick");
         await vi.advanceTimersByTimeAsync(100);
         game.getBrickComputer.mockResolvedValue(computer(true));
-        await vi.advanceTimersByTimeAsync(5_000);
+        await vi.advanceTimersByTimeAsync(20_000);
         expect(get(jobEndedStore)).toEqual({ brickId: "done-brick", jobId: "j1", title: "Visa form", how: "done" });
         await vi.advanceTimersByTimeAsync(END_SHOWN_MS);
         expect(get(jobEndedStore)).toBeUndefined();
@@ -81,7 +81,45 @@ describe("watching your Bricks' jobs", () => {
                 queued: [{ ...job, status: "queued", queuedFor: "paused" }],
             },
         });
-        await vi.advanceTimersByTimeAsync(5_000);
+        await vi.advanceTimersByTimeAsync(20_000);
         expect(game.getBrickComputerJobActivity).not.toHaveBeenCalled();
+    });
+
+    it("shows two endings that come close together one after the other", async () => {
+        game.getBrickComputer.mockResolvedValue(computer(true, job));
+        game.getBrickComputerJobActivity.mockResolvedValue({ job: { status: "done", endedBy: null }, steps: [] });
+        stop = watchMyBrickJobs();
+        bricks("first-brick", "second-brick");
+        await vi.advanceTimersByTimeAsync(100);
+        game.getBrickComputer.mockResolvedValue(computer(true));
+        await vi.advanceTimersByTimeAsync(20_000 - 100);
+        await vi.advanceTimersByTimeAsync(100);
+        expect(get(jobEndedStore)?.brickId).toBe("first-brick");
+        await vi.advanceTimersByTimeAsync(END_SHOWN_MS);
+        expect(get(jobEndedStore)?.brickId).toBe("second-brick");
+        await vi.advanceTimersByTimeAsync(END_SHOWN_MS);
+        expect(get(jobEndedStore)).toBeUndefined();
+    });
+
+    it("keeps asking about a job that left the list while still running beside another", async () => {
+        const beside = { id: "j2", title: "Price check", status: "queued", queuedFor: "turn", control: "brick" };
+        const listing = (queued: unknown[]) => ({
+            computer: { available: true, on: true, machine: "working", job, queued },
+        });
+        game.getBrickComputer.mockResolvedValue(listing([beside]));
+        game.getBrickComputerJobActivity.mockResolvedValue({ job: { status: "running", endedBy: null }, steps: [] });
+        stop = watchMyBrickJobs();
+        bricks("side-brick");
+        await vi.advanceTimersByTimeAsync(100);
+        // It started beside the first: Orbit lists it nowhere while it runs
+        game.getBrickComputer.mockResolvedValue(listing([]));
+        await vi.advanceTimersByTimeAsync(20_000);
+        expect(get(jobEndedStore)).toBeUndefined();
+        game.getBrickComputerJobActivity.mockResolvedValue({ job: { status: "done", endedBy: null }, steps: [] });
+        await vi.advanceTimersByTimeAsync(20_000);
+        expect(get(jobEndedStore)).toEqual({ brickId: "side-brick", jobId: "j2", title: "Price check", how: "done" });
+        const asked = game.getBrickComputerJobActivity.mock.calls.length;
+        await vi.advanceTimersByTimeAsync(40_000);
+        expect(game.getBrickComputerJobActivity).toHaveBeenCalledTimes(asked);
     });
 });

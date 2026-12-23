@@ -16,8 +16,10 @@ export interface NamedJob {
 
 export interface StoppedRecord {
     stopped: NamedJob[];
-    /** Jobs the same Stop named that were still on the computer afterwards. */
+    /** Jobs the latest Stop named that were still on the computer afterwards. */
     left: NamedJob[];
+    /** The jobs the latest Stop named: its count is of these, not of earlier Stops still on screen. */
+    asked: string[];
 }
 
 const KEY = STOPPED_BRICK_JOBS_KEY;
@@ -35,7 +37,14 @@ function read(): Map<string, StoppedRecord> {
         const saved = JSON.parse(localStorage.getItem(KEY) ?? "{}") as Record<string, Partial<StoppedRecord>>;
         return new Map(
             Object.entries(saved)
-                .map(([id, row]) => [id, { stopped: jobList(row?.stopped), left: jobList(row?.left) }] as const)
+                .map(([id, row]) => {
+                    const stopped = jobList(row?.stopped);
+                    const left = jobList(row?.left);
+                    const asked = Array.isArray(row?.asked)
+                        ? row.asked.filter((job): job is string => typeof job === "string")
+                        : [...stopped, ...left].map((job) => job.id);
+                    return [id, { stopped, left, asked }] as const;
+                })
                 .filter(([, row]) => row.stopped.length > 0)
         );
     } catch {
@@ -68,18 +77,39 @@ export function rememberStopJobs(view: BrickComputerView | undefined): void {
     for (const job of jobsStopEnds(view)) titles.set(job.id, job.title);
 }
 
-/** Records what a Stop of `asked` did: `stopped` are gone, the rest of `asked` is still on the computer. */
+/**
+ * Records what a Stop of `asked` did: `stopped` are gone by it, the rest of `asked` was not seen to be. A Stop of jobs the
+ * last one already named (Stop again, Check again) is that same Stop and is counted with it; any other starts its own count.
+ */
 export function noteStopped(brickId: string, asked: string[], stopped: string[]): void {
-    if (stopped.length === 0) return;
-    const named = (id: string): NamedJob => ({ id, title: titles.get(id) ?? "" });
-    const gone = new Set(stopped);
     save((all) => {
-        const before = all.get(brickId)?.stopped ?? [];
+        const record = all.get(brickId);
+        const again = !!record && asked.every((id) => record.asked.includes(id));
+        if (stopped.length === 0) {
+            // A new Stop that ended nothing: what an earlier one left behind is no longer this one's to count
+            if (record && !again) all.set(brickId, { ...record, left: [] });
+            return;
+        }
+        const kept = [...(record?.stopped ?? []), ...(record?.left ?? [])];
+        const named = (id: string): NamedJob => ({
+            id,
+            title: titles.get(id) ?? kept.find((job) => job.id === id)?.title ?? "",
+        });
+        const gone = new Set(stopped);
+        const allStopped = [...(record?.stopped ?? []).filter((job) => !gone.has(job.id)), ...stopped.map(named)];
+        const of = record && again ? record.asked : asked;
         all.set(brickId, {
-            stopped: [...before.filter((job) => !gone.has(job.id)), ...stopped.map(named)],
-            left: asked.filter((id) => !gone.has(id)).map(named),
+            stopped: allStopped,
+            left: of.filter((id) => !allStopped.some((job) => job.id === id)).map(named),
+            asked: of,
         });
     });
+}
+
+/** True only when Orbit's answer about a job says the person's Stop ended it: one can also leave by finishing or breaking. */
+export function stoppedByPerson(answer: unknown): boolean {
+    const job = (answer as { job?: { status?: unknown; endedBy?: unknown } } | null)?.job;
+    return job?.status === "stopped" && job.endedBy === "person";
 }
 
 export const stoppedHere = (brickId: string, jobId: string): boolean =>
@@ -106,7 +136,9 @@ export function stoppedLine(
     texts: TranslationFunctions,
     locale: string,
     record: StoppedRecord | undefined,
-    view: BrickComputerView | undefined
+    view: BrickComputerView | undefined,
+    /** While the screen is shared the line counts the jobs and names none. */
+    sharing = false
 ): { kind: "partly" | "stopped"; line: string } | undefined {
     if (!record || !view) return undefined;
     const words = texts.chat.brickJob;
@@ -117,7 +149,15 @@ export function stoppedLine(
     const live = new Set(jobsStopEnds(view).map((job) => job.id));
     const left = record.left.filter((job) => live.has(job.id));
     if (left.length > 0) {
-        const counts = { stopped: record.stopped.length, total: record.stopped.length + left.length };
+        const stopped = record.stopped.filter((job) => record.asked.includes(job.id)).length;
+        const counts = { stopped, total: stopped + left.length };
+        if (sharing) {
+            return {
+                kind: "partly",
+                line:
+                    left.length === 1 ? words.stoppedPartlyUnnamed(counts) : words.stoppedPartlySeveralUnnamed(counts),
+            };
+        }
         return {
             kind: "partly",
             line:
@@ -126,10 +166,17 @@ export function stoppedLine(
                     : words.stoppedPartlySeveral({ ...counts, names: names(left) }),
         };
     }
+    const count = record.stopped.length;
+    if (sharing) {
+        return {
+            kind: "stopped",
+            line: count === 1 ? words.stoppedOneUnnamed() : words.stoppedSeveralUnnamed({ count }),
+        };
+    }
     return {
         kind: "stopped",
         line:
-            record.stopped.length === 1
+            count === 1
                 ? words.stoppedOne({ names: names(record.stopped) })
                 : words.stoppedSeveral({ names: names(record.stopped) }),
     };

@@ -2637,6 +2637,10 @@ const chat: BaseTranslation = {
         stoppedSeveral: "Stopped {names}. Their files are kept.",
         stoppedPartly: "Stopped {stopped:number} of {total:number}. {names} is still running.",
         stoppedPartlySeveral: "Stopped {stopped:number} of {total:number}. {names} are still running.",
+        stoppedOneUnnamed: "Stopped your job. Its files are kept.",
+        stoppedSeveralUnnamed: "Stopped {count:number} jobs. Their files are kept.",
+        stoppedPartlyUnnamed: "Stopped {stopped:number} of {total:number}. One job is still running.",
+        stoppedPartlySeveralUnnamed: "Stopped {stopped:number} of {total:number}. The others are still running.",
     },
     brickCall: {
         button: "Call",

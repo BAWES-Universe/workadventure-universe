@@ -383,45 +383,88 @@ export function followJobActivity(
     };
 }
 
-/** One loop per Brick, however many pieces on screen show it: the bar, the page card and the screen share it. */
-const loops = new Map<string, { holders: number; stop: () => void }>();
+/** The longest wait between the pill's reads while they keep failing: the ceiling of Google Cloud's truncated exponential backoff. */
+const BACKOFF_MAX_MS = 64_000;
 
-function startLoop(brickId: string): () => void {
+interface Loop {
+    holders: number;
+    /** The holders that show the computer on screen; the rest only follow it from elsewhere in the game. */
+    watching: number;
+    readNow: () => void;
+    stop: () => void;
+}
+
+/** One loop per Brick, however many pieces on screen show it: the bar, the page card and the screen share it. */
+const loops = new Map<string, Loop>();
+
+function startLoop(brickId: string, watched: () => boolean): Pick<Loop, "readNow" | "stop"> {
     let stopped = false;
+    let reading = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     // A read that failed says nothing about the computer: the pace stays what the last read that went through set it to
     let busy = false;
+    let failures = 0;
     const tick = async () => {
+        reading = true;
         const view = await loadBrickComputer(brickId);
+        reading = false;
         if (stopped) return;
         // A paused job does nothing until the person says Resume: only work that goes on by itself keeps the fast pace
         if (view) busy = holdsComputer(view.job) || inLine(view).length > 0;
-        timer = setTimeout(() => void tick(), busy ? POLL_MS : POLL_MS * 5);
+        failures = view ? 0 : failures + 1;
+        const wait = !watched() ? Math.min(POLL_MS * 5 * 2 ** failures, BACKOFF_MAX_MS) : busy ? POLL_MS : POLL_MS * 5;
+        timer = setTimeout(() => void tick(), wait);
     };
     void tick();
-    return () => {
-        stopped = true;
-        if (timer) clearTimeout(timer);
+    return {
+        readNow: () => {
+            // The read on its way sets the next pace itself
+            if (reading) return;
+            if (timer) clearTimeout(timer);
+            void tick();
+        },
+        stop: () => {
+            stopped = true;
+            if (timer) clearTimeout(timer);
+        },
     };
 }
 
 /**
- * Keeps one Brick's computer up to date while something shows it: read at once, then every few seconds while a job runs, waits or
- * is in line, and slowly otherwise. Reading is all it does. Pieces that show the same Brick share one loop, so the same read never
- * goes out twice: the first to follow starts it, one that joins later reads once now so it starts fresh, and the last to let go
- * stops it. Returns the function that lets go (letting go twice is harmless).
+ * Keeps one Brick's computer up to date while something follows it: read at once, then every few seconds while something shows
+ * it and a job runs, waits or is in line, and slowly otherwise. `background` is the status pill, which follows from anywhere in
+ * the game: while nothing else does, the pace is the slow one and reads that fail wait longer each time. Reading is all it
+ * does. Followers of the same Brick share one loop, so the same read never goes out twice: the first to follow starts it, one
+ * that shows it and joins later reads once now so it starts fresh, and the last to let go stops it. Returns the function that
+ * lets go (letting go twice is harmless).
  */
-export function followBrickComputer(brickId: string): () => void {
+export function followBrickComputer(brickId: string, { background = false } = {}): () => void {
     const existing = loops.get(brickId);
-    const loop = existing ?? { holders: 0, stop: startLoop(brickId) };
-    if (!existing) loops.set(brickId, loop);
-    else void loadBrickComputer(brickId);
+    let loop: Loop;
+    if (existing) {
+        loop = existing;
+        if (!background) {
+            loop.watching += 1;
+            // The first to show it brings the pace forward at once; a later one only reads so it starts fresh
+            if (loop.watching === 1) loop.readNow();
+            else void loadBrickComputer(brickId);
+        }
+    } else {
+        const started: Loop = { holders: 0, watching: background ? 0 : 1, readNow: () => {}, stop: () => {} };
+        Object.assign(
+            started,
+            startLoop(brickId, () => started.watching > 0)
+        );
+        loops.set(brickId, started);
+        loop = started;
+    }
     loop.holders += 1;
     let released = false;
     return () => {
         if (released) return;
         released = true;
         loop.holders -= 1;
+        if (!background) loop.watching -= 1;
         if (loop.holders > 0) return;
         loop.stop();
         if (loops.get(brickId) === loop) loops.delete(brickId);

@@ -19,6 +19,7 @@
     import ComputerJobRows from "./ComputerJobRows.svelte";
     import { askToEnd, openComputerJobs } from "./OpenComputerJobs";
     import { dismissStopped, stoppedJobsStore, stoppedLine } from "./StoppedJobs";
+    import { screenShared } from "./JobOnScreen";
     import {
         IconDeviceDesktop,
         IconFileSpreadsheet,
@@ -45,6 +46,8 @@
     $: others = view ? [...inLine(view), ...pausedJobs(view)] : [];
     $: active = holdsComputer(job) ? job : null;
     $: working = active !== null;
+    // Left out while the screen is shared
+    $: activeName = $screenShared ? "" : active?.title ?? "";
     $: brief = !view
         ? ""
         : !view.available
@@ -54,8 +57,8 @@
         : job?.status === "waiting"
         ? $LL.chat.brick.computer.briefWaiting()
         : active
-        ? active.title
-            ? $LL.chat.brick.computer.briefWorking({ job: active.title })
+        ? activeName
+            ? $LL.chat.brick.computer.briefWorking({ job: activeName })
             : $LL.chat.brick.computer.briefWorkingNoJob()
         : $LL.chat.brick.computer.briefResting();
     $: month = view?.month ?? null;
@@ -79,9 +82,11 @@
         ? ""
         : active.stepTotal
         ? $LL.chat.brick.computer.stepOf({ done: active.stepDone, total: active.stepTotal })
+        : $screenShared
+        ? $LL.chat.brickJob.working()
         : active.stepLabel ?? $LL.chat.brick.computer.gettingReady();
 
-    $: stopped = stoppedLine($LL, $locale, $stoppedJobsStore.get(brick.id), view);
+    $: stopped = stoppedLine($LL, $locale, $stoppedJobsStore.get(brick.id), view, $screenShared);
     $: notice = noticeToTell(view);
     $: noticeLine = !notice
         ? ""
@@ -241,8 +246,8 @@
                             >{stopped?.kind === "partly"
                                 ? stopped.line
                                 : working
-                                ? job?.title
-                                    ? `${job.title} · ${stepLine}`
+                                ? activeName
+                                    ? `${activeName} · ${stepLine}`
                                     : stepLine
                                 : $LL.chat.brick.computer.restingLine()}</span
                         >

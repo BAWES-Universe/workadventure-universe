@@ -7,13 +7,15 @@ import type { Readable } from "svelte/store";
 import { botApiService } from "../../../external-modules/bots/services/BotApiService";
 import { userIsConnected } from "../../../Stores/MenuStore";
 import { loadMyBricks, myBricksStore } from "../MyBricksStore";
-import { allJobs, holdsComputer, type BrickComputerView } from "./BrickComputer";
+import { allJobs, type BrickComputerView, type ComputerJob } from "./BrickComputer";
 import { brickComputerOf, brickComputers, followBrickComputer, loadBrickComputer } from "./BrickComputerStore";
 import { endingOf, type JobEnd } from "./JobPill";
 import { stoppedHere } from "./StoppedJobs";
 
 /** How long "Done" or "Didn't work" stays: the longest a Material Design snackbar stays (4 to 10 seconds). */
 export const END_SHOWN_MS = 10_000;
+/** How often a job that left the list is asked about while the read fails: the AWS SDKs' standard retry mode tries 3 times. */
+const END_READ_TRIES = 3;
 /** A computer that is off can only be turned on by its person; on another device that is noticed within this time. */
 export const OFF_RECHECK_MS = 5 * 60_000;
 
@@ -29,8 +31,17 @@ export function watchMyBrickJobs(): () => void {
     const following = new Map<string, () => void>();
     /** The Bricks read at least once. */
     const known = new Set<string>();
-    /** The job that had each Brick's computer at the last read. */
-    const held = new Map<string, { id: string; title: string }>();
+    /** Each Brick's computer as last looked at. */
+    const looked = new Map<string, BrickComputerView>();
+    /** The jobs each Brick's computer listed then, running or in line. */
+    const listed = new Map<string, ComputerJob[]>();
+    /**
+     * Jobs that left the list and whose end is not known yet. Orbit lists one running job: one running beside it is not in
+     * the list, so it is asked about after each read of its computer until it is over.
+     */
+    const unlisted = new Map<string, { brickId: string; job: ComputerJob; reading: boolean; failures: number }>();
+    /** The endings still to be shown, after the one that shows now. */
+    const toSay: JobEnd[] = [];
 
     const mine = (): string[] => (connected ? (get(myBricksStore) ?? []).map((brick) => brick.id) : []);
 
@@ -49,37 +60,66 @@ export function watchMyBrickJobs(): () => void {
             }
             if (visible && !following.has(id) && brickComputerOf(id)?.on) {
                 following.set(id, () => {});
-                following.set(id, followBrickComputer(id));
+                following.set(id, followBrickComputer(id, { background: true }));
             }
         }
     }
 
-    function over(brickId: string, job: { id: string; title: string }, view: BrickComputerView): void {
+    /** Shows each ending in turn: one that comes while another is on the pill waits for it. */
+    function sayNext(): void {
+        const next = toSay.shift();
+        ended.set(next);
+        endTimer = next ? setTimeout(sayNext, END_SHOWN_MS) : undefined;
+    }
+
+    function askHowItEnded(jobId: string): void {
+        const entry = unlisted.get(jobId);
+        if (!entry || entry.reading) return;
+        const { brickId, job } = entry;
+        entry.reading = true;
         botApiService
-            .getBrickComputerJobActivity(brickId, job.id)
+            .getBrickComputerJobActivity(brickId, jobId)
             .then((answer) => {
-                if (stopped || !connected || stoppedHere(brickId, job.id)) return;
-                const how = endingOf(answer, view.notice?.jobId === job.id);
+                entry.reading = false;
+                entry.failures = 0;
+                // Listed again meanwhile, or not readable as this person's now: asked again after a later read
+                if (stopped || !connected || unlisted.get(jobId) !== entry) return;
+                const status = (answer as { job?: { status?: unknown } } | null)?.job?.status;
+                if (status === "running" || status === "waiting" || status === "queued") return;
+                unlisted.delete(jobId);
+                if (stoppedHere(brickId, jobId)) return;
+                const how = endingOf(answer, looked.get(brickId)?.notice?.jobId === jobId);
                 if (!how) return;
-                ended.set({ brickId, jobId: job.id, title: job.title, how });
-                if (endTimer) clearTimeout(endTimer);
-                endTimer = setTimeout(() => ended.set(undefined), END_SHOWN_MS);
+                toSay.push({ brickId, jobId, title: job.title, how });
+                if (!endTimer) sayNext();
             })
-            .catch((error) => console.warn("Could not read how a computer job ended", error));
+            .catch((error) => {
+                console.warn("Could not read how a computer job ended", error);
+                entry.reading = false;
+                entry.failures += 1;
+                if (entry.failures >= END_READ_TRIES) unlisted.delete(jobId);
+            });
     }
 
     function look(views: ReadonlyMap<string, BrickComputerView>): void {
         for (const brickId of mine()) {
             const view = views.get(brickId);
-            if (!view) continue;
-            const before = held.get(brickId);
-            if (holdsComputer(view.job)) held.set(brickId, { id: view.job.id, title: view.job.title });
-            else held.delete(brickId);
-            if (!before) continue;
-            // Still on the computer (running, paused or put back in line), or carried on under a new job: it is not over
-            const live = allJobs(view);
-            if (live.some((job) => job.id === before.id || job.continuesJobId === before.id)) continue;
-            over(brickId, before, view);
+            if (!view || looked.get(brickId) === view) continue;
+            looked.set(brickId, view);
+            const now = allJobs(view);
+            const before = listed.get(brickId) ?? [];
+            listed.set(brickId, now);
+            for (const job of before) {
+                if (!now.some((each) => each.id === job.id)) {
+                    unlisted.set(job.id, { brickId, job, reading: false, failures: 0 });
+                }
+            }
+            for (const [jobId, entry] of unlisted) {
+                if (entry.brickId !== brickId) continue;
+                // Back on the list, or carried on under a new job: it is not over
+                if (now.some((job) => job.id === jobId || job.continuesJobId === jobId)) unlisted.delete(jobId);
+                else askHowItEnded(jobId);
+            }
         }
         follow();
     }
@@ -110,6 +150,7 @@ export function watchMyBrickJobs(): () => void {
         following.forEach((release) => release());
         following.clear();
         if (endTimer) clearTimeout(endTimer);
+        toSay.length = 0;
         ended.set(undefined);
     };
 }

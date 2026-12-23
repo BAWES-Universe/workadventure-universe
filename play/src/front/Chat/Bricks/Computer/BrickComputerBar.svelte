@@ -17,7 +17,8 @@
     import { openBrickScreen, type BrickRef } from "./BrickScreenStore";
     import { refusalWords, stepLine, waitingWhat } from "./ComputerJobWords";
     import { askToEnd, openComputerJobs } from "./OpenComputerJobs";
-    import { showingJobBar } from "./JobOnScreen";
+    import { screenShared, showingJobBar } from "./JobOnScreen";
+    import { unnamedStep } from "./JobPill";
     import { dismissStopped, stoppedJobsStore, stoppedLine } from "./StoppedJobs";
     import { IconChevronRight, IconDeviceDesktop } from "@wa-icons";
 
@@ -42,38 +43,42 @@
         ? $LL.chat.brick.computer.noticeUnanswered({ name: brick.name })
         : $LL.chat.brick.computer.noticeMonth({ name: brick.name });
 
-    $: step = job ? stepLine($LL, job) : "";
+    // While the screen is shared the bar says where the job is, never what it is
+    $: step = !job ? "" : $screenShared ? unnamedStep($LL, job) : stepLine($LL, job);
+    $: jobName = $screenShared ? "" : job?.title ?? "";
+    $: pausedName = $screenShared ? "" : pausedJob?.title ?? "";
+    $: nextName = $screenShared ? "" : comesBack?.title ?? "";
     // A job "Do this first" put back in line carries on by itself right after: the bar names it ("· Visa form next")
     $: comesBack = holdsComputer(job) && waitingInLine[0]?.pausedBefore ? waitingInLine[0] : null;
     // The person chose "Restart first" (a program was still running before their take over): the bar says the computer is restarting, under the job's name
     $: restarting = view?.check?.state === "restarting" && !!job;
     $: line =
         restarting && job
-            ? $LL.chat.brick.computer.restartingBar({ job: job.title || step })
+            ? $LL.chat.brick.computer.restartingBar({ job: jobName || step })
             : state === "waking"
             ? $LL.chat.brick.computer.wakingUp()
             : state === "waiting"
             ? $LL.chat.brick.computer.barAskYou({ what: waitingWhat($LL, job?.waitingFor ?? null) })
             : state === "working" && job
-            ? job.title
-                ? $LL.chat.brick.computer.barJob({ job: job.title, step })
+            ? jobName
+                ? $LL.chat.brick.computer.barJob({ job: jobName, step })
                 : step
             : state === "queued"
             ? waitingInLine[0]?.queuedFor === "allowance"
                 ? $LL.chat.brick.computer.barUsedUp()
                 : $LL.chat.brick.computer.barInLine()
             : state === "paused" && pausedJob
-            ? pausedJob.title
-                ? $LL.chat.brick.computer.barJob({ job: pausedJob.title, step: pausedWords })
+            ? pausedName
+                ? $LL.chat.brick.computer.barJob({ job: pausedName, step: pausedWords })
                 : sentenceStart(pausedWords)
             : "";
     // What Stop stopped: while a job it named is still there the bar says so; after that one line stays until dismissed
-    $: stopped = stoppedLine($LL, $locale, $stoppedJobsStore.get(brick.id), view);
+    $: stopped = stoppedLine($LL, $locale, $stoppedJobsStore.get(brick.id), view, $screenShared);
     $: fullLine =
         stopped?.kind === "partly"
             ? stopped.line
             : comesBack && (state === "working" || state === "waiting")
-            ? $LL.chat.brick.computer.barNext({ line, title: comesBack.title || $LL.chat.brick.computer.untitledJob() })
+            ? $LL.chat.brick.computer.barNext({ line, title: nextName || $LL.chat.brick.computer.untitledJob() })
             : queued > 0 && (state === "working" || state === "waiting")
             ? $LL.chat.brick.computer.barJobsWaiting({
                   line,

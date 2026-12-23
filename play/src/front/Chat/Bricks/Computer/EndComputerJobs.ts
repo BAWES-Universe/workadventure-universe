@@ -1,11 +1,12 @@
 import { get } from "svelte/store";
 import LL from "../../../../i18n/i18n-svelte";
 import type { TranslationFunctions } from "../../../../i18n/i18n-types";
+import { botApiService } from "../../../external-modules/bots/services/BotApiService";
 import { warningMessageStore } from "../../../Stores/ErrorStore";
 import { brickComputerJobAction, brickComputerOf, brickComputerStop, loadBrickComputer } from "./BrickComputerStore";
 import { jobsStopEnds, type BrickComputerView } from "./BrickComputer";
 import type { BrickRef } from "./BrickScreenStore";
-import { noteStopped, rememberStopJobs } from "./StoppedJobs";
+import { noteStopped, rememberStopJobs, stoppedByPerson } from "./StoppedJobs";
 import { refusalWords } from "./ComputerJobWords";
 
 /**
@@ -22,14 +23,29 @@ const judge = (view: BrickComputerView, shown: string[]): "stopped" | "going" =>
     return jobsStopEnds(view).some((job) => ids.has(job.id)) ? "going" : "stopped";
 };
 
-/** Judges a read of the computer and keeps what was stopped, so it can be named until dismissed. */
-function judgeAndName(brickId: string, view: BrickComputerView, shown: string[]): "stopped" | "going" {
-    const live = new Set(jobsStopEnds(view).map((job) => job.id));
-    noteStopped(
-        brickId,
-        shown,
-        shown.filter((id) => !live.has(id))
+/** Of `jobIds`, the ones Orbit says the person's Stop ended. One that cannot be asked about is not claimed. */
+async function endedByStop(brickId: string, jobIds: string[]): Promise<string[]> {
+    const ended = await Promise.all(
+        jobIds.map(async (id) => {
+            try {
+                return stoppedByPerson(await botApiService.getBrickComputerJobActivity(brickId, id));
+            } catch (error) {
+                console.warn("Could not read how a computer job ended", error);
+                return false;
+            }
+        })
     );
+    return jobIds.filter((_, index) => ended[index]);
+}
+
+/**
+ * Judges a read of the computer and keeps what was stopped, so it can be named until dismissed. A job that is no longer on
+ * the computer may have finished by itself: each one is asked about before it is called stopped.
+ */
+async function judgeAndName(brickId: string, view: BrickComputerView, shown: string[]): Promise<"stopped" | "going"> {
+    const live = new Set(jobsStopEnds(view).map((job) => job.id));
+    const gone = shown.filter((id) => !live.has(id));
+    noteStopped(brickId, shown, await endedByStop(brickId, gone));
     return judge(view, shown);
 }
 
@@ -60,7 +76,8 @@ export function stopJobs(brickId: string, shown: string[]): Promise<StopResult> 
     const call = (async (): Promise<StopResult> => {
         const { ok, read, stopped } = await brickComputerStop(brickId, shown);
         if (ok) {
-            noteStopped(brickId, shown, stopped ?? shown);
+            // An answer that names no jobs says nothing about which ones this Stop ended: each is asked about
+            noteStopped(brickId, shown, stopped ?? (await endedByStop(brickId, shown)));
             return "stopped";
         }
         // The read that followed the refusal already says what the computer looks like: it is judged, not asked for again. Only a refusal that made no read (null)

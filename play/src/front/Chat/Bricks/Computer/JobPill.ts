@@ -77,8 +77,14 @@ export function pillWords(
     if (barState(view) === "waking") return { head, line: texts.chat.brick.computer.wakingUp() };
     if (!job) return { head, line: words.working() };
     if (!sharing) return { head, line: sentenceStart(stepLine(texts, job)) };
+    return { head, line: unnamedStep(texts, job) };
+}
+
+/** Where a job is without a word about what it is: "Working · step 2 of 4". For a shared screen. */
+export function unnamedStep(texts: TranslationFunctions, job: ComputerJob): string {
+    const working = texts.chat.brickJob.working();
     const step = job.stepTotal ? texts.chat.brick.computer.stepOf({ done: job.stepDone, total: job.stepTotal }) : "";
-    return { head, line: step ? `${words.working()} · ${step}` : words.working() };
+    return step ? `${working} · ${step}` : working;
 }
 
 /** What the Brick needs from its person, in a line that names the job (never while the screen is shared). */
