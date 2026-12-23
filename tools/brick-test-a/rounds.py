@@ -29,13 +29,18 @@ for n, run in enumerate(order['runs'], 1):
     left = wallet()
     if left < floor: raise SystemExit(f'stopped before run {n}: the wallet is at ${left:.2f}')
     if room() < 0.5: raise SystemExit(f"stopped before run {n}: the computer's own limit has ${room():.2f} left")
-    # A run that was cut off keeps its record, under its own name, and is reported as broken
-    if out.exists(): out.rename(work / f"run-{n:02d}-broken-{int(time.time())}")
-    began = time.time()
-    subprocess.run([str(here / 'one-run.sh'), run['way'], run['tasks'], str(out)])
-    log = pathlib.Path(f'{out}.log'); ended = log.read_text().strip().split('\n')[-1] if log.exists() else 'never started'
-    if ended != 'finished with 0':
+    for again in (False, True):
+        # A run that was cut off keeps its record, under its own name, and is reported as broken
+        if out.exists():
+            broken = work / f"run-{n:02d}-broken-{int(time.time())}"; out.rename(broken)
+            log = pathlib.Path(f'{out}.log')
+            if log.exists(): log.rename(f'{broken}.log')
+        began = time.time()
+        subprocess.run([str(here / 'one-run.sh'), run['way'], run['tasks'], str(out)])
+        log = pathlib.Path(f'{out}.log'); ended = log.read_text().strip().split('\n')[-1] if log.exists() else 'never started'
+        if ended == 'finished with 0': break
         with open(work / 'progress.log', 'a') as f: f.write(f"{time.strftime('%H:%M')} run {n} BROKE ({ended})\n")
-        raise SystemExit(f'run {n} broke: {ended}')
+        # The test's own machinery failed. Once more by itself; twice in a row needs a look
+        if again or room() < 0.5 or wallet() < floor: raise SystemExit(f'run {n} broke: {ended}')
     (out / 'finished').write_text(str(round(time.time() - began)))
     with open(work / 'progress.log', 'a') as f: f.write(f"{time.strftime('%H:%M')} run {n} of {len(order['runs'])} done in {(time.time() - began) / 60:.0f} min, wallet ${wallet():.2f}\n")
