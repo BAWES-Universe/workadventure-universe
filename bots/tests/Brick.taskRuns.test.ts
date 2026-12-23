@@ -598,6 +598,16 @@ describe('the model of a check', () => {
         expect(readPage).toHaveBeenCalledWith('brick-1', 'https://example.com');
     });
 
+    it('never says nothing new when the last step left something unread', async () => {
+        const { runner } = modelWith(async (opts) => {
+            await opts.runTool(READ_PAGE_TOOL, { url: 'https://example.com' });
+            opts.skipped();
+            await opts.runTool(FINISH_CHECK_TOOL, { result: 'nothing_new' });
+            return { ended: 'final' };
+        });
+        expect(await runner.run(run(), async () => true)).not.toMatchObject({ result: { kind: 'nothing_new' } });
+    });
+
     it('gives a web page the room a chat reply has, and says when it cut it', async () => {
         const sentence = 'Price list. ';
         for (const [length, cut] of [[60_000, false], [200_000, true]] as const) {

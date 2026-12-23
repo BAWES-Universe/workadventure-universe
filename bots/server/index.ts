@@ -280,6 +280,11 @@ function resumeEvidence(attempt = 0): void {
     });
 }
 
+function startInstantSweep(): void {
+    instantSweepInterval = setInterval(() => void adminApiService.sweepInstant(), INSTANT_SWEEP_EVERY_MS);
+    instantSweepInterval.unref?.();
+}
+
 function startComputers(): void {
     resumeEvidence();
     // Again every 5 minutes: only evidence is sent (under the same call ids, Orbit keeps one row per job and call); nothing is ever run again
@@ -387,8 +392,6 @@ async function setupMatrix(): Promise<void> {
     };
     brickSweepInterval = setInterval(() => void adminApiService.sweepBricks(), BRICK_SWEEP_EVERY_MS);
     brickSweepInterval.unref?.();
-    instantSweepInterval = setInterval(() => void adminApiService.sweepInstant(), INSTANT_SWEEP_EVERY_MS);
-    instantSweepInterval.unref?.();
     // Reminders (#2002): what Orbit says is due is said in the owner's own chat with their Brick
     brickRunner = new BrickRunner(
         {
@@ -559,6 +562,8 @@ async function start() {
         screenGateway = createScreenGateway({ orbit: screenOrbitFor(adminApiService) });
         botAPI.addUpgradeHandler((request, socket, head) => screenGateway?.handleUpgrade(request, socket, head) ?? false);
         startComputers();
+        // Held credit and late Instant Apps runs are Orbit's to settle, with or without chat
+        startInstantSweep();
         matrixBridge?.start();
 
         console.log(`[BotServer] Bot server started on port ${BOT_SERVER_PORT}`);

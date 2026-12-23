@@ -92,7 +92,7 @@ describe("AIService – the last step of a goal or task", () => {
     });
     afterEach(() => vi.resetModules());
 
-    async function run(replies: Array<() => AsyncGenerator<any>>, runTool: (name: string) => Promise<string>, maxSteps = 3) {
+    async function run(replies: Array<() => AsyncGenerator<any>>, runTool: (name: string) => Promise<string>, maxSteps = 3, skipped?: () => void) {
         const { admin, memory } = buildMocks();
         const service = new AIService(memory, admin, "http://admin.local");
         for (const reply of replies) mockGenerateStream.mockImplementationOnce(reply);
@@ -107,6 +107,7 @@ describe("AIService – the last step of a goal or task", () => {
             permit: async () => true,
             runTool: ran,
             final: "finish_check",
+            skipped,
             usage: { runId: "run-1", attempt: 1 },
         });
         return { ended, ran };
@@ -131,9 +132,12 @@ describe("AIService – the last step of a goal or task", () => {
     });
 
     it("runs nothing but the ending on the last step", async () => {
-        const { ended, ran } = await run([call("read_web_page", "a"), call("read_web_page", "b")], ok, 2);
+        const skipped = vi.fn();
+        const { ended, ran } = await run([call("read_web_page", "a"), call("read_web_page", "b")], ok, 2, skipped);
         expect(ended).toEqual({ ended: "steps" });
         expect(ran).toHaveBeenCalledTimes(1);
+        // The run is told, so its answer never counts as complete
+        expect(skipped).toHaveBeenCalledTimes(1);
     });
 
     it("gives one more step, once, when the ending was not accepted", async () => {
@@ -147,6 +151,19 @@ describe("AIService – the last step of a goal or task", () => {
         const refused = await run([call("finish_check", "a"), call("finish_check", "b"), call("finish_check", "c")], async () => JSON.stringify({ error: "no" }), 1);
         expect(refused.ended).toEqual({ ended: "steps" });
         expect(sent()).toHaveLength(2);
+    });
+
+    it("offers every tool again on the extra step, so a refusal that asks to look something up can be met", async () => {
+        let asked = 0;
+        const { ended, ran } = await run([call("finish_check", "a"), call("read_web_page", "b")], async (name) =>
+            name === "finish_check" && asked++ === 0 ? JSON.stringify({ error: "look again" }) : ok(), 1);
+        expect(offered(0)).toEqual(["finish_check"]);
+        expect(offered(1)).toEqual(["read_web_page", "finish_check"]);
+        expect(sent()[1]).toContain("Your ending was not accepted");
+        expect(sent()[1]).not.toContain("This is the last step");
+        expect(ran.mock.calls.map(([name]) => name)).toEqual(["finish_check", "read_web_page"]);
+        // Only one extra step, ended or not
+        expect(ended).toEqual({ ended: "steps" });
     });
 
     it("still asks once for a tool call when the model answered in words before the last step", async () => {

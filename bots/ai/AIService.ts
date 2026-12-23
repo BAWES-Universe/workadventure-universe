@@ -5302,6 +5302,8 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         permit: () => Promise<boolean>;
         runTool: (name: string, args: Record<string, unknown>) => Promise<string>;
         final: string;
+        /** A call the last round did not run: the run's answer must not count as if it had. */
+        skipped?: () => void;
         usage: { runId: string; attempt: number; userId?: string };
     }): Promise<{ ended: 'final' | 'no_tool' | 'steps' | 'not_permitted' | 'resting' | 'failed'; error?: string; status?: number; refusal?: string }> {
         const resolved = await this.resolveProvider(opts.providerId, opts.botId);
@@ -5315,15 +5317,15 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         let user = opts.user;
         let nudged = false;
         // The last round is for ending the run: a run that used every round on reading would otherwise end with nothing to show for any
-        // of it. Only the ending tool is offered then and nothing else is run. One round more, once, when the ending was not accepted.
+        // of it. Only the ending tool is offered then and nothing else is run. One round more, once, when the ending was not accepted: every tool
+        // is offered again there, because a refusal can ask to look something up first.
         const finishing = opts.tools.filter((tool) => tool?.function?.name === opts.final);
-        let asksAgain = 1;
         let limit = opts.maxSteps;
         for (let round = 1; round <= limit; round++) {
-            const last = round >= opts.maxSteps;
-            const asked = last
-                ? `${user}\n\nThis is the last step of this check, so end it now by calling ${opts.final}. Say what you found and what you could not get to.`
-                : user;
+            const last = round === opts.maxSteps;
+            let asked = user;
+            if (last) asked = `${user}\n\nThis is the last step of this check, so end it now by calling ${opts.final}. Say what you found and what you could not get to.`;
+            if (round > opts.maxSteps) asked = `${user}\n\nYour ending was not accepted. Do what it asked, reading again only if it asked for that, and call ${opts.final} in this same step.`;
             if (opts.signal?.aborted) return { ended: 'failed', error: 'stopped' };
             if (!(await opts.permit())) return { ended: 'not_permitted' };
             // One ledger for each call: each is a usage row of its own
@@ -5397,7 +5399,10 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                 let text: string;
                 try {
                     // A call from memory of an earlier round: nothing is run that no later round could read
-                    text = last && call.name !== opts.final ? JSON.stringify({ error: `This check is out of steps: call ${opts.final}.` }) : await opts.runTool(call.name, args);
+                    if (last && call.name !== opts.final) {
+                        opts.skipped?.();
+                        text = JSON.stringify({ error: `This check is out of steps: call ${opts.final}.` });
+                    } else text = await opts.runTool(call.name, args);
                 } catch (error) {
                     text = JSON.stringify({ error: 'That did not work just now.' });
                     console.warn(`[AIService] A step of a goal or task failed (${call.name}):`, error instanceof Error ? error.message : error);
@@ -5411,10 +5416,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
             }
             if (finished) return { ended: 'final' };
             // The ending was refused (it needs fixing) with no round left to fix it in
-            if (last && asksAgain > 0 && results.some((result) => result.name === opts.final)) {
-                asksAgain--;
-                limit++;
-            }
+            if (last && results.some((result) => result.name === opts.final)) limit++;
             room.add(stepOf(round, content, pending, results, reasoning));
         }
         return { ended: 'steps' };
