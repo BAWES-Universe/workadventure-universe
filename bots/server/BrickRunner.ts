@@ -19,6 +19,7 @@
 import type { GoalAsk, TaskResult } from './BrickTaskRun';
 import type { StepsField } from '../ai/ToolSteps';
 import { itemReminder } from './BrickCheckDecision';
+import { awayText, captionOf, restText, wakeOf, type RunWake, type WakeCaption } from './BrickWake';
 import { hideSecrets } from './hideSecretsInChat';
 import { checkpointOf, historyOf, refsOf, type CheckHistory, type CheckMessage, type CheckRecords, type Checkpoint, type RaisedRef } from './BrickCheckRecords';
 
@@ -52,6 +53,8 @@ export interface DueRun {
     history?: CheckHistory | null;
     /** A single extra occurrence for one or more personal reminders on this check. */
     itemReminder?: boolean;
+    /** A watch on an App (approved item 44): what this run was woken by. */
+    wake?: RunWake;
 }
 
 export type RunCheck = { ok: true } | { ok: false; reason: string };
@@ -155,7 +158,7 @@ export type SpokeAnswer = { ok: true; eventId: string } | { ok: false; reason: '
 
 /** Says something in a person's own chat with a Brick. */
 export interface BrickSpeaker {
-    say(brickId: string, matrixUserId: string, text: string, transactionId: string, extra?: { check?: CheckMessage; steps?: { field: StepsField; text: string } }): Promise<SpokeAnswer>;
+    say(brickId: string, matrixUserId: string, text: string, transactionId: string, extra?: { check?: CheckMessage; steps?: { field: StepsField; text: string }; wake?: WakeCaption }): Promise<SpokeAnswer>;
 }
 
 /** The kinds of run this server can run, asked of Orbit's due list so it never hands out (and burns) what nothing here will try. Without a model, only reminders. */
@@ -179,6 +182,7 @@ export function dueRunOf(raw: unknown): DueRun | null {
     }
     const checkpoint = checkpointOf(run.checkpoint);
     const history = historyOf(run.history);
+    const wake = wakeOf(run.wake);
     return {
         runId: run.runId,
         itemId: run.itemId,
@@ -201,6 +205,7 @@ export function dueRunOf(raw: unknown): DueRun | null {
         ...(checkpoint ? { checkpoint } : {}),
         ...(history ? { history } : {}),
         ...(run.itemReminder === true ? { itemReminder: true } : {}),
+        ...(wake ? { wake } : {}),
     };
 }
 
@@ -321,6 +326,8 @@ export function askedText(message: string): string {
 }
 
 export const transactionIdOfTold = (runId: string) => `brick-told:${runId}`;
+export const transactionIdOfAway = (runId: string) => `brick-away:${runId}`;
+export const transactionIdOfRest = (runId: string) => `brick-rest:${runId}`;
 export const transactionIdOfHeld = (itemId: string, waitId: string) => `brick-held:${itemId}:${waitId}`;
 
 export class BrickRunner {
@@ -455,8 +462,9 @@ export class BrickRunner {
     private async say(run: DueRun, text: string, transactionId: string, keep = true, report?: KeptReport, names?: (string | null)[]): Promise<string> {
         if (!run.matrixUserId) return this.fail(run, 'no_chat').then(() => 'failed');
         const check = checkMessage(run, report?.raised, names);
-        const spoke = check
-            ? await this.speaker.say(run.brickId, run.matrixUserId, text, transactionId, { check })
+        const extra = { ...(check ? { check } : {}), ...(run.wake ? { wake: captionOf(run.wake) } : {}) };
+        const spoke = check || run.wake
+            ? await this.speaker.say(run.brickId, run.matrixUserId, text, transactionId, extra)
             : await this.speaker.say(run.brickId, run.matrixUserId, text, transactionId);
         if ('eventId' in spoke) {
             // Right after the send and before the report; a crash between the two leaves the same transaction id to say it again as one message
@@ -577,6 +585,7 @@ export class BrickRunner {
             return;
         }
         if (result.kind === 'nothing_new') {
+            await this.sayAboutWake(run, false);
             await this.api.report(run.runId, { attempt: run.attempt, state: 'done', outcome: 'quiet', result: (result.progress.statusLine ?? 'Nothing new').slice(0, RESULT_MAX), ...(Object.keys(result.progress).length > 0 ? { progress: result.progress } : {}), ...recordsOfReport(result.records) });
             return;
         }
@@ -607,8 +616,30 @@ export class BrickRunner {
             return;
         }
         if (said === 'failed') return;
+        await this.sayAboutWake(run, true);
         // It is already said: when Orbit did not take the report, it is kept to be reported whole when the run is handed out again
         if ((await this.api.report(run.runId, report)) === null) this.keepUnreported(run.runId, report);
+    }
+
+    /**
+     * The fixed lines after a woken run: the App was away (and whether the look after found anything), and that this was the
+     * day's most. Each under the run's own transaction id, so a run handed out again says it once. A line that cannot be said
+     * is left: it never holds back the run's report.
+     */
+    private async sayAboutWake(run: DueRun, found: boolean): Promise<void> {
+        const { wake, matrixUserId } = run;
+        if (!wake || !matrixUserId) return;
+        const lines: [string, string][] = [];
+        if (wake.away) lines.push([awayText(wake.app, wake.away, found, run.timeZone), transactionIdOfAway(run.runId)]);
+        if (wake.restsUntil && wake.maxPerDay !== null) lines.push([restText(wake.app, wake.maxPerDay, wake.restsUntil, run.timeZone), transactionIdOfRest(run.runId)]);
+        for (const [text, transactionId] of lines) {
+            try {
+                const spoke = await this.speaker.say(run.brickId, matrixUserId, text, transactionId);
+                if (!('eventId' in spoke)) this.log.warn(`[BrickRunner] Could not say what happened to the wake of run ${run.runId} (${spoke.reason})`);
+            } catch (error) {
+                this.log.warn(`[BrickRunner] Could not say what happened to the wake of run ${run.runId}:`, error instanceof Error ? error.message : error);
+            }
+        }
     }
 
     /**

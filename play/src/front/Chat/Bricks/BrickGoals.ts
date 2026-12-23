@@ -23,6 +23,16 @@ export type ItemCadence =
     | { type: "every"; minutes: number }
     | { type: "none" };
 
+/** A watch on an App (approved item 44): which App, whether it tells at once, and the owner's most a day. */
+export interface ItemWake {
+    app: string;
+    eventName: string | null;
+    atOnce: boolean;
+    maxPerDay: number | null;
+    /** While the day's most is used up: when it can be woken again, in milliseconds. */
+    restingUntil: number | null;
+}
+
 export interface GoalItem {
     id: string;
     /** The Brick that keeps it, and its name as Orbit says it (empty when Orbit gave none). */
@@ -58,6 +68,8 @@ export interface GoalItem {
     timeZone: string | null;
     /** For a check a goal set for itself: the goal it belongs to. It sits under Scheduled, "by" the Brick. */
     goalId: string | null;
+    /** For a watch on an App; absent for anything else. */
+    wake?: ItemWake;
 }
 
 const time = (value: unknown): number | null => {
@@ -109,6 +121,19 @@ function parseCadence(value: unknown): ItemCadence {
 const groupOf = (state: ItemState, kind: ItemKind): ItemGroup =>
     state === "done" ? "done" : kind === "goal" ? "progress" : "scheduled";
 
+function parseWake(value: unknown): ItemWake | undefined {
+    const wake = (value ?? {}) as Record<string, unknown>;
+    const app = line(wake.app);
+    if (app === null) return undefined;
+    return {
+        app,
+        eventName: line(wake.eventName),
+        atOnce: wake.atOnce === true,
+        maxPerDay: typeof wake.maxPerDay === "number" && wake.maxPerDay > 0 ? wake.maxPerDay : null,
+        restingUntil: time(wake.restingUntil),
+    };
+}
+
 /** The Brick a row is for: its own `brickId`, or the one the list was read for. */
 interface BrickOf {
     brickId: string | null;
@@ -133,7 +158,9 @@ function readItem(one: unknown, goalId: string | null, of: BrickOf): GoalItem | 
                   : [];
           })
         : [];
+    const wake = parseWake(row.wake);
     return {
+        ...(wake ? { wake } : {}),
         id,
         brickId,
         brickName: line(row.brickName) ?? of.brickName,
@@ -297,6 +324,19 @@ function whenWords(
     viewerZone: string
 ): string {
     const c = item.cadence;
+    // Woken by the App: when it arrives there, and the most a day; there is no time to say
+    if (item.wake?.atOnce && c.type === "none") {
+        const w = ll.chat.brick.wake;
+        return [
+            w.rowWhen({ app: item.wake.app }),
+            item.wake.maxPerDay !== null ? w.rowMax({ count: item.wake.maxPerDay }) : "",
+            item.wake.restingUntil !== null && item.wake.restingUntil > now
+                ? w.rowResting({ when: sayNext(item.wake.restingUntil, now, ll, locale) })
+                : "",
+        ]
+            .filter((bit) => bit !== "")
+            .join(" · ");
+    }
     switch (c.type) {
         case "once":
             return `${sayDay(c.at, now, ll, locale)}, ${at(c.at, locale)}`;
@@ -371,7 +411,7 @@ export function sayBrief(items: readonly GoalItem[], now: number, ll: Translatio
 export type GoalsState = "loading" | "ready" | "failed";
 
 /** What a tap does, by the name the screens' route takes. */
-export type GoalTap = "pause" | "resume" | "done" | "reopen" | "snooze" | "keep" | "run";
+export type GoalTap = "pause" | "resume" | "done" | "reopen" | "snooze" | "keep" | "run" | "delete";
 
 /**
  * How a tap ended: Orbit took it and the list is fresh, Orbit refused it, or Orbit took it but the list could not be read again.

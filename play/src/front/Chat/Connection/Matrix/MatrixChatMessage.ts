@@ -32,6 +32,7 @@ import { LL } from "../../../../i18n/i18n-svelte";
 import { readArtifactField, type ArtifactCard } from "../../../Artifacts/artifactCard";
 import { forwardFallbackBody, readForwarded } from "../../Forward/forwardWire";
 import { readBotSteps, type BotSteps } from "../../Bots/BotSteps";
+import { readWakeCaption, type WakeCaption } from "../../Bots/BotWake";
 import { readNoteTranscript, type NoteTranscript, type NoteTranscriptNotice } from "../../Bots/BotTranscript";
 import type {
     ChatMessage,
@@ -247,6 +248,8 @@ export class MatrixChatMessage implements ChatMessage {
     guestChat: GuestChatLine[];
     /** A card a bot's notice asks one answer with (#1657): the bot server edits the same notice as the card ends. */
     readonly ask: Writable<BotAsk | undefined>;
+    /** Set when a Brick said this because an App woke it (approved item 44): the caption above it. */
+    wake: WakeCaption | undefined;
     /** A bot's steps line (#1545): the bot server updates this one message while the bot works. */
     readonly steps: Writable<BotSteps | undefined>;
     /** What a bot heard in a voice note, when this message is the notice that carries it (never drawn). */
@@ -294,6 +297,7 @@ export class MatrixChatMessage implements ChatMessage {
         this.appOffer = cards.appOffer;
         this.newJobOffer = cards.newJobOffer;
         this.guestChat = cards.guestChat;
+        this.wake = readWakeCaption(event.getSender(), event.getOriginalContent());
         this.steps = writable(readBotSteps(event.getSender(), this.stepsContent()));
         this.transcriptOf = readNoteTranscript(event.getSender(), this.stepsContent());
         this.transcriptNotice = this.transcriptOf !== undefined;

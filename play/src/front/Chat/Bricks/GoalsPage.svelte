@@ -17,6 +17,7 @@
         type GoalTap,
     } from "./BrickGoals";
     import BrickPicture from "./BrickPicture.svelte";
+    import WakeControls from "./WakeControls.svelte";
     import { IconChevronRight } from "@wa-icons";
     import "./BrickGroups.css";
 
@@ -126,6 +127,7 @@
                     {#each part.rows as item (item.id)}
                         <div
                             class="bkg-tap row"
+                            class:wakes={item.wake && item.group === "scheduled"}
                             role="button"
                             tabindex="0"
                             aria-label={$LL.chat.brick.goals.openOnPage({ words: item.words, name: nameOf(item) })}
@@ -161,6 +163,16 @@
                                                 on:click={() => tap(item, "resume")}
                                                 >{$LL.chat.brick.goals.resume()}</PageButton
                                             >
+                                        {/if}
+                                        {#if item.wake}
+                                            <WakeControls
+                                                {item}
+                                                busy={busy.has(item.id)}
+                                                onDisconnect={() => tap(item, "delete")}
+                                                onChanged={() => myGoalsList.load().catch(console.error)}
+                                            />
+                                        {:else if item.state === "paused"}
+                                            <!-- Resume is above -->
                                         {:else if item.kind === "reminder" && item.cadence.type === "once"}
                                             <PageButton
                                                 disabled={busy.has(item.id)}
@@ -204,6 +216,19 @@
 </div>
 
 <style>
+    /* A wake's row has more to do: its buttons go under its words */
+    .row.wakes {
+        flex-wrap: wrap;
+    }
+    .row.wakes .act {
+        display: flex;
+        flex-basis: 100%;
+        flex-wrap: wrap;
+        justify-content: flex-start;
+        max-width: 100%;
+        box-sizing: border-box;
+        padding-inline-start: 44px;
+    }
     /* The page sits in the chat's list column, as the Usage page does. */
     .gp {
         box-sizing: border-box;

@@ -1,11 +1,14 @@
 <script lang="ts">
     import { onMount } from "svelte";
+    import { openModal } from "svelte-modals";
     import LL, { locale } from "../../../i18n/i18n-svelte";
     import type { TranslationFunctions } from "../../../i18n/i18n-types";
     import PageButton from "../../external-modules/bots/components/page/PageButton.svelte";
     import PageGroup from "../../external-modules/bots/components/page/PageGroup.svelte";
     import { warningMessageStore } from "../../Stores/ErrorStore";
     import { openBrickChat } from "./BrickChat";
+    import WakeControls from "./WakeControls.svelte";
+    import WakeSheet from "./WakeSheet.svelte";
     import {
         brickGoalsList,
         groupGoalItems,
@@ -83,6 +86,14 @@
             });
     }
 
+    const reload = () => {
+        list.load().catch((error) => console.error(error));
+    };
+
+    function wakeWhen() {
+        openModal(WakeSheet, { botId, name, onKept: reload });
+    }
+
     function openChat() {
         openBrickChat(botId).catch((error) => console.error(error));
     }
@@ -157,6 +168,12 @@
             <p class="bkg-note">
                 <IconSparkles font-size="14" /><span>{$LL.chat.brick.goals.giveNote({ name })}</span>
             </p>
+            <div class="bkg-off">
+                <PageButton tall testId="goalsWake" on:click={wakeWhen}
+                    >{$LL.chat.brick.wake.entry({ name })}</PageButton
+                >
+                <span class="bkg-cn">{$LL.chat.brick.wake.entryNote()}</span>
+            </div>
         {:else if $state === "ready"}
             {#if parts.progress.length > 0}
                 <div class="bkg-cap">{$LL.chat.brick.goals.inProgress()}</div>
@@ -222,7 +239,7 @@
             {#if parts.scheduled.length > 0}
                 <div class="bkg-cap gap">{$LL.chat.brick.goals.scheduled()}</div>
                 {#each parts.scheduled as item (item.id)}
-                    <div class="bkg-tap" data-testid="goalScheduled">
+                    <div class="bkg-tap" class:wakes={item.wake} data-testid="goalScheduled">
                         <span class="bkg-ico">
                             {#if item.kind === "reminder"}<IconBell font-size="20" />
                             {:else if item.kind === "watch"}<IconRadar font-size="20" />
@@ -250,6 +267,16 @@
                                         testId="goalResume"
                                         on:click={() => tap(item, "resume")}>{$LL.chat.brick.goals.resume()}</PageButton
                                     >
+                                {/if}
+                                {#if item.wake}
+                                    <WakeControls
+                                        {item}
+                                        busy={busy.has(item.id)}
+                                        onDisconnect={() => tap(item, "delete")}
+                                        onChanged={reload}
+                                    />
+                                {:else if item.state === "paused"}
+                                    <!-- Resume is above -->
                                 {:else if item.kind === "reminder" && item.cadence.type === "once"}
                                     <PageButton
                                         disabled={busy.has(item.id)}
@@ -311,6 +338,10 @@
                     >{$LL.chat.brick.goals.giveMore({ name })}</PageButton
                 >
                 <span class="bkg-cn">{$LL.chat.brick.goals.giveMoreNote()}</span>
+                <PageButton tall testId="goalsWake" on:click={wakeWhen}
+                    >{$LL.chat.brick.wake.entry({ name })}</PageButton
+                >
+                <span class="bkg-cn">{$LL.chat.brick.wake.entryNote()}</span>
             </div>
         {/if}
     </div>
@@ -398,6 +429,18 @@
         justify-content: flex-end;
         gap: 6px;
         max-width: 55%;
+    }
+    /* A wake's row has more to say and more to do: its buttons go under its words, lined up with them */
+    .bkg-tap.wakes {
+        flex-wrap: wrap;
+    }
+    .bkg-tap.wakes .bkg-acts {
+        flex-basis: 100%;
+        justify-content: flex-start;
+        max-width: 100%;
+        margin-top: 0;
+        box-sizing: border-box;
+        padding-inline-start: 44px;
     }
     .bkg :global(.bkg-ico.ok) {
         color: #6ee7a8;

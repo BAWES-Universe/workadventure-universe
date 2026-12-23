@@ -259,6 +259,14 @@
     );
 </script>
 
+<!-- Said because an App woke the Brick: which App, and when what woke it arrived -->
+{#if message.wake && replyDepth === 0 && !$isDeleted}
+    <p class="wake-caption" data-testid="wakeCaption">
+        <bdi>{message.wake.app}</bdi> ·
+        <time datetime={message.wake.at.toISOString()}>{chatTime(message.wake.at, $locale)}</time>
+    </p>
+{/if}
+
 <!-- Hovering only decides where the hover bar goes; the bar's buttons are reachable with the keyboard. -->
 <!-- svelte-ignore a11y-no-static-element-interactions -->
 <div
@@ -512,6 +520,13 @@
 </div>
 
 <style>
+    .wake-caption {
+        width: 100%;
+        margin: 6px 0 2px;
+        text-align: center;
+        font-size: 12px;
+        color: rgba(244, 242, 250, 0.64);
+    }
     #message {
         display: flex;
         align-items: flex-start;

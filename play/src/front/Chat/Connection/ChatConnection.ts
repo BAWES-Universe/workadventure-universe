@@ -5,6 +5,7 @@ import type { StateEvents } from "matrix-js-sdk";
 import type { ParsedReply } from "@workadventure/shared-utils/src/ReplyCards";
 import type { AppOffer, BrickOffer, GuestChatLine, MadeBrick } from "../Bricks/Brick";
 import type { BrickReport } from "../Bricks/BrickReport";
+import type { WakeCaption } from "../Bots/BotWake";
 import type { BotStatusNote } from "../Bots/BotChatStatus";
 import type { BotRoomLink } from "../Bots/BotRoomLink";
 import type { BotReplyLimit } from "../Bots/BotReplyLimit";
@@ -229,6 +230,8 @@ export interface ChatMessage {
     canDelete: Readable<boolean>;
     /** Set when a bot left a status note (resting, gone...) instead of an answer: drawn as a card, not a bubble. */
     botStatus?: BotStatusNote;
+    /** Set when a Brick said this because an App woke it (approved item 44): the caption above it. */
+    wake?: WakeCaption;
     /** When a bot's status note was sent, on this device's clock, so it compares with this device's lookups. */
     botStatusAt?: number;
     /** Set when a bot's reply names the room it lives in: a card under the message takes you there. */
