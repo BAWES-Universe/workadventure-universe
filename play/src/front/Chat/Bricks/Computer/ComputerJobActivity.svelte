@@ -91,7 +91,8 @@
     </div>
     <div class="ja-list">
         {#if steps && steps.length > 0}
-            {#each steps as step (step.seq)}
+            <!-- What a step says, and the person's notes to the job, can name it: no steps while the screen is shared -->
+            {#each $screenShared ? [] : steps as step (step.seq)}
                 <div class="ja-st" class:you={step.kind === "note"}>
                     <span class="ja-dot" aria-hidden="true"
                         >{#if step.kind === "pause"}<IconPauseFilled
