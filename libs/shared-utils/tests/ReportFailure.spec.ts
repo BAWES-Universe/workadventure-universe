@@ -49,7 +49,7 @@ describe("the report of one of our own failures", () => {
         const send = vi.fn();
         setFailureSender(send);
         const error = new Error(
-            "refused\n    at sara@example.com (secret.js:1:1)\n    at /home/sara@example.com/secret.js:1:1\n    at /chat/sara-lives-at-12-main-street-0551234567.js:1:1"
+            "refused\n    at sara@example.com (secret.js:1:1)\n    at /home/sara@example.com/secret.js:1:1\n    at /chat/sara-lives-at-12-main-street-0551234567.js:1:1\n    at node:sara-lives-at-12-main-street-0551234567:1:1"
         );
         const read = error.stack;
         error.message = "refused";
