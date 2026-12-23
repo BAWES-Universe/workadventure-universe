@@ -126,21 +126,27 @@ export const AFTER_LOOK_CHANGE_NOTE =
 /** Whether their message asks for something to be made or changed: a plain request, in English or Arabic. */
 export function asksForAPage(message: string): boolean {
     const words = ownWords(message).toLowerCase();
-    if (/(?:اعمل|سو[يّ]? |[أا]نشئ|صمم|ابني? |اكتب|غي[ّ]?ر |عد[ّ]?ل|[أا]ضف|ضيف|احذف|[أا]ريد|[أا]بي |[أا]بغى|خل(?:ّ?ي|يه|ه) )/.test(words)) return true;
+    // At the start of a word (after "and", or "you/we ..."), so "داخلي" or "صغير" do not count
+    if (/(?<![\p{L}\p{M}])[وف]?[تنب]?(?:اعمل|سو[يّ]? |[أا]نشئ|صمم|ابني? |اكتب|غي[ّ]?ر |عد[ّ]?ل|[أا]ضف|ضيف|احذف|[أا]ريد|[أا]بي |[أا]بغى|خل(?:ّ?ي|يه|ه) )/u.test(words)) return true;
     const thing = /\b(?:artifact|page|app|web ?site|site|game|calculator|dashboard|chart|table|tracker|board|list|document|doc|poster|mock ?up|mock|form|timer|quiz|slides?|svg|diagram)\b/;
+    // A thing to be made, said anywhere in the sentence: "create a nice, simple game"
+    const named = words.split(/[.?!\n]+/).some((sentence) => {
+        if (!thing.test(sentence)) return false;
+        return /\b(?:i want|i need|i'?d like|i would like|make|create|build|design|generate|write|draw|put|turn|prepare|mock|code)\b/.test(sentence);
+    });
+    if (named) return true;
     return words.split(/[.?!,;:\n]+|\b(?:but|so)\b/).some((part) => {
-        const sentence = part
+        const clause = part
             .trim()
             .replace(
                 /^(?:(?:please|pls|hey|hi|can you|could you|would you|will you|want me to|shall i|should i|do you want me to|would you like me to|let'?s|now|and|also|ok|okay|then|just)[\s,]+)+/,
                 '',
             );
         // A change said as an order: "make the button blue", "add a dark mode", "fix the score"
-        if (/^(?:make(?! sure)|change|add|fix|rename|update|remove|edit|move|replace|increase|decrease|resize|improve|redo|rebuild|turn|put|use)\b\s+\S/.test(sentence)) return true;
-        // ...or as how it should be: "the button should be blue"
-        if (/^(?:the|this|that|its?)\b.*\b(?:should|needs? to|has to|must) (?:be|have|say|show)\b/.test(sentence)) return true;
-        if (/\b(?:i want|i need|i'?d like|i would like)\b/.test(sentence) && thing.test(sentence)) return true;
-        return /\b(?:make|create|build|design|generate|write|draw|put|turn|prepare|mock|code)\b/.test(sentence) && thing.test(sentence);
+        if (/^(?:make(?! sure)|change|add|fix|rename|update|remove|edit|move|replace|increase|decrease|resize|improve|redo|rebuild|turn|put|use(?!\s+(?:it|this|that|them)$))\b\s+\S/.test(clause))
+            return true;
+        // ...or as how it should be: "the button should be blue", not "this should be fine"
+        return /^(?:the|this|that|its?)\b.*\b(?:should|needs? to|has to|must) (?:be|have|say|show)\b(?!\s+(?:fine|ok|okay|good|great|enough|alright|all right|correct|right|done|safe)\b)/.test(clause);
     });
 }
 
@@ -215,7 +221,7 @@ const WEB_IN_TEXT = [
     // A host with something behind it; not a file name before a slash ("Node.js/Express")
     /(?<![\p{L}\p{N}@./_-])(?:[\p{L}\p{N}-]+\.)+(?!(?:js|jsx|tsx|json|css|html?|txt|csv|pdf|png|jpe?g|gif|svg|mp3|mp4|wav|ya?ml|xml|docx?|xlsx?)[/?#:])\p{L}{2,}(?::\d+)?[/?#][^\s"'<>`]+/giu,
     // A number that stands for an address, with a path or a question behind it
-    /(?<![\p{L}\p{N}.])(?:0x[0-9a-f]{6,8}|\d{8,10})(?::\d+)?(?:\/|\/?\?)[^\s"'<>`]+/giu,
+    /(?<![\p{L}\p{N}.])(?:0x[0-9a-f]{6,8}|\d{8,10})(?::\d+)?(?:\/(?!\d{1,4}[.,;:!?)\]]*(?:[\s"'<>`]|$))|\/?\?)[^\s"'<>`]+/giu,
 ];
 const MAIL_IN_TEXT = /[^\s"'<>(),;:=?&/]+@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+/gu;
 /** A host: names ending in letters or an international ending, or a number address. */
@@ -301,6 +307,10 @@ export function madeByIt(url: string, tool: { gave: unknown; got: string }): boo
     const plain = (text: string): string =>
         text
             .replace(/%([0-9a-f]{2})/gi, (_, code: string) => String.fromCharCode(parseInt(code, 16)))
+            .replace(/&#(x[0-9a-f]{1,6}|\d{1,7});/gi, (all, code: string) => {
+                const point = code[0].toLowerCase() === 'x' ? parseInt(code.slice(1), 16) : Number(code);
+                return point <= 0x10ffff ? String.fromCodePoint(point) : all;
+            })
             .replace(/&amp;/gi, '&')
             .toLowerCase();
     if (plain(JSON.stringify(tool.gave) ?? '').includes(plain(url))) return false;

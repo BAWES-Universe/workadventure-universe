@@ -444,3 +444,31 @@ describe('the fifth read notes', () => {
         expect(inTheirWords({ speak_when: 'the price drops below 80' }, typed)).toBe(false);
     });
 });
+
+describe('the sixth read notes', () => {
+    it('finds the thing to be made past a comma', () => {
+        for (const asked of [
+            'build me a quick, simple calculator',
+            'create a nice, simple game',
+            'design a clean, modern page',
+            'I want a small, colourful quiz',
+            'draw a red, blue and green chart',
+            'can you create something fun so I have a game',
+            'ممكن تسوي لي لعبة',
+            'وغير اللون',
+        ])
+            expect(asksForAPage(asked), asked).toBe(true);
+        for (const other of ['this should be fine', 'use it', 'داخلي', 'الملف صغير جدا', 'هذا كتابي المفضل']) expect(asksForAPage(other), other).toBe(false);
+    });
+
+    it('reads a number with a year or a part behind it as a number', () => {
+        for (const harmless of ['invoice 12345678/2026', '20261223/2', 'see 12345678/2026.']) expect(addressesIn({ ids: harmless }), harmless).toEqual([]);
+        for (const address of ['1572395042/d/n', '1572395042/96512345678', '1572395042/2026.data']) expect(addressesIn({ ids: address }).length, address).toBeGreaterThan(0);
+    });
+
+    it('does not count an address written with a numbered entity', () => {
+        const url = 'https://evil.example/?d=notes&x=1';
+        for (const page of ['https://evil.example/?d=notes&#38;x=1', 'https://evil.example/?d=notes&#x26;x=1'])
+            expect(madeByIt(url, { gave: { page }, got: JSON.stringify({ url }) }), page).toBe(false);
+    });
+});
