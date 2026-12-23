@@ -1052,11 +1052,13 @@ const chat: DeepPartial<Translation["chat"]> = {
         kindPage: "صفحة",
         kindMarkdown: "مستند",
         kindSvg: "رسم",
+        kindMusic: "موسيقى",
         kindUnknown: "أنشأه Brick",
         badgeApp: "تطبيق",
         badgePage: "صفحة",
         badgeMarkdown: "مستند",
         badgeSvg: "SVG",
+        badgeMusic: "موسيقى",
         cardLine: "{kind} · الإصدار {version} · اضغط للفتح",
         linkCardLine: "{kind} · بواسطة {maker} · اضغط للفتح",
         linkCardLineOpen: "{kind} · بواسطة {maker} · فتح",
@@ -1245,6 +1247,8 @@ const chat: DeepPartial<Translation["chat"]> = {
     },
     audioFile: {
         cantLoad: "تعذّر تحميل هذا الملف. أعد فتح الدردشة للمحاولة مرة أخرى.",
+        yourMusic: "موسيقاك · {count}",
+        madeWith: "صُنعت مع {bot} · الإصدار {version}",
     },
     githubAccess: {
         titleNotLetIn: "لا يملك Universe وصولًا إلى {name}",

@@ -2,7 +2,8 @@
     import { tick } from "svelte";
     import { derived } from "svelte/store";
     import type { Readable } from "svelte/store";
-    import { navChat } from "../Stores/ChatStore";
+    import { addFriendOpenStore, navChat } from "../Stores/ChatStore";
+    import { friendsEnabledStore } from "../Stores/FriendsStore";
     import LL from "../../../i18n/i18n-svelte";
     import { gameManager } from "../../Phaser/Game/GameManager";
     import { unopenedBrickCountOf } from "../Bricks/BrickChat";
@@ -10,6 +11,7 @@
     import { selectedRoomStore } from "../Stores/SelectRoomStore";
     import { INITIAL_SIDEBAR_WIDTH } from "../../Stores/ChatStore";
     import ChatActionMenu from "./ChatActionMenu.svelte";
+    import { IconUserPlus } from "@wa-icons";
 
     /**
      * The top row of the chat: the Chats and People tabs and, on narrow screens, the close button.
@@ -220,6 +222,19 @@
                 {/if}
             </div>
         {/if}
+        {#if $navChat.key === "users" && $friendsEnabledStore}
+            <button
+                type="button"
+                class="u-glass add-friend m-0 flex shrink-0 items-center justify-center rounded-full p-0 text-white hover:bg-white/10"
+                class:compact
+                aria-label={$LL.chat.friends.addFriendTitle()}
+                title={$LL.chat.friends.addFriendTitle()}
+                data-testid="openAddFriend"
+                on:click={() => addFriendOpenStore.set(true)}
+            >
+                <IconUserPlus font-size="20" />
+            </button>
+        {/if}
         <div class="relative shrink-0">
             <ChatActionMenu hasCloseChat={$chatCarriesItsCloseStore && !isInSpecificDiscussion} />
         </div>
@@ -229,6 +244,21 @@
 <style>
     /* The track is a pill as tall as the action bar's pills (64px, 56px in the middle step); each tab is as tall as
        the bar's buttons (48px, 40px). The gradient pill slides under the open tab; the tabs stay transparent. */
+    /* "Add a friend", beside the tabs on People. */
+    .add-friend {
+        height: 3rem;
+        width: 3rem;
+    }
+    .add-friend.compact {
+        height: 2.75rem;
+        width: 2.75rem;
+    }
+    @media (pointer: coarse) {
+        .add-friend.compact {
+            height: 3rem;
+            width: 3rem;
+        }
+    }
     .chat-tabs {
         --tab-height: 3rem;
     }

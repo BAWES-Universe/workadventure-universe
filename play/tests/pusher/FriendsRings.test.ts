@@ -3,7 +3,7 @@ import type { FriendsUpdateMessage } from "@workadventure/messages";
 import { AvailabilityStatus } from "@workadventure/messages";
 import type { RingsSocket } from "../../src/pusher/services/FriendsRings";
 import { FriendsRings } from "../../src/pusher/services/FriendsRings";
-import type { FriendPlace, OrbitFriendRelationship } from "../../src/pusher/services/FriendsService";
+import type { FriendPlace, OrbitFriendRelationship, RingReach } from "../../src/pusher/services/FriendsService";
 import { FriendsError } from "../../src/pusher/services/FriendsService";
 
 vi.mock("../../src/pusher/enums/EnvironmentVariable", () => ({ ADMIN_API_URL: undefined, ADMIN_API_TOKEN: undefined }));
@@ -49,7 +49,10 @@ function setup() {
     const statuses = new Map<string, AvailabilityStatus>();
     const getRelationship = vi.fn((_userUuid: string, _targetUuid: string) => Promise.resolve(friends()));
     const getSettings = vi.fn((_userUuid: string) => Promise.resolve({ ringFrom: "friends_and_members" }));
-    const lookupPlace = vi.fn((playUri: string) => Promise.resolve<FriendPlace | null>(PLACES[playUri] ?? null));
+    const lookupPlace = vi.fn((playUri: string) =>
+        Promise.resolve<FriendPlace | null | undefined>(PLACES[playUri] ?? null)
+    );
+    const getRingReach = vi.fn((_callerUuid: string, _playUris: string[]) => Promise.resolve<RingReach>("ok"));
     let nextId = 0;
     const rings = new FriendsRings<FakeSocket>({
         send: (socket, message) => sent.push({ socket, message }),
@@ -58,6 +61,7 @@ function setup() {
         getRelationship,
         getSettings,
         lookupPlace,
+        getRingReach,
         newId: () => `ring-${++nextId}`,
     });
     const connect = (
@@ -81,7 +85,19 @@ function setup() {
     };
     const updatesTo = (socket: FakeSocket) =>
         sent.filter((entry) => entry.socket === socket).map((entry) => entry.message.update);
-    return { rings, sent, sockets, statuses, getRelationship, getSettings, lookupPlace, connect, close, updatesTo };
+    return {
+        rings,
+        sent,
+        sockets,
+        statuses,
+        getRelationship,
+        getSettings,
+        lookupPlace,
+        getRingReach,
+        connect,
+        close,
+        updatesTo,
+    };
 }
 
 describe("FriendsRings", () => {
@@ -118,6 +134,7 @@ describe("FriendsRings", () => {
                         worldName: "Office",
                         universeName: "Acme",
                         expiresInMs: 30000,
+                        sameRoom: false,
                     },
                 },
             ]);
@@ -573,6 +590,22 @@ describe("FriendsRings", () => {
         expect(vi.getTimerCount()).toBe(0);
     });
 
+    it("says they came at once when the friend accepts from the caller's own room", async () => {
+        const { rings, connect, updatesTo } = setup();
+        const alice = connect("alice", ROOM_A);
+        const bob = connect("bob", ROOM_A);
+        await rings.ring(alice, "bob");
+
+        expect(rings.reply(bob, "ring-1", "accept")).toEqual({ ok: true, playUri: ROOM_A, callerUuid: "alice" });
+        expect(updatesTo(alice)).toEqual([
+            { $case: "ringResult", ringResult: { ringId: "ring-1", targetUuid: "bob", result: "arrived" } },
+        ]);
+        // Nothing left to wait for.
+        rings.joined(bob);
+        expect(updatesTo(alice)).toHaveLength(1);
+        expect(vi.getTimerCount()).toBe(0);
+    });
+
     it("stops waiting for the friend after 3 minutes", async () => {
         const { rings, connect, updatesTo } = setup();
         const alice = connect("alice", ROOM_A);
@@ -678,5 +711,70 @@ describe("FriendsRings", () => {
         await rings.ring(alice, "carol");
         rings.reply(alice, "ring-2", "stop");
         expect(Array.from(cooldowns.keys())).toEqual(["alice carol"]);
+    });
+
+    it("does not ring someone in a quiet room, and says which rule it was", async () => {
+        const { rings, connect, updatesTo, getRingReach } = setup();
+        const alice = connect("alice", ROOM_A);
+        const bob = connect("bob", ROOM_B);
+        connect("bob", ROOM_A);
+
+        getRingReach.mockResolvedValueOnce("off");
+        await expect(rings.ring(alice, "bob")).resolves.toMatchObject({ outcome: "quiet", ringId: "" });
+        // Every room they have a tab in is asked about: one quiet one is enough.
+        expect(getRingReach).toHaveBeenCalledWith("alice", [ROOM_B, ROOM_A]);
+        getRingReach.mockResolvedValueOnce("members");
+        await expect(rings.ring(alice, "bob")).resolves.toMatchObject({ outcome: "not_allowed" });
+        expect(updatesTo(bob)).toEqual([]);
+        // A refusal is no ring: no wait before the next one.
+        await expect(rings.ring(alice, "bob")).resolves.toMatchObject({ outcome: "ringing" });
+    });
+
+    it("applies the house rules to guests too, and rings nobody when they cannot be asked", async () => {
+        const { rings, connect, updatesTo, getRingReach } = setup();
+        const guest = connect("guest", ROOM_A, { isLogged: false, world: "w" });
+        const other = connect("other", ROOM_A, { isLogged: false, world: "w" });
+        getRingReach.mockResolvedValueOnce("off");
+        await expect(rings.ring(guest, "other")).resolves.toMatchObject({ outcome: "quiet" });
+        getRingReach.mockRejectedValueOnce(new Error("Orbit is down"));
+        await expect(rings.ring(guest, "other")).rejects.toThrow("Orbit is down");
+        expect(updatesTo(other)).toEqual([]);
+    });
+
+    it("does not ring when they moved to another room while the rules were asked", async () => {
+        const { rings, connect, getRingReach } = setup();
+        const alice = connect("alice", ROOM_A);
+        const bob = connect("bob", ROOM_B);
+        getRingReach.mockImplementationOnce(() => {
+            bob.data.roomId = ROOM_A;
+            return Promise.resolve("ok");
+        });
+        await expect(rings.ring(alice, "bob")).resolves.toMatchObject({ outcome: "busy" });
+    });
+
+    it("leaves the room and its link off the card when the caller's place hides it", async () => {
+        const { rings, connect, updatesTo, lookupPlace } = setup();
+        const alice = connect("alice", ROOM_A);
+        const bobElsewhere = connect("bob", ROOM_B);
+        const bobHere = connect("bob", ROOM_A);
+        lookupPlace.mockResolvedValueOnce({ universe: "Acme", world: "Office", room: "Lobby", hideRoomName: true });
+        await rings.ring(alice, "bob");
+        expect(updatesTo(bobElsewhere)[0]).toMatchObject({
+            ringIncoming: { playUri: "", roomName: "", worldName: "Office", sameRoom: false },
+        });
+        expect(updatesTo(bobHere)[0]).toMatchObject({ ringIncoming: { playUri: "", roomName: "", sameRoom: true } });
+        // "Come over" still says where to go.
+        expect(rings.reply(bobElsewhere, "ring-1", "accept")).toMatchObject({ ok: true, playUri: ROOM_A });
+    });
+
+    it("names no room and gives no link when Orbit did not say where the caller is", async () => {
+        const { rings, connect, updatesTo, lookupPlace } = setup();
+        const alice = connect("alice", ROOM_A);
+        const bob = connect("bob", ROOM_B);
+        lookupPlace.mockResolvedValueOnce(undefined);
+        await rings.ring(alice, "bob");
+        expect(updatesTo(bob)[0]).toMatchObject({
+            ringIncoming: { playUri: "", roomName: "", worldName: "", universeName: "", sameRoom: false },
+        });
     });
 });

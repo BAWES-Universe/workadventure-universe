@@ -213,6 +213,7 @@ import { MAKE_BRICK_TOOL, SUGGEST_BRICK_TOOL, brickToolDefinitions, brickToolsNo
 import { CHANGE_TASK_TOOL, KEEP_WORKDAYS_TOOL, MY_TASKS_TOOL, SET_BRIEFING_TOOL, SET_GOAL_TOOL, SET_REMINDER_TOOL, SET_WATCH_TOOL, isTaskTool, runTaskTool, taskSettingsFor, taskToolDefinitions, taskToolsNote, tasksAreOn, type TaskSettings } from './BrickTasks';
 import { linkOfStore } from '../services/ChatFiles';
 import { addTurnMedia, startTurnMedia, turnMediaNotice, type TurnMedia } from './ArtifactMedia';
+import { keepSongs, makesSongs, songTitle } from './MusicArtifacts';
 import { charsToFree, StepRoom, stepOf, stepsAsText, withStepsAsText, type ReplySteps } from './replySteps';
 
 /** The case an Instant App's run is sent to in the tool switch: its tool names are made from Orbit's list, so none is known ahead. */
@@ -3017,7 +3018,7 @@ export class AIService {
                             // A card result of the built-in tool carries no media to send (its name is ours, so an App's own tool of any other name is never taken for it)
                             this.preQueueToolResults(toolResults, iterationSentUrls, botId, playerId, channel === 'dm', sentOnlyTo(options, playerId));
                             // Before the auto-send below replaces results that carried media with a short note
-                            const turnMediaSoFar = this.noteTurnMedia(toolResults, turnMedia);
+                            const turnMediaSoFar = this.noteTurnMedia(toolResults, turnMedia, pendingToolCalls, artifactsEnabled() ? this.chatCallFor(botId, playerId, botClient, spaceName) : null, botId);
 
                             // Cancellation during tool execution: persist the queued
                             // media (safety net above) but skip inline delivery and
@@ -3997,6 +3998,13 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                     error: true,
                 },
             };
+        } finally {
+            // Songs made in this reply are kept in the asker's Your artifacts (game #1643): never waited for, and never fails the reply
+            const orbit = adminApiService ?? this.adminApiService;
+            if (orbit?.isConfigured?.() && turnMedia.some((entry) => entry.song && !entry.song.kept)) {
+                const limits = this.limitsFor(botId);
+                void keepSongs(turnMedia, { admin: orbit, maxBytes: limits.artifactMediaBytes, timeoutMs: limits.artifactSaveSeconds * 1000 });
+            }
         }
     }
 
@@ -7330,14 +7338,30 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
      * them in an artifact by their short names. Only while artifacts are on; the media tools and artifact tools are left
      * out as autoSendMedia leaves them, since they made nothing new. Answers the whole list so far.
      */
-    private noteTurnMedia(toolResults: Array<{ id: string; name: string; result: any; readsData?: boolean }>, list: TurnMedia[]): TurnMedia[] {
+    private noteTurnMedia(
+        toolResults: Array<{ id: string; name: string; result: any; readsData?: boolean }>,
+        list: TurnMedia[],
+        toolCalls: ToolCall[] = [],
+        /** Who asked and where: what a song made now is kept for (game #1643). None, and no song is kept. */
+        asker?: { person: { signedIn: boolean; identifier: string | null; name: string | null }; chat: { kind: 'nearby' | 'dm'; ref: string } } | null,
+        botId?: string
+    ): TurnMedia[] {
         if (!artifactsEnabled()) return [];
-        const found: Array<{ url: string }> = [];
         for (const tr of toolResults) {
             if (['send_image', 'send_file', 'send_audio', 'send_video', READ_WEB_PAGE_TOOL].includes(tr.name) || isArtifactTool(tr.name)) continue;
-            for (const url of this.extractUrlsFromResult(tr.result, tr)) found.push({ url });
+            const added = addTurnMedia(list, this.extractUrlsFromResult(tr.result, tr).map((url) => ({ url })), 'tool');
+            if (!asker || !botId || !makesSongs(tr.name)) continue;
+            const raw = toolCalls.find((call) => call.id === tr.id)?.arguments;
+            let args: Record<string, unknown> = {};
+            try {
+                if (raw) args = this.safeParseToolArgs(raw);
+            } catch {
+                // The title then comes from the tool's answer or the file
+            }
+            for (const entry of added) {
+                if (entry.kind === 'audio') entry.song = { title: songTitle(args ?? {}, tr.result, entry.url, promptOfToolCall(raw)), call: { botId, ...asker } };
+            }
         }
-        addTurnMedia(list, found, 'tool');
         return list;
     }
 

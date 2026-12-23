@@ -36,7 +36,7 @@
     {#each chips as chip (chip.view)}
         <button
             type="button"
-            class="people-chip m-0 flex h-8 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-sm font-bold transition-colors {$peopleViewStore ===
+            class="people-chip m-0 flex h-8 [@media(pointer:coarse)]:h-11 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-sm font-bold transition-colors {$peopleViewStore ===
             chip.view
                 ? 'u-cta border border-solid border-transparent text-white'
                 : 'u-glass text-white/80 hover:bg-white/10 hover:text-white'}"

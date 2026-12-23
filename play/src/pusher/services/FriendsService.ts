@@ -48,6 +48,8 @@ export const OrbitFriendsList = z.object({
             // Their Woka layers, bottom first. Missing from an Orbit that does not send them yet.
             characterTextures: z.array(z.object({ id: z.string(), url: z.string() })).optional(),
             sharedWorld: z.string().nullable(),
+            // Where and when you last shared a bubble with them. Missing from an Orbit that does not say yet.
+            met: z.object({ room: z.string(), at: z.string() }).nullable().optional(),
             requestedAt: z.string(),
         })
     ),
@@ -102,6 +104,9 @@ export const FriendPlace = z.object({
     universe: z.string(),
     world: z.string(),
     room: z.string(),
+    // House rules there: invites don't arrive; someone inside shows as in the world, never the room.
+    quiet: z.boolean().optional(),
+    hideRoomName: z.boolean().optional(),
 });
 export type FriendPlace = z.infer<typeof FriendPlace>;
 
@@ -119,6 +124,72 @@ export const OrbitFriendRelationship = z.object({
     }),
 });
 export type OrbitFriendRelationship = z.infer<typeof OrbitFriendRelationship>;
+
+/** "Add a friend": the player's own link code and the signed-in people they've shared a bubble with. */
+export const OrbitFriendsMet = z.object({
+    linkCode: z.string(),
+    people: z.array(
+        z.object({
+            uuid: z.string(),
+            name: z.string().nullable(),
+            characterTextures: z.array(z.object({ id: z.string(), url: z.string() })),
+            room: z.string(),
+            metAt: z.string(),
+            relationship: z.string(),
+        })
+    ),
+});
+export type OrbitFriendsMet = z.infer<typeof OrbitFriendsMet>;
+
+/** Whose friend link a code is: their player card. */
+export const OrbitFriendLink = z.object({
+    found: z.boolean(),
+    uuid: z.string(),
+    name: z.string().nullable(),
+    characterTextures: z.array(z.object({ id: z.string(), url: z.string() })),
+    visitCardUrl: z.string(),
+    relationship: z.string(),
+});
+export type OrbitFriendLink = z.infer<typeof OrbitFriendLink>;
+
+const OrbitMessageFirst = z.object({ chatId: z.string() });
+/** The house rules of one room, as Orbit words them for the player or guest in it. */
+export const OrbitHouseRules = z.object({
+    roomName: z.string(),
+    worldName: z.string(),
+    universeName: z.string(),
+    setBy: z.enum(["universe", "world"]),
+    rings: z.enum(["off", "members"]).nullable(),
+    ringsMembersOf: z.string(),
+    friendRequests: z.enum(["off", "members"]).nullable(),
+    friendRequestsMembersOf: z.string(),
+    findByNameOff: z.boolean(),
+    hideRoomName: z.boolean(),
+    elsewhere: z.enum(["friends", "friends_and_members"]).nullable(),
+});
+export type OrbitHouseRules = z.infer<typeof OrbitHouseRules>;
+
+const OrbitHouseRulesAnswer = z.object({ rules: OrbitHouseRules.nullable() });
+// ok | off (a quiet room, world or universe) | members (only members of the place may)
+const OrbitRingReach = z.object({ rings: z.enum(["ok", "off", "members"]) });
+export type RingReach = z.infer<typeof OrbitRingReach>["rings"];
+
+/**
+ * An Orbit from before house rules has no house-rules routes: its web framework answers 404, saying who it is, and no
+ * place has rules there. Any other 404 (a proxy while Orbit is being redeployed, say) is not an answer: the lookup
+ * failed. Orbit's own refusals carry an error code and are not this either.
+ */
+function withoutHouseRules(e: unknown): boolean {
+    return (
+        isAxiosError(e) &&
+        e.response?.status === 404 &&
+        e.response.headers["x-powered-by"] === "Next.js" &&
+        !OrbitErrorBody.safeParse(e.response.data).success
+    );
+}
+
+/** How long Orbit has to answer a lookup about places and their rules. */
+const PLACE_LOOKUP_TIMEOUT_MS = 10_000;
 
 const OrbitErrorBody = z.object({ error: z.string() });
 
@@ -216,9 +287,89 @@ export class FriendsService {
             const response = await this.http.post(
                 this.url("/api/friends/places"),
                 { playUris },
-                { headers: this.headers() }
+                { headers: this.headers(), timeout: PLACE_LOOKUP_TIMEOUT_MS }
             );
             return OrbitFriendPlaces.parse(response.data).places;
+        });
+    }
+
+    /** `userUuid` joined a bubble with `otherUuids` in the room `playUri`. */
+    recordMet(userUuid: string, otherUuids: string[], playUri: string): Promise<void> {
+        return this.call(async () => {
+            await this.http.post(
+                this.url("/api/friends/met"),
+                { userUuid, otherUuids, playUri },
+                { headers: this.headers() }
+            );
+        });
+    }
+
+    getMet(userUuid: string): Promise<OrbitFriendsMet> {
+        return this.call(async () => {
+            const response = await this.http.get(this.url("/api/friends/met"), {
+                headers: this.headers(),
+                params: { userUuid },
+            });
+            return OrbitFriendsMet.parse(response.data);
+        });
+    }
+
+    /** The card behind a friend link; no `userUuid` for a guest. */
+    openLink(code: string, userUuid: string | undefined): Promise<OrbitFriendLink> {
+        return this.call(async () => {
+            const response = await this.http.get(this.url("/api/friends/link"), {
+                headers: this.headers(),
+                params: userUuid ? { code, userUuid } : { code },
+            });
+            return OrbitFriendLink.parse(response.data);
+        });
+    }
+
+    /** The chat ID of someone whose request is waiting for `userUuid`, to write to them first. */
+    messageFirst(userUuid: string, targetUuid: string): Promise<string> {
+        return this.call(async () => {
+            const response = await this.http.post(
+                this.url("/api/friends/message-first"),
+                { userUuid, targetUuid },
+                { headers: this.headers() }
+            );
+            return OrbitMessageFirst.parse(response.data).chatId;
+        });
+    }
+
+    /** The house rules of a room; null when it has none. */
+    getHouseRules(userUuid: string, playUri: string): Promise<OrbitHouseRules | null> {
+        return this.call(async () => {
+            try {
+                const response = await this.http.get(this.url("/api/house-rules/here"), {
+                    headers: this.headers(),
+                    params: { userUuid, playUri },
+                    timeout: PLACE_LOOKUP_TIMEOUT_MS,
+                });
+                return OrbitHouseRulesAnswer.parse(response.data).rules;
+            } catch (e) {
+                if (withoutHouseRules(e)) return null;
+                throw e;
+            }
+        });
+    }
+
+    /** Whether the house rules let this caller invite someone who is in these rooms. */
+    getRingReach(actorUuid: string, playUris: string[]): Promise<RingReach> {
+        return this.call(async () => {
+            const params = new URLSearchParams({ actorUuid });
+            for (const playUri of playUris) params.append("playUri", playUri);
+            try {
+                const response = await this.http.get(this.url("/api/house-rules/rings"), {
+                    headers: this.headers(),
+                    params,
+                    timeout: PLACE_LOOKUP_TIMEOUT_MS,
+                });
+                return OrbitRingReach.parse(response.data).rings;
+            } catch (e) {
+                if (withoutHouseRules(e)) return "ok" as const;
+                throw e;
+            }
         });
     }
 

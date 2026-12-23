@@ -1,6 +1,7 @@
 <script lang="ts">
     import { gameManager } from "../../Phaser/Game/GameManager";
-    import { bricksPageOpenStore, findGroupOpenStore, navChat } from "../Stores/ChatStore";
+    import { addFriendOpenStore, bricksPageOpenStore, findGroupOpenStore, navChat } from "../Stores/ChatStore";
+    import { friendsEnabledStore } from "../Stores/FriendsStore";
     import { INITIAL_SIDEBAR_WIDTH } from "../../Stores/ChatStore";
     import { selectedRoomStore } from "../Stores/SelectRoomStore";
     import { chatBackPeekStore, chatDepthStore, closeChatLevel } from "../ChatBack";
@@ -9,6 +10,7 @@
     import { orbitHoldsHistoryStore } from "../../Stores/OrbitHistoryStore";
     import { userIsConnected } from "../../Stores/MenuStore";
     import BrickScreenHost from "../Bricks/Computer/BrickScreenHost.svelte";
+    import AddFriendPage from "./UserList/AddFriendPage.svelte";
     import RoomUserList from "./UserList/RoomUserList.svelte";
     import RoomList from "./RoomList.svelte";
     import ChatTabs from "./ChatTabs.svelte";
@@ -29,7 +31,11 @@
     $: layout = resolveChatLayout(sideBarWidth, CHAT_LAYOUT_LIMIT, $selectedRoomStore !== undefined && !peekList);
     $: pageOverList =
         ($findGroupOpenStore && $chatConnectionStatus === "ONLINE") || ($bricksPageOpenStore && $userIsConnected);
-    $: showTabs = $navChat.key === "users" || ($navChat.key === "chat" && layout.showList && !pageOverList);
+    // "Add a friend" takes the place of the People tab and its tabs; leaving People closes it.
+    $: if ($navChat.key !== "users") addFriendOpenStore.set(false);
+    $: addingFriend = $navChat.key === "users" && $addFriendOpenStore && $friendsEnabledStore;
+    $: showTabs =
+        ($navChat.key === "users" && !addingFriend) || ($navChat.key === "chat" && layout.showList && !pageOverList);
     // Side by side with a thread, the list is a 335px column and the tabs stay over that column only: the thread
     // beside them starts at the top of the panel, as it did when the tabs were part of the list.
     $: tabsBesideThread = showTabs && $navChat.key === "chat" && layout.twoColumns;
@@ -55,7 +61,9 @@
             </div>
         {/if}
         <div class="flex flex-col !flex-1 min-h-0">
-            {#if $navChat.key === "users"}
+            {#if addingFriend}
+                <AddFriendPage />
+            {:else if $navChat.key === "users"}
                 {#await userProviderMergerPromise}
                     <div />
                 {:then userProviderMerger}

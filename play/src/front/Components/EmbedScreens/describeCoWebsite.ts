@@ -55,6 +55,14 @@ export function describeCoWebsite(coWebsite: CoWebsite, texts: TranslationFuncti
     }
     if (coWebsite instanceof FileViewerCoWebsite) {
         const { source } = coWebsite;
+        const song = source.audio?.song;
+        if (song) {
+            return {
+                name: song.title,
+                line: texts.chat.audioFile.madeWith({ bot: song.maker, version: song.version }),
+                badge: artifactBadge("music", texts),
+            };
+        }
         return {
             // A song is named as the chat player names it: a random file name says nothing.
             name: source.audio ? audioFileTitle(source.name) ?? texts.chat.audioFile.untitled() : source.name,

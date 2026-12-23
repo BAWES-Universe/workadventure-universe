@@ -208,6 +208,7 @@ describe("ringStore", () => {
                     worldName: "Bawes",
                     universeName: "",
                     expiresInMs: 30000,
+                    sameRoom: false,
                 },
             },
         });
@@ -246,6 +247,7 @@ describe("ringStore", () => {
                     worldName: "",
                     universeName: "",
                     expiresInMs: 30000,
+                    sameRoom: false,
                 },
             },
         });
@@ -303,6 +305,7 @@ describe("ringStore", () => {
                         worldName: "",
                         universeName: "",
                         expiresInMs: 30000,
+                        sameRoom: false,
                     },
                 },
             });
@@ -322,6 +325,7 @@ describe("ringStore", () => {
                         worldName: "",
                         universeName: "",
                         expiresInMs: 30000,
+                        sameRoom: false,
                     },
                 },
             });

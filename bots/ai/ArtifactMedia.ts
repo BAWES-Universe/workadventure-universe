@@ -7,6 +7,7 @@
  * Only this turn's media: nothing from another person or another chat can go in, because the list starts empty every
  * turn and is filled from this person's message and this reply's tool results.
  */
+import type { ArtifactCall } from '../server/AdminApiService';
 import { FileParser } from '../services/FileParser';
 
 export type MediaKind = 'audio' | 'image' | 'video' | 'file';
@@ -19,6 +20,8 @@ export interface TurnMedia {
     kind: MediaKind;
     /** The person sent it, or a tool made or found it. */
     by: 'person' | 'tool';
+    /** A song a music tool made in this reply (game #1643): kept as a Music artifact for whoever asked. */
+    song?: { title: string; kept?: boolean; call: ArtifactCall };
 }
 
 const AUDIO = new Set(['mp3', 'wav', 'ogg', 'oga', 'opus', 'm4a', 'aac', 'flac', 'weba']);
@@ -92,7 +95,12 @@ export function describeTurnMedia(entries: TurnMedia[]): string {
 /** The line that tells the model what it can put in an artifact. Empty when there is nothing. */
 export function turnMediaNotice(entries: TurnMedia[]): string {
     if (entries.length === 0) return '';
-    return `Media you can put in an artifact this turn: ${describeTurnMedia(entries)}. Pass them in make_artifact or change_artifact "media".`;
+    const songs = entries.filter((entry) => entry.song).map((entry) => entry.ref);
+    const kept = songs.length
+        ? ` A song your tools made (${songs.join(', ')}) is saved to their Your artifacts as Music on its own: never make an artifact just to keep it, and don't say you saved it. ` +
+          'Only when it is a new take of a song they already have there (they asked you to change that song), call change_artifact with that Music artifact\'s id (list_artifacts shows it) and the new song in "media", so it becomes a new version of it.'
+        : '';
+    return `Media you can put in an artifact this turn: ${describeTurnMedia(entries)}. Pass them in make_artifact or change_artifact "media".${kept}`;
 }
 
 const TYPE_BY_EXTENSION: Record<string, string> = {
