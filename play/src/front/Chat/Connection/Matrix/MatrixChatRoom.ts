@@ -1389,18 +1389,18 @@ export class MatrixChatRoom
      * the number is of the ones that did; one that the chat server refuses is logged, as before.
      */
     async sendFiles(files: FileList) {
+        const list = Array.from(files);
+        // The message being replied to is taken now, before any upload: the composer's reply target is global
+        const replyTo = get(selectedChatMessageToReply)?.id;
+        const built = await Promise.allSettled(list.map((file) => this.fileContent(file, undefined, undefined, true)));
+        const contents: Record<string, unknown>[] = [];
+        for (const result of built) {
+            if (result.status === "fulfilled") contents.push(result.value);
+            else console.error(result.reason);
+        }
+        // Not one file uploaded, so nothing is in the chat: the composer is told, and keeps the files and the reply
+        if (built[0]?.status === "rejected" && contents.length === 0) throw built[0].reason;
         try {
-            const list = Array.from(files);
-            // The message being replied to is taken now, before any upload: the composer's reply target is global
-            const replyTo = get(selectedChatMessageToReply)?.id;
-            const built = await Promise.allSettled(
-                list.map((file) => this.fileContent(file, undefined, undefined, true))
-            );
-            const contents: Record<string, unknown>[] = [];
-            for (const result of built) {
-                if (result.status === "fulfilled") contents.push(result.value);
-                else console.error(result.reason);
-            }
             if (replyTo !== undefined) {
                 for (const content of contents)
                     Object.assign(content, { "m.relates_to": { "m.in_reply_to": { event_id: replyTo } } });

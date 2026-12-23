@@ -132,6 +132,18 @@ describe("MatrixChatRoom.sendVoiceNote", () => {
         expect(sendMessage.mock.calls[0][1]["m.relates_to"]).toEqual({ "m.in_reply_to": { event_id: "$question" } });
     });
 
+    it("says so when not one of the files uploaded, and leaves the picked reply alone", async () => {
+        uploadContent.mockImplementation(() => Promise.reject(new Error("offline")));
+        selectedChatMessageToReply.set({ id: "$question" } as never);
+        const song = new File([new Uint8Array(10)], "song.mp3", { type: "audio/mpeg" });
+        const list = { 0: song, length: 1, item: () => song, [Symbol.iterator]: () => [song][Symbol.iterator]() };
+
+        await expect(build().sendFiles(list as unknown as FileList)).rejects.toThrow("offline");
+
+        expect(sendMessage).not.toHaveBeenCalled();
+        expect(get(selectedChatMessageToReply)).toEqual({ id: "$question" });
+    });
+
     it("lets a typed reply go as it sends, so a late answer leaves a newer pick alone", async () => {
         let answer: () => void = () => {};
         sendMessage.mockImplementationOnce(

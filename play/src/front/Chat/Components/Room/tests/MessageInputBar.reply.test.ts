@@ -258,14 +258,59 @@ describe("a reply picked in one chat, when another chat is opened", () => {
         expect(target.querySelector('[data-testid="messageInput"]')).not.toBeNull();
     });
 
-    it("forgets a draft's reply when the message cannot be looked up", async () => {
+    it("forgets a draft's reply when the server says the message is not there", async () => {
         vi.spyOn(console, "warn").mockImplementation(() => {});
         drafts.set("!a-0", { id: "!a-0", message: "half a line", replyingToMessageId: "$gone" });
+        const gone = Object.assign(new Error("Event not found."), { errcode: "M_NOT_FOUND" });
+
+        const box = await openBox(chat("!a", () => Promise.reject(gone)));
+        closeBox(box.box);
+
+        expect(drafts.get("!a-0")).toMatchObject({ message: "half a line", replyingToMessageId: null });
+    });
+
+    it("keeps a draft's reply for later when the message cannot be looked up offline", async () => {
+        vi.spyOn(console, "warn").mockImplementation(() => {});
+        drafts.set("!a-0", { id: "!a-0", message: "half a line", replyingToMessageId: "$one" });
 
         const box = await openBox(chat("!a", () => Promise.reject(new Error("offline"))));
         closeBox(box.box);
 
-        expect(drafts.get("!a-0")).toMatchObject({ message: "half a line", replyingToMessageId: null });
+        expect(drafts.get("!a-0")).toMatchObject({ message: "half a line", replyingToMessageId: "$one" });
+    });
+
+    it("drops that unseen reply once something is sent without it", async () => {
+        vi.spyOn(console, "warn").mockImplementation(() => {});
+        drafts.set("!a-0", { id: "!a-0", message: "half a line", replyingToMessageId: "$one" });
+        const room = chat("!a", () => Promise.reject(new Error("offline")));
+        Object.assign(room, { sendMessage: () => {} });
+        const box = await openBox(room);
+
+        box.target.querySelector<HTMLButtonElement>('[data-testid="sendMessageButton"]')?.click();
+        await settle();
+        closeBox(box.box);
+
+        expect(drafts.get("!a-0")?.replyingToMessageId).toBeNull();
+    });
+
+    it("puts the reply back into the draft of a chat left while its files failed to upload", async () => {
+        vi.spyOn(console, "error").mockImplementation(() => {});
+        const uploading = held<number[]>();
+        const room = chatA();
+        Object.assign(room, { sendFilesWithWords: () => uploading.promise });
+        drafts.set("!a-0", { id: "!a-0", message: "look at this", replyingToMessageId: null });
+        const first = await openBox(room);
+        selectedChatMessageToReply.set(message("$one"));
+        await settle();
+
+        await sendFile(first.box, first.target);
+        closeBox(first.box);
+        const second = await openBox(chatB());
+        uploading.reject(new Error("offline"));
+        await settle();
+
+        expect(replyShown(second.target)).toBeUndefined();
+        expect(drafts.get("!a-0")).toMatchObject({ message: "look at this", replyingToMessageId: "$one" });
     });
 
     it("keeps the reply while a second box of the same chat is on screen", async () => {

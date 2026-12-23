@@ -249,8 +249,10 @@
                     ? room.messages.get(messageId)
                     : undefined;
         } catch (error) {
-            // Offline, or the message is gone: the reply is dropped rather than kept where nobody sees it
             console.warn("Could not find the message a draft was replying to:", error);
+            // Offline, say: the draft keeps the reply for the next time the chat is opened. Only a message the server
+            // says is not there is let go of.
+            if ((error as { errcode?: string } | undefined)?.errcode !== "M_NOT_FOUND") return;
         }
         // The box may be gone by now (another chat was opened), or another message picked
         if (destroyed || get(selectedChatMessageToReply) !== null) return;
@@ -310,6 +312,7 @@
 
         const hasSomethingToSend = files.length > 0 || messageToSend.trim().length !== 0;
         if (hasSomethingToSend) {
+            forgetUnshownReply();
             analyticsClient.chatMessageSent(room instanceof ProximityChatRoom ? "proximity" : "matrix");
         }
 
@@ -468,7 +471,7 @@
                         new Map(pendingFiles.map(({ id }) => [id, failure]))
                     );
                     reportUploadFailure(failures, pendingFiles.length);
-                    if (!messageToSend.trim()) giveReplyBack(reply);
+                    if (!messageToSend.trim() && isSendDestinationOpen(destination)) giveReplyBack(reply);
                     // Don't return — still send text message below
                 } finally {
                     isUploading = false;
@@ -628,9 +631,45 @@
         return reply;
     }
 
-    /** Nothing went: the message is picked again, unless this box has gone or another one is picked. */
+    /**
+     * Nothing went: the message is picked again where this chat is on screen, unless another one is picked. When the chat
+     * was left meanwhile, it goes back into its draft, beside the words that did not go.
+     */
     function giveReplyBack(reply: ChatMessage | undefined) {
-        if (reply && !destroyed && get(selectedChatMessageToReply) === null) selectedChatMessageToReply.set(reply);
+        if (!reply) return;
+        if (!openBoxes.includes(draftRoomId)) keepReplyInDraft(reply.id);
+        else if (get(selectedChatMessageToReply) === null) selectedChatMessageToReply.set(reply);
+    }
+
+    /** Puts the reply into the saved draft of a chat that was left, if the draft still holds what this box held. */
+    function keepReplyInDraft(messageId: string) {
+        if (!keepsDraft) return;
+        const stillOurs = (draft: { message: string; replyingToMessageId?: string | null } | null | undefined) =>
+            (draft?.message ?? "") === message && !draft?.replyingToMessageId;
+        if (hasSpaceDrafts) {
+            const spaceGeneration = spaceGenerationOf(room);
+            if (!stillOurs(composerDraftStore.load(draftRoomId, spaceGeneration))) return;
+            composerDraftStore.save(draftRoomId, { message, replyingToMessageId: messageId, spaceGeneration });
+            return;
+        }
+        draftMessageService
+            .loadDraft(draftId)
+            .then((draft) => {
+                if (!stillOurs(draft)) return;
+                draftMessageService.saveDraft({
+                    id: draftId,
+                    roomId: room.id,
+                    userId: localUserStore.getChatId(),
+                    message,
+                    replyingToMessageId: messageId,
+                });
+            })
+            .catch((error) => console.error("Could not keep the reply with the draft:", error));
+    }
+
+    /** A draft's reply that could not be looked up is kept unshown: once something is sent without it, it is over. */
+    function forgetUnshownReply() {
+        if (get(selectedChatMessageToReply) === null) replyMessageId = null;
     }
 
     // A cleared or sent message box starts again with every preview on.
@@ -872,6 +911,7 @@
         const destination = captureSendDestination(room);
         if (!isSendDestinationOpen(destination)) return;
         analyticsClient.chatMessageSent(room instanceof ProximityChatRoom ? "proximity" : "matrix");
+        forgetUnshownReply();
         destination.room.sendMessage(url);
         // Only with a mouse: on a phone, focusing the box would open the keyboard after a GIF.
         if (canHover()) messageInput?.focus();
@@ -1091,6 +1131,7 @@
         const destination = captureSendDestination(room);
         const stayId = voiceSessionId;
         clearUploadError();
+        forgetUnshownReply();
         isUploading = true;
         sendingVoice = true;
         let reply: ChatMessage | undefined;
@@ -1134,7 +1175,7 @@
             analyticsClient.chatMessageSent(destination.room instanceof ProximityChatRoom ? "proximity" : "matrix");
             return true;
         } catch (error: unknown) {
-            giveReplyBack(reply);
+            if (isSendDestinationOpen(destination)) giveReplyBack(reply);
             console.error("Error sending a voice note:", error);
             if (
                 destination.room instanceof ProximityChatRoom &&
