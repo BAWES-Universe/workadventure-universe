@@ -7,11 +7,13 @@
     import { append, emptyPage, fresh, home, readPage, type Query } from "./model";
     import { openCard } from "./target";
     import Card from "./Card.svelte";
+    import SavedTabs from "./Saved/SavedTabs.svelte";
     import { IconSearch, IconX } from "@wa-icons";
 
     export let visible: boolean;
-    export let focus: { artifactId?: string } | undefined = undefined;
+    export let focus: { artifactId?: string; maker?: string } | undefined = undefined;
 
+    let expanded = false;
     let view: HTMLElement;
     let input = "";
     let query = fresh();
@@ -158,79 +160,84 @@
 </script>
 
 <section class="gallery ph-no-capture" bind:this={view} dir={lang === "ar" ? "rtl" : "ltr"} aria-label={words.title}>
-    <form role="search" on:submit|preventDefault={search}>
-        <button type="submit" aria-label={words.search}><IconSearch font-size="17" /></button>
-        <input
-            data-testid="discoverSearch"
-            aria-label={words.search}
-            placeholder={words.search}
-            maxlength={SEARCH_MAX}
-            autocomplete="off"
-            bind:value={input}
-        />
-        {#if input || query.search}<button type="button" aria-label={words.cancel} on:click={() => select(fresh())}
-                ><IconX font-size="16" /></button
-            >{/if}
-    </form>
-    <div class="chips" role="group" aria-label={words.shelves}>
-        {#if query.search}
-            <button type="button" aria-pressed={!query.format} on:click={() => filter()}>{words.all}</button>
-            {#each formats as choice (choice[0])}
-                <button type="button" aria-pressed={query.format === choice[0]} on:click={() => filter(choice[0])}
-                    >{words[choice[1]]}</button
-                >
-            {/each}
-        {:else}
-            {#each shelves as item (item.id)}
-                <button
-                    type="button"
-                    data-testid="discoverShelf"
-                    aria-pressed={query.shelf === item.id && !query.artifactId}
-                    on:click={() => select({ ...fresh(), shelf: item.id })}>{item.label[lang]}</button
-                >
-            {/each}
-        {/if}
-    </div>
+    {#if !expanded}
+        <form role="search" on:submit|preventDefault={search}>
+            <button type="submit" aria-label={words.search}><IconSearch font-size="17" /></button>
+            <input
+                data-testid="discoverSearch"
+                aria-label={words.search}
+                placeholder={words.search}
+                maxlength={SEARCH_MAX}
+                autocomplete="off"
+                bind:value={input}
+            />
+            {#if input || query.search}<button type="button" aria-label={words.cancel} on:click={() => select(fresh())}
+                    ><IconX font-size="16" /></button
+                >{/if}
+        </form>
+        <div class="chips" role="group" aria-label={words.shelves}>
+            {#if query.search}
+                <button type="button" aria-pressed={!query.format} on:click={() => filter()}>{words.all}</button>
+                {#each formats as choice (choice[0])}
+                    <button type="button" aria-pressed={query.format === choice[0]} on:click={() => filter(choice[0])}
+                        >{words[choice[1]]}</button
+                    >
+                {/each}
+            {:else}
+                {#each shelves as item (item.id)}
+                    <button
+                        type="button"
+                        data-testid="discoverShelf"
+                        aria-pressed={query.shelf === item.id && !query.artifactId}
+                        on:click={() => select({ ...fresh(), shelf: item.id })}>{item.label[lang]}</button
+                    >
+                {/each}
+            {/if}
+        </div>
+    {/if}
+    <SavedTabs {visible} {focus} home={home(query) && !error} onOpen={open} bind:expanded />
     {#if error}
         <div class="notice" role="alert">
             {words[error]}
             <button type="button" on:click={retry}>{words.retry}</button>
         </div>
     {/if}
-    {#if home(query) && picks.length}
-        <div class="title">
-            <h3>{words.picks}</h3>
-            <small>{words.pickedBy}</small>
-            <button type="button" on:click={() => select({ ...fresh(), shelf: "picks" })}>{words.seeAll}</button>
-        </div>
-        <div class="rail">
-            {#each picks as card (card.listingId)}
-                <Card {card} onOpen={open} />
-            {/each}
-        </div>
-    {/if}
-    {#if page.items.length}
-        {#if heading}<h3>{heading}</h3>{/if}
-        <div class="grid">
-            {#each page.items as card (card.listingId)}
-                <Card {card} onOpen={open} />
-            {/each}
-        </div>
-    {:else if !loading && !error}
-        <p role="status">{query.search ? words.noResults : words.empty}</p>
-    {/if}
-    {#if loading}
-        <div class="loading" role="status" aria-busy="true" />
-    {:else if page.next && !error}
-        <button type="button" class="more" on:click={() => read(true)}>{words.more}</button>
-    {/if}
-    {#if shelf?.slug === "games" && !query.search}
-        <button
-            type="button"
-            class="more"
-            on:click={() => select({ ...fresh(), search: shelf?.label[lang] ?? "", format: "brick_template" })}
-            >{words.gameTemplates}</button
-        >
+    {#if !expanded}
+        {#if home(query) && picks.length}
+            <div class="title">
+                <h3>{words.picks}</h3>
+                <small>{words.pickedBy}</small>
+                <button type="button" on:click={() => select({ ...fresh(), shelf: "picks" })}>{words.seeAll}</button>
+            </div>
+            <div class="rail">
+                {#each picks as card (card.listingId)}
+                    <Card {card} onOpen={open} />
+                {/each}
+            </div>
+        {/if}
+        {#if page.items.length}
+            {#if heading}<h3>{heading}</h3>{/if}
+            <div class="grid">
+                {#each page.items as card (card.listingId)}
+                    <Card {card} onOpen={open} />
+                {/each}
+            </div>
+        {:else if !loading && !error}
+            <p role="status">{query.search ? words.noResults : words.empty}</p>
+        {/if}
+        {#if loading}
+            <div class="loading" role="status" aria-busy="true" />
+        {:else if page.next && !error}
+            <button type="button" class="more" on:click={() => read(true)}>{words.more}</button>
+        {/if}
+        {#if shelf?.slug === "games" && !query.search}
+            <button
+                type="button"
+                class="more"
+                on:click={() => select({ ...fresh(), search: shelf?.label[lang] ?? "", format: "brick_template" })}
+                >{words.gameTemplates}</button
+            >
+        {/if}
     {/if}
 </section>
 

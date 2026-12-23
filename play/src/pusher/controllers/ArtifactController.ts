@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { Request, Response } from "express";
 import Debug from "debug";
+import { galleryRequest } from "../../common/SavedGallery";
 import { browseRoutes, ownerRoutes } from "../../common/Discover";
 import type { ResponseWithUserIdentifier } from "../middlewares/Authenticated";
 import { authenticated } from "../middlewares/Authenticated";
@@ -463,6 +464,32 @@ export class ArtifactController extends BaseHttpController {
                 return artifactsService.pay(id, request, viewer(chat));
             });
         });
+
+        for (const endpoint of ["collections", "makers"] as const) {
+            const path = `/artifacts/${endpoint}`;
+            this.app.options(path, (_req: Request, res: Response) => res.status(200).send(""));
+            this.app.post(path, [authenticated], async (req: Request, res: ResponseWithUserIdentifier) => {
+                await this.answer(
+                    req,
+                    res,
+                    "open",
+                    async (viewer) => {
+                        const request = galleryRequest(endpoint, req.body, res.isLogged ?? false);
+                        if (!request) throw new ArtifactsError("invalid_request", 400);
+                        return artifactsService.discoverRequest(
+                            `/api/${endpoint}`,
+                            request.body,
+                            viewer(request.chat),
+                            request.output,
+                            undefined,
+                            ["not_listed", "changed", "full", "too_many"]
+                        );
+                    },
+                    true,
+                    true
+                );
+            });
+        }
     }
 
     private async answer(

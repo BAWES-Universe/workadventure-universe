@@ -3,6 +3,8 @@
     import { discoverWords } from "../../../i18n/discover";
     import { measureDiscovery, type DiscoverCard, type Format } from "./api";
     import Actions from "./Actions.svelte";
+    import { requestedMaker } from "./Saved/navigation";
+    import AddButton from "./Saved/AddButton.svelte";
     import { IconApps, IconWorld, IconRobot, IconFileText, IconPhoto } from "@wa-icons";
 
     export let card: DiscoverCard;
@@ -28,7 +30,7 @@
     }
 </script>
 
-<article data-testid="discoverCard" class="ph-no-capture" use:seen>
+<article data-testid="discoverCard" class="discover-card ph-no-capture" use:seen>
     <button type="button" class="open" data-testid="discoverOpen" on:click={() => onOpen(card)}>
         <span class="tile {format}" aria-hidden="true">
             <span class="kind">{words[format]}</span>
@@ -40,12 +42,20 @@
     </button>
     {#if maker || credit}
         <div class="credit">
-            {#if maker}<bdi>{maker}</bdi>{/if}
+            {#if card.makerHandle}
+                <button
+                    type="button"
+                    class="maker"
+                    data-testid="discoverMakerName"
+                    on:click={() => card.makerHandle && requestedMaker.set(card.makerHandle)}
+                    ><bdi>{card.makerName || card.makerHandle}</bdi></button
+                >
+            {:else if maker}<bdi>{maker}</bdi>{/if}
             {#if maker && credit}<span> · </span>{/if}
             {#if credit}<bdi>{credit}</bdi>{/if}
         </div>
     {/if}
-    <Actions {card} compact />
+    <Actions {card} compact><AddButton slot="extra" item={card} /></Actions>
 </article>
 
 <style>
@@ -143,6 +153,12 @@
     }
     small {
         color: #d0c4ff;
+    }
+    .maker {
+        display: inline-block;
+        text-decoration: underline;
+        text-underline-offset: 3px;
+        min-height: 26px;
     }
     .credit {
         overflow: hidden;

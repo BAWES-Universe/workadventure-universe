@@ -204,4 +204,24 @@ describe("Discover proxy", () => {
             log.mockRestore();
         }
     });
+
+    it("tells the game why a collection change was refused, and only the reasons it may be told", async () => {
+        const body = { action: "publish", id: "one" };
+        const answers = [
+            ["not_listed", "not_listed"],
+            ["changed", "changed"],
+            ["full", "full"],
+            ["too_many", "too_many"],
+            ["not_found", "refused"],
+            ["Private text", "refused"],
+        ];
+        for (const [sent, told] of answers) {
+            post.mockRejectedValueOnce({ response: { status: 409, data: { error: sent } } });
+            // eslint-disable-next-line no-await-in-loop -- One refusal at a time.
+            const result = await request("collections", body);
+            expect(result.status).toBe(409);
+            // eslint-disable-next-line no-await-in-loop -- The answer of the request above.
+            expect(await result.json()).toEqual({ error: told });
+        }
+    });
 });
