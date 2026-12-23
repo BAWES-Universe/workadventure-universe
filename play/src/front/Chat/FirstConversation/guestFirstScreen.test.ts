@@ -5,6 +5,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { setLocale } from "../../../i18n/i18n-svelte";
 import { loadLocale } from "../../../i18n/i18n-util.sync";
 import { selectedRoomStore } from "../Stores/SelectRoomStore";
+import { leaveUnsent } from "../Stores/CarriedAttachments";
 import GuestFirst from "./GuestFirst.svelte";
 import { GUEST_BRICK_CONTACT } from "./guestFirst";
 
@@ -88,6 +89,16 @@ describe("a guest's first screen", () => {
         find("guestFirstPlace")?.click();
         expect(mock.keepChat).toHaveBeenCalledWith(chat);
         expect(go).toHaveBeenCalledOnce();
+    });
+
+    it("opens the chat in the room when its box still holds words or files, though nothing was said", async () => {
+        const chat = brick([]);
+        mock.resolve.mockResolvedValue({ room: chat });
+        await show();
+        find("guestFirstEnter")?.click();
+        // What the message box does as it closes with the screen
+        leaveUnsent("guest-brick", [], "half a thought");
+        expect(mock.keepChat).toHaveBeenCalledWith(chat);
     });
 
     it("steps aside at once when there is no Brick for guests", async () => {

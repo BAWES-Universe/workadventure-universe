@@ -41,6 +41,7 @@ import {
   signReceipt,
   type ReceiptPurpose,
 } from "../Service/UploadReceipt";
+import { guestBrickTakesFile, isGuestBrickUpload } from "../Service/GuestBrickUpload";
 import { HttpResponseDevice } from "./HttpResponseDevice";
 
 // Files a person may drop in chat at once, and the size of each (the front applies the same limits). multer stops
@@ -100,6 +101,7 @@ function purposeOf(value: unknown): ReceiptPurpose {
 
 class DisabledChat extends Error {}
 class NotLoggedUser extends Error {}
+class FileTypeNotTaken extends Error {}
 
 export class FileController {
   constructor(private App: Express) {
@@ -363,7 +365,13 @@ export class FileController {
 
         // Validate session token if admin API is configured (skip for bot uploads)
         if (ADMIN_API_URL && !userRoomToken && !isBotUpload) {
-          throw new NotLoggedUser();
+          // A guest who is not in a room yet has no room token: only their upload for the guest Brick is taken without one
+          if (!SECRET_KEY || !isGuestBrickUpload(request.header("authorization"), SECRET_KEY, request.body?.purpose, files.length)) {
+            throw new NotLoggedUser();
+          }
+          if (!files.every((file) => guestBrickTakesFile(Buffer.from(file.originalname, "latin1").toString("utf8")))) {
+            throw new FileTypeNotTaken();
+          }
         }
 
         for (const file of files) {
@@ -478,6 +486,9 @@ export class FileController {
         } else if (err instanceof NotLoggedUser) {
           response.status(401);
           return response.json({ message: "not-logged" });
+        } else if (err instanceof FileTypeNotTaken) {
+          response.status(415);
+          return response.json({ message: "type-not-taken" });
         } else if (err instanceof CdnNotConfiguredError) {
           response.status(400);
           return response.json({

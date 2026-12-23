@@ -32,7 +32,7 @@
     import { emoteMenuStore } from "../../../Stores/EmoteStore";
     import LazyEmote from "../../../Components/EmoteMenu/LazyEmote.svelte";
     import { composerDraftStore } from "../../Stores/ComposerDraftStore";
-    import { leaveAttachments, takeAttachments } from "../../Stores/CarriedAttachments";
+    import { leaveUnsent, takeUnsent } from "../../Stores/CarriedAttachments";
     import { draftMessageService } from "../../Services/DraftMessageService";
     import { GUEST_BRICK_ID } from "../../Bricks/GuestBrick";
     import { localUserStore } from "../../../Connection/LocalUserStore";
@@ -158,6 +158,8 @@
                 })}`;
             case "disabled":
                 return `${head} ${$LL.chat.fileAttachment.reasonDisabled()}`;
+            case "type":
+                return `${head} ${$LL.chat.fileAttachment.reasonAfterEntering()}`;
             case "refused":
                 return `${head} ${$LL.chat.fileAttachment.reasonRefused()}`;
             default:
@@ -640,8 +642,10 @@
     onMount(async () => {
         // A request made before this box existed: the subscription ran before the input did.
         focusOnRequest(get(chatComposerFocusRequestStore));
-        // Attached on the conversation screen before the map, and not sent yet
-        const carried = takeAttachments(room.id).map((file) => ({ id: uuid(), file }));
+        // Attached or typed on the conversation screen before the map, and not sent yet
+        const unsent = takeUnsent(room.id);
+        const carried = unsent.files.map((file) => ({ id: uuid(), file }));
+        if (unsent.words) message = unsent.words;
         files = [...files, ...carried];
         addToPreviews(carried);
         checkedTextOnly = textOnly;
@@ -694,9 +698,11 @@
     $: if (keyHeld && draftLoaded) forgetSavedDraft();
 
     onDestroy(() => {
-        leaveAttachments(
+        // The Brick for guests keeps no draft: what is typed goes with the files, and only in memory
+        leaveUnsent(
             room.id,
-            files.filter((one) => !sendingFiles.includes(one)).map(({ file }) => file)
+            files.filter((one) => !sendingFiles.includes(one)).map(({ file }) => file),
+            room.id === GUEST_BRICK_ID && !keyHeld && !isEmptyMessage(message) ? message : ""
         );
         unsubscribeComposerFocusRequest();
         // Leaving the conversation ends the typing status there.

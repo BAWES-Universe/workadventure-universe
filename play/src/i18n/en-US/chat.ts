@@ -729,6 +729,7 @@ const chat: BaseTranslation = {
         filesNotSent: "{count:number} file{{s}} {{wasn't|weren't}} sent.",
         reasonTooBig: "Too big to send; the limit is {size} MB.",
         reasonDisabled: "Sending files is off on this server.",
+        reasonAfterEntering: "This kind of file can be sent once you have entered.",
         reasonRefused: "The server refused the upload; tap Send to try again.",
         reasonOther: "Something went wrong; tap Send to try again.",
         dismissError: "Dismiss",

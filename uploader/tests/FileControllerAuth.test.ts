@@ -170,6 +170,69 @@ describe("chat file uploads, who may upload and delete", () => {
     expect(uploadFile).not.toHaveBeenCalled();
   });
 
+  describe("before a room is entered, with no room token", () => {
+    const guest = () => sessionToken({ identifier: "3f1c2b8e-guest-uuid" });
+
+    function postWithout(names: string[], token: string | undefined, purpose?: string, contents = "hello") {
+      const form = new FormData();
+      names.forEach((name) => form.append("file", Buffer.from(contents), name));
+      if (purpose) form.append("purpose", purpose);
+      return axios.post(`${url}/upload-file`, form.getBuffer(), {
+        headers: { ...form.getHeaders(), ...(token ? { Authorization: token } : {}) },
+        validateStatus: () => true,
+      });
+    }
+
+    it.each(["photo.PNG", "notes.txt", "Voice message.m4a", "Voice message.weba", "paper.pdf"])(
+      "takes a guest's %s for the guest Brick, with its receipt",
+      async (name) => {
+        const response = await postWithout([name], guest(), "guest-brick");
+        expect(response.status).toBe(200);
+        expect(response.data[0].receipt).toEqual(expect.any(String));
+        expect(uploadFile).toHaveBeenCalledTimes(1);
+      }
+    );
+
+    it.each(["page.html", "drawing.svg", "bundle.zip", "film.mp4", "noextension"])(
+      "does not take %s, and stores nothing",
+      async (name) => {
+        const response = await postWithout([name], guest(), "guest-brick");
+        expect(response.status).toBe(415);
+        expect(response.data).toEqual({ message: "type-not-taken" });
+        expect(uploadFile).not.toHaveBeenCalled();
+      }
+    );
+
+    it.each([
+      ["another purpose", ["a.txt"], guest(), "chat-file"],
+      ["no purpose", ["a.txt"], guest(), undefined],
+      ["two files at once", ["a.txt", "b.txt"], guest(), "guest-brick"],
+      [
+        "a signed-in session",
+        ["a.txt"],
+        sessionToken({ identifier: "user@example.com", accessToken: "oidc" }),
+        "guest-brick",
+      ],
+    ])("still asks for a room token with %s", async (_what, names, token, purpose) => {
+      const response = await postWithout(names, token, purpose);
+      expect(response.status).toBe(401);
+      expect(response.data).toEqual({ message: "not-logged" });
+      expect(uploadFile).not.toHaveBeenCalled();
+    });
+
+    it("needs a game session", async () => {
+      expect((await postWithout(["a.txt"], undefined, "guest-brick")).status).toBe(401);
+      expect((await postWithout(["a.txt"], "hello", "guest-brick")).status).toBe(401);
+      expect(uploadFile).not.toHaveBeenCalled();
+    });
+
+    it("keeps the uploader's size limit", async () => {
+      const response = await postWithout(["big.txt"], guest(), "guest-brick", "x".repeat(500));
+      expect(response.status).toBe(413);
+      expect(uploadFile).not.toHaveBeenCalled();
+    });
+  });
+
   describe("deleting", () => {
     it("is refused to a player, even with a real session", async () => {
       const token = sessionToken({ identifier: "user@example.com", accessToken: "oidc" });

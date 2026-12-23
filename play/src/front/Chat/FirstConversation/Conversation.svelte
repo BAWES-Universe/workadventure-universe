@@ -10,7 +10,7 @@
     import RoomTimeline from "../Components/Room/RoomTimeline.svelte";
     import { wordsAsComposerHtml } from "../Components/Room/ComposerWords";
     import { selectedRoomStore } from "../Stores/SelectRoomStore";
-    import { carryAttachmentsOf } from "../Stores/CarriedAttachments";
+    import { carryUnsentOf } from "../Stores/CarriedAttachments";
     import { holdsKeys } from "../Components/Room/ComposerRules";
     import KeyPasteStrip from "../Bricks/Apps/KeyPasteStrip.svelte";
     import { looksLikeAKeyPastedWords } from "../Bricks/Apps/KeyShapes";
@@ -116,7 +116,7 @@
         left = true;
         carryToMap = keep;
         if (keep && result && typeof result === "object" && "room" in result) {
-            carryAttachmentsOf(result.room.id);
+            carryUnsentOf(result.room.id);
             void continueChat(result.room);
         } else selectedRoomStore.set(undefined);
         go();

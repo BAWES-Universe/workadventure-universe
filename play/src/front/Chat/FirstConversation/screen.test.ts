@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Game } from "../../Phaser/Game/Game";
 import Empty from "../../../../tests/front/Chat/stubs/Empty.svelte";
 import { selectedRoomStore } from "../Stores/SelectRoomStore";
-import { leaveAttachments, takeAttachments } from "../Stores/CarriedAttachments";
+import { leaveUnsent, takeUnsent } from "../Stores/CarriedAttachments";
 import Conversation from "./Conversation.svelte";
 import ConversationLoader from "./ConversationLoader.svelte";
 import type { Contact } from "./link";
@@ -117,8 +117,8 @@ describe("the conversation screen", () => {
         show();
         await settle();
         toMap()?.click();
-        leaveAttachments("!a:chat", [new File(["x"], "notes.txt")]);
-        expect(takeAttachments("!a:chat")).toHaveLength(1);
+        leaveUnsent("!a:chat", [new File(["x"], "notes.txt")]);
+        expect(takeUnsent("!a:chat").files).toHaveLength(1);
     });
 
     it("never keeps a key", async () => {

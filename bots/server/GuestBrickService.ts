@@ -247,6 +247,9 @@ export function turnContentHash(parts: { note?: string; text: string; files: str
     return createHash('sha256').update(JSON.stringify({ note: parts.note ?? null, text: parts.text, files: parts.files, history })).digest('hex');
 }
 
+/** How long "can the Brick for guests be served?" is answered from the last time Orbit was asked. */
+export const GUEST_SERVED_CACHE_MS = 30_000;
+
 /** The turn can only fail in these ways, and the guest only ever hears "try again". */
 const AI_FAILED = 'The AI did not answer';
 
@@ -255,6 +258,7 @@ export class GuestBrickService {
     /** Guests' turns with files or a note now, across every guest: each reads its uploads into memory before anything is counted. */
     private withUploads = 0;
     private readonly uploadsAtOnce: number;
+    private served?: { at: number; answer: Promise<boolean> };
 
     constructor(
         private readonly admin: Pick<AdminApiService, 'isConfigured' | 'getGuestBrick' | 'claimGuestBrickReply' | 'finishGuestBrickReply'>,
@@ -307,6 +311,29 @@ export class GuestBrickService {
     /** Whether Orbit is set up to run the Brick for guests at all. */
     available(): boolean {
         return this.admin.isConfigured();
+    }
+
+    /**
+     * Whether a guest would get an answer now, asked before their first screen is shown: Orbit has to give the Brick and
+     * the AI it talks to (it answers 503 with no AI provider). Every guest shares one answer for a short while, so
+     * arrivals don't each ask Orbit. The room only adds words about the place, so none is named.
+     */
+    canServe(): Promise<boolean> {
+        if (!this.available()) return Promise.resolve(false);
+        const at = this.clock().getTime();
+        if (!this.served || at - this.served.at >= GUEST_SERVED_CACHE_MS) {
+            this.served = {
+                at,
+                answer: this.admin.getGuestBrick('').then(
+                    () => true,
+                    (error: unknown) => {
+                        console.warn('[GuestBrick] Cannot be served now:', error instanceof Error ? error.message : error);
+                        return false;
+                    }
+                ),
+            };
+        }
+        return this.served.answer;
     }
 
     async reply(ask: GuestBrickAsk): Promise<GuestBrickAnswer> {

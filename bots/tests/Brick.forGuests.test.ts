@@ -14,7 +14,7 @@ vi.mock('../mcp/MCPConnector', () => ({ MCPConnector: { clearCache: vi.fn() } })
 vi.mock('../utils/MovementLogger', () => ({ movementLogger: {} }));
 
 import { BotAPI } from '../server/BotAPI';
-import { GUEST_REPLY_CEILING_MS, CARRIED_BYTES_MAX, CARRIED_LINES_MAX, CARRIED_LINE_CHARS, GuestBrickService, guestTurn, readCarriedLines, readHistory, readMark, NEEDS_ACCOUNT_MARK } from '../server/GuestBrickService';
+import { GUEST_REPLY_CEILING_MS, GUEST_SERVED_CACHE_MS, CARRIED_BYTES_MAX, CARRIED_LINES_MAX, CARRIED_LINE_CHARS, GuestBrickService, guestTurn, readCarriedLines, readHistory, readMark, NEEDS_ACCOUNT_MARK } from '../server/GuestBrickService';
 import { GUEST_CHAT_KEY, MatrixDmBridge } from '../matrix/MatrixDmBridge';
 import type { GuestBrickAllowance, GuestBrickSetup } from '../server/AdminApiService';
 
@@ -204,6 +204,31 @@ describe('The Brick for guests answers a guest', () => {
         expect(turn).toContain('You: line 5');
         expect(turn).not.toContain('x'.repeat(31));
         expect(turn.endsWith('The guest now writes:\none more')).toBe(true);
+    });
+});
+
+describe('Whether a guest would get an answer now', () => {
+    it('is yes only when Orbit gives the Brick and its AI, and is asked again after a short while', async () => {
+        const admin = { isConfigured: vi.fn(() => true), getGuestBrick: vi.fn() };
+        let now = Date.parse('2026-11-12T08:00:00Z');
+        const service = new GuestBrickService(admin as never, {} as never, () => new Date(now));
+        // Orbit answers 503 with no AI provider set up
+        admin.getGuestBrick.mockRejectedValue(new Error('503'));
+        expect(await service.canServe()).toBe(false);
+        admin.getGuestBrick.mockResolvedValue(SETUP);
+        now += GUEST_SERVED_CACHE_MS - 1;
+        expect(await service.canServe()).toBe(false);
+        expect(admin.getGuestBrick).toHaveBeenCalledTimes(1);
+        now += 1;
+        // Arrivals at once share the one question to Orbit
+        expect(await Promise.all([service.canServe(), service.canServe()])).toEqual([true, true]);
+        expect(admin.getGuestBrick).toHaveBeenCalledTimes(2);
+    });
+
+    it('is no, without asking, when Orbit is not set up', async () => {
+        const admin = { isConfigured: vi.fn(() => false), getGuestBrick: vi.fn() };
+        expect(await new GuestBrickService(admin as never).canServe()).toBe(false);
+        expect(admin.getGuestBrick).not.toHaveBeenCalled();
     });
 });
 

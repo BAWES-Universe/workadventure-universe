@@ -19,6 +19,10 @@ describe("Conversation before the map", () => {
     it.each([
         "",
         "#moveToUser=abc",
+        "#moveToUser=abc&moveToAvatar=3",
+        "#moveTo=3,4",
+        "#brickId=guest-brick&moveTo=3,4",
+        "#chatId=%40omar%3Achat&moveToUser=abc",
         "#moveToAvatar=abc&brickId=guest-brick",
         "?invite=a#chatRoomId=!a:b",
         "#brickId=123&chatId=@s:t",

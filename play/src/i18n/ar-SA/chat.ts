@@ -469,6 +469,13 @@ const chat: DeepPartial<Translation["chat"]> = {
         maxFileCount: "الحد الأقصى {count} ملفات في المرة الواحدة.",
         unsafeFileType: 'لا يمكن رفع "{name}" لأنه من نوع ملف غير آمن.',
         fileTooLarge: '"{name}" كبير جدًا. الحد الأقصى هو {size} ميغابايت.',
+        photosNotSent: "لم تُرسَل الصور ({count}).",
+        filesNotSent: "لم تُرسَل الملفات ({count}).",
+        reasonTooBig: "الحجم أكبر من أن يُرسَل؛ الحد الأقصى {size} ميغابايت.",
+        reasonDisabled: "إرسال الملفات متوقف على هذا الخادم.",
+        reasonAfterEntering: "يمكن إرسال هذا النوع من الملفات بعد الدخول.",
+        reasonRefused: "رفض الخادم الرفع؛ اضغط «إرسال» للمحاولة مرة أخرى.",
+        reasonOther: "حدث خطأ ما؛ اضغط «إرسال» للمحاولة مرة أخرى.",
     },
     loginTokenError: "حدث خطأ. يرجى إعادة الاتصال", // An error occurred. Please try to reconnect
     reconnect: "إعادة الاتصال", // Reconnect

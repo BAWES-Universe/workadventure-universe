@@ -4,6 +4,8 @@ import { mainUploadFailure, UploadFailure, uploadFailureReason } from "../Upload
 describe("chat upload failure reason", () => {
     it("reads the uploader's answers", () => {
         expect(uploadFailureReason(413, "file-too-big")).toBe("tooBig");
+        // A guest who is not in the room yet sent a kind of file that waits until they are
+        expect(uploadFailureReason(415, "type-not-taken")).toBe("type");
         expect(uploadFailureReason(413, undefined)).toBe("tooBig");
         expect(uploadFailureReason(401, "disabled")).toBe("disabled");
         expect(uploadFailureReason(401, "not-logged")).toBe("refused");

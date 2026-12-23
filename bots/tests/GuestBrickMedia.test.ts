@@ -341,7 +341,7 @@ describe('The Brick for guests reads what a guest sends', () => {
 
 describe('POST /api/guest-brick/reply with files and notes, and the delivery', () => {
     const adminApiService = { isConfigured: vi.fn(), validateSessionToken: vi.fn(), checkDmAccess: vi.fn() };
-    const guestBrick = { available: vi.fn(() => true), reply: vi.fn(), canTake: vi.fn(), delivered: vi.fn() };
+    const guestBrick = { available: vi.fn(() => true), canServe: vi.fn(() => Promise.resolve(true)), reply: vi.fn(), canTake: vi.fn(), delivered: vi.fn() };
     let server: Server;
     let base: string;
     const token = (identifier: string) => jwt.sign({ identifier }, SECRET, { algorithm: 'HS256' });
@@ -391,6 +391,13 @@ describe('POST /api/guest-brick/reply with files and notes, and the delivery', (
         guestBrick.available.mockReturnValueOnce(false);
         const response = await fetch(`${base}/api/guest-brick/media`, { headers: { 'X-WA-Auth': token(GUEST) } });
         expect(await response.json()).toEqual({ available: false, files: false, notes: false, carryParts: true });
+    });
+
+    it('says it cannot answer now, and still what it takes, so no first screen is shown', async () => {
+        guestBrick.canServe.mockResolvedValueOnce(false);
+        guestBrick.canTake.mockResolvedValueOnce({ files: true, notes: false });
+        const response = await fetch(`${base}/api/guest-brick/media`, { headers: { 'X-WA-Auth': token(GUEST) } });
+        expect(await response.json()).toEqual({ available: false, files: true, notes: false, carryParts: true });
     });
 
     it("closes a kept answer only for the guest it was for", async () => {

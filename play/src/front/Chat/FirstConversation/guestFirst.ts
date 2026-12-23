@@ -23,8 +23,9 @@ export interface GuestArrival {
 /**
  * Whether a guest who has just arrived talks to a Brick before anything is asked of them. It is for someone who would
  * otherwise be asked for a name or an avatar first. Everyone else starts as before: a member, a guest who has both,
- * a room that guests can't enter or that has no chat, a room inside another site's page, and a link that goes to a
- * person (an invitation, a visit, "walk to").
+ * a room that guests can't enter or that has no chat, a room inside another site's page, and a link that carries an
+ * invitation or a visit, or walks to a spot or a person. A plain room address, which is what "Copy link" gives unless
+ * "arrive next to me" is chosen, is none of those.
  */
 export function talksToBrickFirst(arrival: GuestArrival, now: Date = new Date()): boolean {
     const { url, room } = arrival;
@@ -33,10 +34,10 @@ export function talksToBrickFirst(arrival: GuestArrival, now: Date = new Date())
     if (room.authenticationMandatory || !room.isChatEnabled) return false;
     if (room.expireOn && now > room.expireOn) return false;
     if (url.pathname !== "/" && !/^\/[~_@*]\//.test(url.pathname)) return false;
-    if (["invite", "inviteId", "moveToUser", "moveToAvatar", "visit"].some((name) => url.searchParams.has(name)))
-        return false;
-    // A start point on the map ("#start") is kept for when they enter; walking to a spot is someone showing them there.
-    return !/(^#|&)moveTo=/.test(url.hash);
+    if (["invite", "inviteId", "visit"].some((name) => url.searchParams.has(name))) return false;
+    // A start point on the map ("#start") is kept for when they enter. Walking to a spot or to a person ("#moveTo=",
+    // "#moveToUser=…&moveToAvatar=…") is someone showing them there.
+    return !/(^#|&)(moveTo|moveToUser|moveToAvatar)=/.test(url.hash);
 }
 
 /** The room's own small picture, when its map has one. Undefined otherwise: the row then shows a map sign. */

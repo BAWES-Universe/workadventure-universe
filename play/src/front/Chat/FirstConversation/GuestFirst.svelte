@@ -9,7 +9,7 @@
     import type { GuestBrickChatRoom } from "../Bricks/GuestBrickChatRoom";
     import { botApiService } from "../../external-modules/bots/services/BotApiService";
     import { selectedRoomStore } from "../Stores/SelectRoomStore";
-    import { carryAttachmentsOf } from "../Stores/CarriedAttachments";
+    import { carryUnsentOf } from "../Stores/CarriedAttachments";
     import { continueChat, resolveContact } from "./open";
     import { roomPicture } from "./guestFirst";
     import type { Contact } from "./link";
@@ -49,14 +49,17 @@
         }
     }
 
-    // What was said or attached here comes along into the room; a chat with nothing said does not open over the map.
+    // What was typed or attached here and not sent always comes along into the room, in the chat's message box there.
+    // What was said comes along unless they go to talk to a person; a chat with nothing does not open over the map.
     function enter(bringChat: boolean) {
         if (left) return;
         left = true;
-        if (bringChat && chat?.current()?.lines.length) {
-            carryAttachmentsOf(chat.id);
-            void continueChat(chat);
-        } else selectedRoomStore.set(undefined);
+        const open = chat;
+        const said = bringChat && !!open?.current()?.lines.length;
+        // The message box closes with this screen and says then whether it still held something
+        if (open) carryUnsentOf(open.id, said ? undefined : () => void continueChat(open));
+        if (open && said) void continueChat(open);
+        else selectedRoomStore.set(undefined);
         go();
     }
 

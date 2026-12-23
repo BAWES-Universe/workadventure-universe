@@ -45,7 +45,10 @@ describe("who talks to a Brick before being asked anything", () => {
 
     it.each([
         "https://play.test/_/global/maps.test/x?invite=a",
-        "https://play.test/_/global/maps.test/x?moveToUser=a",
+        "https://play.test/_/global/maps.test/x#moveToUser=a",
+        "https://play.test/_/global/maps.test/x#moveToUser=a&moveToAvatar=3",
+        "https://play.test/_/global/maps.test/x#start&moveTo=3,4",
+        "https://play.test/_/global/maps.test/x#&moveTo=3,4",
         "https://play.test/_/global/maps.test/x?visit=a",
         "https://play.test/@/team/world/room#moveTo=3,4",
         "https://play.test/login",
@@ -53,7 +56,7 @@ describe("who talks to a Brick before being asked anything", () => {
         expect(talksToBrickFirst(arrival({}, address))).toBe(false);
     });
 
-    it("keeps a start point for when they enter", () => {
+    it("shows the Brick first on the plain room address Copy link gives, with or without an entry point", () => {
         expect(talksToBrickFirst(arrival({}, "https://play.test/@/team/world/room#start"))).toBe(true);
         expect(talksToBrickFirst(arrival({}, "https://play.test/"))).toBe(true);
     });
