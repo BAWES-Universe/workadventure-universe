@@ -197,7 +197,7 @@ const chat: DeepPartial<Translation["chat"]> = {
                 removeRepoKey: "Wotstronić",
                 repoKeyRemoveFailed: "Kluč njeda so runje wotstronić. Spytaj hišće raz.",
             },
-            lead: "Zwjazuj App jenož jedyn króć. Potom wuběraj, kotre twojich Brickow a botow smě ju wužiwać.",
+            lead: "Zwjazuj App jenož jedyn króć. Potom wuběraj, kotre twojich Brickow smě ju wužiwać.",
             directory: {
                 searchCount: "{count} Apps přepytać",
                 search: "Apps přepytać",
@@ -299,7 +299,7 @@ const chat: DeepPartial<Translation["chat"]> = {
                 keyWhere: "Hdźe jón namakać",
                 keyGuide: "Swójski přewodnik {app}",
                 keySafe:
-                    "Dźe direktnje k wěstemu přizjewjenju {app} a Universe jón ženje njeskładuje. Žadyn Brick, bot, chat abo bok jón njewidźi.",
+                    "Dźe direktnje k wěstemu přizjewjenju {app} a Universe jón ženje njeskładuje. Žadyn Brick, chat abo bok jón njewidźi.",
                 keyRefused: "{app} njeje tutón klúč přijała. Přepruwuj, hač sy jón cyłeho kopěrował.",
                 keyMissing: "Wupjelń wšo, štož {app} wužaduje.",
                 keyUnavailable: "{app} njeje so nětko dała docpěć. Spytaj za krótki čas znowa.",
@@ -436,7 +436,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         kindPage: "Strona",
         kindMarkdown: "Dokument",
         kindSvg: "Rysowanka",
-        kindUnknown: "Wot bota wutworjene",
+        kindUnknown: "Wot Bricka wutworjene",
         badgeApp: "APP",
         badgePage: "STRONA",
         badgeMarkdown: "DOK",
@@ -447,7 +447,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         cardAria: "{title}, wersija {version} wočinić",
         by: "Wot {maker}",
         yours: "Twoje artefakty",
-        yoursLine: "{count} wot wšěch botow a chatow",
+        yoursLine: "{count} wot wšěch Brickow a chatow",
         opening: "Wočinja so…",
         cantOpen: "Njeda so wočinić",
         cantOpenHelp:

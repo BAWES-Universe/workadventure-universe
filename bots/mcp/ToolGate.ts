@@ -116,7 +116,7 @@ const nameOf = (call: GateCall) => call.toolTitle || call.toolName;
 
 const refusal = (why: GateRefusal, line: string): GateDecision => ({ kind: 'refuse', why, line });
 
-const uncheckedLine = (call: GateCall) => `${nameOf(call)} can't be used by voice until this bot's tools have been reviewed.`;
+const uncheckedLine = (call: GateCall) => `${nameOf(call)} can't be used by voice until this Brick's tools have been reviewed.`;
 
 /**
  * A call asked for by words said out loud that would run by itself: it asks on a card instead. Looking something up runs as it
@@ -194,14 +194,14 @@ export class ToolGate {
         if (!tool || !confirmed) {
             const changed = !!tool && (tool.confirmed || !!tool.heading) && !!call.fingerprint && tool.fingerprint !== call.fingerprint;
             const waits = changed
-                ? refusal('changed', `${nameOf(call)} changed since it was confirmed. Someone who manages this bot needs to review it again.`)
-                : refusal('not_confirmed', `${nameOf(call)} isn't confirmed yet. Someone who manages this bot needs to review it first.`);
+                ? refusal('changed', `${nameOf(call)} changed since it was confirmed. Someone who manages this Brick needs to review it again.`)
+                : refusal('not_confirmed', `${nameOf(call)} isn't confirmed yet. Someone who manages this Brick needs to review it first.`);
             if (!call.person.signedIn || !call.person.identifier || !(await this.managesTools(call.botId, call.person.identifier))) return waits;
             // A manager may try a tool nobody confirmed. Their permissions still count, and the card comes every time.
             const heading = tool?.heading ?? tool?.suggestedHeading ?? 'deletesOrSends';
             // Off holds for managers too: a heading turned off lets nothing under it through, reviewed or not, and neither does a tool turned off
             // on its own. A tool's own choice was made for the tool as it was confirmed, so it never opens an Off heading for one nobody reviewed
-            if (policy.settings[heading] === 'off' || tool?.setting === 'off') return refusal('off', `${nameOf(call)} is turned off for this bot.`);
+            if (policy.settings[heading] === 'off' || tool?.setting === 'off') return refusal('off', `${nameOf(call)} is turned off for this Brick.`);
             const refused = await this.missingPermission(call, heading);
             if (refused) return refused;
             if (!call.fingerprint) return waits;
@@ -211,7 +211,7 @@ export class ToolGate {
         const heading = tool.heading!;
         // A tool's own choice wins over its heading's (Right away, Asks first, Off), as on a ready-made App's actions
         const setting = tool.setting ?? policy.settings[heading];
-        if (setting === 'off') return refusal('off', `${nameOf(call)} is turned off for this bot.`);
+        if (setting === 'off') return refusal('off', `${nameOf(call)} is turned off for this Brick.`);
 
         const refused = await this.missingPermission(call, heading);
         if (refused) return refused;
@@ -254,7 +254,7 @@ export class ToolGate {
         const linkHeading = linkToolHeading(call.toolName);
         if (linkHeading) {
             // The link's own tools run no action of the App, but their heading still counts: Off and the person's permissions hold
-            if (policy.settings[linkHeading] === 'off') return refusal('off', `${nameOf(call)} is turned off for this bot.`);
+            if (policy.settings[linkHeading] === 'off') return refusal('off', `${nameOf(call)} is turned off for this Brick.`);
             const refused = await this.missingPermission(call, linkHeading);
             if (refused) return refused;
             // Reconnecting an App that already works replaces its working link: that is a change like any other, and asks first when

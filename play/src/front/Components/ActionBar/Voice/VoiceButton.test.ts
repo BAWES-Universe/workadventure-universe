@@ -217,7 +217,7 @@ describe("the Voice button", () => {
             expect(element.play).not.toHaveBeenCalled();
             expect(target.querySelector("[data-testid=voice-menu]")).not.toBeNull();
             const play = target.querySelector<HTMLButtonElement>("[data-testid=voice-play-audio]")!;
-            expect(play.textContent?.trim()).toBe("Play bot audio");
+            expect(play.textContent?.trim()).toBe("Play Brick audio");
             expect(document.activeElement).toBe(play);
             // Its own tap starts it; it stays offered until the sound really plays
             play.click();
@@ -288,10 +288,10 @@ describe("the Voice button", () => {
                     r.textContent?.replace(/\s+/g, " ").trim()
                 )
             ).toEqual([
-                "Talk and listen Bots hear you when your mic is on",
-                "Speak and read Bots hear you, you read their words",
+                "Talk and listen Bricks hear you when your mic is on",
+                "Speak and read Bricks hear you, you read their words",
                 "Type and listen You type, you hear them",
-                "Text only No bot voice for you, chat as usual",
+                "Text only No Brick voice for you, chat as usual",
             ]);
             expect(row("talk").getAttribute("aria-checked")).toBe("true");
             expect(document.activeElement).toBe(row("talk"));

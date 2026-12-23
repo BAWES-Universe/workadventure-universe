@@ -34,8 +34,8 @@ const METADATA = new Map<string, RoomMetadata>([
 ]);
 
 test("counts say person or people and bot or bots, and leave out zero bots", () => {
-    assert.equal(peopleAndBots(6, 21), "**6 people** · 21 bots");
-    assert.equal(peopleAndBots(1, 1), "**1 person** · 1 bot");
+    assert.equal(peopleAndBots(6, 21), "**6 people** · 21 Bricks");
+    assert.equal(peopleAndBots(1, 1), "**1 person** · 1 Brick");
     assert.equal(peopleAndBots(2, 0), "**2 people**");
 });
 
@@ -44,7 +44,7 @@ test("the summary counts people, bots, active rooms and universes, with Last upd
     const embed = summary.embeds![0];
     assert.equal(embed.title, "Universe right now");
     assert.deepEqual(embed.fields, [
-        { name: "<:universe_people:4> People online", value: "**9** · 22 bots", inline: true },
+        { name: "<:universe_people:4> People online", value: "**9** · 22 Bricks", inline: true },
         { name: "<:universe_room:3> Active rooms", value: "**3** in 2 universes", inline: true },
         { name: "<:universe_clock:5> Last updated", value: `<t:${NOW.getTime() / 1000}:R>`, inline: true },
     ]);
@@ -89,11 +89,11 @@ test("a universe card has its colour, its counts, each room and a Visit button p
     const embed = acme.embeds![0];
     assert.equal(embed.title, "<:universe_planet:1> Acme Universe");
     assert.equal(embed.color, 0xd946ef);
-    assert.equal(embed.description, "**3 people** · 1 bot in 2 rooms");
+    assert.equal(embed.description, "**3 people** · 1 Brick in 2 rooms");
     assert.deepEqual(embed.fields, [
         {
             name: "<:universe_room:3> Design Lab",
-            value: "<:universe_world:2> Studio World\n<:universe_people:4> **2 people** · 1 bot\nSara, Noor",
+            value: "<:universe_world:2> Studio World\n<:universe_people:4> **2 people** · 1 Brick\nSara, Noor",
             inline: false,
         },
         {
@@ -130,7 +130,7 @@ test("no one in: the summary shows 0 people and the bots, then All Quiet with En
     assert.equal(summary.title, "Universe right now");
     assert.equal(summary.description, undefined);
     assert.deepEqual(summary.fields, [
-        { name: "<:universe_people:4> People online", value: "**0** · 21 bots", inline: true },
+        { name: "<:universe_people:4> People online", value: "**0** · 21 Bricks", inline: true },
         { name: "<:universe_clock:5> Last updated", value: "<t:1792924500:R>", inline: true },
     ]);
 

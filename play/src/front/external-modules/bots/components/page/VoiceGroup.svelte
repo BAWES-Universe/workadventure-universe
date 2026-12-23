@@ -228,7 +228,7 @@
     // What the group shows
 
     $: v = $LL.mapEditor.edit.bots.page.voice;
-    $: botName = bot.name || "Bot";
+    $: botName = bot.name || "Brick";
     $: maker = makerName ?? v.makerFallback();
     $: view = voice ? viewOf(voice) : null;
     $: profile = view?.kind === "on" ? view.profile : null;
