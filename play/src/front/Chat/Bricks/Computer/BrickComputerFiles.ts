@@ -115,6 +115,8 @@ export const ASK_AGAIN_MS = 3000;
 const ASK_TIMES = 200;
 
 const FRAME = "brick-computer-download";
+/** How long a download's frame stays: as long as Orbit's ticket can be used (five minutes). A download already started goes on without it. */
+export const FRAME_LIFE_MS = 5 * 60_000;
 let frames = 0;
 
 /** Whether a page came into the frame: Orbit's words for no, or the browser's for no answer. A file to save never comes into it. */
@@ -144,6 +146,7 @@ export function postDownload(url: string, ticket: string, onFailed: () => void):
     }
     frame.addEventListener("load", loaded);
     document.body.appendChild(frame);
+    setTimeout(() => frame.remove(), FRAME_LIFE_MS);
     const form = document.createElement("form");
     form.method = "POST";
     form.action = url;

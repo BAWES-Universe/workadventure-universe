@@ -23,7 +23,7 @@ vi.mock("../../../Stores/ErrorStore", () => ({ warningMessageStore: { addWarning
 import { loadLocale } from "../../../../i18n/i18n-util.sync";
 import { setLocale } from "../../../../i18n/i18n-svelte";
 import ComputerFilesScreen from "../Computer/ComputerFilesScreen.svelte";
-import { downloadComputerFiles } from "../Computer/BrickComputerFiles";
+import { downloadComputerFiles, FRAME_LIFE_MS } from "../Computer/BrickComputerFiles";
 
 const BOT = "0b7c1d2e-1111-4222-8333-944455556666";
 const ready = (over: Record<string, unknown> = {}) => ({
@@ -161,6 +161,20 @@ describe("The files on a Brick's computer (item 55)", () => {
         expect(frames.map((frame) => frame.name)).toEqual(posted.map((form) => form.target));
         expect(new Set(posted.map((form) => form.target)).size).toBe(2);
         expect(game.warn).not.toHaveBeenCalled();
+    });
+
+    it("takes a download's frame away once its ticket has run out", async () => {
+        vi.useFakeTimers();
+        game.getBrickComputerFileTicket.mockResolvedValue({ state: "ready", ticket: "t" });
+        await downloadComputerFiles(BOT, "file", "notes.md", () => undefined);
+        await vi.advanceTimersByTimeAsync(60_000);
+        await downloadComputerFiles(BOT, "folder", "", () => undefined);
+        await vi.advanceTimersByTimeAsync(FRAME_LIFE_MS - 60_001);
+        expect(document.querySelectorAll("iframe")).toHaveLength(2);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(document.querySelectorAll("iframe")).toHaveLength(1);
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(document.querySelectorAll("iframe")).toHaveLength(0);
     });
 
     it("says so when Orbit gives no file after the download was asked for, also after the screen is closed", async () => {
