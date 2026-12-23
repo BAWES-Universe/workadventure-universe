@@ -18,11 +18,16 @@ export interface Computer {
 export const quote = (s: string): string => `'${s.replace(/'/g, `'\\''`)}'`;
 export const sha256 = (bytes: Buffer): string => createHash("sha256").update(bytes).digest("hex");
 
-/** Reads a file off the computer, whole. */
+/** Reads a file off the computer, whole, in pieces: a command's output is cut at 512 KB. */
 export async function getFile(computer: Computer, path: string): Promise<Buffer> {
-    const result = await computer.exec(`base64 -w0 ${quote(path)}`, { timeoutMs: 120_000 });
-    if (result.exitCode !== 0) throw new Error(result.stderr.trim() || `cannot read ${path}`);
-    return Buffer.from(result.stdout, "base64");
+    const parts: Buffer[] = [];
+    for (let at = 0; ; at += 360_000) {
+        const result = await computer.exec(`test -r ${quote(path)} && tail -c +${at + 1} ${quote(path)} | head -c 360000 | base64 -w0`, { timeoutMs: 120_000 });
+        if (result.exitCode !== 0) throw new Error(result.stderr.trim() || `cannot read ${path}`);
+        const part = Buffer.from(result.stdout, "base64");
+        parts.push(part);
+        if (part.length < 360_000) return Buffer.concat(parts);
+    }
 }
 
 /** Puts bytes on the computer in pieces (a command body is capped at 1 MB) and returns the checksum the computer reads back. */
@@ -100,13 +105,15 @@ export class Agent37Computer implements Computer {
 
     async exec(command: string, options: { signal?: AbortSignal; timeoutMs?: number } = {}): Promise<CommandResult> {
         const timeoutMs = options.timeoutMs ?? 120_000;
+        // Nothing to stop: sent as it is (a wrapped command is one argument to a shell, which is capped at 128 KB)
+        if (!options.signal) return this.call(command, timeoutMs);
         const mark = `/tmp/cmd-${randomUUID()}`;
         // The command leads its own session and writes down its group, so Stop can end it from a second call
         const wrapped = `setsid -w bash -c 'echo $$ > ${mark}; eval "$0"' ${quote(command)}`;
         let stopped = false;
         const kill = () => {
             stopped = true;
-            void this.call(`kill -KILL -- -"$(cat ${mark})"`, 20_000).catch(() => {});
+            void this.call(`pkill -KILL -s "$(cat ${mark})"`, 20_000).catch(() => {});
         };
         if (options.signal?.aborted) return { exitCode: -1, stdout: "", stderr: "stopped before it started", stopped: true };
         options.signal?.addEventListener("abort", kill, { once: true });
