@@ -246,6 +246,8 @@ export interface ArtifactPay {
     paidAt?: string | null;
     /** A start sent again found the order it had made, and made no second one */
     reused?: boolean;
+    /** Of `reach`: the buyer's word was kept for the seller */
+    saved?: boolean;
     /**
      * What Orbit used for the person who ASKED: `account` for a real signed-in account, `guest` for the recovery code (a signed-in person
      * whose Orbit account is a guest account is a guest). It is the asking person's kind, not the order's: never given to the page.
@@ -275,6 +277,8 @@ export interface ArtifactPayRequest {
     /** What a guest's window keeps for them (Orbit stores only its hash), and the code of a receipt link they opened */
     recoveryCode?: string;
     receiptCode?: string;
+    /** After paying: how the seller can reach the buyer, and a note with the order. Only the seller is shown it. */
+    reach?: { contact: string; note?: string };
 }
 
 /** Whether the page takes payments; `start` makes a checkout for the owner's amount, `order` asks where an order stands, `check` and `restore` get back to a purchase. */

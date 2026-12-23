@@ -74,6 +74,13 @@ describe("what the payment side of a page accepts", () => {
             request: { start: true, intentId: wish, shownVersion: 3 },
         });
         expect(parsePayBody({ order: "o1" })).toEqual({ chat: undefined, request: { order: "o1" } });
+        const reach = { contact: "dana@example.com", note: "Reception" };
+        expect(parsePayBody({ reach, recoveryCode: code })).toEqual({
+            chat: undefined,
+            request: { reach, recoveryCode: code },
+        });
+        expect(parsePayBody({ reach, restore: true })).toBeNull();
+        expect(parsePayBody({ reach: { contact: "x".repeat(201) } })).toBeNull();
         expect(parsePayBody({})).toEqual({ chat: undefined, request: {} });
         for (const bad of [
             { start: true, order: "o1" },

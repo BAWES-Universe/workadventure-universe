@@ -62,7 +62,7 @@ export interface PayLine {
     /** Who the buyer is: signed in, or a guest of this browser */
     buyer: "account" | "guest";
     /** The payment was found again (a reload, a new device) and was not made just now; `paidAt` says when, when known */
-    restored: { paidAt: string | null } | null;
+    restored: { paidAt: string | null; receipt?: true } | null;
     /** The page asked for its purchase back and nothing was found by itself, or another page's ask was turned away as busy: Restore purchase is offered, quietly (it can be closed) */
     offerRestore: boolean;
 }
@@ -120,6 +120,12 @@ const OWN_START_POLL_MAX_MS = 60_000;
 const OWN_START_POLL_DEFAULT_MS = 3_000;
 /** How often a closed checkout tab is looked for: on its own clock, not the status questions' */
 const TAB_WATCH_MS = 1_000;
+
+/** A purchase found again: `receipt` marks one that only a receipt link found, which is not this buyer's own to write on. */
+const restoredFrom = (answer: ArtifactPay): NonNullable<PayLine["restored"]> => ({
+    paidAt: answer.paidAt ?? null,
+    ...(answer.via === "receipt" ? { receipt: true as const } : {}),
+});
 
 /** Only a plain https address is ever opened. */
 export function safeCheckout(url: string | null | undefined): string | undefined {
@@ -180,6 +186,8 @@ export interface PagePayments {
     checkPayment: () => void;
     /** The buyer pressed Restore purchase. */
     restorePurchase: () => void;
+    /** The buyer, after paying, says how the seller can reach them. True when it was kept. */
+    leaveContact: (contact: string, note: string) => Promise<boolean>;
     /** The buyer closed a line that can be closed (a quiet offer, or "no purchase found"). A payment on its way is never hidden. */
     dismiss: () => void;
     /** The receipt link to keep, when the buyer is a guest and the page can be opened by link: the code rides in the fragment. */
@@ -758,14 +766,7 @@ export function pagePayments(options: PagePaymentsOptions): PagePayments {
                 }
                 const test = answer.testPayment === true;
                 if (answer.status === "paid") {
-                    return end(
-                        { paid: { test }, restored: { paidAt: answer.paidAt ?? null } },
-                        "paid",
-                        request,
-                        from,
-                        test,
-                        asker
-                    );
+                    return end({ paid: { test }, restored: restoredFrom(answer) }, "paid", request, from, test, asker);
                 }
                 // Nothing found by itself (a new phone, a cleared browser): the page is told so, and the buyer is offered Restore purchase, quietly
                 if (answer.status === "none") return end({ offerRestore: true }, "none", request, from, false, asker);
@@ -964,7 +965,7 @@ export function pagePayments(options: PagePaymentsOptions): PagePayments {
                 const test = answer.testPayment === true;
                 if (answer.status === "paid") {
                     return settle(
-                        { paid: { test }, restored: asked.intentId ? null : { paidAt: answer.paidAt ?? null } },
+                        { paid: { test }, restored: asked.intentId ? null : restoredFrom(answer) },
                         "paid",
                         test
                     );
@@ -1014,6 +1015,16 @@ export function pagePayments(options: PagePaymentsOptions): PagePayments {
         frameReady,
         checkPayment: () => askAgain(false),
         restorePurchase: () => askAgain(true),
+        async leaveContact(contact, note) {
+            if (destroyed) return false;
+            try {
+                // A note left out keeps the one already with the order
+                const answer = await askWithin({ reach: { contact, ...(note.trim() ? { note } : {}) } });
+                return answer?.saved === true;
+            } catch {
+                return false;
+            }
+        },
         dismiss() {
             // Only a line that says nothing is going on can be closed: a payment on its way is never hidden
             if (destroyed || busy) return;

@@ -34,6 +34,7 @@
     import { keySaves, replaceKey } from "./KeyForm";
     import { mayLine, thingLabel } from "./AppWords";
     import LendSheet from "./LendSheet.svelte";
+    import PageSalesScreen from "./PageSales.svelte";
     import ShareBlock from "./ShareBlock.svelte";
     import { reconnectApp } from "./Reconnect";
     import {
@@ -87,6 +88,8 @@
     let signingIn = false;
     // A Brick of the person's whose way of using this app is open (right away, asks first or off), over the page
     let brickScreen: { botId: string; botName: string; serverId: string } | undefined;
+    // The page whose "Your sales" screen is open, over this one
+    let salesFor: string | undefined;
 
     $: app = page?.app;
     // The Brick whose Ask, Do or Ignore is shown under the list: the one the person tapped, else the first that uses the App
@@ -530,7 +533,16 @@
     onDestroy(() => (left = true));
 </script>
 
-{#if brickScreen && app}
+{#if salesFor}
+    <PageSalesScreen
+        jobId={salesFor}
+        onBack={() => {
+            salesFor = undefined;
+            // A page stopped there, or paid since: the lines here are read again
+            load().catch((error) => console.error(error));
+        }}
+    />
+{:else if brickScreen && app}
     <AppBrickScreen
         botId={brickScreen.botId}
         botName={brickScreen.botName}
@@ -749,7 +761,14 @@
                 {#if listRead && pageUses && pageUses.length > 0}
                     <AppSection title={text.pages.title()} testId="appPages" />
                     {#each pageUses as one (one.id)}
-                        <AppRow title={one.title} hint={pageLine(one)} icon={IconFileText} testId="appPageUse">
+                        <AppRow
+                            title={one.title}
+                            hint={pageLine(one)}
+                            icon={IconFileText}
+                            onOpen={() => (salesFor = one.id)}
+                            openLabel={text.sales.open({ page: one.title })}
+                            testId="appPageUse"
+                        >
                             {#if one.active}
                                 <PageButton
                                     tall

@@ -1680,6 +1680,25 @@ export class BotApiService {
         return await this.appsCall(`/api/me/apps/pages/${encodeURIComponent(jobId)}`, { method: "DELETE" });
     }
 
+    /** What one of the person's pages sold; `before` asks for the ones before what was shown, of real or test payments. */
+    async getPageSales(jobId: string, before?: { kind: "live" | "test"; time: string }): Promise<unknown> {
+        const query = before ? `?${new URLSearchParams({ kind: before.kind, before: before.time }).toString()}` : "";
+        return await this.appsCall(`/api/me/apps/pages/${encodeURIComponent(jobId)}/sales${query}`);
+    }
+
+    /** Asks the page's payment service whether its newest paid sales were refunded. */
+    async checkPageRefunds(jobId: string): Promise<unknown> {
+        return await this.appsCall(`/api/me/apps/pages/${encodeURIComponent(jobId)}/refunds`, { method: "POST" });
+    }
+
+    /** The seller marks a paid sale as sent, or takes the mark back. */
+    async markSale(orderId: string, sent: boolean): Promise<unknown> {
+        return await this.appsCall(`/api/me/apps/sales/${encodeURIComponent(orderId)}`, {
+            method: "PATCH",
+            body: JSON.stringify({ sent }),
+        });
+    }
+
     /** What the safe form for a key shows (game #2044): the service, where the key will be sent, and what is checked. Only for the person it was opened for. */
     async getKeyForm(formId: string): Promise<unknown> {
         return await this.appsCall(`/api/me/apps/key-forms/${encodeURIComponent(formId)}`);
