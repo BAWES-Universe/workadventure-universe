@@ -23,7 +23,7 @@ const notification: DeepPartial<Translation["notification"]> = {
     },
     addNewTag: "neuen Tag hinzufügen: '{tag}'",
     visitSeen:
-        "Die Betreiber dieses Universums können deinen Besuch sehen: deinen Namen, deinen Avatar und wann du da warst.",
+        "Wer von diesem Universum dazu berechtigt ist, kann deinen Besuch sehen: deinen Namen, deinen Avatar, welche Räume und wann.",
     visitSeenOk: "Verstanden",
 };
 

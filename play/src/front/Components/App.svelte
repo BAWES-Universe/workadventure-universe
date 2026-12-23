@@ -49,7 +49,6 @@
     import OpenHereChatButton from "./EmbedScreens/OpenHereChatButton.svelte";
     import ClosedItemsToast from "./EmbedScreens/ClosedItemsToast.svelte";
     import LinkCopiedToast from "./EmbedScreens/LinkCopiedToast.svelte";
-    import VisitNotice from "./VisitNotice/VisitNotice.svelte";
     import GameOverlay from "./GameOverlay.svelte";
 
     let WebGLRenderer = Phaser.Renderer.WebGL.WebGLRenderer;
@@ -320,7 +319,6 @@
     <ClosedItemsToast />
     <LinkCopiedToast />
     <ChatDoneToast />
-    <VisitNotice />
     <SendToHost />
     <div
         class="h-dvh w-dvw flex landscape:flex-row portrait:flex-col-reverse"

@@ -5,7 +5,7 @@ const notification: DeepPartial<Translation["notification"]> = {
     discussion: "{name} vol discutir amb tu",
     message: "{name} t'envia un missatge",
     visitSeen:
-        "Les persones que gestionen aquest univers poden veure la teva visita: el teu nom, el teu avatar i quan has vingut.",
+        "Les persones que aquest univers autoritza poden veure la teva visita: el teu nom, el teu avatar, quines sales i quan.",
     visitSeenOk: "Entesos",
 };
 

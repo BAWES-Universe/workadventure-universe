@@ -12,7 +12,7 @@ const notification: DeepPartial<Translation["notification"]> = {
     notificationSentToMuteMicrophone: "Une notification a été envoyée à {name} pour couper son micro",
     notificationSentToMuteCamera: "Une notification a été envoyée à {name} pour couper sa caméra",
     visitSeen:
-        "Les responsables de cet univers peuvent voir votre visite : votre nom, votre avatar et le moment de votre venue.",
+        "Les personnes autorisées par cet univers peuvent voir votre visite : votre nom, votre avatar, les salles et le moment.",
     visitSeenOk: "Compris",
     announcement: "Annonce",
     open: "Ouvrir",

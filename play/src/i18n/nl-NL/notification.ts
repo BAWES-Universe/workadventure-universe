@@ -21,7 +21,8 @@ const notification: DeepPartial<Translation["notification"]> = {
         },
     },
     addNewTag: "voeg een nieuw label toe: '{tag}'",
-    visitSeen: "De beheerders van dit universum kunnen je bezoek zien: je naam, je avatar en wanneer je er was.",
+    visitSeen:
+        "Wie van dit universum toestemming heeft, kan je bezoek zien: je naam, je avatar, welke ruimtes en wanneer.",
     visitSeenOk: "Begrepen",
 };
 

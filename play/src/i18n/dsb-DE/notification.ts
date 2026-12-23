@@ -5,7 +5,8 @@ const notification: DeepPartial<Translation["notification"]> = {
     discussion: "{name} co z tobu diskutěrowaś",
     message: "{name} sćelo śi powěsć",
     chatRoom: "we forumje",
-    visitSeen: "Te, kótarež toś ten uniwersum wjedu, mógu twój woglěd wiźeś: twójo mě, twój awatar a gdy sy pśišeł.",
+    visitSeen:
+        "Luźe, kótarymž toś ten uniwersum to dowólujo, mógu twój woglěd wiźeś: twójo mě, twój awatar, kótare rumy a gdy.",
     visitSeenOk: "Zrozměł",
 };
 

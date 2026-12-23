@@ -9,7 +9,7 @@ const notification: DeepPartial<Translation["notification"]> = {
     askToMuteCamera: "يرجى كتم الكاميرا 🙏", // please mute your camera
     microphoneMuted: "تم كتم ميكروفونك بواسطة مشرف",
     cameraMuted: "تم كتم كاميرتك بواسطة مشرف",
-    visitSeen: "يمكن لمن يديرون هذا الكون رؤية زيارتك: اسمك وصورتك الرمزية ووقت مجيئك.",
+    visitSeen: "يمكن لمن يسمح لهم هذا الكون رؤية زيارتك: اسمك وصورتك الرمزية والغرف التي دخلتها ووقت ذلك.",
     visitSeenOk: "حسنًا",
     announcement: "إعلان",
     open: "فتح",

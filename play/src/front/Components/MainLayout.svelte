@@ -58,6 +58,7 @@
     import ReportMenu from "./ReportMenu/ReportMenu.svelte";
     import ReportSentToast from "./ReportMenu/ReportSentToast.svelte";
     import InstallCard from "./Install/InstallCard.svelte";
+    import VisitNotice from "./VisitNotice/VisitNotice.svelte";
     import InstallGuide from "./Install/InstallGuide.svelte";
     import InstalledToast from "./Install/InstalledToast.svelte";
     import VisitCard from "./VisitCard/VisitCard.svelte";
@@ -246,6 +247,7 @@
                 <ReportMenu />
             {/if}
             <ReportSentToast />
+            <VisitNotice />
             <InstallCard />
             <InstalledToast />
             <InstallGuide />

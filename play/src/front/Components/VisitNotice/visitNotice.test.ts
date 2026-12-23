@@ -18,11 +18,12 @@ describe("universeOfRoom", () => {
 });
 
 describe("the note's memory", () => {
-    it("is kept for each universe on its own", () => {
-        expect(wasVisitNoticeClosed("a")).toBe(false);
-        rememberVisitNoticeClosed("a");
-        expect(wasVisitNoticeClosed("a")).toBe(true);
-        expect(wasVisitNoticeClosed("b")).toBe(false);
+    it("is kept for each person and universe on its own", () => {
+        expect(wasVisitNoticeClosed("a", "me")).toBe(false);
+        rememberVisitNoticeClosed("a", "me");
+        expect(wasVisitNoticeClosed("a", "me")).toBe(true);
+        expect(wasVisitNoticeClosed("b", "me")).toBe(false);
+        expect(wasVisitNoticeClosed("a", "someone-else")).toBe(false);
     });
 
     it("never breaks the page when storage is refused", () => {
@@ -32,7 +33,7 @@ describe("the note's memory", () => {
         vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
             throw new Error("refused");
         });
-        expect(() => rememberVisitNoticeClosed("a")).not.toThrow();
-        expect(wasVisitNoticeClosed("a")).toBe(false);
+        expect(() => rememberVisitNoticeClosed("a", "me")).not.toThrow();
+        expect(wasVisitNoticeClosed("a", "me")).toBe(false);
     });
 });

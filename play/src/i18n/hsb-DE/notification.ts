@@ -4,7 +4,8 @@ import type { Translation } from "../i18n-types";
 const notification: DeepPartial<Translation["notification"]> = {
     discussion: "{name} chce z tobu diskutować",
     message: "{name} sćele Wam powěsć",
-    visitSeen: "Ći, kotřiž tutón uniwersum wjedu, móža twój wopyt widźeć: twoje mjeno, twój awatar a hdy sy přišoł.",
+    visitSeen:
+        "Ludźo, kotrymž tutón uniwersum to dowola, móža twój wopyt widźeć: twoje mjeno, twój awatar, kotre rumy a hdy.",
     visitSeenOk: "Zrozumił",
 };
 
