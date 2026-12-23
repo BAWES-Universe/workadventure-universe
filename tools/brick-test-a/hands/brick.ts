@@ -94,7 +94,8 @@ export class Brick {
     private control: "go" | "stopped" | "paused" | "taken over" = "go";
     private resume?: () => void;
     private running: Promise<void> | null = null;
-    private shot: string | null = null;
+    /** Pictures the last calls asked to see, put into the talk after those calls' results. */
+    private shots: { of: string; url: string }[] = [];
     private next: Record<string, unknown>[] = [];
     private readonly copies = new Set<Promise<void>>();
     private readonly news: string[] = [];
@@ -222,6 +223,12 @@ export class Brick {
 
     /** Older bulky tool output is set aside to a note; what the person said, files and sends are never touched. */
     private shorten(): void {
+        // The last few pictures stay in sight, so two can be compared; older ones leave a note that they were seen
+        const pictures = this.messages.filter((m) => m.picture);
+        for (const old of pictures.slice(0, -PICTURES_KEPT)) {
+            old.content = `(you looked at ${old.picture} here; the picture itself is set aside)`;
+            delete old.picture;
+        }
         const room = this.options.roomChars ?? 120_000;
         let used = 0;
         for (let i = this.messages.length - 1; i >= 0; i--) {
@@ -238,10 +245,7 @@ export class Brick {
         this.call = new AbortController();
         if (this.inbox.length > 0) return { content: "", reasoning: "", calls: [], cut: true };
         this.shorten();
-        const messages: Record<string, unknown>[] = [{ role: "system", content: SYSTEM }, ...this.messages.map(({ record: _, ...m }) => m)];
-        // The last screen looked at goes with the next call only, as a picture
-        if (this.shot) messages.push({ role: "user", content: [{ type: "text", text: "(the screen you just asked to see; not a message from the person)" }, { type: "image_url", image_url: { url: this.shot } }] });
-        this.shot = null;
+        const messages: Record<string, unknown>[] = [{ role: "system", content: SYSTEM }, ...this.messages.map(({ record: _, picture: __, ...m }) => m)];
         this.next = messages;
         const started = Date.now();
         let content = "";
@@ -297,7 +301,7 @@ export class Brick {
             // A picture is looked at, not read as text
             const kind = /\.(png|jpe?g|webp)$/i.exec(String(args.path))?.[1].toLowerCase();
             if (kind) {
-                this.shot = `data:image/${kind === "jpg" ? "jpeg" : kind};base64,${(await getFile(computer, String(args.path))).toString("base64")}`;
+                this.shots.push({ of: String(args.path), url: `data:image/${kind === "jpg" ? "jpeg" : kind};base64,${(await getFile(computer, String(args.path))).toString("base64")}` });
                 return "The picture is shown to you below.";
             }
             const r = await computer.exec(`tail -c +${Number(args.offset ?? 0) + 1} ${quote(String(args.path))} | head -c 20000`);
@@ -314,7 +318,7 @@ export class Brick {
             const payload = Buffer.from(JSON.stringify(args)).toString("base64");
             const r = await computer.exec(`node ${computer.home}/.trial/browser.mjs ${payload}`, { signal: this.command.signal, timeoutMs: 90_000 });
             if (args.action === "look" && r.exitCode === 0) {
-                this.shot = `data:image/jpeg;base64,${r.stdout.trim()}`;
+                this.shots.push({ of: args.phone ? "the browser, phone size" : "the browser", url: `data:image/jpeg;base64,${r.stdout.trim()}` });
                 return "The screen is shown to you below.";
             }
             return out(r);
@@ -356,6 +360,8 @@ export class Brick {
         let silent = 0;
         let lengthCuts = 0;
         let justSent = false;
+        // How often the very same look was taken in the last minute, with nothing done in between that could change it
+        const looked = new Map<string, { times: number; since: number }>();
         // When the person last got something, or the model was last reminded that they wait
         let given = Date.now();
         for (let step = 1; step <= (this.options.maxSteps ?? 200); step++) {
@@ -411,10 +417,15 @@ export class Brick {
                 else if (!parses(call.arguments)) result = "Not run: the call was cut off and its input could not be read.";
                 else {
                     const args = JSON.parse(call.arguments || "{}");
+                    if (CHANGES.has(call.name)) looked.clear();
+                    const same = looked.get(call.name + call.arguments);
+                    const now = same && Date.now() - same.since < 60_000 ? same : { times: 0, since: Date.now() };
+                    const times = ++now.times;
+                    looked.set(call.name + call.arguments, now);
                     record.add("step_started", { call: call.id, tool: call.name, input: args });
                     const started = Date.now();
                     try {
-                        result = await this.tool(call.name, args);
+                        result = times > 3 ? "Not run: you already did exactly this three times and nothing you did has changed it since. Use what you saw, and finish or do something else." : await this.tool(call.name, args);
                     } catch (error) {
                         result = `failed: ${(error as Error).message}`;
                     }
@@ -430,6 +441,9 @@ export class Brick {
                 }
                 const n = record.add("result", { call: call.id, tool: call.name, result });
                 this.messages.push({ role: "tool", tool_call_id: call.id, content: result, record: n });
+            }
+            for (const { of, url } of this.shots.splice(0)) {
+                this.messages.push({ role: "user", picture: of, content: [{ type: "text", text: `(${of}, as you asked to see it; not a message from the person)` }, { type: "image_url", image_url: { url } }] });
             }
             if ((answer.calls.length === 0 || last) && this.inbox.length === 0) {
                 // A copy on its way: wait for it, or for a new message, and go on. No model call is spent on waiting
@@ -461,6 +475,11 @@ export class Brick {
 
 /** How long the person waits before the loop reminds the model to make something of what it knows. */
 const STUDY_MS = 60_000;
+
+const PICTURES_KEPT = 4;
+
+/** Calls that can change what a look shows. */
+const CHANGES = new Set(["run", "write_file", "browser"]);
 
 const clip = (s: string): string => (s.length > 20_000 ? `${s.slice(0, 10_000)}\n[... ${s.length - 20_000} characters left out ...]\n${s.slice(-10_000)}` : s);
 

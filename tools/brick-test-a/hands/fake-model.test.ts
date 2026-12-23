@@ -1,7 +1,7 @@
 /** Steering checks against a scripted model: no network, no key. Run: npx tsx fake-model.test.ts */
 import assert from "node:assert";
 import { createCipheriv, randomBytes } from "node:crypto";
-import { mkdtempSync, existsSync } from "node:fs";
+import { mkdtempSync, existsSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -118,6 +118,20 @@ async function main() {
     await t.brick.idle();
     assert.equal(t.brick.sent.at(-1)!.text, "Here it is.");
     assert.match(JSON.stringify(seen.at(-1)), /too long and was cut off/);
+
+    // 7. Two pictures stay in sight together, and taking the very same look over and over is stopped
+    t = make();
+    writeFileSync(join(t.home, "a.png"), "a");
+    writeFileSync(join(t.home, "b.png"), "b");
+    const look = (name: string) => () => ({ calls: [["read_file", { path: join(t.home, name) }]] as [string, Record<string, unknown>][] });
+    script = [look("a.png"), look("b.png"), look("a.png"), look("a.png"), look("a.png"), () => ({ content: "Both are fine." })];
+    const first = seen.length;
+    t.brick.say("compare them");
+    await t.brick.idle();
+    const pictures = (m: any[]) => m.filter((x) => Array.isArray(x.content)).length;
+    assert.equal(pictures(seen[first + 2]), 2, "both pictures are in sight");
+    assert.equal(pictures(seen.at(-1)!), 4, "only the last few are kept");
+    assert.match(results(seen.at(-1)!).at(-1)!, /exactly this three times/);
 
     console.log("steering checks passed");
     server.close();
