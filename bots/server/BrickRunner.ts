@@ -44,8 +44,6 @@ export interface DueRun {
     /** A watch or goal that was away for a while: one fresh check now, never a catch-up. */
     fresh: boolean;
     attempt: number;
-    /** Most model calls this run may take, as set on Orbit's Limits page; absent from an Orbit that does not send it. */
-    maxRounds?: number;
     deliveredEventId: string | null;
     /** With `deliveredEventId`, how the run was to be reported when its message went out, if Orbit kept that (an older Orbit does not). */
     deliveredReport: KeptReport | null;
@@ -198,7 +196,6 @@ export function dueRunOf(raw: unknown): DueRun | null {
         late: run.late === true,
         fresh: run.fresh === true,
         attempt: run.attempt,
-        ...(Number.isInteger(run.maxRounds) && (run.maxRounds as number) >= 2 && (run.maxRounds as number) <= 100 ? { maxRounds: run.maxRounds as number } : {}),
         deliveredEventId: typeof run.deliveredEventId === 'string' && run.deliveredEventId ? run.deliveredEventId : null,
         deliveredReport: keptReportOf(run.deliveredReport),
         ...(checkpoint ? { checkpoint } : {}),

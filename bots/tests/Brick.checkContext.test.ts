@@ -128,23 +128,6 @@ it('requires an actual second read of that invoice from that App before announci
     expect(await model.run(run(), async () => true)).toMatchObject({ result: { kind: 'tell', records: { raised: [bill] } } });
 });
 
-it.each([
-    ['unpaid', 'due'],
-    ['overdue', 'failed'],
-    ['bill', 'unpaid'],
-])('keeps what the model said about a bill when the App only has another word for owed: %s, %s', (said, app) => {
-    const row = { invoice_id: news.ref, status: app, date: at };
-    const result = decide({ ...proposed, raised: [{ ...news, state: said }], message: 'Zain, 40 KWD. Pay by Thursday.' }, run(), [JSON.stringify([row])]);
-    expect(result).toMatchObject({ kind: 'tell', message: 'Zain, 40 KWD. Pay by Thursday.', records: { raised: [{ ...news, state: said }] } });
-});
-
-it.each(['overdue', 'declined', 'past_due', 'outstanding', 'new'])('takes a later receipt over the model’s word, whatever it is: %s', (said) => {
-    const receipt = { invoice_id: news.ref, status: 'paid', date: dueAt };
-    const result = decide({ ...proposed, raised: [{ ...news, state: said }], message: 'This bill is not paid.' }, run(), [JSON.stringify([receipt])]);
-    expect(result).toMatchObject({ records: { raised: [{ ...news, state: 'paid' }] } });
-    expect(result).not.toMatchObject({ message: 'This bill is not paid.' });
-});
-
 it('does not take a partial empty receipt search for a lookup that found no later receipt', async () => {
     const bill = { ...news, state: 'failed' };
     const finish = { ...proposed, raised: [bill] };

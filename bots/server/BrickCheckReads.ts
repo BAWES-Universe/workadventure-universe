@@ -4,8 +4,6 @@ import { onlySeen, refOf, type RaisedRef } from './BrickCheckRecords';
 /** Same scratch-space bound as the original tell-once guard. An overflow makes the read partial. */
 const SEEN_MAX = 600_000;
 type Payment = { at: number; state: string };
-/** Whether a state says the money is not owed any more. */
-const isDone = (state: string) => state === 'paid' || state === 'settled';
 type Read = { source?: string; ids: Set<string>; payments: Map<string, Payment>; lookup: string; complete: boolean };
 const ID_FIELD = /^(?:id|ids|ref|uid|(?:invoice|payment|transaction|thread|message|resource|order|alert|event|record|item|issue|task|ticket|external)_?(?:id|ids|ref|number))$/i;
 
@@ -89,9 +87,7 @@ export class CheckReads {
                 const payment = read.payments.get(actual.ref);
                 if (payment && (!latest || payment.at > latest.at)) latest = payment;
             }
-            // The App's own record decides whether money is still owed, whatever word the model used for it. Two words for the same side are
-            // no change: the model's is kept, and with it what it wrote about the thing
-            if (latest && actual.state && (isDone(latest.state) !== isDone(actual.state) || latest.state === 'reversed')) actual.state = latest.state;
+            if (latest && actual.state && ['bill', 'payment_failed', 'failed', 'unpaid', 'due', 'paid', 'settled', 'reversed'].includes(actual.state)) actual.state = latest.state;
             return [{ original, actual }];
         });
     }

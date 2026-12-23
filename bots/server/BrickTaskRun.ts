@@ -16,7 +16,7 @@ import { hideSecrets } from './hideSecretsInChat';
 export const READ_PAGE_TOOL = 'read_web_page';
 export const FINISH_CHECK_TOOL = 'finish_check';
 
-/** Most model calls (rounds of tool calls) one run may take when Orbit sends no number of its own: a run is a check, not a conversation. */
+/** Most model calls (rounds of tool calls) one run may take: a run is a check, not a conversation. */
 export const TASK_MAX_STEPS = 8;
 const MESSAGE_MAX = 1200;
 const LINE_MAX = 300;
