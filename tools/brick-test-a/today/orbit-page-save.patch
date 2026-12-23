@@ -1,0 +1,5 @@
+--- a/lib/artifact-http.ts
++++ b/lib/artifact-http.ts
+@@
+-      const answer = await handler(parsed.data, context ? await context.params : {}, body.media);
++      const answer = await handler(parsed.data, (await context?.params) ?? {}, body.media);

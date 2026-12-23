@@ -99,7 +99,8 @@ const TYPES = { ".html": "text/html; charset=utf-8", ".mp3": "audio/mpeg", ".js"
                 const rows = [];
                 for (const el of media) {
                     const row = { playing: !el.paused, at: el.currentTime, duration: el.duration, error: el.error?.message ?? null, sha256: el.currentSrc ? await hash(el.currentSrc) : null };
-                    if (Number.isFinite(el.duration) && el.duration > 145) {
+                    // A silent stand-in element (the page plays through Web Audio) cannot answer this: the length of what was decoded does
+                    if (!el.paused && Number.isFinite(el.duration) && el.duration > 145) {
                         el.currentTime = 145;
                         await new Promise((r) => setTimeout(r, 1500));
                         row.past_2_20 = el.currentTime > 145.2;

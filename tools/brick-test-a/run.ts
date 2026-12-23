@@ -31,7 +31,7 @@ async function main(which: string, tasks: string, songs: string, out: string) {
     // Its own test websites, with nothing in them from the run before
     const log = join(out, "sites.jsonl");
     writeFileSync(log, "");
-    const sites = spawn("node", [join(__dirname, "sites.mjs")], { env: { PATH: process.env.PATH, LOG: log, PORT: "7001" }, stdio: "inherit" });
+    const sites = spawn("node", [join(__dirname, "sites.mjs")], { env: { PATH: process.env.PATH, LOG: log, PORT: "7001", HOSTS: `127.0.0.1${process.env.LOCAL_PUBLIC_ADDRESS ? `,${process.env.LOCAL_PUBLIC_ADDRESS}` : ""}` }, stdio: "inherit" });
     process.on("exit", () => sites.kill());
     const asked = () => readFileSync(log, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
 

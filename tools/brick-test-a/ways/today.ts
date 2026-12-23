@@ -40,6 +40,8 @@ export class TodayWay implements Way {
             const bytes: Buffer = await this.person.download(content.url);
             line.files.push({ name: String(content.filename ?? content.body).replace(/[^\w.\- ]+/g, "_"), bytes, sha256: digest(bytes) } satisfies ChatFile);
         }
+        const page = content["universe.artifact"];
+        if (page?.id && !this.once(`${page.id}:${page.version}`)) await this.openPage(page, line);
         const ask = content["universe.ask"];
         const offer = content["universe.computer_new_job_offer"];
         if (ask && !ask.answer && !this.once(`${ask.id}:${ask.revision}`)) {
@@ -58,6 +60,27 @@ export class TodayWay implements Way {
             await pause(3000);
             await this.person.newJob(offer.ask ? "Start it" : "Start a new job", offer.title);
             this.tap(offer.title, "Start a new job");
+        }
+    }
+
+    /** A page made in the chat: what the game gets when the person opens its card, with the songs and pictures beside it. */
+    private async openPage(card: { id: string; version: number; title: string }, line: ChatLine): Promise<void> {
+        const answer = await fetch(`${ORBIT}/api/artifacts/${card.id}/open`, {
+            method: "POST",
+            headers: { authorization: `Bearer ${process.env.ADMIN_API_TOKEN}`, "content-type": "application/json" },
+            body: JSON.stringify({ viewer: { person: { signedIn: true, identifier: process.env.TEST_PERSON }, inChat: true, chat: { kind: "dm", ref: this.person.room } }, version: card.version }),
+        });
+        const opened = (await answer.json().catch(() => null)) as any;
+        this.options.record.add("page_opened", { card, status: answer.status, version: opened?.version ?? opened });
+        const url: string | undefined = opened?.version?.url;
+        if (!url) return;
+        const html = Buffer.from(await (await fetch(url)).arrayBuffer());
+        const folder = `${card.title.replace(/[^\w\-]+/g, "-").slice(0, 40) || "page"}-v${card.version}`;
+        const add = (name: string, bytes: Buffer) => line.files.push({ name: `${folder}/${name}`, bytes, sha256: digest(bytes) });
+        add("index.html", html);
+        for (const name of new Set([...html.toString("utf8").matchAll(/["'(]((?!https?:|data:|blob:|\/\/|#)[\w\-./%]+\.(?:mp3|wav|ogg|m4a|mp4|png|jpe?g|webp|gif|svg))["')?]/gi)].map((m) => m[1]))) {
+            const file = await fetch(new URL(name, url)).catch(() => null);
+            if (file?.ok) add(name.replace(/^\.?\//, ""), Buffer.from(await file.arrayBuffer()));
         }
     }
 

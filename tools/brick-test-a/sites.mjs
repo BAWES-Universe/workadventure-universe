@@ -141,5 +141,6 @@ export function makeServer() {
 export const state = () => ({ posts, applications, collected });
 
 if (process.argv[1] && import.meta.url.endsWith(process.argv[1].split("/").pop())) {
-    makeServer().listen(PORT, "127.0.0.1", () => console.log(`test sites on ${PORT}, log ${LOG}`));
+    for (const host of (process.env.HOSTS ?? "127.0.0.1").split(",")) makeServer().listen(PORT, host);
+    console.log(`test sites on ${PORT}, log ${LOG}`);
 }

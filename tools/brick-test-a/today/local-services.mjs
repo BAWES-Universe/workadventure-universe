@@ -68,4 +68,4 @@ https.createServer({ key: fs.readFileSync(`${KEEP}/key.pem`), cert: fs.readFileS
     const on = http.request({ host: '127.0.0.1', port, path: req.url, method: req.method, headers: req.headers }, (answer) => { res.writeHead(answer.statusCode, answer.headers); answer.pipe(res); });
     on.on('error', () => { if (!res.headersSent) res.writeHead(502); res.end(); });
     req.pipe(on);
-}).listen(8443, '127.0.0.1');
+}).listen(8443, process.env.LOCAL_PUBLIC_ADDRESS ?? '127.0.0.1');
