@@ -427,6 +427,30 @@ export function readBrickOffer(
     return read.topic && read.ask && read.name ? read : undefined;
 }
 
+/** "Let all your Bricks know?" (universe-ux #135), on its own message after an answer. Only the person's tap saves it. */
+export const FACT_OFFER_KEY = "universe.fact_offer";
+
+/** The fact a Brick asks about, and the card's own id: Orbit keeps the person's answer under it. */
+export interface FactOffer {
+    id: string;
+    fact: string;
+}
+
+const FACT_MAX = 200;
+
+/** The question a bot's message carries; undefined for anyone else's message or one that lacks a part. */
+export function readFactOffer(
+    sender: string | null | undefined,
+    content: Record<string, unknown>
+): FactOffer | undefined {
+    const offer = content[FACT_OFFER_KEY];
+    if (botIdFromChatId(sender) === undefined || content.msgtype !== "m.text") return undefined;
+    if (!offer || typeof offer !== "object") return undefined;
+    const { id, fact } = offer as Record<string, unknown>;
+    const said = text(fact, FACT_MAX);
+    return typeof id === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(id) && said ? { id, fact: said } : undefined;
+}
+
 /**
  * On a Brick's own message after an answer: Orbit would not carry a computer job on, so the person is offered a new one (GPT's sixth answer, finding 6). The chat shows one
  * button, "Start a new job"; why it cannot carry on is already in the answer's own words.

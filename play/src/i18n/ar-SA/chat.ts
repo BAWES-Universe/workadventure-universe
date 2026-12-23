@@ -636,6 +636,33 @@ const chat: DeepPartial<Translation["chat"]> = {
         unreadChats: "رسائل غير مقروءة",
     },
     brick: {
+        suggests: "اقتراح من {name}",
+        // What all of a person's Bricks know (universe-ux #135)
+        shared: {
+            title: "ما تعرفه كل Bricks لديك",
+            ask: "هل تعرف كل Bricks لديك هذا؟",
+            save: "احفظه لكل Bricks لدي",
+            notNow: "ليس الآن",
+            saved: "كل Bricks لديك تعرف هذا",
+            saveSecret: "يبدو هذا كلمة مرور أو مفتاحًا، لذلك لم يُحفظ.",
+            saveFull: "قائمتك ممتلئة. انسَ واحدًا من صفحة أي Brick أولًا.",
+            saveFailed: "تعذّر الحفظ. حاول مرة أخرى.",
+            notNowFailed: "تعذّر حفظ هذه الإجابة. حاول مرة أخرى.",
+            known: "هذا موجود في القائمة.",
+            brief: "العدد: {count}",
+            briefNone: "لا شيء بعد",
+            lead: "أشياء حفظتها أنت. تستخدمها كل Bricks لديك في محادثاتك الخاصة معها.",
+            leadNone: "لا شيء بعد. عندما يسأل Brick إن كانت كل Bricks لديك تعرف شيئًا، يظهر هنا ما تحفظه.",
+            note: "لا يُشارك أبدًا مع الزوار ولا مع Bricks الخريطة ولا مع Bricks الآخرين.",
+            edit: "تعديل",
+            editField: "ما تعرفه كل Bricks لديك",
+            forget: "انسَ",
+            forgotFailed: "تعذّر النسيان. حاول مرة أخرى.",
+            keep: "إلغاء",
+            saveEdit: "حفظ",
+            loadFailed: "تعذّرت قراءة القائمة. حاول مرة أخرى.",
+            retry: "حاول مرة أخرى",
+        },
         // The card that asks before a paid start (the 17 Dec mock): a job of theirs is on record, so the new one waits for a tap or a typed yes
         newJobCard: {
             ask: "هل أبدأ \u00ab{title}\u00bb كمهمة جديدة؟",

@@ -2078,6 +2078,41 @@ export class BotApiService {
         });
     }
 
+    /**
+     * What all of the person's Bricks know (universe-ux #135): the facts they saved, and the cards they answered "Not now". Only
+     * their own session can write one: a bot server cannot.
+     */
+    async getSharedFacts(): Promise<unknown> {
+        return await this.brickWrite("/api/me/shared-facts", {});
+    }
+
+    /** "Save for all my Bricks". */
+    async saveSharedFact(text: string, offerId: string): Promise<unknown> {
+        return await this.brickWrite("/api/me/shared-facts", {
+            method: "POST",
+            body: JSON.stringify({ text, offerId }),
+        });
+    }
+
+    /** "Not now": these words are not offered again. */
+    async dismissSharedFact(text: string, offerId: string): Promise<unknown> {
+        return await this.brickWrite("/api/me/shared-facts/dismiss", {
+            method: "POST",
+            body: JSON.stringify({ text, offerId }),
+        });
+    }
+
+    async editSharedFact(factId: string, text: string): Promise<unknown> {
+        return await this.brickWrite(`/api/me/shared-facts/${encodeURIComponent(factId)}`, {
+            method: "PATCH",
+            body: JSON.stringify({ text }),
+        });
+    }
+
+    async forgetSharedFact(factId: string): Promise<unknown> {
+        return await this.brickWrite(`/api/me/shared-facts/${encodeURIComponent(factId)}`, { method: "DELETE" });
+    }
+
     /** A Brick's goals and tasks for its owner (game #2002): `{ items }`, each with the part of the page it sits in. */
     async getBrickItems(brickId: string): Promise<unknown> {
         return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/items`, {});

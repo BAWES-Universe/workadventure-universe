@@ -38,6 +38,7 @@
     import BrickFilesGroup from "../../../Chat/Bricks/BrickFilesGroup.svelte";
     import BrickGoalsGroup from "../../../Chat/Bricks/BrickGoalsGroup.svelte";
     import BrickMemoryGroup from "../../../Chat/Bricks/BrickMemoryGroup.svelte";
+    import SharedFactsGroup from "../../../Chat/Bricks/SharedFactsGroup.svelte";
     import BrickAppsRow from "../../../Chat/Bricks/Apps/BrickAppsRow.svelte";
     import ComputerGroup from "../../../Chat/Bricks/Computer/ComputerGroup.svelte";
     import BrickMadeFrom from "../../../Chat/Bricks/Templates/BrickMadeFrom.svelte";
@@ -1057,6 +1058,7 @@
                         open={openGroup === "memory"}
                         onToggle={toggleGroup}
                     />
+                    <SharedFactsGroup open={openGroup === "shared-facts"} onToggle={toggleGroup} />
                 {/key}
                 {#key currentBot.id}
                     <BrickFilesGroup
