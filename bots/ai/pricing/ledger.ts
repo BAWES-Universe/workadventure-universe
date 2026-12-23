@@ -55,6 +55,29 @@ export function priceMetadata(config: PricedConfig, metadata: CallMetadata | und
     return { cost: { basis: 'unknown', micros: null, source: null, version: null, reason: 'the provider did not say what the call used' }, usage };
 }
 
+/** Characters to a token, the usual rough figure. Only for a call whose provider never said what it used. */
+const CHARS_PER_TOKEN = 4;
+
+/** Whether a finished call said anything about what it used: a split of tokens, or its own figure for the cost. */
+export function hasFigure(metadata: CallMetadata | undefined): boolean {
+    return usageFromMetadata(metadata) !== null || typeof metadata?.costUsd === 'number';
+}
+
+/**
+ * A call that was stopped before the provider said what it used (the person stopped the reply). It was still paid for, so it
+ * is priced from the length of what was sent and of what had come back, and marked `estimated`. A price nobody knows stays
+ * unknown and a model on someone's own computer stays a real zero. Pictures are not in the figure.
+ */
+export function estimateStoppedCall(config: PricedConfig, sentChars: number, receivedChars: number, at: Date): { cost: CallCost; usage: CallUsage } {
+    const usage = {
+        ...emptyUsage(),
+        inputTokens: Math.ceil(sentChars / CHARS_PER_TOKEN),
+        outputTokens: Math.ceil(receivedChars / CHARS_PER_TOKEN),
+    };
+    const cost = priceCall({ config, usage, at });
+    return { cost: cost.basis === 'priced' || cost.basis === 'override' ? { ...cost, basis: 'estimated' } : cost, usage };
+}
+
 /** What a reply cost in all: the figures Orbit keeps on a usage row. */
 export interface TurnCost {
     basis: CostBasis;
@@ -109,7 +132,10 @@ export class UsageLedger {
         if (costs.some((cost) => cost.basis === 'unknown')) {
             return { basis: 'unknown', micros: null, source: firstOf(costs, 'source'), version: joined(costs), usage };
         }
-        const basis: CostBasis = costs.every((cost) => cost.basis === costs[0].basis) ? costs[0].basis : 'priced';
+        // One estimated call makes the whole total an estimate
+        const basis: CostBasis = costs.some((cost) => cost.basis === 'estimated')
+            ? 'estimated'
+            : costs.every((cost) => cost.basis === costs[0].basis) ? costs[0].basis : 'priced';
         return {
             basis,
             micros: costs.reduce((sum, cost) => sum + (cost.micros ?? 0), 0),

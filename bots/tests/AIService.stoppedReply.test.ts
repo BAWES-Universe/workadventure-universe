@@ -1,0 +1,170 @@
+/**
+ * A stopped reply uses one reply and its cost is recorded: the provider's figure where it gave one, an estimate marked as one
+ * where the call was cut off first. A reply that failed through no doing of the person counts nothing (approved 23 Dec).
+ */
+
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+
+const hoisted = vi.hoisted(() => ({
+    span: { end: vi.fn(), setAttribute: vi.fn(), setStatus: vi.fn(), spanContext: vi.fn(() => ({ spanId: "s", traceId: "t" })) },
+    generateStream: vi.fn(),
+    axios: { get: vi.fn(), post: vi.fn(), put: vi.fn(), isAxiosError: (e: any) => !!e?.isAxiosError },
+}));
+
+vi.mock("@sentry/node", () => ({
+    startSpanManual: vi.fn((_opts: unknown, callback: (span: any) => any) => callback(hoisted.span)),
+    startInactiveSpan: vi.fn(),
+    getCurrentScope: vi.fn(() => ({ setConversationId: vi.fn() })),
+    getActiveSpan: vi.fn(() => null),
+    setConversationId: vi.fn(),
+    captureMessage: vi.fn(),
+    captureException: vi.fn(),
+}));
+vi.mock("@sentry/core", () => ({ _INTERNAL_setSpanForScope: vi.fn() }));
+vi.mock("../ai/PostHogClient", () => ({ captureAiGeneration: vi.fn(), captureAiTrace: vi.fn(), flushPostHog: vi.fn(async () => {}) }));
+vi.mock("../ai/encryption", () => ({ decryptApiKey: vi.fn(() => "decrypted-key") }));
+vi.mock("../ai/AIProviderRegistry", () => ({
+    AIProviderRegistry: vi.fn().mockImplementation(() => ({ generateStream: hoisted.generateStream })),
+}));
+vi.mock("../client/BotClient", () => ({ BotClient: vi.fn() }));
+vi.mock("../mcp/MCPConnector", () => ({
+    MCPConnector: {
+        discoverToolsWithMapping: vi.fn().mockResolvedValue({
+            tools: [{ type: "function", function: { name: "lookup", description: "Looks something up", parameters: {} } }],
+            toolServerMap: new Map([["lookup", { serverId: "s1", serverUrl: "https://tools.example.test/mcp", authType: "none", title: "Lookup" }]]),
+        }),
+        executeToolCall: vi.fn().mockResolvedValue({ content: [{ type: "text", text: "found" }] }),
+        clearCache: vi.fn(),
+    },
+    toolTimeoutMs: vi.fn(() => 60_000),
+    signInRefusalOf: vi.fn(() => undefined),
+}));
+vi.mock("axios", () => ({ default: hoisted.axios, ...hoisted.axios }));
+
+const done = (extra: object = {}) => ({
+    content: "",
+    done: true,
+    metadata: { tokensUsed: 1100, promptTokens: 1000, completionTokens: 100, latency: 10, error: false, truncated: false, ...extra },
+});
+const cancelled = { content: "", done: true, metadata: { tokensUsed: 0, latency: 1, error: false, cancelled: true } };
+const callsTool = { content: "", done: false, toolCalls: [{ id: "c1", name: "lookup", arguments: "{}" }] };
+
+function adminApiMock() {
+    return {
+        adminApiToken: "service-token",
+        getAIProviderCredentials: vi.fn().mockResolvedValue({
+            providerId: "test-provider", name: "TestBot", type: "openai", enabled: true, endpoint: "https://api.example.test/v1",
+            apiKeyEncrypted: "x", model: "unlisted-model", temperature: 0.7, maxTokens: 512, supportsStreaming: true,
+            settings: { costPerToken: 0.000002 },
+        }),
+        trackAIUsage: vi.fn().mockResolvedValue(undefined),
+        getRoomMetadata: vi.fn().mockResolvedValue(null),
+        getAvailableAIProviders: vi.fn().mockResolvedValue([]),
+        isBotPrivate: vi.fn(async () => false),
+        reportAiHealth: vi.fn(async () => {}),
+    } as any;
+}
+
+async function reply(stop?: { controller: AbortController; after: string }) {
+    const { AIService } = await import("../ai/AIService");
+    const adminApi = adminApiMock();
+    const memory: any = { getMemory: vi.fn(() => null), getPendingMediaNotice: vi.fn(() => "") };
+    const service = new AIService(memory, adminApi, "http://admin.local");
+    const stream = service.generateBotResponseStream("bot-1", 42, "hi", "You are a bot.", "test-provider", "space-1", "", undefined, undefined, stop?.controller.signal);
+    let said = "";
+    for await (const chunk of stream) {
+        said += chunk.content ?? "";
+        if (stop && said.includes(stop.after)) stop.controller.abort();
+    }
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    return adminApi.trackAIUsage.mock.calls.map((call: any[]) => call[0]);
+}
+
+describe("AIService: a stopped or failed reply", () => {
+    beforeEach(() => {
+        vi.clearAllMocks();
+        hoisted.generateStream.mockReset();
+    });
+    afterEach(() => vi.resetModules());
+
+    it("records an estimate, marked as one, for a reply stopped before the provider said what it used", async () => {
+        hoisted.generateStream.mockImplementation(async function* () {
+            yield { content: "A long answer that the person stops", done: false };
+            yield { content: " and never reads.", done: false };
+            yield cancelled;
+        });
+        const rows = await reply({ controller: new AbortController(), after: "stops" });
+
+        expect(rows).toHaveLength(1);
+        expect(rows[0].error).toBe(false);
+        expect(rows[0].price.costBasis).toBe("estimated");
+        expect(rows[0].price.costMicros).toBeGreaterThan(0);
+        expect(rows[0].price.inputTokens).toBeGreaterThan(0);
+        expect(rows[0].price.outputTokens).toBeGreaterThan(0);
+    });
+
+    it("adds the estimate to what the finished calls cost when the stop comes after a tool ran", async () => {
+        const controller = new AbortController();
+        let call = 0;
+        hoisted.generateStream.mockImplementation(async function* () {
+            call += 1;
+            if (call === 1) {
+                yield callsTool;
+                yield done();
+                return;
+            }
+            yield { content: "Here is what I found", done: false };
+            yield { content: " and more.", done: false };
+            yield cancelled;
+        });
+        const rows = await reply({ controller, after: "found" });
+
+        expect(rows).toHaveLength(1);
+        expect(rows[0].error).toBe(false);
+        expect(rows[0].price.costBasis).toBe("estimated");
+        // The finished first call (1100 tokens) and something for the one cut off
+        expect(rows[0].price.costMicros).toBeGreaterThan(2200);
+        expect(hoisted.generateStream).toHaveBeenCalledTimes(2);
+    });
+
+    it("keeps the provider's figure when the call had finished before the stop", async () => {
+        hoisted.generateStream.mockImplementation(async function* () {
+            yield { content: "All of it.", done: false };
+            yield done();
+        });
+        const rows = await reply();
+
+        expect(rows).toHaveLength(1);
+        expect(rows[0].price).toMatchObject({ costBasis: "override", costMicros: 2200 });
+    });
+
+    it("counts nothing when the call after a tool fails", async () => {
+        let call = 0;
+        hoisted.generateStream.mockImplementation(async function* () {
+            call += 1;
+            if (call === 1) {
+                yield callsTool;
+                yield done();
+                return;
+            }
+            yield done({ tokensUsed: 0, promptTokens: 0, completionTokens: 0, error: true, errorStatus: 500 });
+        });
+        const rows = await reply();
+
+        expect(rows).toHaveLength(1);
+        expect(hoisted.generateStream.mock.calls.length).toBeGreaterThan(1);
+        expect(rows[0].error).toBe(true);
+        expect(rows[0].price.costMicros).toBe(2200);
+    });
+
+    it("counts nothing when the reply breaks part-way", async () => {
+        hoisted.generateStream.mockImplementation(async function* () {
+            yield { content: "Hel", done: false };
+            throw new Error("boom");
+        });
+        const rows = await reply();
+
+        expect(rows.length).toBeGreaterThan(0);
+        expect(rows.filter((row: any) => !row.error)).toHaveLength(0);
+    });
+});
