@@ -60,7 +60,10 @@ describe('keeping the files people send (#1508)', () => {
     it('tells Orbit a file is known to be theirs only for a proven nearby upload, or its own upload sent in a direct chat', async () => {
         const nearby = { ...call, chat: { kind: 'nearby' as const, ref: 'bubble' } };
         const own = 'https://cdn.test/2d7e3c80-5b4f-4ead-9c93-4a6b8f0e2c3d.png';
-        noteOwnUpload(own);
+        noteOwnUpload(own, 'bot1', 'uuid-alice');
+        const another = 'https://cdn.test/3e8f4d91-6c5a-4fbe-8da4-5b7c9a1f3d4e.png';
+        noteOwnUpload(another, 'bot2', 'uuid-alice');
+        noteOwnUpload(another, 'bot1', 'uuid-omar');
         const upload = (url: string, uploadProven?: boolean) => ({ url, name: 'a.png', mimeType: 'image/png', ...(uploadProven ? { uploadProven } : {}) });
         const cases: [Partial<FileJob>, boolean][] = [
             [{ call: nearby, upload: upload('https://cdn.test/mine.png', true) }, true],
@@ -69,6 +72,8 @@ describe('keeping the files people send (#1508)', () => {
             // A link the Brick only sent on may be somebody else's
             [{ source: 'bot', upload: upload('https://cdn.test/sent-on.png') }, false],
             [{ source: 'bot', call: nearby, upload: upload(own) }, false],
+            // Uploaded by another Brick, or for another person
+            [{ source: 'bot', upload: upload(another) }, false],
             // What the person sent in a direct chat needs no saying
             [{ upload: upload(own) }, false],
         ];

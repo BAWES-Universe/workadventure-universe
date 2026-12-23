@@ -240,9 +240,10 @@ export class ChatFileKeeper {
         const { upload } = job;
         // Whether the stored file is known to be theirs, so Orbit may remove it with the row: one the person sent nearby with the
         // uploader's receipt, or one this server uploaded for what the Brick sent. (A direct chat file they sent needs no saying)
+        const person = job.call.person.identifier;
         const uploadProven =
             job.source === 'bot'
-                ? job.call.chat.kind === 'dm' && isOwnUpload(upload.url)
+                ? job.call.chat.kind === 'dm' && !!person && isOwnUpload(upload.url, job.call.botId, person)
                 : job.call.chat.kind === 'nearby' && upload.uploadProven === true;
         const file = {
             source: job.source ?? ('person' as const),

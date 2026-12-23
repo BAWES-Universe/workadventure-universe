@@ -37,7 +37,6 @@ import { adminApiService, type BotConfiguration } from '../server/AdminApiServic
 import { CANNOT_CHECK_CHAT_LINE, type BotAccessGate, type BotAccessVerdict } from '../server/BotAccessGate';
 import { FileParser } from '../services/FileParser';
 import { uploaderIdOf, type ChatUpload, type SentMedia } from '../services/ChatFiles';
-import { noteOwnUpload } from '../services/OurUploads';
 import { extractChatLinks } from '../utils/chatLinks';
 import { ourFileAddress, pinnedFetch, RefusedAddressError, uploaderBaseOf } from '../services/OurAddresses';
 import * as Sentry from '@sentry/node';
@@ -1854,7 +1853,6 @@ export class BotClient {
 
         const uploadedFile = result[0];
         const location = uploadedFile.location || uploadedFile.url;
-        noteOwnUpload(location);
         const mediaType = this.inferMediaTypeFromUrl(location, contentType);
         this.uploadedFrom.delete(location);
         this.uploadedFrom.set(location, url);
