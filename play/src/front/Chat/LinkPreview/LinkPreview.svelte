@@ -156,7 +156,7 @@
 
 {#if artifact}
     <div class="link-artifact" class:link-preview-alone={alone} data-testid="artifactLinkPreview">
-        <ArtifactCardView card={artifact} fromLink />
+        <ArtifactCardView card={artifact} fromLink {mine} />
     </div>
 {:else if link?.kind === "youtube"}
     <div

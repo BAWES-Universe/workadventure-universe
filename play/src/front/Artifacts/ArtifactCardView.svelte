@@ -16,6 +16,8 @@
     export let makerName: string | undefined = undefined;
     /** A card for a pasted share link (game #1582): it names its maker instead of a version, and says when it is open. */
     export let fromLink = false;
+    /** On the sender's own (blue) bubble the card is darker, as a link's card is. */
+    export let mine = false;
 
     const chatOf: ArtifactChatOf | undefined = hasContext(ARTIFACT_CHAT_CONTEXT)
         ? getContext(ARTIFACT_CHAT_CONTEXT)
@@ -60,6 +62,7 @@
     type="button"
     class="artifact-card"
     class:open={isOpen}
+    class:mine
     aria-label={$LL.chat.artifacts.cardAria({ title: card.title, version: card.version })}
     data-testid="artifactCard"
     on:click={open}
@@ -82,8 +85,8 @@
         min-height: 56px;
         box-sizing: border-box;
         padding: 8px;
-        border: 0;
-        border-radius: 8px;
+        border: 1px solid rgba(255, 255, 255, 0.1);
+        border-radius: 10px;
         background: rgba(255, 255, 255, 0.05);
         color: #fff;
         font: inherit;
@@ -92,6 +95,10 @@
     }
     .artifact-card:hover {
         background: rgba(255, 255, 255, 0.09);
+    }
+    .artifact-card.mine {
+        background: rgba(0, 0, 0, 0.18);
+        border-color: rgba(255, 255, 255, 0.18);
     }
     .artifact-card:focus-visible {
         outline: 2px solid #c4b5fd;

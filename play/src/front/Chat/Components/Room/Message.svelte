@@ -386,7 +386,10 @@
                         <MessageForwarded forwarded={$content.forwarded} part="label" />
                     {/if}
                     {#if artifactCard}
-                        <ArtifactCardView card={artifactCard} makerName={sender?.username} />
+                        <!-- Set in from the bubble's edge and as wide as a link's card, so its frame shows -->
+                        <div class="box-border w-[316px] max-w-full p-2">
+                            <ArtifactCardView card={artifactCard} makerName={sender?.username} mine={isMyMessage} />
+                        </div>
                     {:else if cardsDrawn && replyCards}
                         <ReplyCards
                             segments={replyCards.segments}
