@@ -460,6 +460,18 @@ describe("Brick templates, the game half (#2008)", () => {
             expect(game.closeModal).toHaveBeenCalled();
         });
 
+        it("shows an example link whole, since that is what goes out", async () => {
+            const example = "https://github.com/ace-step/ACE-Step";
+            game.lookAtTemplate.mockResolvedValue({
+                look: look({
+                    needs: [{ kind: "app", key: "link:ace-step", label: "ACE-Step", required: true, example }],
+                }),
+            });
+            part = new TemplateLookSheet({ target, props: props() });
+            await settle();
+            expect(byId("templateLookExample")?.textContent).toBe(`Example: ${example}`);
+        });
+
         it("blocks Share while something that looks like a secret is in the Brick", async () => {
             game.lookAtTemplate.mockResolvedValue({
                 look: look({
@@ -535,6 +547,72 @@ describe("Brick templates, the game half (#2008)", () => {
             expect(byId("brickTemplate")).not.toBeNull();
             expect(byId("templateShare")).not.toBeNull();
             expect(byId("templateStop")).toBeNull();
+        });
+
+        const OWN = { kind: "app", key: "link:ace-step", label: "ACE-Step", required: true };
+        const LINK = "https://github.com/ace-step/ACE-Step";
+        const lookFor = (choices: unknown) => {
+            const link = (choices as { examples?: Record<string, string> }).examples?.["link:ace-step"];
+            const refused = !!link?.includes("key=");
+            return {
+                look: look({
+                    needs: [{ ...OWN, ...(link && !refused ? { example: link } : {}) }],
+                    findings: refused
+                        ? [{ kind: "secret", where: "example link:ace-step", what: "a link with a key in it" }]
+                        : [],
+                }),
+            };
+        };
+        const type = async (value: string) => {
+            const field = byId<HTMLTextAreaElement>("templateExampleField")!;
+            field.value = value;
+            field.dispatchEvent(new Event("input"));
+            await settle();
+        };
+
+        it("adds an example to an app of their own, and keeps nothing that Orbit's check refuses", async () => {
+            game.getMakerTemplate.mockResolvedValue({ template: maker() });
+            game.lookAtTemplate.mockImplementation((_id, choices) => Promise.resolve(lookFor(choices)));
+            await open();
+            await click("templateExampleChange");
+
+            await type("http://example.com");
+            await click("templateExampleSave");
+            expect(byId("templateExampleProblem")?.textContent).toBe("Use a link that starts with https://");
+
+            await type("https://example.com/?key=abc");
+            await click("templateExampleSave");
+            expect(byId("templateExampleProblem")?.textContent).toContain("Looks like a link with a key in it");
+            expect(byId("templateExampleField")).not.toBeNull();
+
+            await type(LINK);
+            await click("templateExampleSave");
+            expect(byId("templateExampleField")).toBeNull();
+            expect(byId("templateRowNeed")?.textContent).toContain("Example: github.com");
+            expect(game.lookAtTemplate).toHaveBeenLastCalledWith(
+                "b1",
+                expect.objectContaining({ examples: { "link:ace-step": LINK } })
+            );
+        });
+
+        it("offers Publish changes after an example is added to a shared template", async () => {
+            game.getMakerTemplate.mockResolvedValue({
+                template: maker({ shared: true, version: 1, audience: "everyone" }),
+            });
+            game.lookAtTemplate.mockImplementation((_id, choices) => Promise.resolve(lookFor(choices)));
+            await open();
+            expect(byId("templateShareLatest")).toBeNull();
+            await click("templateExampleChange");
+            await type(LINK);
+            await click("templateExampleSave");
+            expect(byId("templateShareLatest")).not.toBeNull();
+            await click("templateShareLatest");
+            expect(game.openModal).toHaveBeenCalledWith(
+                TemplateLookSheet,
+                expect.objectContaining({
+                    choices: expect.objectContaining({ examples: { "link:ace-step": LINK } }),
+                })
+            );
         });
 
         it("shows how many Bricks were made from it, and Stop sharing", async () => {
@@ -656,6 +734,7 @@ describe("Brick templates, the game half (#2008)", () => {
             name: "Beat",
             onOpenGroup: vi.fn(),
             onConnect: vi.fn(),
+            onAddApp: vi.fn(),
             ...over,
         });
 
@@ -669,6 +748,43 @@ describe("Brick templates, the game half (#2008)", () => {
             expect(byId("brickMadeFromLine")?.textContent).toContain("Omar");
             await click("brickSetupConnect");
             expect(given.onConnect).toHaveBeenCalledWith("ACE-Step");
+        });
+
+        const OWN = { kind: "app", key: "link:ace-step", label: "ACE-Step", required: true, ready: false };
+        const own = (need: Record<string, unknown>) =>
+            madeFrom({ setup: { needs: [{ ...OWN, ...need }], setupRequired: true, routinesOff: 0 } });
+
+        it("opens the maker's example for an app people run themselves, saying the site and who added it", async () => {
+            game.getMadeFrom.mockResolvedValue(own({ example: "https://github.com/ace-step/ACE-Step" }));
+            const opened = vi.spyOn(window, "open").mockImplementation(() => null);
+            const given = props();
+            part = new BrickMadeFrom({ target, props: given });
+            await settle();
+            expect(byId("brickSetupConnect")).toBeNull();
+            expect(byId("brickSetupExample")?.textContent).toContain("Open the ACE-Step example");
+            expect(byId("brickSetupExampleSite")?.textContent).toBe("Opens github.com, added by Omar");
+            await click("brickSetupExample");
+            expect(opened).toHaveBeenCalledWith(
+                "https://github.com/ace-step/ACE-Step",
+                "_blank",
+                "noopener,noreferrer"
+            );
+            await click("brickSetupAddApp");
+            expect(given.onAddApp).toHaveBeenCalledWith("ACE-Step");
+            opened.mockRestore();
+        });
+
+        it("offers only Add your own app without an example, or with a link that may not be opened", async () => {
+            for (const example of [undefined, "http://example.com", "javascript:alert(1)", "https://a:b@example.com"]) {
+                game.getMadeFrom.mockResolvedValue(own({ example }));
+                part = new BrickMadeFrom({ target, props: props() });
+                // eslint-disable-next-line no-await-in-loop
+                await settle();
+                expect(byId("brickSetupExample")).toBeNull();
+                expect(byId("brickSetupAddApp")).not.toBeNull();
+                part.$destroy();
+                part = undefined;
+            }
         });
 
         it("says nothing about setup once everything is connected, and says routines are switched off", async () => {

@@ -1642,6 +1642,18 @@ const chat: BaseTranslation = {
             instructionsShared: "Its instructions",
             instructionsReadBelow: "Read below",
             instructionsNone: "None",
+            addOwnApp: "Add your own app",
+            addExample: "Add an example",
+            changeExample: "Change example",
+            exampleFor: "Example for {label}",
+            exampleHint: "A page that shows people how to run their own. Anyone who sees the template sees this link.",
+            exampleSite: "Example: {site}",
+            exampleHttps: "Use a link that starts with https://",
+            exampleRefused: "Use a page with no key or sign-in in its address.",
+            whereExample: "the example for {label}",
+            openExample: "Open the {label} example",
+            opensSite: "Opens {site}, added by {maker}",
+            opensSiteNoMaker: "Opens {site}",
         },
         // A Brick's files in one place on its page (game #2003)
         files: {

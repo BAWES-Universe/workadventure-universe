@@ -92,6 +92,8 @@ export function choicesBody(choices: MakerChoices, audience?: string | null): Re
         ...(choices.firstThing !== undefined ? { firstThing: choices.firstThing } : {}),
         optionalNeeds: choices.optionalNeeds,
         routines: choices.routines,
+        // Only said when there is one
+        ...(choices.examples && Object.keys(choices.examples).length > 0 ? { examples: choices.examples } : {}),
         ...(audience ? { audience } : {}),
     };
 }
