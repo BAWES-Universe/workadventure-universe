@@ -121,7 +121,7 @@ describe("AIService – finding a bot's AI by bot id", () => {
             service.noteRoomBrick("bot-1", { ownerUuid: "test-uuid", ownerName: "Alice", roomUrl: "https://play.example/_/a/b.json" });
             await inBubble(service);
             expect(said()).toContain("**YOUR COMPUTER:**");
-            expect(said()).toContain("Never say you have no computer");
+            expect(said()).toContain("Do not say whether you have one");
         });
 
         it("a bot that is no Brick is told nothing of a computer", async () => {

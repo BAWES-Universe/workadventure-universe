@@ -174,6 +174,8 @@ export interface BotPlayerMemory {
      * the job of this title. Nothing is started by it. Runtime only.
      */
     pendingNewJob?: { title: string; running?: string; ask?: boolean };
+    /** When a reply last read the Brick's computer (look_at_computer): while that reply is in view, what may run is narrower. */
+    computerLookAt?: number;
     /** The line that asked “Start a new job?” in this turn (the start was not made): asked once however often the model calls. Runtime only. */
     newJobAskedLine?: string;
     /** The reply cards (`show_cards`) this turn made: they go out with the reply as its `universe.blocks` field. Runtime only. */

@@ -2073,13 +2073,10 @@ export class AdminApiService {
      */
     async computerLook(viaBotId: string, userId: string, ask: ComputerLookAsk, isGuest?: boolean): Promise<Record<string, unknown> | null> {
         try {
-            const params: Record<string, string> = { userId, view: ask.view };
-            if (isGuest !== undefined) params.isGuest = String(isGuest);
-            if (ask.path) params.path = ask.path;
-            if (ask.query) params.query = ask.query;
-            if (ask.offset) params.offset = String(ask.offset);
+            // In the body, never in the address: a file's name and the words searched for are the person's, and addresses are kept in logs and traces
+            const body = { userId, ...(isGuest === undefined ? {} : { isGuest }), ...ask };
             // Longer than other reads: the computer itself may be asked
-            const response = await this.brickCall<Record<string, unknown>>('get', `api/bots/${encodeURIComponent(viaBotId)}/computer-look`, undefined, params, COMPUTER_LOOK_TIMEOUT_MS);
+            const response = await this.brickCall<Record<string, unknown>>('post', `api/bots/${encodeURIComponent(viaBotId)}/computer-look`, body, undefined, COMPUTER_LOOK_TIMEOUT_MS);
             return response.data && typeof response.data === 'object' ? response.data : null;
         } catch (error) {
             console.warn("[AdminApiService] Could not look at a Brick's computer:", error instanceof Error ? error.message : error);
