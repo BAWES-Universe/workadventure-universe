@@ -51,6 +51,7 @@ const savedGallery: typeof en = {
     optInVisitNote:
         "Außerdem erscheinen der Name deiner Erstellerseite und deine Anheftung auf deiner Visitenkarte im Spiel, die alle öffnen können, auch Gäste.",
     changed: "Etwas hier hat sich geändert, seit du es gespeichert hast. Entferne es und füge es erneut hinzu.",
+    reviewAgain: "Das hat sich geändert, nachdem du es geprüft hast. Prüfe es noch einmal.",
     full: "Diese Sammlung ist voll.",
     tooMany: "Du hast bereits die maximale Anzahl an Sammlungen.",
     versions: "Gespeichert ist Version {saved}. Version {newer} ist neuer.",

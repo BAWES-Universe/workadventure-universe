@@ -50,6 +50,7 @@ const savedGallery = {
     optInVisitNote:
         "It also adds your maker page name and pin to your in-game visit card, which anyone can open, guests included.",
     changed: "Something here changed since you saved it. Remove it and add it again.",
+    reviewAgain: "This changed after you reviewed it. Review it again.",
     full: "This collection is full.",
     tooMany: "You already have the most collections you can have.",
     versions: "Version {saved} is saved. Version {newer} is newer.",

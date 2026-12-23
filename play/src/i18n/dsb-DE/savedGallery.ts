@@ -51,6 +51,7 @@ const savedGallery: typeof en = {
     optInVisitNote:
         "Pśidawa teke mě twójogo boka stwóriśela a pśipěśe k twójej wizitce w graśu, kótaruž móžo kuždy wócyniś, teke gósći.",
     changed: "Něco how jo se změniło, wót togo casa, ako sy to składował. Wótpóraj to a pśidaj to hyšći raz.",
+    reviewAgain: "To jo se změniło, pó tom ako sy to pśeglědał. Pśeglědaj to hyšći raz.",
     full: "Toś ta zběrka jo połna.",
     tooMany: "Maš južo nejwětšu licbu zběrkow.",
     versions: "Wersija {saved} jo składowana. Wersija {newer} jo nowša.",

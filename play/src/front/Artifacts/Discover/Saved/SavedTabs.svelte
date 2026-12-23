@@ -82,6 +82,7 @@
                         owner={tab.owner}
                         {reviewed}
                         review={({ kind, subjectId, version }) => (reviewed = { kind, subjectId, version })}
+                        forget={() => (reviewed = undefined)}
                         close={back}
                     />
                 {:else if !signedIn}

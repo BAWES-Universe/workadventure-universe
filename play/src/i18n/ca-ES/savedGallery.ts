@@ -52,6 +52,7 @@ const savedGallery: typeof en = {
     optInVisitNote:
         "També afegeix el nom de la teva pàgina de creador i el fixat a la teva targeta de visita del joc, que qualsevol pot obrir, convidats inclosos.",
     changed: "Alguna cosa d’aquí ha canviat des que la vas desar. Treu-la i torna-la a afegir.",
+    reviewAgain: "Això ha canviat després que ho revisessis. Torna-ho a revisar.",
     full: "Aquesta col·lecció és plena.",
     tooMany: "Ja tens el nombre màxim de col·leccions.",
     versions: "Hi ha desada la versió {saved}. La versió {newer} és més nova.",

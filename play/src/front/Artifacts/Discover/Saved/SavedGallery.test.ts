@@ -410,6 +410,24 @@ describe("Saving in Discover", () => {
         expect(orbit).toHaveBeenCalledWith(expect.objectContaining({ listingId: "listed-again", epoch: 7 }));
         expect(document.body.textContent).not.toContain(w.publicRule);
     });
+    it("asks for a new review when the page changed between the review and Use this version", async () => {
+        current = { ...current, state: "public", entries: [{ ...page, reviewReplacement: true }] };
+        mount();
+        await click("myCollections");
+        await shown(w.replacement);
+        document.querySelector<HTMLButtonElement>("button.row")?.click();
+        await click(w.replacement);
+        await shown(w.accept);
+        refusals.replace = "changed";
+        await click(w.accept);
+        await shown(w.reviewAgain);
+        // The same version under a new listing is still a new review
+        expect(lookup(w.accept)).toBeUndefined();
+        expect(required(w.replacement).disabled).toBe(false);
+        expect(document.body.textContent).not.toContain(w.publicRule);
+        expect(document.body.textContent).not.toContain(w.changed);
+        expect(called("replace")).toHaveLength(1);
+    });
     it.each([
         ["not_listed", w.publicRule],
         ["changed", w.changed],

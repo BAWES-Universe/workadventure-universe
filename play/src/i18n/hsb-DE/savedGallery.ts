@@ -51,6 +51,7 @@ const savedGallery: typeof en = {
     optInVisitNote:
         "Přidawa tež mjeno twojeje strony tworićela a připjeće k twojej wizitce w hrě, kotruž móže kóždy wočinić, tež hosćo.",
     changed: "Něšto tu je so změniło, wot toho časa, zo sy to składował. Wotstroń to a přidaj to znowa.",
+    reviewAgain: "To je so změniło, po tym zo sy to přepruwował. Přepruwuj to hišće raz.",
     full: "Tuta zběrka je połna.",
     tooMany: "Maš hižo najwjetšu ličbu zběrkow.",
     versions: "Wersija {saved} je składowana. Wersija {newer} je nowša.",

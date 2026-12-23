@@ -26,7 +26,8 @@
     let busy = false;
     export let reviewed: Pick<Entry, "kind" | "subjectId" | "version"> | undefined;
     export let review: (entry: Entry) => void;
-    let error: "failed" | "unavailable" | ReturnType<typeof refusal> | undefined;
+    export let forget: () => void;
+    let error: "failed" | "unavailable" | "reviewAgain" | ReturnType<typeof refusal> | undefined;
     $: w = savedWords($locale);
 
     function accept(result: Collection) {
@@ -63,6 +64,37 @@
             accept(await task);
         } catch (reason) {
             error = refusal(reason);
+        } finally {
+            busy = false;
+        }
+    }
+
+    async function replace(entry: Entry) {
+        busy = true;
+        error = undefined;
+        try {
+            const { kind, subjectId, version, listingId, epoch } = entry;
+            accept(
+                await collectionRequest({
+                    action: "replace",
+                    id,
+                    kind,
+                    subjectId,
+                    version,
+                    listingId: listingId ?? undefined,
+                    epoch: epoch ?? undefined,
+                })
+            );
+        } catch (reason) {
+            const why = refusal(reason);
+            if (why !== "changed") {
+                error = why;
+                return;
+            }
+            // What was reviewed is not what is there any more: read the collection again and ask for a new review
+            forget();
+            await load();
+            error ??= "reviewAgain";
         } finally {
             busy = false;
         }
@@ -178,20 +210,8 @@
                     {#if owner}
                         {#if entry.reviewReplacement}
                             {#if !entry.unavailable && reviewed?.kind === entry.kind && reviewed.subjectId === entry.subjectId && reviewed.version === entry.version}
-                                <button
-                                    type="button"
-                                    class="primary"
-                                    disabled={busy}
-                                    on:click={() =>
-                                        change(
-                                            collectionRequest({
-                                                action: "replace",
-                                                ...ref,
-                                                version: entry.version,
-                                                listingId: entry.listingId ?? undefined,
-                                                epoch: entry.epoch ?? undefined,
-                                            })
-                                        )}>{w.accept}</button
+                                <button type="button" class="primary" disabled={busy} on:click={() => replace(entry)}
+                                    >{w.accept}</button
                                 >
                             {:else}
                                 <button
