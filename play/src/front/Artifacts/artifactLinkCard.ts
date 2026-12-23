@@ -35,12 +35,14 @@ export function linkedArtifactCard(id: string, chat: ArtifactChat | undefined): 
     const known = checked.get(key);
     if (known) return known;
     const card = fetchArtifact(id, chat).then(
-        ({ artifact }): ArtifactCard => ({
+        ({ artifact, you }): ArtifactCard => ({
             id,
             version: artifact.version,
             title: artifact.title,
             kind: artifactKindOf(artifact.kind),
             maker: artifact.makerName,
+            owner: artifact.owner?.name ?? undefined,
+            yours: you.owner,
         }),
         (error: unknown) => {
             // Not reached (offline, the server failed): asked again next time it shows. Refused or gone: kept.

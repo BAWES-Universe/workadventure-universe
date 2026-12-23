@@ -63,6 +63,8 @@ const ArtifactView = z.object({
     version: z.number(),
     openScope: z.string(),
     changeScope: z.string(),
+    // Whether the page its link opens names the owner beside the Brick; an Orbit that does not say it yet has no such choice
+    nameOnLink: z.boolean().optional(),
     chatKind: z.string().nullable(),
     expiresAt: z.string().nullable(),
     // What the owner published (game #2115), or none. `available` is told to its owner only: false when that version is gone.
@@ -173,6 +175,7 @@ export const CHANGE_SCOPES = ["owner", "openers"] as const;
 export interface ArtifactSharing {
     openScope?: (typeof OPEN_SCOPES)[number];
     changeScope?: (typeof CHANGE_SCOPES)[number];
+    nameOnLink?: boolean;
 }
 
 /** A row of a chat's list (game #1474): also when it last changed and whether it is the asking person's own. */

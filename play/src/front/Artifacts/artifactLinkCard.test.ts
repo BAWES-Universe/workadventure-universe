@@ -20,7 +20,14 @@ function answer(status: number, body: unknown): Response {
     return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 }
 const opened = {
-    artifact: { id: ID, title: "Dubai trip, day 3", kind: "page", makerName: "Laura", version: 4 },
+    artifact: {
+        id: ID,
+        title: "Dubai trip, day 3",
+        kind: "page",
+        makerName: "Laura",
+        owner: { name: "Sara" },
+        version: 4,
+    },
     version: { number: 4 },
     you: { owner: false, change: false, manage: false, copy: false },
 };
@@ -55,6 +62,8 @@ describe("the card a pasted artifact link shows", () => {
             title: "Dubai trip, day 3",
             kind: "page",
             maker: "Laura",
+            owner: "Sara",
+            yours: false,
         });
         // The same artifact in the same chat is checked once
         await linkedArtifactCard(ID, chat);

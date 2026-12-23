@@ -13,6 +13,8 @@
      */
     export let name: string;
     export let line: string | undefined = undefined;
+    /** The line goes onto more lines where it does not fit, instead of being cut: for one that says whose something is. */
+    export let wrapLine = false;
 
     // In a phone's sheet the row ends with the chip and the close, as chat's header ends with its close.
     const end = getContext<Readable<OpenHereRowEnd | undefined> | undefined>(OPEN_HERE_ROW_END) ?? readable(undefined);
@@ -22,7 +24,7 @@
     <span class="row-icon"><slot name="icon" /></span>
     <div class="row-text">
         <b>{name}</b>
-        {#if line}<small>{line}</small>{/if}
+        {#if line}<small class:wrap={wrapLine}>{line}</small>{/if}
     </div>
     <slot />
     {#if $end}
@@ -91,6 +93,11 @@
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
+    }
+
+    .row-text small.wrap {
+        white-space: normal;
+        overflow-wrap: anywhere;
     }
 
     /* Plain icons with no box, 48 px to tap, a soft white on hover only where hovering exists. */

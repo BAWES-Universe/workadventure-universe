@@ -6,6 +6,7 @@
     import type { ArtifactChat } from "./ArtifactApi";
     import { artifactBadge, artifactKindName } from "./artifactBadge";
     import type { ArtifactCard } from "./artifactCard";
+    import { artifactCredit } from "./artifactCredit";
     import { ARTIFACT_CHAT_CONTEXT, type ArtifactChatOf } from "./artifactChatContext";
     import { refreshLinkedArtifactCard } from "./artifactLinkCard";
     import { openArtifactFromCard } from "./openArtifact";
@@ -37,7 +38,10 @@
         fromLink && linkMaker
             ? (isOpen ? $LL.chat.artifacts.linkCardLineOpen : $LL.chat.artifacts.linkCardLine)({
                   kind: kindName,
-                  maker: linkMaker,
+                  by: artifactCredit(
+                      { maker: linkMaker, owner: shownCard.owner, yours: shownCard.yours },
+                      $LL.chat.artifacts
+                  ),
               })
             : $LL.chat.artifacts.cardLine({ kind: kindName, version: shownCard.version });
 

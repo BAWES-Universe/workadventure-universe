@@ -48,10 +48,12 @@ vi.mock("../../../../i18n/i18n-svelte", async () => {
                     badgePage: text("PAGE"),
                     cardLine: ({ kind, version }: { kind: string; version: number }) =>
                         `${kind} · Version ${version} · Tap to open`,
-                    linkCardLine: ({ kind, maker }: { kind: string; maker: string }) =>
-                        `${kind} · By ${maker} · Tap to open`,
-                    linkCardLineOpen: ({ kind, maker }: { kind: string; maker: string }) =>
-                        `${kind} · By ${maker} · Open`,
+                    linkCardLine: ({ kind, by }: { kind: string; by: string }) => `${kind} · ${by} · Tap to open`,
+                    linkCardLineOpen: ({ kind, by }: { kind: string; by: string }) => `${kind} · ${by} · Open`,
+                    by: ({ maker }: { maker: string }) => `By ${maker}`,
+                    byPersonWith: ({ person, maker }: { person: string; maker: string }) =>
+                        `By ${person} with ${maker}`,
+                    byYouWith: ({ maker }: { maker: string }) => `By you with ${maker}`,
                     cardAria: ({ title }: { title: string }) => `Open ${title}`,
                 },
             },
@@ -105,14 +107,22 @@ describe("an artifact's share link pasted in a chat", () => {
     it("shows the artifact's card, which opens the latest version in the game window when tapped", async () => {
         const opened = (version: number) =>
             answer(200, {
-                artifact: { id: ID, title: "Dubai trip, day 3", kind: "page", makerName: "Laura", version },
+                artifact: {
+                    id: ID,
+                    title: "Dubai trip, day 3",
+                    kind: "page",
+                    makerName: "Laura",
+                    owner: { name: "Sara" },
+                    version,
+                },
+                you: { owner: false },
             });
         // A newer version is made between the card showing and the tap
         vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(opened(4)).mockResolvedValueOnce(opened(5));
         await show(`Here is the page ${LINK}`);
         const card = target.querySelector<HTMLButtonElement>('[data-testid="artifactCard"]');
         expect(card?.textContent).toContain("Dubai trip, day 3");
-        expect(card?.textContent).toContain("Page · By Laura · Tap to open");
+        expect(card?.textContent).toContain("Page · By Sara with Laura · Tap to open");
         expect(card?.textContent).toContain("PAGE");
         expect(target.querySelector('[data-testid="webLinkPreview"]')).toBeNull();
         expect(fetchWebPreview).not.toHaveBeenCalled();
