@@ -23,6 +23,7 @@ import { endQuestion } from "../Computer/BrickComputer";
 import BrickComputerBar from "../Computer/BrickComputerBar.svelte";
 import ComputerGroup from "../Computer/ComputerGroup.svelte";
 import ComputerEndAsk from "../Computer/ComputerEndAsk.svelte";
+import ComputerJobsSheet from "../Computer/ComputerJobsSheet.svelte";
 import { checkStopped, stopJobs } from "../Computer/EndComputerJobs";
 import { screenShared } from "../Computer/JobOnScreen";
 import { dismissStopped, forgetStoppedJobs, stoppedJobsStore, stoppedLine } from "../Computer/StoppedJobs";
@@ -227,6 +228,65 @@ describe("what Stop stopped", () => {
         screenShared.set(false);
         await settle();
         expect(byId("brickComputerStopped")?.textContent).toContain("Weekly report");
+    });
+
+    it("names no job in the card's list, the Stop all and Cancel questions or the jobs sheet while shared", async () => {
+        const working = { ...running("j1", "Weekly report"), stepLabel: "Reading the weekly report" };
+        await show(
+            computer({
+                machine: "working",
+                job: working,
+                queued: [
+                    { ...inLine("j2", "Price check"), queuedFor: "paused", pausedBefore: true },
+                    inLine("j3", "Flight search"),
+                ],
+            })
+        );
+        screenShared.set(true);
+        const named = /Weekly report|weekly report|Price check|Flight search/;
+        const brick = {
+            id: BRICK,
+            name: "Brick",
+            description: "",
+            characterTextureId: "brick-orange",
+            enabled: true,
+            isDefault: true,
+            createdAt: "2026-11-11T10:00:00.000Z",
+            hello: null,
+        };
+        const open = async (made: () => { $destroy: () => void }) => {
+            piece?.$destroy();
+            piece = made();
+            await settle();
+        };
+
+        await open(() => new ComputerGroup({ target, props: { brick, open: true, onToggle: () => undefined } }));
+        expect(target.querySelectorAll('[data-testid="computerJobOpen"]')).toHaveLength(2);
+        expect(byId("computerJobRows")?.textContent).toContain("Your job");
+        expect(target.textContent).not.toMatch(named);
+
+        await open(() => new ComputerEndAsk({ target, props: { brick, what: { stop: true }, onDone: vi.fn() } }));
+        expect(byId("computerEndAsk")?.textContent).toContain("Your job stops now.");
+        expect(byId("computerEndAsk")?.textContent).toContain("Your job (paused) ends too.");
+        expect(byId("computerEndAsk")?.textContent).toContain("Your job (waiting) ends too.");
+        expect(target.textContent).not.toMatch(named);
+
+        await open(() => new ComputerEndAsk({ target, props: { brick, what: { cancel: "j2" }, onDone: vi.fn() } }));
+        expect(byId("computerEndAsk")?.textContent).toContain("Cancel “Your job”?");
+        expect(target.textContent).not.toMatch(named);
+
+        await open(() => new ComputerJobsSheet({ target, props: { brick, isOpen: true, close: () => undefined } }));
+        expect(target.querySelectorAll('[data-testid="computerJobOpen"]')).toHaveLength(3);
+        expect(target.textContent).not.toMatch(named);
+        target.querySelector<HTMLElement>('[data-testid="computerJobOpen"]')?.click();
+        await settle();
+        expect(byId("computerJobActivity")?.textContent).toContain("Your job");
+        expect(byId("computerJobActivity")?.textContent).not.toMatch(named);
+
+        // Not shared any more: the titles are back
+        screenShared.set(false);
+        await settle();
+        expect(byId("computerJobActivity")?.textContent).toContain("Weekly report");
     });
 
     it("records nothing when nothing stopped", async () => {

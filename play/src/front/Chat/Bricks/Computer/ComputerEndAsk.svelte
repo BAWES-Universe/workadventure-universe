@@ -62,8 +62,6 @@
     // still ask their own question): independent of whether a question is still being asked
     $: if (view && tried && named.length > 0 && remaining.length === 0) finish(true);
     $: stopping = "stop" in what;
-    // Asked from the status pill (`askOne`), no job is named while the person shares their screen
-    $: unnamed = "stop" in what && what.askOne === true && $screenShared;
 
     function troubleLine(why: "going" | "unknown"): string {
         return why === "going"
@@ -214,12 +212,12 @@
             </h2>
             <ul class="ea-lines">
                 {#each shown.jobs as job (job.id)}
-                    <li hidden={unnamed}>
+                    <li>
                         {holdsComputer(job)
-                            ? $LL.chat.brick.computer.askStopsNow({ title: jobTitle($LL, job) })
+                            ? $LL.chat.brick.computer.askStopsNow({ title: jobTitle($LL, job, $screenShared) })
                             : isPaused(job)
-                            ? $LL.chat.brick.computer.askEndsTooPaused({ title: jobTitle($LL, job) })
-                            : $LL.chat.brick.computer.askEndsTooWaiting({ title: jobTitle($LL, job) })}
+                            ? $LL.chat.brick.computer.askEndsTooPaused({ title: jobTitle($LL, job, $screenShared) })
+                            : $LL.chat.brick.computer.askEndsTooWaiting({ title: jobTitle($LL, job, $screenShared) })}
                     </li>
                 {/each}
                 <li>{$LL.chat.brick.computer.askFilesKept()}</li>
@@ -243,7 +241,7 @@
             </div>
         {:else if shown.kind === "stop"}
             <h2 id="computer-end-ask" class="ea-title">
-                {unnamed || !shown.job.title
+                {$screenShared || !shown.job.title
                     ? $LL.chat.brickJob.stopAskUnnamed()
                     : $LL.chat.brickJob.stopAsk({ title: shown.job.title })}
             </h2>
@@ -266,7 +264,7 @@
             </div>
         {:else}
             <h2 id="computer-end-ask" class="ea-title">
-                {$LL.chat.brick.computer.askCancelOne({ title: jobTitle($LL, shown.job) })}
+                {$LL.chat.brick.computer.askCancelOne({ title: jobTitle($LL, shown.job, $screenShared) })}
             </h2>
             <p class="ea-line">{$LL.chat.brick.computer.askEndsHere()}</p>
             <div class="ea-btns">
