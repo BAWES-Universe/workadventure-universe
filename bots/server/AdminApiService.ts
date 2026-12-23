@@ -33,7 +33,7 @@ const captureException = (error: unknown) => {
 export const REPLY_LIMIT_KINDS = ['universe-ai', 'guest', 'guests', 'bot'] as const;
 export type ReplyLimitKind = (typeof REPLY_LIMIT_KINDS)[number];
 /** Who reached it, so the card shows the one button that fits them: Sign in, Ask the maker, or Use my AI key. */
-export const REPLY_ASKERS = ['guest', 'member', 'maker'] as const;
+export const REPLY_ASKERS = ['guest', 'member', 'maker', 'visitor'] as const;
 export type ReplyAsker = (typeof REPLY_ASKERS)[number];
 export type ReplyAllowance = { allowed: true } | { allowed: false; limit: ReplyLimitKind; resetsAt: string; who: ReplyAsker };
 

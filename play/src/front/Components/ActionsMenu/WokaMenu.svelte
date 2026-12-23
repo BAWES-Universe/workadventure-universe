@@ -92,16 +92,19 @@
     // A Brick that walks beside someone (game #2005) says whose it is and who it is with, in the place of "Online", unless
     // it is resting or not ready: that is worth more to know
     $: visiting = isBot ? visitingWith(worldUser?.tags) : undefined;
-    // A room's Brick on a visit says where it is from instead: nobody here made it
-    $: from = visiting ? visitingFrom(worldUser?.tags) : undefined;
+    // A room's Brick on a visit says where it is from instead: nobody here made it. Said also when the person it walks
+    // with has no name
+    $: from = isBot ? visitingFrom(worldUser?.tags) : undefined;
     $: ordinaryStatus = cardStatus(isBot, $botAvailability, $statusStore, isSelf, isMyOtherSession, $LL);
     $: status =
-        visiting && ordinaryStatus?.colour === botStatusColour("online")
+        (visiting || from) && ordinaryStatus?.colour === botStatusColour("online")
             ? {
                   label: from
-                      ? $LL.chat.brick.roomVisit.fromWith({ home: from, name: visiting })
-                      : `${$LL.chat.brick.madeBy({ name: visiting })} · ${$LL.chat.brick.visitingWith({
-                            name: visiting,
+                      ? visiting
+                          ? $LL.chat.brick.roomVisit.fromWith({ home: from, name: visiting })
+                          : $LL.chat.brick.roomVisit.fromOnly({ home: from })
+                      : `${$LL.chat.brick.madeBy({ name: visiting ?? "" })} · ${$LL.chat.brick.visitingWith({
+                            name: visiting ?? "",
                         })}`,
               }
             : ordinaryStatus;
@@ -245,6 +248,7 @@
                     <p class="bot-visiting" data-testid="visitingBrickLine">
                         {$LL.chat.brick.roomVisit.copyLine()}
                         {$LL.chat.brick.roomVisit.ordersLine()}
+                        {$LL.chat.brick.roomVisit.usage()}
                     </p>
                 {:else if visiting}
                     <p class="bot-visiting" data-testid="visitingBrickLine">

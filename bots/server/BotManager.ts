@@ -1174,13 +1174,16 @@ export class BotManager {
         // caller to have been checked
         if (!mayPlace) return { botId: this.visitors.get(uuid)?.botId ?? null };
 
-        const running = this.bots.get(mine.botId);
+        let running = this.bots.get(mine.botId);
+        // A room's Brick another of its managers has taken over while it still stands beside the last one: that visit is
+        // over, so it goes from their side and starts again beside this person, listening to this one
+        const walker = running?.config.brick?.visiting?.ownerUuid;
+        if (running && walker && walker !== uuid) {
+            await this.endVisitor(walker, mine.botId);
+            running = this.bots.get(mine.botId);
+        }
         if (running && running.status === 'connected' && this.visitors.get(uuid)?.botId === mine.botId) {
-            running.config = { ...running.config, ...mine };
-            running.client.setFullConfig(running.config);
-            // Its manager may have changed whom a visiting room Brick listens to while it stands here
-            const company = mine.brick?.visiting;
-            if (company?.roomBrick && running.config.roomUrl) this.aiService.noteRoomBrick(mine.botId, { ownerUuid: company.ownerUuid, ownerName: company.ownerName, roomUrl: running.config.roomUrl, roomBrick: company.roomBrick });
+            this.updateVisitor(running, mine);
             const standing = this.visitors.get(uuid);
             if (standing && since && standing.roomUrl === roomUrl) standing.since = since;
             return { botId: mine.botId };
@@ -1206,6 +1209,41 @@ export class BotManager {
         this.visitors.set(uuid, { botId: mine.botId, roomUrl, ...(since ? { since } : {}) });
         this.noteVisitorChange(roomUrl);
         return { botId: mine.botId };
+    }
+
+    /** What Orbit says now of a visiting Brick that already stands here: its words, its settings and whom it listens to. */
+    private updateVisitor(running: BotInstance, mine: BotConfiguration): void {
+        running.config = { ...running.config, ...mine };
+        running.client.setFullConfig(running.config);
+        const company = mine.brick?.visiting;
+        if (company?.roomBrick && running.config.roomUrl) this.aiService.noteRoomBrick(mine.botId, { ownerUuid: company.ownerUuid, ownerName: company.ownerName, roomUrl: running.config.roomUrl, roomBrick: company.roomBrick });
+    }
+
+    /**
+     * A host sent a visiting room Brick home, or its manager changed what it brings: Orbit is asked again now, not at the
+     * walker's next sync, so it leaves (or takes its new words) at once. Anyone may set this off; only Orbit's answer
+     * decides anything.
+     */
+    async recheckVisitor(botId: string): Promise<void> {
+        const visiting = this.bots.get(botId)?.config.brick?.visiting;
+        if (!visiting?.roomBrick) return;
+        const uuid = visiting.ownerUuid;
+        this.accessGate.forget(botId);
+        await this.inVisitLine(uuid, async () => {
+            const standing = this.visitors.get(uuid);
+            if (!standing || standing.botId !== botId) return;
+            // Asked as the sighting that put it here, so an older room is never taken for where its person is now
+            const configs = await (standing.since === undefined
+                ? this.adminApiService.getVisitingBricks(standing.roomUrl, [uuid])
+                : this.adminApiService.getVisitingBricks(standing.roomUrl, [uuid], standing.since));
+            const mine = configs.find((config) => config.botId === botId && config.brick?.visiting?.ownerUuid === uuid);
+            if (!mine) {
+                await this.endVisitor(uuid, botId);
+                return;
+            }
+            const running = this.bots.get(botId);
+            if (running) this.updateVisitor(running, mine);
+        });
     }
 
     /** The behaviour of a Brick that walks beside its person, with what it tells the manager. */

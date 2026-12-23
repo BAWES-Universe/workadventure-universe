@@ -22,7 +22,8 @@ export interface RoomBrickRow {
     atHome: boolean;
     settings: VisitSettings;
     permit: VisitPermit;
-    visit: { mine: boolean; by: string; place: string | null } | null;
+    /** `here`: it stands where the person is. False while it walks with them somewhere it may not stand. */
+    visit: { mine: boolean; by: string; place: string | null; here: boolean } | null;
 }
 
 /** A room Brick from elsewhere, as the people who manage Bricks here see it. */
@@ -34,12 +35,14 @@ export interface HostedBrick {
     by: string;
     text: string;
     settings: VisitSettings;
+    /** Which version of the words and settings this is: a yes is for that version only. */
+    version: string;
 }
 
 export interface RoomVisits {
     place: { name: string; takesVisits: boolean } | null;
     bricks: RoomBrickRow[];
-    hosting: { asks: HostedBrick[]; visitors: HostedBrick[] } | null;
+    hosting: { asks: HostedBrick[]; visitors: HostedBrick[]; allowed: HostedBrick[] } | null;
 }
 
 /** The longest text Orbit keeps for one place. */
@@ -77,7 +80,14 @@ function parseRow(value: unknown): RoomBrickRow | undefined {
         atHome: row.atHome === true,
         settings: parseVisitSettings(row.settings),
         permit: permit === "asked" || permit === "yes" || permit === "no" || permit === "home" ? permit : null,
-        visit: visit ? { mine: visit.mine === true, by: words(visit.by), place: words(visit.place) || null } : null,
+        visit: visit
+            ? {
+                  mine: visit.mine === true,
+                  by: words(visit.by),
+                  place: words(visit.place) || null,
+                  here: visit.here === true,
+              }
+            : null,
     };
 }
 
@@ -93,6 +103,7 @@ function parseHosted(value: unknown): HostedBrick | undefined {
         by: words(row.by),
         text: words(row.text, VISIT_TEXT_MAX),
         settings: parseVisitSettings(row.settings),
+        version: words(row.version),
     };
 }
 
@@ -111,32 +122,39 @@ export function parseRoomVisits(value: unknown): RoomVisits | undefined {
             ? {
                   asks: list(hosting.asks).map(parseHosted).filter(defined),
                   visitors: list(hosting.visitors).map(parseHosted).filter(defined),
+                  allowed: list(hosting.allowed).map(parseHosted).filter(defined),
               }
             : null,
     };
 }
 
-/** The Bricks that can visit where the person is (never in their own universe), grouped by the universe they live in. */
+/**
+ * The Bricks of the list, grouped by the universe they live in: those that can visit where the person is (never in their
+ * own universe), and, at home, one that is out walking with them, so its visit can be ended from there.
+ */
 export function awayGroups(visits: RoomVisits | undefined): { universe: string; bricks: RoomBrickRow[] }[] {
     if (!visits?.place) return [];
     const groups = new Map<string, RoomBrickRow[]>();
     for (const brick of visits.bricks) {
-        if (brick.atHome) continue;
+        if (brick.atHome && !brick.visit?.mine) continue;
         groups.set(brick.home.universe, [...(groups.get(brick.home.universe) ?? []), brick]);
     }
     return [...groups].map(([universe, bricks]) => ({ universe, bricks }));
 }
 
 /**
- * What one row offers in this place: bring it, end its visit, ask again, or nothing (it waits for an answer, someone else
- * has it, or the place takes no visiting Bricks).
+ * What one row offers in this place: bring it, end its visit, ask again, or nothing (someone else has it, or the place
+ * takes no visiting Bricks). `asked` waits for an answer and can be taken back. `away`: it walks with the person but may
+ * not stand here, so it can be ended, and brought or asked for here.
  */
-export type RowState = "bring" | "end" | "asked" | "no" | "home" | "out" | "closed";
+export type RowState = "bring" | "end" | "away" | "asked" | "no" | "home" | "out" | "closed";
 
 export function rowState(brick: RoomBrickRow, place: RoomVisits["place"]): RowState {
-    if (brick.visit) return brick.visit.mine ? "end" : "out";
-    if (!place?.takesVisits) return "closed";
+    if (brick.visit && !brick.visit.mine) return "out";
+    if (brick.visit?.here) return "end";
+    if (brick.atHome || !place?.takesVisits) return brick.visit ? "away" : "closed";
     if (brick.permit === "asked") return "asked";
+    if (brick.visit) return "away";
     if (brick.permit === "no" || brick.permit === "home") return brick.permit;
     return "bring";
 }

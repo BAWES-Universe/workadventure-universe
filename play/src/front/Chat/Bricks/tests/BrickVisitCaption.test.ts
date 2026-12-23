@@ -42,4 +42,17 @@ describe("the caption of a Brick that visits (#2005)", () => {
         users.set(new Map([["u2", { uuid: "bot-2", tags: ["visiting:Sara"] }]]));
         expect(get(caption)).toBeUndefined();
     });
+
+    it("says where a room's Brick is from when the person it walks with has no name", () => {
+        const users = writable(new Map([["u1", { uuid: "bot-1", tags: ["visiting-from:Mishmish Bakery"] }]]));
+        const words = {
+            chat: {
+                brick: {
+                    ...english.chat.brick,
+                    roomVisit: { fromOnly: ({ home }: { home: string }) => `From ${home}` },
+                },
+            },
+        };
+        expect(get(visitingCaptionStore(users, writable(words), "bot-1"))).toBe("From Mishmish Bakery");
+    });
 });

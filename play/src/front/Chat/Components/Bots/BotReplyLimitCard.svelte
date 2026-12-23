@@ -41,7 +41,7 @@
         <IconClock class="reply-limit-icon" />
         <div class="flex min-w-0 flex-col gap-0.5">
             <b class="reply-limit-title" dir="auto">
-                {#if kind === "member" || kind === "maker"}
+                {#if kind === "member" || kind === "maker" || kind === "visitor"}
                     {$LL.chat.replyLimit.titleUniverseAi()}
                 {:else if kind === "guest"}
                     {$LL.chat.replyLimit.titleGuest()}

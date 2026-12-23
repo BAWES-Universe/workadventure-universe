@@ -158,7 +158,7 @@ export interface ReplyLimitReached {
     /** When the bot answers them again (ISO). */
     resetsAt: string;
     /** Which button the card shows: Sign in (guest), Ask the maker (member) or Use my AI key (maker). */
-    who: 'guest' | 'member' | 'maker';
+    who: 'guest' | 'member' | 'maker' | 'visitor';
 }
 
 export interface AIStreamChunk {

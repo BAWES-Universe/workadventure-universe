@@ -9,7 +9,7 @@ import { botIdFromChatId } from "./BotChatStatus";
  *   - who: who reached it, so the card offers the one way out that fits them
  */
 export type ReplyLimitKind = "universe-ai" | "guest" | "guests" | "bot";
-export type ReplyLimitAsker = "guest" | "member" | "maker";
+export type ReplyLimitAsker = "guest" | "member" | "maker" | "visitor";
 
 export interface BotReplyLimit {
     limit: ReplyLimitKind;
@@ -21,10 +21,10 @@ export interface BotReplyLimit {
 }
 
 /** Which card a reached limit shows. */
-export type ReplyLimitCardKind = "member" | "maker" | "guest" | "bot";
+export type ReplyLimitCardKind = "member" | "maker" | "guest" | "bot" | "visitor";
 
 const KINDS: ReplyLimitKind[] = ["universe-ai", "guest", "guests", "bot"];
-const ASKERS: ReplyLimitAsker[] = ["guest", "member", "maker"];
+const ASKERS: ReplyLimitAsker[] = ["guest", "member", "maker", "visitor"];
 const NAME_MAX = 120;
 
 /** A reply limit as the bot sends it, or undefined when any part of it is missing or not one we know. */
@@ -55,11 +55,13 @@ export function readBotReplyLimit(
 
 /**
  * The card for a reached limit. The bot's own limit has no way out but waiting. Otherwise a guest can sign in, the bot's
- * maker can run it on their AI key, and anyone else can ask the maker to.
+ * maker can run it on their AI key, and anyone else can ask the maker to. A room's Brick on a visit (`visitor`) has no
+ * maker to ask and no key to run on, so it says when it answers again and nothing more.
  */
 export function replyLimitCardKind(limit: Pick<BotReplyLimit, "limit" | "who">): ReplyLimitCardKind {
     if (limit.limit === "bot") return "bot";
     if (limit.who === "guest" || limit.limit === "guest" || limit.limit === "guests") return "guest";
+    if (limit.who === "visitor") return "visitor";
     return limit.who === "maker" ? "maker" : "member";
 }
 

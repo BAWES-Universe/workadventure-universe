@@ -2331,16 +2331,23 @@ export class BotApiService {
     }
 
     /** A host's answer for this world: yes lets it in, no turns it down or sends it home. */
-    async answerRoomVisit(recordId: string, roomUrl: string, yes: boolean): Promise<unknown> {
+    async answerRoomVisit(recordId: string, roomUrl: string, yes: boolean, version: string): Promise<unknown> {
         return await this.brickWrite(`/api/room-bricks/host/${encodeURIComponent(recordId)}`, {
             method: "POST",
-            body: JSON.stringify({ roomUrl, yes }),
+            body: JSON.stringify({ roomUrl, yes, ...(yes ? { version } : {}) }),
         });
     }
 
+    /** Takes back the ask a room Brick has waiting at this world. */
+    async cancelRoomVisitAsk(brickId: string, roomUrl: string): Promise<unknown> {
+        return await this.brickWrite(
+            `/api/room-bricks/${encodeURIComponent(brickId)}/ask?roomUrl=${encodeURIComponent(roomUrl)}`,
+            { method: "DELETE" }
+        );
+    }
+
     /** "Ask to draft": the bot server writes a text from the Brick's home instructions, as one reply of the asker's own. */
-    async draftRoomVisitText(brickId: string): Promise<unknown> {
-        const roomId = this.roomId;
+    async draftRoomVisitText(brickId: string, roomId: string): Promise<unknown> {
         if (!this.botServerUrl || !roomId) throw new Error("No Brick server");
         return await this.withDeadline(
             "The Brick server did not answer in time",

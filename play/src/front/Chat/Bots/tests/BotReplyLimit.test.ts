@@ -43,6 +43,8 @@ describe("replyLimitCardKind", () => {
         expect(replyLimitCardKind({ limit: "guest", who: "guest" })).toBe("guest");
         // The bot's guests used their shared replies: the guest still gets Sign in
         expect(replyLimitCardKind({ limit: "guests", who: "guest" })).toBe("guest");
+        // A room's Brick on a visit has no maker to ask
+        expect(replyLimitCardKind({ limit: "universe-ai", who: "visitor" })).toBe("visitor");
     });
 
     it("offers nothing but the time at the bot's own limit, whoever reached it", () => {

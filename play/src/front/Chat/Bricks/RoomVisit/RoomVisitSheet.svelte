@@ -4,6 +4,7 @@
     import { closeModal } from "svelte-modals";
     import LL from "../../../../i18n/i18n-svelte";
     import PageSwitch from "../../../external-modules/bots/components/page/PageSwitch.svelte";
+    import { replyLimitTime } from "../../Bots/BotReplyLimit";
     import { warningMessageStore } from "../../../Stores/ErrorStore";
     import BrickPicture from "../BrickPicture.svelte";
     import { keepFocusInside } from "../keepFocusInside";
@@ -17,8 +18,18 @@
      * Opened again while it is asked for or walking, it saves the changes.
      */
     export let isOpen: boolean;
-    export let brick: { id: string; name: string; look: string | null; home: { universe: string } };
+    export let brick: {
+        id: string;
+        name: string;
+        look: string | null;
+        home: { universe: string };
+        permit?: string | null;
+    };
     export let place: string;
+    /** The room the list was read for: what is read, saved and asked here is for it. */
+    export let roomUrl: string;
+    /** For the time said when this place cannot be asked again yet. */
+    export let language = "en-US";
     /** Only its words and settings: it is already asked for or walking. */
     export let saveOnly = false;
     /** The person manages Bricks in this world, so there is nobody else to say yes. */
@@ -36,20 +47,30 @@
     let draft: string | undefined;
     let draftProblem: "limit" | "nothing" | "failed" | undefined;
     let dismissed = false;
+    /** As it was read: what a yes already given was given to. */
+    let kept = { text: "", homeInstructions: false, orders: "nobody" as VisitOrders };
     onDestroy(() => (dismissed = true));
 
     $: words = $LL.chat.brick.roomVisit;
+    // Saving something the world's yes did not cover asks it again, so it is said before it is done
+    $: asksAgain =
+        brick.permit === "yes" &&
+        !hostsHere &&
+        ((text.trim() !== "" && text.trim() !== kept.text) ||
+            (homeInstructions && !kept.homeInstructions) ||
+            (orders === "walker" && kept.orders !== "walker"));
 
     async function load() {
         loading = true;
         failed = false;
-        const setup = await readVisitSetup(brick.id);
+        const setup = await readVisitSetup(brick.id, roomUrl);
         loading = false;
         if (!setup) {
             failed = true;
             return;
         }
         ({ text, homeInstructions, orders } = setup);
+        kept = setup;
     }
 
     function ask() {
@@ -57,7 +78,7 @@
         drafting = true;
         draft = undefined;
         draftProblem = undefined;
-        draftVisitText(brick.id)
+        draftVisitText(brick.id, roomUrl)
             .then((answer) => {
                 if ("text" in answer) draft = answer.text;
                 else draftProblem = answer.problem;
@@ -75,20 +96,28 @@
 
     /** Keeps what is written, then brings it (or asks). False when nothing could be kept, so the sheet stays. */
     async function keep(): Promise<boolean> {
-        if (!(await saveVisitSetup(brick.id, { text, homeInstructions, orders }))) {
+        const saved = await saveVisitSetup(brick.id, roomUrl, { text, homeInstructions, orders });
+        if (!saved) {
             warningMessageStore.addWarningMessage(words.saveFailed());
             return false;
         }
         if (saveOnly) {
             await loadRoomVisits();
+            if (saved.asked) warningMessageStore.addWarningMessage(words.askedAgain({ place }));
             return true;
         }
-        const outcome = await bringRoomBrick(brick.id);
-        if (outcome === "not_yet") {
+        const outcome = await bringRoomBrick(brick.id, roomUrl);
+        if (outcome.result === "not_yet") {
             warningMessageStore.addWarningMessage($LL.chat.brick.bringAlongNotYet({ name: brick.name }));
-        } else if (outcome === "off") {
+        } else if (outcome.result === "off") {
             warningMessageStore.addWarningMessage(words.isOff({ name: brick.name }));
-        } else if (outcome !== "visiting" && outcome !== "asked") {
+        } else if (outcome.result === "wait") {
+            warningMessageStore.addWarningMessage(
+                words.wait({ place, time: replyLimitTime(outcome.retryAt, language) })
+            );
+        } else if (outcome.result === "too_many") {
+            warningMessageStore.addWarningMessage(words.tooMany());
+        } else if (outcome.result !== "visiting" && outcome.result !== "asked") {
             // Someone else has it, or the place stopped taking visits: the row, read again, says which
             warningMessageStore.addWarningMessage(words.bringFailed({ name: brick.name }));
         }
@@ -99,8 +128,8 @@
         if (busy || loading || failed) return;
         busy = true;
         keep()
-            .then((kept) => {
-                if (kept && !dismissed && isOpen) closeModal();
+            .then((done) => {
+                if (done && !dismissed && isOpen) closeModal();
             })
             .catch((error) => console.error(error))
             .finally(() => {
@@ -220,6 +249,14 @@
                 </div>
 
                 <p class="rvs-note">{words.usage()}</p>
+                {#if !saveOnly}
+                    <p class="rvs-note">{words.ownGoes({ name: brick.name })}</p>
+                {/if}
+                {#if asksAgain}
+                    <p class="rvs-first" data-testid="roomVisitAsksAgain">
+                        <IconInfoCircle font-size="18" />{words.asksAgain({ place, name: brick.name })}
+                    </p>
+                {/if}
                 {#if !saveOnly && !hostsHere}
                     <p class="rvs-first"><IconInfoCircle font-size="18" />{words.yesFirst({ place })}</p>
                 {/if}

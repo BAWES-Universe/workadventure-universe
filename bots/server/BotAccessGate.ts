@@ -86,6 +86,11 @@ export class BotAccessGate {
         return { allowed: false, kind: 'refused', code: answer.code, line: refusalLine(action, botName, answer) };
     }
 
+    /** Drops what is remembered about this bot, so the next question about it is asked of Orbit again. */
+    forget(botId: string): void {
+        for (const key of this.answers.keys()) if (key.startsWith(`${botId}|`)) this.answers.delete(key);
+    }
+
     /** One question to Orbit at a time for the same person and bot: messages sent together share the answer. */
     private ask(key: string, botId: string, action: BotAccessAction, person: BotAccessPerson, roomUrl?: string): Promise<BotAccessAnswer> {
         const pending = this.asking.get(key);

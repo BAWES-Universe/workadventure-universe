@@ -1252,7 +1252,8 @@ export class BotAPI {
 
         // A Brick was just deleted, or taken back with Undo, on the Bricks page (game #1996). Orbit already decided it; this
         // only has every bot server read the Brick again now instead of within the minute, so a deleted Brick stops at
-        // once. Only the Brick's owner may say it, and only so often, so nobody can keep the bot server asking Orbit.
+        // once. Only the Brick's owner may say it, and only so often, so nobody can keep the bot server asking Orbit. A
+        // room's Brick on a visit is read again too: a host sent it home, or its manager changed what it brings.
         this.app.post('/api/bots/:botId/brick-changed', requireSession, (req: BotAPIRequest, res: Response) => {
             const { botId } = req.params;
             if (!/^[A-Za-z0-9_-]{1,64}$/.test(botId) || !req.sessionUserId) {
@@ -1264,6 +1265,10 @@ export class BotAPI {
                 return;
             }
             this.brickChanged?.(botId, req.sessionUserId);
+            // Never holds up, or fails, the answer
+            void Promise.resolve()
+                .then(() => this.botManager.recheckVisitor(botId))
+                .catch((error) => console.warn(`[BotAPI] Could not read visiting Brick ${botId} again:`, error instanceof Error ? error.message : error));
             res.status(204).end();
         });
 

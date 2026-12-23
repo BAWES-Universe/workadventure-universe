@@ -543,7 +543,11 @@ async function start() {
         const replies = dmReplies;
         if (replies) {
             // The stop is kept before the first try ends, so a shutdown meanwhile ends the retries too
-            const listening = listenForBrickChanges(botRegistry, (botId, ownerId) => void replies.forgetBrickOf(botId, ownerId));
+            const listening = listenForBrickChanges(botRegistry, (botId, ownerId) => {
+                void replies.forgetBrickOf(botId, ownerId);
+                // A room's Brick on a visit that stands on this server's map (#2005)
+                void botManager.recheckVisitor(botId).catch((error) => console.warn(`[BotServer] Could not read visiting Brick ${botId} again:`, error));
+            });
             stopBrickListening = listening.stop;
             await listening.firstTry;
         }

@@ -51,7 +51,7 @@ const game = vi.hoisted(() => ({
     getMyVoiceKeys: vi.fn<() => Promise<unknown>>(),
     getBotPermissions: vi.fn<(brickId: string) => Promise<unknown>>(),
     listRoomVisits: vi.fn<(roomUrl: string) => Promise<unknown>>(),
-    answerRoomVisit: vi.fn<(id: string, roomUrl: string, yes: boolean) => Promise<unknown>>(),
+    answerRoomVisit: vi.fn<(id: string, roomUrl: string, yes: boolean, version: string) => Promise<unknown>>(),
 }));
 const looks = vi.hoisted(() => {
     // A tiny store, made before the modules load: the WOKAs the game offers a bot
@@ -602,6 +602,7 @@ describe("the Bricks page (#1995)", () => {
             by: "Sara",
             text: "We bake.",
             settings: { homeInstructions: false, orders: "nobody" },
+            version: "v1",
         };
         const elsewhere = {
             id: "home-2",
@@ -619,21 +620,23 @@ describe("the Bricks page (#1995)", () => {
             game.listRoomVisits.mockResolvedValue({
                 place: { name: "Food Hall", takesVisits: true },
                 bricks: [elsewhere],
-                hosting: { asks: [hosted], visitors: [] },
+                hosting: { asks: [hosted], visitors: [], allowed: [{ ...hosted, id: "record-2" }] },
             });
             game.answerRoomVisit.mockResolvedValue({ state: "yes" });
             await open();
             const ask = byId("roomVisitAsk")?.textContent?.replace(/\s+/g, " ");
             expect(ask).toContain("From Mishmish Bakery");
-            expect(ask).toContain("Sara asked. Hala will walk with Sara.");
+            expect(ask).toContain("Sara asked. If you say yes, anyone who manages Hala can bring it.");
             expect(ask).toContain("We bake.");
             expect(ask).toContain("Nobody");
             expect(byId("roomVisitRow")?.textContent).toContain("Asked Food Hall. Waiting for their yes.");
             expect(byId("roomVisitBring")).toBeNull();
+            expect(byId("roomVisitCancelAsk")).not.toBeNull();
+            expect(byId("roomVisitWithdraw")).not.toBeNull();
 
             byId("roomVisitYes")?.click();
             await settle();
-            expect(game.answerRoomVisit).toHaveBeenCalledWith("record-1", ROOM, true);
+            expect(game.answerRoomVisit).toHaveBeenCalledWith("record-1", ROOM, true, "v1");
         });
     });
 

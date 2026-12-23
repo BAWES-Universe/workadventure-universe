@@ -133,6 +133,10 @@ describe('the access gate for a Brick in a room', () => {
         expect((await gate.check('brick-1', 'chat', person, 'Brick', ROOM_B)).allowed).toBe(false);
         expect((await gate.check('brick-1', 'chat', person, 'Brick', ROOM_A)).allowed).toBe(true);
         expect(checkBotAccess).toHaveBeenCalledTimes(2);
+        // Told the Brick changed, it asks again
+        gate.forget('brick-1');
+        await gate.check('brick-1', 'chat', person, 'Brick', ROOM_A);
+        expect(checkBotAccess).toHaveBeenCalledTimes(3);
     });
 });
 
@@ -443,6 +447,51 @@ describe('putting the Brick on the map', () => {
         orbit.answer = [visitingConfig('brick-2', ROOM_A)];
         expect(await botManager.syncVisitingBrick(ROOM_A, { uuid: KHALID }, undefined, false)).toEqual({ botId: null });
         expect(spawn).toHaveBeenCalledTimes(1);
+    });
+
+    const roomBrickConfig = (walker: string, orders: 'nobody' | 'walker' = 'nobody') => {
+        const config = visitingConfig('brick-1', ROOM_A, walker);
+        config.brick!.visiting = { ownerUuid: walker, ownerName: 'Sara', roomBrick: { from: 'Mishmish Bakery', orders } };
+        return config;
+    };
+
+    it('reads a visiting room Brick again at once when told it changed: new settings are taken, and one sent home leaves', async () => {
+        const { botManager, orbit, despawn, internals } = manager();
+        const forget = vi.spyOn((botManager as unknown as { accessGate: BotAccessGate }).accessGate, 'forget');
+        orbit.answer = [roomBrickConfig(KHALID)];
+        await botManager.syncVisitingBrick(ROOM_A, { uuid: KHALID }, AT);
+        orbit.answer = [roomBrickConfig(KHALID, 'walker')];
+        await botManager.recheckVisitor('brick-1');
+        expect(forget).toHaveBeenCalledWith('brick-1');
+        expect(internals.bots.get('brick-1')?.config.brick?.visiting?.roomBrick?.orders).toBe('walker');
+        expect(despawn).not.toHaveBeenCalled();
+        orbit.answer = [];
+        await botManager.recheckVisitor('brick-1');
+        expect(despawn).toHaveBeenCalledWith('brick-1');
+    });
+
+    it('asks nothing again about a Brick that is no visiting room Brick', async () => {
+        const { botManager, orbit } = manager();
+        orbit.answer = [visitingConfig('brick-1', ROOM_A)];
+        await botManager.syncVisitingBrick(ROOM_A, { uuid: KHALID }, AT);
+        const admin = (botManager as unknown as { adminApiService: { getVisitingBricks: ReturnType<typeof vi.fn> } }).adminApiService;
+        admin.getVisitingBricks.mockClear();
+        await botManager.recheckVisitor('brick-1');
+        await botManager.recheckVisitor('unknown');
+        expect(admin.getVisitingBricks).not.toHaveBeenCalled();
+    });
+
+    it('moves a room Brick another of its managers takes over to their side', async () => {
+        const { botManager, orbit, spawn, despawn } = manager();
+        orbit.answer = [roomBrickConfig(KHALID)];
+        await botManager.syncVisitingBrick(ROOM_A, { uuid: KHALID }, AT);
+        orbit.answer = [roomBrickConfig(NOURA)];
+        expect(await botManager.syncVisitingBrick(ROOM_A, { uuid: NOURA }, { x: 40, y: 50 })).toEqual({ botId: 'brick-1' });
+        expect(despawn).toHaveBeenCalledWith('brick-1');
+        expect(spawn).toHaveBeenCalledTimes(2);
+        const visitors = (botManager as unknown as { visitors: Map<string, unknown> }).visitors;
+        expect(visitors.has(KHALID)).toBe(false);
+        expect(visitors.has(NOURA)).toBe(true);
     });
 
     it('takes it off the map when the visit has ended', async () => {

@@ -4,9 +4,13 @@ import { botApiService } from "../../../external-modules/bots/services/BotApiSer
 import { readOwnPosition } from "../BrickVisitStore";
 import { parseRoomVisits, parseVisitSettings, type RoomVisits, type VisitSettings } from "./RoomVisit";
 
-/** What the Bricks page shows about room Bricks visiting. Undefined until Orbit answered, or when it can't be told. */
-const visits = writable<RoomVisits | undefined>(undefined);
-export const roomVisitsStore: Readable<RoomVisits | undefined> = { subscribe: visits.subscribe };
+/**
+ * What the Bricks page shows about room Bricks visiting, with the room it was read for: everything done from the page is
+ * done for that room, even if the person has walked on since. Undefined until Orbit answered, or when it can't be told.
+ */
+export type LoadedRoomVisits = RoomVisits & { roomUrl: string };
+const visits = writable<LoadedRoomVisits | undefined>(undefined);
+export const roomVisitsStore: Readable<LoadedRoomVisits | undefined> = { subscribe: visits.subscribe };
 
 /** Which read is the latest, so a slow one never puts an older answer back over a newer one. */
 let newest = 0;
@@ -21,7 +25,7 @@ export async function loadRoomVisits(): Promise<void> {
     }
     try {
         const answer = parseRoomVisits(await botApiService.listRoomVisits(roomUrl));
-        if (mine === newest) visits.set(answer);
+        if (mine === newest) visits.set(answer ? { ...answer, roomUrl } : undefined);
     } catch (error) {
         // A guest has no room Bricks, and an Orbit without them says not found: the page shows nothing about them
         console.warn("Could not read the room Bricks", error);
@@ -34,9 +38,7 @@ export interface VisitSetup extends VisitSettings {
 }
 
 /** What is written and set for this place. Undefined when it could not be read. */
-export async function readVisitSetup(brickId: string): Promise<VisitSetup | undefined> {
-    const roomUrl = botApiService.getRoomId();
-    if (!roomUrl) return undefined;
+export async function readVisitSetup(brickId: string, roomUrl: string): Promise<VisitSetup | undefined> {
     try {
         const answer = (await botApiService.getRoomVisitSetup(brickId, roomUrl)) as { text?: unknown } | null;
         if (typeof answer?.text !== "string") return undefined;
@@ -47,37 +49,50 @@ export async function readVisitSetup(brickId: string): Promise<VisitSetup | unde
     }
 }
 
-export async function saveVisitSetup(brickId: string, setup: VisitSetup): Promise<boolean> {
-    const roomUrl = botApiService.getRoomId();
-    if (!roomUrl) return false;
+/**
+ * Keeps what is written and set. `asked`: a world that had said yes is asked again because of it. A Brick standing now is
+ * read again at once. Undefined when it could not be saved.
+ */
+export async function saveVisitSetup(
+    brickId: string,
+    roomUrl: string,
+    setup: VisitSetup
+): Promise<{ asked: boolean } | undefined> {
     try {
-        await botApiService.saveRoomVisitSetup(brickId, roomUrl, setup);
-        return true;
+        const answer = (await botApiService.saveRoomVisitSetup(brickId, roomUrl, setup)) as {
+            recordId?: unknown;
+            asked?: unknown;
+        } | null;
+        if (typeof answer?.recordId === "string") await botApiService.tellBrickChanged(answer.recordId);
+        return { asked: answer?.asked === true };
     } catch (error) {
         console.warn("Could not save a visit's setup", error);
-        return false;
+        return undefined;
     }
 }
 
-/** What "Bring" ends in: it walks here, the place was asked, or why not. */
-export type BringRoomBrickOutcome = "visiting" | "not_yet" | "asked" | "out" | "off" | "not_taken" | "failed";
+/** What "Bring" ends in: it walks here, the place was asked, or why not (`wait` says until when). */
+export type BringRoomBrickOutcome =
+    | { result: "visiting" | "not_yet" | "asked" | "out" | "off" | "not_taken" | "too_many" | "failed" }
+    | { result: "wait"; retryAt: string };
 
-export async function bringRoomBrick(brickId: string): Promise<BringRoomBrickOutcome> {
-    const roomUrl = botApiService.getRoomId();
-    if (!roomUrl) return "failed";
+export async function bringRoomBrick(brickId: string, roomUrl: string): Promise<BringRoomBrickOutcome> {
     try {
         const answer = (await botApiService.startRoomVisit(brickId, roomUrl)) as { state?: unknown } | null;
         await loadRoomVisits();
-        if (answer?.state === "asked") return "asked";
-        if (answer?.state !== "visiting") return "failed";
+        if (answer?.state === "asked") return { result: "asked" };
+        if (answer?.state !== "visiting") return { result: "failed" };
         const present = await botApiService.syncVisitingBrick(readOwnPosition());
-        return present === true ? "visiting" : "not_yet";
+        return { result: present === true ? "visiting" : "not_yet" };
     } catch (error) {
-        const reason = (error as { reason?: unknown } | undefined)?.reason;
+        const { reason, retryAt } = (error ?? {}) as { reason?: unknown; retryAt?: unknown };
         await loadRoomVisits();
-        if (reason === "out" || reason === "off" || reason === "not_taken") return reason;
+        if (reason === "out" || reason === "off" || reason === "not_taken" || reason === "too_many") {
+            return { result: reason };
+        }
+        if (reason === "wait" && typeof retryAt === "string") return { result: "wait", retryAt };
         console.warn("Could not bring a room Brick", error);
-        return "failed";
+        return { result: "failed" };
     }
 }
 
@@ -95,16 +110,37 @@ export async function endRoomVisit(brickId: string): Promise<boolean> {
     }
 }
 
-/** A host's yes or no (no also sends a visitor home). False when it could not be said. */
-export async function answerRoomVisit(recordId: string, yes: boolean): Promise<boolean> {
-    const roomUrl = botApiService.getRoomId();
-    if (!roomUrl) return false;
+/** Takes back the ask waiting at this place. False when it could not be. */
+export async function cancelRoomVisitAsk(brickId: string, roomUrl: string): Promise<boolean> {
     try {
-        await botApiService.answerRoomVisit(recordId, roomUrl, yes);
+        await botApiService.cancelRoomVisitAsk(brickId, roomUrl);
         return true;
     } catch (error) {
-        console.warn("Could not answer a visiting Brick", error);
+        console.warn("Could not take back an ask to visit", error);
         return false;
+    } finally {
+        await loadRoomVisits();
+    }
+}
+
+/**
+ * A host's yes (for the version they were shown) or no (no also sends a visitor home, at once). `changed`: what they saw is
+ * no longer what is asked, and the list, read again, shows what is.
+ */
+export async function answerRoomVisit(
+    recordId: string,
+    roomUrl: string,
+    yes: boolean,
+    version: string
+): Promise<"done" | "changed" | "failed"> {
+    try {
+        await botApiService.answerRoomVisit(recordId, roomUrl, yes, version);
+        if (!yes) await botApiService.tellBrickChanged(recordId);
+        return "done";
+    } catch (error) {
+        if ((error as { reason?: unknown } | undefined)?.reason === "changed") return "changed";
+        console.warn("Could not answer a visiting Brick", error);
+        return "failed";
     } finally {
         await loadRoomVisits();
     }
@@ -113,9 +149,9 @@ export async function answerRoomVisit(recordId: string, yes: boolean): Promise<b
 /** "Ask to draft": the text, or why there is none (`limit` is the person's own reply limit). Nothing is saved. */
 export type VisitDraft = { text: string } | { problem: "limit" | "nothing" | "failed" };
 
-export async function draftVisitText(brickId: string): Promise<VisitDraft> {
+export async function draftVisitText(brickId: string, roomUrl: string): Promise<VisitDraft> {
     try {
-        const answer = (await botApiService.draftRoomVisitText(brickId)) as { text?: unknown } | null;
+        const answer = (await botApiService.draftRoomVisitText(brickId, roomUrl)) as { text?: unknown } | null;
         return typeof answer?.text === "string" && answer.text ? { text: answer.text } : { problem: "failed" };
     } catch (error) {
         const status = (error as { status?: number } | undefined)?.status;

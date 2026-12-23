@@ -636,6 +636,11 @@ const chat: DeepPartial<Translation["chat"]> = {
         unreadChats: "رسائل غير مقروءة",
     },
     brick: {
+        // A visit under way, on the Brick's page and the card on the map (#2005)
+        visitingPlace: "في زيارة {place} معك",
+        visiting: "في زيارة معك",
+        endVisit: "إنهاء الزيارة",
+        endVisitFailed: "تعذّر إنهاء الزيارة. حاول مرة أخرى.",
         roomVisit: {
             livesIn: "موطنه {room}",
             bring: "إحضار",
@@ -678,7 +683,7 @@ const chat: DeepPartial<Translation["chat"]> = {
             asksTitle: "طلبات الزيارة",
             visitingTitle: "في زيارة الآن",
             fromWith: "من {home} · في زيارة مع {name}",
-            askedBy: "الطلب من {by}، و{name} يرافق {by}.",
+            askedBy: "الطلب من {by}. إذا وافقت، يمكن لأي شخص يدير {name} إحضاره.",
             told: "ما طُلب منه أن يقوله هنا",
             toldNothing: "لم يُكتب شيء. لا يعرف إلا اسمه.",
             brings: "ما الذي يحضره أيضًا",
@@ -690,6 +695,18 @@ const chat: DeepPartial<Translation["chat"]> = {
             sendHome: "إعادته",
             copyLine: "هذه نسخة زائرة. لم تحضر أي ذاكرة أو تطبيقات من موطنها.",
             ordersLine: "لا يقبل طلبات أو حجوزات خارج موطنه.",
+            fromOnly: "من {home} · في زيارة",
+            notHere: "يرافقك، لكنه ليس في هذا المكان",
+            ownGoes: "يعود Brick الخاص بك إلى موطنه ما دام {name} يرافقك.",
+            asksAgain: "الحفظ يطلب موافقة {place} من جديد، ويغادر {name} حتى يوافقوا.",
+            askedAgain: "تم الحفظ. أُرسل الطلب إلى {place} من جديد.",
+            changed: "تغيّر بعد أن اطّلعت عليه. ألقِ نظرة أخرى.",
+            canVisitTitle: "يمكنه الزيارة",
+            withdraw: "سحب الموافقة",
+            cancelAsk: "إلغاء الطلب",
+            cancelFailed: "تعذّر الإلغاء. حاول مرة أخرى.",
+            wait: "رفضت {place}. يمكنك الطلب مرة أخرى بعد {time}.",
+            tooMany: "أرسلت أقصى عدد من الطلبات المسموح به في اليوم. حاول غدًا.",
         },
         // The card that asks before a paid start (the 17 Dec mock): a job of theirs is on record, so the new one waits for a tap or a typed yes
         newJobCard: {
