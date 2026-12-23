@@ -599,6 +599,24 @@ describe("a reply picked in one chat, when another chat is opened", () => {
         expect(replyShown(target)).toContain("words of $one");
     });
 
+    it("still ends the reply with the files after another box of the chat has opened", async () => {
+        const uploading = held<number[]>();
+        const room = chatA();
+        Object.assign(room, { sendFiles: () => uploading.promise });
+        const { box, target } = await openBox(room);
+        selectedChatMessageToReply.set(message("$one"));
+        await settle();
+        await attachAndSend(box, target);
+        uploading.resolve([1]);
+        await settle();
+        // The layout sliding between phone and desktop
+        await openBox(room);
+
+        await removeFailed(target);
+
+        expect(get(selectedChatMessageToReply)).toBeNull();
+    });
+
     it("does not keep in the draft the reply of failed files that went with the box", async () => {
         const uploading = held<number[]>();
         const room = chatA();

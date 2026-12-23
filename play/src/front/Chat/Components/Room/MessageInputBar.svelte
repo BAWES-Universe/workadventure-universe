@@ -1,4 +1,6 @@
 <script context="module" lang="ts">
+    import { selectedChatMessageToReply } from "../../Stores/ChatStore";
+
     // The chats that have a message box right now, one entry per box: there are two for one chat while the layout slides
     // between phone and desktop, and the box that goes must not take the reply from the one that stays.
     const openBoxes: string[] = [];
@@ -10,6 +12,13 @@
     const countUp = (counts: Map<string, number>, chat: string) => counts.set(chat, (counts.get(chat) ?? 0) + 1);
     // Chats that sent something since their draft was last written: the reply that draft still names is over
     const sentSinceSaved = new Set<string>();
+    // Every time a message is picked to reply to, also the same one again. Unlike `touches`, a box opening is not counted
+    let picks = 0;
+    // Kept for as long as the page: there is nothing to let go of
+    // eslint-disable-next-line svelte/no-ignored-unsubscribe
+    selectedChatMessageToReply.subscribe((picked) => {
+        if (picked) picks += 1;
+    });
 </script>
 
 <script lang="ts">
@@ -23,7 +32,6 @@
     import { analyticsClient } from "../../../Administration/AnalyticsClient";
     import type { ChatMessage, ChatRoom } from "../../Connection/ChatConnection";
     import type { ProximitySession } from "../../Connection/Proximity/ProximitySessions";
-    import { selectedChatMessageToReply } from "../../Stores/ChatStore";
     import LL from "../../../../i18n/i18n-svelte";
     import { GuestBrickChatRoom } from "../../Bricks/GuestBrickChatRoom";
     import { PendingBrickChatRoom } from "../../Bricks/PendingBrickChat";
@@ -181,9 +189,9 @@
         reportUploadFailure([failure], failed.length);
     }
 
-    // Files left to send again after the rest went with a reply, and the touches count as that reply was picked again: until
+    // Files left to send again after the rest went with a reply, and the pick that gave them that reply back: until
     // something else is picked, the reply ends with them (removed, or gone with this box)
-    let keptFilesReply: { ids: Set<string>; touches: number | undefined } | undefined;
+    let keptFilesReply: { ids: Set<string>; pick: number } | undefined;
 
     function keepReplyForFiles(
         kept: typeof files,
@@ -192,10 +200,9 @@
     ) {
         // Not once the box is gone: the files went with it, so there is nothing left to send again
         if (destroyed || !reply) return;
-        const before = touches.get(draftRoomId);
+        const before = picks;
         giveReplyBack(reply, sentAt);
-        const after = touches.get(draftRoomId);
-        if (after !== before) keptFilesReply = { ids: new Set(kept.map(({ id }) => id)), touches: after };
+        if (picks !== before) keptFilesReply = { ids: new Set(kept.map(({ id }) => id)), pick: picks };
     }
 
     /** One line: what wasn't sent, then the reason the user can act on. */
@@ -232,7 +239,7 @@
     let replyMessageId: string | null = null;
     // What had been sent when a draft's reply was taken up to be looked for
     let heldAtSends: number | undefined;
-    const replyCounts = () => ({ touches: touches.get(draftRoomId), sends: sends.get(draftRoomId) });
+    const replyCounts = () => ({ touches: touches.get(draftRoomId), sends: sends.get(draftRoomId), picks });
     // Drafts are kept per conversation.
     // - Saved rooms and DMs: in IndexedDB, as always, so they survive a reload.
     // - The proximity chat: in this tab's memory only (ComposerDraftStore), tied to the space it was written in,
@@ -701,8 +708,7 @@
         else if (typeof reply !== "string") {
             selectedChatMessageToReply.set(reply);
             // A retry of the kept files that failed altogether: the reply is still theirs
-            if (keptFilesReply && keptFilesReply.touches === sentAt.touches)
-                keptFilesReply.touches = touches.get(draftRoomId);
+            if (keptFilesReply && keptFilesReply.pick === sentAt.picks) keptFilesReply.pick = picks;
         } else restoreReply(reply).catch((error) => console.error(error));
     }
 
@@ -885,7 +891,7 @@
         // A reply picked again for files left to send goes with them, and they go with this box, unless a line stays
         const goesWithFiles =
             isEmptyMessage(draftText) &&
-            keptFilesReply?.touches === touches.get(draftRoomId) &&
+            keptFilesReply?.pick === picks &&
             files.some(({ id }) => keptFilesReply?.ids.has(id));
         const savedReply = stillHeld && !goesWithFiles ? replyMessageId : null;
         sentSinceSaved.delete(draftRoomId);
@@ -1125,7 +1131,7 @@
         files = files.filter((file) => file.id !== id);
         filesPreview = filesPreview.filter((filePreview) => filePreview.id !== id);
         if (keptFilesReply?.ids.delete(id) && keptFilesReply.ids.size === 0) {
-            if (keptFilesReply.touches === touches.get(draftRoomId)) unselectChatMessageToReply();
+            if (keptFilesReply.pick === picks) unselectChatMessageToReply();
             keptFilesReply = undefined;
         }
         if (failedFiles.has(id)) {
