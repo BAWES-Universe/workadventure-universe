@@ -44,6 +44,11 @@ describe('reading what a bot speaks with', () => {
         expect(asked).toMatchObject({ method: 'GET', url: '/api/bots/bot%201/voice/active', auth: 'Bearer service-token' });
     });
 
+    it('asks about the settings alone without using up a failed key\'s try', async () => {
+        await service.getVoiceActive('bot-1', 1000, { recheck: false });
+        expect(asked.url).toBe('/api/bots/bot-1/voice/active?recheck=0');
+    });
+
     it('is null for a bot Orbit does not know, and throws when Orbit cannot answer', async () => {
         answer = { status: 404, body: '{}' };
         expect(await service.getVoiceActive('bot-1', 1000)).toBeNull();

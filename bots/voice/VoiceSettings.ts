@@ -66,7 +66,8 @@ export type VoiceHealthReport =
 /** What the bot server asks of Orbit. `AdminApiService` is the real one; tests give a fake. */
 export interface VoiceOrbit {
     /** Null when Orbit does not know the bot. Throws when Orbit cannot be asked. */
-    getVoiceActive(botId: string, timeoutMs: number): Promise<VoiceActiveAnswer | null>;
+    /** `recheck: false` asks about the settings only: no turn speaks on the answer, so a Down key's try is not used up. */
+    getVoiceActive(botId: string, timeoutMs: number, options?: { recheck?: boolean }): Promise<VoiceActiveAnswer | null>;
     /** Null when the provider is not usable by this bot (Orbit answers 404 or 400). Throws when Orbit cannot be asked. */
     getVoiceCredentials(providerId: string, botId: string, timeoutMs: number, options?: { hello?: boolean }): Promise<VoiceCredentialsAnswer | null>;
     /** The server's voice limits, or null. Throws when Orbit cannot be asked. */
@@ -120,6 +121,10 @@ export type VoiceOutcome = { ok: true } | { ok: false; status?: number; rejected
 /** What the relay needs from this module. */
 export interface VoiceSettings {
     active(): Promise<ActiveVoice>;
+    /** Whether this bot checks who it is being talked to now. Unset when Orbit could not be asked. */
+    sideTalkCheck?(): Promise<boolean | undefined>;
+    /** What Orbit said last about that, or unset when it never did. */
+    lastSideTalkCheck?(): boolean | undefined;
     sessionSettings(active: SpeakingNow): Promise<SessionSettings | null>;
     report(providerId: string, part: ProviderPart, outcome: VoiceOutcome): void;
     /**
@@ -137,6 +142,7 @@ export class BotVoiceSettings implements VoiceSettings {
     private cached?: { value: ActiveVoice; at: number };
     private inflight?: Promise<ActiveVoice>;
     private limitsCache?: { value: Partial<VoiceLimits> | null; at: number };
+    private sideTalk?: { value: boolean; at: number };
 
     constructor(
         private readonly botId: string,
@@ -165,6 +171,23 @@ export class BotVoiceSettings implements VoiceSettings {
         return asking;
     }
 
+    lastSideTalkCheck(): boolean | undefined {
+        return this.sideTalk?.value;
+    }
+
+    /** Read for each spoken line in a group, on its own: asking for this must not use up the try a Down key is given. */
+    async sideTalkCheck(): Promise<boolean | undefined> {
+        if (this.sideTalk && this.now() - this.sideTalk.at < this.options.activeCacheMs) return this.sideTalk.value;
+        try {
+            const answer = await this.orbit.getVoiceActive(this.botId, this.options.timeoutMs, { recheck: false });
+            this.sideTalk = { value: answer?.sideTalkCheck === true, at: this.now() };
+            return this.sideTalk.value;
+        } catch (error) {
+            this.log(`voice: could not ask Orbit if the bot checks who it is talked to (${describe(error)})`);
+            return undefined;
+        }
+    }
+
     private async read(): Promise<{ value: ActiveVoice; keep: boolean }> {
         let answer: VoiceActiveAnswer | null;
         try {
@@ -174,8 +197,9 @@ export class BotVoiceSettings implements VoiceSettings {
             this.log(`voice: could not ask Orbit if the bot speaks (${describe(error)})`);
             return { value: { speaks: false, reason: 'orbit' }, keep: false };
         }
-        if (!answer) return { value: { speaks: false, reason: 'unknown-bot', sideTalkCheck: false }, keep: true };
-        const sideTalkCheck = answer.sideTalkCheck === true;
+        const sideTalkCheck = answer?.sideTalkCheck === true;
+        this.sideTalk = { value: sideTalkCheck, at: this.now() };
+        if (!answer) return { value: { speaks: false, reason: 'unknown-bot', sideTalkCheck }, keep: true };
         if (answer.speaks !== true) return { value: { speaks: false, reason: typeof answer.reason === 'string' && answer.reason ? answer.reason : 'off', sideTalkCheck }, keep: true };
         const profile = answer.profile;
         const recognition = profile?.recognition;

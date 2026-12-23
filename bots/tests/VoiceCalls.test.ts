@@ -603,6 +603,16 @@ describe('VoiceCalls: what a person says to the bot', () => {
         expect(t.calls.checkAddressed).not.toHaveBeenCalled();
     });
 
+    it('does not drop a line that is only waiting to hear whether to check when the speaker starts another', async () => {
+        const t = talking();
+        let answer!: (on: boolean) => void;
+        t.calls.sideTalkCheck = () => new Promise<boolean>((resolve) => { answer = resolve; });
+        t.say(final);
+        t.say({ type: 'user.speech_started', turnId: '1-2' });
+        answer(false);
+        await vi.waitFor(() => expect(t.calls.acceptSpoken(SPACE, 'room_7', '1-1', final.text)).toBe('new'));
+    });
+
     // M2: nobody else is here, so there is no side talk to tell apart and nothing leaves for the decision
     it('sends a line from someone alone with the bot without asking for any decision', () => {
         const t = setup();

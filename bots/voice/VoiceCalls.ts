@@ -64,6 +64,8 @@ interface SpeechCheck extends Call {
     turnId: string;
     speakerUuid: string;
     abort: AbortController;
+    /** The check of who the words are for is running. Only then does the speaker's next sentence take this one's place. */
+    asking?: boolean;
 }
 
 interface SpeechReview extends SpeechCheck {
@@ -117,6 +119,8 @@ const MAX_PEOPLE = 500;
 const MAX_SPOKEN = 200;
 /** How long an unanswered private review keeps the person's words in memory: then it is cleared, as if they had left. */
 export const REVIEW_TTL_MS = 10 * 60_000;
+/** How long a line of a bot that answers everything waits to hear whether that changed. */
+const SIDE_TALK_WAIT_MS = 1_000;
 /** Said by Orbit when no check is in use after all: the line goes on as if the bot did not check. A check that is down or late is not one of these. */
 const NO_DECISION = new Set<string>(['no_live_route', 'uncalibrated']);
 /** What is held for a session that is still waiting for Orbit's answer: the setup data of a few connections, no more. */
@@ -210,7 +214,7 @@ export class VoiceCalls {
     replyFacts?: (spaceName: string, personId: string) => Pick<AddressInput, 'askedQuestion' | 'secondsSinceReply'>;
     /** Whether this bot checks who a line spoken in a group is for: its maker's choice, read from Orbit. Without Orbit it does not. */
     sideTalkCheck: () => boolean | Promise<boolean> = () => (this.settings ? this.readSideTalkCheck() : false);
-    private lastSideTalkCheck = false;
+    private lastSideTalkCheck?: boolean;
     onAddressDecision?: (reason: AddressDecision['reason'] | 'standalone_stop' | 'alone' | 'not_checked' | 'access_denied' | 'cancelled') => void;
     /** Calls whose audio is connected both ways, and the rooms the bot is in: whether anyone can hear it now. */
     private readonly joined = new Map<string, number>();
@@ -1458,8 +1462,13 @@ export class VoiceCalls {
             }
             this.latest.set(key, { epoch: message.epoch, sequence });
         }
-        const pending = this.checking.get(key);
-        if (current && pending && pending.turnId !== message.turnId) this.cancelCheck(pending);
+        // A newer sentence takes the place of one still being checked. A line that is only waiting for access or the setting goes on: nothing
+        // about it is in doubt, and dropping it would lose words that used to be posted at once
+        if (current) {
+            for (const pending of this.checking.values()) {
+                if (pending.asking && pending.spaceName === spaceName && pending.participantId === to && pending.turnId !== message.turnId) this.cancelCheck(pending);
+            }
+        }
         // Someone is speaking to the bot: what it was about to say can wait, and what it is saying has been stopped by the worker
         if (current && message.type === 'user.speech_started') {
             this.lastSpeechAt.set(spaceName, performance.now());
@@ -1496,7 +1505,7 @@ export class VoiceCalls {
                 spaceName, participantId: to, sessionId: message.sessionId, epoch: message.epoch, turnId: message.turnId,
                 speakerUuid: this.roster.get(spaceName)!.get(to)!.uuid, abort: new AbortController(),
             };
-            this.checking.set(key, check);
+            this.checking.set(id, check);
             void this.decide(check, message, message.text, preview);
         } else {
             // Lost, or finished on a path that has since been replaced: offered back, never sent
@@ -1546,9 +1555,9 @@ export class VoiceCalls {
 
     private cancelCheck(check: SpeechCheck): void {
         const { spaceName, participantId, turnId } = check;
-        const key = callKey(spaceName, participantId);
-        if (this.checking.get(key) !== check) return;
-        this.checking.delete(key);
+        const id = spokenKey(spaceName, participantId, turnId);
+        if (this.checking.get(id) !== check) return;
+        this.checking.delete(id);
         check.abort.abort();
         this.onAddressDecision?.('cancelled');
         this.draft(spaceName, participantId, { turnId, state: 'cleared', text: '' });
@@ -1576,29 +1585,35 @@ export class VoiceCalls {
     }
 
     private async readSideTalkCheck(): Promise<boolean> {
-        try {
-            const active = await this.settings!.active();
-            if (active.sideTalkCheck !== undefined) this.lastSideTalkCheck = active.sideTalkCheck;
-        } catch {
-            // What Orbit said last still holds
-        }
-        return this.lastSideTalkCheck;
+        const settings = this.settings!;
+        const last = settings.lastSideTalkCheck?.() ?? this.lastSideTalkCheck;
+        const asked = (async () => (settings.sideTalkCheck ? settings.sideTalkCheck() : (await settings.active()).sideTalkCheck))().catch(() => undefined);
+        // A bot that answered everything a moment ago does not hold its lines for a slow Orbit
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const value = last === false
+            ? await Promise.race([asked, new Promise<undefined>((resolve) => { timer = setTimeout(() => resolve(undefined), SIDE_TALK_WAIT_MS); timer.unref?.(); })])
+            : await asked;
+        clearTimeout(timer);
+        if (value !== undefined) this.lastSideTalkCheck = value;
+        // What Orbit said last still holds when it can't be asked
+        return value ?? last ?? false;
     }
 
     /** Access and attention are checked again after each wait. An old result never completes a new turn. */
     private async decide(check: SpeechCheck, message: FinishedSpeech, text: string, preview: boolean): Promise<void> {
         const { spaceName, participantId: to, turnId } = check;
         const key = callKey(spaceName, to);
+        const id = spokenKey(spaceName, to, turnId);
         const group = this.inGroup(spaceName);
         const eligible = () => {
-            if (this.checking.get(key) !== check) return false;
+            if (this.checking.get(id) !== check) return false;
             if (this.currentSpeech(check) && (!this.hears || this.hears(spaceName, to, text))) return true;
             this.cancelCheck(check);
             return false;
         };
         const denied = () => {
-            if (this.checking.get(key) !== check) return;
-            this.checking.delete(key);
+            if (this.checking.get(id) !== check) return;
+            this.checking.delete(id);
             this.onAddressDecision?.('access_denied');
             this.draft(spaceName, to, { turnId, state: 'cleared', text: '' });
         };
@@ -1642,6 +1657,7 @@ export class VoiceCalls {
                     askedQuestion: facts?.askedQuestion ?? false, secondsSinceReply: facts?.secondsSinceReply ?? null,
                 };
                 let waited = false;
+                check.asking = true;
                 try {
                     const result = this.checkAddressed(input, check.abort.signal);
                     if (result instanceof Promise) {
@@ -1660,12 +1676,11 @@ export class VoiceCalls {
                     if (!eligible()) return;
                 }
             }
-            this.checking.delete(key);
+            this.checking.delete(id);
             this.onAddressDecision?.(stop ? 'standalone_stop' : !group ? 'alone' : !asks ? 'not_checked' : decision.reason);
             if (decision.outcome === 'clear') return this.notAddressed(spaceName, message, group);
             // Unsure, late or down never sends by itself: the speaker is asked. Only "there is no check in use" sends as before (NO_DECISION).
             if (decision.outcome === 'review' && !NO_DECISION.has(decision.reason)) {
-                const id = spokenKey(spaceName, to, turnId);
                 const timer = setTimeout(() => {
                     const old = this.dropReview(id);
                     if (!old) return;
