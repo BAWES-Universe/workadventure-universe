@@ -44,6 +44,8 @@ export async function join(page: Page, url: string, name: string): Promise<void>
 
 export async function inRoom(page: Page): Promise<void> {
     await expect(page.getByTestId("microphone-button")).toBeVisible({ timeout: 60_000 });
+    // The loading picture lies over the buttons until it has faded: a finger put down before that lands on it.
+    await expect(page.locator("#boot-splash")).toBeHidden();
 }
 
 /** A second player in its own browser context, with the same device settings as the test's project. */

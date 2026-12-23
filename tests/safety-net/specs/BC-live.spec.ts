@@ -89,7 +89,9 @@ test("BC-054 Go live: preview, You chip, mic/camera/screen buttons, mic and came
     await expect(page.getByTestId("broadcast-live-mic")).toHaveAttribute("aria-pressed", "true");
     await expect(page.getByTestId("microphone-button")).toHaveAttribute("data-state", "normal");
     await expect(panel(page).getByText("Mic on", { exact: true })).toBeVisible();
-    await expect(panel(page).locator("p.text-center")).toHaveText(/sees and hears you until you press End\.$/);
+    await expect(panel(page).locator("p.text-center")).toHaveText(
+        /sees and hears you until you press End\.\s+People looking into the room can see and hear it too\.$/
+    );
     await expect(page.getByTestId("broadcast-go-live")).toBeEnabled();
 });
 

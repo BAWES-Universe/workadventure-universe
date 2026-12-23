@@ -43,8 +43,8 @@ on:
 # cancel-in-progress MUST stay false: true could cancel a release between `git push origin
 # "$VERSION"` and `gh release create`, leaving a tag with no release behind it.
 concurrency:
-  # A build in one job tags nothing but its own branch, so it doesn't wait for the others.
-  group: ${{ github.workflow }}-${{ github.ref }}${{ inputs.service == 'all-in-one-job' && '-one-job' || '' }}
+  # A build in one job tags nothing but its own commit, so it doesn't wait for the others, nor for another of its kind.
+  group: ${{ github.workflow }}-${{ github.ref }}${{ inputs.service == 'all-in-one-job' && format('-{0}', github.run_id) || '' }}
   cancel-in-progress: false
 
 # Least privilege by default. Without a workflow-level block every job inherits the

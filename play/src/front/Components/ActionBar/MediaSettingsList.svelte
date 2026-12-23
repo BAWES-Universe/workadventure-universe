@@ -67,6 +67,10 @@
 
     $: streamFailed = $localStreamStore.type === "error";
 
+    // Both stay closed while nobody is near. Until one is opened, the list marks the one that will be.
+    $: cameraInUse = $usedCameraDeviceIdStore ?? $requestedCameraDeviceIdStore;
+    $: microphoneInUse = $usedMicrophoneDeviceIdStore ?? $requestedMicrophoneDeviceIdStore;
+
     function isInUse(
         device: MediaDeviceInfo,
         usedDeviceId: string | undefined,
@@ -170,8 +174,8 @@
                     <button
                         type="button"
                         class="device-row group min-h-10 mobile:min-h-12"
-                        class:selected={isInUse(camera, $usedCameraDeviceIdStore, $cameraListStore, streamFailed)}
-                        aria-pressed={isInUse(camera, $usedCameraDeviceIdStore, $cameraListStore, streamFailed)}
+                        class:selected={isInUse(camera, cameraInUse, $cameraListStore, streamFailed)}
+                        aria-pressed={isInUse(camera, cameraInUse, $cameraListStore, streamFailed)}
                         title={deviceName(camera, $LL.actionbar.camera.defaultDevice())}
                         on:click|stopPropagation|preventDefault={() => {
                             analyticsClient.selectCamera();
@@ -185,7 +189,7 @@
                         {#if $newDeviceTagsStore.has(camera.deviceId)}
                             <span class="new-tag u-count u-badge" data-new-device>{$LL.camera.newDevice.newTag()}</span>
                         {/if}
-                        {#if isInUse(camera, $usedCameraDeviceIdStore, $cameraListStore, streamFailed)}
+                        {#if isInUse(camera, cameraInUse, $cameraListStore, streamFailed)}
                             <IconCheck font-size="16" class="shrink-0 text-[#c4b5fd]" />
                         {/if}
                     </button>
@@ -217,18 +221,8 @@
                     <button
                         type="button"
                         class="device-row group min-h-10 mobile:min-h-12"
-                        class:selected={isInUse(
-                            microphone,
-                            $usedMicrophoneDeviceIdStore,
-                            $microphoneListStore,
-                            streamFailed
-                        )}
-                        aria-pressed={isInUse(
-                            microphone,
-                            $usedMicrophoneDeviceIdStore,
-                            $microphoneListStore,
-                            streamFailed
-                        )}
+                        class:selected={isInUse(microphone, microphoneInUse, $microphoneListStore, streamFailed)}
+                        aria-pressed={isInUse(microphone, microphoneInUse, $microphoneListStore, streamFailed)}
                         title={deviceName(microphone, $LL.actionbar.microphone.defaultDevice())}
                         on:click={() => {
                             analyticsClient.selectMicrophone();
@@ -242,7 +236,7 @@
                         {#if $newDeviceTagsStore.has(microphone.deviceId)}
                             <span class="new-tag u-count u-badge" data-new-device>{$LL.camera.newDevice.newTag()}</span>
                         {/if}
-                        {#if isInUse(microphone, $usedMicrophoneDeviceIdStore, $microphoneListStore, streamFailed)}
+                        {#if isInUse(microphone, microphoneInUse, $microphoneListStore, streamFailed)}
                             <IconCheck font-size="16" class="shrink-0 text-[#c4b5fd]" />
                         {/if}
                     </button>
