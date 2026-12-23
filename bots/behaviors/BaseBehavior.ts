@@ -2342,6 +2342,12 @@ export abstract class BaseBehavior {
         });
     }
 
+    /** Whether the answer that was running has ended, with no newer one started in its place. */
+    private answerEndedSince(senderId: number, generation: number): boolean {
+        const state = this.activeConversations.get(senderId);
+        return !!state && state.generation === generation && !state.isGenerating;
+    }
+
     /**
      * Handle a new chat message when the bot is already mid-stream for this player.
      * Returns 'proceed' | 'queued' | 'cancelled'.
@@ -2388,9 +2394,12 @@ export abstract class BaseBehavior {
         try {
             result = await this.classifyInterruption(currentTask, originalMessage, senderId, wordless);
         } catch {
+            // The answer finished while we waited: nothing would pick this line up from the queue, so it is answered now
+            if (this.answerEndedSince(senderId, interruptedGen)) return 'proceed';
             await this.enqueueMessage(senderId, originalMessage, augmentedMessage, url, mediaType, mimeType, galleryUrls, undefined, wordless || isQuiet(state), heardAt, heard, held);
             return 'queued';
         }
+        if (result.action !== 'cancel' && this.answerEndedSince(senderId, interruptedGen)) return 'proceed';
 
         // Guard against the generation advancing during the classifyInterruption await
         const currentState = this.activeConversations.get(senderId);

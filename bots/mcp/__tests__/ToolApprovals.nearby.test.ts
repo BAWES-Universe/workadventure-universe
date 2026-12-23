@@ -281,6 +281,17 @@ describe('the card in a bubble', () => {
         expect([...audiences.values()]).toEqual(['alone']);
     });
 
+    it('asked in front of everyone and again by typing while alone, ends for that person alone, also after a restart', async () => {
+        const audiences = new Map<string, string>();
+        s = setup({ write: fits, audiences });
+        await proposeSaid(input());
+        await typedAlone(() => s.approvals.propose(input()));
+        expect([...audiences.values()]).toEqual(['typed']);
+        const saidFor = linesSaidFor();
+        await decline();
+        expect(saidFor).toEqual([7]);
+    });
+
     it('asked in a held turn, is its person\'s alone without being told so', async () => {
         await inTurn({ playerId: 7, spaceName: SPACE }, () => proposeSaid(input()));
         await s.approvals.handleTap('b1', SPACE, KHALID, tap('act_1', 1, { action: 'decide', option: 'decline' }));

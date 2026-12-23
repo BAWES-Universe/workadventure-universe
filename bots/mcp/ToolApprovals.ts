@@ -397,6 +397,14 @@ export class ToolApprovals {
                 // typed turn that asks again may be the model repeating what was said, which cannot be told apart here
                 if (input.spoken) sameCard.spoken = true;
                 if (this.askedAlone(input)) await this.madeAlone(sameCard);
+                else {
+                    // Asked for again by typing while alone with the Brick: how it ends is for that person only from now on
+                    const typedAgain = privateTurn();
+                    if (nearby && !task && !sameCard.alone && typedAgain?.typed && typedAgain.playerId === person.playerId) {
+                        sameCard.typedTo = typedAgain;
+                        await this.keepAudience(sameCard.facts.action.id, 'typed');
+                    }
+                }
                 // The same call asked twice can get different checks: when this one could not finish its check, the waiting card says so too
                 if (decision.workflowUnchecked && !decision.coversWorkflows && !this.dispatching.has(sameCard.facts.action.id) && sameCard.waiting && !sameCard.closing && !sameCard.facts.lines.some((line) => line.text === WORKFLOW_UNCHECKED_LINE)) {
                     sameCard.facts = { ...sameCard.facts, lines: withWorkflowLine(sameCard.facts.lines, false, true) };

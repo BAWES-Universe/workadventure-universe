@@ -393,6 +393,42 @@ describe('a line typed with others there, while the answer under way is private'
     });
 });
 
+describe('a line typed while the answer ends before the line is classified', () => {
+    const line = (text: string) => ({
+        $case: 'publicEvent',
+        publicEvent: {
+            spaceName: SPACE,
+            senderUserId: KHALID.spaceUserId,
+            spaceEvent: { event: { $case: 'spaceMessage', spaceMessage: { message: text, name: KHALID.name } } },
+        },
+    });
+    const queue = (t: Awaited<ReturnType<typeof setup>>) =>
+        (t.behavior as unknown as { activeConversations: Map<number, { messageQueue: unknown[] }> }).activeConversations.get(7)?.messageQueue ?? [];
+
+    it.each(['queue', 'answer', 'update', 'fails'].flatMap((action) => [[action, 'public'], [action, 'private']]))('is answered now instead of waiting in a queue nobody empties ("%s", %s answer)', async (action, answer) => {
+        const t = await setup();
+        if (answer === 'private') await t.leave(SARA);
+        await t.receive(line('@Nora what is my code'));
+        await settled();
+        if (answer === 'private') await t.receive({ $case: 'addSpaceUserMessage', addSpaceUserMessage: { spaceName: SPACE, user: SARA } });
+        let classified: () => void = () => {};
+        t.ai.quickClassify.mockReturnValueOnce(
+            new Promise((resolve, reject) => (classified = () => (action === 'fails' ? reject(new Error('down')) : resolve({ action, message: 'later' }))))
+        );
+        await t.receive(line('@Nora when is the demo?'));
+        await settled();
+        t.model.write!();
+        await settled();
+        t.send.mockClear();
+        classified();
+        await settled();
+        expect(queue(t)).toEqual([]);
+        t.model.write!();
+        await settled();
+        expect(t.said().length).toBeGreaterThan(0);
+    });
+});
+
 describe('a held turn whose holder stepped out while the bot was thinking', () => {
     it('sends nothing: no answer to the bubble, nothing spoken', async () => {
         const t = await setup();
