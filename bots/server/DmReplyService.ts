@@ -673,9 +673,11 @@ export class DmReplyService extends BaseBehavior {
             // A line the system wrote (a card they tapped, an App they connected) is no order of theirs: nothing on the computer starts from it
             turnMemory.dmSystemTurn = !!hooks.note;
             // Their own typed words, kept apart for the order check: it is given no file, page or forwarded text
-            const typed = hooks.note ? '' : typedByThem(text);
-            if (typed && !alreadyKept) turnMemory.dmSaid = [...(turnMemory.dmSaid ?? []), typed].slice(-SAID_KEPT);
-            else if (typed && !turnMemory.dmSaid?.length) turnMemory.dmSaid = [typed];
+            // A message with nothing typed (a file or a forwarded note alone) is kept as empty: an older order is never taken for this one
+            if (!hooks.note) {
+                const typed = typedByThem(text);
+                if (!alreadyKept || !turnMemory.dmSaid?.length) turnMemory.dmSaid = [...(turnMemory.dmSaid ?? []), typed].slice(-SAID_KEPT);
+            }
             // A message tried again after a failed answer kept its files the first time: their ids are in its line
             turnMemory.dmFiles = uploads.length && !hooks.note ? { count: uploads.length, ids: filesKept ?? Promise.resolve(fileIdsInNotes(lastSaid?.message ?? '', uploads.length)) } : undefined;
             // They tapped "Start a new job" (finding 6): this turn starts that job afresh, so carrying one on is not offered in

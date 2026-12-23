@@ -18,7 +18,7 @@
  */
 import { attachedIds, fileRefs, FILES_ARG, type MessageFiles } from './ComputerFiles';
 import type { OrderCheck } from './ComputerOrderCheck';
-import { FILE_NOT_ARRIVED_NOTE, NOT_ASKED_NOTE } from './ComputerTools';
+import { FILE_NOT_ARRIVED_NOTE, NOT_ASKED_NOTE, NOT_CHECKED_NOTE } from './ComputerTools';
 import { randomUUID } from 'node:crypto';
 import { v5 as uuidv5 } from 'uuid';
 import type { ComputerControlAnswer, ComputerControlAsk, ComputerControlJob, ComputerControlView, AdminApiService } from '../server/AdminApiService';
@@ -728,7 +728,11 @@ async function control(name: string, args: Record<string, unknown>, context: Com
             if ((context.attached?.count ?? 0) > sentNow.length) return { done: false, note: FILE_NOT_ARRIVED_NOTE };
             const wanted = [...new Set([...sentNow, ...fileRefs(args.files)])];
             const file = wanted[0];
-            if (file && context.asked && !(await context.asked({ job: job.title, details: message, files: [file] }).catch(() => false))) return { done: false, note: NOT_ASKED_NOTE };
+            // Every message to a job is held against their words, with a file or without: the job may already hold their files
+            if (context.asked) {
+                const answered = await context.asked({ job: job.title, details: message, files: file ? [file] : [], toRunningJob: { waitingFor: job.waitingFor ?? null } }).catch(() => 'unchecked' as const);
+                if (answered !== 'yes') return { done: false, note: answered === 'no' ? NOT_ASKED_NOTE : NOT_CHECKED_NOTE };
+            }
             return once(context, noteKey(job.id, message, args), async () => {
                 const answer = await acting({ action: 'note', jobId: job.id, text: message, ...(file ? { files: [{ ref: file }] } : {}) }, file ? `${message}|${file}` : message);
                 if (!answer.ok) return refused(reasonOf(answer), job, view);

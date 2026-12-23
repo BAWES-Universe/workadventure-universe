@@ -138,7 +138,7 @@ const sentrySetSpan: ((scope: any, span: any) => void) | undefined =
 import { captureAiGeneration, captureAiTrace, flushPostHog } from './PostHogClient';
 import { priceCall } from './pricing/costing';
 import { UsageLedger, priceMetadata, type TurnCost } from './pricing/ledger';
-import { ORDER_CHECK_SYSTEM, fileNamesInNotes, orderCheckPrompt, orderWasAsked, type OrderCheck } from './ComputerOrderCheck';
+import { ORDER_CHECK_SYSTEM, orderAnswer, orderCheckPrompt, type OrderAnswer, type OrderCheck } from './ComputerOrderCheck';
 import { attachedIds } from './ComputerFiles';
 import { buildRecentFilesLine, buildSystemPromptWithEnds, visitingRule } from './systemPrompt';
 import type { FileStore, MadeWith } from '../services/ChatFiles';
@@ -2963,7 +2963,7 @@ export class AIService {
                                 }
                             }
                             // Before anything starts on their computer, or takes a chat file to it, their own words are asked (see `orderCheck`)
-                            if (botId && playerId !== undefined) computerTurn.asked = this.orderCheck({ botId, playerId, config, ledger, signal: abortSignal });
+                            if (botId && playerId !== undefined) computerTurn.asked = this.orderCheck({ botId, playerId, config, ledger, admin: adminApiService || this.adminApiService, signal: abortSignal });
                             const toolResults = await this.executeToolCalls(pendingToolCalls, botClient, adminApiService || this.adminApiService, toolServerMap, playerUuid, spaceName, botId, playerId, abortSignal, toolTimeoutSeconds ?? botClient?.getFullConfig()?.toolTimeoutSeconds, replyCutOff, (resolved as { source?: string }).source, turnMedia, present, !!taskSettings, forOthers, options?.onlyForThem === true, reviewedApps, channel, (resolved as { vision?: ResolvedVision }).vision, reportTurn, {
                                 // A note to the Universe team says which of these steps it is about and how it ended (recorded as the round ends)
                                 apps: toolServerMap,
@@ -5232,37 +5232,66 @@ ${toolsOffClosing()}`;
     /** Runs use_computer for the person in this direct message. Orbit starts the job and only for the Brick's owner. */
     /**
      * The order check (`ComputerOrderCheck`) for this reply: a small call to the AI the reply runs on, given only their side of the chat and what is about to be done. Its cost is
-     * part of this reply's. Anything but a clear yes, a failure included, is a no.
+     * part of this reply's. A call that fails is tried once more; with no answer nothing goes, and it is said that it could not be checked.
      */
-    private orderCheck(where: { botId: string; playerId: number; config: AIProviderConfig; ledger: UsageLedger; signal?: AbortSignal }): OrderCheck {
+    private orderCheck(where: { botId: string; playerId: number; config: AIProviderConfig; ledger: UsageLedger; admin?: AdminApiService; signal?: AbortSignal }): OrderCheck {
         return async (order) => {
             const memory = this.conversationMemory?.getMemory(where.botId, where.playerId);
             const said = memory?.dmSaid ?? [];
-            if (!said.length) return false;
+            const latest = said.at(-1) ?? '';
+            // They typed nothing with this message: there is no order in it
+            if (!latest) return 'no';
             const history = memory?.conversationHistory ?? [];
-            const latest = history.map((line) => line.sender).lastIndexOf('person');
-            const before = history.slice(0, latest < 0 ? history.length : latest).filter((line) => line.sender !== 'person').at(-1)?.message;
+            const answering = history.map((line) => line.sender).lastIndexOf('person');
+            const before = history.slice(0, answering < 0 ? history.length : answering).filter((line) => line.sender !== 'person').at(-1)?.message;
             const attached = await attachedIds(memory?.dmFiles);
-            const prompt = orderCheckPrompt({ said, ...(before ? { before } : {}), names: fileNamesInNotes(history.map((line) => line.message)), attached }, order);
-            const controller = new AbortController();
-            const stop = (): void => controller.abort();
-            where.signal?.addEventListener('abort', stop, { once: true });
-            const timer = setTimeout(stop, ORDER_CHECK_TIMEOUT_MS);
-            const sentAt = new Date();
-            try {
-                const provider = this.providerRegistry.getOrCreateProvider(where.config);
-                if (!provider) return false;
-                const response = await provider.generate(ORDER_CHECK_SYSTEM, prompt, where.config, undefined, controller.signal);
-                where.ledger.add(priceMetadata(where.config, { tokensUsed: response.tokensUsed, ...(response.usage ?? {}), error: response.error }, sentAt));
-                return !response.error && orderWasAsked(response.content ?? '');
-            } catch (error) {
-                console.warn('[AIService] The order check did not answer:', error instanceof Error ? error.message : error);
-                return false;
-            } finally {
-                clearTimeout(timer);
-                where.signal?.removeEventListener('abort', stop);
+            const prompt = orderCheckPrompt({ latest, earlier: said.slice(0, -1).filter(Boolean), ...(before ? { before } : {}), names: await this.orderFileNames(where, order.files), attached }, order);
+            for (let attempt = 0; attempt < 2 && !where.signal?.aborted; attempt++) {
+                const answer = await this.askOrderCheck(prompt, where);
+                if (answer !== 'unchecked') return answer;
             }
+            return 'unchecked';
         };
+    }
+
+    /** The names of the files that would go, from Orbit's record of them: a line in the chat that looks like a file note names nothing. */
+    private async orderFileNames(where: { botId: string; playerId: number; admin?: AdminApiService }, refs: readonly string[]): Promise<Map<string, string>> {
+        const names = new Map<string, string>();
+        const admin = where.admin ?? this.adminApiService;
+        const who = refs.length ? this.chatCallFor(where.botId, where.playerId, undefined, undefined) : null;
+        if (!admin || !who) return names;
+        await Promise.all(
+            refs.map(async (ref) => {
+                try {
+                    const { file } = await admin.getBotFile({ botId: where.botId, ...who }, ref);
+                    names.set(ref, file.name);
+                } catch {
+                    // Left as its id: the check then knows only that a file goes
+                }
+            })
+        );
+        return names;
+    }
+
+    private async askOrderCheck(prompt: string, where: { config: AIProviderConfig; ledger: UsageLedger; signal?: AbortSignal }): Promise<OrderAnswer> {
+        const controller = new AbortController();
+        const stop = (): void => controller.abort();
+        where.signal?.addEventListener('abort', stop, { once: true });
+        const timer = setTimeout(stop, ORDER_CHECK_TIMEOUT_MS);
+        const sentAt = new Date();
+        try {
+            const provider = this.providerRegistry.getOrCreateProvider(where.config);
+            if (!provider) return 'unchecked';
+            const response = await provider.generate(ORDER_CHECK_SYSTEM, prompt, where.config, undefined, controller.signal);
+            where.ledger.add(priceMetadata(where.config, { tokensUsed: response.tokensUsed, ...(response.usage ?? {}), error: response.error }, sentAt));
+            return response.error ? 'unchecked' : orderAnswer(response.content ?? '');
+        } catch (error) {
+            console.warn('[AIService] The order check did not answer:', error instanceof Error ? error.message : error);
+            return 'unchecked';
+        } finally {
+            clearTimeout(timer);
+            where.signal?.removeEventListener('abort', stop);
+        }
     }
 
     private async runComputerToolCall(args: Record<string, unknown>, where: { adminApiService?: AdminApiService; botId?: string; playerId?: number; apps?: string[]; reviewed?: ReadonlySet<string>; asked?: OrderCheck }): Promise<Record<string, unknown>> {
@@ -5284,7 +5313,7 @@ ${toolsOffClosing()}`;
             // A reply to a message of theirs starts only what they asked for: each start is held against their own words, and a second job must be separate work
             ...(memory?.dmEventId ? { oneJob: true as const } : {}),
             // A tap on “Start a new job” is their order as it stands: the card fixed which job
-            ...(memory?.dmEventId && !memory.newJobAsked ? { asked: where.asked ?? (async () => false) } : {}),
+            ...(memory?.dmEventId && !memory.newJobAsked ? { asked: where.asked ?? (async () => 'unchecked' as const) } : {}),
             // The inbound event this reply answers: a start made for it has a key made from it, so the same event delivered again makes no second job
             ...(memory?.dmRoomId && memory.dmEventId ? { inbound: { roomId: memory.dmRoomId, eventId: memory.dmEventId, ...(memory.dmEventTs !== undefined ? { ts: memory.dmEventTs } : {}) } } : {}),
             apps: where.apps,
@@ -5323,7 +5352,7 @@ ${toolsOffClosing()}`;
             ...(memory.dmEventId ? { inbound: { eventId: memory.dmEventId } } : {}),
             // A file attached to this message goes into the job it tells, once their own words are found to ask for it
             ...(memory.dmFiles ? { attached: memory.dmFiles } : {}),
-            ...(memory.dmEventId ? { asked: where.asked ?? (async () => false) } : {}),
+            ...(memory.dmEventId ? { asked: where.asked ?? (async () => 'unchecked' as const) } : {}),
             // The jobs that ended lately, so the jobs list never reads a finished job as "no job" (the Brick chat audit, 26 Nov)
             ...(admin.computerState ? { jobsNow: async () => (await admin.computerState(where.botId!, userId)).jobs ?? null } : {}),
         });

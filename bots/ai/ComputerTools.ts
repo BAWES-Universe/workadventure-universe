@@ -378,6 +378,8 @@ export const MADE_SLOT = '\u0000made';
 
 /** Said when the check does not find the order in their own words: the Brick asks, and starts on their answer. */
 export const NOT_ASKED_NOTE = 'Nothing was started or passed on: what they typed does not clearly ask for this. Ask them one short question that names the job, and the file if one goes with it, and do it only after they answer. Never say it was done.';
+/** The check itself gave no answer: their words are not to blame. */
+export const NOT_CHECKED_NOTE = 'Nothing was started or passed on: it could not be checked just now. Say exactly that in one short line, that their message was fine, and that you will do it if they say go. Never say it was done.';
 /** A file they just sent that the computer cannot be given yet. */
 export const FILE_NOT_ARRIVED_NOTE = 'Nothing was started or passed on: the file they just sent is not ready for the computer. Say so in one short line and ask them to send the message with the file again.';
 /** The `try_again` of this turn that is still reading the ended jobs, as a promise that settles when it is over (none: undefined, so a call with nothing to wait for does not yield). A call that begins beside it decides only after it has settled. */
@@ -864,9 +866,11 @@ export async function runComputerTool(args: Record<string, unknown>, context: Co
             if (!firstWords) return { started: false, unknown: true, note: COULD_NOT_CHECK_NOTE };
             // Before any new paid send, the model's words are held against theirs. Words already sent once were checked then. (It waits before the guards below, so they cover it)
             if (context.asked && !priorSend) {
-                const yes = await context.asked({ job: firstWords.title, ...(firstWords.brief ? { details: firstWords.brief } : {}), files: firstWords.files ?? [], ...(alreadyMade ? { already: alreadyMade } : {}) }).catch(() => false);
-                if (!yes) {
+                const also = firstWords.plan ? [firstWords.plan.app, firstWords.plan.appCannot].filter(Boolean).join(': ') : '';
+                const answer = await context.asked({ job: firstWords.title, ...(firstWords.brief ? { details: firstWords.brief } : {}), ...(also ? { also } : {}), files: firstWords.files ?? [], ...(alreadyMade ? { already: alreadyMade } : {}) }).catch(() => 'unchecked' as const);
+                if (answer !== 'yes') {
                     await dropKey();
+                    if (answer === 'unchecked') return { started: false, success: false, note: NOT_CHECKED_NOTE };
                     return alreadyMade ? secondRefused() : { started: false, success: false, note: NOT_ASKED_NOTE };
                 }
             }
