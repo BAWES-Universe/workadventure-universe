@@ -191,4 +191,43 @@ describe("a map file written by another writer", () => {
         expect(inMemory()).toEqual({ peer: chair(1) });
         expect(fileSystem.writeStringAsFile).not.toHaveBeenCalled();
     });
+
+    it("confirms a recovery check on a store without conditional writes", async () => {
+        const read = vi.spyOn(fileSystem, "readFileAsString").mockImplementation(() => Promise.resolve(stored ?? ""));
+        await mapsManager.getOrLoadGameMap(key);
+        otherWriter({ entities: { peer: chair(1) } });
+
+        await mapsManager.confirmWithStore(key);
+        expect(inMemory()).toEqual({ peer: chair(1) });
+
+        read.mockRejectedValue(new Error("store unavailable"));
+        await expect(mapsManager.confirmWithStore(key)).rejects.toThrow("store unavailable");
+    });
+
+    it("shares one later read among the recovery checks that arrive during one", async () => {
+        await mapsManager.getOrLoadGameMap(key);
+        let release!: () => void;
+        const held = new Promise<void>((resolve) => {
+            release = resolve;
+        });
+        const read = vi.spyOn(fileSystem, "readFileAsString").mockImplementationOnce(async () => {
+            const before = stored ?? "";
+            await held;
+            return before;
+        });
+        read.mockClear();
+        const first = mapsManager.confirmWithStore(key);
+        await vi.advanceTimersByTimeAsync(0);
+        otherWriter({ entities: { peer: chair(1) } });
+        const later = [1, 2, 3, 4, 5].map(() => mapsManager.confirmWithStore(key));
+        await vi.advanceTimersByTimeAsync(0);
+        expect(read).toHaveBeenCalledTimes(1);
+
+        release();
+        await Promise.all([first, ...later]);
+
+        // The held read, then one shared comparison: a look without the lock and the read under it.
+        expect(read).toHaveBeenCalledTimes(3);
+        expect(inMemory()).toEqual({ peer: chair(1) });
+    });
 });

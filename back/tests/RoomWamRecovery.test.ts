@@ -27,6 +27,8 @@ type Sync = (
     callback?: SyncCallback
 ) => EventEmitter;
 const sync = vi.fn<Sync>();
+type Edit = (request: unknown, done: (error: null, result: unknown) => void) => void;
+const edit = vi.fn<Edit>();
 function syncReply(
     result: EditMapCommandsArrayMessage | Error = { editMapCommands: [] },
     confirmation?: string | null
@@ -53,6 +55,7 @@ vi.mock("@sentry/node", async (importOriginal) => ({
 vi.mock("../src/Services/MapStorageClient", () => ({
     getMapStorageClient: () => ({
         handleUpdateMapToNewestMessage: sync,
+        handleEditMapCommandWithKeyMessage: edit,
         handleClearAfterUpload: (_request: unknown, done: (error: Error | null) => void) => done(null),
     }),
 }));
@@ -507,6 +510,96 @@ describe("GameRoom after a map-storage restart", () => {
         await vi.waitFor(() => expect(refusedSpaces()).toBe(0));
         expect((await room.getAreaSpacePolicyFor(visitor)).refusedAreaSpaces).toEqual([]);
         socketManager.leaveRoom(room, visitor);
+    });
+
+    it("publishes the confirmed snapshot, not an older copy served at the ordinary address", async () => {
+        const manager = new SocketManager();
+        vi.spyOn(adminApi, "fetchMapDetails").mockResolvedValueOnce(bare).mockResolvedValue(restored);
+        const staff = { id: "access", type: "restrictedRightsPropertyData", readTags: ["staff"], writeTags: [] };
+        const meeting = { id: "call", type: "livekitRoomProperty", roomName: "Office" };
+        const open = { ...wam, areas: [{ ...wam.areas[0], properties: [meeting] }] } as WAMFileFormat;
+        const closed = { ...wam, areas: [{ ...wam.areas[0], properties: [meeting, staff] }] } as WAMFileFormat;
+        // The first read and the confirmed ones see the restriction. Another instance's resident copy does not.
+        vi.spyOn(mapFetcher, "fetchWamFile")
+            .mockResolvedValueOnce(closed)
+            .mockImplementation((url) => Promise.resolve(url.includes("_wamRetry") ? closed : open));
+        const room = await manager.getOrCreateRoom(roomId);
+        await manager.getOrCreateRoom(roomId);
+        const player = { uuid: "visitor", canEdit: false, tags: [] };
+        expect(room.wamUrl).toBe(restored.wamUrl);
+        expect((await room.getAreaSpacePolicyFor(player)).refusedAreaSpaces).toHaveLength(1);
+    });
+
+    it("keeps the confirmed snapshot when the look for a later write fails", async () => {
+        vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        const manager = new SocketManager();
+        vi.spyOn(adminApi, "fetchMapDetails").mockResolvedValueOnce(bare).mockResolvedValue(restored);
+        vi.spyOn(mapFetcher, "fetchWamFile")
+            .mockResolvedValueOnce(wam)
+            .mockResolvedValueOnce(wam)
+            .mockRejectedValue(new Error("503"));
+        const room = await manager.getOrCreateRoom(roomId);
+        const refresh = vi.spyOn(room, "sendRefreshRoomMessageToUsers");
+        await manager.getOrCreateRoom(roomId);
+        expect(room.wamUrl).toBe(restored.wamUrl);
+        expect(refresh).toHaveBeenCalledOnce();
+        const player = { uuid: "visitor", canEdit: false, tags: [] };
+        expect((await room.getAreaSpacePolicyFor(player)).areaSpacesUnknown).toBe(false);
+    });
+
+    it("takes the broadcast settings from a replaced file, unless the room changed them since", async () => {
+        const id = roomId + "-megaphone";
+        vi.spyOn(adminApi, "fetchMapDetails").mockResolvedValue(restored);
+        const read = vi.spyOn(mapFetcher, "fetchWamFile").mockResolvedValue(wam);
+        const room = await socketManager.getOrCreateRoom(id);
+        const user = await room.join(
+            { write: vi.fn(), writable: true } as unknown as UserSocket,
+            JoinRoomMessage.fromPartial({ roomId: id, userUuid: "resident", positionMessage: { x: 32, y: 32 } })
+        );
+        const notice = () =>
+            roomManager.handleMapStorageUploadMapDetected({ request: { wamUrl: restored.wamUrl } } as Parameters<
+                typeof roomManager.handleMapStorageUploadMapDetected
+            >[0]);
+
+        const replaced: WAMFileFormat = { ...wam, settings: { megaphone: { enabled: true, title: "peer" } } };
+        read.mockResolvedValue(replaced);
+        notice();
+        await vi.waitFor(() => expect(room.wamSettings).toEqual(replaced.settings));
+
+        // The room's own edit lands while the next replacement is still being read.
+        let answer!: (file: WAMFileFormat) => void;
+        read.mockReturnValueOnce(
+            new Promise((resolve) => {
+                answer = resolve;
+            })
+        );
+        read.mockClear();
+        notice();
+        await vi.waitFor(() => expect(read).toHaveBeenCalled());
+        edit.mockImplementationOnce((_request, done) =>
+            done(null, {
+                id: "mine",
+                editMapMessage: {
+                    message: {
+                        $case: "updateWAMSettingsMessage",
+                        updateWAMSettingsMessage: {
+                            message: {
+                                $case: "updateMegaphoneSettingMessage",
+                                updateMegaphoneSettingMessage: { enabled: false, title: "mine" },
+                            },
+                        },
+                    },
+                },
+            })
+        );
+        room.forwardEditMapCommandMessage(user, { id: "mine", editMapMessage: undefined });
+        await vi.waitFor(() => expect(room.wamSettings?.megaphone?.title).toBe("mine"));
+        answer(replaced);
+        await new Promise<void>((resolve) => {
+            setImmediate(resolve);
+        });
+        expect(room.wamSettings?.megaphone?.title).toBe("mine");
+        socketManager.leaveRoom(room, user);
     });
 
     it("does not cache a failed initial read when the WAM address is known", async () => {

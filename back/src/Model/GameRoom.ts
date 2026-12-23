@@ -313,14 +313,8 @@ export class GameRoom implements BrothersFinder {
             });
         });
         if (!synced || selection !== this.mapSelection) return;
-        // Check the editor again after sync. Only this HTTP read gets a fresh cache key.
-        const checkUrl = new URL(wamUrl);
-        checkUrl.searchParams.append("_wamRetry", randomUUID());
-        const current = await mapFetcher.fetchWamFile(
-            checkUrl.href,
-            INTERNAL_MAP_STORAGE_URL,
-            PUBLIC_MAP_STORAGE_PREFIX
-        );
+        // Check the editor again after sync.
+        const current = await this.fetchConfirmedWam(wamUrl);
         if (selection !== this.mapSelection || !isDeepStrictEqual(wam, current)) return;
         const mapUrl = new URL(wam.mapUrl, wamUrl).toString();
         this.areaOccupancy.setAreas(areasOf(wam), this.users.values());
@@ -338,17 +332,46 @@ export class GameRoom implements BrothersFinder {
         this.jitsiModeratorTagFinderPromise = undefined;
         this._wamUrl = wamUrl;
         this.updateWamRetry();
-        this._wamSettings = wam.settings ?? {};
         this.editable = details.editable ?? false;
-        this.lastGoodWam = wam;
-        await this.reloadWamRules();
+        // Publish the confirmed copy itself: another read could reach an older copy elsewhere.
+        const publishing = this.reloadWamRules(wam);
+        const published = this.wamPromise;
+        await publishing;
+        // A write that landed before the room had its WAM address sent it no upload notice.
+        try {
+            const latest = await this.fetchConfirmedWam(wamUrl);
+            if (this.wamPromise === published && !isDeepStrictEqual(latest, wam)) await this.reloadWamRules(latest);
+        } catch (e) {
+            console.warn(`Could not look for later changes to the WAM of ${this._roomUrl}`, e);
+        }
         this.sendRefreshRoomMessageToUsers();
     }
 
-    /** The file was replaced outside this room's own edits: read its rules again. */
-    public async reloadWamRules(): Promise<void> {
-        this.wamPromise = undefined;
+    // A fresh address each time: no cache answers it, and map-storage compares its copy with the file first.
+    private fetchConfirmedWam(wamUrl: string): Promise<WAMFileFormat> {
+        const url = new URL(wamUrl);
+        url.searchParams.append("_wamRetry", randomUUID());
+        return mapFetcher.fetchWamFile(url.href, INTERNAL_MAP_STORAGE_URL, PUBLIC_MAP_STORAGE_PREFIX);
+    }
+
+    private wamSettingsVersion = 0;
+
+    /** The file was replaced outside this room's own edits: read its rules again, or take them from `confirmed`. */
+    public async reloadWamRules(confirmed?: WAMFileFormat): Promise<void> {
+        this.wamPromise = confirmed && Promise.resolve(confirmed);
+        if (confirmed) {
+            this.lastGoodWam = confirmed;
+            this.lastGoodWamVersion = ++this.wamVersion;
+        }
         this.jitsiModeratorTagFinderPromise = undefined;
+        // A newer reload, or a settings edit made in this room, wins over this read.
+        const version = ++this.wamSettingsVersion;
+        try {
+            const wam = await this.getWam();
+            if (wam && version === this.wamSettingsVersion) this._wamSettings = wam.settings ?? {};
+        } catch (e) {
+            console.warn(`Could not read the broadcast settings of ${this._roomUrl}`, e);
+        }
         await Promise.all([this.sendMegaphoneSettingsToUsers(), this.refreshAreaOccupancy()]);
     }
 
@@ -1440,6 +1463,7 @@ export class GameRoom implements BrothersFinder {
                                 const update =
                                     editMapCommandMessage.editMapMessage.message.updateWAMSettingsMessage.message
                                         .updateMegaphoneSettingMessage;
+                                this.wamSettingsVersion++;
                                 this._wamSettings.megaphone = {
                                     enabled: update.enabled,
                                     title: update.title,

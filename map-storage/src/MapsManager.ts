@@ -47,6 +47,9 @@ class MapsManager {
     private readonly persisted = new WeakMap<GameMap, Persisted>();
     private readonly checkedAt = new WeakMap<GameMap, number>();
     private readonly unconfirmedDeletes = new WeakSet<GameMap>();
+    // Recovery checks: the latest one per map, and the one among them that has not started yet.
+    private readonly confirmations = new Map<string, Promise<void>>();
+    private readonly waitingConfirmations = new Map<string, Promise<void>>();
     private readonly pendingPatches = new WeakMap<
         GameMap,
         { editor: string; published: string; onConfirmed?: () => void }
@@ -275,13 +278,31 @@ class MapsManager {
     }
 
     /**
-     * Like refreshFromStore, but done before the answer: no throttle, and the caller waits. The file is first read
-     * without the edition lock, so a request for an unchanged room does not queue behind its edits.
+     * Like refreshFromStore, but done before the answer: no throttle, and the caller waits. It also runs where the
+     * store cannot make conditional writes. Anyone can ask, so each map has one comparison at a time: requests that
+     * arrive during it share the next one, as the running one may have read the file before they asked.
      */
-    public async confirmWithStore(key: string): Promise<void> {
+    public confirmWithStore(key: string): Promise<void> {
+        const waiting = this.waitingConfirmations.get(key);
+        if (waiting) return waiting;
+        const next = (this.confirmations.get(key) ?? Promise.resolve())
+            .catch(() => undefined)
+            .then(() => {
+                this.waitingConfirmations.delete(key);
+                return this.compareWithStore(key);
+            });
+        this.waitingConfirmations.set(key, next);
+        this.confirmations.set(key, next);
+        return next.finally(() => {
+            if (this.confirmations.get(key) === next) this.confirmations.delete(key);
+        });
+    }
+
+    // The file is first read without the edition lock, so a check of an unchanged room does not queue behind its edits.
+    private async compareWithStore(key: string): Promise<void> {
         const map = this.getGameMap(key);
         const source = map && this.persisted.get(map);
-        if (!map || !source || !("etag" in source.version)) return;
+        if (!map || !source) return;
         const seen = fingerprint(await fileSystem.readFileAsString(key));
         if (seen === source.file && !this.pendingPatches.has(map)) return;
         await editionLocks.waitForLock(key, async () => {
