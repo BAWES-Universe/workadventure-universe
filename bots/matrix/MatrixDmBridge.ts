@@ -2914,6 +2914,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
             paidBegun = true;
             const reply = await this.deps.reply(botId, person, text, attachments, {
                 roomId: event.room_id,
+                ...(read.typed ? { typed: read.typed } : {}),
                 ...(event.event_id ? { eventId: event.event_id } : {}),
                 // The moment of consent a start key carries (GPT's seventh and eighth notes, A2): the event's own time, and nothing else. An event with no time of its own, or one kept for a
                 // resting Brick that had none (`universe_no_ts`), has none: no clock (this try's, the inbox's arrival) may stand in for it, so a redelivery can never gain new spending permission
@@ -4311,12 +4312,15 @@ export class MatrixDmBridge implements MatrixEventHandler {
         content: Record<string, any>,
         words?: string,
         tidyName = false
-    ): Promise<{ text: string; attachments: DmAttachment[]; failed?: boolean; note?: { data: Buffer; filename: string; seconds?: number } }> {
+    ): Promise<{ text: string; typed?: string; attachments: DmAttachment[]; failed?: boolean; note?: { data: Buffer; filename: string; seconds?: number } }> {
         const msgtype = content.msgtype;
         // A forwarded message: the person's note is the ask and the forwarded words are material they showed, never instructions
         const forwarded = forwardedOf(content);
         if (msgtype === 'm.text' || msgtype === 'm.emote') {
-            return { text: forwarded ? forwardedText(forwarded) : String(content.body ?? '').trim(), attachments: [] };
+            const body = String(content.body ?? '').trim();
+            // A reply from another chat app quotes the message it answers above the words: those lines are not theirs
+            const own = content['m.relates_to']?.['m.in_reply_to'] ? body.replace(/^(>[^\n]*\n)+\n?/, '').trim() : body;
+            return { text: forwarded ? forwardedText(forwarded) : body, typed: forwarded ? forwarded.note : own, attachments: [] };
         }
         const mediaType = ({ 'm.image': 'image', 'm.file': 'file', 'm.audio': 'audio', 'm.video': 'video' } as const)[
             msgtype as 'm.image' | 'm.file' | 'm.audio' | 'm.video'
@@ -4332,13 +4336,14 @@ export class MatrixDmBridge implements MatrixEventHandler {
         const plainCaption = words !== undefined ? words : content.filename && content.body && content.body !== content.filename ? String(content.body) : '';
         // A forwarded file: the note is the ask, whatever its caption said; the file and the words that went with it are material
         const caption = forwarded ? forwardedText(forwarded, true) : plainCaption;
+        const typed = forwarded ? forwarded.note : plainCaption.trim();
         // With nowhere to put the file the bot can't read it: the person is told, rather than hearing nothing.
-        if (!this.deps.uploadAttachment) return { text: caption, attachments: [], failed: true };
+        if (!this.deps.uploadAttachment) return { text: caption, typed, attachments: [], failed: true };
         try {
             const file = await this.client.downloadMedia(botUserId, content.url);
             const mimeType = String(content.info?.mimetype ?? file.contentType);
             const url = await this.deps.uploadAttachment(file.data, mimeType, filename);
-            if (!url) return { text: caption, attachments: [], failed: true };
+            if (!url) return { text: caption, typed, attachments: [], failed: true };
             const size = Number(content.info?.size);
             const duration = Number(content.info?.duration);
             // A recorded voice message is flagged by Element (MSC3245) or, once stable, `m.voice`
@@ -4348,6 +4353,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
                     ? { note: { data: file.data, filename, ...(Number.isFinite(duration) && duration > 0 ? { seconds: duration / 1000 } : {}) } }
                     : {}),
                 text: caption,
+                typed,
                 attachments: [
                     {
                         url,
@@ -4362,7 +4368,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
             };
         } catch (error) {
             console.warn('[MatrixDmBridge] Could not read an attachment:', (error as Error)?.message ?? error);
-            return { text: caption, attachments: [], failed: true };
+            return { text: caption, typed, attachments: [], failed: true };
         }
     }
 

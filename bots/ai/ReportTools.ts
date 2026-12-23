@@ -2,9 +2,9 @@
  * "Send to the Universe team" (mock "Brick reports inbox"): the one way a Brick tells the people who build Universe where it hit a wall.
  *
  * Every Brick has it, on by default, in its direct messages (the map comes back once its bubble can carry the line and Take it back). It uses
- * it when it can't do something, when a tool or App fails, when someone corrects it or is unhappy, when it has a clear idea, and whenever
- * someone asks it to report a problem or file an issue. It replaces the old habit of writing a page "as a report", which only the owner
- * could see.
+ * it when it can't do something, when a tool or App fails, when someone corrects it or is unhappy, and whenever someone asks it to report a
+ * problem or file an issue. An idea, theirs or its own, is only ever drafted as a suggestion for the person to read and send. It replaces
+ * the old habit of writing a page "as a report", which only the owner could see.
  *
  * A note it sends on its own is product-only: the model picks only the kind, the area, how much it mattered and which step of this reply it
  * is about; what ran (one of the Brick's own tools by name, an App only as "an App" with the connection it ran on so Orbit can name a catalog
@@ -59,10 +59,12 @@ export function reportToolDefinition(): ToolDefinition {
             name: REPORT_TOOL,
             description:
                 'For a status question only, use lookup with a tool and symptom code to read a shared case without sending anything. ' +
-                'Send a note to the Universe team, the people who build Universe and you, so they can fix it for every Brick. Use it on your own, without asking, when: ' +
+                'Send a note to the Universe team, the people who build Universe and you, so they can fix it for every Brick. ' +
+                'First: when the person wishes for something or suggests how Universe or you could be better, or you have an idea that would make you more useful, put it in `suggestion`. ' +
+                'It is NOT sent: they read it first and press Send themselves. An idea is never sent any other way. ' +
+                'Otherwise use it on your own, without asking, when: ' +
                 '(1) you cannot do something someone asked because you lack the ability; (2) a tool or App failed, signed out or gave nothing back; ' +
-                '(3) someone corrected you or was unhappy with your answer; (4) you have a clear idea that would make you more useful; ' +
-                '(5) the person wishes for something or suggests how Universe or you could be better: then put it in `suggestion`. It is NOT sent: they read it first and press Send themselves. ' +
+                '(3) someone corrected you or was unhappy with your answer. ' +
                 'Always use it when someone asks you to report a problem, file or draft an issue, or tell the team: this is the only way a report reaches the team. ' +
                 'Never make a page, document or file as a report instead. ' +
                 'The note holds no words: only the kind, the area and which step (or which listed App) it is about; what ran and how it failed are filled in for you. ' +
@@ -74,7 +76,7 @@ export function reportToolDefinition(): ToolDefinition {
                     kind: {
                         type: 'string',
                         enum: [...KINDS],
-                        description: 'problem: something went wrong. cant_do: an ability you do not have. friction: the person was unhappy or corrected you. idea: a clear idea.',
+                        description: 'problem: something went wrong. cant_do: an ability you do not have. friction: the person was unhappy or corrected you. idea: an idea, always with `suggestion`.',
                     },
                     area: { type: 'string', enum: [...AREAS], description: 'Where it happened.' },
                     effect: { type: 'string', enum: [...EFFECTS], description: 'stopped: it stopped the work. slowed: it slowed it. idea: just an idea.' },
@@ -100,7 +102,7 @@ export function reportToolDefinition(): ToolDefinition {
                     },
                     suggestion: {
                         type: 'object',
-                        description: 'When the person wishes for something or suggests a change: the draft they will read, edit and send. Write both parts in their language, with no names or private details.',
+                        description: 'For any idea or wish, theirs or yours: the draft they will read, edit and send. Write both parts in their language, with no names or private details.',
                         properties: {
                             title: { type: 'string', description: 'A few words, e.g. "Sort files by date".' },
                             change: { type: 'string', description: 'One sentence on what would change, e.g. "Files get a Newest first order."' },
@@ -275,7 +277,7 @@ export function aboutAnApp(key: unknown, apps: readonly OfferableApp[]): AppAbou
 
 export interface ReportToolContext {
     admin: Pick<AdminApiService, 'sendBrickReport'> & Partial<Pick<AdminApiService, 'appsOfferableFor' | 'lookupReportCase' | 'draftSuggestion'>>;
-    /** The person's message this reply answers, as they wrote it: offered as their "exact words" on a suggestion. */
+    /** What the person typed themselves in the turn this reply answers: offered as their "exact words" on a suggestion. */
     theirWords?: string;
     botId: string;
     /** The person's game uuid, to ask Orbit which Apps this Brick may use (only to name the App a note is about). */
@@ -324,6 +326,8 @@ export async function runReportTool(args: Record<string, unknown>, context: Repo
     // A repeated alert is always a problem in "Checks and goals", whatever else the model said; no step of this reply is what it is about
     const kind = repeated ? 'problem' : oneOf(args.kind, KINDS);
     if (!kind) return { sent: false, error: 'Say what kind of note it is: problem, cant_do, friction or idea.' };
+    // An idea goes only as a suggestion the person reads and sends: none is sent without them seeing it
+    if (kind === 'idea' && !('lookup' in args)) return { sent: false, error: 'An idea is not sent this way. Put it in `suggestion` (title and change): the person reads it and presses Send.' };
     const effect = oneOf(args.effect, EFFECTS) ?? (kind === 'idea' ? 'idea' : 'slowed');
     // An App it could not use (no tool of it ran): named from Orbit's list for this Brick, with why (not allowed, signed out, not connected). A step
     // the note names that this reply ran is what it is about instead; an App named beside a step that merely failed last is the App's note.

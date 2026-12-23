@@ -1221,7 +1221,7 @@ const chat: BaseTranslation = {
             cancel: "Cancel",
             notSent: "Not sent yet",
             check: "Check your suggestion",
-            cleaned: "Emails, numbers, links and names were taken out. Check it, then press Send.",
+            cleaned: "Emails, long numbers, dates, links, @names and keys were taken out. Check it, then press Send.",
             limit: "This Brick has sent enough for today. Try tomorrow.",
             failed: "That didn’t work. Try again.",
             retry: "Try again",

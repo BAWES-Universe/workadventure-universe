@@ -42,6 +42,17 @@ describe('a suggestion', () => {
         expect(notes).toEqual([]);
     });
 
+    it('is the only way an idea goes: one without a draft they can read is not sent', async () => {
+        for (const sneaked of [{ kind: 'idea', area: 'files', effect: 'idea' }, { kind: 'idea', area: 'files', effect: 'idea', words: 'Sort by date', suggestion: { title: 'Sort' } }]) {
+            const { admin, notes, ctx } = context();
+            expect(await runReportTool(sneaked, ctx)).toMatchObject({ sent: false, error: expect.stringContaining('suggestion') });
+            expect(admin.sendBrickReport).not.toHaveBeenCalled();
+            expect(notes).toEqual([]);
+        }
+        expect(reportToolDefinition().function.description).toContain('An idea is never sent any other way');
+        expect(reportToolDefinition().function.description).not.toContain('you have a clear idea that would make you more useful; ');
+    });
+
     it('words the live message in the language of the suggestion', () => {
         expect(suggestionLiveText({ title: 'Sort files by date', now: 'sort files by date.' })).toBe('You can now sort files by date. Your suggestion helped. Thank you.');
         expect(suggestionLiveText({ title: 'ترتيب الملفات', now: 'ترتيب ملفاتك حسب التاريخ' })).toBe('يمكنك الآن ترتيب ملفاتك حسب التاريخ. ساعد اقتراحك. شكرًا لك.');
