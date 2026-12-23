@@ -128,16 +128,18 @@ export function asksForAPage(message: string): boolean {
     const words = ownWords(message).toLowerCase();
     // At the start of a word (after "and", or "you/we ..."), so "داخلي" or "صغير" do not count
     if (
-        /(?<![\p{L}\p{M}])[وف]?[سهلب]?[أاتني]?(?:اعمل|سو[يّ]? |[أا]نشئ|صمم|ابني? |اكتب|غي[ّ]?ر |عد[ّ]?ل|[أا]ضف|ضيف|احذف|[أا]ريد|[أا]بي |[أا]بغى|خل(?:ّ?ي|يه|ه) )/u.test(
+        /(?<![\p{L}\p{M}])[وف]?(?:[سهلب]?[أاتني]|[سهب])?(?:اعمل|سو[يّ]? |[أا]نشئ|صمم|ابني? |اكتب|غي[ّ]?ر |عد[ّ]?ل|[أا]ضف|ضيف|احذف|[أا]ريد|[أا]بي |[أا]بغى|خل(?:ّ?ي|يه|ه) )/u.test(
             words.replace(/[\u064b-\u065f\u0670]/g, ''),
         )
     )
         return true;
+    // "ممكن تعمل صفحة", "أكتب لي": said with a word after it, and not "لا تعمل" (does not work)
+    if (/(?<![\p{L}\p{M}])(?<!(?:لا|ما|مش|لم) )[وف]?(?:[أاتن]عمل|[أا]كتب) +\p{L}/u.test(words.replace(/[\u064b-\u065f\u0670]/g, ''))) return true;
     const thing = /\b(?:artifact|page|app|web ?site|site|game|calculator|dashboard|chart|table|tracker|board|list|document|doc|poster|mock ?up|mock|form|timer|quiz|slides?|svg|diagram)\b/;
     // A thing to be made, said anywhere in the sentence: "create a nice, simple game"
     const named = words.split(/[.?!\n]+/).some((sentence) => {
         if (!thing.test(sentence)) return false;
-        return /(?<!\bdo )\b(?:i want|i need|i'?d like|i would like|make|create|build|design|generate|write|draw|put|turn|prepare|mock|code)\b/.test(sentence);
+        return /(?<!\bdo )\bi (?:want|need)\b|\b(?:i'?d like|i would like|make|create|build|design|generate|write|draw|put|turn|prepare|mock|code)\b/.test(sentence);
     });
     if (named) return true;
     return words.split(/[.?!,;:\n]+|\b(?:but|so)\b/).some((part) => {
@@ -151,7 +153,9 @@ export function asksForAPage(message: string): boolean {
         if (/^(?:make(?! sure)|change|add|fix|rename|update|remove|edit|move|replace|increase|decrease|resize|improve|redo|rebuild|turn|put|use(?!\s+(?:it|this|that|them)$))\b\s+\S/.test(clause))
             return true;
         // ...or as how it should be: "the button should be blue", not "this should be fine"
-        return /^(?:the|this|that|its?)\b.*\b(?:should|needs? to|has to|must) (?:be|have|say|show)\b(?!\s+(?:fine|ok|okay|good|great|enough|alright|all right|correct|right|done|safe)$)/.test(clause);
+        return /^(?:the|this|that|its?)\b.*\b(?:should|needs? to|has to|must) (?:be|have|say|show)\b(?!\s+(?:fine|ok|okay|good|great|enough|alright|all right|correct|right|done|safe)(?:\s+(?:now|for now|for today|today|thanks|thank you|then|already|too|yet))*$)/.test(
+            clause,
+        );
     });
 }
 
@@ -288,7 +292,12 @@ export function addressesIn(value: unknown, recipients = false): string[] {
             if (ADDRESS_KEY.test(key) || (recipients && RECIPIENT_KEY.test(key))) found.push(text);
             else found.push(...spelledAddresses(text));
             for (const pattern of recipients ? [...WEB_IN_TEXT, MAIL_IN_TEXT] : WEB_IN_TEXT) {
-                for (const match of text.match(pattern) ?? []) found.push(match.replace(/[)}\].,;:!?]+$/, ''));
+                for (const match of text.match(pattern) ?? []) {
+                    // A bare number below 16777216 (0.x.x.x) reaches nothing outside: an order number, not an address
+                    const number = /^\d+(?=[:/?])/.exec(match);
+                    if (number && Number(number[0]) < 0x1000000) continue;
+                    found.push(match.replace(/[)}\].,;:!?]+$/, ''));
+                }
             }
         }
     };

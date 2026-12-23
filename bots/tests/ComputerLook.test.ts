@@ -489,3 +489,20 @@ describe('the seventh read notes', () => {
         expect(addressesIn({ ids: 'invoice 12345678/2026' })).toEqual([]);
     });
 });
+
+describe('the eighth read notes', () => {
+    it('leaves "should be fine" with a closing word, and keeps "please do create"', () => {
+        for (const other of ['this should be ok for now', 'it should be fine now', 'that should be enough for today', 'do I want that page']) expect(asksForAPage(other), other).toBe(false);
+        for (const asked of ['please do create a page', 'do make me a page']) expect(asksForAPage(asked), asked).toBe(true);
+    });
+
+    it('tells Arabic verbs from words that look like them', () => {
+        for (const asked of ['ممكن تعمل صفحة', 'ممكن أعمل صفحة', 'أكتب لي قصة']) expect(asksForAPage(asked), asked).toBe(true);
+        for (const other of ['لغير ذلك', 'هذا لابني الصغير', 'الصفحة لا تعمل الان', 'هل يعمل الموقع']) expect(asksForAPage(other), other).toBe(false);
+    });
+
+    it('does not read a small number with a ratio as an address', () => {
+        expect(addressesIn({ ids: '12345678:30/2' })).toEqual([]);
+        expect(addressesIn({ ids: '1572395042:80/1234' }).length).toBeGreaterThan(0);
+    });
+});
