@@ -1,19 +1,27 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import type { MeetGuestView } from "@workadventure/shared-utils/src/Meet/meet";
 import type { MeetMedia } from "../../src/pusher/services/Meet/MeetCalls";
-import { GUEST_AWAY_MS, MeetCalls, MeetRefusedError, WAITING_AWAY_MS } from "../../src/pusher/services/Meet/MeetCalls";
+import {
+    GUEST_AWAY_MS,
+    MeetCalls,
+    MeetRefusedError,
+    PASS_LIFETIME_MS,
+    WAITING_AWAY_MS,
+} from "../../src/pusher/services/Meet/MeetCalls";
 
 /** A media server that behaves like LiveKit where it matters: a pass opens its own room only, and keeps working. */
 class FakeMedia implements MeetMedia {
     rooms = new Map<string, Set<string>>();
     passes = new Map<string, { room: string; identity: string; name: string; info: unknown }>();
     down = false;
+    deletesFail = false;
 
     createRoom(room: string): Promise<void> {
         if (!this.rooms.has(room)) this.rooms.set(room, new Set());
         return Promise.resolve();
     }
     deleteRoom(room: string): Promise<void> {
+        if (this.deletesFail) return Promise.reject(new Error("the media server did not answer"));
         this.rooms.delete(room);
         return Promise.resolve();
     }
@@ -23,6 +31,10 @@ class FakeMedia implements MeetMedia {
     removeParticipant(room: string, identity: string): Promise<void> {
         this.rooms.get(room)?.delete(identity);
         return Promise.resolve();
+    }
+    listRooms(names?: string[]): Promise<string[]> {
+        if (this.down) return Promise.reject(new Error("the media server did not answer"));
+        return Promise.resolve([...this.rooms.keys()].filter((room) => !names || names.includes(room)));
     }
     pass(room: string, participant: { identity: string; name: string; info: unknown }) {
         const token = `token${this.passes.size + 1}`;
@@ -41,7 +53,16 @@ class FakeMedia implements MeetMedia {
 }
 
 const HOST = { identifier: "omar@example.com", name: "Omar" };
-const settings = { lifetimeMs: 24 * 3600_000, maxPeople: 4, hostAwayMs: 600_000, maxNameLength: 32, maxDeclines: 2 };
+const settings = {
+    lifetimeMs: 24 * 3600_000,
+    maxPeople: 4,
+    hostAwayMs: 600_000,
+    maxNameLength: 32,
+    maxDeclines: 2,
+    maxWaitingPerIp: 2,
+    knocksPerMinutePerIp: 5,
+    knocksPerMinutePerLink: 12,
+};
 
 let media: FakeMedia;
 let now: number;
@@ -68,6 +89,17 @@ async function ask(code: string, name: string) {
 function passOf(view: MeetGuestView): string {
     if (view.status !== "in" || !view.pass) throw new Error(`no pass: ${view.status}`);
     return view.pass.token;
+}
+
+/** Lets the media server calls nobody waited for finish. */
+const settled = () =>
+    new Promise<void>((resolve) => {
+        setImmediate(resolve);
+    });
+
+/** The room a guest who is in is now given a pass for. */
+async function roomOf(code: string, secret: string) {
+    return media.passes.get(passOf(await calls.guestState(code, secret, undefined)))!.room;
 }
 
 async function letIn(code: string, name: string) {
@@ -156,15 +188,21 @@ describe("MeetCalls", () => {
         expect(media.rooms.get(newRoom)!.has(media.passes.get(sara.token)!.identity)).toBe(false);
     });
 
-    it("has someone who left let in again, and sweeps them out if they sneak back with their old pass", async () => {
+    it("moves the call when someone leaves: their pass opens a room with nobody in it", async () => {
         const { code } = await calls.create(HOST);
         const sara = await letIn(code, "Sara");
+        const lina = await letIn(code, "Lina");
 
-        calls.leave(code, sara.secret);
+        await calls.leave(code, sara.secret);
         expect((await calls.guestState(code, sara.secret, undefined)).status).toBe("left");
-        media.connect(sara.token);
+        const newRoom = await roomOf(code, lina.secret);
+        expect(newRoom).not.toBe(sara.room);
+        expect(media.rooms.has(sara.room)).toBe(false);
+        // Before any sweep has run
+        expect(media.connect(sara.token)).toBe(sara.room);
+        expect(media.rooms.get(sara.room)!.size).toBe(1);
         await calls.sweep();
-        expect(media.rooms.get(sara.room)!.size).toBe(0);
+        expect(media.rooms.has(sara.room)).toBe(false);
 
         expect(calls.knock(code, undefined, sara.secret).view).toEqual({
             status: "waiting",
@@ -182,7 +220,8 @@ describe("MeetCalls", () => {
         const sara = await letIn(code, "Sara");
 
         expect(calls.knock(code, undefined, sara.secret).view).toMatchObject({ status: "waiting", returning: true });
-        expect(media.rooms.get(sara.room)!.size).toBe(0);
+        await settled();
+        expect(media.rooms.has(sara.room)).toBe(false);
     });
 
     it("lets go of a guest who dropped out, but not of one whose connection only blinked", async () => {
@@ -198,6 +237,9 @@ describe("MeetCalls", () => {
         await host(code, 1);
         await calls.sweep();
         expect((await calls.guestState(code, sara.secret, undefined)).status).toBe("left");
+        // The call moved on: the host is handed a pass to its new room
+        expect((await host(code, 1)).pass).toMatchObject({ epoch: 2 });
+        expect(media.rooms.has(sara.room)).toBe(false);
     });
 
     it("keeps a guest who is in the media room even if their page is asleep", async () => {
@@ -208,23 +250,6 @@ describe("MeetCalls", () => {
         await host(code, 1);
         await calls.sweep();
         expect((await host(code, 1)).people).toEqual([{ id: sara.id, name: "Sara" }]);
-    });
-
-    it("moves the room when someone it swept out comes back", async () => {
-        const { code } = await calls.create(HOST);
-        const sara = await letIn(code, "Sara");
-        const lina = await letIn(code, "Lina");
-        calls.leave(code, sara.secret);
-
-        media.connect(sara.token);
-        await calls.sweep();
-        media.connect(sara.token);
-        await calls.sweep();
-
-        const newRoom = media.passes.get(passOf(await calls.guestState(code, lina.secret, 1)))!.room;
-        expect(newRoom).not.toBe(sara.room);
-        expect(media.connect(sara.token)).toBe(sara.room);
-        expect(media.rooms.get(newRoom)!.has(media.passes.get(sara.token)!.identity)).toBe(false);
     });
 
     it("lets the host in on the name they were shown", async () => {
@@ -242,14 +267,14 @@ describe("MeetCalls", () => {
         expect(calls.link(first.code)).toEqual({ status: "ended" });
     });
 
-    it("sweeps out whoever it did not let in", async () => {
+    it("moves the call the first time it sees anyone it did not let in", async () => {
         const { code } = await calls.create(HOST);
         const sara = await letIn(code, "Sara");
         media.rooms.get(sara.room)!.add("stranger");
 
         await calls.sweep();
-        expect(media.rooms.get(sara.room)!.has("stranger")).toBe(false);
-        expect(media.rooms.get(sara.room)!.size).toBe(1);
+        expect(media.rooms.has(sara.room)).toBe(false);
+        expect(await roomOf(code, sara.secret)).not.toBe(sara.room);
     });
 
     it("stops the link when the host ends the call", async () => {
@@ -348,5 +373,106 @@ describe("MeetCalls", () => {
         expect(waiting.name).toHaveLength(32);
         expect(waiting.name.startsWith("Sa ra <b> x")).toBe(true);
         expect(() => calls.knock(code, "\u200F\u0007 ", undefined)).toThrow(MeetRefusedError);
+    });
+
+    it("closes a room again each time it comes back, until no pass to it can still work", async () => {
+        const { code } = await calls.create(HOST);
+        const sara = await letIn(code, "Sara");
+        await calls.end(code, HOST.identifier);
+
+        // Each visit is given a fresh pass by the media server, so the wait starts again
+        const visit = async () => {
+            now += PASS_LIFETIME_MS - 1000;
+            media.connect(sara.token);
+            await calls.sweep();
+            expect(media.rooms.has(sara.room)).toBe(false);
+        };
+        await visit();
+        await visit();
+        await visit();
+        now += PASS_LIFETIME_MS;
+        await calls.sweep();
+        // Forgotten: nothing is asked about it any more
+        media.connect(sara.token);
+        await calls.sweep();
+        expect(media.rooms.has(sara.room)).toBe(true);
+    });
+
+    it("tries a delete again when it failed", async () => {
+        const { code } = await calls.create(HOST);
+        const sara = await letIn(code, "Sara");
+        media.deletesFail = true;
+        await calls.end(code, HOST.identifier);
+        await calls.sweep();
+        expect(media.rooms.has(sara.room)).toBe(true);
+
+        media.deletesFail = false;
+        await calls.sweep();
+        expect(media.rooms.has(sara.room)).toBe(false);
+    });
+
+    it("closes, once after a start, the rooms this deployment left behind and no others", async () => {
+        const before = new MeetCalls(media, { ...settings, deployment: "here" }, () => now);
+        const { code } = await before.create(HOST);
+        const [left] = [...media.rooms.keys()];
+        await media.createRoom("meet_elsewhere_abc");
+        await media.createRoom("a-meeting-room");
+
+        const after = new MeetCalls(media, { ...settings, deployment: "here" }, () => now);
+        media.down = true;
+        await after.sweep();
+        expect(media.rooms.has(left)).toBe(true);
+        media.down = false;
+        const fresh = await after.create(HOST);
+        await after.sweep();
+        expect(fresh.code).not.toBe(code);
+        expect(media.rooms.has(left)).toBe(false);
+        expect(media.rooms.size).toBe(3); // the new call's, and the two that are not ours
+
+        await media.createRoom(left);
+        await after.sweep();
+        expect(media.rooms.has(left)).toBe(true);
+    });
+
+    it("limits how often one address may ask, and how often one link may be asked", async () => {
+        const { code } = await calls.create(HOST);
+        for (let i = 0; i < 5; i += 1) calls.knock(code, "Sara", undefined, "1.1.1.1");
+        expect(() => calls.knock(code, "Sara", undefined, "1.1.1.1")).toThrow(
+            expect.objectContaining({ reason: "too_many" })
+        );
+        for (let i = 0; i < 5; i += 1) calls.knock(code, "Lina", undefined, "2.2.2.2");
+        calls.knock(code, "Noor", undefined, "3.3.3.3");
+        calls.knock(code, "Noor", undefined, "3.3.3.3");
+        // Twelve asked of this link: the thirteenth is refused, from anywhere
+        expect(() => calls.knock(code, "Ali", undefined, "4.4.4.4")).toThrow(MeetRefusedError);
+        now += 120_000;
+        expect(() => calls.knock(code, "Ali", undefined, "1.1.1.1")).not.toThrow();
+    });
+
+    it("gives one address only so many places at the door, also to pages that went quiet and came back", async () => {
+        const { code } = await calls.create(HOST);
+        const first = calls.knock(code, "A", undefined, "1.1.1.1").secret!;
+        calls.knock(code, "B", undefined, "1.1.1.1");
+        expect(calls.knock(code, "C", undefined, "1.1.1.1").view.status).toBe("full");
+        expect(calls.knock(code, "D", undefined, "2.2.2.2").view.status).toBe("waiting");
+
+        now += WAITING_AWAY_MS;
+        calls.knock(code, "E", undefined, "1.1.1.1");
+        calls.knock(code, "F", undefined, "1.1.1.1");
+        expect((await calls.guestState(code, first, undefined, "1.1.1.1")).status).toBe("full");
+        expect((await host(code)).waiting.map((guest) => guest.name)).toEqual(["E", "F"]);
+    });
+
+    it("says Not now to everyone who is waiting, and to nobody who is in", async () => {
+        const { code } = await calls.create(HOST);
+        const sara = await letIn(code, "Sara");
+        const lina = await ask(code, "Lina");
+        const noor = await ask(code, "Noor");
+
+        expect(() => calls.declineAll(code, "mallory@example.com")).toThrow(MeetRefusedError);
+        calls.declineAll(code, HOST.identifier);
+        expect((await calls.guestState(code, lina.secret, undefined)).status).toBe("declined");
+        expect((await calls.guestState(code, noor.secret, undefined)).status).toBe("declined");
+        expect((await calls.guestState(code, sara.secret, 1)).status).toBe("in");
     });
 });

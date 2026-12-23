@@ -106,7 +106,7 @@ describe("InviteFooter: Meet now", () => {
         await pickMeetNow();
         byTestId("chatInviteMeetCopy").click();
         await settle();
-        expect(writeText.mock.calls[0][0]).toContain("/meet/abc");
+        expect(writeText.mock.calls[0][0]).toContain("/meet/#abc");
         expect(get(hostMeetStore)?.code).toBe("abc");
         expect(meetApi.end).not.toHaveBeenCalled();
     });

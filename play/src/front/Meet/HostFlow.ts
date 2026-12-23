@@ -1,5 +1,5 @@
 import type { Readable } from "svelte/store";
-import { get, writable } from "svelte/store";
+import { writable } from "svelte/store";
 import type { MeetPass, MeetPerson } from "@workadventure/shared-utils/src/Meet/meet";
 import type { MeetApi } from "./MeetApi";
 import { MeetApiError } from "./MeetApi";
@@ -10,10 +10,20 @@ export interface HostCallState {
     people: MeetPerson[];
     /** Why the last "Let in" did not work. */
     refusal?: "full";
+    /** The server does not know the call, while this browser may still be in its media room. */
+    outOfTouch?: boolean;
+    /** The call could not be ended: people may still be in it. */
+    endFailed?: boolean;
 }
 
+/**
+ * How many times in a row the server must not know the call, with no media room either, before the screen closes: one
+ * such answer can come from a server that does not hold it.
+ */
+export const HOST_LOST_AFTER = 5;
+
 export interface HostFlowDependencies {
-    api: Pick<MeetApi, "hostState" | "admit" | "decline" | "remove" | "end">;
+    api: Pick<MeetApi, "hostState" | "admit" | "decline" | "declineAll" | "remove" | "end">;
     code: string;
     usePass(pass: MeetPass): void;
     epoch(): number | undefined;
@@ -27,6 +37,8 @@ export function createHostFlow(deps: HostFlowDependencies) {
     let timer: ReturnType<typeof setTimeout> | undefined;
     let run = 0;
     let over = false;
+    let notFound = 0;
+    let endFailed = false;
 
     const stop = () => {
         if (timer !== undefined) clearTimeout(timer);
@@ -49,13 +61,24 @@ export function createHostFlow(deps: HostFlowDependencies) {
                 finish();
                 return;
             }
-            state.update((current) => ({ ...current, waiting: view.waiting, people: view.people }));
+            notFound = 0;
+            state.update((current) => ({
+                ...current,
+                waiting: view.waiting,
+                people: view.people,
+                outOfTouch: false,
+            }));
             if (view.pass) deps.usePass(view.pass);
         } catch (error) {
             if (mine !== run) return;
             if (error instanceof MeetApiError && error.status === 404) {
-                finish();
-                return;
+                // Connected to the call's media room: the others may be too, so the screen stays
+                notFound = deps.epoch() === undefined ? notFound + 1 : 0;
+                if (notFound >= HOST_LOST_AFTER) {
+                    finish();
+                    return;
+                }
+                state.update((current) => ({ ...current, outOfTouch: true }));
             }
             console.warn("Could not ask how the call stands", error);
         }
@@ -95,8 +118,13 @@ export function createHostFlow(deps: HostFlowDependencies) {
         checkNow,
         admit: (guestId: string) => decide(() => deps.api.admit(deps.code, guestId), guestId),
         decline: (guestId: string) => decide(() => deps.api.decline(deps.code, guestId), guestId),
+        declineAll: async (): Promise<void> => {
+            state.update((current) => ({ ...current, refusal: undefined, waiting: [] }));
+            await deps.api.declineAll(deps.code).catch((error) => console.warn(error));
+            checkNow();
+        },
+        /** Also for someone the last answer no longer had as in: the server decides. */
         remove: async (guestId: string): Promise<void> => {
-            if (!get(state).people.some((person) => person.id === guestId)) return;
             state.update((current) => ({
                 ...current,
                 people: current.people.filter((person) => person.id !== guestId),
@@ -104,10 +132,23 @@ export function createHostFlow(deps: HostFlowDependencies) {
             await deps.api.remove(deps.code, guestId).catch((error) => console.warn(error));
             checkNow();
         },
-        /** The red button: the call ends for everyone and the link stops. */
+        /**
+         * The red button: the call ends for everyone and the link stops. The screen closes once the server says so; if
+         * it cannot, it says that, and a second tap leaves all the same.
+         */
         end: async (): Promise<void> => {
             stop();
-            await deps.api.end(deps.code).catch((error) => console.warn(error));
+            try {
+                await deps.api.end(deps.code);
+            } catch (error) {
+                console.warn("Could not end the call", error);
+                if (!endFailed) {
+                    endFailed = true;
+                    state.update((current) => ({ ...current, endFailed: true }));
+                    checkNow();
+                    return;
+                }
+            }
             finish();
         },
         destroy: stop,

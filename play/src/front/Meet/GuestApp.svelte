@@ -1,5 +1,6 @@
 <script lang="ts">
     import { onDestroy, onMount } from "svelte";
+    import { cleanGuestName } from "@workadventure/shared-utils/src/Meet/meet";
     import LL from "../../i18n/i18n-svelte";
     import CallScreen from "./CallScreen.svelte";
     import { createGuestFlow } from "./GuestFlow";
@@ -270,10 +271,17 @@
                     {/if}
 
                     <div class="meet-grow" />
-                    {#if $state.failed}
-                        <p class="meet-error" role="alert">{$LL.meet.failed()}</p>
+                    {#if $state.failed || $state.tooMany}
+                        <p class="meet-error" role="alert">
+                            {$state.tooMany ? $LL.meet.tooMany() : $LL.meet.failed()}
+                        </p>
                     {/if}
-                    <button type="submit" class="meet-ask" disabled={$state.busy || !name.trim()} data-testid="meetAsk">
+                    <button
+                        type="submit"
+                        class="meet-ask"
+                        disabled={$state.busy || !cleanGuestName(name, maxNameLength)}
+                        data-testid="meetAsk"
+                    >
                         {mic === "blocked" ? $LL.meet.joinListen() : $LL.meet.askToJoin()}
                     </button>
                     {#if !blockedDevice}

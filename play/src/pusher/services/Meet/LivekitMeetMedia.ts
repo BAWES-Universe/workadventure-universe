@@ -38,6 +38,9 @@ export function livekitMeetMedia(host: string, apiKey: string, apiSecret: string
                 if (!isNotFound(error)) throw error;
             }
         },
+        async listRooms(names) {
+            return (await rooms.listRooms(names)).map((room) => room.name);
+        },
         async pass(room, { identity, name, info }) {
             const token = new AccessToken(apiKey, apiSecret, {
                 identity,

@@ -2,7 +2,6 @@ import "@fontsource/inter/400.css";
 import "@fontsource/inter/600.css";
 import "@fontsource/space-grotesk/700.css";
 import { get } from "svelte/store";
-import { MEET_PAGE_PREFIX } from "@workadventure/shared-utils/src/Meet/meet";
 import LL from "./i18n/i18n-svelte";
 import { ABSOLUTE_PUSHER_URL } from "./front/Enum/ComputedConst";
 import { MAX_USERNAME_LENGTH } from "./front/Enum/EnvironmentVariable";
@@ -13,7 +12,10 @@ import { createMeetApi } from "./front/Meet/MeetApi";
 /**
  * The page behind a "Meet now" link. It is its own small entry, not the game: no map, no account, no game connection.
  */
-const code = decodeURIComponent(window.location.pathname.slice(MEET_PAGE_PREFIX.length).split("/")[0] ?? "");
+// The code follows "#", which the browser does not send with the page's address. Codes need no decoding.
+const code = window.location.hash.slice(1);
+// Another link opened in the same tab changes only what follows "#": the page starts again for it
+window.onhashchange = () => window.location.reload();
 
 // The secret the server gave this browser for this link. A private window that refuses storage still joins, it only
 // cannot be recognised when it comes back.

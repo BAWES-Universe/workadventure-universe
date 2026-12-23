@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { onDestroy } from "svelte";
     import type { MeetPerson } from "@workadventure/shared-utils/src/Meet/meet";
     import { MEET_REACTIONS } from "@workadventure/shared-utils/src/Meet/meet";
     import LL from "../../i18n/i18n-svelte";
@@ -29,6 +30,7 @@
     export let waiting: MeetPerson[] = [];
     export let onAdmit: ((guestId: string) => void) | undefined = undefined;
     export let onDecline: ((guestId: string) => void) | undefined = undefined;
+    export let onDeclineAll: (() => void) | undefined = undefined;
     export let onRemove: ((guestId: string) => void) | undefined = undefined;
     export let notice: string | undefined = undefined;
 
@@ -43,7 +45,28 @@
     let picking = false;
     let removing: { id: string; name: string } | undefined;
 
+    /** A card that has just changed under a finger takes no tap: a double tap does not answer the next one unread. */
+    const CARD_SETTLE_MS = 700;
+    let settled = false;
+    let settleTimer: ReturnType<typeof setTimeout> | undefined;
+
     $: knock = waiting[0];
+    $: knockShown = knock ? JSON.stringify([knock.id, knock.name]) : "";
+    $: settle(knockShown);
+
+    function settle(_card: string) {
+        settled = false;
+        if (settleTimer) clearTimeout(settleTimer);
+        settleTimer = setTimeout(() => (settled = true), CARD_SETTLE_MS);
+    }
+
+    function answer(say: ((guestId: string) => void) | undefined) {
+        if (settled && knock) say?.(knock.id);
+    }
+
+    onDestroy(() => {
+        if (settleTimer) clearTimeout(settleTimer);
+    });
     // Someone who left while their "Remove?" question was open has nothing left to remove
     $: if (removing && !$tiles.some((tile) => tile.info?.role === "guest" && tile.info.guestId === removing?.id)) {
         removing = undefined;
@@ -146,40 +169,53 @@
     {/if}
 
     {#if knock && onAdmit && onDecline}
-        <div class="meet-card" role="alertdialog" aria-labelledby="meetKnockTitle" data-testid="meetKnock">
-            <div class="meet-card-person">
-                <span class="meet-avatar meet-avatar-small" style="background:{avatarColour(knock.name)}">
-                    {avatarInitial(knock.name)}
-                </span>
-                <div class="meet-card-words">
-                    <p class="meet-card-title" id="meetKnockTitle">
-                        {$LL.meet.saysTheyAre({ name: isolated(knock.name) })}
-                    </p>
-                    <p class="meet-card-line">{$LL.meet.wantsToJoin()}</p>
-                    {#if waiting.length > 1}
-                        <p class="meet-card-line">{$LL.meet.moreWaiting({ count: waiting.length - 1 })}</p>
-                    {/if}
+        {#key knock.id}
+            <div class="meet-card" role="alertdialog" aria-labelledby="meetKnockTitle" data-testid="meetKnock">
+                <div class="meet-card-person">
+                    <span class="meet-avatar meet-avatar-small" style="background:{avatarColour(knock.name)}">
+                        {avatarInitial(knock.name)}
+                    </span>
+                    <div class="meet-card-words">
+                        <p class="meet-card-title" id="meetKnockTitle">
+                            {$LL.meet.saysTheyAre({ name: isolated(knock.name) })}
+                        </p>
+                        <p class="meet-card-line">{$LL.meet.wantsToJoin()}</p>
+                        {#if waiting.length > 1}
+                            <p class="meet-card-line">{$LL.meet.moreWaiting({ count: waiting.length - 1 })}</p>
+                        {/if}
+                    </div>
+                </div>
+                {#if waiting.length > 1 && onDeclineAll}
+                    <!-- Above the two answers, so that they stay where they are when it appears -->
+                    <button
+                        type="button"
+                        class="meet-all"
+                        data-testid="meetNotNowAll"
+                        on:click={() => settled && onDeclineAll?.()}
+                    >
+                        {$LL.meet.notNowAll()}
+                    </button>
+                {/if}
+                <div class="meet-card-buttons">
+                    <button
+                        type="button"
+                        class="meet-button"
+                        data-testid="meetNotNow"
+                        on:click={() => answer(onDecline)}
+                    >
+                        {$LL.meet.notNow()}
+                    </button>
+                    <button
+                        type="button"
+                        class="meet-button meet-primary"
+                        data-testid="meetLetIn"
+                        on:click={() => answer(onAdmit)}
+                    >
+                        {$LL.meet.letIn()}
+                    </button>
                 </div>
             </div>
-            <div class="meet-card-buttons">
-                <button
-                    type="button"
-                    class="meet-button"
-                    data-testid="meetNotNow"
-                    on:click={() => knock && onDecline?.(knock.id)}
-                >
-                    {$LL.meet.notNow()}
-                </button>
-                <button
-                    type="button"
-                    class="meet-button meet-primary"
-                    data-testid="meetLetIn"
-                    on:click={() => knock && onAdmit?.(knock.id)}
-                >
-                    {$LL.meet.letIn()}
-                </button>
-            </div>
-        </div>
+        {/key}
     {/if}
 
     {#if removing}
@@ -463,6 +499,16 @@
     .meet-card-buttons {
         display: flex;
         gap: 8px;
+    }
+    .meet-call .meet-all {
+        align-self: flex-start;
+        min-height: 44px;
+        padding: 0 4px;
+        border: 0;
+        background: transparent;
+        color: #c4b5fd;
+        font-size: 13px;
+        font-weight: 700;
     }
     .meet-button {
         flex: 1;

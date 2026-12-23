@@ -82,6 +82,15 @@
     waiting={$state.waiting}
     onAdmit={flow.admit}
     onDecline={flow.decline}
+    onDeclineAll={flow.declineAll}
     onRemove={flow.remove}
-    notice={$state.refusal === "full" ? $LL.meet.fullTitle() : copied ? $LL.meet.linkCopied() : undefined}
+    notice={$state.endFailed
+        ? $LL.meet.endFailed()
+        : $state.outOfTouch
+        ? $LL.meet.outOfTouch()
+        : $state.refusal === "full"
+        ? $LL.meet.fullTitle()
+        : copied
+        ? $LL.meet.linkCopied()
+        : undefined}
 />

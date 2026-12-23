@@ -5,11 +5,14 @@ import { z } from "zod";
 import { MEET_API_PREFIX } from "@workadventure/shared-utils/src/Meet/meet";
 import { jwtTokenManager } from "../services/JWTTokenManager";
 import { describeError } from "../services/SafeErrorLog";
+import { clientAddress } from "../services/Meet/clientAddress";
 import type { MeetCalls } from "../services/Meet/MeetCalls";
 import { MeetRefusedError } from "../services/Meet/MeetCalls";
 import { BaseHttpController } from "./BaseHttpController";
 
 const debug = Debug("pusher:requests");
+
+const STATUS_OF = { not_found: 404, full: 409, too_many: 429 } as const;
 
 const code = z.string().min(1).max(64);
 const secret = z.string().min(1).max(64);
@@ -33,7 +36,7 @@ export interface MeetControllerDependencies {
  * The routes of calls joined from a private link ("Meet now", see MeetCalls).
  *
  * The guest's routes take no sign-in: what they show is the host's name, to someone who has the link, and nothing else
- * until the host lets them in. The host's routes need the sign-in token of an account, and only ever reach that
+ * until the host lets them in; how often an address may ask to join is limited. The host's routes need the sign-in token of an account, and only ever reach that
  * account's own call. Everything is a POST with the codes in the body, so they are not written into access logs, and
  * nothing is authorized by a cookie, so another site cannot act for anyone.
  */
@@ -48,8 +51,12 @@ export class MeetController extends BaseHttpController {
 
     private declare(): void {
         this.guestRoute("link", Link, (calls, body) => calls.link(body.code));
-        this.guestRoute("knock", Knock, (calls, body) => calls.knock(body.code, body.name, body.secret));
-        this.guestRoute("guest", GuestState, (calls, body) => calls.guestState(body.code, body.secret, body.epoch));
+        this.guestRoute("knock", Knock, (calls, body, address) =>
+            calls.knock(body.code, body.name, body.secret, address)
+        );
+        this.guestRoute("guest", GuestState, (calls, body, address) =>
+            calls.guestState(body.code, body.secret, body.epoch, address)
+        );
         this.guestRoute("leave", Leave, (calls, body) => calls.leave(body.code, body.secret));
 
         this.route("host/create", z.object({}), async (calls, _body, req, res) => {
@@ -65,12 +72,19 @@ export class MeetController extends BaseHttpController {
         this.hostRoute("host/state", HostState, (calls, who, body) => calls.hostState(body.code, who, body.epoch));
         this.hostRoute("host/admit", HostGuest, (calls, who, body) => calls.admit(body.code, who, body.guestId));
         this.hostRoute("host/decline", HostGuest, (calls, who, body) => calls.decline(body.code, who, body.guestId));
+        this.hostRoute("host/decline-all", Link, (calls, who, body) => calls.declineAll(body.code, who));
         this.hostRoute("host/remove", HostGuest, (calls, who, body) => calls.remove(body.code, who, body.guestId));
         this.hostRoute("host/end", Link, (calls, who, body) => calls.end(body.code, who));
     }
 
-    private guestRoute<T>(path: string, schema: z.ZodType<T>, action: (calls: MeetCalls, body: T) => unknown): void {
-        this.route(path, schema, (calls, body) => action(calls, body));
+    private guestRoute<T>(
+        path: string,
+        schema: z.ZodType<T>,
+        action: (calls: MeetCalls, body: T, address: string) => unknown
+    ): void {
+        this.route(path, schema, (calls, body, req) =>
+            action(calls, body, clientAddress(req.socket.remoteAddress, req.header("x-forwarded-for")))
+        );
     }
 
     private hostRoute<T>(
@@ -108,7 +122,9 @@ export class MeetController extends BaseHttpController {
                 if (!res.headersSent) res.status(200).json(answer ?? {});
             } catch (error) {
                 if (error instanceof MeetRefusedError) {
-                    res.status(error.reason === "full" ? 409 : 404).json({ error: error.reason });
+                    // RFC 6585: too many requests, and when to come back
+                    if (error.reason === "too_many") res.setHeader("Retry-After", "60");
+                    res.status(STATUS_OF[error.reason]).json({ error: error.reason });
                     return;
                 }
                 Sentry.captureException(error);

@@ -13,6 +13,30 @@ describe("cleanGuestName", () => {
         expect(cleanGuestName("می\u200Cرود", 32)).toBe("می\u200Cرود");
     });
 
+    it("drops what draws nothing, and needs something to see", () => {
+        for (const unseen of [
+            "\u3164",
+            "\u115F\u1160\uFFA0",
+            "\u00AD\u2062\u180E",
+            "\u200C\u200D",
+            "\u034F\uFE0F",
+            "\u2800 \u{E0041}",
+            "\u0301",
+        ]) {
+            expect(cleanGuestName(unseen, 32)).toBe("");
+        }
+        expect(cleanGuestName("Sa\u3164ra\u00AD", 32)).toBe("Sara");
+    });
+
+    it("keeps the zero width joiners inside words only", () => {
+        expect(cleanGuestName("\u200DSara\u200C \u200C Ali\u200D", 32)).toBe("Sara Ali");
+        expect(cleanGuestName("Sa\u200D\u200D\u200Cra", 32)).toBe("Sa\u200Dra");
+        expect(cleanGuestName("👩\u200D💻", 32)).toBe("👩\u200D💻");
+        expect(cleanGuestName("❤\uFE0F", 32)).toBe("❤\uFE0F");
+        // A cut that lands after a joiner does not leave it hanging
+        expect(cleanGuestName("ab\u200Dcd", 3)).toBe("ab");
+    });
+
     it("cuts by character, never through one", () => {
         expect(cleanGuestName("ab😂cd", 3)).toBe("ab😂");
     });

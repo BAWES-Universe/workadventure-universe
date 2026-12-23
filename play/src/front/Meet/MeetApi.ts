@@ -41,6 +41,7 @@ export function createMeetApi(baseUrl: string, token?: () => string | null, send
         hostState: (code: string, epoch: number | undefined) => post<MeetHostView>("host/state", { code, epoch }),
         admit: (code: string, guestId: string) => post<unknown>("host/admit", { code, guestId }),
         decline: (code: string, guestId: string) => post<unknown>("host/decline", { code, guestId }),
+        declineAll: (code: string) => post<unknown>("host/decline-all", { code }),
         remove: (code: string, guestId: string) => post<unknown>("host/remove", { code, guestId }),
         end: (code: string) => post<unknown>("host/end", { code }),
     };

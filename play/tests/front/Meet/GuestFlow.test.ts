@@ -2,6 +2,7 @@ import { get } from "svelte/store";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MeetGuestView } from "@workadventure/shared-utils/src/Meet/meet";
 import { createGuestFlow, MEET_POLL_MS } from "../../../src/front/Meet/GuestFlow";
+import { MeetApiError } from "../../../src/front/Meet/MeetApi";
 
 const PASS = { url: "ws://media", token: "t", epoch: 1 };
 
@@ -79,7 +80,7 @@ describe("createGuestFlow", () => {
 
     it("starts over when the server no longer knows the browser", async () => {
         const { flow, api } = setup("old");
-        api.knock.mockRejectedValueOnce(new Error("not_found"));
+        api.knock.mockRejectedValueOnce(new MeetApiError(404, "not_found"));
         await flow.open();
         expect(get(flow.state).screen).toBe("form");
         await flow.askToJoin("Sara");
@@ -105,5 +106,26 @@ describe("createGuestFlow", () => {
         api.guest.mockRejectedValueOnce(new Error("offline"));
         await vi.advanceTimersByTimeAsync(MEET_POLL_MS * 2);
         expect(api.guest).toHaveBeenCalledTimes(2);
+    });
+
+    it("says there were too many tries, and keeps its place for the next one", async () => {
+        const { flow, api } = setup("s1");
+        api.knock.mockRejectedValueOnce(new MeetApiError(429, "too_many"));
+        await flow.open();
+        expect(get(flow.state)).toMatchObject({ screen: "form", tooMany: true, failed: false });
+        await flow.askToJoin("Sara");
+        expect(api.knock).toHaveBeenLastCalledWith("abc", "Sara", "s1");
+        expect(get(flow.state).screen).toBe("waiting");
+    });
+
+    it("says so when asking again is refused", async () => {
+        const { flow, api, answer } = setup();
+        await flow.open();
+        await flow.askToJoin("Sara");
+        answer({ status: "declined", hostName: "Omar", canAskAgain: true });
+        await vi.advanceTimersByTimeAsync(MEET_POLL_MS);
+        api.knock.mockRejectedValueOnce(new MeetApiError(429, "too_many"));
+        await flow.askAgain();
+        expect(get(flow.state)).toMatchObject({ screen: "form", hostName: "Omar", tooMany: true });
     });
 });

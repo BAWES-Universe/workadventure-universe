@@ -2,13 +2,14 @@ import type { Readable } from "svelte/store";
 import { get, writable } from "svelte/store";
 import type { MeetGuestView, MeetPass } from "@workadventure/shared-utils/src/Meet/meet";
 import type { MeetApi } from "./MeetApi";
+import { MeetApiError } from "./MeetApi";
 
 export const MEET_POLL_MS = 2000;
 
 /** What the guest's page shows. `form` is the first screen: a name, mic and camera off, "Ask to join". */
 export type GuestScreen =
     | { screen: "loading" }
-    | { screen: "form"; hostName: string; busy: boolean; failed: boolean }
+    | { screen: "form"; hostName: string; busy: boolean; failed: boolean; tooMany?: boolean }
     | { screen: "waiting"; hostName: string; returning: boolean }
     | { screen: "call"; hostName: string }
     | { screen: "declined"; hostName: string; canAskAgain: boolean }
@@ -92,6 +93,13 @@ export function createGuestFlow(deps: GuestFlowDependencies) {
         });
     }
 
+    /** The form, saying why the last try to ask did not go through. */
+    function couldNotAsk(hostName: string, error: unknown): void {
+        console.warn("Could not ask to join", error);
+        const tooMany = error instanceof MeetApiError && error.status === 429;
+        state.set({ screen: "form", hostName, busy: false, failed: !tooMany, tooMany });
+    }
+
     function remember(secret: string): void {
         held.secret = secret;
         deps.storage.setItem(key, secret);
@@ -125,6 +133,11 @@ export function createGuestFlow(deps: GuestFlowDependencies) {
                     await ask(undefined);
                     return;
                 } catch (error) {
+                    // Any other failure keeps the secret, for the next try
+                    if (!(error instanceof MeetApiError && error.status === 404)) {
+                        couldNotAsk(link.hostName, error);
+                        return;
+                    }
                     // The server no longer knows this secret (another call, or a restart): start from the beginning
                     console.info("Starting over", error);
                     held.secret = undefined;
@@ -135,17 +148,21 @@ export function createGuestFlow(deps: GuestFlowDependencies) {
         async askToJoin(name: string): Promise<void> {
             const current = get(state);
             if (current.screen !== "form" || current.busy || !name.trim()) return;
-            state.set({ ...current, busy: true, failed: false });
+            state.set({ ...current, busy: true, failed: false, tooMany: false });
             try {
                 await ask(name);
             } catch (error) {
-                console.warn("Could not ask to join", error);
-                state.set({ ...current, busy: false, failed: true });
+                couldNotAsk(current.hostName, error);
             }
         },
         /** "Ask again" after "Not now" or after leaving. */
         async askAgain(): Promise<void> {
-            await ask(undefined);
+            const current = get(state);
+            try {
+                await ask(undefined);
+            } catch (error) {
+                couldNotAsk("hostName" in current ? current.hostName ?? "" : "", error);
+            }
         },
         async leave(): Promise<void> {
             const current = get(state);
