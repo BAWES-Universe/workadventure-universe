@@ -972,7 +972,7 @@ message HouseRules {
   string roomName = 1;
   string worldName = 2;
   string universeName = 3;
-  // Whose admins set it: world | universe
+  // Whose admins set it: world | universe. One answer for the whole card, for an Orbit from before ringsBy and the like.
   string setBy = 4;
   // "" (no rule) | off | members
   string rings = 5;
@@ -984,6 +984,11 @@ message HouseRules {
   bool hideRoomName = 10;
   // When only this room holds invites back: who may invite you elsewhere in this world. "" | friends | friends_and_members
   string elsewhere = 11;
+  // The level each rule comes from: "" (no rule, or an Orbit that doesn't say) | universe | world | room
+  string ringsBy = 12;
+  string friendRequestsBy = 13;
+  string findByNameBy = 14;
+  string hideRoomNameBy = 15;
 }
 
 

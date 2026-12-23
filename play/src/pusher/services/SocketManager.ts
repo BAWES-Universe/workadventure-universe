@@ -1793,6 +1793,10 @@ export class SocketManager implements ZoneEventListener {
                               rings: rules.rings ?? "",
                               friendRequests: rules.friendRequests ?? "",
                               elsewhere: rules.elsewhere ?? "",
+                              ringsBy: rules.ringsBy ?? "",
+                              friendRequestsBy: rules.friendRequestsBy ?? "",
+                              findByNameBy: rules.findByNameBy ?? "",
+                              hideRoomNameBy: rules.hideRoomNameBy ?? "",
                           }
                         : undefined,
                 },

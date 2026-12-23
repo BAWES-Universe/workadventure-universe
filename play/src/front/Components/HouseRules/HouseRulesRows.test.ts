@@ -16,13 +16,17 @@ const rules: HouseRules = {
     findByNameOff: false,
     hideRoomName: false,
     elsewhere: "friends",
+    ringsBy: "room",
+    friendRequestsBy: "world",
+    findByNameBy: "",
+    hideRoomNameBy: "",
 };
 
 describe("houseRulesRows", () => {
     it("lists the quiet room as pictured: invites, friend requests, then elsewhere", () => {
         expect(houseRulesRows(rules)).toEqual([
-            { kind: "ringsOff" },
-            { kind: "requestsMembers", name: "Bawes" },
+            { kind: "ringsOff", by: "room" },
+            { kind: "requestsMembers", name: "Bawes", by: "world" },
             { kind: "elsewhere", world: "Bawes", from: "friends" },
         ]);
     });
@@ -30,13 +34,22 @@ describe("houseRulesRows", () => {
     it("lists only the rules the place has", () => {
         expect(
             houseRulesRows({ ...rules, rings: "", friendRequests: "off", hideRoomName: true, elsewhere: "" })
-        ).toEqual([{ kind: "requestsOff" }, { kind: "hideRoomName" }]);
+        ).toEqual([{ kind: "requestsOff", by: "world" }, { kind: "hideRoomName" }]);
+    });
+
+    it("says no level for a rule when Orbit doesn't, or says one this game doesn't know", () => {
+        const rows = houseRulesRows({ ...rules, ringsBy: "", friendRequestsBy: "floor" });
+        expect(rows.map((row) => (row.kind === "elsewhere" ? undefined : row.by))).toEqual([
+            undefined,
+            undefined,
+            undefined,
+        ]);
     });
 
     it("puts the invite rule first, which the line at the top says", () => {
         expect(
             houseRulesRows({ ...rules, rings: "members", ringsMembersOf: "Nebula", findByNameOff: true })[0]
-        ).toEqual({ kind: "ringsMembers", name: "Nebula" });
+        ).toEqual({ kind: "ringsMembers", name: "Nebula", by: "room" });
     });
 });
 
