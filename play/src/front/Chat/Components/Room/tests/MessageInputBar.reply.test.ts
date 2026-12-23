@@ -48,6 +48,7 @@ import { MatrixChatRoom } from "../../../Connection/Matrix/MatrixChatRoom";
 import { ProximityChatRoom } from "../../../Connection/Proximity/ProximityChatRoom";
 import { leaveChat } from "../../../ChatBack";
 import { composerDraftStore } from "../../../Stores/ComposerDraftStore";
+import { draftMessageService } from "../../../Services/DraftMessageService";
 import { selectedChatMessageToReply } from "../../../Stores/ChatStore";
 import DropPickedReply from "../DropPickedReply.svelte";
 import MessageInputBar from "../MessageInputBar.svelte";
@@ -560,6 +561,24 @@ describe("a reply picked in one chat, when another chat is opened", () => {
         expect(get(selectedChatMessageToReply)).toBeNull();
     });
 
+    it("does not restore from a draft read that began before the sending box closed", async () => {
+        drafts.set("!a-0", { id: "!a-0", message: "look at this", replyingToMessageId: "$one" });
+        const room = chatA();
+        Object.assign(room, { sendFilesWithWords: () => held<number[]>().promise });
+        const box = await openBox(room);
+        await sendFile(box.box, box.target);
+        const reading = held<unknown>();
+        const before = drafts.get("!a-0");
+        vi.spyOn(draftMessageService, "loadDraft").mockReturnValueOnce(reading.promise as never);
+        const other = await openBox(room);
+
+        closeBox(box.box);
+        reading.resolve(before);
+        await settle();
+
+        expect(replyShown(other.target)).toBeUndefined();
+    });
+
     it("does not bring back a draft's reply that was looked up only after a send", async () => {
         const looking = held<ChatMessage>();
         drafts.set("!a-0", { id: "!a-0", message: "half a line", replyingToMessageId: "$one" });
@@ -659,6 +678,12 @@ describe("a reply picked in one chat, when another chat is opened", () => {
 
         expect(box.target.querySelector('[title="b.txt"]')).not.toBeNull();
         expect(replyShown(box.target)).toContain("words of $near");
+
+        for (const remove of box.target.querySelectorAll<HTMLButtonElement>('[data-testid="chatUploadRemove"]')) {
+            remove.click();
+        }
+        await settle();
+        expect(replyShown(box.target)).toBeUndefined();
     });
 
     it("does not leave a sent file's reply in the draft of a chat left during the upload", async () => {
@@ -730,5 +755,10 @@ describe("a reply picked in one chat, when another chat is opened", () => {
         expect(box.target.querySelector('[title="later.txt"]')).not.toBeNull();
         expect(box.target.querySelector('[data-testid="chatUploadError"]')).not.toBeNull();
         expect(replyShown(box.target)).toContain("words of $one");
+
+        // The file left to send again is given up: its reply goes with it, whatever else was attached since
+        box.target.querySelector<HTMLButtonElement>('[aria-label*="b.txt"]')?.click();
+        await settle();
+        expect(replyShown(box.target)).toBeUndefined();
     });
 });

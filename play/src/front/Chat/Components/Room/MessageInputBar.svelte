@@ -169,8 +169,7 @@
         files = files.filter(({ id }) => !sentIds.has(id));
         filesPreview = filesPreview.filter(({ id }) => !sentIds.has(id));
         if (failed.length === 0) return;
-        // Not once the box is gone: the files went with it, so there is nothing left to send again
-        if (!destroyed) giveReplyBack(reply, sentAt);
+        keepReplyForFiles(failed, reply, sentAt);
         const failure = new UploadFailure("other", undefined, "matrix-error");
         showUploadError(
             uploadFailureLine(
@@ -180,6 +179,20 @@
             new Map(failed.map(({ id }) => [id, failure]))
         );
         reportUploadFailure([failure], failed.length);
+    }
+
+    // Files left to send again after the rest went with this reply: once all are removed, the reply ends with them
+    let keptFilesReply: { ids: Set<string>; reply: ChatMessage } | undefined;
+
+    function keepReplyForFiles(
+        kept: typeof files,
+        reply: ChatMessage | undefined,
+        sentAt: ReturnType<typeof replyCounts>
+    ) {
+        // Not once the box is gone: the files went with it, so there is nothing left to send again
+        if (destroyed || !reply) return;
+        giveReplyBack(reply, sentAt);
+        keptFilesReply = { ids: new Set(kept.map(({ id }) => id)), reply };
     }
 
     /** One line: what wasn't sent, then the reason the user can act on. */
@@ -436,8 +449,8 @@
                             failures
                         );
                         reportUploadFailure([...failures.values()], failedIds.length);
-                        // The files left to send again keep their reply
-                        if (!destroyed) giveReplyBack(reply, sentAt);
+                        // The files left to send again keep their reply, when something goes now
+                        if (succeeded.length > 0 || messageToSend.trim()) keepReplyForFiles(files, reply, sentAt);
                         // Don't return — still send text and successful uploads below
                     } else {
                         // All succeeded — clear and send messages
@@ -529,7 +542,7 @@
                     if (isSendDestinationOpen(destination)) {
                         if (!messageToSend.trim()) giveReplyBack(reply ?? unshown, sentAt);
                         // The words go on below with the reply, and the files left in the box keep it too
-                        else if (!destroyed) giveReplyBack(reply, sentAt);
+                        else keepReplyForFiles(pendingFiles, reply, sentAt);
                     }
                     // Don't return — still send text message below
                 } finally {
@@ -787,6 +800,9 @@
         focusOnRequest(get(chatComposerFocusRequestStore));
         checkedTextOnly = textOnly;
         await checkUploads(textOnly);
+        // The reply a draft names is over if something was sent since it was written: before this read, or during it
+        const sentBeforeRead = sentSinceSaved.has(draftRoomId);
+        const sendsBeforeRead = sends.get(draftRoomId);
         const draft = !keepsDraft
             ? undefined
             : hasSpaceDrafts
@@ -798,8 +814,8 @@
             const draftHoldsAKey = keysHeldHere && looksLikeAKeyPastedWords(draft.message);
             if (draftHoldsAKey) forgetSavedDraft();
             message = isEmptyMessage(draft.message) || draftHoldsAKey ? "" : draft.message;
-            if (draft.replyingToMessageId && !destroyed && !sentSinceSaved.has(draftRoomId))
-                await restoreReply(draft.replyingToMessageId);
+            const replyIsOver = sentBeforeRead || sends.get(draftRoomId) !== sendsBeforeRead;
+            if (draft.replyingToMessageId && !destroyed && !replyIsOver) await restoreReply(draft.replyingToMessageId);
         }
         // The screen of a Brick's chat being made, shown again: what was typed and not sent when it was left comes back
         if (room instanceof PendingBrickChatRoom) {
@@ -1089,6 +1105,10 @@
     function deleteFile(id: string) {
         files = files.filter((file) => file.id !== id);
         filesPreview = filesPreview.filter((filePreview) => filePreview.id !== id);
+        if (keptFilesReply?.ids.delete(id) && keptFilesReply.ids.size === 0) {
+            if (get(selectedChatMessageToReply) === keptFilesReply.reply) unselectChatMessageToReply();
+            keptFilesReply = undefined;
+        }
         if (failedFiles.has(id)) {
             failedFiles.delete(id);
             if (failedFiles.size === 0) {
