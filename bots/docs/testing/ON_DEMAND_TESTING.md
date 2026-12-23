@@ -11,6 +11,8 @@ The bot testing system is now **on-demand** - tests are executed only when reque
 
 ## API Endpoints
 
+> These routes need the operator token: send `-H "x-bot-service-token: $BOT_SERVICE_TOKEN"` with each call. Set `BOT_SERVICE_TOKEN` on the bot server first: while it is empty they are refused.
+
 ### 1. Test Status
 
 Check if the test runner is available and ready.

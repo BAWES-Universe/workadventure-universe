@@ -50,7 +50,7 @@ curl http://localhost:3001/api/movement/summary | jq
 # Analyze specific bot
 curl http://localhost:3001/api/movement/analyze/<bot-id>?timeWindow=30000 | jq
 
-# Use the analysis script
+# Use the analysis script (set BOT_SERVICE_TOKEN to the bot server's operator token first)
 ./bots/scripts/analyze-movement.sh
 ```
 

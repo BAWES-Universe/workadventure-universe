@@ -74,6 +74,8 @@ The testing system is now **on-demand** - tests are run via API calls by the AI 
 
 ### Run Tests via API
 
+> These routes need the operator token: send `-H "x-bot-service-token: $BOT_SERVICE_TOKEN"` with each call. Set `BOT_SERVICE_TOKEN` on the bot server first: while it is empty they are refused.
+
 ```bash
 # Run default tests
 POST /api/test/run

@@ -2350,11 +2350,11 @@ export class BotAPI {
             console.log('[BotAPI] Registering movement endpoints in start() (dev mode)');
             
             // Register movement endpoints - simple, no conditions
-            this.app.get('/dev/movement/test', (req: Request, res: Response) => {
+            this.app.get('/dev/movement/test', requireServiceOperator, (req: Request, res: Response) => {
                 res.json({ status: 'ok', message: 'Movement API is accessible', timestamp: new Date().toISOString() });
             });
             
-            this.app.get('/dev/movement/logs', (req: Request, res: Response) => {
+            this.app.get('/dev/movement/logs', requireServiceOperator, (req: Request, res: Response) => {
                 try {
                     const botId = req.query.botId as string | undefined;
                     const count = parseInt(req.query.count as string || '100', 10);
@@ -2371,7 +2371,7 @@ export class BotAPI {
                 }
             });
             
-            this.app.get('/dev/movement/analyze/:botId', (req: Request, res: Response) => {
+            this.app.get('/dev/movement/analyze/:botId', requireServiceOperator, (req: Request, res: Response) => {
                 try {
                     const { botId } = req.params;
                     const timeWindow = parseInt(req.query.timeWindow as string || '10000', 10);
@@ -2383,7 +2383,7 @@ export class BotAPI {
                 }
             });
             
-            this.app.get('/dev/movement/summary', (req: Request, res: Response) => {
+            this.app.get('/dev/movement/summary', requireServiceOperator, (req: Request, res: Response) => {
                 try {
                     const summary = movementLogger.getSummary();
                     res.json(summary);

@@ -309,6 +309,33 @@ describe('bot server control routes', () => {
     });
 });
 
+describe('movement routes (dev only)', () => {
+    let movement: Server;
+    let url: string;
+
+    beforeAll(async () => {
+        vi.stubEnv('ENABLE_MOVEMENT_LOGGING', 'true');
+        const api = new BotAPI(botManager as never, adminApiService as never, {} as never);
+        api.start(0);
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        movement = (api as any).server;
+        await new Promise<void>((resolve) => (movement.listening ? resolve() : movement.once('listening', resolve)));
+        url = `http://127.0.0.1:${(movement.address() as AddressInfo).port}/dev/movement`;
+    });
+
+    afterAll(async () => {
+        vi.unstubAllEnvs();
+        await new Promise<void>((resolve) => movement.close(() => resolve()));
+    });
+
+    it.each(['/test', '/logs', '/analyze/b1', '/summary'])('asks for the operator token on %s', async (path) => {
+        process.env.BOT_SERVICE_TOKEN = 'service-secret';
+        expect((await fetch(`${url}${path}`)).status).toBe(403);
+        expect((await fetch(`${url}${path}`, { headers: { 'x-bot-service-token': 'wrong' } })).status).toBe(403);
+        expect((await fetch(`${url}${path}`, { headers: { 'x-bot-service-token': 'service-secret' } })).status).not.toBe(403);
+    });
+});
+
 describe('starting a bot by hand', () => {
     const botConfig = { botId: 'b1', roomUrl: 'https://play.example.com/@/acme/office/lobby' };
 
