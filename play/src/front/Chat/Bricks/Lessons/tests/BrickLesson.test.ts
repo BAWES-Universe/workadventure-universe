@@ -55,6 +55,9 @@ describe("Brick lessons on chat messages", () => {
         expect(groups.known.map((one) => one.id)).toEqual(["a"]);
         expect(groups.next.map((one) => one.id)).toEqual(["b"]);
         expect(readLessons({ error: "no" })).toBeUndefined();
+        const held = { id: "c", title, school, status: "wanted", before: null, after: null, total: 10, waiting: true };
+        expect(readLessons({ by: "ask", lessons: [held] })?.lessons[0].waiting).toBe(true);
+        expect(lessons?.lessons[0].waiting).toBeUndefined();
     });
 
     it("reads the test with its misses", () => {

@@ -486,9 +486,11 @@ export class DmReplyService extends BaseBehavior {
         if (!brick || !replyText.trim() || used.length === 0) return {};
         const [lesson] = usedLessons(brick.lessons, used);
         const learned = lesson ? { learned: { school: lesson.school } } : {};
-        // Only its owner is offered a lesson, and only about something it has not learned
+        // Only its owner is offered a lesson, and only about something it has not learned. A Brick on a map names its owner beside
+        // its visit or its home, and Orbit checks again that it is them
         const rest = used.filter((use) => !(brick.lessons ?? []).some((one) => one.use === use));
-        if (person.isGuest || !brick.ownerUuid || brick.ownerUuid !== person.uuid || rest.length === 0) return learned;
+        const ownerUuid = brick.ownerUuid ?? brick.visiting?.ownerUuid ?? brick.home?.ownerUuid;
+        if (person.isGuest || !ownerUuid || ownerUuid !== person.uuid || rest.length === 0) return learned;
         const answer = await this.adminApiService
             ?.lessonCall?.<{ offer: { id: string; title: { en: string; ar: string }; school: { en: string; ar: string } } | null }>({ action: 'offer', botId: config.botId, userId: person.uuid, used: rest })
             .catch(() => undefined);

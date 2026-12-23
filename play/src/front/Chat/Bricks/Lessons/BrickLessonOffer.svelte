@@ -17,11 +17,10 @@
     });
 
     $: stored = $brickLessons.get(offer.botId);
-    $: status =
-        stored && stored !== "failed"
-            ? stored.lessons.find((lesson) => lesson.id === offer.lessonId)?.status
-            : undefined;
-    $: waiting = status === "offered";
+    $: lesson =
+        stored && stored !== "failed" ? stored.lessons.find((lesson) => lesson.id === offer.lessonId) : undefined;
+    $: status = lesson?.status;
+    $: offered = status === "offered";
 
     async function learn() {
         busy = true;
@@ -31,10 +30,10 @@
     }
 </script>
 
-{#if status !== undefined && !notNow && (waiting || status === "wanted" || status === "testing")}
+{#if status !== undefined && !notNow && (offered || status === "wanted" || status === "testing")}
     <div class="blo" data-testid="brickLessonOffer">
         <p>{$LL.chat.brick.lesson.offer()} <strong>{inLanguage(offer.title, $locale)}.</strong></p>
-        {#if waiting}
+        {#if offered}
             <p class="blo-note">{$LL.chat.brick.lesson.cost()}</p>
             <div class="blo-acts">
                 <PageButton tall go disabled={busy} testId="brickLessonOfferLearn" on:click={learn}
@@ -45,7 +44,9 @@
                 >
             </div>
         {:else}
-            <p class="blo-note">{$LL.chat.brick.lesson.testing()}</p>
+            <p class="blo-note">
+                {lesson?.waiting ? $LL.chat.brick.lesson.waitingUsage() : $LL.chat.brick.lesson.testing()}
+            </p>
         {/if}
     </div>
 {/if}

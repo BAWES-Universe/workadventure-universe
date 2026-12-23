@@ -374,7 +374,11 @@ async function setupMatrix(): Promise<void> {
     directChat = (botId, chatId) => bridge.directChatFor(botId, chatId);
     // A Brick that was just deleted, or taken back with Undo, is read again before its next message (#1996)
     // On every bot server, not only this one
-    brickChanged = brickChangedEverywhere(botRegistry, (botId, ownerId) => dmReplyService.forgetBrickOf(botId, ownerId));
+    brickChanged = brickChangedEverywhere(botRegistry, (botId, ownerId) => {
+        // A copy standing on a map is not in the chats' cache: what it learned is read again for it
+        void botManager.refreshBrickLessons(botId, ownerId);
+        return dmReplyService.forgetBrickOf(botId, ownerId);
+    });
     // A guest's chat is brought into the Brick they now have (#1997), and only into the one Brick everyone gets
     carryBrick = async (botId) => {
         const config = await dmReplyService.getBotConfig(botId);
@@ -438,6 +442,7 @@ async function setupMatrix(): Promise<void> {
             return { name: config.name || 'Brick', instructions: instructionsFor(config), providerId: config.aiProviderRef ?? null, deleted: config.brick.deleted === true };
         },
         say: async (brickId, matrixUserId, text, transactionId, content) => (await bridge.speakInDirectChat(brickId, matrixUserId, text, transactionId, { content })).ok,
+        finished: (brickId) => void botManager.refreshBrickLessons(brickId),
     });
     brickLessons.start();
     // A computer job that ended or waits for its person: Brick says so in the same chat, as it says a goal's news. Nothing to switch on.
@@ -558,7 +563,10 @@ async function start() {
         const replies = dmReplies;
         if (replies) {
             // The stop is kept before the first try ends, so a shutdown meanwhile ends the retries too
-            const listening = listenForBrickChanges(botRegistry, (botId, ownerId) => void replies.forgetBrickOf(botId, ownerId));
+            const listening = listenForBrickChanges(botRegistry, (botId, ownerId) => {
+                void botManager.refreshBrickLessons(botId, ownerId);
+                replies.forgetBrickOf(botId, ownerId);
+            });
             stopBrickListening = listening.stop;
             await listening.firstTry;
         }

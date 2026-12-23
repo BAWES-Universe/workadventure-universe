@@ -652,6 +652,7 @@ const chat: DeepPartial<Translation["chat"]> = {
             next: "يمكنه تعلّم",
             nextLine: "درس قصير ثم اختبار",
             testing: "يأخذ الدرس واختباره",
+            waitingUsage: "بانتظار توفّر استخدامك",
             notKept: "لم يتحسن، فلم يحتفظ به",
             failed: "لم يكتمل الاختبار",
             forgotten: "تم نسيانه.",

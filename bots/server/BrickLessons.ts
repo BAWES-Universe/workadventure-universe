@@ -1,7 +1,8 @@
 /**
  * Brick schools (approved item 43): runs a lesson's test on the Brick's own AI and says the result in its owner's chat. Orbit decides
  * what runs (only after a yes), holds the questions and marks the answers; this server only asks them, without the lesson and then with
- * it. A test never touches the person's chat or memory, and each model call is a usage row of its own, like a goal's.
+ * it. A test never touches the person's chat or memory, and each model call is a usage row of its own, like a goal's. Orbit keeps each
+ * answer as it comes, so a test that had to wait carries on with the questions still to ask.
  */
 import { randomUUID } from 'node:crypto';
 import type { AIService } from '../ai/AIService';
@@ -24,6 +25,8 @@ export interface LessonWork {
     userId: string;
     text: string;
     questions: { id: number; ask: string; page?: string }[];
+    /** The questions of each round Orbit already holds an answer for: they are not asked again. */
+    done?: Record<'before' | 'after', number[]>;
 }
 
 export interface LessonTell {
@@ -44,6 +47,8 @@ export interface LessonDeps {
     ai: Pick<AIService, 'runBrickTask'>;
     brick(botId: string): Promise<TaskBrick | null>;
     say(botId: string, matrixUserId: string, text: string, transactionId: string, content: Record<string, unknown>): Promise<boolean>;
+    /** A test finished: a copy of the Brick standing on a map learns what it now keeps. */
+    finished?(botId: string): void;
 }
 
 const SEARCH_TOOL = {
@@ -105,9 +110,7 @@ export class BrickLessons {
         const putBack = (broke: boolean) => this.deps.orbit({ action: 'put_back', ...test, broke }).catch(() => undefined);
         const brick = await this.deps.brick(botId).catch(() => null);
         if (!brick || brick.deleted || !brick.providerId) return void (await putBack(false));
-        const permit = async () => (await this.deps.orbit<{ ok: boolean }>({ action: 'check', ...test }).catch(() => ({ ok: false }))).ok;
         const runId = randomUUID();
-        const rounds: Record<'before' | 'after', { id: number; answer: string }[]> = { before: [], after: [] };
         for (const [round, name] of (['before', 'after'] as const).entries()) {
             // The Brick as it is (its own instructions), and in the second round with the lesson
             const system = [
@@ -115,10 +118,17 @@ export class BrickLessons {
                 brick.instructions,
                 name === 'after' ? lessonsNote([{ id: lessonId, school: { en: '', ar: '' }, use: 'web', text: work.text }]) : '',
                 'This is one practice question with made-up places and data. Nobody is chatting with you. Answer it as you would answer the person, briefly.',
+                // Orbit's marker reads English, whatever language the Brick's own instructions ask for
+                'Answer this practice question in English.',
             ]
                 .filter(Boolean)
                 .join('\n\n');
             for (const question of work.questions) {
+                if (work.done?.[name].includes(question.id)) continue;
+                // A question already begun is finished: Orbit is told so, and then asks only whether the lesson is still wanted
+                let asked = 0;
+                const permit = async () =>
+                    (await this.deps.orbit<{ ok: boolean }>({ action: 'check', ...test, ...(asked++ > 0 ? { begun: true } : {}) }).catch(() => ({ ok: false }))).ok;
                 const ended = await this.deps.ai.runBrickTask({
                     botId,
                     providerId: brick.providerId,
@@ -134,9 +144,11 @@ export class BrickLessons {
                 });
                 if (ended.ended === 'resting' || ended.ended === 'not_permitted') return void (await putBack(false));
                 if (ended.ended === 'failed') return void (await putBack(true));
-                rounds[name].push({ id: question.id, answer: (ended.said ?? '').trim().slice(0, 4000) });
+                const saved = await this.deps.orbit<{ ok: boolean }>({ action: 'answer', ...test, round: name, id: question.id, answer: (ended.said ?? '').trim().slice(0, 4000) });
+                // The test is no longer this server's (forgotten, or handed to another)
+                if (!saved.ok) return;
             }
         }
-        await this.deps.orbit({ action: 'answers', ...test, ...rounds });
+        this.deps.finished?.(botId);
     }
 }

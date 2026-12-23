@@ -1224,6 +1224,7 @@ const chat: BaseTranslation = {
             next: "Can learn next",
             nextLine: "Short lesson, then a test",
             testing: "Taking a lesson and its test",
+            waitingUsage: "Waiting for your usage",
             notKept: "Did no better, so it was not kept",
             failed: "The test did not finish",
             forgotten: "Forgotten.",

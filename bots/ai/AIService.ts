@@ -4978,8 +4978,8 @@ ${toolsOffClosing()}`;
 
     noteBrick(botId: string, brick: { isDefault: boolean; deleted?: boolean; ownerId?: string; ownerUuid?: string; lessons?: BrickLessonText[] } | undefined, name?: string): void {
         // What it learned (Brick schools): told to it with every reply, in its direct messages and beside people on the map
-        if (brick?.lessons?.length && !brick.deleted) this.brickLessons.set(botId, brick.lessons);
-        else this.brickLessons.delete(botId);
+        if (brick?.lessons?.length && !brick.deleted) this.brickLessons?.set(botId, brick.lessons);
+        else this.brickLessons?.delete(botId);
         // Its name, for the words of what it may not do with an App ("Delete for good is off for Sam in Gmail.")
         if (name?.trim()) this.brickNames.set(botId, name.trim());
         if (brick && !brick.deleted) this.knownBricks.add(botId);

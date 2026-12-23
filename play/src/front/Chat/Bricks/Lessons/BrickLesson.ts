@@ -27,6 +27,8 @@ export interface Lesson {
     before: number | null;
     after: number | null;
     total: number;
+    /** Asked for, and waiting for its owner's usage for goals and tasks to be back. */
+    waiting?: boolean;
 }
 
 export interface Lessons {
@@ -79,6 +81,7 @@ function lessonOf(value: unknown): Lesson | undefined {
         before: count(one.before),
         after: count(one.after),
         total: count(one.total) || 10,
+        ...(one.waiting === true ? { waiting: true } : {}),
     };
 }
 

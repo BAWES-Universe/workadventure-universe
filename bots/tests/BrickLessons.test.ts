@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { hasTable, lessonsNote, usedLessons, type BrickLessonText } from '../ai/BrickLessonNote';
 import { BRICK_LESSON_KEY, BrickLessons, type LessonDeps, type LessonWork } from '../server/BrickLessons';
 import { DmReplyService } from '../server/DmReplyService';
+import { BotManager } from '../server/BotManager';
 
 const work: LessonWork = {
     botId: 'brick-1',
@@ -21,15 +22,16 @@ const work: LessonWork = {
 
 type Run = Parameters<LessonDeps['ai']['runBrickTask']>[0];
 
-function lessons(options: { work?: LessonWork | null; tell?: unknown[]; run?: (run: Run) => Promise<{ ended: 'final' | 'failed' | 'resting' | 'not_permitted' | 'steps'; said?: string }>; said?: boolean } = {}) {
+function lessons(options: { work?: LessonWork | null; tell?: unknown[]; run?: (run: Run) => Promise<{ ended: 'final' | 'failed' | 'resting' | 'not_permitted' | 'steps'; said?: string }>; said?: boolean; kept?: boolean } = {}) {
     const calls: Record<string, unknown>[] = [];
     const runs: Run[] = [];
     const say = vi.fn(async () => options.said ?? true);
+    const finished = vi.fn();
     const runner = new BrickLessons({
         orbit: async <T>(body: Record<string, unknown>) => {
             calls.push(body);
             if (body.action === 'claim') return { work: options.work === undefined ? work : options.work, tell: options.tell ?? [] } as T;
-            return { ok: true } as T;
+            return { ok: body.action === 'answer' ? (options.kept ?? true) : true } as T;
         },
         ai: {
             runBrickTask: async (run) => {
@@ -39,19 +41,48 @@ function lessons(options: { work?: LessonWork | null; tell?: unknown[]; run?: (r
         },
         brick: async () => ({ name: 'Moss', instructions: 'Help me plan trips.', providerId: 'universe-ai', deleted: false }),
         say,
+        finished,
     });
-    return { runner, calls, runs, say };
+    return { runner, calls, runs, say, finished };
 }
 
 describe('a lesson test', () => {
-    it('asks every question without the lesson and then with it, on the Brick itself, and sends both', async () => {
-        const { runner, calls, runs } = lessons();
+    it('asks every question without the lesson and then with it, on the Brick itself, and saves each answer as it comes', async () => {
+        const { runner, calls, runs, finished } = lessons();
         await runner.tick();
         expect(runs).toHaveLength(4);
         expect(runs.map((run) => run.system.includes('LOOK IT UP FIRST.'))).toEqual([false, false, true, true]);
         expect(runs.every((run) => run.system.includes('Help me plan trips.') && run.providerId === 'universe-ai' && run.answerInWords && run.usage.userId === 'owner-uuid')).toBe(true);
         expect(await runs[0].runTool('search_web', { query: 'museum' })).toBe(JSON.stringify({ page: 'Closed on Mondays.' }));
-        expect(calls.at(-1)).toMatchObject({ action: 'answers', botId: 'brick-1', lease: work.lease, before: [{ id: 1 }, { id: 2 }], after: [{ id: 1 }, { id: 2 }] });
+        expect(calls.filter((call) => call.action === 'answer').map((call) => [call.round, call.id, call.lease])).toEqual([
+            ['before', 1, work.lease],
+            ['before', 2, work.lease],
+            ['after', 1, work.lease],
+            ['after', 2, work.lease],
+        ]);
+        expect(finished).toHaveBeenCalledWith('brick-1');
+        expect(runs.every((run) => run.system.includes('Answer this practice question in English.'))).toBe(true);
+    });
+
+    it('asks only what is still to be answered, and says when a question has begun', async () => {
+        const { runner, calls, runs } = lessons({
+            work: { ...work, done: { before: [1, 2], after: [1] } },
+            run: async (run) => {
+                await run.permit();
+                await run.permit();
+                return { ended: 'final', said: 'At 21:40.' };
+            },
+        });
+        await runner.tick();
+        expect(runs.map((run) => [run.user, run.system.includes('LOOK IT UP FIRST.')])).toEqual([[work.questions[1].ask, true]]);
+        expect(calls.filter((call) => call.action === 'check').map((call) => call.begun)).toEqual([undefined, true]);
+    });
+
+    it('stops asking once the test is no longer its own', async () => {
+        const { runner, runs, finished } = lessons({ kept: false });
+        await runner.tick();
+        expect(runs).toHaveLength(1);
+        expect(finished).not.toHaveBeenCalled();
     });
 
     it('waits, and sends nothing, when the AI is resting, the yes is gone or it breaks', async () => {
@@ -59,7 +90,7 @@ describe('a lesson test', () => {
             const { runner, calls } = lessons({ run: async () => ({ ended }) });
             await runner.tick();
             expect(calls.at(-1)).toMatchObject({ action: 'put_back', broke });
-            expect(calls.some((call) => call.action === 'answers')).toBe(false);
+            expect(calls.some((call) => call.action === 'answer')).toBe(false);
         }
     });
 
@@ -118,5 +149,51 @@ describe('what a reply says about lessons', () => {
             expect(other.lessonCall).not.toHaveBeenCalled();
         }
         expect((await notes({ uuid: 'me', isGuest: false }, 'Hello.', false)).answer).toEqual({});
+    });
+});
+
+describe('a Brick standing on a map', () => {
+    const lesson: BrickLessonText = { id: 'clear_table', school: { en: 'Universe Academy', ar: 'x' }, use: 'table', text: 'Put units in the header.' };
+
+    function manager(read: () => Promise<unknown>) {
+        const told: (BrickLessonText[] | undefined)[] = [];
+        const running = {
+            config: { botId: 'b1', brick: { ownerId: 'o1', lessons: [lesson] as BrickLessonText[] | undefined, visiting: { ownerUuid: 'me' } } },
+            client: { setFullConfig: (config: { brick: { lessons?: BrickLessonText[] } }) => told.push(config.brick.lessons) },
+        };
+        const self = { bots: new Map([['b1', running]]), lessonReads: new Map(), adminApiService: { getBotConfiguration: read } };
+        return { refresh: (ownerId?: string) => BotManager.prototype.refreshBrickLessons.call(self as never, 'b1', ownerId), told, running: () => self.bots.get('b1')! };
+    }
+
+    it('is told only what it keeps after Forget, and stays beside its owner', async () => {
+        const forgot = manager(async () => ({ brick: {} }));
+        await forgot.refresh('o1');
+        expect(forgot.told).toEqual([undefined, undefined]);
+        expect(forgot.running().config.brick).toMatchObject({ visiting: { ownerUuid: 'me' } });
+        const down = manager(async () => Promise.reject(new Error('down')));
+        await down.refresh('o1');
+        expect(down.running().config.brick.lessons).toBeUndefined();
+        const learned = manager(async () => ({ brick: { lessons: [lesson] } }));
+        await learned.refresh();
+        expect(learned.running().config.brick.lessons).toEqual([lesson]);
+    });
+
+    it('is left alone when someone else says it changed', async () => {
+        const read = vi.fn(async () => ({ brick: {} }));
+        const other = manager(read);
+        await other.refresh('o2');
+        expect(read).not.toHaveBeenCalled();
+        expect(other.told).toEqual([]);
+    });
+
+    it('offers its owner a lesson while it walks with them or lives in a room', async () => {
+        const offer = { id: 'clear_table', title: { en: 'Make a clear table', ar: 'x' }, school: lesson.school };
+        const lessonNotes = (DmReplyService.prototype as unknown as { lessonNotes: (...args: unknown[]) => Promise<unknown> }).lessonNotes;
+        for (const where of ['visiting', 'home']) {
+            const lessonCall = vi.fn(async () => ({ offer }));
+            const config = { botId: 'b1', brick: { [where]: { ownerUuid: 'me' } } };
+            const answer = await lessonNotes.call({ adminApiService: { lessonCall } }, config, { uuid: 'me', isGuest: false }, '| a | b |\n|---|---|\n| 1 | 2 |', false);
+            expect(answer).toMatchObject({ lessonOffer: { lessonId: 'clear_table' } });
+        }
     });
 });
