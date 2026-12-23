@@ -1,0 +1,95 @@
+/** Steering checks against a scripted model: no network, no key. Run: npx tsx fake-model.test.ts */
+import assert from "node:assert";
+import { createCipheriv, randomBytes } from "node:crypto";
+import { mkdtempSync, existsSync } from "node:fs";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Brick } from "./brick";
+import { LocalComputer } from "./computer";
+import { Record_ } from "./record";
+
+type Reply = { content?: string; calls?: [string, Record<string, unknown>][]; delayMs?: number };
+let script: ((messages: any[]) => Reply)[] = [];
+const seen: any[][] = [];
+
+const server = createServer((req, res) => {
+    let body = "";
+    req.on("data", (c) => (body += c));
+    req.on("end", () => {
+        const { messages } = JSON.parse(body);
+        seen.push(messages);
+        const reply = (script.shift() ?? (() => ({ content: "done" })))(messages);
+        setTimeout(() => {
+            if (res.destroyed) return;
+            res.writeHead(200, { "content-type": "text/event-stream" });
+            const delta: any = {};
+            if (reply.content) delta.content = reply.content;
+            if (reply.calls) delta.tool_calls = reply.calls.map(([name, args], i) => ({ index: i, id: `c${seen.length}_${i}`, function: { name, arguments: JSON.stringify(args) } }));
+            res.end(`data: ${JSON.stringify({ choices: [{ delta, finish_reason: reply.calls ? "tool_calls" : "stop" }] })}\n\ndata: [DONE]\n\n`);
+        }, reply.delayMs ?? 0);
+    });
+});
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+async function main() {
+    process.env.ENCRYPTION_KEY = randomBytes(32).toString("hex");
+    const iv = randomBytes(16);
+    const cipher = createCipheriv("aes-256-gcm", Buffer.from(process.env.ENCRYPTION_KEY, "hex"), iv);
+    const data = Buffer.concat([cipher.update("fake"), cipher.final()]).toString("hex");
+    const apiKeyEncrypted = `${iv.toString("hex")}:${cipher.getAuthTag().toString("hex")}:${data}`;
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    const port = (server.address() as { port: number }).port;
+    const config = { providerId: "t", name: "t", type: "openai" as const, enabled: true, endpoint: `http://127.0.0.1:${port}/v1`, apiKeyEncrypted, model: "fake", temperature: 0.3, maxTokens: 1000, supportsStreaming: true, supportsVision: true };
+    const make = () => {
+        const home = mkdtempSync(join(tmpdir(), "brick-"));
+        const record = new Record_(join(home, "record.jsonl"));
+        return { home, record, brick: new Brick({ computer: new LocalComputer(home), config, record }) };
+    };
+    const results = (m: any[]) => m.filter((x) => x.role === "tool").map((x) => x.content as string);
+
+    // 1. A file is checked before the Brick is told it has it, and a message that arrives mid-command stops the next call
+    let t = make();
+    script = [
+        () => ({ calls: [["run", { command: "sleep 1" }], ["run", { command: "touch too-late" }]] }),
+        (m) => ({ calls: [["mark_message", { id: /\[message (m\w+)\] blue/.exec(JSON.stringify(m.at(-1)))![1], mark: "changed course" }]] }),
+    ];
+    t.brick.say("make a page", [{ name: "a.bin", bytes: Buffer.from("hello") }]);
+    await sleep(500);
+    t.brick.say("blue");
+    await t.brick.idle();
+    assert.ok(!existsSync(join(t.home, "too-late")), "the call after the new message must not run");
+    assert.match(results(seen.at(-1)!).join("\n"), /a new message arrived first/);
+    assert.match(JSON.stringify(seen[0]), /copied to your computer at .* and checked/);
+
+    // 2. Stop ends a running command and everything it started
+    t = make();
+    script = [() => ({ calls: [["run", { command: "(sleep 3; touch survived) & sleep 30" }]] })];
+    t.brick.say("wait");
+    await sleep(700);
+    const before = Date.now();
+    t.brick.stop();
+    await t.brick.idle();
+    assert.ok(Date.now() - before < 2000, "stop is quick");
+    await sleep(3000);
+    assert.ok(!existsSync(join(t.home, "survived")), "nothing lives on after Stop");
+
+    // 3. A long answer is cut for a new message, and an unmarked message is put to the model again
+    t = make();
+    script = [() => ({ content: "long", delayMs: 3000 }), () => ({ content: "noted" }), () => ({ content: "again" })];
+    t.brick.say("tell me a story");
+    await sleep(300);
+    t.brick.say("shorter please");
+    await t.brick.idle();
+    assert.ok(!t.brick.sent.some((s) => s.text === "long"));
+    assert.match(JSON.stringify(seen.at(-1)), /Mark these messages before you finish/);
+
+    console.log("steering checks passed");
+    server.close();
+    process.exit(0);
+}
+void main().catch((e) => {
+    console.error(e);
+    process.exit(1);
+});
