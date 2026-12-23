@@ -13,7 +13,7 @@ import { OFFER_APP_TOOL } from './AppTools';
 import { MAKE_BRICK_TOOL, SUGGEST_BRICK_TOOL, type BrickNote } from './BrickTools';
 import { CHANGE_TASK_TOOL, KEEP_WORKDAYS_TOOL, MY_TASKS_TOOL, SET_BRIEFING_TOOL, SET_GOAL_TOOL, SET_REMINDER_TOOL, SET_WATCH_TOOL } from './BrickTasks';
 import { FORGET_MEMORY_TOOL, WHAT_I_REMEMBER_TOOL } from './MemoryTools';
-import { UNIVERSE_GUIDE_TOOL } from './UniverseGuide';
+import { BRICK_COLOURS, UNIVERSE_GUIDE_TOOL } from './UniverseGuide';
 
 export const CHANGE_MYSELF_TOOL = 'change_myself';
 
@@ -46,7 +46,7 @@ export function readsOutside(name: string, fromToolServer: boolean): boolean {
 
 /** The looks a Brick can wear, by the colour a person says. The game draws each from its id. */
 const LOOKS: Record<string, string> = Object.fromEntries(
-    ['orange', 'red', 'amber', 'lime', 'green', 'teal', 'sky', 'blue', 'violet', 'pink', 'white', 'charcoal'].map((colour) => [colour, `brick-${colour}`])
+    BRICK_COLOURS.map((colour) => [colour, `brick-${colour}`])
 );
 
 const NAME_MAX = 40;

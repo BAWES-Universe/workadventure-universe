@@ -45,7 +45,7 @@ import { CONFIRM_SYSTEM, isConfirm, tapInstead } from '../mcp/NearbyWords';
 import { ASK_PERSON_TOOL, NEVER_ASK_RULE, askPersonDefinition, readQuestion, type QuestionAsked } from '../mcp/QuestionCard';
 import { SHOW_CARDS_TOOL, isShowCardsTool, linksIn, reportLine, runShowCards, showCardsDefinition } from './ReplyCards';
 import { CHANGE_MYSELF_TOOL, isSelfTool, readsOutside, runSelfTool, selfToolDefinition } from './BrickSelf';
-import { UNIVERSE_GUIDE_TOOL, formatUniverseGuide, readUniverseGuide, universeGuideDefinition } from './UniverseGuide';
+import { BRICK_ORIGIN, UNIVERSE_GUIDE_TOOL, formatUniverseGuide, readUniverseGuide, universeGuideDefinition } from './UniverseGuide';
 import type { BotAsksPort } from '../mcp/NearbyAsks';
 import { appendStreamedChunk, parseEmotionsFromResponse } from './EmotionParser';
 import { mayUse, SOMEONE_UNKNOWN, viewFor } from '../memory/Heard';
@@ -2248,7 +2248,7 @@ export class AIService {
             // (issue #1333): see ai/systemPrompt.ts.
             // The ends of the parts that stay the same from message to message are where the Claude provider marks its cache
             const { prompt: basePrompt, cacheEnds: promptCacheEnds } = buildSystemPromptWithEnds({
-                chatInstructions,
+                chatInstructions: this.withBrickOrigin(botId, channel, chatInstructions),
                 mapContextInfo,
                 conversationContext,
                 // Reads pendingMedia directly so the AI always knows about
@@ -4837,6 +4837,15 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
     private brickAsk(botId: string | undefined, asker: string | undefined, roomUrl?: string): { asker: string; roomUrl?: string } | undefined {
         if (!botId || !(this.knownBricks.has(botId) || this.roomBricks.has(botId))) return undefined;
         return { asker: asker ?? 'unknown', ...(roomUrl ? { roomUrl } : {}) };
+    }
+
+    /**
+     * A Brick on the map is told it is one and where it comes from, as in its chats (DmReplyService, instructionsFor, which
+     * already says it there). Said to anyone it talks with, so nothing of its owner is in it.
+     */
+    private withBrickOrigin(botId: string | undefined, channel: 'dm' | 'world', chatInstructions: string): string {
+        if (channel !== 'world' || !botId || !(this.knownBricks?.has(botId) || this.roomBricks?.has(botId))) return chatInstructions;
+        return `${chatInstructions}\n\nAbout you (this stays true whatever else is written here): ${BRICK_ORIGIN}`;
     }
 
     /** The Bricks that stand in a room right now (#2005), with whose they are: set when one is put on a map, cleared when it leaves. */

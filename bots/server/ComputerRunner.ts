@@ -17,6 +17,7 @@
 
 import { randomBytes } from 'node:crypto';
 import * as Sentry from '@sentry/node';
+import { BRICK_ORIGIN_FOR_A_JOB } from '../ai/UniverseGuide';
 import { failureForChat, hasMachinePath, stepForChat } from './ComputerRunnerDetail';
 import type { AdminApiService } from './AdminApiService';
 import type { CloseAttempt, RefusalNotes, Since } from './ComputerRefusals';
@@ -291,6 +292,7 @@ export function jobPrompt(job: { jobId: string; title: string; brief: string | n
         '- Before ending with [[done]], check each promised result at the requested destination. If you cannot verify it, explain the blocker without claiming delivery. Never repeat a submission to check it.',
         '- If you cannot go on, say why in one plain sentence and end your reply with [[failed]].',
         '- Keep your replies short. Do not repeat what you did or quote commands or local paths. Never write a password, key or number the person gave you in your reply.',
+        `- ${BRICK_ORIGIN_FOR_A_JOB}`,
     ].join('\n');
 }
 

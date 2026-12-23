@@ -10,6 +10,34 @@
 
 export const UNIVERSE_GUIDE_TOOL = 'universe_guide';
 
+/** The colours a Brick comes in. The game has one picture of each, named brick-<colour>. */
+export const BRICK_COLOURS = ['orange', 'amber', 'red', 'pink', 'violet', 'blue', 'sky', 'teal', 'green', 'lime', 'white', 'charcoal'];
+
+// What is live, so the pictures are the ones people see
+const PICTURES = 'https://raw.githubusercontent.com/BAWES-Universe/workadventure-universe/universe/play/public';
+export const BRICK_PICTURE = `${PICTURES}/static/images/bricks/brick-orange.png`;
+export const BRICK_WALKING_SHEET = `${PICTURES}/resources/characters/bricks/brick-orange.png`;
+
+const BRICK_LOOK = 'a flat toy block, a little wider than tall, with a lighter top and two small dark eyes, and no mouth, arms or legs';
+
+/** Which code is Universe, so a repository's name is never taken as the answer. */
+const UNIVERSE_CODE =
+    'Universe is open source at github.com/BAWES-Universe. Two repositories are Universe itself: workadventure-universe is what people see and walk in (the map, chat, Bricks), ' +
+    'and workadventure-universe-admin is Orbit (accounts, universes, worlds, rooms and each Brick\'s settings).';
+
+/** In a Brick's own facts, whatever its owner writes: short, because it is in every one of its chats. */
+export const BRICK_ORIGIN =
+    `You are a Brick of Universe, an open-source world people walk around in. A Brick is drawn as ${BRICK_LOOK}. ` +
+    `Before you explain, build, draw or fix anything about Universe or Bricks, read ${UNIVERSE_GUIDE_TOOL} topic source if you have it, and never guess from a repository's name.`;
+
+/** Said of the 3D one and the rest wherever the code is named: neither a ban on working there when the person asks, nor a reason to take one for Universe. */
+const OTHER_CODE = 'universe-3d is a separate 3D attempt, not the Universe people use today. If the person names another repository, work in that one.';
+
+/** For a job on a computer, which cannot read the guide. */
+export const BRICK_ORIGIN_FOR_A_JOB =
+    `If the job shows a Brick or touches Universe: a Brick is ${BRICK_LOOK}. Use its real picture, ${BRICK_PICTURE} (walking frames: ${BRICK_WALKING_SHEET}). ` +
+    `${UNIVERSE_CODE} ${OTHER_CODE}`;
+
 const TOPICS = {
     overview:
         'Universe is a place you walk around in. A universe holds worlds, a world holds rooms, and a room is a map with people and bots on it. ' +
@@ -64,6 +92,14 @@ const TOPICS = {
         'To use your own AI key, open "Orbit", then "AI keys" in its menu, and add it; then on the Brick\'s page open "Mind" and choose it under "Runs on".',
     settings:
         'Your own menu has "All settings" ("General", "Sound and video", "Notifications", and "Keyboard" on a computer) and "Edit cam / mic". "Report an issue" is there where the room has it set up, and "Log out" once signed in.',
+    source:
+        `${UNIVERSE_CODE} workadventure-universe is released from its universe branch, with the newest work on universe-develop; workadventure-universe-admin is released from main, with the newest on develop. A Universe someone hosts themselves may run an older version. ` +
+        'Helpers around them: universe-maps (maps), universe-matrix-synapse (chat server), universe-livekit (calls), universe-woka-sprite-gen (walking character pictures), universe-ai-creator-kit (making maps, characters and things for them), universe-imagine-mcp (making pictures) and universe-ux (design work). ' +
+        `Other repositories there may be other products: read what one says it is before you take it for part of Universe. ${OTHER_CODE} ` +
+        'To learn how something works or why it broke, read the code, not a name or a description. ' +
+        `A Brick is ${BRICK_LOOK}; it hops as it moves. Its colours: ${BRICK_COLOURS.join(', ')}. ` +
+        `Its real pictures, to use whenever something shows a Brick (put the colour in the name): ${BRICK_PICTURE} (standing, 112x112) and ${BRICK_WALKING_SHEET} (96x128, frames of 32x32; the rows face down, left, right, up). ` +
+        'A job on a computer that shows Bricks or reads Universe\'s code needs these addresses written into it.',
 } as const;
 
 export type UniverseGuideTopic = keyof typeof TOPICS;
@@ -93,7 +129,7 @@ export function universeGuideDefinition() {
         function: {
             name: UNIVERSE_GUIDE_TOOL,
             description:
-                'How Universe itself works and where things are on screen. Call it silently before you answer any "how do I", "where is" or "can I" question about Universe, or guide someone to a screen. Never guess a button or page name.',
+                'How Universe itself works, where things are on screen, where its code is and what a Brick looks like. Call it silently before you answer any "how do I", "where is" or "can I" question about Universe, or guide someone to a screen. Never guess a button or page name.',
             parameters: {
                 type: 'object',
                 properties: {
@@ -101,7 +137,7 @@ export function universeGuideDefinition() {
                         type: 'string',
                         enum: UNIVERSE_GUIDE_TOPICS,
                         description:
-                            'What it is about: places (universes, worlds, rooms), invite, people (friends), meeting (talking, camera, microphone, background, screen, status), chats, bricks, apps, goals (reminders), memory, computer, pages_and_files, profile (name, avatar), usage_and_keys, settings (notifications, report a problem, sign out), or overview.',
+                            'What it is about: places (universes, worlds, rooms), invite, people (friends), meeting (talking, camera, microphone, background, screen, status), chats, bricks, apps, goals (reminders), memory, computer, pages_and_files, profile (name, avatar), usage_and_keys, settings (notifications, report a problem, sign out), source (which code is Universe, what a Brick looks like and its pictures), or overview.',
                     },
                 },
                 required: ['topic'],
