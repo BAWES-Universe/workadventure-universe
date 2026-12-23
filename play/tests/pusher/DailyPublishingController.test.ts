@@ -63,12 +63,9 @@ describe("Daily publishing game routes", () => {
         const me = {
             userId: "sara",
             today: date,
-            doneToday: true,
             days: [{ date, items: [quiz], note: "Private" }],
             teams: [{ id: "falcon", name: "Falcon Studio" }],
             pins: [pin],
-            streak: 1,
-            points: null,
             week: [date],
         };
         post.mockResolvedValue({ data: me });
@@ -82,9 +79,9 @@ describe("Daily publishing game routes", () => {
         expect(await response.json()).toEqual(me);
     });
 
-    it("does not expose the private calendar to visitors, or let a member forge an identity or grant a day", async () => {
+    it("does not expose the private calendar to visitors, or let a member forge an identity or a published day", async () => {
         expect((await request("me", local, "")).status).toBe(401);
-        expect((await request("me", { ...local, doneToday: true })).status).toBe(400);
+        expect((await request("me", { ...local, days: [] })).status).toBe(400);
         expect((await request("recordPublish", local)).status).toBe(404);
         expect(post).not.toHaveBeenCalled();
     });
@@ -138,8 +135,6 @@ describe("Daily publishing game routes", () => {
         const member = {
             id: "sara",
             name: "Sara",
-            points: null,
-            streak: 1,
             days: [{ date, note: "private", items: [{ ...quiz, teamCopyId: "copy" }] }],
         };
         post.mockResolvedValueOnce({ data: { teamId: "falcon", today: date, members: [member] } });

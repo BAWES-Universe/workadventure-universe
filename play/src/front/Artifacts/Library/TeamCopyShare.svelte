@@ -15,7 +15,6 @@
         type LibraryShelf,
         type LibraryTeam,
     } from "./api";
-    import { openTeamCopy } from "./open";
     import { defaultTeam, libraryChanged, libraryChanges, rememberTeam, showLibrary } from "./state";
     import { whenWords } from "./when";
     import Sheet from "./Sheet.svelte";
@@ -99,16 +98,12 @@
         const to = team;
         const shelf = shelves.find((s) => s.id === shelfId);
         try {
-            const written = await addCopy(to.id, artifactId, version, shelfId || undefined);
+            await addCopy(to.id, artifactId, version, shelfId || undefined);
             sheet = undefined;
-            const earned = !!written.dayEarned && !!written.localDate;
-            const itemId = written.item.id;
-            const open = earned ? () => openTeamCopy(to.id, itemId) : () => showLibrary(to.id);
-            const said = receipt({ destination: "team", team: to.name, open }, earned, wordsFor($locale));
+            const open = () => showLibrary(to.id);
+            const said = receipt({ destination: "team", team: to.name, open }, wordsFor($locale));
             done = {
-                line: earned
-                    ? said.line
-                    : shelf
+                line: shelf
                     ? fill(words.addedToShelf, {
                           team: to.name,
                           shelf: shelf.kind === "start_here" ? words.startHere : shelf.name,
@@ -119,7 +114,7 @@
             };
             // Loaded on use, as Discover does: the window's gallery would otherwise load with every App.
             void import("../DailyPublishing/window").then(({ showSharingResult }) =>
-                showSharingResult({ destination: "team", team: to.name, open }, earned ? written.localDate : undefined)
+                showSharingResult({ destination: "team", team: to.name, open })
             );
             libraryChanged();
         } catch (error) {

@@ -1,11 +1,11 @@
 /**
- * OpenHereRow is shared by every tab. Scope the extension to the two artifact
- * hosts and leave all other rows (including files and embedded sites) alone.
+ * OpenHereRow is shared by every tab. Scope the extension to the artifact list
+ * and leave all other rows (including files and embedded sites) alone.
  * The window's existing list keeps its pagination sentinel and scroll owner.
  */
 export function dailyPublishing(row: HTMLElement) {
     const panel = row.parentElement;
-    if (!panel || (!panel.classList.contains("your-artifacts") && !panel.classList.contains("artifact"))) return;
+    if (!panel?.classList.contains("your-artifacts")) return;
     let disposed = false;
     let stop: (() => void) | undefined;
     // All children are attached after this row mounts. Keep the game graph out
