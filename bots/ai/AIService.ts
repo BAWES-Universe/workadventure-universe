@@ -49,6 +49,7 @@ import { appendStreamedChunk, parseEmotionsFromResponse } from './EmotionParser'
 import { mayUse, SOMEONE_UNKNOWN, viewFor } from '../memory/Heard';
 import { MarkerWatch, PrivateAnswers, answeredPrivatelyLine, continuedIn, emotionBlockOf, onlyForThemRule, othersHereRule, privateAnswerRule, privateBodyOf, type PrivateAnswerCopies } from './PrivateAnswers';
 import { CHECKING_RUN_STEP, StepNotes, describeStep, resultOf, showsAsStep, stepDetails, type ToolStep, type ToolStepUpdate } from './ToolSteps';
+import { heldContinuation, holdToolsOff, toolsOffClosing, type HeldToolsOff, type ToolsOffOutcome } from './ToolsOffAnswer';
 import { jsonrepair } from 'jsonrepair';
 import { resolveVisionSupport } from './providers/visionModels';
 import { normalizeWebUrl } from '../utils/chatLinks';
@@ -155,10 +156,13 @@ import {
     CHANGE_ARTIFACT_TOOL,
     LIST_ARTIFACTS_TOOL,
     writesArtifact,
+    ARTIFACT_TOOL_NAMES,
+    MAKE_ARTIFACT_TOOL,
     artifactCutOffResult,
     cutOffRetryMessage,
     fileCutOffRetryMessage,
     NO_FILE_SENT_LINE,
+    cutOffStepDone,
     STILL_CUT_OFF_BOTH_SAID,
     STILL_CUT_OFF_FILE_SAID,
     STILL_CUT_OFF_SAID,
@@ -216,6 +220,8 @@ import { charsToFree, StepRoom, stepOf, stepsAsText, withStepsAsText, type Reply
 
 /** The case an Instant App's run is sent to in the tool switch: its tool names are made from Orbit's list, so none is known ahead. */
 const INSTANT_RUN_CASE = '\u0000instant-run';
+/** What a retry without tools says when it has no answer to give (the sentence the no-content follow-up retry has always said). */
+const NO_ANSWER_LINE = 'Let me check on that for you.';
 
 /** How long after someone joins a space the game has said who they are (the cards wait as long, see NearbyAsks). */
 /** When a shared try that Orbit did not take is told to it again: three more times, then it stays as it is, counted. */
@@ -1648,6 +1654,44 @@ export class AIService {
         }
     }
 
+    /** The tools a tools-off answer is checked against: the ones this turn offered, and the ones the bot server can always offer. */
+    private toolsOffNames(tools: readonly any[] | undefined, toolServerMap?: Map<string, unknown>): string[] {
+        const names = new Set<string>([...ARTIFACT_TOOL_NAMES, MAKE_FILE_TOOL]);
+        for (const tool of tools ?? []) if (tool?.function?.name) names.add(tool.function.name);
+        for (const name of toolServerMap?.keys() ?? []) names.add(name);
+        return [...names];
+    }
+
+    /**
+     * What the person reads in place of a tools-off answer that was a written tool call or a whole page: never its words. When an artifact (or a
+     * file) was the aim, the step ends "Couldn't finish the artifact" and the chat says the fixed line of #2211 ("No new version was saved." /
+     * "No file was sent."), whether or not "Say when nothing was saved" is on: the answer was held, so this is the only thing said. Any other held
+     * answer says nothing here and the caller's plain fallback stands. Logs the reason only, never the text. Returns the words said.
+     */
+    private *saidInsteadOfHeld(botId: string, held: HeldToolsOff, turn: TurnFacts | undefined, before = ''): Generator<AIStreamChunk, string> {
+        const named = held.tool !== undefined && writesArtifact(held.tool) ? held.tool : undefined;
+        const page = held.reason === 'whole page';
+        // An artifact was the aim only when its call was written out, or a whole page was held while the bot could make artifacts: a written call
+        // to any other tool, or a page nobody could have meant as an artifact, gets the call's plain fallback. A page that names no tool, in a turn
+        // that could make files and not artifacts, was a file's aim. A tool the held answer names is always the aim it names.
+        let aim: 'file' | 'artifact' | undefined =
+            held.tool === MAKE_FILE_TOOL ? 'file' : named || (page && turn?.artifactTools) ? 'artifact' : page && turn?.fileTools ? 'file' : undefined;
+        // "No new version was saved." / "No file was sent." are only true while nothing of that kind was saved in this turn: after a real
+        // save or send the words would deny it, so the call's plain fallback stands
+        const doneAlready = (aim === 'artifact' && turn?.artifactSaved) || (aim === 'file' && turn?.fileMade);
+        if (doneAlready) aim = undefined;
+        console.warn(`[AIService] Bot ${botId} held an answer written without tools (${held.reason}, ${aim ? `${aim} was the aim` : doneAlready ? 'one was already made this turn' : 'no artifact or file was the aim'}); the person reads the fixed line, never its words`);
+        if (!aim) return '';
+        const file = aim === 'file';
+        const id = `held-${crypto.randomUUID()}`;
+        const name = file ? MAKE_FILE_TOOL : named ?? MAKE_ARTIFACT_TOOL;
+        yield { content: '', done: false, toolSteps: [describeStep({ id, name, arguments: {} })] };
+        yield { content: '', done: false, toolStepResults: [{ id, ok: false, done: aim === 'file' ? "Couldn't finish the file" : cutOffStepDone(name) }] };
+        const line = aim === 'file' ? NO_FILE_SENT_LINE : NOTHING_SAVED_LINE;
+        yield { content: `${before}${line}`, done: false };
+        return line;
+    }
+
     /**
      * With "Say when nothing was saved" on, a turn in which a make or change was cut off at the reply's length limit and none was saved
      * afterwards (the provider said so: a hard fact, not the reply's wording) must not end in the model's words: they would be a success
@@ -2745,17 +2789,19 @@ export class AIService {
                             // silently drop the retry's truncated flag.
                             let retryTruncated = false;
                             let retryMeta: AIStreamChunk['metadata'] | undefined;
+                            // The answer is held until it is whole and checked: a written tool call or a whole page is never said
+                            const retryAnswer: ToolsOffOutcome = { text: '' };
                             try {
-                                for await (const retryChunk of this.meteredStream(
+                                for await (const retryChunk of holdToolsOff(this.meteredStream(
                                     ledger,
                                     providerId,
                                     systemPrompt,
-                                    userMessageForQwen,
+                                    isQwenModel ? `${message}\n\n${toolsOffClosing()}\n\n/no_think` : `${message}\n\n${toolsOffClosing()}`,
                                     configWithParent,
                                     [], // No tools — force a direct answer
                                     abortSignal,
                                     visionImages
-                                )) {
+                                ), retryAnswer, this.toolsOffNames(tools, toolServerMap))) {
                                     if (abortSignal?.aborted) break;
                                     if (retryChunk.content) {
                                         retryProducedContent = true;
@@ -2781,12 +2827,27 @@ export class AIService {
                                     console.error('[AIService] Empty-name retry call failed:', retryError);
                                 }
                             }
+                            // A held answer (a written tool call or a page) is never said and never continued: the fixed words stand in for it
+                            // Words said before this call that already claim a save are the saved-artifact check's to answer (it says the fixed line
+                            // once, and tries again): not said here as well. On a regeneration (`isRetry`: the anti-repetition second run of the
+                            // reply) that check is skipped, so the fixed line is said here
+                            const leftToCheck = !isRetry && !!turn?.guard && !!turn.artifactTools && !turn.artifactSaved && claimsArtifactSaved(accumulatedContent) && retryAnswer.held?.tool !== MAKE_FILE_TOOL;
+                            if (retryAnswer.held && !leftToCheck && !abortSignal?.aborted) {
+                                let instead = yield* this.saidInsteadOfHeld(botId, retryAnswer.held, turn, accumulatedContent ? '\n\n' : '');
+                                // Nothing said before, and no artifact or file was the aim: the plain sentence, never an empty reply
+                                if (!instead && !accumulatedContent) {
+                                    instead = NO_ANSWER_LINE;
+                                    yield {content: instead, done: false};
+                                }
+                                accumulatedContent += instead;
+                                firstCallContent += instead;
+                            }
                             // finish_reason='length': the retry itself hit the
                             // max_tokens cap mid-sentence. Auto-continue so the
                             // answer completes — without this, the retry's
                             // truncated flag is lost and the response is cut off
                             // with no continuation.
-                            if (retryTruncated && !abortSignal?.aborted && accumulatedContent) {
+                            if (retryTruncated && !retryAnswer.held && !abortSignal?.aborted && accumulatedContent) {
                                 for await (const contText of this.runTruncationContinuation(
                                     providerId,
                                     systemPrompt,
@@ -2804,7 +2865,8 @@ export class AIService {
                                         promptTokens += prompt;
                                         completionTokens += completion;
                                         cachedPromptTokens = addCachedTokens(cachedPromptTokens, cached);
-                                    }
+                                    },
+                                    this.toolsOffNames(tools, toolServerMap)
                                 )) {
                                     yield {content: contText, done: false, metadata: undefined};
                                 }
@@ -2862,6 +2924,8 @@ export class AIService {
                         let roundReasoning = chunk.reasoning;
                         // How to carry on, the last line after the steps
                         let followUpAfter = '';
+                        // How a call with no tools carries on from the same steps: the same rules, no media notice, and plainly that tools are off
+                        let followUpToolsOffAfter = '';
                         // Track what the model said in the previous round, for telemetry when the last tool calls are dropped
                         let previousRoundContent = firstCallContent || '';
                         // Track token counts and start time from the previous round for telemetry restoration
@@ -3063,6 +3127,7 @@ export class AIService {
                             // The whole turn's list every round: a song made two steps back must still be one it can put in a page
                             const followUpRulesWithMedia = turnMediaSoFar.length > 0 ? `${followUpRules}\n\n${turnMediaNotice(turnMediaSoFar)}` : followUpRules;
                             followUpAfter = isQwenModel ? followUpRulesWithMedia + '\n\n/no_think' : followUpRulesWithMedia;
+                            followUpToolsOffAfter = isQwenModel ? `${toolsOffClosing(followUpRules)}\n\n/no_think` : toolsOffClosing(followUpRules);
                             const followUpSteps: ReplySteps = { steps: stepRoom.steps, after: followUpAfter };
                             // Telemetry reads this round's results and rules, as before the steps went back as messages
                             followUpInput = `${step.results.map((result) => result.content).join('\n')}\n\n${followUpAfter}`;
@@ -3345,7 +3410,9 @@ ${stepsAsText(stepRoom.steps)}
 
 The user's original question was: "${message}"
 
-Based on ALL of the above, provide a complete, coherent answer to the user's question. Synthesize everything into a natural response. Do NOT call any more tools.`;
+Based on ALL of the above, provide a complete, coherent answer to the user's question. Synthesize everything into a natural response. Do NOT call any more tools.
+
+${toolsOffClosing()}`;
                                 let lastSynthMeta: { tokensUsed?: number; promptTokens?: number; completionTokens?: number } | undefined;
                                 // Track synthesis-specific data for telemetry
                                 let synthContent = '';
@@ -3354,8 +3421,10 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                                 let synthCached: number | undefined;
                                 let synthCompletion = 0;
                                 const synthStartTime = Date.now();
+                                // The answer is held until it is whole and checked: a written tool call or a whole page is never said
+                                const synthAnswer: ToolsOffOutcome = { text: '' };
                                 try {
-                                    for await (const synthChunk of this.meteredStream(
+                                    for await (const synthChunk of holdToolsOff(this.meteredStream(
                                         ledger,
                                         providerId,
                                         systemPrompt,
@@ -3364,7 +3433,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                                         [], // No tools — force direct answer
                                         abortSignal,
                                         visionImages
-                                    )) {
+                                    ), synthAnswer, this.toolsOffNames(tools, toolServerMap))) {
                                         // Mid-stream interruption: stop the synthesis call.
                                         if (abortSignal?.aborted) break;
                                         if (synthChunk.content) {
@@ -3389,6 +3458,17 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                                         if (synthChunk.metadata) {
                                             lastSynthMeta = synthChunk.metadata;
                                         }
+                                    }
+                                    // A held answer (a written tool call or a page) is never said: the fixed words stand in for it, or the plain
+                                    // sentence the failed synthesis already says
+                                    if (synthAnswer.held && !abortSignal?.aborted) {
+                                        let instead = yield* this.saidInsteadOfHeld(botId, synthAnswer.held, turn);
+                                        if (!instead) {
+                                            instead = "I've gathered information. One moment while I put it together.";
+                                            yield {content: instead, done: false};
+                                        }
+                                        accumulatedContent += instead;
+                                        synthContent += instead;
                                     }
                                     // Propagate synthesis data to follow-up telemetry vars FIRST
                                     // (must be set before the done:true yield so consumers that
@@ -3434,13 +3514,16 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                                 // silently drop the retry's truncated flag.
                                 let retryTruncated = false;
                                 let retryMeta: AIStreamChunk['metadata'] | undefined;
+                                // The answer is held until it is whole and checked: a written tool call or a whole page is never said
+                                const retryAnswer: ToolsOffOutcome = { text: '' };
                                 try {
                                     // Every step of this reply as text after the person's message, since a call
                                     // without tools takes no tool messages
+                                    // Its closing line names no tool and no media: with no tool to call, the model typed them out (16 Dec)
                                     const retryMessage = stepRoom.steps.length > 0
-                                        ? withStepsAsText(userMessageForQwen, { steps: stepRoom.steps, after: followUpAfter })
-                                        : followUpInput || message;
-                                    for await (const retryChunk of this.meteredStream(
+                                        ? withStepsAsText(userMessageForQwen, { steps: stepRoom.steps, after: followUpToolsOffAfter })
+                                        : `${message}\n\n${followUpToolsOffAfter}`;
+                                    for await (const retryChunk of holdToolsOff(this.meteredStream(
                                         ledger,
                                         providerId,
                                         systemPrompt,
@@ -3449,7 +3532,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                                         [], // No tools — force a direct answer
                                         abortSignal,
                                         visionImages
-                                    )) {
+                                    ), retryAnswer, this.toolsOffNames(tools, toolServerMap))) {
                                         if (abortSignal?.aborted) break;
                                         if (retryChunk.content) {
                                             retryProducedContent = true;
@@ -3486,9 +3569,20 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                                         console.error('[AIService] No-content follow-up retry failed:', retryError);
                                     }
                                 }
+                                // A held answer (a written tool call or a page) is never said and never continued: the fixed words stand in for it.
+                                // Without any, the plain fallback below stands in
+                                if (retryAnswer.held && !abortSignal?.aborted) {
+                                    const instead = yield* this.saidInsteadOfHeld(botId, retryAnswer.held, turn);
+                                    if (instead) {
+                                        retryProducedContent = true;
+                                        accumulatedContent += instead;
+                                        followUpContent += instead;
+                                        followUpContentBuffer += instead;
+                                    }
+                                }
                                 // finish_reason='length': the retry itself hit the max_tokens cap
                                 // mid-sentence. Auto-continue so the answer completes.
-                                if (retryTruncated && !abortSignal?.aborted && followUpContent) {
+                                if (retryTruncated && !retryAnswer.held && !abortSignal?.aborted && followUpContent) {
                                     for await (const contText of this.runTruncationContinuation(
                                         providerId,
                                         systemPrompt,
@@ -3511,7 +3605,8 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                                             promptTokens += prompt;
                                             completionTokens += completion;
                                             cachedPromptTokens = addCachedTokens(cachedPromptTokens, cached);
-                                        }
+                                        },
+                                        this.toolsOffNames(tools, toolServerMap)
                                     )) {
                                         yield {content: contText, done: false, metadata: undefined};
                                     }
@@ -3531,7 +3626,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                                 } else {
                                     // Send a fallback so the user sees something happened instead of
                                     // an empty bubble that gets silently dropped by the frontend.
-                                    yield {content: "Let me check on that for you.", done: false, metadata: retryMeta || lastFollowUpDoneChunk?.metadata};
+                                    yield {content: NO_ANSWER_LINE, done: false, metadata: retryMeta || lastFollowUpDoneChunk?.metadata};
                                     yield {content: '', done: true, metadata: retryMeta || lastFollowUpDoneChunk?.metadata};
                                     lastFollowUpDoneChunk = null;
                                 }
@@ -3565,7 +3660,8 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                                         promptTokens += prompt;
                                         completionTokens += completion;
                                         cachedPromptTokens = addCachedTokens(cachedPromptTokens, cached);
-                                    }
+                                    },
+                                    this.toolsOffNames(tools, toolServerMap)
                                 )) {
                                     yield {content: contText, done: false, metadata: undefined};
                                 }
@@ -3677,27 +3773,28 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                         // mid-sentence. Auto-continue so the response completes
                         // instead of silently truncating.
                         if (chunk.metadata?.truncated && !abortSignal?.aborted && accumulatedContent) {
-                            const contTokens: { used: number; prompt: number; completion: number; cached?: number } = { used: 0, prompt: 0, completion: 0 };
-                            for await (const contChunk of this.continueTruncatedResponse(
+                            for await (const contText of this.runTruncationContinuation(
                                 providerId,
                                 systemPrompt,
                                 accumulatedContent,
                                 configWithParent,
                                 abortSignal,
-                                contTokens,
                                 ledger,
-                                visionImages
+                                visionImages,
+                                (text) => {
+                                    accumulatedContent += text;
+                                    firstCallContent += text;
+                                },
+                                (used, prompt, completion, cached) => {
+                                    tokensUsed += used;
+                                    promptTokens += prompt;
+                                    completionTokens += completion;
+                                    cachedPromptTokens = addCachedTokens(cachedPromptTokens, cached);
+                                },
+                                this.toolsOffNames(tools, toolServerMap)
                             )) {
-                                if (contChunk.content) {
-                                    accumulatedContent += contChunk.content;
-                                    firstCallContent += contChunk.content;
-                                    yield {content: contChunk.content, done: false, metadata: undefined};
-                                }
+                                yield {content: contText, done: false, metadata: undefined};
                             }
-                            tokensUsed += contTokens.used;
-                            promptTokens += contTokens.prompt;
-                            completionTokens += contTokens.completion;
-                            cachedPromptTokens = addCachedTokens(cachedPromptTokens, contTokens.cached);
                         }
                         // No tool calls seen — content was already streamed word-by-word
                         // via per-chunk yields above. Just yield the done signal.
@@ -4203,10 +4300,14 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
 
     /**
      * Run a truncation continuation and fold its output into the caller's
-     * accumulators. Shared by the three retry/truncated paths (empty-name
-     * retry, no-content follow-up retry, follow-up truncation) which used to
-     * duplicate this loop. The continuation is best-effort: provider errors
-     * are swallowed inside continueTruncatedResponse, so this never throws.
+     * accumulators. Shared by every cut-off path (first reply, empty-name
+     * retry, no-content follow-up retry, follow-up truncation). The
+     * continuation is best-effort: provider errors are swallowed inside
+     * continueTruncatedResponse, so this never throws.
+     *
+     * A continuation is a call with no tools, so its words are held until it
+     * is whole and checked: a written tool call or a page is dropped, and
+     * what was said before it stands.
      *
      * @param accumulateContent callback receiving each continuation content
      *        chunk so the caller can append it to its own accumulators
@@ -4223,9 +4324,11 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         ledger: UsageLedger,
         visionImages: string[] | undefined,
         accumulateContent: (text: string) => void,
-        accumulateTokens: (used: number, prompt: number, completion: number, cached: number | undefined) => void
+        accumulateTokens: (used: number, prompt: number, completion: number, cached: number | undefined) => void,
+        toolsOffNames: readonly string[]
     ): AsyncGenerator<string> {
         const contTokens: { used: number; prompt: number; completion: number; cached?: number } = { used: 0, prompt: 0, completion: 0 };
+        let heldBack = '';
         for await (const contChunk of this.continueTruncatedResponse(
             providerId,
             systemPrompt,
@@ -4236,12 +4339,17 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
             ledger,
             visionImages
         )) {
-            if (contChunk.content) {
-                accumulateContent(contChunk.content);
-                yield contChunk.content;
-            }
+            if (contChunk.content) heldBack += contChunk.content;
         }
         accumulateTokens(contTokens.used, contTokens.prompt, contTokens.completion, contTokens.cached);
+        if (!heldBack || abortSignal?.aborted) return;
+        const held = heldContinuation(partialContent, heldBack, toolsOffNames);
+        if (held) {
+            console.warn(`[AIService] A continuation written without tools was held (${held.reason}); its words are not said`);
+            return;
+        }
+        accumulateContent(heldBack);
+        yield heldBack;
     }
 
     /**
