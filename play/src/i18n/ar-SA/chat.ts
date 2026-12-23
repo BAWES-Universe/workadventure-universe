@@ -869,6 +869,7 @@ const chat: DeepPartial<Translation["chat"]> = {
             star: "تمييز بنجمة",
             starred: "مميّز بنجمة",
             starFailed: "تعذّر تغيير النجمة. حاول مرة أخرى.",
+            justChanged: "تغيّر هذا القالب للتو. راجعه مرة أخرى قبل الإنشاء.",
             create: "إنشاء Brick",
             gone: "لم يعد هذا القالب مشاركًا.",
             loadFailed: "تعذّرت قراءة هذا القالب. حاول مرة أخرى.",
@@ -1216,6 +1217,10 @@ const chat: DeepPartial<Translation["chat"]> = {
         payContinueDefault: "المتابعة إلى صفحة الدفع",
     },
     details: {
+        sections: {
+            thisWeek: "هذا الأسبوع",
+            lastWeek: "الأسبوع الماضي",
+        },
         artifacts: "الأعمال",
         artifactsOpen: "عرض كل الأعمال ({count})",
         artifactsBotHint: "اطلب من {name} صفحة أو تطبيقًا مصغّرًا أو مستندًا أو رسمًا، وستجده هنا في أي وقت.",

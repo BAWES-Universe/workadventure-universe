@@ -1523,6 +1523,7 @@ const chat: BaseTranslation = {
             star: "Star",
             starred: "Starred",
             starFailed: "Couldn't change the star. Try again.",
+            justChanged: "This template just changed. Look again before you create it.",
             create: "Create Brick",
             gone: "This template isn't shared any more.",
             loadFailed: "Couldn't read this template. Try again.",
