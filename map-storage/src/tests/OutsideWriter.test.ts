@@ -151,4 +151,44 @@ describe("a map file written by another writer", () => {
         expect(inMemory()).toEqual({ peer: chair(1) });
         expect(fileSystem.writeStringAsFile).not.toHaveBeenCalled();
     });
+
+    it("merges the other writer's file, rather than dropping unsaved edits, when told of an upload", async () => {
+        const wamUrl = "http://localhost/universe/world/room/map.wam";
+        // Each notification comes back here through a Back server.
+        const refresh = vi.spyOn(uploadDetector, "refresh").mockResolvedValue(undefined);
+        mapsManager.rememberWamUrl(key, wamUrl);
+        await place("first");
+        otherWriter({ entities: { peer: chair(1) } });
+
+        await mapsManager.clearAfterUploadNotification(key);
+        await mapsManager.clearAfterUploadNotification(key);
+
+        expect(Object.keys(inMemory() ?? {}).sort()).toEqual(["first", "peer"]);
+        expect(refresh.mock.calls).toEqual([[wamUrl]]);
+        expect(copies.size).toBe(0);
+        await vi.advanceTimersByTimeAsync(15_000);
+        expect(Object.keys(saved().entities).sort()).toEqual(["first", "peer"]);
+    });
+
+    it("keeps a copy and leaves the file removed when told of a deletion", async () => {
+        await place("first");
+        stored = undefined;
+        await mapsManager.clearAfterUploadNotification(key);
+        await vi.advanceTimersByTimeAsync(30_000);
+        expect(stored).toBeUndefined();
+        expect(mapsManager.getGameMap(key)).toBeUndefined();
+        expect([...copies.keys()]).toEqual([expect.stringMatching(/\.unsaved-[0-9a-f]{12}\.bak$/)]);
+    });
+
+    it("confirms the copy in memory against the file without waiting for the next check", async () => {
+        await mapsManager.getOrLoadGameMap(key);
+        await mapsManager.confirmWithStore(key);
+        expect(inMemory()).toEqual({});
+
+        otherWriter({ entities: { peer: chair(1) } });
+        await mapsManager.confirmWithStore(key);
+
+        expect(inMemory()).toEqual({ peer: chair(1) });
+        expect(fileSystem.writeStringAsFile).not.toHaveBeenCalled();
+    });
 });

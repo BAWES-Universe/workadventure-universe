@@ -149,3 +149,29 @@ describe("proxyFiles", () => {
         expect(passedOn).toBe(error);
     });
 });
+
+it.each([
+    "/world/room/map.wam.unsaved-0123456789ab.bak",
+    "/world/room/map.wam.replaced-0123456789ab.bak",
+    "/world/room/map.wam.replaced-0123456789ab%2Ebak",
+    "/world/room/map.wam.unsaved-0123456789ab.bak/.",
+])("does not serve a copy kept for manual recovery: %s", (path) => {
+    const served: string[] = [];
+    const status = vi.fn().mockReturnValue({ end: vi.fn() });
+    const fileSystem = {
+        serveStaticFile: (virtualPath: string) => served.push(virtualPath),
+    } as unknown as FileSystemInterface;
+
+    proxyFiles(fileSystem)(
+        { path, hostname: "localhost", headers: {} } as unknown as Request,
+        { set: vi.fn(), status } as unknown as Response,
+        () => undefined
+    );
+
+    expect(served).toEqual([]);
+    expect(status).toHaveBeenCalledWith(404);
+});
+
+it("still serves another .bak file", () => {
+    expect(serve("/world/room/map.wam.bak").served).toEqual(["world/room/map.wam.bak"]);
+});

@@ -100,11 +100,15 @@ app.use(passport.initialize());
 app.get(
     /.*\.wam$/,
     checkWam(fileSystem),
-    serveWam(fileSystem, (key) => {
-        const gameMap = mapsManager.getGameMap(key);
-        if (gameMap) mapsManager.refreshFromStore(key);
-        return gameMap?.getWam();
-    })
+    serveWam(
+        fileSystem,
+        (key) => {
+            const gameMap = mapsManager.getGameMap(key);
+            if (gameMap) mapsManager.refreshFromStore(key);
+            return gameMap?.getWam();
+        },
+        (key) => mapsManager.confirmWithStore(key)
+    )
 );
 
 app.get("/ping", (req, res) => {

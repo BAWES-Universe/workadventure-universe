@@ -275,6 +275,24 @@ class MapsManager {
     }
 
     /**
+     * Like refreshFromStore, but done before the answer: no throttle, and the caller waits. The file is first read
+     * without the edition lock, so a request for an unchanged room does not queue behind its edits.
+     */
+    public async confirmWithStore(key: string): Promise<void> {
+        const map = this.getGameMap(key);
+        const source = map && this.persisted.get(map);
+        if (!map || !source || !("etag" in source.version)) return;
+        const seen = fingerprint(await fileSystem.readFileAsString(key));
+        if (seen === source.file && !this.pendingPatches.has(map)) return;
+        await editionLocks.waitForLock(key, async () => {
+            if (!this.getGameMap(key)) return;
+            const version: FileVersion = {};
+            const stored = await fileSystem.readFileAsString(key, version);
+            await this.syncWithStore(key, stored, version);
+        });
+    }
+
+    /**
      * A directory delete can succeed after the connection is lost. A failed existence check leaves the
      * copy intact, but it must be checked again before any save can recreate the removed file.
      */
@@ -482,8 +500,16 @@ class MapsManager {
                 const previous = this.persisted.get(map);
                 if (previous && this.getUnsavedWam(key)) {
                     try {
-                        const current = fingerprint(await fileSystem.readFileAsString(key));
+                        const version: FileVersion = {};
+                        const stored = await fileSystem.readFileAsString(key, version);
+                        const current = fingerprint(stored);
                         if (previous.file === current || previous.pending === current) return;
+                        // A shared store can have other writers, and the file is still there: merge it into the
+                        // unsaved edits, as the next save would, instead of taking them out of the room.
+                        if ("etag" in version) {
+                            await this.syncWithStore(key, stored, version);
+                            return;
+                        }
                     } catch (error) {
                         if (!(error instanceof FileNotFoundError)) throw error;
                     }
