@@ -129,14 +129,15 @@ export class HermesWay implements Way {
                 }
             }
         } finally {
-            await this.deliver(line);
+            await this.deliver();
             record.add("turn_ended", { text: line.text });
         }
     }
 
     /** What is new or changed in ~/Outputs reaches the person with the answer. */
-    private async deliver(line: ChatLine): Promise<void> {
+    private async deliver(): Promise<void> {
         const { computer, record } = this.options;
+        const files: ChatLine["files"] = [];
         const list = await computer.exec("cd ~/Outputs 2>/dev/null && find . -type f -size -25M -not -path '*/node_modules/*' -exec sha256sum {} +").catch(() => null);
         for (const row of list?.stdout.split("\n").filter(Boolean) ?? []) {
             const [sum, name] = [row.slice(0, 64), row.slice(66).replace(/^\.\//, "")];
@@ -144,13 +145,12 @@ export class HermesWay implements Way {
             const bytes = await getFile(computer, `${computer.home}/Outputs/${name}`).catch(() => null);
             if (!bytes) continue;
             this.known.set(name, sum);
-            line.files.push({ name, bytes, sha256: sha256(bytes) });
+            files.push({ name, bytes, sha256: sha256(bytes) });
         }
-        if (line.files.length > 0) {
-            line.at = Date.now();
-            if (!this.chat.includes(line)) this.chat.push(line);
-            record.add("delivered", { files: line.files.map((f) => ({ name: f.name, sha256: f.sha256 })) });
-        }
+        if (files.length === 0) return;
+        // The words were read as they were written; the files arrive now
+        this.chat.push({ at: Date.now(), from: "brick", text: "", files });
+        record.add("delivered", { files: files.map((f) => ({ name: f.name, sha256: f.sha256 })) });
     }
 
     private async cancel(): Promise<string> {

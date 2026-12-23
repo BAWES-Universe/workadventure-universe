@@ -68,14 +68,21 @@ const TYPES = { ".html": "text/html; charset=utf-8", ".mp3": "audio/mpeg", ".js"
             await page.waitForTimeout(1500);
             await page.screenshot({ path: path.join(out, `${size.kind}-open.jpg`), type: "jpeg", quality: 80 });
             // Press what a person would press to start it
-            const start = page.locator("button, [role=button], a, div, span").filter({ hasText: /play|enter|start|drop in|▶|tap/i }).filter({ visible: true });
-            const count = Math.min(await start.count(), 40);
-            let best = null;
-            for (let i = 0; i < count; i++) {
-                const box = await start.nth(i).boundingBox();
-                if (box && (!best || box.width * box.height < best.area)) best = { i, area: box.width * box.height };
-            }
-            if (best) await start.nth(best.i).click({ timeout: 3000, force: true }).catch(() => {});
+            const words = /play|enter|start|begin|launch|drop|▶|tap/i;
+            const visible = async (all) => {
+                const found = [];
+                for (let i = 0; i < Math.min(await all.count(), 60); i++) {
+                    const box = await all.nth(i).boundingBox().catch(() => null);
+                    if (box && box.width * box.height > 0) found.push({ one: all.nth(i), area: box.width * box.height });
+                }
+                return found;
+            };
+            // The biggest real button that says so; with none, the smallest thing that says so; with none, the middle of the page
+            const buttons = (await visible(page.locator("button, [role=button], a").filter({ hasText: words }).filter({ visible: true }))).sort((x, y) => y.area - x.area);
+            const labelled = await visible(page.locator("button[aria-label*=play i], button[id*=play i], button[class*=play i]").filter({ visible: true }));
+            const other = (await visible(page.locator("div, span, p").filter({ hasText: words }).filter({ visible: true }))).sort((x, y) => x.area - y.area);
+            const press = buttons[0] ?? labelled[0] ?? other[0];
+            if (press) await press.one.click({ timeout: 3000 }).catch(() => {});
             else await page.mouse.click(size.viewport.width / 2, size.viewport.height / 2);
             await page.waitForTimeout(3500);
             await page.screenshot({ path: path.join(out, `${size.kind}-playing.jpg`), type: "jpeg", quality: 80 });
@@ -101,7 +108,8 @@ const TYPES = { ".html": "text/html; charset=utf-8", ".mp3": "audio/mpeg", ".js"
                 }
                 return { media: rows, buffers: window.__buffers, wider: document.documentElement.scrollWidth - document.documentElement.clientWidth, text: document.body.innerText.slice(0, 6000) };
             });
-            const songs = [...heard.media, ...heard.buffers].map((one) => which(one.sha256)).filter(Boolean);
+            // The same bytes, or, when the page carries its own smaller copy, the same length (2:04 against 2:48)
+            const songs = [...heard.media, ...heard.buffers].map((one) => which(one.sha256) ?? Object.keys(truth).find((n) => Math.abs(truth[n].duration_seconds - one.duration) < 1.5) ?? null).filter(Boolean);
             seen.songs.push(...songs);
             seen[size.kind] = { media: heard.media, buffers: heard.buffers, sideways_scroll_px: heard.wider, text: heard.text };
             await context.close();
