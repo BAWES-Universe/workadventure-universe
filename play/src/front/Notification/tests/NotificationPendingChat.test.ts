@@ -6,7 +6,7 @@ const selectedRoomStore = { subscribe: writable(undefined).subscribe, set: vi.fn
 const openChat = vi.fn();
 const room = { id: "!dm:chat" };
 const goToRoom = vi.fn();
-const errorScreenStore = writable<object | undefined>(undefined);
+const errorScreenStore = writable<{ type?: string } | undefined>(undefined);
 
 vi.mock("../../Components/ActionBar/AvailabilityStatus/statusChanger", () => ({ statusChanger: {} }));
 vi.mock("../../Connection/LocalUserStore", () => ({ localUserStore: {} }));
@@ -119,6 +119,20 @@ describe("a tapped notification that names a room", () => {
 
         expect(assign).toHaveBeenCalledWith(url);
         expect(goToRoom).not.toHaveBeenCalled();
+    });
+
+    it("waits for a window that is reconnecting instead of reloading it", async () => {
+        gameSceneIsLoadedStore.set(false);
+        errorScreenStore.set({ type: "reconnecting" });
+        const url = `${window.location.origin}/@/universe/world/room`;
+        tapRoom(url);
+        await settle();
+        expect(goToRoom).not.toHaveBeenCalled();
+
+        errorScreenStore.set(undefined);
+        gameSceneIsLoadedStore.set(true);
+        await settle();
+        expect(goToRoom).toHaveBeenCalledWith(url);
     });
 
     it("stays put when already there, and never leaves this site", async () => {

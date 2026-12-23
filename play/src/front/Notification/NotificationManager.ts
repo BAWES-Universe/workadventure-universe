@@ -113,11 +113,13 @@ class NotificationManager {
         const target = new URL(url, window.location.href);
         if (target.origin !== window.location.origin) return;
         const state = await waitForStoreValue(
-            derived([gameSceneIsLoadedStore, errorScreenStore], ([loaded, error]) =>
-                loaded ? "inRoom" : error ? "errorScreen" : undefined
-            )
+            derived([gameSceneIsLoadedStore, errorScreenStore], ([loaded, error]) => {
+                // A window that is reconnecting gets back by itself: the tap waits for it.
+                if (error?.type === "reconnecting") return undefined;
+                return loaded ? "inRoom" : error ? "errorScreen" : undefined;
+            })
         );
-        // A window stopped on an error screen never loads a room by itself: it opens the address as a new page.
+        // A window stopped on any other error screen loads no room: it opens the address as a new page.
         if (state === "errorScreen") {
             window.location.assign(target.href);
             return;
