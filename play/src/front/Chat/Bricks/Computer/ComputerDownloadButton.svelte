@@ -17,12 +17,15 @@
 
     let busy = false;
 
+    // Said even after this button is gone: the download goes on without it
+    const failed = () => warningMessageStore.addWarningMessage($LL.chat.brick.computerFiles.downloadFailed());
+
     function start() {
         if (busy) return;
         busy = true;
-        downloadComputerFiles(brickId, kind, path)
+        downloadComputerFiles(brickId, kind, path, failed)
             .then((started) => {
-                if (!started) warningMessageStore.addWarningMessage($LL.chat.brick.computerFiles.downloadFailed());
+                if (!started) failed();
             })
             .catch((error) => console.error(error))
             .finally(() => {

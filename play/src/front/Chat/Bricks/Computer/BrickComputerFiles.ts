@@ -1,6 +1,7 @@
 /**
  * Browsing and downloading a Brick computer's own files (item 55, the mock of 11 Nov): what Orbit's answers hold, and how a download starts. Orbit
- * reads them from the computer's last saved copy, so nothing here turns a computer on. Sign-ins, keys and hidden files never come.
+ * reads them from the computer's last saved copy, so nothing here turns a computer on. Hidden files are left out, and so are the sign-ins and keys
+ * Orbit recognises.
  */
 import { botApiService } from "../../../external-modules/bots/services/BotApiService";
 
@@ -114,22 +115,39 @@ export const ASK_AGAIN_MS = 3000;
 const ASK_TIMES = 200;
 
 const FRAME = "brick-computer-download";
+let frames = 0;
+
+/** Whether a page came into the frame: Orbit's words for no, or the browser's for no answer. A file to save never comes into it. */
+function answeredWithAPage(frame: HTMLIFrameElement): boolean {
+    try {
+        const inside = frame.contentWindow;
+        return !!inside && inside.location.href !== "about:blank";
+    } catch {
+        // Another site's page cannot be read: it is one all the same
+        return true;
+    }
+}
 
 /**
  * Hands the ticket to the browser as a form, aimed at a hidden frame: the answer is a file to save, so the page stays where it is and the download
- * goes on after this screen is closed.
+ * goes on after this screen is closed. `onFailed` is told when the answer is not a file. Each download has its own frame, so one never stops another.
  */
-export function postDownload(url: string, ticket: string): void {
-    if (!document.querySelector(`iframe[name="${FRAME}"]`)) {
-        const frame = document.createElement("iframe");
-        frame.name = FRAME;
-        frame.hidden = true;
-        document.body.appendChild(frame);
+export function postDownload(url: string, ticket: string, onFailed: () => void): void {
+    const frame = document.createElement("iframe");
+    frame.name = `${FRAME}-${++frames}`;
+    frame.hidden = true;
+    function loaded() {
+        if (!answeredWithAPage(frame)) return;
+        frame.removeEventListener("load", loaded);
+        frame.remove();
+        onFailed();
     }
+    frame.addEventListener("load", loaded);
+    document.body.appendChild(frame);
     const form = document.createElement("form");
     form.method = "POST";
     form.action = url;
-    form.target = FRAME;
+    form.target = frame.name;
     form.hidden = true;
     const field = document.createElement("input");
     field.type = "hidden";
@@ -147,25 +165,39 @@ const later = (ms: number): Promise<void> =>
     });
 
 /** Asks for the ticket until the saved copy is read, then hands it to the browser. */
-async function askForDownload(brickId: string, kind: "file" | "folder", path: string, times: number): Promise<boolean> {
+async function askForDownload(
+    brickId: string,
+    kind: "file" | "folder",
+    path: string,
+    onFailed: () => void,
+    times: number
+): Promise<boolean> {
     const answer = (await botApiService.getBrickComputerFileTicket(brickId, kind, path)) as {
         state?: unknown;
         ticket?: unknown;
     } | null;
     if (answer?.state === "preparing" && times < ASK_TIMES) {
         await later(ASK_AGAIN_MS);
-        return askForDownload(brickId, kind, path, times + 1);
+        return askForDownload(brickId, kind, path, onFailed, times + 1);
     }
     const url = botApiService.brickComputerDownloadUrl(brickId);
     if (answer?.state !== "ready" || typeof answer.ticket !== "string" || !url) return false;
-    postDownload(url, answer.ticket);
+    postDownload(url, answer.ticket, onFailed);
     return true;
 }
 
-/** Downloads one file, or a folder as a zip ("" is the whole home folder). False when it could not be started. */
-export async function downloadComputerFiles(brickId: string, kind: "file" | "folder", path: string): Promise<boolean> {
+/**
+ * Downloads one file, or a folder as a zip ("" is the whole home folder). False when it could not be started; `onFailed` is told when it was asked
+ * for and Orbit then gave no file.
+ */
+export async function downloadComputerFiles(
+    brickId: string,
+    kind: "file" | "folder",
+    path: string,
+    onFailed: () => void
+): Promise<boolean> {
     try {
-        return await askForDownload(brickId, kind, path, 1);
+        return await askForDownload(brickId, kind, path, onFailed, 1);
     } catch (error) {
         console.error(error);
         return false;

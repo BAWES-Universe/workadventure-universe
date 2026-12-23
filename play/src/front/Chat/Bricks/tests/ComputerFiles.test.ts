@@ -128,7 +128,9 @@ describe("The files on a Brick's computer (item 55)", () => {
         expect(byId("computerFileDownload")?.getAttribute("aria-label")).toBe("Download notes.md");
         expect(text()).toContain("You can look and download here.");
         expect(text()).toContain("ask Brick in its chat");
-        expect(text()).toContain("Sign-ins, keys and hidden files are never shown or downloaded.");
+        expect(text()).toContain(
+            "Hidden files are left out, and so are sign-ins and keys we recognise. Check a file before you share it."
+        );
         // Nothing here changes a file
         expect([...target.querySelectorAll("button")].map(line)).not.toContain("Delete");
         all("computerFolderRow")[1].click();
@@ -151,11 +153,51 @@ describe("The files on a Brick's computer (item 55)", () => {
         expect(posted[0]).toEqual({
             action: `https://orbit.test/api/bricks/${BOT}/computer/files/download`,
             method: "post",
-            target: "brick-computer-download",
+            target: expect.stringMatching(/^brick-computer-download-\d+$/),
             fields: [["ticket", "the-ticket"]],
         });
-        expect(document.querySelectorAll('iframe[name="brick-computer-download"]')).toHaveLength(1);
+        // Each download has its own frame, so a second one does not stop the first
+        const frames = [...document.querySelectorAll("iframe")];
+        expect(frames.map((frame) => frame.name)).toEqual(posted.map((form) => form.target));
+        expect(new Set(posted.map((form) => form.target)).size).toBe(2);
         expect(game.warn).not.toHaveBeenCalled();
+    });
+
+    it("says so when Orbit gives no file after the download was asked for, also after the screen is closed", async () => {
+        game.getBrickComputerFiles.mockResolvedValue(ready());
+        game.getBrickComputerFileTicket.mockResolvedValue({ state: "ready", ticket: "t" });
+        await open();
+        byId("computerFileDownload")?.click();
+        await settle();
+        byId("computerFolderDownload")?.click();
+        await settle();
+        const [first, second] = [...document.querySelectorAll("iframe")];
+        const holds = (frame: HTMLIFrameElement, href: () => string) =>
+            Object.defineProperty(frame, "contentWindow", {
+                configurable: true,
+                get: () => ({
+                    location: {
+                        get href() {
+                            return href();
+                        },
+                    },
+                }),
+            });
+        // The frame's own empty page is not an answer
+        holds(first, () => "about:blank");
+        first.dispatchEvent(new Event("load"));
+        expect(game.warn).not.toHaveBeenCalled();
+        part?.$destroy();
+        part = undefined;
+        // Another site's page: it cannot be read
+        holds(second, () => {
+            throw new Error("cross-origin");
+        });
+        second.dispatchEvent(new Event("load"));
+        second.dispatchEvent(new Event("load"));
+        expect(game.warn.mock.calls).toEqual([["Couldn't download that. Try again."]]);
+        expect(second.isConnected).toBe(false);
+        expect(first.isConnected).toBe(true);
     });
 
     it("says so when a download cannot be started", async () => {
@@ -186,7 +228,7 @@ describe("The files on a Brick's computer (item 55)", () => {
         game.getBrickComputerFileTicket
             .mockResolvedValueOnce({ state: "preparing" })
             .mockResolvedValue({ state: "ready", ticket: "t" });
-        const started = downloadComputerFiles(BOT, "folder", "");
+        const started = downloadComputerFiles(BOT, "folder", "", () => undefined);
         await vi.advanceTimersByTimeAsync(3000);
         expect(await started).toBe(true);
         expect(posted).toHaveLength(1);
@@ -195,7 +237,7 @@ describe("The files on a Brick's computer (item 55)", () => {
     it("gives up on a download when Orbit keeps saying it is not ready", async () => {
         vi.useFakeTimers();
         game.getBrickComputerFileTicket.mockResolvedValue({ state: "preparing" });
-        const started = downloadComputerFiles(BOT, "folder", "");
+        const started = downloadComputerFiles(BOT, "folder", "", () => undefined);
         await vi.advanceTimersByTimeAsync(11 * 60_000);
         expect(await started).toBe(false);
         expect(game.getBrickComputerFileTicket.mock.calls.length).toBe(200);

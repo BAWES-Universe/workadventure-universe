@@ -1502,7 +1502,7 @@ export class BotApiService {
 
     /**
      * One folder of the files on a Brick's computer (`path` from its home folder, "" for home), for the person who holds the Brick. Orbit reads them from
-     * the last saved copy: asking never turns the computer on. Sign-ins, keys and hidden files are not in the answer.
+     * the last saved copy: asking never turns the computer on. Hidden files are not in the answer, nor are the sign-ins and keys Orbit recognises.
      */
     async getBrickComputerFiles(brickId: string, path: string, cursor?: string | null): Promise<unknown> {
         const query = new URLSearchParams({ path });

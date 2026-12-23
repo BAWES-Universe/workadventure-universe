@@ -662,7 +662,8 @@ const chat: DeepPartial<Translation["chat"]> = {
             showMore: "عرض المزيد",
             note: "يمكنك الاطّلاع والتنزيل من هنا. لتغيير شيء أو نقله أو حذفه، اطلب من {name} في محادثته، فيفعل ذلك ويخبرك بما فعل.",
             kept: "كل ما عليه يبقى محفوظًا أثناء راحته. ما يحويه يُحتسب في صفحة الاستخدام.",
-            leftOut: "تسجيلات الدخول والمفاتيح والملفات المخفية لا تُعرض ولا تُنزَّل أبدًا.",
+            leftOut:
+                "الملفات المخفية مستبعدة، وكذلك تسجيلات الدخول والمفاتيح التي نتعرّف عليها. تحقّق من الملف قبل أن تشاركه.",
         },
         // The card that asks before a paid start (the 17 Dec mock): a job of theirs is on record, so the new one waits for a tap or a typed yes
         newJobCard: {

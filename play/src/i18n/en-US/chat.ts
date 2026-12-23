@@ -1732,7 +1732,8 @@ const chat: BaseTranslation = {
             showMore: "Show more",
             note: "You can look and download here. To change, move or delete something, ask {name} in its chat, and it does it and tells you what it did.",
             kept: "Everything on it is kept while it rests. What it holds counts on your Usage page.",
-            leftOut: "Sign-ins, keys and hidden files are never shown or downloaded.",
+            leftOut:
+                "Hidden files are left out, and so are sign-ins and keys we recognise. Check a file before you share it.",
         },
         // The Brick for someone who has not signed in (#1997): a taste of it, for this visit
         guest: {
