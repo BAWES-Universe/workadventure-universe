@@ -20,14 +20,17 @@ export type WorkDeps = {
     brick: (id: string) => Promise<TaskBrick | null>;
     apps: Pick<WorkApps, 'open'>;
     /** Formatting stays with the chat integration. Never feed a fault to a model. */
-    describeEnd: (notice: Pick<WorkNotice, 'status' | 'reason' | 'effects'>) => string;
+    describeEnd: (notice: Pick<WorkNotice, 'status' | 'reason' | 'effects' | 'toName' | 'ask'>) => string;
     say: (
         from: string,
         owner: string,
         text: string,
         txn: string,
-        extra: { room: string }
+        /** `work` marks the message as the end of that request, so the game can link its record. */
+        extra: { room: string; work: string }
     ) => Promise<{ ok: true; eventId: string } | { ok: false; reason: string }>;
+    /** What was said goes into the asking Brick's memory of this chat, so a follow-up question finds it there. */
+    keep: (from: string, matrixUserId: string, userId: string, text: string) => Promise<void>;
     fault: (reason: EndReason | 'unavailable' | 'delivery' | 'missing_route') => void;
 };
 const finish = 'answer_work';
@@ -131,10 +134,11 @@ export class BrickWorkRunner {
         if (!result.ok || !('notice' in result) || !result.notice || this.stopped) return;
         const n = result.notice;
         if (n.id !== id || n.claim !== claim || n.fromId !== held.fromId || n.roomId !== held.roomId || n.matrixUserId !== held.matrixUserId) return;
-        const message = n.status === 'answered' && n.answer ? n.answer : this.deps.describeEnd({ status: n.status, reason: n.reason, effects: n.effects });
-        const spoken = await this.deps.say(n.fromId, n.matrixUserId, hideSecrets(message), 'brick-work:' + id, { room: n.roomId });
-        if ('eventId' in spoken) await this.deps.api.command({ op: 'delivered', id, claim, eventId: spoken.eventId });
-        else this.deps.fault('delivery');
+        const message = hideSecrets(n.status === 'answered' && n.answer ? n.answer : this.deps.describeEnd(n));
+        const spoken = await this.deps.say(n.fromId, n.matrixUserId, message, 'brick-work:' + id, { room: n.roomId, work: id });
+        if (!('eventId' in spoken)) return this.deps.fault('delivery');
+        // Kept only once Orbit has the receipt: until then the same message is offered again, and it is remembered once
+        if ((await this.deps.api.command({ op: 'delivered', id, claim, eventId: spoken.eventId })).ok) await this.deps.keep(n.fromId, n.matrixUserId, n.userId, message);
     }
 
     private async execute(run: WorkRun, signal: AbortSignal) {

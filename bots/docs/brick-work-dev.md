@@ -12,7 +12,7 @@ These are captures of the existing Game chat sidebar and timeline running in loc
 
 ### Reproduce the combined stand-in
 
-Use disposable checkouts. Combine this head with the two tool files from [Game #2278](https://github.com/BAWES-Universe/workadventure-universe/commit/2154fcd5a176be76c878307e1a46b81420261966) and use [Orbit #1132](https://github.com/BAWES-Universe/workadventure-universe-admin/commit/c695e34b8a39c871c730e8e8866f054e4a3bafcb). Install each project's test dependencies, generate Game messages and generate Orbit's Prisma client as usual. From the Orbit root, with Game next to Orbit in a directory called `game`, run in a fresh process.
+Use disposable checkouts of this branch and of Orbit with the work cards ([Orbit #1132](https://github.com/BAWES-Universe/workadventure-universe-admin/pull/1132)). Install each project's test dependencies, generate Game messages and generate Orbit's Prisma client as usual. From the Orbit root, with Game next to Orbit in a directory called `game`, run in a fresh process.
 
 ```sh
 node --import tsx ../game/bots/scripts/standin-brick-work.cjs
@@ -20,19 +20,24 @@ node --import tsx ../game/bots/scripts/standin-brick-work.cjs
 
 The [replay](../scripts/standin-brick-work.cjs) uses PGlite in memory and local HTTP. It checks the real owner tool, worker, task loop, usage reporting, Orbit handlers and stored rows. The authenticated owner turn, resolved provider data, stream and Matrix are stand-ins. The helper receives just one selected text file. Apps are absent here and tested separately with approval fixtures. The deliberate lost receipt logs one delivery fault. Expect PASS, one job from two asks, one run across two workers, two model rounds, two usage rows and two meter events even after replay. There are two attempts with one transaction ID, one distinct starting-chat message and zero helper sends. A stranger's record read returns nothing. Real unread counts, automatic recovery from a lost first usage request and a live provider are unverified.
 
-### Integration still required
+### How the chat is wired
 
-The Game base only dispatches its fixed set of task names. It does not pass the authenticated event and room through to the tools or give the worker the actual serving route inside the model call. The worker refuses to run without that route. The stand-in supplies it at the permit boundary. Do not infer a route from a Brick's preferred configuration or resolve a key twice.
+- **Asking.** The three request tools are offered only in the owner's own private chat with their Brick, only while the worker is up, and only for the message they just wrote. Nothing is offered for a guest, a visitor, a line the system wrote, a tapped card or several messages answered as one. Forwarded words are never part of the request. Only text files and documents sent with that message can be handed over.
+- **Route.** The reply records the provider, account, model and usage source that answer it. The helper's run records its own the same way, from the one resolution it runs on. A route that can't be named in full means nothing is asked or run.
+- **Worker.** `createBrickWorkService` starts in `bots/server/index.ts`, polls every 10 seconds (someone is waiting) and stops with the other runners.
+- **Chat marks for the game.** `universe.brick_work: { v: 1, id, at }` is on the reply that made the request (`at: "start"`) and on the answer or end line (`at: "end"`), from the first send. The game reads the rest from Orbit as the owner.
+- **Memory.** The answer or end line is kept in the asking Brick's history of that chat once Orbit has the delivery receipt.
+- **Order.** Orbit ships first. Without its work card routes the worker only logs that Orbit is unavailable, at most once in ten minutes.
 
-After the overlapping chat changes land, pass the original private human turn, selected current-turn attachments and platform-resolved route to the three owner tools. Keep other callers unchanged. Supply the actual route to the helper's permit check before the model runs. Register `createBrickWorkService` in `bots/server/index.ts` beside `BrickRunner`, sharing its polling interval and shutdown. Wire the approved ordinary messages at the same time. Recheck approval taps, room identity, usage and the existing bot-ignore rule in a signed-in session.
+Recheck approval taps, room identity, usage and the existing bot-ignore rule in a signed-in session.
 
-### Proposed words for an ordinary chat message
+### The words for an ordinary chat message
 
-Today the owner has to carry the request to the second chat. The proposal keeps the answer or one end reason in the starting chat. These copy examples await Khalid's decision. The runner passes structured reasons to its caller. No new screen or message formatter is installed.
+The answer or one end line comes back to the starting chat. The lines are fixed in `server/BrickWorkMessages.ts`, in English, or in Arabic when the request was written in Arabic. No model words, App results, file text or errors are in them.
 
-| What happened | Proposed reply from Mock Brick |
+| What happened | Reply from Mock Brick |
 | --- | --- |
-| Answer | Return Build Brick's answer once in the existing chat. |
+| Answer | Build Brick's answer, once. |
 | Stop | Stopped. |
 | Finished empty or the run died | Build Brick finished without an answer. |
 | Provider unavailable after normal recovery | Build Brick couldn’t reach its AI. |
@@ -44,9 +49,9 @@ Today the owner has to carry the request to the second chat. The proposal keeps 
 | Repeated job with conflicting instructions | The same request came back with different instructions. |
 | App declined or failed | You declined the App step. / The App step didn’t finish. |
 | App outcome unknown | The App step started. I couldn’t confirm the result. |
-| Stop after a confirmed effect | Stopped. The approved App step already ran. |
+| Stop or a later failure after a confirmed effect | Stopped. The approved App step already ran. |
 
-If an App step started before Stop and the outcome is unknown, append the uncertainty sentence instead of claiming the step was cancelled. Keep internal errors, provider details, file text and App results out of end reasons.
+If an App step may have run, the line says so, whatever else ended the request.
 
 ## Capture the full signed-in baseline before testing the handoff
 

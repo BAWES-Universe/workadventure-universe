@@ -79,6 +79,12 @@ export const BRICK_IDEAS_KEY = 'universe.brick_ideas';
  */
 export const BRICK_MADE_KEY = 'universe.brick_made';
 /**
+ * A request a Brick passed to another of its owner's Bricks (game #2277): `{ v: 1, id, at }`. `at` is "start" on the reply that
+ * made the request (the game draws the job card from it) and "end" on the answer or the one line that says how it ended. Only
+ * the id rides on the message: the game reads everything else from Orbit, as the owner.
+ */
+export const BRICK_WORK_KEY = 'universe.brick_work';
+/**
  * A Brick's suggestion to make a Brick for a kind of job (game #1996), on its own message after the answer:
  * `{ topic, ask, name, line, instructions }`. The game shows it as a card with "Make it" and "Not now".
  */
@@ -1350,7 +1356,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
         matrixUserId: string,
         text: string,
         transactionId: string,
-        extra?: { steps?: { field: StepsField; text: string }; files?: AttachedFile[]; room?: string }
+        extra?: { steps?: { field: StepsField; text: string }; files?: AttachedFile[]; room?: string; work?: string }
     ): Promise<ComputerSpoke> {
         // `room` is the conversation a computer job began in: what it made goes back there and nowhere else (never a chat made or picked for it)
         const room = await this.roomFor(botId, matrixUserId, extra?.room);
@@ -1368,7 +1374,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
             // Asked again right before the message: someone may have joined while the line above was on its way, and then nothing goes there (the work's own chat is
             // gone; for anything else the next try looks again)
             if (!this.roomStillTheirs(botId, room.roomId, matrixUserId)) return { ok: false, reason: extra?.room ? 'origin_gone' : 'unsure' };
-            const eventId = await this.say(botId, () => this.client.sendMessage(this.botUserId(botId), room.roomId, { msgtype: 'm.text', body: text, [OWN_INITIATIVE_KEY]: true }, transactionId));
+            const eventId = await this.say(botId, () => this.client.sendMessage(this.botUserId(botId), room.roomId, { msgtype: 'm.text', body: text, [OWN_INITIATIVE_KEY]: true, ...(extra?.work ? { [BRICK_WORK_KEY]: { v: 1, id: extra.work, at: 'end' } } : {}) }, transactionId));
             if (!eventId) return { ok: false, reason: 'unsure' };
             // The files follow the message as file cards (the file card of a finished computer job). The message is out either way: what did not go is said back
             const files = extra?.files && extra.files.length > 0 ? await this.sendComputerFiles(botId, room.roomId, matrixUserId, transactionId, extra.files) : undefined;
@@ -3031,6 +3037,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 reply.roomLink = undefined;
                 reply.ideas = undefined;
                 reply.bricks = undefined;
+                reply.work = undefined;
                 // The button to start a job afresh belongs to the answer that was held back: it goes with it
                 reply.newJob = undefined;
                 // What was kept and confirmed for the held-back answer (its words in the history, the jobs its lines named) is not done: the one line that went is kept instead
@@ -3072,6 +3079,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
             // carries only picture references, never a word or a note field
             const reportsHere = reports.length > 0 && this.stillTheirs(event.room_id, botUserId, person.matrixUserId) ? reports : [];
             const reportField = reportsHere.length > 0 ? { [BRICK_REPORTS_KEY]: reportsHere } : {};
+            // The request this reply made to another Brick: on the words from the start, since the game never reads it from a later edit
+            const workField = reply.work ? { [BRICK_WORK_KEY]: { v: 1, id: reply.work, at: 'start' } } : {};
             if (reply.roomLink && reply.text) {
                 // A reply that names the bot's room carries it, so the game shows a card to go there.
                 wordsEvent = await out.sendMessage(botUserId, event.room_id, {
@@ -3080,16 +3089,17 @@ export class MatrixDmBridge implements MatrixEventHandler {
                     [ROOM_LINK_KEY]: reply.roomLink,
                     ...cardsField,
                     ...reportField,
+                    ...workField,
                 });
             } else if (reply.text && reply.ideas) {
                 // A Brick's fixed "what I can do": the game shows its ideas to tap with it (#1995)
-                wordsEvent = await out.sendMessage(botUserId, event.room_id, { msgtype: 'm.text', body: reply.text, [BRICK_IDEAS_KEY]: true, ...cardsField, ...reportField });
+                wordsEvent = await out.sendMessage(botUserId, event.room_id, { msgtype: 'm.text', body: reply.text, [BRICK_IDEAS_KEY]: true, ...cardsField, ...reportField, ...workField });
             } else if (reply.text && reply.bricks?.some((note) => note.kind === 'made')) {
                 // The Bricks this reply made: the game shows a line for each, one tap from its chat (#1996)
                 const made = reply.bricks.flatMap((note) => (note.kind === 'made' ? [{ id: note.id, name: note.name, line: note.line, look: note.look, made: note.made }] : []));
-                wordsEvent = await out.sendMessage(botUserId, event.room_id, { msgtype: 'm.text', body: reply.text, [BRICK_MADE_KEY]: made, ...cardsField, ...reportField });
-            } else if (reply.text && (reportsHere.length > 0 || cardsField[REPLY_BLOCKS_FIELD])) {
-                wordsEvent = await out.sendMessage(botUserId, event.room_id, { msgtype: 'm.text', body: reply.text, ...cardsField, ...reportField });
+                wordsEvent = await out.sendMessage(botUserId, event.room_id, { msgtype: 'm.text', body: reply.text, [BRICK_MADE_KEY]: made, ...cardsField, ...reportField, ...workField });
+            } else if (reply.text && (reportsHere.length > 0 || cardsField[REPLY_BLOCKS_FIELD] || reply.work)) {
+                wordsEvent = await out.sendMessage(botUserId, event.room_id, { msgtype: 'm.text', body: reply.text, ...cardsField, ...reportField, ...workField });
             } else if (reply.text) {
                 wordsEvent = await out.sendText(botUserId, event.room_id, reply.text);
             }

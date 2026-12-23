@@ -22,6 +22,10 @@ export type WorkNotice = {
     matrixUserId: string;
     roomId: string;
     status: 'answered' | 'ended' | 'stopped';
+    /** The owner's own id, the helper's name and the request: what the end line is worded from and kept under. */
+    userId: string;
+    toName: string;
+    ask: string;
     answer: string | null;
     reason: string | null;
     effects: string[];
@@ -78,7 +82,14 @@ function run(v: unknown) {
     );
 }
 function notice(v: unknown) {
-    return record(v) && addressed(v) && (v.status === 'answered' ? text(v.answer) : (v.status === 'ended' || v.status === 'stopped') && v.answer === null);
+    return (
+        record(v) &&
+        addressed(v) &&
+        text(v.userId) &&
+        text(v.toName) &&
+        text(v.ask) &&
+        (v.status === 'answered' ? text(v.answer) : (v.status === 'ended' || v.status === 'stopped') && v.answer === null)
+    );
 }
 function valid(input: WorkCommand, data: unknown): data is WorkReply {
     if (!record(data) || data.ok !== true) return false;

@@ -109,7 +109,9 @@ net.Socket.prototype.connect = function (...args) {
         let calls = 0,
           actualFile = null,
           modelRuns = 0;
+        const kept = [];
         const dm = {
+          keepSaid: async (...said) => void kept.push(said),
           getBotConfig: async (id) => {
             const row = await prisma.bot.findUniqueOrThrow({ where: { id } });
             return { ...row, brick: { deleted: !!row.deletedAt } };
@@ -129,7 +131,7 @@ net.Socket.prototype.connect = function (...args) {
           const chosen = await prisma.botsAiProvider.findUniqueOrThrow({ where: { providerId } });
           assert.equal(chosen.ownerId, ownerId);
           assert.equal(chosen.model, toRoute.model);
-          return { resting: false, source: 'own-key', config: { providerId, model: chosen.model, type: 'demo' } };
+          return { resting: false, source: 'own-key', keyOwnerId: chosen.ownerId, config: { providerId, model: chosen.model, type: 'demo' } };
         };
         ai.meteredStream = async function* (ledger, provider, system, user, config, tools, signal, _, rounds) {
           try {
@@ -160,8 +162,7 @@ net.Socket.prototype.connect = function (...args) {
         const service = {
           runBrickTask: async (input) => {
             modelRuns++;
-            // Server-only adapter for the route argument missing from the base branch.
-            return AIService.prototype.runBrickTask.call(ai, { ...input, permit: () => input.permit(toRoute) });
+            return AIService.prototype.runBrickTask.call(ai, input);
           },
           appToolsOf: async (id) => {
             assert.equal(id, toId);
@@ -245,7 +246,9 @@ net.Socket.prototype.connect = function (...args) {
         assert.equal(destinations.length, 2);
         assert.deepEqual(destinations[0], destinations[1]);
         assert.equal(messages.size, 1);
-        assert.deepEqual(messages.get('brick-work:' + id), { from: fromId, owner: matrixUserId, room: roomId, text: files[0].text });
+        assert.deepEqual(messages.get('brick-work:' + id), { from: fromId, owner: matrixUserId, room: roomId, work: id, text: files[0].text });
+        // Kept in the asking Brick's memory of that chat once, after the receipt
+        assert.deepEqual(kept, [[fromId, matrixUserId, userId, files[0].text]]);
         assert.equal((await row()).deliveredEventId, '$answer');
         assert.equal((await start()).status, 'answered');
         await runner.tick();

@@ -165,6 +165,12 @@ export interface BotPlayerMemory {
     dmRoomId?: string;
     /** The Matrix event of the message this turn answers (the start of a computer job is keyed by it). Runtime only. */
     dmEventId?: string;
+    /** What the owner just wrote in this chat and the files sent with it: all a request to another Brick may be made from (game #2277). This turn only. */
+    workRequest?: { instruction: string; files: import('../ai/BrickTasks').WorkTurn['files'] };
+    /** The request tools' view of this reply (who asks, from which message, on which route). This turn only. */
+    workTurn?: import('../ai/BrickTasks').WorkTurn;
+    /** The id of the request this reply made: the reply carries it, so the game draws the job card. */
+    pendingWork?: string;
     /** When that message was written (its `origin_server_ts`). Runtime only. */
     dmEventTs?: number;
     /** What a direct-message turn did about Bricks (game #1996): one it made, a suggestion to show. Goes out with the reply. Runtime only. */

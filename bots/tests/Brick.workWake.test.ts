@@ -72,10 +72,9 @@ it('wakes the named responder on a claimed card when neither chat is open', asyn
     expect(trackUsage.mock.calls[0].at(-1)).toMatchObject({ channel: 'task', runId: card.id, userId: card.owner });
 });
 
-// W1. The real AIService.runBrickTask, not a stand-in for it. Today it asks `permit()` for its decisions without telling
-// it which provider and key it resolved, so a work job fails closed (no model call, no spend) until the dispatcher
-// change that hands the route in lands in AIService.ts (held by other open PRs).
-async function realCall(handRouteIn: boolean) {
+// The real AIService.runBrickTask, not a stand-in for it: the route the worker records is the one the model loop resolved
+// for this run. A route that can't be named in full (here, whose key) fails closed: no model call, no spend.
+async function realCall(keyOwnerKnown: boolean) {
     const { BrickWorkRunner } = await import('../server/BrickWorkRunner');
     const peer = {
         id: 'work-fig', claim: 'run-fig', attempt: 1, toId: 'build', fromId: 'mock', userId: 'fig', matrixUserId: '@fig:test',
@@ -87,7 +86,7 @@ async function realCall(handRouteIn: boolean) {
     const trackUsage = vi.fn(async () => undefined);
     Object.assign(ai, {
         trackUsage,
-        resolveProvider: vi.fn(async () => ({ resting: false, source: 'own-key', config: { providerId: 'build-route' } })),
+        resolveProvider: vi.fn(async () => ({ resting: false, source: 'own-key', ...(keyOwnerKnown ? { keyOwnerId: 'fig' } : {}), config: { providerId: 'build-route', model: 'glaze' } })),
         meteredStream: async function* () {
             streamed();
             yield { content: '', done: false, toolCalls: [{ id: 'a', name: 'answer_work', arguments: JSON.stringify({ answer: 'Settings checked.' }) }] };
@@ -98,11 +97,12 @@ async function realCall(handRouteIn: boolean) {
     const fault = vi.fn();
     const runner = new BrickWorkRunner({
         api: { command: async (c) => { commands.push(c as never); return c.op === 'claim' ? { ok: true, run: peer, notice: null } : { ok: true }; } },
-        task: (input) => ai.runBrickTask(handRouteIn ? { ...input, permit: () => input.permit(route) } : input),
+        task: (input) => ai.runBrickTask(input),
         brick: async () => ({ name: 'Build', instructions: 'Review.', providerId: 'build-route', deleted: false }),
         apps: { open: async () => null },
         say: vi.fn(),
         describeEnd: vi.fn(),
+        keep: vi.fn(),
         fault,
     });
     await runner.tick();
@@ -110,7 +110,7 @@ async function realCall(handRouteIn: boolean) {
     return { commands, fault, streamed, trackUsage, route };
 }
 
-it('fails closed through the real model loop while the route is not handed in: no model call, no usage, the job ends', async () => {
+it('fails closed through the real model loop when the route cannot be named: no model call, no usage, the job ends', async () => {
     const { commands, fault, streamed, trackUsage } = await realCall(false);
     expect(streamed).not.toHaveBeenCalled();
     expect(trackUsage).not.toHaveBeenCalled();
@@ -119,7 +119,7 @@ it('fails closed through the real model loop while the route is not handed in: n
     expect(commands.some((c) => c.action === 'model')).toBe(false);
 });
 
-it('runs one real model round and finishes once the route resolved by the model loop is handed to permit', async () => {
+it('runs one real model round and finishes with the route the model loop resolved', async () => {
     const { commands, streamed, trackUsage, route } = await realCall(true);
     expect(streamed).toHaveBeenCalledTimes(1);
     expect(trackUsage).toHaveBeenCalledTimes(1);

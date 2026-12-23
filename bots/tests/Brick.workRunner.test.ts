@@ -26,6 +26,9 @@ const sent: WorkNotice = {
     matrixUserId: peer.matrixUserId,
     roomId: peer.roomId,
     status: 'answered',
+    userId: 'fig',
+    toName: 'Build',
+    ask: 'Check Settings only.',
     answer: 'Avocado',
     reason: null,
     effects: [],
@@ -64,7 +67,7 @@ function world(round: Round = reply) {
         return '{"waiting_for_ok":true}';
     });
     const open = vi.fn(async () => ({ definitions: [], has: (n: string) => n === 'open_pr', call, waiting: () => state.waiting }));
-    const say = vi.fn(async (_from: string, _person: string, _text: string, _txn: string, _extra: { room: string }) => ({
+    const say = vi.fn(async (_from: string, _person: string, _text: string, _txn: string, _extra: { room: string; work: string }) => ({
         ok: true as const,
         eventId: '$result',
     }));
@@ -79,6 +82,7 @@ function world(round: Round = reply) {
         }
     });
     const fault = vi.fn();
+    const keep = vi.fn(async () => undefined);
     const brick = vi.fn(async (id: string) =>
         id === 'build' ? { name: 'Build', instructions: 'Review one page.', providerId: 'build-key', deleted: false } : null
     );
@@ -89,6 +93,7 @@ function world(round: Round = reply) {
         say,
         fault,
         describeEnd: ({ status, reason, effects }) => [status, reason, ...effects].join(' '),
+        keep,
         task: async (input) => ((await input.permit(route)) ? task(input) : { ended: 'not_permitted' }),
     });
     const all = (op: string) => commands.filter((c) => c.op === op);
@@ -97,7 +102,7 @@ function world(round: Round = reply) {
         await runner.idle();
         if (thrown.length) throw thrown[0];
     };
-    return { runner, go, command, commands, all, state, say, task, call, open, fault, brick };
+    return { runner, go, command, commands, all, state, say, keep, task, call, open, fault, brick };
 }
 
 afterEach(() => vi.restoreAllMocks());
@@ -271,9 +276,12 @@ it('redelivers with one Matrix transaction in the starting DM only, checking the
     w.say.mockRejectedValueOnce(new Error('lost acknowledgment'));
     await w.go();
     expect(w.all('delivered')).toHaveLength(0);
+    expect(w.keep).not.toHaveBeenCalled();
     await w.go();
-    expect(w.say.mock.calls).toEqual(Array(2).fill(['mock', '@fig:test', 'Avocado', 'brick-work:work-fig', { room: '!owner:test' }]));
+    expect(w.say.mock.calls).toEqual(Array(2).fill(['mock', '@fig:test', 'Avocado', 'brick-work:work-fig', { room: '!owner:test', work: 'work-fig' }]));
     expect(w.all('delivered')).toEqual([{ op: 'delivered', id: peer.id, claim: 'notice', eventId: '$result' }]);
+    // Kept once, under the asking Brick and the owner, after Orbit has the receipt
+    expect(w.keep.mock.calls).toEqual([['mock', '@fig:test', 'fig', 'Avocado']]);
     w.state.live = false;
     await w.go();
     expect(w.say).toHaveBeenCalledTimes(2);
@@ -328,6 +336,7 @@ it('does not infer provenance if a worker offers no serving route', async () => 
         brick: async () => ({ name: 'Build', instructions: 'Check', providerId: 'declared', deleted: false }),
         apps: { open: async () => null },
         say: vi.fn(),
+        keep: vi.fn(),
         describeEnd: vi.fn(),
         fault,
     });
@@ -359,6 +368,7 @@ it('uses the already authorized alternate when the platform resolved it', async 
         brick: async () => ({ name: 'Build', instructions: 'Check', providerId: 'personal', deleted: false }),
         apps: { open: async () => null },
         say: vi.fn(),
+        keep: vi.fn(),
         describeEnd: vi.fn(),
         fault: vi.fn(),
         task: async (input) => {
