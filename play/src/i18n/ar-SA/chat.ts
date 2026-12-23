@@ -688,6 +688,7 @@ const chat: DeepPartial<Translation["chat"]> = {
             rowWhen: "عند الوصول إلى {app}",
             rowMax: "حتى {count} في اليوم",
             rowResting: "متوقف حتى {when}",
+            rowCantHear: "لا يمكنه الاستماع الآن",
             changeMax: "تغيير الحد",
             save: "حفظ",
             disconnect: "قطع الاتصال",

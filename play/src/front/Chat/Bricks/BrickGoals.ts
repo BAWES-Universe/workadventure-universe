@@ -31,6 +31,8 @@ export interface ItemWake {
     maxPerDay: number | null;
     /** While the day's most is used up: when it can be woken again, in milliseconds. */
     restingUntil: number | null;
+    /** Nothing that arrives in the App reaches it just now. */
+    cantHear: boolean;
 }
 
 export interface GoalItem {
@@ -131,6 +133,7 @@ function parseWake(value: unknown): ItemWake | undefined {
         atOnce: wake.atOnce === true,
         maxPerDay: typeof wake.maxPerDay === "number" && wake.maxPerDay > 0 ? wake.maxPerDay : null,
         restingUntil: time(wake.restingUntil),
+        cantHear: wake.cantHear === true,
     };
 }
 
@@ -327,12 +330,13 @@ function whenWords(
     // Woken by the App: when it arrives there, and the most a day; there is no time to say
     if (item.wake?.atOnce && c.type === "none") {
         const w = ll.chat.brick.wake;
+        const resting = item.wake.restingUntil !== null && item.wake.restingUntil > now;
         return [
             w.rowWhen({ app: item.wake.app }),
             item.wake.maxPerDay !== null ? w.rowMax({ count: item.wake.maxPerDay }) : "",
-            item.wake.restingUntil !== null && item.wake.restingUntil > now
-                ? w.rowResting({ when: sayNext(item.wake.restingUntil, now, ll, locale) })
-                : "",
+            resting ? w.rowResting({ when: sayNext(item.wake.restingUntil, now, ll, locale) }) : "",
+            // A rest already says why nothing wakes it
+            !resting && item.wake.cantHear && item.state === "on" ? w.rowCantHear() : "",
         ]
             .filter((bit) => bit !== "")
             .join(" · ");

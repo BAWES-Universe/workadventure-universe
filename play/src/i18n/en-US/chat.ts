@@ -1526,6 +1526,7 @@ const chat: BaseTranslation = {
             rowWhen: "When it arrives in {app}",
             rowMax: "up to {count:number} a day",
             rowResting: "resting until {when}",
+            rowCantHear: "can't hear it right now",
             changeMax: "Change the most",
             save: "Save",
             disconnect: "Disconnect",

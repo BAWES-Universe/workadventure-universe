@@ -245,4 +245,27 @@ describe("the sheet and the row", () => {
         await press("wakeDisconnect");
         expect(game.tapBrickItem).toHaveBeenCalledWith(BOT, "w1", "delete");
     });
+
+    it("says on the row when nothing from the App can reach it", async () => {
+        const row = (id: string, state: string, wake: Record<string, unknown>) => ({
+            id,
+            brickId: BOT,
+            kind: "watch",
+            words: "Draft a reply",
+            cadence: { type: "none" },
+            state,
+            setBy: "you",
+            wake: { app: "Shop Inbox", eventName: null, atOnce: true, maxPerDay: 20, restingUntil: null, ...wake },
+        });
+        game.getBrickItems.mockResolvedValue({
+            items: [row("w1", "on", { cantHear: true }), row("w2", "on", { cantHear: false })],
+        });
+        part = new BrickGoalsGroup({
+            target,
+            props: { botId: BOT, name: "Atlas", open: true, onToggle: () => undefined },
+        });
+        await settle();
+        expect(text().split("can't hear it right now")).toHaveLength(2);
+        expect(text()).toContain("up to 20 a day · can't hear it right now");
+    });
 });
