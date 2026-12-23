@@ -180,8 +180,6 @@
     $: livePages = listRead ? activePages.length : app?.pages ?? 0;
     // Pages seen on this key, stopped ones included: a checkout they opened can still finish after the last Stop
     $: hadPages = app?.kind === "direct" && (livePages > 0 || (pageUses?.length ?? 0) > 0);
-    // The key itself outlasts Disconnect. With the list unread, pages cannot be ruled out, so that much is still said
-    $: saysKey = hadPages || (app?.kind === "direct" && !listRead);
 
     /**
      * Stop one page. The list is read again whether or not the answer came: a Stop that reached Orbit is shown as stopped,
@@ -264,7 +262,7 @@
         live: PageUse[],
         count: number,
         hadPages: boolean,
-        saysKey: boolean
+        unread: boolean
     ): { text: string; bold: string[] }[] {
         const names = losers(of);
         const who =
@@ -277,9 +275,11 @@
         const after = [
             ...(hadPages ? [{ text: text.pages.disconnectOpen({ app: of.name }), bold: [] }] : []),
             // With no page known and the list unread, an open checkout is neither claimed nor ruled out
-            ...(saysKey && !hadPages ? [{ text: text.pages.disconnectOpenMaybe({ app: of.name }), bold: [] }] : []),
-            // A key the app already refused is not said to work
-            ...(saysKey
+            ...(of.kind === "direct" && unread && !hadPages
+                ? [{ text: text.pages.disconnectOpenMaybe({ app: of.name }), bold: [] }]
+                : []),
+            // The key itself outlasts Disconnect, pages or none. One the app already refused is not said to work
+            ...(of.kind === "direct"
                 ? [
                       {
                           text: of.reconnectRequired
@@ -948,7 +948,7 @@
 {:else if app && sheet?.kind === "disconnect"}
     <ConfirmSheet
         title={text.disconnectTitle({ app: app.name })}
-        lines={disconnectLines(app, listed, livePages, hadPages, saysKey)}
+        lines={disconnectLines(app, listed, livePages, hadPages, !listRead)}
         cancelLabel={text.directory.keepIt()}
         confirmLabel={text.disconnectConfirm()}
         onCancel={() => (sheet = undefined)}

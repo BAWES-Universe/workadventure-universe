@@ -1287,6 +1287,16 @@ describe("the Apps pages (#2001)", () => {
             expect(sheet).not.toContain("Your key still works");
         });
 
+        it("says the key outlasts Disconnect also when no page ever used it", async () => {
+            game.getMyApp.mockResolvedValue(appPage({ app: { ...tap, pages: 0 } }));
+            game.getAppPages.mockResolvedValue({ pages: [] });
+            await open();
+            await click("appDisconnect");
+            const sheet = words(byId("appDisconnectSheet"));
+            expect(sheet).toContain("Your key still works at Tap.");
+            expect(sheet).not.toContain("checkout");
+        });
+
         it("neither claims nor rules out an open checkout when the pages of a key could not be read", async () => {
             game.getMyApp.mockResolvedValue(appPage({ app: { ...tap, pages: 0 } }));
             game.getAppPages.mockRejectedValue(new Error("down"));
