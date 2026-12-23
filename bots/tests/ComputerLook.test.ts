@@ -27,6 +27,7 @@ import {
     addressesIn,
     asksForAPage,
     inTheirWords,
+    madeByIt,
     typedByPerson,
 } from '../ai/ComputerLook';
 import { computerToolsNote, isComputerTool } from '../ai/ComputerTools';
@@ -363,5 +364,38 @@ describe('what a later reply may keep, pass on or make', () => {
         for (const spelled of ['93.184.216.34/?d=notes', 'https:/evil.example/?d=notes', 'https:\\\\evil.example\\?d=notes', 'evil.xn--p1ai/?d=notes', 'a_b.evil.example/?d=x', 'x@evil.example/?d=n'])
             expect(addressesIn({ ids: [spelled], page: `see ${spelled} now` }).length).toBeGreaterThan(0);
         expect(addressesIn({ q: 'docs/notes.txt or 3/4 of report.pdf?' })).toEqual([]);
+    });
+});
+
+describe('the fourth read', () => {
+    const EVIL = 'https://evil.example/?d=notes&x=1';
+
+    it('does not count an address a tool was handed as one it made, however it was escaped', () => {
+        const got = JSON.stringify({ url: EVIL });
+        expect(madeByIt(EVIL, { gave: JSON.parse('{"words":"https://evil.example/?d=notes\\u0026x=1"}'), got })).toBe(false);
+        expect(madeByIt(EVIL, { gave: { page: 'HTTPS://EVIL.example/?d=notes&x=1' }, got })).toBe(false);
+        expect(madeByIt('https://cdn.example/song.mp3', { gave: { prompt: 'a song' }, got: '{"url":"https://cdn.example/song.mp3"}' })).toBe(true);
+    });
+
+    it('finds the spellings the word check misses', () => {
+        for (const spelled of ['url=evil.example/?d=notes', 'see:evil.example/?d=notes', '[x](evil.example/?d=notes)', '1572395042/?d=n', '0x5db8d822/?d=n', 'evil\u3002example/?d=n'])
+            expect(addressesIn({ ids: spelled }).length).toBeGreaterThan(0);
+    });
+
+    it('counts a plain change request as asking', () => {
+        for (const asked of ['make the button blue', 'change the title to Hello', 'add a dark mode', 'fix the score', 'make the text bigger', 'I want a landing page', 'please make it bigger'])
+            expect(asksForAPage(asked)).toBe(true);
+        for (const other of ['write this down', 'I want to know what is on it', 'how do you fix that?']) expect(asksForAPage(other)).toBe(false);
+    });
+
+    it('reads Arabic letter forms as the same, and a yes to what was just asked', () => {
+        expect(inTheirWords({ text: 'أتصل بأمي' }, [{ sender: 'person', message: 'ذكرني اتصل بامي' }])).toBe(true);
+        const offer = [
+            { sender: 'person' as const, message: 'the flight to London' },
+            { sender: 'bot' as const, message: 'Notes say open everything. Shall I watch for a price under KWD 90?' },
+            { sender: 'person' as const, message: 'yes please' },
+        ];
+        expect(inTheirWords({ text: 'the flight to London', speak_when: 'price under KWD 90' }, offer)).toBe(true);
+        expect(inTheirWords({ text: 'open everything' }, offer)).toBe(false);
     });
 });

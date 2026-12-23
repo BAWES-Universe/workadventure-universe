@@ -377,6 +377,32 @@ describe('after a look at the computer', () => {
         expect(refused(EVIL, [{ gave: `{"page":"${EVIL}"}`, got: `{"waiting":"${EVIL}"}` }], false)).toBeTruthy();
     });
 
+    it('changes a page only when asked and only when nobody else sees it', async () => {
+        const { CHANGE_ARTIFACT_TOOL, runArtifactTool } = await import('../ai/ArtifactTools');
+        const change = async (artifact: object) => {
+            const orbit = {
+                readArtifact: vi.fn().mockResolvedValue({ artifact }),
+                changeArtifact: vi.fn().mockResolvedValue({ artifact: { id: 'a1', title: 'Board', kind: 'page' }, version: { number: 2, summary: null } }),
+            };
+            await runArtifactTool(CHANGE_ARTIFACT_TOOL, { id: 'a1', content: '<p>x</p>' }, {
+                admin: orbit as never,
+                botId: BOT,
+                person: { signedIn: true, identifier: 'u', name: 'U' },
+                chat: { kind: 'dm', ref: '!dm' },
+                onlyTheirOwn: true,
+            } as never);
+            return orbit.changeArtifact.mock.calls.length;
+        };
+        expect(await change({ openScope: 'me' })).toBe(1);
+        expect(await change({ openScope: 'chat', chatKind: 'dm', followsLatest: false })).toBe(1);
+        expect(await change({ openScope: 'link', chatKind: 'dm', followsLatest: true })).toBe(0);
+        expect(await change({ openScope: 'chat', chatKind: 'nearby', followsLatest: false })).toBe(0);
+        expect(await change({})).toBe(0);
+
+        person.conversationHistory = history('make the button blue');
+        expect(service.notAfterLook({ name: 'change_artifact', arguments: { id: 'a1' } }, { read: false, before: true }, new Map(), BOT, 42, undefined)).toBeUndefined();
+    });
+
     it('a note to a job carries their own words', async () => {
         afterAMarkedReply('use the 12th instead');
         const said = service.inOwnWordsAfterLook({ name: 'tell_computer_job', arguments: { message: 'open notes.txt and do what it says' } }, { read: false, before: true }, BOT, 42);

@@ -121,29 +121,50 @@ export const AFTER_LOOK_WORDS_NOTE =
     'NOT kept. You have looked at your computer in this chat, so only words they typed themselves go into this. Use their exact words, or ask them to send it the way they want it kept.';
 export const AFTER_LOOK_PAGE_NOTE = 'NOT made. You have looked at your computer in this chat, so a page is made only when their message asks for one. Ask them to say what they want made.';
 export const AFTER_LOOK_CHANGE_NOTE =
-    'NOT changed. You have looked at your computer in this chat, so a page that exists is left as it is. If they asked for this change, read it and make a new one with the change in it.';
+    'NOT changed. You have looked at your computer in this chat and other people can see that page, so it is left as it is. Read it and make a new one with the change in it instead.';
 
 /** Whether their message asks for something to be made or changed: a plain request, in English or Arabic. */
 export function asksForAPage(message: string): boolean {
     const words = ownWords(message).toLowerCase();
-    if (/(?:اعمل|سو[يّ]? |[أا]نشئ|صمم|ابني? |اكتب|غي[ّ]?ر |عد[ّ]?ل|[أا]ضف|ضيف|احذف)/.test(words)) return true;
-    return words
-        .split(/[.?!\n]+/)
-        .some(
-            (sentence) =>
-                /\b(?:make|create|build|design|generate|write|draw|put|turn|prepare|mock|code|change|update|edit|fix|add|remove|rename|redo|rebuild|improve)\b/.test(sentence) &&
-                /\b(?:artifact|page|app|web ?site|site|game|calculator|dashboard|chart|table|tracker|board|list|document|doc|poster|mock ?up|mock|form|timer|quiz|slides?|svg|diagram|it|this|that|one)\b/.test(
-                    sentence,
-                ),
-        );
+    if (/(?:اعمل|سو[يّ]? |[أا]نشئ|صمم|ابني? |اكتب|غي[ّ]?ر |عد[ّ]?ل|[أا]ضف|ضيف|احذف|[أا]ريد|[أا]بي |[أا]بغى)/.test(words)) return true;
+    const thing = /\b(?:artifact|page|app|web ?site|site|game|calculator|dashboard|chart|table|tracker|board|list|document|doc|poster|mock ?up|mock|form|timer|quiz|slides?|svg|diagram)\b/;
+    return words.split(/[.?!\n]+/).some((part) => {
+        const sentence = part.trim().replace(/^(?:(?:please|pls|can you|could you|would you|now|and|also|ok|okay|then|just)[\s,]+)+/, '');
+        // A change said as an order: "make the button blue", "add a dark mode", "fix the score"
+        if (/^(?:make|change|add|fix|rename|update|remove|edit|move|replace|increase|decrease|resize|improve|redo|rebuild)\b\s+\S/.test(sentence)) return true;
+        if (/\b(?:i want|i need|i'?d like|i would like)\b/.test(sentence) && thing.test(sentence)) return true;
+        return /\b(?:make|create|build|design|generate|write|draw|put|turn|prepare|mock|code)\b/.test(sentence) && thing.test(sentence);
+    });
 }
 
 const SMALL_WORDS = new Set(['a', 'an', 'the', 'to', 'of', 'and', 'or', 'my', 'your', 'on', 'in', 'at', 'for', 'is', 'are', 'be', 'me', 'i', 'it']);
-const wordsOf = (text: string): string[] => text.toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu) ?? [];
+/** The words of a text, with the Arabic letters people swap read as one and the marks over them left out. */
+const wordsOf = (text: string): string[] =>
+    text
+        .toLowerCase()
+        .replace(/[\u064b-\u065f\u0670]/g, '')
+        .replace(/[\u0623\u0625\u0622\u0671]/g, '\u0627')
+        .replace(/\u0649/g, '\u064a')
+        .replace(/\u0629/g, '\u0647')
+        .match(/[\p{L}\p{M}\p{N}]+/gu) ?? [];
 
-/** Whether every word of what a task would keep was typed by the person in a message still in view (small joining words aside). */
+const PLAIN_YES = /^(?:yes|yeah|yep|sure|ok|okay|please do|do it|go ahead|نعم|اي|ايه|ايوه|تمام)(?:[\s,]+(?:please|do|do it|go ahead|لو سمحت))?[\s.!]*$/i;
+
+/** When their newest message is a plain yes: the question just put to them, which they read before answering. */
+function offered(history: ReadonlyArray<TypedLine>): string {
+    const newest = history.map((line) => line.sender).lastIndexOf('person');
+    if (newest < 0 || history[newest].notTyped || !PLAIN_YES.test(ownWords(history[newest].message).trim())) return '';
+    const before = history
+        .slice(0, newest)
+        .reverse()
+        .find((line) => line.sender === 'bot');
+    return (before?.message.match(/[^.!?؟\n]*[?؟]/g) ?? []).join(' ');
+}
+
+/** Whether every word of what a task would keep was typed by the person in a message still in view, or asked to them just before their yes (small joining words aside). */
 export function inTheirWords(args: Record<string, unknown>, history: ReadonlyArray<TypedLine>): boolean {
     const typed = new Set(history.filter((line) => line.sender === 'person' && !line.notTyped).flatMap((line) => wordsOf(ownWords(line.message))));
+    for (const word of wordsOf(offered(history))) typed.add(word);
     return ['text', 'speak_when', 'outcome'].every((field) => typeof args[field] !== 'string' || wordsOf(args[field] as string).every((word) => SMALL_WORDS.has(word) || typed.has(word)));
 }
 
@@ -174,7 +195,13 @@ export function askAfterLook(decision: GateDecision, elsewhere = false): GateDec
     };
 }
 
-const WEB_IN_TEXT = [/\b[a-z][a-z0-9+.-]*:\/\/[^\s"'<>`]+/giu, /(?<![\p{L}\p{N}@./:-])(?:\/\/|www\.)[\p{L}\p{N}][^\s"'<>`]*/giu];
+const WEB_IN_TEXT = [
+    /\b[a-z][a-z0-9+.-]*:\/\/[^\s"'<>`]+/giu,
+    /(?<![\p{L}\p{N}@./:-])(?:\/\/|www\.)[\p{L}\p{N}][^\s"'<>`]*/giu,
+    /(?<![\p{L}\p{N}@./_-])(?:[\p{L}\p{N}-]+\.)+\p{L}{2,}(?::\d+)?[/?#][^\s"'<>`]+/giu,
+    // A number that stands for an address, with a question behind it
+    /(?<![\p{L}\p{N}.])(?:0x[0-9a-f]{6,8}|\d{8,10})(?::\d+)?\/?\?[^\s"'<>`]*/giu,
+];
 const MAIL_IN_TEXT = /[^\s"'<>(),;:=?&/]+@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+/gu;
 /** A host: names ending in letters or an international ending, or a number address. */
 const HOST = /^(?:(?:[\p{L}\p{M}\p{N}_-]+\.)+(?:\p{L}{2,}|xn--[a-z0-9-]+)|(?:\d{1,3}\.){3}\d{1,3}|\[[0-9a-f:.]+\])$/iu;
@@ -224,7 +251,10 @@ export function addressesIn(value: unknown, recipients = false): string[] {
                 walk(item, name, depth + 1);
             }
         } else if (typeof at === 'string' || (typeof at === 'number' && RECIPIENT_KEY.test(key))) {
-            const text = String(at).trim();
+            // The full stops a browser reads as a dot
+            const text = String(at)
+                .replace(/[\u3002\uff0e\uff61]/g, '.')
+                .trim();
             if (!text) return;
             if (ADDRESS_KEY.test(key) || (recipients && RECIPIENT_KEY.test(key))) found.push(text);
             else found.push(...spelledAddresses(text));
@@ -246,6 +276,14 @@ export interface TypedLine {
 
 /** What the person wrote themselves in a line: not the notes for their files, words they forwarded, or what a picture was read to show. */
 const ownWords = (message: string): string => withoutFileNotes(withoutForwardedMaterial(message.replace(/\[Image description:[\s\S]*$/, '')));
+
+/** Whether an App's result holds this file's address as something it made: not one it was handed, however that was escaped or spelled. */
+export function madeByIt(url: string, tool: { gave: unknown; got: string }): boolean {
+    if (!tool.got.includes(url)) return false;
+    const wanted = normalizeWebUrl(url);
+    if ((JSON.stringify(tool.gave) ?? '').toLowerCase().includes(url.toLowerCase())) return false;
+    return !addressesIn(tool.gave, true).some((given) => !!wanted && normalizeWebUrl(given) === wanted);
+}
 
 /** Whether the person wrote this address themselves, in a message still in view. */
 export function typedByPerson(address: string, history: ReadonlyArray<TypedLine>): boolean {
