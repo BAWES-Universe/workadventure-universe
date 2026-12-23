@@ -229,6 +229,18 @@
       "hooks": "`firstAvatar`; localStorage characterTextures; `homeSheetBack`"
     },
     {
+      "id": "JN-102",
+      "area": "Join, profile and settings",
+      "topic": "Join: a link to a place in the room",
+      "action": "As someone who was never here, open a link that ends with `#moveTo=x,y`, next to a person who waits there. Go through the first visit.",
+      "expected": "The link is kept through the first pages. You land at that place, a conversation starts with the person there, and they hear you.",
+      "source": "new home experiment (#2375), GPT Dot's review of ux#175, 24 Dec",
+      "runs": "yes",
+      "runsNote": "yes",
+      "knownGap": false,
+      "hooks": "`#moveTo=x,y`; scripting API position"
+    },
+    {
       "id": "JN-017",
       "area": "Join, profile and settings",
       "topic": "Build your WOKA (guests, from the profile menu)",

@@ -1,5 +1,6 @@
 import type { Page } from "@playwright/test";
-import { test, expect, roomUrl, isPhone, inRoom, join } from "../lib/game";
+import { test, expect, roomUrl, isPhone, inRoom, join, newPlayer } from "../lib/game";
+import { expectInBubble, position, tapOrClick, teleport } from "../lib/av";
 import {
     activeTiles,
     blockMedia,
@@ -737,6 +738,56 @@ test.describe("Join: enter room", () => {
         await expect(page.getByTestId("microphone-button")).toBeVisible({ timeout: 120_000 });
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         expect(await page.evaluate(() => (window as any).__jnSawJoinScreen)).toBe(false);
+    });
+});
+
+test.describe("Join: a link to a place in the room", () => {
+    test("JN-102 A guest with an office link lands at the place it names and is heard there", async ({
+        page,
+        browser,
+    }, testInfo) => {
+        const url = roomUrl(testInfo);
+        const desk = { x: 272, y: 272 };
+        const alice = await newPlayer(browser, testInfo, url, "Alice");
+        await teleport(alice, desk.x, desk.y);
+
+        // Someone who was never here before, with a link to the spot in front of the desk.
+        await join(page, `${url}#moveTo=${desk.x},${desk.y - 32}`, "Gigi");
+        await expectInBubble(page, "Alice");
+        await expectInBubble(alice, "Gigi");
+        const { x, y } = await position(page);
+        expect(Math.hypot(x - desk.x, y - desk.y + 32)).toBeLessThan(33);
+
+        // Alice hears Gigi: sound comes out of what her page plays for someone else (her own picture is muted).
+        const loudest = () =>
+            alice.evaluate(async () => {
+                const context = new AudioContext();
+                const ears = [...document.querySelectorAll<HTMLMediaElement>("audio, video")].flatMap((player) => {
+                    const stream = player.srcObject;
+                    if (player.muted || !(stream instanceof MediaStream) || stream.getAudioTracks().length === 0)
+                        return [];
+                    const ear = context.createAnalyser();
+                    context.createMediaStreamSource(stream).connect(ear);
+                    return [ear];
+                });
+                let peak = 0;
+                // The fake microphone beeps once a second.
+                for (const end = Date.now() + 2500; Date.now() < end; ) {
+                    for (const ear of ears) {
+                        const wave = new Float32Array(ear.fftSize);
+                        ear.getFloatTimeDomainData(wave);
+                        peak = Math.max(peak, ...wave.map(Math.abs));
+                    }
+                    await new Promise((resolve) => setTimeout(resolve, 20));
+                }
+                await context.close();
+                return peak;
+            });
+        await expect.poll(loudest, { timeout: 30_000 }).toBeGreaterThan(0.01);
+        // And with Gigi's microphone off, nothing.
+        await tapOrClick(page, testInfo, page.getByTestId("microphone-button"));
+        await expect.poll(loudest, { timeout: 30_000 }).toBeLessThan(0.001);
+        await alice.context().close();
     });
 });
 
