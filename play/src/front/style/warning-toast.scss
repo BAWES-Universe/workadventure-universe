@@ -30,15 +30,34 @@
     top: calc(max(var(--tiles-clear, 0px), env(safe-area-inset-top, 0px)) + 12px);
 }
 
-/* "Editing a room" has its pill (Done, Undo, Redo) along the top, in a layer at 100: start below it, over that layer
-   and still under the action bar (301). */
+/* "Editing a room" has its pill (Done, Undo, Redo) along the top, its tool rail down the right and its panel beside
+   the rail, in a layer at 100. The card goes over that layer (still under the action bar, 301), below the panel's header,
+   so none of those buttons is under it. The sides are physical: the editor places its own with left and right. */
 .warning-toast-editing {
-    top: calc(var(--tiles-clear, 0px) + 68px);
+    top: calc(var(--tiles-clear, 0px) + 128px);
+    left: 14px;
+    right: auto;
+    margin-inline: 0;
+    max-width: min(440px, calc(100% - 104px));
     z-index: 101;
 }
 
 .warning-toast-phone.warning-toast-editing {
-    top: calc(max(var(--tiles-clear, 0px), env(safe-area-inset-top, 0px)) + 78px);
+    top: calc(max(var(--tiles-clear, 0px), env(safe-area-inset-top, 0px)) + 142px);
+    left: 10px;
+    right: 80px;
+    margin-inline: auto;
+    max-width: none;
+}
+
+/* "Look around the map" on a computer: its hint sits at the top, and its Places panel (360px, 92px from the right)
+   down the right side. The card keeps to the left of both. */
+.warning-toast-looking:not(.warning-toast-phone) {
+    top: calc(var(--tiles-clear, 0px) + 96px);
+    left: 14px;
+    right: auto;
+    margin-inline: 0;
+    max-width: max(260px, min(440px, calc(100% - 478px)));
 }
 
 .warning-toast-icon {

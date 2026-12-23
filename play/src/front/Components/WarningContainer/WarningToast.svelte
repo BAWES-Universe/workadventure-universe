@@ -4,14 +4,18 @@
     import LL from "../../../i18n/i18n-svelte";
     import { cameraTilesClearStore } from "../../Stores/CameraTilesClearStore";
     import { warningMessageStore } from "../../Stores/ErrorStore";
-    import { mapEditorToolbarInUseStore } from "../../Stores/MapEditorStore";
+    import { mapEditorToolbarInUseStore, mapExplorationModeStore } from "../../Stores/MapEditorStore";
     import { mobileLayoutStore } from "../../Stores/MobileLayoutStore";
     import { IconX } from "@wa-icons";
 
-    // What shares the top of the screen on a higher layer: rings and their lines, received broadcasts, and the Live
-    // pill where it floats over the map.
-    const OVER_THE_CARD =
-        '[data-testid="ringOverlay"] > *, [data-testid="broadcast-inbox"] > *, .fixed[data-testid="broadcast-live-pill"]';
+    // What can lie over the card on a higher layer: rings and their lines, received broadcasts, the Live pill where it
+    // floats over the map, and the Places list of "Look around the map".
+    const OVER_THE_CARD = [
+        '[data-testid="ringOverlay"] > *',
+        '[data-testid="broadcast-inbox"] > *',
+        '.fixed[data-testid="broadcast-live-pill"]',
+        '[data-testid="look-around-places"]',
+    ].join();
     const LOOK_EVERY_MS = 400;
 
     let card: HTMLDivElement | undefined;
@@ -46,6 +50,7 @@
         class="warning-toast"
         class:warning-toast-phone={$mobileLayoutStore}
         class:warning-toast-editing={$mapEditorToolbarInUseStore}
+        class:warning-toast-looking={$mapExplorationModeStore}
         style="--tiles-clear: {$cameraTilesClearStore}px"
         transition:fly={{ y: -80, duration: 300 }}
         data-testid="warning-toast"

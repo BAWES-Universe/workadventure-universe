@@ -11,11 +11,16 @@ vi.mock("svelte", async () => await import("svelte/internal"));
 
 vi.mock("../../../../i18n/i18n-svelte", async () => (await import("../../Woka/tests/i18nStub")).i18nStub);
 
-const layout = vi.hoisted(() => ({ editing: undefined as unknown, phone: undefined as unknown }));
+const layout = vi.hoisted(() => ({
+    editing: undefined as unknown,
+    looking: undefined as unknown,
+    phone: undefined as unknown,
+}));
 vi.mock("../../../Stores/MapEditorStore", async () => {
     const { writable } = await import("svelte/store");
     layout.editing = writable(false);
-    return { mapEditorToolbarInUseStore: layout.editing };
+    layout.looking = writable(false);
+    return { mapEditorToolbarInUseStore: layout.editing, mapExplorationModeStore: layout.looking };
 });
 vi.mock("../../../Stores/MobileLayoutStore", async () => {
     const { writable } = await import("svelte/store");
@@ -31,6 +36,7 @@ describe("the warning card", () => {
         for (const warning of get(warningMessageStore)) warningMessageStore.close(warning.id);
         (layout.editing as Writable<boolean>).set(false);
         (layout.phone as Writable<boolean>).set(false);
+        (layout.looking as Writable<boolean>).set(false);
         document.body.innerHTML = "";
         vi.restoreAllMocks();
         vi.useRealTimers();
@@ -76,6 +82,14 @@ describe("the warning card", () => {
         await tick();
         expect(part("warning-toast")?.classList).toContain("warning-toast-editing");
         expect(part("warning-toast")?.classList).toContain("warning-toast-phone");
+    });
+
+    it("keeps to the left while looking around the map", async () => {
+        warningMessageStore.addWarningMessage("no access", { stays: true });
+        mount();
+        (layout.looking as Writable<boolean>).set(true);
+        await tick();
+        expect(part("warning-toast")?.classList).toContain("warning-toast-looking");
     });
 
     it("keeps a routine warning while a ring lies over it, and clears it once it can be seen", () => {
