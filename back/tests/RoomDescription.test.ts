@@ -16,7 +16,8 @@ describe("describeRoom", () => {
             nbUsers: 4,
             nbBots: 2,
             peopleNames: ["Alice", "Sam"],
-            peopleUuids: ["alice", "guest-1"],
+            // "abc" is tagged bot but has no bot account id, so it is listed like anyone who could be asked to leave
+            peopleUuids: ["alice", "abc", "guest-1"],
         });
     });
 
@@ -41,5 +42,10 @@ describe("describeRoom", () => {
             peopleNames: [],
             peopleUuids: [],
         });
+    });
+
+    it("keeps the id of a person whose role is called bot, so they can still be asked to leave", () => {
+        const described = describeRoom("r", [{ uuid: "rana", name: "Rana", tags: ["bot"] }]);
+        expect(described.peopleUuids).toEqual(["rana"]);
     });
 });

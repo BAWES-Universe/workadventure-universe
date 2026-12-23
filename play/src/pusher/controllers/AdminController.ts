@@ -52,8 +52,11 @@ export class AdminController extends BaseHttpController {
         return rooms;
     }
 
-    /** The open rooms as the backs describe them (users, bots, people's names). Same 1 second limit. */
-    private async describeOpenRooms(): Promise<RoomDescription[]> {
+    /**
+     * The open rooms as the backs describe them (users, bots, people's names). Same 1 second limit. With `all`, a back
+     * that does not answer is an error, for callers who must not read silence as "nobody there".
+     */
+    private async describeOpenRooms(all = false): Promise<RoomDescription[]> {
         const roomClients = await apiClientRepository.getAllClients(this.GRPC_MAX_MESSAGE_SIZE);
 
         const promises: Promise<RoomsList>[] = [];
@@ -64,7 +67,7 @@ export class AdminController extends BaseHttpController {
                         {},
                         new Metadata(),
                         {
-                            deadline: Date.now() + 1000,
+                            deadline: Date.now() + (all ? 3000 : 1000),
                         },
                         (error, result) => {
                             if (error) {
@@ -87,10 +90,10 @@ export class AdminController extends BaseHttpController {
             if (roomsListResult.status === "fulfilled") {
                 rooms.push(...roomsListResult.value.roomDescription);
             } else {
-                console.warn(
-                    "One back server did not respond within one second to the call to 'getRooms': ",
-                    roomsListResult.reason
-                );
+                console.warn("One back server did not respond in time to 'getRooms': ", roomsListResult.reason);
+                if (all) {
+                    throw new Error("Not every back server answered");
+                }
             }
         }
 
@@ -422,6 +425,8 @@ export class AdminController extends BaseHttpController {
      *     responses:
      *       200:
      *         description: "{ userUuids: string[] }"
+     *       503:
+     *         description: A back server did not answer, so who is inside is not known.
      */
     getRoomPeople(): void {
         this.app.get("/room/people", [adminToken], async (req: Request, res: Response) => {
@@ -432,8 +437,13 @@ export class AdminController extends BaseHttpController {
                 return;
             }
             const wanted = roomPath(roomUrl);
+            const rooms = await this.describeOpenRooms(true).catch(() => undefined);
+            if (rooms === undefined) {
+                res.status(503).send("Could not check every back server");
+                return;
+            }
             const userUuids = new Set<string>();
-            for (const room of await this.describeOpenRooms()) {
+            for (const room of rooms) {
                 if (roomPath(room.roomId) !== wanted) continue;
                 for (const userUuid of room.peopleUuids) userUuids.add(userUuid);
             }
@@ -471,6 +481,8 @@ export class AdminController extends BaseHttpController {
      *       200:
      *         description: Will always return "ok".
      *         example: "ok"
+     *       503:
+     *         description: A back server did not answer; nobody may have been reached.
      */
     turnAwayFromRoom(): void {
         this.app.post("/room/turn-away", [adminToken], async (req: Request, res: Response) => {
@@ -495,7 +507,12 @@ export class AdminController extends BaseHttpController {
             }
 
             const wanted = roomPath(body.roomUrl);
-            const openRoomIds = Object.keys(await this.getOpenRooms()).filter((roomId) => roomPath(roomId) === wanted);
+            const rooms = await this.describeOpenRooms(true).catch(() => undefined);
+            if (rooms === undefined) {
+                res.status(503).send("Could not check every back server");
+                return;
+            }
+            const openRoomIds = rooms.map((room) => room.roomId).filter((roomId) => roomPath(roomId) === wanted);
             const results = await Promise.allSettled(
                 openRoomIds.flatMap((roomId) =>
                     body.userUuids.map((userUuid) =>

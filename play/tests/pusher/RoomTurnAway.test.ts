@@ -3,14 +3,14 @@ import express from "express";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 // The pusher's environment is checked when its services are imported
-const { getRooms, emitTurnAway } = vi.hoisted(() => {
+const { getRooms, backError, emitTurnAway } = vi.hoisted(() => {
     process.env.SECRET_KEY ??= "test-secret";
     process.env.API_URL ??= "localhost:50051";
     process.env.MAP_STORAGE_API_TOKEN ??= "test-token";
     process.env.UPLOADER_URL ??= "http://uploader.example.com";
     process.env.ICON_URL ??= "http://icon.example.com";
     process.env.ADMIN_API_TOKEN = "secret";
-    return { getRooms: vi.fn(), emitTurnAway: vi.fn().mockResolvedValue(undefined) };
+    return { getRooms: vi.fn(), backError: vi.fn(), emitTurnAway: vi.fn().mockResolvedValue(undefined) };
 });
 
 vi.mock("../../src/pusher/services/ApiClientRepository", () => ({
@@ -22,8 +22,8 @@ vi.mock("../../src/pusher/services/ApiClientRepository", () => ({
                         _request: unknown,
                         _metadata: unknown,
                         _options: unknown,
-                        callback: (error: null, result: unknown) => void
-                    ) => callback(null, { roomDescription: getRooms() }),
+                        callback: (error: unknown, result: unknown) => void
+                    ) => callback(backError() ?? null, { roomDescription: getRooms() }),
                 },
             ]),
     },
@@ -57,6 +57,7 @@ describe("turning people away from a room", () => {
             room("https://play.test/@/u/w/finance", ["ali", "sara"]),
             room("https://play.test/@/u/w/lobby", ["omar"]),
         ]);
+        backError.mockReturnValue(undefined);
         emitTurnAway.mockClear();
     });
 
@@ -87,5 +88,24 @@ describe("turning people away from a room", () => {
             expect.objectContaining({ type: "error", ...screen }),
             "https://play.test/@/u/w/finance"
         );
+    });
+
+    it("says so when a back does not answer, instead of answering that nobody is there", async () => {
+        backError.mockReturnValue(new Error("deadline"));
+        const people = await fetch(
+            `${base}/room/people?roomUrl=${encodeURIComponent("https://play.test/@/u/w/finance")}`,
+            {
+                headers,
+            }
+        );
+        expect(people.status).toBe(503);
+        const screen = { code: "MEMBERS_ONLY", title: "t", subtitle: "s", details: "d" };
+        const turnAway = await fetch(`${base}/room/turn-away`, {
+            method: "POST",
+            headers,
+            body: JSON.stringify({ roomUrl: "https://play.test/@/u/w/finance", userUuids: ["sara"], screen }),
+        });
+        expect(turnAway.status).toBe(503);
+        expect(emitTurnAway).not.toHaveBeenCalled();
     });
 });
