@@ -739,7 +739,11 @@
                         </div>
                     {/key}
                 {/if}
-                <p class="bw-lead">{$LL.chat.brick.website.keyAnswers({ name })}</p>
+                <p class="bw-lead">
+                    {out
+                        ? $LL.chat.brick.website.keyAnswersAgain({ name })
+                        : $LL.chat.brick.website.keyAnswers({ name })}
+                </p>
             {:else}
                 <p class="bw-lead">
                     {selected === null ? $LL.chat.brick.website.whoNone() : $LL.chat.brick.website.whoSwitch()}

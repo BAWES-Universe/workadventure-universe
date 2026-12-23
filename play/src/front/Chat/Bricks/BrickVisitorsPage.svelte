@@ -209,11 +209,11 @@
                                 )}</small
                             >
                         </span>
-                        <span class="bw-pill" class:asked={row.asking}
-                            >{row.asking
-                                ? $LL.chat.brick.website.asked()
-                                : $LL.chat.brick.website.answered({ name })}</span
-                        >
+                        {#if row.asking}
+                            <span class="bw-pill asked">{$LL.chat.brick.website.asked()}</span>
+                        {:else if row.answered}
+                            <span class="bw-pill">{$LL.chat.brick.website.answered({ name })}</span>
+                        {/if}
                     </button>
                 {:else}
                     <p class="bkg-lead" data-testid="visitorsNone">{$LL.chat.brick.website.chatsEmpty()}</p>

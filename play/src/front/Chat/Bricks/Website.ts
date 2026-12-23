@@ -76,6 +76,8 @@ export interface VisitorChatRow {
     site: string;
     lastAt: string;
     asking: boolean;
+    /** Whether the Brick answered anything in it: a question can be there with no answer (a limit, a failed call). */
+    answered: boolean;
 }
 
 export interface VisitorChat {

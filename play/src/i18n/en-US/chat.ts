@@ -1440,6 +1440,8 @@ const chat: BaseTranslation = {
             connectKey: "Connect a key",
             keyDown: "Not working",
             keyGone: "The key you picked can't be used now, so visitors aren't answered. Pick another.",
+            keyAnswersAgain:
+                "{name} answers visitors again once your key works. Their answers then stop using your allowance. You can switch back at any time.",
             keyAnswers:
                 "{name} answers visitors with your key once it works. Their answers then don't use your allowance. You can switch back at any time.",
             whoNone:

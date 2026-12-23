@@ -215,6 +215,16 @@ describe("the owner's website screens (item 73)", () => {
                     site: "a.example",
                     lastAt: new Date().toISOString(),
                     asking: true,
+                    answered: true,
+                },
+                {
+                    id: "v2",
+                    label: "Visitor 9C01",
+                    preview: "Are you open?",
+                    site: "a.example",
+                    lastAt: new Date().toISOString(),
+                    asking: false,
+                    answered: false,
                 },
             ],
             next: null,
@@ -231,6 +241,8 @@ describe("the owner's website screens (item 73)", () => {
         page = new BrickVisitorsPage({ target, props: { botId: "b1", name: "Lumen", onBack: () => undefined } });
         await settle();
         expect(byId("visitorRow")?.textContent).toContain("Asked for a person");
+        // A question the Brick never answered is not said to be answered
+        expect(all("visitorRow")[1].textContent).not.toContain("answered");
         byId("visitorRow")?.click();
         await settle();
         expect(byId("visitorEmail")?.textContent).toBe("dana@mail.example");
