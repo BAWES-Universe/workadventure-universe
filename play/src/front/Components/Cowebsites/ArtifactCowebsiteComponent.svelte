@@ -263,8 +263,8 @@
         },
         $LL.chat.artifacts
     );
-    // After paying, the buyer may say how the seller can reach them: never on a purchase only a receipt link found
-    $: canReach = !!$payLine.paid && !$payLine.restored?.receipt;
+    // After paying, the buyer may say how the seller can reach them: on a purchase found again only when it is their own
+    $: canReach = !!$payLine.paid && (!$payLine.restored || $payLine.restored.own === true);
     function payAction(action: PayAction) {
         if (action.kind === "check") payments.checkPayment();
         else if (action.kind === "restore") payments.restorePurchase();

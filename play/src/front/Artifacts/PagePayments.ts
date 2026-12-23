@@ -62,7 +62,7 @@ export interface PayLine {
     /** Who the buyer is: signed in, or a guest of this browser */
     buyer: "account" | "guest";
     /** The payment was found again (a reload, a new device) and was not made just now; `paidAt` says when, when known */
-    restored: { paidAt: string | null; receipt?: true } | null;
+    restored: { paidAt: string | null; own?: true } | null;
     /** The page asked for its purchase back and nothing was found by itself, or another page's ask was turned away as busy: Restore purchase is offered, quietly (it can be closed) */
     offerRestore: boolean;
 }
@@ -121,10 +121,10 @@ const OWN_START_POLL_DEFAULT_MS = 3_000;
 /** How often a closed checkout tab is looked for: on its own clock, not the status questions' */
 const TAB_WATCH_MS = 1_000;
 
-/** A purchase found again: `receipt` marks one that only a receipt link found, which is not this buyer's own to write on. */
+/** A purchase found again: `own` marks one found as this buyer's own (not only through a receipt link), so they may write on it. */
 const restoredFrom = (answer: ArtifactPay): NonNullable<PayLine["restored"]> => ({
     paidAt: answer.paidAt ?? null,
-    ...(answer.via === "receipt" ? { receipt: true as const } : {}),
+    ...(answer.via === "own" ? { own: true as const } : {}),
 });
 
 /** Only a plain https address is ever opened. */

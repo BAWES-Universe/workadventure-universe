@@ -148,7 +148,7 @@ describe("the line under a paying page in the artifact window (the approved mock
             restore: true,
             recoveryCode: expect.any(String),
         });
-        expect(text()).toBe("Your purchase from 19 Nov is back. Let the seller reach you");
+        expect(text()).toBe("Your purchase from 19 Nov is back.");
         expect(heard).toEqual([{ universe: "app-result", status: "paid", request: "load1", session: "s1" }]);
         view.$destroy();
     });
