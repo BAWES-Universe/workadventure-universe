@@ -1,5 +1,5 @@
-import type { Writable } from "svelte/store";
-import { get, readable, writable } from "svelte/store";
+import type { Readable, Writable } from "svelte/store";
+import { derived, get, readable, writable } from "svelte/store";
 import type { ChatMember } from "@workadventure/messages";
 import { AvailabilityStatus } from "@workadventure/messages";
 import type { PartialChatUser } from "../Connection/ChatConnection";
@@ -16,6 +16,9 @@ export const MEMBERS_REFRESH_AFTER_MS = 2 * 60_000;
 
 export class AdminUserProvider implements UserProviderInterface {
     users: Writable<PartialChatUser[]>;
+    allUsers: Readable<PartialChatUser[]>;
+    /** The last answer to a question without a search: what `allUsers` shows. */
+    private everyone = writable<PartialChatUser[]>([]);
     private _setUsers: ((value: PartialChatUser[]) => void) | undefined;
     /** Bumped by every query: only the latest query's answer updates the list. */
     private queryGeneration = 0;
@@ -32,13 +35,18 @@ export class AdminUserProvider implements UserProviderInterface {
             connection
                 .queryChatMembers("")
                 .then(({ members }) => {
+                    const users = this.mapChatMembersToChatUser(members);
+                    // Kept even when a search was typed meanwhile: this is still the list without one.
+                    this.everyone.set(users);
                     if (generation !== this.queryGeneration) return;
-                    set(this.mapChatMembersToChatUser(members));
+                    set(users);
                 })
                 .catch((error) => {
                     throw new Error("An error occurred while processing chat members: " + error);
                 });
         });
+        // Read through `users`, so that whoever only counts still starts the first question.
+        this.allUsers = derived([this.users, this.everyone], ([, everyone]) => everyone);
     }
 
     private mapChatMembersToChatUser(chatMembers: ChatMember[]): PartialChatUser[] {
@@ -72,9 +80,13 @@ export class AdminUserProvider implements UserProviderInterface {
         const generation = ++this.queryGeneration;
         this.lastAskedAt = this.now();
         try {
-            const { members } = await this.connection.queryChatMembers(this.lastSearch);
+            const search = this.lastSearch;
+            const { members } = await this.connection.queryChatMembers(search);
             // A search was typed since: its answer is the one to show.
-            if (generation === this.queryGeneration) set(this.mapChatMembersToChatUser(members));
+            if (generation !== this.queryGeneration) return;
+            const users = this.mapChatMembersToChatUser(members);
+            if (search === "") this.everyone.set(users);
+            set(users);
         } catch (error) {
             // Asked again the next time a chat shows that person, after the same wait.
             console.warn("Could not read the world's members again", error);
@@ -95,7 +107,9 @@ export class AdminUserProvider implements UserProviderInterface {
                         return;
                     }
                     if (this._setUsers) {
-                        this._setUsers(this.mapChatMembersToChatUser(members));
+                        const users = this.mapChatMembersToChatUser(members);
+                        if (searchText === "") this.everyone.set(users);
+                        this._setUsers(users);
                         res();
                     }
                 })
