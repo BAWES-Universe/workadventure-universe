@@ -60,6 +60,8 @@ export interface GoalItem {
     goalId: string | null;
     /** Present when the Brick has a computer this one could use: whether the person said yes for it. */
     computer?: boolean;
+    /** With `computer`: Orbit's revision of what is shown, sent with a yes so it is for these words. */
+    revision?: number;
 }
 
 const time = (value: unknown): number | null => {
@@ -161,7 +163,12 @@ function readItem(one: unknown, goalId: string | null, of: BrickOf): GoalItem | 
         timeZone: knownZone(row.timeZone),
         goalId,
         // Offered only where there is a computer and something to check: a reminder does nothing but remind
-        ...(row.computerAvailable === true && kind !== "reminder" ? { computer: row.computer === true } : {}),
+        ...(row.computerAvailable === true && kind !== "reminder"
+            ? {
+                  computer: row.computer === true,
+                  ...(typeof row.revision === "number" ? { revision: row.revision } : {}),
+              }
+            : {}),
     };
 }
 
@@ -424,7 +431,7 @@ export interface BrickGoalsList {
 /** One Brick's goals and tasks. A read that fails says so; it never shows a list it did not read. */
 export function brickGoalsList(
     brickId: string
-): BrickGoalsList & { allowComputer(itemId: string, allowed: boolean): Promise<boolean> } {
+): BrickGoalsList & { allowComputer(itemId: string, allowed: boolean, revision?: number): Promise<boolean> } {
     const own = goalsList(
         async () => parseGoalItems(await botApiService.getBrickItems(brickId), brickId),
         (item, action, key) =>
@@ -435,10 +442,10 @@ export function brickGoalsList(
     return {
         ...own,
         /** The person's yes (or no) for this goal or task to use the computer; the list is read again for what Orbit kept. */
-        async allowComputer(itemId, allowed) {
+        async allowComputer(itemId, allowed, revision) {
             let taken = true;
             try {
-                await botApiService.allowBrickComputer(brickId, itemId, allowed);
+                await botApiService.allowBrickComputer(brickId, itemId, allowed, revision);
             } catch (error) {
                 console.warn("Could not change what a goal or task may use", error);
                 taken = false;

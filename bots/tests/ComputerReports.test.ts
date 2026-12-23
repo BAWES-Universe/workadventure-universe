@@ -33,6 +33,8 @@ const base: ComputerReport = {
     heldScreen: false,
     timeWarning: false,
     renewsAt: null,
+    goalStop: null,
+    answer: null,
 };
 const report = (over: Partial<ComputerReport>): ComputerReport => ({ ...base, ...over });
 
@@ -751,7 +753,7 @@ describe('the late follow-up: an App step the provider confirmed after all', () 
         expect(got.map((one) => [one.jobId, one.kind])).toEqual([['job-1', 'late']]);
         // Asking with accepts=late is what lets Orbit offer it: an older game never asks and never meets the kind
         expect(calls[0].slice(0, 2)).toEqual(['get', 'api/computer/jobs/reports']);
-        expect(calls[0][3]).toEqual({ accepts: 'late,paused,carried_on,can_carry_on,back_in_line' });
+        expect(calls[0][3]).toEqual({ accepts: 'late,paused,carried_on,can_carry_on,back_in_line,time_warning' });
         expect(await admin.keepComputerReportTold(got[0])).toBe(true);
         expect(calls[1]).toEqual(['post', 'api/computer/jobs/reports', { jobId: 'job-1', kind: 'late', seq: 1, outcome: 'delivered', through: T1 }]);
         expect(await admin.keepComputerReportUndeliverable(got[0], 'origin_gone')).toBe(true);

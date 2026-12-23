@@ -100,11 +100,14 @@ describe("computer time used up, goals that may use the computer", () => {
         expect(parseGoalItems({ items: [row({ computerAvailable: false })] })[0].computer).toBeUndefined();
         expect(parseGoalItems({ items: [row({ kind: "reminder" })] })[0].computer).toBeUndefined();
 
+        expect(parseGoalItems({ items: [row({ revision: 7 })] })[0].revision).toBe(7);
+
         orbit.getBrickItems.mockResolvedValue({ items: [row({ computer: true })] });
         orbit.allowBrickComputer.mockResolvedValue({});
         const list = brickGoalsList(BRICK_ID);
-        await expect(list.allowComputer("i1", true)).resolves.toBe(true);
-        expect(orbit.allowBrickComputer).toHaveBeenCalledWith(BRICK_ID, "i1", true);
+        await expect(list.allowComputer("i1", true, 7)).resolves.toBe(true);
+        // The yes names what was shown
+        expect(orbit.allowBrickComputer).toHaveBeenCalledWith(BRICK_ID, "i1", true, 7);
         expect(get(list.items)[0].computer).toBe(true);
 
         vi.spyOn(console, "warn").mockImplementation(() => undefined);

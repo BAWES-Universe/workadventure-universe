@@ -6,7 +6,7 @@
 import type { AIService } from '../ai/AIService';
 import type { BrickTaskModel, DueRun, TaskOutcome } from './BrickRunner';
 import type { TaskApps, TaskAppsSession } from './BrickTaskApps';
-import type { TaskComputer } from './BrickTaskComputer';
+import type { Aside, TaskComputer } from './BrickTaskComputer';
 import { useComputer } from './BrickTaskComputer';
 import { cutWithNote } from './BrickAppAnswer';
 import { NO_TOOLS_REFUSAL } from '../ai/replyProblem';
@@ -40,7 +40,7 @@ const ASK_TURNED_DOWN = 'The AI this Brick thinks with turned this check down';
 export class ModelTaskRunner implements BrickTaskModel {
     constructor(private readonly deps: TaskModelDeps) {}
 
-    async run(run: DueRun, permit: () => Promise<boolean>): Promise<TaskOutcome> {
+    async run(run: DueRun, permit: () => Promise<boolean>, aside?: Aside): Promise<TaskOutcome> {
         let brick: TaskBrick | null;
         try {
             brick = await this.deps.brick(run.brickId);
@@ -84,7 +84,7 @@ export class ModelTaskRunner implements BrickTaskModel {
                 return JSON.stringify({ ok: true });
             }
             if (name === USE_COMPUTER_TOOL && computer) {
-                computerAnswer ??= await useComputer(computer, run, args, permit, this.deps.now ?? (() => new Date()));
+                computerAnswer ??= await useComputer(computer, run, args, permit, this.deps.now ?? (() => new Date()), aside);
                 return reads.add(computerAnswer);
             }
             if (apps?.has(name)) {

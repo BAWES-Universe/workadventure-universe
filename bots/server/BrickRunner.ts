@@ -19,6 +19,7 @@
 import type { GoalAsk, TaskResult } from './BrickTaskRun';
 import type { StepsField } from '../ai/ToolSteps';
 import { itemReminder } from './BrickCheckDecision';
+import type { Aside } from './BrickTaskComputer';
 import { hideSecrets } from './hideSecretsInChat';
 import { checkpointOf, historyOf, refsOf, type CheckHistory, type CheckMessage, type CheckRecords, type Checkpoint, type RaisedRef } from './BrickCheckRecords';
 
@@ -147,7 +148,8 @@ export interface BrickRunnerApi {
 
 /** Runs a watch, a briefing or a goal on a model (game #2002); see BrickTaskModel in the bot server. */
 export interface BrickTaskModel {
-    run(run: DueRun, permit: () => Promise<boolean>): Promise<TaskOutcome>;
+    /** `aside` runs a wait that needs no model with this run's slot given to another. */
+    run(run: DueRun, permit: () => Promise<boolean>, aside?: Aside): Promise<TaskOutcome>;
 }
 
 /** How a run on a model ended. `stopped` and `unsure` leave it unreported: it was changed meanwhile, or a blip says nothing (the lease hands it out again). */
@@ -523,13 +525,24 @@ export class BrickRunner {
         void work.finally(() => this.modelRuns.delete(work));
     }
 
-    private async waitForSlot(): Promise<void> {
+    /** `ahead`: a run that already started takes the next free slot, before the ones not begun (its hold on the run is running out). */
+    private async waitForSlot(ahead = false): Promise<void> {
         if (this.activeModelRuns < MODEL_RUNS_AT_ONCE) {
             this.activeModelRuns += 1;
             return;
         }
-        await new Promise<void>((resolve) => this.waitingForSlot.push(resolve));
+        await new Promise<void>((resolve) => (ahead ? this.waitingForSlot.unshift(resolve) : this.waitingForSlot.push(resolve)));
     }
+
+    /** A run waiting on something that is not its model (its computer job) holds no slot meanwhile, so no other check waits behind it. */
+    private readonly aside: Aside = async (work) => {
+        this.releaseSlot();
+        try {
+            return await work();
+        } finally {
+            await this.waitForSlot(true);
+        }
+    };
 
     private releaseSlot(): void {
         const next = this.waitingForSlot.shift();
@@ -574,7 +587,7 @@ export class BrickRunner {
         const reminder = run.itemReminder ? itemReminder(run) : null;
         // A missing checkpoint is retried, never mistaken for an ordinary model run.
         if (run.itemReminder && !reminder) return;
-        const outcome: TaskOutcome = reminder ? { kind: 'result', result: reminder } : await this.model.run(run, permit);
+        const outcome: TaskOutcome = reminder ? { kind: 'result', result: reminder } : await this.model.run(run, permit, this.aside);
         if (outcome.kind === 'stopped' || outcome.kind === 'unsure') return;
         if (outcome.kind === 'failed') {
             await this.reportFailure(run, outcome.error);

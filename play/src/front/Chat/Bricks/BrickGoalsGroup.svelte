@@ -90,7 +90,7 @@
     /** The person's yes for one goal or task to use the computer. */
     function allow(item: GoalItem, allowed: boolean) {
         busy = new Set([...busy, item.id]);
-        list.allowComputer(item.id, allowed)
+        list.allowComputer(item.id, allowed, item.revision)
             .then((taken) => {
                 if (!taken) {
                     refused += 1;

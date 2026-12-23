@@ -34,9 +34,21 @@ const LEASE_MARGIN_MS = 60_000;
 /** A run from an Orbit that does not say how long it is held: the shortest longest-run it can be set to is one minute, the usual is ten. */
 const DEFAULT_HOLD_MS = 10 * 60_000;
 
+/** Why a job that did not finish was stopped, when Orbit's own rules did it. */
+const STOPPED_BY: Record<string, string> = {
+    rule: ': a spending limit your owner set stopped it',
+    allowance: ": this month's computer time ran out",
+    goals_time: ": goals and tasks have used their share of this month's computer time",
+    not_agreed: ': your owner no longer lets this one use your computer',
+    goal_stopped: ': the goal or task it was for was paused, changed or ended',
+};
+
+/** Runs a wait that needs no model, so whoever holds a model slot can give it to another run meanwhile. */
+export type Aside = <T>(work: () => Promise<T>) => Promise<T>;
+
 const GOES_ON = 'It goes on by itself and tells your owner what it found when it is done. Do not say it for them now: end the check with finish_check, nothing_new, and waiting_for saying what you wait for.';
 
-export async function useComputer(computer: TaskComputer, run: DueRun, args: Record<string, unknown>, permit: () => Promise<boolean>, now: () => Date): Promise<string> {
+export async function useComputer(computer: TaskComputer, run: DueRun, args: Record<string, unknown>, permit: () => Promise<boolean>, now: () => Date, aside: Aside = (work) => work()): Promise<string> {
     const title = typeof args.title === 'string' ? args.title.trim().slice(0, 120) : '';
     const brief = typeof args.brief === 'string' ? args.brief.trim().slice(0, 4000) : '';
     if (!title || !brief) return JSON.stringify({ error: 'use_computer needs a title and a brief.' });
@@ -54,6 +66,11 @@ export async function useComputer(computer: TaskComputer, run: DueRun, args: Rec
     if (status === 'queued') {
         return JSON.stringify({ computer: queuedFor === 'allowance' ? "This month's computer time is used up, so the job is in line and starts when it renews." : 'The job is in line behind other work.', note: GOES_ON });
     }
+    // The job may take minutes: the other checks go on while this one waits
+    return aside(() => follow(computer, run, id, permit, now, sleep, deadline));
+}
+
+async function follow(computer: TaskComputer, run: DueRun, id: string, permit: () => Promise<boolean>, now: () => Date, sleep: (ms: number) => Promise<void>, deadline: number): Promise<string> {
     for (;;) {
         let look: CheckJobLook | null = null;
         try {
@@ -64,7 +81,7 @@ export async function useComputer(computer: TaskComputer, run: DueRun, args: Rec
         if (look?.over) {
             if (look.status === 'done' && look.answer) return JSON.stringify({ computer_found: look.answer });
             if (look.status === 'done') return JSON.stringify({ computer: 'The job finished and tells your owner itself what it did.', note: GOES_ON });
-            return JSON.stringify({ computer: `The job did not finish${look.endedBy === 'rule' ? ': a limit on computer time stopped it' : ''}. Your owner is told about it by itself.`, ...(look.answer ? { so_far: look.answer } : {}) });
+            return JSON.stringify({ computer: `The job did not finish${STOPPED_BY[look.endedBy ?? ''] ?? ''}. Your owner is told about it by itself.`, ...(look.answer ? { so_far: look.answer } : {}) });
         }
         if (look?.status === 'waiting') return JSON.stringify({ computer: 'The job is waiting for your owner, and asks them itself.', note: GOES_ON });
         if (look?.status === 'queued') return JSON.stringify({ computer: 'The job went back in line.', note: GOES_ON });
@@ -78,6 +95,7 @@ export async function useComputer(computer: TaskComputer, run: DueRun, args: Rec
 function refusedWords(reason: string | undefined): string {
     if (reason === 'goals_time') return 'Goals and tasks have used their share of this month\'s computer time, so this job did not start. Say so if the check needs it (result cannot).';
     if (reason === 'not_agreed') return 'Your owner has not said this one may use your computer. They can turn on "May use the computer" on your page under Goals and tasks.';
+    if (reason === 'goal_stopped') return 'The goal or task this check is for was paused, changed or ended, so this job did not start.';
     if (reason === 'off') return 'Your computer is off, so this job did not start.';
     return 'The computer could not take this job just now, so nothing was started.';
 }

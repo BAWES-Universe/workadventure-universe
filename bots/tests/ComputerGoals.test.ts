@@ -5,10 +5,10 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { COMPUTER_TIME_CHOICE_KEY, askedSaid, computerTimeChoiceOf, reminderAt, reminderWords, waitSaid } from '../ai/ComputerTimeCard';
+import { BrickRunner, type BrickRunnerApi, type BrickSpeaker, type BrickTaskModel, type DueRun, type TaskOutcome } from '../server/BrickRunner';
 import { useComputer, type TaskComputer } from '../server/BrickTaskComputer';
 import { taskPrompt } from '../server/BrickTaskRun';
 import { computerReportOf, computerTimeOf, reportText, TIME_WARNING_TEXT } from '../server/ComputerReports';
-import type { DueRun } from '../server/BrickRunner';
 
 const NOW = new Date('2026-11-15T06:06:00Z');
 const run = (over: Partial<DueRun> = {}): DueRun => ({
@@ -91,5 +91,45 @@ describe('the month running out', () => {
         expect(reportText(done).endsWith(TIME_WARNING_TEXT)).toBe(true);
         expect(TIME_WARNING_TEXT).not.toMatch(/\d/);
         expect(computerReportOf({ ...raw, timeWarning: true })!.timeWarning).toBe(false);
+    });
+});
+
+describe('a check waiting for its job', () => {
+    it('gives its model slot to the other checks while it waits', async () => {
+        let jobEnds: () => void = () => undefined;
+        const job = new Promise<void>((resolve) => (jobEnds = resolve));
+        const began: string[] = [];
+        // Three checks at once is the most: each of these waits on a computer job
+        const model: BrickTaskModel = {
+            run: async (due, _permit, aside): Promise<TaskOutcome> => {
+                began.push(due.runId);
+                if (due.runId !== 'run-4') await aside!(() => job);
+                return { kind: 'stopped' };
+            },
+        };
+        const runs = ['run-1', 'run-2', 'run-3', 'run-4'].map((runId) => run({ runId }));
+        const api = { claimDue: async () => ({ runs, held: [] }), checkRun: async () => ({ ok: true }) } as unknown as BrickRunnerApi;
+        const runner = new BrickRunner(api, {} as BrickSpeaker, { warn: () => undefined }, model);
+        await runner.tick();
+        await vi.waitFor(() => expect(began).toContain('run-4'));
+        jobEnds();
+        await runner.idle();
+    });
+});
+
+describe('what a finished or stopped job says for a goal', () => {
+    const raw = { key: 'k', jobId: 'j', botId: 'b', title: 'Check prices', kind: 'done' };
+
+    it('says what a job that outlasted its check found', () => {
+        expect(reportText(computerReportOf({ ...raw, answer: 'KWD 96 on Pegasus.' })!)).toContain('What it found:\nKWD 96 on Pegasus.');
+    });
+
+    it('never calls its own rules a rule the person set', () => {
+        for (const [goalStop, said] of [['goals_time', 'used their share'], ['not_agreed', 'no longer has your yes'], ['goal_stopped', 'paused, changed or ended']]) {
+            const text = reportText(computerReportOf({ ...raw, kind: 'rule', goalStop })!);
+            expect(text).toContain(said);
+            expect(text).not.toContain('rule you set');
+        }
+        expect(reportText(computerReportOf({ ...raw, kind: 'rule', why: 'No computer on Fridays' })!)).toContain('rule you set');
     });
 });
