@@ -104,6 +104,8 @@
     {status}
     retry={read}
     onSave={save}
+    shelves={[...collections.keys(), ...(lately.length > 0 ? [-1] : [])]}
+    bind:shelf
 >
     <AvatarPreview
         slot="picture"

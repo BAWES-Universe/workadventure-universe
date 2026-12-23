@@ -5,6 +5,18 @@ const camera: DeepPartial<Translation["camera"]> = {
     enable: {
         title: "カメラとマイクを有効にしてください",
         start: "開始",
+        camera: "カメラ",
+        microphone: "マイク",
+        speaker: "スピーカー",
+        noDevice: "デバイスが見つかりません",
+        cameraBlocked: "ブラウザがカメラをブロックしています",
+        microphoneBlocked: "ブラウザがマイクをブロックしています。",
+        blockedHint: "アドレスバーで許可してから、もう一度お試しください。",
+        blockedHintIosApp: "アプリの切り替え画面でUniverseを閉じ、開き直してから「もう一度試す」をタップしてください。",
+        blockedHintIosBrowser:
+            "アドレスバーのaA ›「Webサイトの設定」でカメラとマイクを許可し、「もう一度試す」をタップしてください。",
+        howToAllow: "許可する方法",
+        tryAgain: "もう一度試す",
     },
     help: {
         title: "カメラとマイクへのアクセスが必要です",

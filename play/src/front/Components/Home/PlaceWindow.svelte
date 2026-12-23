@@ -22,6 +22,11 @@
 
     // Your last place, when it did not open.
     $: failure = place.mine ? $comingRoomStore?.failure : undefined;
+    $: tag = here
+        ? $LL.home.place.youAreHereNow()
+        : seen
+        ? $LL.home.place.lookingIn()
+        : place.mine && $comingRoomStore?.lastPlace && $LL.home.place.lastPlace();
     $: mayOpen = failure === "failed" || failure === "full";
 
     function look() {
@@ -44,10 +49,10 @@
             <span class="uh-dot" />{$LL.home.place.here(place.count)}
         </span>
     {/if}
-    {#if place.mine && !failure}
+    {#if tag && !failure}
         <span class="uh-win-tag" class:aft={place.count > 0}>
             {#if seen}<IconEye font-size="14" class="uh-vio" aria-hidden="true" />{/if}
-            {here ? $LL.home.place.youAreHereNow() : seen ? $LL.home.place.lookingIn() : $LL.home.place.lastPlace()}
+            {tag}
         </span>
     {/if}
     <div class="uh-win-foot">

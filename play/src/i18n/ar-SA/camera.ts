@@ -15,6 +15,14 @@ const camera: DeepPartial<Translation["camera"]> = {
         blockedHintIosApp: "أغلق Universe من مبدّل التطبيقات، ثم افتحه مجدداً واضغط «حاول مرة أخرى».", // Close Universe from the app switcher, open it again, then tap Try again.
         blockedHintIosBrowser:
             "اضغط aA في شريط العنوان › إعدادات الموقع، واسمح بالكاميرا والميكروفون، ثم اضغط «حاول مرة أخرى».", // Tap aA in the address bar › Website Settings, allow Camera and Microphone, then tap Try again.
+        camera: "الكاميرا",
+        microphone: "الميكروفون",
+        speaker: "مكبر الصوت",
+        noDevice: "لم يُعثر على جهاز",
+        cameraBlocked: "متصفحك يمنع الكاميرا",
+        microphoneBlocked: "متصفحك يمنع الميكروفون.",
+        blockedHint: "اسمح بذلك في شريط العنوان، ثم حاول مرة أخرى.",
+        tryAgain: "حاول مرة أخرى",
     },
     help: {
         title: "مطلوب الوصول إلى الكاميرا / الميكروفون", // Access to camera/microphone required

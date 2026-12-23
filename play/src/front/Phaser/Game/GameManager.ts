@@ -117,54 +117,55 @@ export class GameManager {
         console.info("Preferred audio input device: " + preferredAudioInputDeviceId);
         console.info("Preferred video input device: " + preferredVideoInputDeviceId);
 
+        if (preferredVideoInputDeviceId) requestedCameraDeviceIdStore.set(preferredVideoInputDeviceId);
+        if (preferredAudioInputDeviceId) requestedMicrophoneDeviceIdStore.set(preferredAudioInputDeviceId);
+
         //If player name was not set show login scene with player name
         //If Room si not public and Auth was not set, show login scene to authenticate user (OpenID - SSO - Anonymous)
-        if (!this.playerName || (this.startRoom.authenticationMandatory && !localUserStore.getAuthToken())) {
+        if (
+            !this.playerName ||
+            (this.startRoom.authenticationMandatory && !localUserStore.getAuthToken()) ||
+            // Without an avatar yet: the first page has the name filled in, and the avatars.
+            result.nextScene === "selectCharacterScene"
+        ) {
             return LoginSceneName;
-        } else if (result.nextScene === "selectCharacterScene") {
-            return SelectCharacterSceneName;
         } else if (result.nextScene === "selectCompanionScene") {
             return SelectCompanionSceneName;
+        }
+        if (result.refused) {
+            // No room is shown: the one they asked for is closed to them, and they did not ask for the start room.
+            startLookingIn();
+            if (this.roomDidNotOpen(result.refused.room, result.refused.code)) return EmptySceneName;
+        }
+        if (this.opensOnChats) {
+            // Which camera and microphone is asked when they first walk in (HomeRooms.ts).
+            this.showChatsBeforeRoom(true);
         } else if (preferredVideoInputDeviceId === undefined || preferredAudioInputDeviceId === undefined) {
             return EnableCameraSceneName;
-        } else {
-            if (preferredVideoInputDeviceId !== "") {
-                requestedCameraDeviceIdStore.set(preferredVideoInputDeviceId);
-            }
-
-            if (preferredAudioInputDeviceId !== "") {
-                requestedMicrophoneDeviceIdStore.set(preferredAudioInputDeviceId);
-            }
-
-            if (result.refused) {
-                // No room is shown: the one they asked for is closed to them, and they did not ask for the start room.
-                startLookingIn();
-                if (this.roomDidNotOpen(result.refused.room, result.refused.code)) return EmptySceneName;
-            }
-            if (
-                opensOnHome({
-                    signedIn: localUserStore.isLogged(),
-                    chatEnabled: this.startRoom.isChatEnabled,
-                    embedded: window.self !== window.top,
-                    returning: connectionManager.returningToRoom,
-                    hash: window.location.hash,
-                    roomId: this.startRoom.id,
-                    walkedInto: walkedIntoRoom(),
-                })
-            ) {
-                startLookingIn();
-                this.showChatsBeforeRoom();
-            }
-            this.activeMenuSceneAndHelpCameraSettings();
-            //TODO fix to return href with # saved in localstorage
-            return this.startRoom.key;
         }
+        this.activeMenuSceneAndHelpCameraSettings();
+        //TODO fix to return href with # saved in localstorage
+        return this.startRoom.key;
+    }
+
+    /** Whether this visit starts on the chats, looking in the room, and not in the room itself (see HomeStart.ts). */
+    public get opensOnChats(): boolean {
+        return opensOnHome({
+            signedIn: localUserStore.isLogged(),
+            chatEnabled: this.startRoom.isChatEnabled,
+            embedded: window.self !== window.top,
+            returning: connectionManager.returningToRoom,
+            hash: window.location.hash,
+            roomId: this.startRoom.id,
+            walkedInto: walkedIntoRoom(),
+        });
     }
 
     /** The chats come first, with the room beside them, or above them on a phone: neither waits for the other. */
-    private showChatsBeforeRoom(): void {
+    private showChatsBeforeRoom(beenThere: boolean): void {
+        startLookingIn();
         this.bringUpChats(this.startRoom);
-        this.roomIsComing(this.startRoom);
+        this.roomIsComing(this.startRoom, undefined, beenThere);
         openChat("home");
     }
 
@@ -185,9 +186,9 @@ export class GameManager {
     }
 
     /** Another room loads in the place of the one on screen: the chats, the tabs and what they opened stay up. */
-    public roomIsComing(room: Room, sceneKey = room.key): void {
+    public roomIsComing(room: Room, sceneKey = room.key, lastPlace = false): void {
         this.comingSceneKey = sceneKey;
-        comingRoomStore.set({ room });
+        comingRoomStore.set({ room, lastPlace });
         if (this.homeStaysUp) chatBeforeRoomStore.set(true);
     }
 
@@ -389,22 +390,35 @@ export class GameManager {
             this.tryResumingGame(SelectCharacterSceneName);
             return;
         }
+        const step = stepAfterName({
+            // The device's Woka too: a guest back from a login got theirs restored there after this was read.
+            characterTextureIds: this.characterTextureIds?.length
+                ? this.characterTextureIds
+                : localUserStore.getCharacterTextures(),
+            loadNextScene: this.loadNextScene,
+        });
+        if (step === "camera" && this.opensOnChats) {
+            this.showChatsBeforeRoom(false);
+            this.goToStartingMap();
+            return;
+        }
         const scenes: Record<StepAfterName, string> = {
             wokaPicker: SelectCharacterSceneName,
             companionPicker: SelectCompanionSceneName,
             camera: EnableCameraSceneName,
         };
-        this.scenePlugin.run(
-            scenes[
-                stepAfterName({
-                    // The device's Woka too: a guest back from a login got theirs restored there after this was read.
-                    characterTextureIds: this.characterTextureIds?.length
-                        ? this.characterTextureIds
-                        : localUserStore.getCharacterTextures(),
-                    loadNextScene: this.loadNextScene,
-                })
-            ]
-        );
+        this.scenePlugin.run(scenes[step]);
+    }
+
+    /** Back from the camera page to the name and the avatar, before the first room. */
+    public goToFirstPage(sceneName: string, scene: Phaser.Scene): void {
+        if (!this.scenePlugin.get(sceneName)) this.scenePlugin.add(sceneName, scene, false);
+        this.scenePlugin.run(sceneName);
+    }
+
+    /** The avatar and who comes along were picked on the first page: no picker comes after it. */
+    public looksArePicked(): void {
+        this.loadNextScene = "gameScene";
     }
 
     /**

@@ -1,3 +1,4 @@
+import type { Page } from "@playwright/test";
 import { test, expect, roomUrl, isPhone, inRoom, join } from "../lib/game";
 import {
     activeTiles,
@@ -8,92 +9,80 @@ import {
     deviceSelect,
     deviceShown,
     checkedTile,
-    continueButton,
     nameInput,
     openCameraScreen,
     openDeviceList,
     openMenu,
     profileMenu,
     openNameScreen,
+    openReadyPage,
     openWokaBuilder,
     openWokaPicker,
     pickOtherDevice,
     playedSounds,
+    readyHeading,
     recordSounds,
+    savedAvatar,
     serveManyCollections,
     swipe,
     wokaTiles,
 } from "../lib/jn";
 
-test.describe("Join: name", () => {
-    test("JN-001 Desktop name card on first visit", async ({ page }, testInfo) => {
+const avatars = (page: Page) => page.getByTestId("firstAvatar");
+const wornAvatar = (page: Page) => page.locator('[data-testid="firstAvatar"][aria-checked="true"]');
+const next = (page: Page) => page.getByTestId("firstNext");
+
+test.describe("Join: name and avatar", () => {
+    test("JN-001 Desktop: one page, with you in the room beside it", async ({ page }, testInfo) => {
         test.skip(isPhone(testInfo), "desktop only");
         await openNameScreen(page, roomUrl(testInfo));
-        const card = page.locator(".u-join-card");
-        await expect(page.locator(".u-join-card img.main-logo")).toBeVisible();
-        await expect(card.locator(".u-join-spot")).toBeVisible();
-        await expect(card.getByText("Edit your name", { exact: true })).toBeVisible();
         await expect(page.getByRole("heading", { name: "What should people call you?" })).toBeVisible();
         await expect(nameInput(page)).toBeFocused();
-        await expect(nameInput(page)).toHaveAttribute("placeholder", "Enter your name");
-        await expect(card.locator(".name-count")).toHaveText("0/32");
-        await expect(card.getByText("Everyone in the room sees this above your WOKA.")).toBeVisible();
-        await expect(page.locator("button.loginSceneFormSubmit")).toHaveText("Continue");
-        await expect(page.getByTestId("loginSceneBack")).toHaveCount(0);
-        const box = await card.boundingBox();
+        await expect(nameInput(page)).toHaveAttribute("placeholder", "Your name");
+        await expect(page.locator(".name-count")).toHaveText("0/32");
+        await expect(page.getByTestId("roomPicture").first()).toBeVisible();
+        await expect(next(page)).toHaveText("Next: camera and microphone");
+        // The first page of a visit: there is nothing to go back to.
+        await expect(page.getByTestId("homeSheetBack")).toHaveCount(0);
+        await page.keyboard.press("Escape");
+        await expect(nameInput(page)).toBeVisible();
+        const box = await page.getByRole("dialog").boundingBox();
         expect(box).not.toBeNull();
         if (!box) return;
         expect(Math.abs(box.x + box.width / 2 - 720)).toBeLessThan(4);
         expect(Math.abs(box.y + box.height / 2 - 450)).toBeLessThan(10);
-        expect(Math.round(box.width)).toBe(440);
+        expect(Math.round(box.width)).toBe(920);
     });
 
-    test("JN-002 Phone name card pinned near the top", async ({ page }, testInfo) => {
+    test("JN-002 Phone: the whole screen, with Next in reach and no keyboard over it", async ({ page }, testInfo) => {
         test.skip(!isPhone(testInfo), "phone only");
         await openNameScreen(page, roomUrl(testInfo));
-        const card = page.locator(".u-join-card");
         await expect(page.getByRole("heading", { name: "What should people call you?" })).toBeVisible();
-        await expect(card.locator(".name-count")).toHaveText("0/32");
-        await expect(page.getByTestId("loginSceneBack")).toHaveCount(0);
-        const box = await card.boundingBox();
-        const logo = await card.locator("img.main-logo").boundingBox();
-        const submit = await page.locator("button.loginSceneFormSubmit").boundingBox();
-        expect(box && logo && submit).toBeTruthy();
-        if (!box || !logo || !submit) return;
-        expect(Math.abs(box.y - 60)).toBeLessThan(3);
-        expect(box.width).toBeGreaterThan(428 - 2 * 16 - 2);
-        expect(Math.round(logo.width)).toBe(150);
-        expect(submit.width).toBeGreaterThan(box.width - 2 * 24);
+        await expect(page.locator(".name-count")).toHaveText("0/32");
+        await expect(nameInput(page)).not.toBeFocused();
+        await expect(page.getByTestId("roomPicture").first()).toBeVisible();
+        await expect(next(page)).toBeInViewport({ ratio: 1 });
+        const box = await next(page).boundingBox();
+        expect(box?.width).toBeGreaterThan(428 - 2 * 24);
     });
 
-    test("JN-003 Counter follows typing and Enter goes to the WOKA picker", async ({ page }, testInfo) => {
+    test("JN-003 Counter follows typing and Enter goes on to the camera", async ({ page }, testInfo) => {
         await openNameScreen(page, roomUrl(testInfo));
         await nameInput(page).pressSequentially("Alice");
         await expect(page.locator(".name-count")).toHaveText("5/32");
         await nameInput(page).press("Enter");
-        await expect(page.locator("button.selectCharacterSceneFormSubmit")).toBeVisible();
-        await expect(page.getByRole("heading", { name: "Pick your WOKA" }).first()).toBeVisible();
+        await expect(readyHeading(page)).toBeVisible();
     });
 
-    test("JN-004 Empty name shows the error and disables Continue", async ({ page }, testInfo) => {
+    test("JN-004 Nobody goes on without a name", async ({ page }, testInfo) => {
         await openNameScreen(page, roomUrl(testInfo));
-        const submit = page.locator("button.loginSceneFormSubmit");
-        await submit.click();
-        const error = page.locator("p.u-join-error");
-        await expect(error).toHaveText("The name is empty");
-        await expect(error.locator("svg")).toBeVisible();
-        await expect(page.getByText("Everyone in the room sees this above your WOKA.")).toBeHidden();
-        await expect(nameInput(page)).toHaveAttribute("aria-invalid", "true");
-        await expect(page.locator(".u-join-field-error")).toHaveCount(1);
-        await expect(submit).toBeDisabled();
+        await expect(next(page)).toBeDisabled();
         await nameInput(page).pressSequentially("B");
-        await expect(error).toBeHidden();
-        await expect(nameInput(page)).toHaveAttribute("aria-invalid", "false");
-        await expect(submit).toBeEnabled();
-        await nameInput(page).fill("");
-        await nameInput(page).pressSequentially("   ");
-        await expect(error).toHaveText("The name is empty");
-        await expect(submit).toBeDisabled();
+        await expect(next(page)).toBeEnabled();
+        await nameInput(page).fill("   ");
+        await expect(next(page)).toBeDisabled();
+        await nameInput(page).press("Enter");
+        await expect(nameInput(page)).toBeVisible();
     });
 
     test("JN-005 Name stops at 32 characters", async ({ page }, testInfo) => {
@@ -103,9 +92,76 @@ test.describe("Join: name", () => {
         await expect(nameInput(page)).toHaveValue("abcdefghij".repeat(4).slice(0, 32));
         await expect(page.locator(".name-count")).toHaveText("32/32");
     });
+
+    test("JN-099 An avatar is on from the start; another one is a tap, the arrows or Surprise me", async ({
+        page,
+    }, testInfo) => {
+        await openNameScreen(page, roomUrl(testInfo));
+        await expect(avatars(page)).toHaveCount(7);
+        await expect(wornAvatar(page)).toHaveCount(1);
+        const you = page.locator(".us canvas").first();
+        const before = await canvasPicture(you);
+        await avatars(page).nth(2).click();
+        await expect(avatars(page).nth(2)).toHaveAttribute("aria-checked", "true");
+        await expect.poll(() => canvasPicture(you), { message: "you in the room wear it" }).not.toBe(before);
+        await page.keyboard.press("ArrowRight");
+        await expect(avatars(page).nth(3)).toHaveAttribute("aria-checked", "true");
+        const picked = await canvasPicture(you);
+        await page.getByTestId("firstSurprise").click();
+        await expect(wornAvatar(page)).toHaveCount(1);
+        await expect.poll(() => canvasPicture(you), { message: "Surprise me picks another one" }).not.toBe(picked);
+    });
+
+    test("JN-100 See all, build your own, and back on the first page wearing it", async ({ page }, testInfo) => {
+        await openNameScreen(page, roomUrl(testInfo));
+        await nameInput(page).fill("Alice");
+        await page.getByTestId("firstAvatars").click();
+        await page.getByTestId("avatarTile").nth(4).click();
+        await page.getByTestId("looksSave").click();
+        await expect(nameInput(page)).toHaveValue("Alice");
+        await expect(wornAvatar(page)).toHaveCount(1);
+        const whole = await savedAvatar(page);
+        expect(whole).toHaveLength(1);
+        await page.getByTestId("firstAvatars").click();
+        await page.getByTestId("avatarBuild").click();
+        await page.getByTestId("avatarPart-hair").click();
+        await page.getByTestId("looksSave").click();
+        await expect(nameInput(page)).toBeVisible();
+        await expect.poll(async () => (await savedAvatar(page))?.length).toBe(6);
+        await next(page).click();
+        await expect(readyHeading(page)).toBeVisible();
+        expect(await savedAvatar(page)).toHaveLength(6);
+    });
+
+    test("JN-015 Avatars that do not load can be tried again in place", async ({ page }, testInfo) => {
+        let block = true;
+        await page.route("**/woka/list*", (route) => (block ? route.abort() : route.continue()));
+        await openNameScreen(page, roomUrl(testInfo));
+        await expect(page.getByText("This didn't load.")).toBeVisible();
+        await expect(avatars(page)).toHaveCount(0);
+        block = false;
+        await page.getByTestId("firstRetry").click();
+        await expect(avatars(page).first()).toBeVisible();
+        await expect(page.getByText("This didn't load.")).toBeHidden();
+    });
+
+    test("JN-016 The avatar in the row is the one that is saved", async ({ page }, testInfo) => {
+        await openNameScreen(page, roomUrl(testInfo));
+        await nameInput(page).fill("Alice");
+        await avatars(page).nth(4).click();
+        const you = await canvasPicture(page.locator(".us canvas").first());
+        await next(page).click();
+        await expect(readyHeading(page)).toBeVisible();
+        expect(await savedAvatar(page)).toHaveLength(1);
+        // Back shows the same one, with the name still there.
+        await page.getByTestId("homeSheetBack").click();
+        await expect(nameInput(page)).toHaveValue("Alice");
+        await expect.poll(() => canvasPicture(page.locator(".us canvas").first())).toBe(you);
+    });
 });
 
-test.describe("Join: WOKA picker", () => {
+// From the profile menu, where guests still have it.
+test.describe("WOKA picker", () => {
     test("JN-008 Desktop WOKA picker card", async ({ page }, testInfo) => {
         test.skip(isPhone(testInfo), "desktop only");
         await openWokaPicker(page, roomUrl(testInfo));
@@ -145,8 +201,7 @@ test.describe("Join: WOKA picker", () => {
     });
 
     test("JN-008 JN-013 Collection pills with counts, switching and the More arrow", async ({ page }, testInfo) => {
-        await serveManyCollections(page);
-        await openWokaPicker(page, roomUrl(testInfo));
+        await openWokaPicker(page, roomUrl(testInfo), "Alice", serveManyCollections);
         const tabs = page.getByRole("tab");
         await expect(tabs).toHaveCount(9);
         await expect(tabs.first()).toHaveAttribute("aria-selected", "true");
@@ -193,8 +248,7 @@ test.describe("Join: WOKA picker", () => {
 
     test("JN-009 Phone swipe changes the collection", async ({ page }, testInfo) => {
         test.skip(!isPhone(testInfo), "phone only");
-        await serveManyCollections(page);
-        await openWokaPicker(page, roomUrl(testInfo));
+        await openWokaPicker(page, roomUrl(testInfo), "Alice", serveManyCollections);
         await expect(page.locator(".woka-swipe-hint")).toHaveText("swipe for the next collection");
         const hintTop = () => page.locator(".woka-swipe-hint").evaluate((node) => node.getBoundingClientRect().top);
         const longTop = await hintTop();
@@ -218,7 +272,8 @@ test.describe("Join: WOKA picker", () => {
         await page.emulateMedia({ reducedMotion: "reduce" });
         await openWokaPicker(page, roomUrl(testInfo));
         const preview = page.locator(".woka-spot canvas");
-        await expect(checkedTile(page)).toHaveId((await wokaTiles(page).first().getAttribute("id")) ?? "");
+        await expect(checkedTile(page)).toHaveId(`woka-${(await savedAvatar(page))?.[0]}`);
+        await wokaTiles(page).first().click();
         const previewBefore = await canvasPicture(preview);
         await wokaTiles(page).nth(2).click();
         await expect(wokaTiles(page).nth(2)).toHaveAttribute("aria-checked", "true");
@@ -237,7 +292,7 @@ test.describe("Join: WOKA picker", () => {
         await page.keyboard.press("ArrowLeft");
         await expect(wokaTiles(page).nth(2)).toHaveAttribute("aria-checked", "true");
         await page.keyboard.press("Enter");
-        await expect(cameraHeading(page)).toBeVisible();
+        await inRoom(page);
     });
 
     test("JN-011 Rotate turns the tiles a quarter and stops the automatic turning", async ({ page }, testInfo) => {
@@ -263,8 +318,7 @@ test.describe("Join: WOKA picker", () => {
     });
 
     test("JN-012 Randomize picks a WOKA from any collection", async ({ page }, testInfo) => {
-        await serveManyCollections(page);
-        await openWokaPicker(page, roomUrl(testInfo));
+        await openWokaPicker(page, roomUrl(testInfo), "Alice", serveManyCollections);
         const randomize = page.getByRole("button", { name: "Randomize" });
         const tabs = page.getByRole("tab");
         const seenTabs = new Set<string>();
@@ -310,33 +364,9 @@ test.describe("Join: WOKA picker", () => {
         await expect(box).not.toHaveClass(/woka-tiles-more/);
         await expect(wokaTiles(page).last()).toBeInViewport();
     });
-
-    test("JN-015 WOKA list failure shows Retry, which reloads it", async ({ page }, testInfo) => {
-        let block = true;
-        await page.route("**/woka/list*", (route) => (block ? route.abort() : route.continue()));
-        await openNameScreen(page, roomUrl(testInfo));
-        await nameInput(page).fill("Alice");
-        await continueButton(page).click();
-        await expect(page.getByText("The WOKAs didn't load.")).toBeVisible();
-        await expect(wokaTiles(page)).toHaveCount(0);
-        block = false;
-        await page.getByRole("button", { name: "Retry" }).click();
-        await expect(wokaTiles(page).first()).toBeVisible();
-        await expect(page.getByText("The WOKAs didn't load.")).toBeHidden();
-    });
-
-    test("JN-016 Continue saves the WOKA and opens the camera screen", async ({ page }, testInfo) => {
-        await openWokaPicker(page, roomUrl(testInfo));
-        await wokaTiles(page).nth(4).click();
-        const id = ((await wokaTiles(page).nth(4).getAttribute("id")) ?? "").replace(/^woka-/, "");
-        await page.locator("button.selectCharacterSceneFormSubmit").click();
-        await expect(cameraHeading(page)).toBeVisible();
-        const saved = await page.evaluate(() => JSON.parse(localStorage.getItem("characterTextures") ?? "null"));
-        expect(saved).toEqual([id]);
-    });
 });
 
-test.describe("Join: Build your WOKA", () => {
+test.describe("Build your WOKA", () => {
     test("JN-017 Build your WOKA card", async ({ page }, testInfo) => {
         await openWokaBuilder(page, roomUrl(testInfo));
         const card = page.locator(".u-join-card");
@@ -387,7 +417,7 @@ test.describe("Join: Build your WOKA", () => {
         await expect(page.getByRole("tab", { name: "Accessory" })).toHaveAttribute("aria-selected", "true");
         await expect(page.locator(".u-join-card p.u-join-hint")).toContainText("Part 6 of 6");
         await page.keyboard.press("Enter");
-        await expect(cameraHeading(page)).toBeVisible();
+        await inRoom(page);
         const saved: string[] = await page.evaluate(() =>
             JSON.parse(localStorage.getItem("characterTextures") ?? "[]")
         );
@@ -424,6 +454,7 @@ test.describe("Join: Build your WOKA", () => {
     test("JN-021 Back and Esc return to the picker with nothing saved", async ({ page }, testInfo) => {
         await openWokaPicker(page, roomUrl(testInfo));
         const picked = (await checkedTile(page).getAttribute("id")) ?? "";
+        const worn = await savedAvatar(page);
         await page.locator("button.wokaBuildButton").click();
         await expect(page.getByRole("heading", { name: "Make it yours" }).first()).toBeVisible();
         await page.getByRole("tab", { name: "Hair" }).click();
@@ -431,12 +462,12 @@ test.describe("Join: Build your WOKA", () => {
         await page.locator("button.wokaBuildBack").click();
         await expect(page.getByRole("heading", { name: "Pick your WOKA" }).first()).toBeVisible();
         await expect(checkedTile(page)).toHaveId(picked);
-        expect(await page.evaluate(() => localStorage.getItem("characterTextures"))).toBeNull();
+        expect(await savedAvatar(page)).toEqual(worn);
         await page.locator("button.wokaBuildButton").click();
         await expect(page.getByRole("heading", { name: "Make it yours" }).first()).toBeVisible();
         await page.keyboard.press("Escape");
         await expect(page.getByRole("heading", { name: "Pick your WOKA" }).first()).toBeVisible();
-        expect(await page.evaluate(() => localStorage.getItem("characterTextures"))).toBeNull();
+        expect(await savedAvatar(page)).toEqual(worn);
     });
 
     test("JN-022 Finish saves the layered WOKA; Customize reopens on Build your WOKA", async ({ page }, testInfo) => {
@@ -445,13 +476,11 @@ test.describe("Join: Build your WOKA", () => {
         await wokaTiles(page).nth(7).click();
         const hairId = (await wokaTiles(page).nth(7).getAttribute("id")) ?? "";
         await page.locator("button.selectCharacterSceneFormSubmit").click();
-        await expect(cameraHeading(page)).toBeVisible();
+        await inRoom(page);
         const saved: string[] = await page.evaluate(() =>
             JSON.parse(localStorage.getItem("characterTextures") ?? "[]")
         );
         expect(saved).toHaveLength(6);
-        await page.getByRole("button", { name: "Save", exact: true }).click();
-        await inRoom(page);
         await openMenu(page);
         await profileMenu(page).getByRole("button", { name: "Customize your avatar" }).click();
         await expect(page.getByRole("heading", { name: "Make it yours" }).first()).toBeVisible();
@@ -460,7 +489,7 @@ test.describe("Join: Build your WOKA", () => {
     });
 });
 
-test.describe("Join: camera and microphone", () => {
+test.describe("Camera and microphone screen", () => {
     test("JN-023 Desktop camera screen", async ({ page }, testInfo) => {
         test.skip(isPhone(testInfo), "desktop only");
         await openCameraScreen(page, roomUrl(testInfo));
@@ -480,7 +509,7 @@ test.describe("Join: camera and microphone", () => {
         await expect(deviceSelect(page, "Speaker")).toBeVisible();
         await expect(page.getByRole("button", { name: "Play a test sound" })).toBeVisible();
         await expect(page.getByRole("button", { name: "Save", exact: true })).toBeVisible();
-        await expect(page.locator("button.enableCameraSceneBack")).toHaveCount(0);
+        await expect(page.locator("button.enableCameraSceneBack")).toHaveCount(1);
     });
 
     test("JN-024 Phone camera screen", async ({ page }, testInfo) => {
@@ -551,6 +580,7 @@ test.describe("Join: camera and microphone", () => {
         await expect(select).toBeEnabled();
         const preferred = () =>
             page.evaluate(() => Object.entries(localStorage).find(([k]) => /preferredAudioInputDevice/i.test(k))?.[1]);
+        await expect(deviceShown(select)).not.toHaveText("No device found");
         const current = (await deviceShown(select).innerText()).trim();
         const list = await openDeviceList(page, select, "Microphone");
         await expect(list.getByRole("option")).toHaveCount(3);
@@ -587,71 +617,80 @@ test.describe("Join: camera and microphone", () => {
         await expect.poll(chimes).toBe(2);
         await expect(deviceShown(speaker)).toHaveText(other);
     });
+});
 
-    test("JN-029 JN-030 Blocked camera and mic: screen texts and the access card", async ({ page }, testInfo) => {
+test.describe("Join: camera and microphone", () => {
+    test("JN-029 JN-030 Blocked camera and mic: page texts and the access card", async ({ page }, testInfo) => {
         await blockMedia(page);
-        await openCameraScreen(page, roomUrl(testInfo));
-        await expect(page.getByText("Your browser blocked the camera")).toBeVisible();
+        await openReadyPage(page, roomUrl(testInfo));
+        const check = page.getByTestId("deviceCheck");
+        await expect(check.getByText("Your browser blocked the camera")).toBeVisible();
+        await expect(check.getByText("Allow it in the address bar, then try again.")).toBeVisible();
         await expect(
-            page.locator(".camera-preview").getByText("Allow it in the address bar, then try again.")
+            page.getByText("Your browser blocked the microphone. Allow it in the address bar, then try again.")
         ).toBeVisible();
-        await expect(page.locator(".camera-preview svg").first()).toBeVisible();
-        await expect(page.locator("p.u-join-error")).toHaveText(
-            "Your browser blocked the microphone. Allow it in the address bar, then try again."
-        );
         const help = page.locator("form.helpCameraSettings");
         // eslint-disable-next-line playwright/no-wait-for-timeout
         await page.waitForTimeout(1_500);
         await expect(help, "the access card does not open by itself here").toHaveCount(0);
 
-        await page.getByRole("button", { name: "How to allow" }).click();
+        await check.getByRole("button", { name: "How to allow" }).click();
         await expect(help).toBeVisible();
         await expect(help.getByText("Camera / Microphone access needed")).toBeVisible();
-        await expect(help.getByText("So people you walk up to can see and hear you.", { exact: false })).toBeVisible();
-        await expect(help.getByRole("button", { name: "Try again" })).toBeVisible();
-        await help.getByRole("button", { name: "How to allow" }).click();
-        await expect(help.getByText("Permission denied")).toBeVisible();
-        await expect(help.getByText("You must allow camera and microphone access in your browser.")).toBeVisible();
-        if (!isPhone(testInfo)) await expect(help.getByRole("img", { name: "help camera setup" })).toBeVisible();
         await help.getByRole("button", { name: "Continue without webcam" }).click();
         await expect(help).toHaveCount(0);
 
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         const asks = () => page.evaluate(() => (window as any).__jnMediaAsks as number);
         const asked = await asks();
-        await page.getByRole("button", { name: "Try again" }).click();
+        await check.getByRole("button", { name: "Try again" }).click();
         await expect.poll(asks, { message: "Try again asks the browser again" }).toBeGreaterThan(asked);
+
+        await page.getByTestId("walkInReady").click();
+        await inRoom(page);
+        await expect(page.getByTestId("camera-button")).toHaveAttribute("data-state", "forbidden");
+    });
+
+    test("JN-030 A computer without a camera says so, and walks in", async ({ page }, testInfo) => {
+        await page.addInitScript(() => {
+            const ask = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+            navigator.mediaDevices.getUserMedia = (wanted) =>
+                wanted?.video ? Promise.reject(new DOMException("none", "NotFoundError")) : ask(wanted);
+        });
+        await openReadyPage(page, roomUrl(testInfo));
+        await expect(page.getByText("The camera did not open. People see your avatar.")).toBeVisible();
+        await page.getByTestId("walkInReady").click();
+        await inRoom(page);
+        await expect(page.getByTestId("microphone-button")).toHaveAttribute("data-state", "normal");
     });
 });
 
 test.describe("Join: enter room", () => {
-    test("JN-031 Save enters the room with mic and camera on", async ({ page }, testInfo) => {
-        await openCameraScreen(page, roomUrl(testInfo));
-        await page.getByRole("button", { name: "Save", exact: true }).click();
+    test("JN-031 Walk in enters the room with mic and camera on", async ({ page }, testInfo) => {
+        await openReadyPage(page, roomUrl(testInfo));
+        await expect(page.getByTestId("deviceCheck").locator("video")).toBeVisible();
+        await page.getByTestId("walkInReady").click();
         await inRoom(page);
         await expect(page.getByTestId("microphone-button")).toHaveAttribute("data-state", "normal");
         await expect(page.getByTestId("camera-button")).toHaveAttribute("data-state", "normal");
     });
 
-    test("JN-032 Camera off on the camera screen: bar matches, access card shows once", async ({ page }, testInfo) => {
-        await openCameraScreen(page, roomUrl(testInfo));
-        await page.getByRole("switch", { name: "Camera" }).click();
-        await expect(page.getByRole("switch", { name: "Camera" })).toHaveAttribute("aria-checked", "false");
-        await page.getByRole("button", { name: "Save", exact: true }).click();
+    test("JN-032 Camera off before walking in: bar matches, and one press turns it on", async ({ page }, testInfo) => {
+        await openReadyPage(page, roomUrl(testInfo));
+        await page.getByTestId("checkCamera").click();
+        await expect(page.getByText("Camera off. People see your avatar.")).toBeVisible();
+        await page.getByTestId("walkInReady").click();
         await inRoom(page);
         await expect(page.getByTestId("camera-button")).toHaveAttribute("data-state", "forbidden");
         await expect(page.getByTestId("microphone-button")).toHaveAttribute("data-state", "normal");
+        // They turned it off themselves, on a page that said what that means: no card asks for it again.
         const help = page.locator("form.helpCameraSettings");
-        await expect(help).toBeVisible();
-        await expect(help.getByText("Camera / Microphone access needed")).toBeVisible();
-        expect(await page.evaluate(() => localStorage.getItem("helpCameraSettingsShown"))).toBe("1");
-        await help.getByRole("button", { name: "Continue without webcam" }).click();
-        await expect(help).toHaveCount(0);
-        await page.reload();
-        await inRoom(page);
         // eslint-disable-next-line playwright/no-wait-for-timeout
         await page.waitForTimeout(2_000);
-        await expect(help, "shown only once per browser").toHaveCount(0);
+        await expect(help).toHaveCount(0);
+        await page.getByTestId("camera-button").click();
+        await expect(page.getByTestId("camera-button")).toHaveAttribute("data-state", "normal");
+        await expect(help).toHaveCount(0);
     });
 
     test("JN-033 Camera blocked when entering the room shows the access card", async ({ page }, testInfo) => {
@@ -673,7 +712,7 @@ test.describe("Join: enter room", () => {
             const w = window as any;
             w.__jnSawJoinScreen = false;
             new MutationObserver(() => {
-                if (document.querySelector("[data-testid=loginSceneNameInput], #woka-grid, .enableCameraScene"))
+                if (document.querySelector("[data-testid=loginSceneNameInput], [data-testid=walkInReady]"))
                     w.__jnSawJoinScreen = true;
             }).observe(document, { childList: true, subtree: true });
         });

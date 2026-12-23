@@ -1,5 +1,6 @@
 <script lang="ts">
     import type { Game } from "../Phaser/Game/Game";
+    import { gameManager } from "../Phaser/Game/GameManager";
     import { errorStore } from "../Stores/ErrorStore";
     import { errorScreenStore } from "../Stores/ErrorScreenStore";
     import { loginSceneVisibleStore } from "../Stores/LoginSceneStore";
@@ -41,6 +42,8 @@
     import ReconnectRoomPicture from "./Reconnect/ReconnectRoomPicture.svelte";
     import ReconnectPill from "./Reconnect/ReconnectPill.svelte";
     import HomeNav from "./Home/HomeNav.svelte";
+    import FirstPage from "./Home/First/FirstPage.svelte";
+    import FirstReady from "./Home/First/FirstReady.svelte";
     import HomePanel from "./Home/HomePanel.svelte";
     import HomeSheets from "./Home/HomeSheets.svelte";
     import HomeToast from "./Home/HomeToast.svelte";
@@ -109,9 +112,13 @@
         <ErrorDialog />
     </div>
 {:else if $loginSceneVisibleStore}
-    <div class="h-dvh overflow-y-auto">
-        <LoginScene {game} />
-    </div>
+    {#if gameManager.canResumeGame}
+        <div class="h-dvh overflow-y-auto">
+            <LoginScene {game} />
+        </div>
+    {:else}
+        <FirstPage {game} />
+    {/if}
 {:else if $wokaRefusedStore}
     <WokaRefusedPopup kind={$wokaRefusedStore} />
 {:else if $selectCharacterSceneVisibleStore}
@@ -123,9 +130,13 @@
         <SelectCompanionScene {game} />
     </div>
 {:else if $enableCameraSceneVisibilityStore}
-    <div class="h-dvh overflow-y-auto">
-        <EnableCameraScene {game} />
-    </div>
+    {#if gameManager.canResumeGame}
+        <div class="h-dvh overflow-y-auto">
+            <EnableCameraScene {game} />
+        </div>
+    {:else}
+        <FirstReady {game} />
+    {/if}
 {:else if (($gameSceneIsLoadedStore || keepingRoom) && !$loaderVisibleStore) || chatFirst}
     <!-- While the room is kept on screen, the chat stays open and usable, over a still picture of the room and the bar. -->
     <ReconnectRoomPicture />

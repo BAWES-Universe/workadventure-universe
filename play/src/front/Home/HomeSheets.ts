@@ -35,6 +35,8 @@ export type HomeSheetView =
     | { kind: "avatarBuild" }
     | { kind: "companion" }
     | { kind: "devices" }
+    /** Before the first walk in on this device: how they look and sound. */
+    | { kind: "ready"; room: string | undefined; walkIn: () => void }
     | { kind: "background" }
     | { kind: "logOut" };
 

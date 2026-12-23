@@ -5,6 +5,18 @@ const camera: DeepPartial<Translation["camera"]> = {
     enable: {
         title: "Encendre la càmera i el micròfon",
         start: "Som-hi!",
+        camera: "Càmera",
+        microphone: "Micròfon",
+        speaker: "Altaveu",
+        noDevice: "No s'ha trobat cap dispositiu",
+        cameraBlocked: "El navegador ha bloquejat la càmera",
+        microphoneBlocked: "El navegador ha bloquejat el micròfon.",
+        blockedHint: "Permet-ho a la barra d'adreces i torna-ho a provar.",
+        blockedHintIosApp: "Tanca Universe des del selector d'aplicacions, torna'l a obrir i toca Torna-ho a provar.",
+        blockedHintIosBrowser:
+            "Toca aA a la barra d'adreces › Ajustos del lloc web, permet la càmera i el micròfon, i toca Torna-ho a provar.",
+        howToAllow: "Com permetre-ho",
+        tryAgain: "Torna-ho a provar",
     },
     help: {
         title: "Es necessita accéss a la càmera/micròfon",

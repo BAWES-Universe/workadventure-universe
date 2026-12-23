@@ -33,15 +33,12 @@ export function isPhone(testInfo: TestInfo): boolean {
     return testInfo.project.name === "phone";
 }
 
-/** Goes through the real join flow: name, WOKA, camera and microphone, room. */
+/** Goes through the real first visit: name and avatar on one page, camera and microphone, room. */
 export async function join(page: Page, url: string, name: string): Promise<void> {
     await page.goto(url);
     await page.getByTestId("loginSceneNameInput").fill(name);
-    await page.getByRole("button", { name: "Continue", exact: true }).click();
-    await expect(page.getByRole("heading", { name: "Pick your WOKA" }).first()).toBeVisible();
-    await page.getByRole("button", { name: "Continue", exact: true }).click();
-    await expect(page.getByRole("heading", { name: "Turn on your camera and microphone" })).toBeVisible();
-    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await page.getByTestId("firstNext").click();
+    await page.getByTestId("walkInReady").click();
     await inRoom(page);
 }
 

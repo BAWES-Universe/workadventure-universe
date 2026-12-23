@@ -1,5 +1,5 @@
 import type { Locator, Page, Route } from "@playwright/test";
-import { expect, wa } from "./game";
+import { expect, join, wa } from "./game";
 
 export const nameInput = (page: Page) => page.getByTestId("loginSceneNameInput");
 export const continueButton = (page: Page) => page.getByRole("button", { name: "Continue", exact: true });
@@ -13,11 +13,30 @@ export async function openNameScreen(page: Page, url: string): Promise<void> {
     await expect(nameInput(page)).toBeVisible({ timeout: 60_000 });
 }
 
-/** From a fresh browser to the WOKA picker, with its tiles loaded. */
-export async function openWokaPicker(page: Page, url: string, name = "Alice"): Promise<void> {
+/** What a page of its own saved on this device: the texture ids of the avatar. */
+export const savedAvatar = (page: Page) =>
+    page.evaluate(() => JSON.parse(localStorage.getItem("characterTextures") ?? "null") as string[] | null);
+
+/** From a fresh browser to the camera and microphone, the step before the first room. */
+export async function openReadyPage(page: Page, url: string, name = "Alice"): Promise<void> {
     await openNameScreen(page, url);
     await nameInput(page).fill(name);
-    await continueButton(page).click();
+    await page.getByTestId("firstNext").click();
+    await expect(readyHeading(page)).toBeVisible();
+}
+export const readyHeading = (page: Page) => page.getByRole("heading", { name: "Check how you look and sound" });
+
+/** From a fresh browser into the room, and from the profile menu to the WOKA picker, with its tiles loaded. */
+export async function openWokaPicker(
+    page: Page,
+    url: string,
+    name = "Alice",
+    beforeOpening?: (page: Page) => Promise<void>
+): Promise<void> {
+    await join(page, url, name);
+    await beforeOpening?.(page);
+    await openMenu(page);
+    await profileMenu(page).getByRole("button", { name: "Customize your avatar" }).click();
     await expect(page.getByRole("heading", { name: "Pick your WOKA" }).first()).toBeVisible();
     await expect(wokaTiles(page).first()).toBeVisible();
 }
@@ -30,10 +49,11 @@ export async function openWokaBuilder(page: Page, url: string): Promise<void> {
     await expect(wokaTiles(page).first()).toBeVisible();
 }
 
-/** From a fresh browser to the camera and microphone screen, with the camera preview playing. */
+/** From a fresh browser into the room, and from the profile menu to the camera and microphone screen. */
 export async function openCameraScreen(page: Page, url: string, name = "Alice"): Promise<void> {
-    await openWokaPicker(page, url, name);
-    await continueButton(page).click();
+    await join(page, url, name);
+    await openMenu(page);
+    await profileMenu(page).getByRole("button", { name: "Edit cam / mic" }).click();
     await expect(cameraHeading(page)).toBeVisible();
 }
 

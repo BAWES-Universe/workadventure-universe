@@ -3,9 +3,11 @@ import LL from "../../i18n/i18n-svelte";
 import { gameManager } from "../Phaser/Game/GameManager";
 import { chatSheetLayoutStore } from "../Chat/ChatSheetStore";
 import { requestedMicrophoneState } from "../Stores/MediaStore";
+import { devicesWereAsked, startDevicesOn } from "./DevicePreview";
 import { roomIdOfUrl } from "./HomeStart";
 import { comingRoomStore } from "./ChatBeforeRoom";
 import { openHomeTab } from "./HomeTabs";
+import { closeHomeSheet, homeSheetStore } from "./HomeSheets";
 import { homeToastStore } from "./HomeToast";
 import { lookingInStore, stopLookingIn } from "./LookIn";
 
@@ -21,8 +23,35 @@ function sayWhereYouAre(roomName: string | undefined): void {
     homeToastStore.show(`${roomName ? place.youAreIn({ room: roomName }) : place.youAreInRoom()} ${microphone}`);
 }
 
+/** Someone who walks in for the first time on this device says first how they want to be seen and heard. */
+function onceReady(roomName: string | undefined, walkIn: () => void): void {
+    if (devicesWereAsked()) {
+        walkIn();
+        return;
+    }
+    startDevicesOn();
+    homeSheetStore.set({
+        kind: "ready",
+        room: roomName?.trim(),
+        walkIn: () => {
+            closeHomeSheet();
+            walkIn();
+        },
+    });
+}
+
 /** Walk in the room on screen, or the one on its way there: the player is then in it as soon as it is up. */
 export function walkInHere(): void {
+    const scene = gameManager.tryGetCurrentGameScene();
+    if (scene && !scene.isLookingIn) {
+        showTheMap();
+        return;
+    }
+    const room = scene?.room ?? get(comingRoomStore)?.room ?? gameManager.currentStartedRoom;
+    onceReady(room.roomName, walkIn);
+}
+
+function walkIn(): void {
     const scene = gameManager.tryGetCurrentGameScene();
     if (scene) {
         scene.walkIn();
@@ -70,6 +99,11 @@ export function leaveHere(): void {
  * room walks over to the other one, as Explore always did.
  */
 export function goToRoom(roomUrl: string, walkIn: boolean, name?: string): void {
+    if (walkIn && get(lookingInStore)) onceReady(name, () => goThere(roomUrl, true, name));
+    else goThere(roomUrl, walkIn, name);
+}
+
+function goThere(roomUrl: string, walkIn: boolean, name?: string): void {
     const scene = gameManager.tryGetCurrentGameScene();
     if (!scene) {
         // Between rooms (an exit already under way) there is none to move: that move wins.

@@ -1,7 +1,9 @@
 <script lang="ts">
+    import { tick } from "svelte";
     import LL from "../../../i18n/i18n-svelte";
     import { chatSheetLayoutStore } from "../../Chat/ChatSheetStore";
     import { homeSheetStore } from "../../Home/HomeSheets";
+    import { swipeSideways } from "../../Home/swipeSideways";
     import HomeSheet from "./HomeSheet.svelte";
     import { IconArrowLeft } from "@wa-icons";
 
@@ -17,12 +19,31 @@
     export let status: "loading" | "failed" | "ready";
     export let retry: () => void;
     export let onSave: () => void;
+    /** The shelf that is open among these, in the order of their chips: a finger that goes sideways opens the next. */
+    export let shelves: unknown[] = [];
+    export let shelf: unknown = undefined;
     /** The picture reaches the edges of the page: beside it, the title is over the choices. */
     export let wide = false;
 
     $: words = $LL.home.looks;
     $: phone = $chatSheetLayoutStore;
     $: beside = wide && !phone;
+
+    let page: HTMLElement;
+    let choices: HTMLElement;
+    $: opened(shelf);
+    /** A shelf opens at its top, with its chip in sight. */
+    function opened(_shelf: unknown) {
+        if (page) page.scrollTop = 0;
+        void tick().then(() => {
+            const chip = choices?.querySelector('.uh-chips [aria-selected="true"]');
+            chip?.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "smooth" });
+        });
+    }
+    function swipe(step: 1 | -1) {
+        const at = shelves.indexOf(shelf);
+        shelf = shelves[Math.min(Math.max(at + step, 0), shelves.length - 1)];
+    }
 </script>
 
 <HomeSheet label={title} page size="lg" ownTop={beside}>
@@ -32,7 +53,7 @@
     </div>
     <div class="body" class:phone>
         <div class="on-you"><slot name="picture" /></div>
-        <div class="choices">
+        <div class="choices" bind:this={choices}>
             {#if beside}
                 <div class="uh-hd">
                     <button
@@ -51,7 +72,7 @@
                 </div>
             {/if}
             <slot name="chips" />
-            <div class="uh-scroll">
+            <div class="uh-scroll" bind:this={page} use:swipeSideways={shelves.length > 1 ? swipe : undefined}>
                 {#if status === "ready"}
                     <slot />
                 {:else if status === "failed"}

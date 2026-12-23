@@ -483,6 +483,20 @@ const home: DeepPartial<Translation["home"]> = {
         logoutHint: "Twóje chaty, rumy a Bricki wóstanu. Twóje Bricki dalej źěłaju.",
         stay: "Wóstaś",
     },
+    // The first visit, before the first room
+    first: {
+        heading: "Kak maju śi luźe groniś?",
+        seeAll: "Wšykne {count} pokazaś",
+        comesAlong: "Pśewoźujo śi",
+        next: "Dalej: kamera a mikrofon",
+        start: "Zachopiś",
+        haveAccount: "Maš konto?",
+        signIn: "Pśizjawiś se",
+        check: "Pśeglědaj, kak wuglědaš a klincyš",
+        walkInTo: "Do {room} zastupiś",
+        walkInNote:
+            "Z toś tymi nastajenjami zastupijoš. Luźe w twójej bliskosći śi wiźe a słyše. Móžoš je kuždy cas změniś.",
+    },
     looks: {
         changing: "Twój naglěd se změnja",
         yourName: "Twójo mě",
@@ -518,6 +532,8 @@ const home: DeepPartial<Translation["home"]> = {
         notLoaded: "To njejo se zacytało.",
         tryAgain: "Hyšći raz wopytaś",
         cameraOff: "Kamera wušaltowana. Luźe wiźe twój awatar.",
+        cameraNotOpen: "Kamera njejo se wócyniła. Luźe wiźe twój awatar.",
+        microphoneNotOpen: "Mikrofon njejo se wócynił. Wubjeŕ drugi abo wopytaj pózdźej hyšći raz.",
         test: "Testowaś",
         thisDevice: "Toś ten rěd",
         keepOn: "Zašaltowane wóstajiś, gaž pšec glědam",

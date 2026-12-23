@@ -5,13 +5,12 @@
     import { chatSheetLayoutStore } from "../../../Chat/ChatSheetStore";
     import { localUserStore } from "../../../Connection/LocalUserStore";
     import { homePlaceStore } from "../../../Home/HomePlace";
-    import { bringCompanion, readCompanions } from "../../../Home/Looks";
+    import { bringCompanion, companionNameStore, readCompanions } from "../../../Home/Looks";
     import { tileKeys } from "../../../Home/tileKeys";
-    import MyWoka from "../../Join/MyWoka.svelte";
     import SheetSprite from "../../Join/SheetSprite.svelte";
     import { getWokaTextureUrl } from "../../Woka/WokaData";
     import LooksPage from "../LooksPage.svelte";
-    import RoomPicture from "../RoomPicture.svelte";
+    import YouInRoom from "../YouInRoom.svelte";
     import { IconX } from "@wa-icons";
 
     /** Who follows you everywhere you walk, seen beside you in the room on screen. */
@@ -23,7 +22,6 @@
     let problem = "";
 
     $: words = $LL.home.looks;
-    $: place = $homePlaceStore;
     $: phone = $chatSheetLayoutStore;
     $: size = phone ? 96 : 128;
     $: all = shelves.flatMap(({ textures }) => textures);
@@ -43,12 +41,6 @@
         }
     }
 
-    /** The ones that come with Universe are files with a number: they get a name one can say. */
-    function nameOf({ id, name }: CompanionTexture): string {
-        const known: Record<string, () => string> = $LL.home.looks.companions;
-        return known[id]?.() ?? name;
-    }
-
     /** Every language but German writes them small inside a sentence. */
     function inSentence(name: string): string {
         return $locale === "de-DE" ? name : name.toLocaleLowerCase($locale);
@@ -66,7 +58,7 @@
 <LooksPage
     title={words.whoComesAlong()}
     hint={words.whoComesAlongHint()}
-    action={picked ? words.bring({ name: inSentence(nameOf(picked)) }) : words.goWithout()}
+    action={picked ? words.bring({ name: inSentence($companionNameStore(picked)) }) : words.goWithout()}
     ready={status === "ready"}
     {busy}
     {problem}
@@ -76,15 +68,13 @@
     onSave={save}
 >
     <div slot="picture" class="scene" class:phone>
-        {#if place}
-            <RoomPicture roomUrl={place.url} name={place.name} view="door" avatar={size} feet={phone ? 60 : 160} />
-        {/if}
-        <span class="us" style="bottom: {phone ? 60 : 160}px" aria-hidden="true">
-            <span class="one"><MyWoka {size} walking={false} /></span>
-            {#if picked}
-                <span class="one"><SheetSprite url={getWokaTextureUrl(picked.url)} size={size * 0.75} /></span>
-            {/if}
-        </span>
+        <YouInRoom
+            room={$homePlaceStore}
+            {size}
+            feet={phone ? 60 : 160}
+            companion={picked ? getWokaTextureUrl(picked.url) : undefined}
+            fade={phone}
+        />
     </div>
     <div class="uh-tiles three" role="radiogroup" aria-label={words.whoComesAlong()} use:tileKeys>
         <button
@@ -108,7 +98,7 @@
                 on:click={() => (picked = texture)}
             >
                 <SheetSprite url={getWokaTextureUrl(texture.url)} size={64} />
-                <span>{nameOf(texture)}</span>
+                <span>{$companionNameStore(texture)}</span>
             </button>
         {/each}
     </div>
@@ -116,45 +106,11 @@
 
 <style>
     .scene {
-        position: relative;
         height: 100%;
-        overflow: hidden;
     }
     .scene.phone {
         height: 236px;
         margin-bottom: 8px;
-    }
-    .scene.phone::after {
-        content: "";
-        position: absolute;
-        inset: auto 0 0;
-        height: 90px;
-        background: linear-gradient(transparent, var(--uh-ink));
-        pointer-events: none;
-    }
-    .us {
-        position: absolute;
-        left: 50%;
-        z-index: 1;
-        display: flex;
-        align-items: flex-end;
-        transform: translateX(-50%);
-    }
-    /* What stands on a floor darkens it a little. */
-    .one {
-        position: relative;
-        display: block;
-    }
-    .one::before {
-        content: "";
-        position: absolute;
-        inset: auto 18% -5%;
-        height: 14%;
-        border-radius: 50%;
-        background: radial-gradient(closest-side, rgba(0, 0, 0, 0.45), transparent);
-    }
-    .one > :global(*) {
-        position: relative;
     }
     .nobody {
         display: grid;

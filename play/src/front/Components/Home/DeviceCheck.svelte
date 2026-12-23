@@ -28,12 +28,15 @@
     /** What is open right now, for the lists under it. */
     export let used: { camera?: string; microphone?: string } = {};
     export let devices: MediaDeviceInfo[] = [];
+    /** What was asked for and did not open. */
+    export let notOpened = { camera: false, microphone: false };
 
     const BARS = 22;
     const helpKind = cameraHelpKindFor(currentInstallEnvironment());
 
     let own: MediaStream | undefined;
     let blocked = { camera: false, microphone: false };
+    let failed = { camera: false, microphone: false };
     let levels: number[] = Array<number>(BARS).fill(0);
     let turn = 0;
     let gone = false;
@@ -79,6 +82,11 @@
         // eslint-disable-next-line require-atomic-updates -- Only the newest turn gets here.
         own = answer.stream;
         blocked = answer.blocked;
+        failed = answer.failed;
+        notOpened = {
+            camera: blocked.camera || failed.camera,
+            microphone: blocked.microphone || failed.microphone,
+        };
         await readDevices();
     }
 
@@ -146,11 +154,11 @@
                     >
                     <button type="button" class="uh-sec s" on:click={tryAgain}>{enable.tryAgain()}</button>
                 </div>
-            {:else if $requestedCameraState}
+            {:else if $requestedCameraState && !failed.camera}
                 <span class="uh-spin" />
             {:else}
                 <MyWoka size={96} walking={false} />
-                <p class="uh-t2">{words.cameraOff()}</p>
+                <p class="uh-t2">{$requestedCameraState ? words.cameraNotOpen() : words.cameraOff()}</p>
             {/if}
         </div>
     {/if}
@@ -165,32 +173,36 @@
         <button
             type="button"
             class="uh-ib"
-            class:off={!$requestedMicrophoneState || blocked.microphone}
+            class:off={!$requestedMicrophoneState || notOpened.microphone}
             aria-pressed={$requestedMicrophoneState}
             aria-label={enable.microphone()}
             data-testid="checkMicrophone"
             on:click={toggleMicrophone}
         >
-            {#if $requestedMicrophoneState && !blocked.microphone}<IconMicrophoneOn font-size="22" />{:else}
+            {#if $requestedMicrophoneState && !notOpened.microphone}<IconMicrophoneOn font-size="22" />{:else}
                 <IconMicrophoneOff font-size="22" />{/if}
         </button>
         {#if !(blocked.camera && $requestedCameraState)}
             <button
                 type="button"
                 class="uh-ib"
-                class:off={!$requestedCameraState}
+                class:off={!$requestedCameraState || notOpened.camera}
                 aria-pressed={$requestedCameraState}
                 aria-label={enable.camera()}
                 data-testid="checkCamera"
                 on:click={toggleCamera}
             >
-                {#if $requestedCameraState}<IconVideo font-size="22" />{:else}<IconVideoOff font-size="22" />{/if}
+                {#if $requestedCameraState && !notOpened.camera}<IconVideo font-size="22" />{:else}<IconVideoOff
+                        font-size="22"
+                    />{/if}
             </button>
         {/if}
     </div>
 </div>
 {#if blocked.microphone && $requestedMicrophoneState}
     <p class="uh-bad heard" role="status">{enable.microphoneBlocked()} {blockedHint}</p>
+{:else if failed.microphone && $requestedMicrophoneState}
+    <p class="uh-bad heard" role="status">{words.microphoneNotOpen()}</p>
 {/if}
 {#if help}
     <div class="help"><svelte:component this={help.component} {...help.props} /></div>
@@ -281,5 +293,11 @@
         display: flex;
         justify-content: center;
         padding: 12px;
+    }
+    /* The smallest phones: what to do about it matters more than the sign over it. */
+    @media (max-width: 340px) {
+        .instead > :global(svg) {
+            display: none;
+        }
     }
 </style>

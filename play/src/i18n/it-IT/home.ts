@@ -482,6 +482,19 @@ const home: DeepPartial<Translation["home"]> = {
         logoutHint: "Le tue chat, stanze e i tuoi Bricks restano. I tuoi Bricks continuano a lavorare.",
         stay: "Resta",
     },
+    // The first visit, before the first room
+    first: {
+        heading: "Come vuoi farti chiamare?",
+        seeAll: "Vedi tutti ({count})",
+        comesAlong: "Ti accompagna",
+        next: "Avanti: fotocamera e microfono",
+        start: "Inizia",
+        haveAccount: "Hai un account?",
+        signIn: "Accedi",
+        check: "Controlla come appari e come ti si sente",
+        walkInTo: "Entra in {room}",
+        walkInNote: "Entri con queste impostazioni. Chi è vicino ti vede e ti sente. Puoi cambiarle quando vuoi.",
+    },
     looks: {
         changing: "Cambio del tuo aspetto",
         yourName: "Il tuo nome",
@@ -517,6 +530,8 @@ const home: DeepPartial<Translation["home"]> = {
         notLoaded: "Non si è caricato.",
         tryAgain: "Riprova",
         cameraOff: "Fotocamera spenta. Si vede il tuo avatar.",
+        cameraNotOpen: "La fotocamera non si è aperta. Si vede il tuo avatar.",
+        microphoneNotOpen: "Il microfono non si è aperto. Scegline un altro o riprova più tardi.",
         test: "Prova",
         thisDevice: "Questo dispositivo",
         keepOn: "Tienili accesi quando guardo altrove",

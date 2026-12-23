@@ -7,6 +7,7 @@
     import { gameManager } from "../../Phaser/Game/GameManager";
     import { menuVisiblilityStore } from "../../Stores/MenuStore";
     import Menu from "../Menu/Menu.svelte";
+    import ReadyPage from "./First/ReadyPage.svelte";
     import AskSheet from "./Sheets/AskSheet.svelte";
     import AvatarBuildPage from "./Sheets/AvatarBuildPage.svelte";
     import AvatarPage from "./Sheets/AvatarPage.svelte";
@@ -113,6 +114,8 @@
                 <CompanionPage />
             {:else if view.kind === "devices"}
                 <DevicesPage />
+            {:else if view.kind === "ready"}
+                <ReadyPage room={view.room} onReady={view.walkIn} onBack={closeHomeSheet} />
             {:else if view.kind === "background"}
                 <BackgroundSheet />
             {:else if view.kind === "universe"}

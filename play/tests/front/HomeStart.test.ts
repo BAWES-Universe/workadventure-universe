@@ -1,6 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { get } from "svelte/store";
-import { opensOnHome, pageWasReloaded, roomIdOfUrl, type HomeStartContext } from "../../src/front/Home/HomeStart";
+import {
+    openedUniverseBefore,
+    opensOnHome,
+    pageWasReloaded,
+    rememberOpenedUniverse,
+    roomIdOfUrl,
+    type HomeStartContext,
+} from "../../src/front/Home/HomeStart";
 import {
     lookedInBefore,
     lookingInStore,
@@ -81,5 +88,14 @@ describe("looking in", () => {
         expect(get(lookingInStore)).toBe(true);
         expect(walkedIntoRoom()).toBeUndefined();
         expect(lookedInBefore()).toBe(true);
+    });
+});
+
+describe("signing in on the first page", () => {
+    it("still knows that Universe itself was opened, once", () => {
+        expect(openedUniverseBefore()).toBe(false);
+        rememberOpenedUniverse();
+        expect(openedUniverseBefore()).toBe(true);
+        expect(openedUniverseBefore()).toBe(false);
     });
 });

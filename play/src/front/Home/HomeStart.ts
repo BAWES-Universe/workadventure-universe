@@ -1,6 +1,29 @@
 /** On the address the browser was sent to from "/" (play/src/pusher/services/HomeAddress.ts). */
 export const HOME_PARAMETER = "home";
 
+const OPENED_UNIVERSE_KEY = "openedUniverse";
+
+/** Signing in on the first page comes back to an address of a room: this tab still remembers it opened Universe itself. */
+export function rememberOpenedUniverse(): void {
+    try {
+        sessionStorage.setItem(OPENED_UNIVERSE_KEY, "1");
+    } catch (e) {
+        console.warn("Could not keep that this tab opened Universe itself", e);
+    }
+}
+
+/** Whether this tab came back from that sign-in. Asked once: what is opened after it is what its address says. */
+export function openedUniverseBefore(): boolean {
+    try {
+        const opened = sessionStorage.getItem(OPENED_UNIVERSE_KEY) !== null;
+        sessionStorage.removeItem(OPENED_UNIVERSE_KEY);
+        return opened;
+    } catch (e) {
+        console.warn("Could not read whether this tab opened Universe itself", e);
+        return false;
+    }
+}
+
 export interface HomeStartContext {
     /** Signed in to an account, not a guest. */
     signedIn: boolean;

@@ -481,6 +481,20 @@ const home: DeepPartial<Translation["home"]> = {
         logoutHint: "Els teus xats, sales i Bricks es queden. Els teus Bricks continuen treballant.",
         stay: "Queda't",
     },
+    // The first visit, before the first room
+    first: {
+        heading: "Com vols que et diguin?",
+        seeAll: "Mostra'ls tots ({count})",
+        comesAlong: "T'acompanya",
+        next: "Següent: càmera i micròfon",
+        start: "Comença",
+        haveAccount: "Tens un compte?",
+        signIn: "Inicia la sessió",
+        check: "Comprova com et veus i com sones",
+        walkInTo: "Entra a {room}",
+        walkInNote:
+            "Entres amb aquesta configuració. La gent que tens a prop et veu i et sent. Pots canviar-la quan vulguis.",
+    },
     looks: {
         changing: "S'està canviant el teu aspecte",
         yourName: "El teu nom",
@@ -516,6 +530,8 @@ const home: DeepPartial<Translation["home"]> = {
         notLoaded: "No s'ha carregat.",
         tryAgain: "Torna-ho a provar",
         cameraOff: "Càmera apagada. La gent veu el teu avatar.",
+        cameraNotOpen: "La càmera no s'ha obert. La gent veu el teu avatar.",
+        microphoneNotOpen: "El micròfon no s'ha obert. Tria'n un altre o torna-ho a provar més tard.",
         test: "Prova",
         thisDevice: "Aquest dispositiu",
         keepOn: "Mantén-los activats quan miro cap a una altra banda",

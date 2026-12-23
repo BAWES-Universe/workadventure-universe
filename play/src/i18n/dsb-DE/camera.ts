@@ -5,6 +5,18 @@ const camera: DeepPartial<Translation["camera"]> = {
     enable: {
         title: "Zašaltuj kameru a mikrofon.",
         start: "Start!",
+        camera: "Kamera",
+        microphone: "Mikrofon",
+        speaker: "Głosnik",
+        noDevice: "Žeden rěd namakany",
+        cameraBlocked: "Twój wobglědowak jo kameru blokěrował",
+        microphoneBlocked: "Twój wobglědowak jo mikrofon blokěrował.",
+        blockedHint: "Dowól to w adresowem polu a wopytaj pótom hyšći raz.",
+        blockedHintIosApp: "Zacyń Universe w pśešaltowaku nałoženjow, wócyń jo zasej a pótusni na Hyšći raz wopytaś.",
+        blockedHintIosBrowser:
+            "Pótusni w adresowem polu na aA › Nastajenja websedła, dowól kameru a mikrofon a pótusni pótom na Hyšći raz wopytaś.",
+        howToAllow: "Kak to dowóliś",
+        tryAgain: "Hyšći raz wopytaś",
     },
     help: {
         title: "Pśistup ku kamerje a mikrofonoju jo trjebny",

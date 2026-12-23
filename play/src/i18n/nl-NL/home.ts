@@ -483,6 +483,20 @@ const home: DeepPartial<Translation["home"]> = {
         logoutHint: "Je chats, kamers en Bricks blijven. Je Bricks werken door.",
         stay: "Blijven",
     },
+    // The first visit, before the first room
+    first: {
+        heading: "Hoe mogen mensen je noemen?",
+        seeAll: "Alle {count} bekijken",
+        comesAlong: "Gaat met je mee",
+        next: "Volgende: camera en microfoon",
+        start: "Beginnen",
+        haveAccount: "Heb je een account?",
+        signIn: "Inloggen",
+        check: "Controleer hoe je eruitziet en klinkt",
+        walkInTo: "{room} binnengaan",
+        walkInNote:
+            "Je gaat naar binnen met deze instellingen. Mensen in de buurt zien en horen je. Je kunt ze altijd wijzigen.",
+    },
     looks: {
         changing: "Je uiterlijk wordt veranderd",
         yourName: "Je naam",
@@ -518,6 +532,8 @@ const home: DeepPartial<Translation["home"]> = {
         notLoaded: "Dit is niet geladen.",
         tryAgain: "Opnieuw proberen",
         cameraOff: "Camera uit. Mensen zien je avatar.",
+        cameraNotOpen: "De camera ging niet open. Mensen zien je avatar.",
+        microphoneNotOpen: "De microfoon ging niet open. Kies een andere of probeer het later opnieuw.",
         test: "Testen",
         thisDevice: "Dit apparaat",
         keepOn: "Aan laten als ik wegkijk",

@@ -6,14 +6,6 @@ import Menu from "./menu";
 import {play_url} from "./urls";
 import { heartbeatScript, watchForHang } from "./hangStack";
 
-function selectWoka(name: string): number {
-    let res = 0;
-    for (let i = 0; i < name.length; i++) {
-        res += name.charCodeAt(i);
-    }
-    return res % 10;
-}
-
 function isJsonCreate(name: string): boolean {
 
     const file: string = './.auth/' + name + '.json'
@@ -43,15 +35,9 @@ async function createUser(
     // login
     await page.getByTestId('loginSceneNameInput').fill(name);
     await page.click('button.loginSceneFormSubmit');
-    await expect(page.locator('button.selectCharacterSceneFormSubmit')).toBeVisible();
-    for (let i = 0; i < selectWoka(name); i++) {
-        await page.keyboard.press('ArrowRight');
-    }
-    await page.click('button.selectCharacterSceneFormSubmit');
 
-    // selectMedia
-    await expect(page.locator('h2', { hasText: "Turn on your camera and microphone" })).toBeVisible();
-    await page.click("text=Save");
+    // The camera and the microphone, then in the room
+    await page.getByTestId('walkInReady').click();
     if(browser.browserType().name() !== "webkit") {
         await Menu.expectButtonState(page, "microphone-button", 'normal');
         await Menu.expectButtonState(page, "camera-button", 'normal');

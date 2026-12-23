@@ -76,6 +76,8 @@
     {status}
     retry={read}
     onSave={save}
+    shelves={PARTS}
+    bind:shelf={part}
 >
     <AvatarPreview slot="picture" textures={parts} {catalog} bind:direction onSurprise={surprise} />
     <div slot="chips" class="uh-chips" role="tablist" aria-label={words.buildYourOwn()}>

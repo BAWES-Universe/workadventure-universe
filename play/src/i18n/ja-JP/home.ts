@@ -481,6 +481,19 @@ const home: DeepPartial<Translation["home"]> = {
         logoutHint: "チャット、ルーム、Brickは残ります。Brickは働き続けます。",
         stay: "このまま",
     },
+    // The first visit, before the first room
+    first: {
+        heading: "みんなに何と呼ばれたいですか？",
+        seeAll: "すべて見る（{count}）",
+        comesAlong: "一緒に来る仲間",
+        next: "次へ：カメラとマイク",
+        start: "はじめる",
+        haveAccount: "アカウントをお持ちですか？",
+        signIn: "サインイン",
+        check: "映りと声を確認しましょう",
+        walkInTo: "{room}に入る",
+        walkInNote: "この設定で入ります。近くにいる人にはあなたの姿と声が届きます。いつでも変更できます。",
+    },
     looks: {
         changing: "見た目を変えています",
         yourName: "あなたの名前",
@@ -516,6 +529,8 @@ const home: DeepPartial<Translation["home"]> = {
         notLoaded: "読み込めませんでした。",
         tryAgain: "もう一度試す",
         cameraOff: "カメラはオフです。ほかの人にはアバターが見えます。",
+        cameraNotOpen: "カメラを開けませんでした。ほかの人にはアバターが見えます。",
+        microphoneNotOpen: "マイクを開けませんでした。別のマイクを選ぶか、後でもう一度お試しください。",
         test: "テスト",
         thisDevice: "このデバイス",
         keepOn: "よそ見をしてもオンのままにする",

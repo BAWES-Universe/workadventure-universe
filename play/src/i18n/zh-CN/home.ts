@@ -480,6 +480,19 @@ const home: DeepPartial<Translation["home"]> = {
         logoutHint: "你的聊天、房间和 Brick 都会保留。你的 Brick 会继续工作。",
         stay: "留下",
     },
+    // The first visit, before the first room
+    first: {
+        heading: "大家该怎么称呼你？",
+        seeAll: "查看全部 {count} 个",
+        comesAlong: "与你同行",
+        next: "下一步：摄像头和麦克风",
+        start: "开始",
+        haveAccount: "已有账号？",
+        signIn: "登录",
+        check: "看看你的画面和声音",
+        walkInTo: "进入{room}",
+        walkInNote: "你将以这些设置进入。附近的人能看到你、听到你。随时可以更改。",
+    },
     looks: {
         changing: "正在改变你的外观",
         yourName: "你的名字",
@@ -515,6 +528,8 @@ const home: DeepPartial<Translation["home"]> = {
         notLoaded: "没有加载出来。",
         tryAgain: "再试一次",
         cameraOff: "摄像头已关。大家看到的是你的虚拟形象。",
+        cameraNotOpen: "摄像头没有打开。大家看到的是你的虚拟形象。",
+        microphoneNotOpen: "麦克风没有打开。请换一个，或稍后重试。",
         test: "测试",
         thisDevice: "这台设备",
         keepOn: "我看别处时保持开启",

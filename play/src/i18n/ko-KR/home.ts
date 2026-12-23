@@ -482,6 +482,19 @@ const home: DeepPartial<Translation["home"]> = {
         logoutHint: "채팅, 방, Brick은 그대로 남습니다. Brick은 계속 일합니다.",
         stay: "그대로 있기",
     },
+    // The first visit, before the first room
+    first: {
+        heading: "사람들이 뭐라고 부르면 될까요?",
+        seeAll: "모두 보기({count})",
+        comesAlong: "함께 가는 친구",
+        next: "다음: 카메라와 마이크",
+        start: "시작",
+        haveAccount: "계정이 있나요?",
+        signIn: "로그인",
+        check: "내 모습과 소리를 확인하세요",
+        walkInTo: "{room}에 들어가기",
+        walkInNote: "이 설정으로 들어갑니다. 가까이 있는 사람들이 나를 보고 들을 수 있어요. 언제든지 바꿀 수 있습니다.",
+    },
     looks: {
         changing: "모습을 바꾸는 중",
         yourName: "내 이름",
@@ -517,6 +530,8 @@ const home: DeepPartial<Translation["home"]> = {
         notLoaded: "불러오지 못했습니다.",
         tryAgain: "다시 시도",
         cameraOff: "카메라가 꺼져 있습니다. 사람들에게 아바타가 보입니다.",
+        cameraNotOpen: "카메라가 열리지 않았습니다. 사람들에게 아바타가 보입니다.",
+        microphoneNotOpen: "마이크가 열리지 않았습니다. 다른 마이크를 고르거나 나중에 다시 시도하세요.",
         test: "테스트",
         thisDevice: "이 장치",
         keepOn: "다른 곳을 볼 때도 켜 두기",

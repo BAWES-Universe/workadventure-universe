@@ -5,6 +5,18 @@ const camera: DeepPartial<Translation["camera"]> = {
     enable: {
         title: "Zet je camera en microfoon aan",
         start: "Laten we gaan!",
+        camera: "Camera",
+        microphone: "Microfoon",
+        speaker: "Luidspreker",
+        noDevice: "Geen apparaat gevonden",
+        cameraBlocked: "Je browser heeft de camera geblokkeerd",
+        microphoneBlocked: "Je browser heeft de microfoon geblokkeerd.",
+        blockedHint: "Sta het toe in de adresbalk en probeer het opnieuw.",
+        blockedHintIosApp: "Sluit Universe in de appkiezer, open het opnieuw en tik op Opnieuw proberen.",
+        blockedHintIosBrowser:
+            "Tik op aA in de adresbalk › Website-instellingen, sta camera en microfoon toe en tik op Opnieuw proberen.",
+        howToAllow: "Zo sta je het toe",
+        tryAgain: "Opnieuw proberen",
     },
     help: {
         title: "Camera / Microfoon toegang nodig",

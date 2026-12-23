@@ -16,6 +16,8 @@ export type RoomFailure = "members" | "gone" | "full" | "failed";
 export interface ComingRoom {
     room: Pick<Room, "roomName" | "href" | "key">;
     failure?: RoomFailure;
+    /** The one they were in last, opened with Universe itself. */
+    lastPlace?: boolean;
 }
 
 export const comingRoomStore = writable<ComingRoom | undefined>(undefined);

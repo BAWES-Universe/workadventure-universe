@@ -14,8 +14,8 @@
     export let title: string | undefined = undefined;
     /** A whole page on an upright phone. */
     export let page = false;
-    /** How big a page is beside the map: a list of rows, or of places. */
-    export let size: "md" | "lg" = "md";
+    /** How big a page is beside the map: a list of rows, of places, or as high as what is in it. */
+    export let size: "md" | "lg" | "fit" = "md";
     /** Its top is the content's own, with a way out of it. */
     export let ownTop = false;
     /** Where the way back goes, for a page that is not one of the sheets (Menu.svelte). */

@@ -478,6 +478,19 @@ const home: DeepPartial<Translation["home"]> = {
         logoutHint: "تبقى دردشاتك وغرفك والـBricks، وتواصل الـBricks عملها.",
         stay: "ابقَ",
     },
+    // The first visit, before the first room
+    first: {
+        heading: "بماذا يناديك الناس؟",
+        seeAll: "عرض الكل ({count})",
+        comesAlong: "يرافقك",
+        next: "التالي: الكاميرا والميكروفون",
+        start: "ابدأ",
+        haveAccount: "لديك حساب؟",
+        signIn: "تسجيل الدخول",
+        check: "تحقق من صورتك وصوتك",
+        walkInTo: "ادخل إلى {room}",
+        walkInNote: "تدخل بهذه الإعدادات. من بقربك يراك ويسمعك. يمكنك تغييرها في أي وقت.",
+    },
     looks: {
         changing: "نغيّر مظهرك",
         yourName: "اسمك",
@@ -513,6 +526,8 @@ const home: DeepPartial<Translation["home"]> = {
         notLoaded: "لم يُحمَّل هذا.",
         tryAgain: "حاول مجددًا",
         cameraOff: "الكاميرا مغلقة. يرى الناس شخصيتك.",
+        cameraNotOpen: "لم تفتح الكاميرا. يرى الناس شخصيتك.",
+        microphoneNotOpen: "لم يفتح الميكروفون. اختر غيره أو حاول لاحقاً.",
         test: "جرّب",
         thisDevice: "هذا الجهاز",
         keepOn: "أبقها تعمل حين أنشغل",

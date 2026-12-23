@@ -47,7 +47,7 @@ import { errorScreenStore } from "../Stores/ErrorScreenStore";
 import { refusedOnLoad } from "../Stores/WokaRefusedStore";
 import { gameTokenToJoinWith } from "../external-modules/admin-api/orbitAccessToken";
 import { chatBeforeRoomStore, roomFailureOf } from "../Home/ChatBeforeRoom";
-import { HOME_PARAMETER, pageWasReloaded } from "../Home/HomeStart";
+import { HOME_PARAMETER, openedUniverseBefore, pageWasReloaded } from "../Home/HomeStart";
 import { lookedInBefore } from "../Home/LookIn";
 import { axiosToPusher, axiosWithRetry } from "./AxiosUtils";
 import { Room } from "./Room";
@@ -335,8 +335,9 @@ class ConnectionManager {
             urlParams.delete("matrixLoginToken");
         }
 
-        const openedUniverse = urlParams.has(HOME_PARAMETER);
-        if (openedUniverse) {
+        const homeAddress = urlParams.has(HOME_PARAMETER);
+        const openedUniverse = openedUniverseBefore() || homeAddress;
+        if (homeAddress) {
             // Gone from the address bar too: a copied address is a plain link to the room.
             urlParams.delete(HOME_PARAMETER);
             const query = urlParams.toString();

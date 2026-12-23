@@ -1,4 +1,5 @@
-import { get } from "svelte/store";
+import { derived, get } from "svelte/store";
+import type { CompanionTexture } from "@workadventure/messages";
 import { CompanionTextureCollection } from "@workadventure/messages";
 import LL from "../../i18n/i18n-svelte";
 import { analyticsClient } from "../Administration/AnalyticsClient";
@@ -13,9 +14,11 @@ import { homeToastStore } from "./HomeToast";
 
 /** How you look to others: your name, your avatar and who comes along. Each is saved first, and shows once it is. */
 
-// Everyone in the room sees it after you joined it again, looking in or walked in as before.
+// Everyone in the room sees it after you joined it again, looking in or walked in as before. Before the first room it
+// shows on the page it was opened from.
 function shown(said: string): void {
     closeHomeSheet();
+    if (!gameManager.canResumeGame) return;
     homeToastStore.show(said);
     gameManager.rejoinCurrentRoom();
 }
@@ -61,3 +64,9 @@ export async function readCompanions(): Promise<CompanionTextureCollection[]> {
         .parse(await response.json())
         .filter((collection) => collection.textures.length > 0);
 }
+
+/** The ones that come with Universe are files with a number: they get a name one can say. */
+export const companionNameStore = derived(LL, ($LL) => ({ id, name }: CompanionTexture): string => {
+    const known: Record<string, () => string> = $LL.home.looks.companions;
+    return known[id]?.() ?? name;
+});

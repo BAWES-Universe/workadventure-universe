@@ -1086,9 +1086,14 @@
     width: 920px;
     height: 640px;
 }
+.uh-sheet.mid.page.fit {
+    width: 920px;
+    height: auto;
+}
 /* A phone on its side: every page is as wide as the screen lets it, and nearly as high. */
 @media (max-height: 500px) {
     .uh-sheet.mid.page,
+    .uh-sheet.mid.page.fit,
     .uh-sheet.mid.page.lg {
         width: 860px;
         max-width: calc(100% - 16px);

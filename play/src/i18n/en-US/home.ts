@@ -492,6 +492,19 @@ const home: BaseTranslation = {
         logoutHint: "Your chats, rooms and Bricks stay. Your Bricks keep working.",
         stay: "Stay",
     },
+    // The first visit, before the first room
+    first: {
+        heading: "What should people call you?",
+        seeAll: "See all {count:number}",
+        comesAlong: "Comes along",
+        next: "Next: camera and microphone",
+        start: "Start",
+        haveAccount: "Have an account?",
+        signIn: "Sign in",
+        check: "Check how you look and sound",
+        walkInTo: "Walk in to {room:string}",
+        walkInNote: "You walk in with these settings. People near you see and hear you. Change them any time.",
+    },
     looks: {
         changing: "Changing how you look",
         yourName: "Your name",
@@ -527,6 +540,8 @@ const home: BaseTranslation = {
         notLoaded: "This didn't load.",
         tryAgain: "Try again",
         cameraOff: "Camera off. People see your avatar.",
+        cameraNotOpen: "The camera did not open. People see your avatar.",
+        microphoneNotOpen: "The microphone did not open. Pick another one, or try again later.",
         test: "Test",
         thisDevice: "This device",
         keepOn: "Keep them on when I look away",
