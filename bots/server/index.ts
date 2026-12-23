@@ -19,6 +19,7 @@ import { AdminApiService } from './AdminApiService';
 import { BotRegistry } from './BotRegistry';
 import { brickChangedEverywhere, listenForBrickChanges } from './brickChanges';
 import { BrickRunner } from './BrickRunner';
+import { BrickLessons } from './BrickLessons';
 import { ComputerReports } from './ComputerReports';
 import { movementLogger } from '../utils/MovementLogger';
 import { DmReplyService, instructionsFor, type DmRoomLink } from './DmReplyService';
@@ -254,6 +255,7 @@ let stopBrickListening: (() => void) | undefined;
 /** How often Orbit is asked for the goals and tasks that fell due (#2002). Nothing depends on exactly when: Orbit is the scheduler. */
 const BRICK_DUE_EVERY_MS = 60 * 1000;
 let brickRunner: BrickRunner | undefined;
+let brickLessons: BrickLessons | undefined;
 /** Brick tells the person how a computer job went, in their own chat with it (the report back). */
 let computerReports: ComputerReports | undefined;
 const COMPUTER_REPORTS_EVERY_MS = 10 * 1000;
@@ -426,6 +428,18 @@ async function setupMatrix(): Promise<void> {
         })
     );
     brickRunner.start(BRICK_DUE_EVERY_MS);
+    // Brick schools: a lesson's test runs on the Brick's own AI, and its result is said in the owner's chat
+    brickLessons = new BrickLessons({
+        orbit: (body) => adminApiService.lessonCall(body),
+        ai: aiService,
+        brick: async (brickId) => {
+            const config = await dmReplyService.getBotConfig(brickId, true);
+            if (!config || !config.brick) return null;
+            return { name: config.name || 'Brick', instructions: instructionsFor(config), providerId: config.aiProviderRef ?? null, deleted: config.brick.deleted === true };
+        },
+        say: async (brickId, matrixUserId, text, transactionId, content) => (await bridge.speakInDirectChat(brickId, matrixUserId, text, transactionId, { content })).ok,
+    });
+    brickLessons.start();
     // A computer job that ended or waits for its person: Brick says so in the same chat, as it says a goal's news. Nothing to switch on.
     computerReports = new ComputerReports(
         { reports: () => adminApiService.computerReports(), keepTold: (report) => adminApiService.keepComputerReportTold(report), keepUndeliverable: (report, why) => adminApiService.keepComputerReportUndeliverable(report, why), keepFileDelivered: (jobId, fileId) => adminApiService.keepComputerFileDelivered(jobId, fileId), file: (jobId, fileId) => adminApiService.computerReportFile(jobId, fileId) },
@@ -478,6 +492,7 @@ async function shutdown(signal: string) {
         // No more tries at hearing Brick changes, even when the game loop never started
         stopBrickListening?.();
         brickRunner?.stop();
+        brickLessons?.stop();
         computerReports?.stop();
         
         // Stop movement analysis

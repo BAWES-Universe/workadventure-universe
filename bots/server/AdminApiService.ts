@@ -18,6 +18,7 @@ import { computerReportOf, type ComputerReport, type UndeliverableWhy } from './
 import { dueRunOf, failedNoticeOf, heldNoticeOf, type DueRun, type FailedNotice, type HeldNotice, type ReportAnswer, type RunCheck, type RunReport } from './BrickRunner';
 import { retryJobOf, type RetryJob } from '../ai/ComputerTryAgain';
 import { computerJobsNowOf, type ComputerJobsNow } from '../ai/ComputerJobsNow';
+import type { BrickLessonText } from '../ai/BrickLessonNote';
 
 // Optional Sentry integration (uncomment if @sentry/node is installed)
 // import * as Sentry from '@sentry/node';
@@ -372,7 +373,8 @@ export interface BotConfiguration {
     // `deleted` (#1996): its owner deleted it and Undo can still give it back. It answers nobody and keeps its chat.
     // `visiting` (#2005): it walks beside this person (their game uuid) in the room `roomUrl`, and goes when they do.
     // `home` (#2005): it lives in the room `roomUrl`, put there by this person (their game uuid), and stays at its spot.
-    brick?: { ownerId: string; ownerUuid?: string; isDefault: boolean; deleted?: boolean; visiting?: BrickCompany; home?: BrickCompany };
+    // `lessons` (Brick schools): what it learned and kept; words it is told, never a permission.
+    brick?: { ownerId: string; ownerUuid?: string; isDefault: boolean; deleted?: boolean; visiting?: BrickCompany; home?: BrickCompany; lessons?: BrickLessonText[] };
     userId?: string; // User who created the bot
     behaviorType: 'idle' | 'patrol' | 'social';
     behaviorConfig: Record<string, any>;
@@ -426,14 +428,23 @@ function companyOf(value: unknown): BrickCompany | undefined {
 }
 
 /** Whose Brick a configuration from Orbit is (#1995), or null for a room bot and for anything that isn't shaped like one. */
-function brickOf(data: unknown): { ownerId: string; ownerUuid?: string; isDefault: boolean; deleted?: boolean; visiting?: BrickCompany; home?: BrickCompany } | null {
+/** The lessons of a configuration, each only when it is whole. */
+function lessonsOf(value: unknown): BrickLessonText[] {
+    return (Array.isArray(value) ? value : []).filter((one): one is BrickLessonText => {
+        const lesson = one as Partial<BrickLessonText> | null;
+        return !!lesson && typeof lesson.id === 'string' && typeof lesson.text === 'string' && typeof lesson.school?.en === 'string' && (lesson.use === 'web' || lesson.use === 'table');
+    });
+}
+
+function brickOf(data: unknown): { ownerId: string; ownerUuid?: string; isDefault: boolean; deleted?: boolean; visiting?: BrickCompany; home?: BrickCompany; lessons?: BrickLessonText[] } | null {
     const brick = (data as { brick?: unknown } | null)?.brick;
     if (!brick || typeof brick !== 'object') return null;
-    const { ownerId, ownerUuid, isDefault, deleted, visiting, home } = brick as { ownerId?: unknown; ownerUuid?: unknown; isDefault?: unknown; deleted?: unknown; visiting?: unknown; home?: unknown };
+    const { ownerId, ownerUuid, isDefault, deleted, visiting, home, lessons } = brick as { ownerId?: unknown; ownerUuid?: unknown; isDefault?: unknown; deleted?: unknown; visiting?: unknown; home?: unknown; lessons?: unknown };
+    const learned = lessonsOf(lessons);
     if (typeof ownerId !== 'string' || !ownerId) return null;
     const company = companyOf(visiting);
     const lives = companyOf(home);
-    return { ownerId, ...(typeof ownerUuid === 'string' && ownerUuid ? { ownerUuid } : {}), isDefault: isDefault === true, ...(deleted === true ? { deleted: true } : {}), ...(company ? { visiting: company } : {}), ...(lives ? { home: lives } : {}) };
+    return { ownerId, ...(typeof ownerUuid === 'string' && ownerUuid ? { ownerUuid } : {}), isDefault: isDefault === true, ...(deleted === true ? { deleted: true } : {}), ...(company ? { visiting: company } : {}), ...(lives ? { home: lives } : {}), ...(learned.length ? { lessons: learned } : {}) };
 }
 
 /** One Instant App tool as Orbit offers it to a Brick right now (Orbit `GET /api/instant/tools`). The schema goes to the model as it is. */
@@ -1562,6 +1573,11 @@ export class AdminApiService {
         const brick = brickCardOf(response.data?.brick);
         if (!brick) throw new Error('Orbit answered without a Brick');
         return { made: response.data?.made === true, brick };
+    }
+
+    /** Brick schools: the test to run, the results to say, and the once-only offer of a lesson (Orbit `POST /api/bricks/lessons`). */
+    async lessonCall<T>(body: Record<string, unknown>): Promise<T> {
+        return (await this.brickCall<T>('post', 'api/bricks/lessons', body)).data;
     }
 
     /** How often a job has to come back before a Brick is suggested for it, and every topic already suggested to this person (#1996). */

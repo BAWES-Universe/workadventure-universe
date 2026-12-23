@@ -34,6 +34,7 @@ import { withJobLines } from '../ai/JobStatusLine';
 import type { AppOfferNote, BrickNote, BrickOfferNote, ReportSentNote } from '../ai/BrickTools';
 import { reportSentText } from '../ai/ReportTools';
 import { SYSTEM_NOTE_TURN } from '../ai/brickRules';
+import { hasTable, usedLessons } from '../ai/BrickLessonNote';
 import type { BotManager } from './BotManager';
 import { withoutForwardedMaterial } from '../matrix/Forwarded';
 
@@ -194,6 +195,10 @@ export interface DmReply {
     ideas?: boolean;
     /** What this turn did about Bricks (#1996): Bricks it made go with the text, a suggestion goes out as a card after it. */
     bricks?: BrickNote[];
+    /** This answer used something the Brick learned (Brick schools): the school it says so under. */
+    learned?: { school: { en: string; ar: string } };
+    /** The one offer of a lesson about what this answer did, for the owner to say yes or not. */
+    lessonOffer?: { botId: string; lessonId: string; title: { en: string; ar: string }; school: { en: string; ar: string } };
     /**
      * For a reply with notes to the Universe team: tells Orbit, once, that the message carrying their receipts (and Take it back) went out.
      * Call it only once Matrix took that message. A note never confirmed is withdrawn by Orbit after 15 minutes, so none stays that the
@@ -475,6 +480,22 @@ export class DmReplyService extends BaseBehavior {
         return config;
     }
 
+    private async lessonNotes(config: BotConfiguration, person: DmPerson, replyText: string, usedWeb: boolean): Promise<Pick<DmReply, 'learned' | 'lessonOffer'>> {
+        const brick = config.brick;
+        const used: ('web' | 'table')[] = [...(usedWeb ? (['web'] as const) : []), ...(hasTable(replyText) ? (['table'] as const) : [])];
+        if (!brick || !replyText.trim() || used.length === 0) return {};
+        const [lesson] = usedLessons(brick.lessons, used);
+        const learned = lesson ? { learned: { school: lesson.school } } : {};
+        // Only its owner is offered a lesson, and only about something it has not learned
+        const rest = used.filter((use) => !(brick.lessons ?? []).some((one) => one.use === use));
+        if (person.isGuest || !brick.ownerUuid || brick.ownerUuid !== person.uuid || rest.length === 0) return learned;
+        const answer = await this.adminApiService
+            ?.lessonCall?.<{ offer: { id: string; title: { en: string; ar: string }; school: { en: string; ar: string } } | null }>({ action: 'offer', botId: config.botId, userId: person.uuid, used: rest })
+            .catch(() => undefined);
+        const offer = answer?.offer;
+        return { ...learned, ...(offer ? { lessonOffer: { botId: config.botId, lessonId: offer.id, title: offer.title, school: offer.school } } : {}) };
+    }
+
     /**
      * One short in-character line from a resting bot, in the language of the person's message. Empty when the bot has
      * no AI provider or the provider fails; the plain note explains it either way. Not kept in memory.
@@ -663,6 +684,7 @@ export class DmReplyService extends BaseBehavior {
             turnMemory.pointedArtifacts = hooks.pointedArtifactIds ?? [];
             turnMemory.pendingArtifacts = [];
             turnMemory.pendingBricks = [];
+            turnMemory.usedWeb = false;
             // An offer of a failed turn (a stream that set it and threw) is not shown under a later reply
             delete turnMemory.pendingNewJob;
             // Cards of a turn that failed are never sent with a later reply
@@ -930,6 +952,7 @@ export class DmReplyService extends BaseBehavior {
         // Reply cards the turn made (`show_cards`): taken whatever the words turned out to be, so none is left for the next reply
         const pendingCards = playerMemory?.pendingCards;
         if (playerMemory) delete playerMemory.pendingCards;
+        const usedWeb = playerMemory?.usedWeb === true;
         let bricks = playerMemory?.pendingBricks?.splice(0) ?? [];
         // Orbit refused to carry a job on: the button that starts it afresh (finding 6). Taken whatever the words are, and sent only with words of some kind (below)
         // The card's title and the running job's title come from the model and from Orbit's job list: a credential in either is hidden HERE, before the card, its body, the typed-yes offer and the tap all
@@ -961,6 +984,8 @@ export class DmReplyService extends BaseBehavior {
         const releaseOffer = this.offerRelease(bricks, botId, person.uuid);
         const releaseApp = this.appRelease(bricks, botId, person.uuid);
         const reportsDelivered = this.reportReceipts(bricks, botId);
+        // Brick schools: say when an answer used a lesson, and offer the owner a lesson about what it did (once, and only Orbit knows whether)
+        const lessons = await this.lessonNotes(config, person, replyText, usedWeb);
         // Someone already standing in the bot's room gets no card asking them to come visit it
         const roomLink = this.isInBotRoom(botId, person.uuid)
             ? undefined
@@ -1006,6 +1031,7 @@ export class DmReplyService extends BaseBehavior {
             ...(cardsOutcome.cards ? { cards: cardsOutcome.cards } : {}),
             ...(artifacts.length ? { artifacts } : {}),
             ...(bricks.length ? { bricks } : {}),
+            ...lessons,
             ...(newJob && replyText.trim() ? { newJob } : {}),
             ...(claimOffer ? { claimOffer } : {}),
             ...(claimApp ? { claimApp } : {}),

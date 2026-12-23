@@ -787,6 +787,7 @@ describe('each model call of a run is on the books, one row each, under the runâ
     });
 
     it('ends when the model stops calling tools, or the steps are used up', async () => {
+        expect(await service([[{ content: 'Closed on Mondays.', done: false }, done(50)]]).ai.runBrickTask({ ...base, answerInWords: true, permit: async () => true, runTool: async () => '{}' })).toEqual({ ended: 'final', said: 'Closed on Mondays.' });
         expect(await service([[{ content: 'Done.', done: false }, done(50)]]).ai.runBrickTask({ ...base, permit: async () => true, runTool: async () => '{}' })).toEqual({ ended: 'no_tool' });
         const looping = service([1, 2, 3].map((n) => [{ content: '', done: false, toolCalls: [{ id: `c${n}`, name: 'read_web_page', arguments: '{}' }] }, done(50)]));
         expect(await looping.ai.runBrickTask({ ...base, maxSteps: 3, permit: async () => true, runTool: async () => '{}' })).toEqual({ ended: 'steps' });

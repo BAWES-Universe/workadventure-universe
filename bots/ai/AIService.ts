@@ -181,6 +181,7 @@ import { appActionMakesFiles, appFileLinksOf, fileLinksOf } from './ToolFileLink
 import { FORGET_MEMORY_TOOL, WHAT_I_REMEMBER_TOOL, isMemoryTool, memoryToolDefinitions, memoryToolsNote, runMemoryTool } from './MemoryTools';
 import type { StartKeyStore } from '../server/ComputerStartKeys';
 import { CANCEL_JOB_TOOL, COMPUTER_JOBS_TOOL, JOB_FIRST_TOOL, PAUSE_JOB_TOOL, RESUME_JOB_TOOL, STOP_COMPUTER_TOOL, TELL_JOB_TOOL, computerControlToolDefinitions, newControlState, runComputerControlTool, startControlTurn } from './ComputerControlTools';
+import { lessonsNote, type BrickLessonText } from './BrickLessonNote';
 import { acceptedOfferArgs, askBeforeNewJob, blockedComputerCall, computerRequest, NEW_JOB_ASK_NOTE, NEW_JOB_CARD_NOTE, newJobAskSaid, settleCarryOn, READ_ONLY_NOTE, unavailableForRequest, type ComputerRequest } from './ComputerRequest';
 import { asksToTryAgain, offersTryAgain, tryAgainNote, type RetryJob } from './ComputerTryAgain';
 import { NO_COMPUTER_NOTE, computerJobsNote, type ComputerJobsNow } from './ComputerJobsNow';
@@ -2301,6 +2302,7 @@ export class AIService {
                     artifactsEnabled() ? turnMediaNotice(turnMedia) : '',
                     // A person's own first Brick, in their direct messages: it can make Bricks, and what it already suggested (#1996)
                     channel === 'dm' && botId && playerId !== undefined ? await this.brickNoteFor(botId, playerId, adminApiService) : '',
+                    lessonsNote(botClient ? botClient.getFullConfig?.()?.brick?.lessons : botId ? this.brickLessons.get(botId) : undefined),
                     // A person's own Brick can lead them to connect an App (game #2001)
                     appsNote(brickApps?.apps ?? null, brickApps?.declined ?? []),
                     channel === 'dm' && botId && playerId !== undefined && !forOthers ? await this.keyAppsNoteFor(botId, botClient, adminApiService) : '',
@@ -4974,7 +4976,10 @@ ${toolsOffClosing()}`;
      */
     private helperBricks = new Set<string>();
 
-    noteBrick(botId: string, brick: { isDefault: boolean; deleted?: boolean; ownerId?: string; ownerUuid?: string } | undefined, name?: string): void {
+    noteBrick(botId: string, brick: { isDefault: boolean; deleted?: boolean; ownerId?: string; ownerUuid?: string; lessons?: BrickLessonText[] } | undefined, name?: string): void {
+        // What it learned (Brick schools): told to it with every reply, in its direct messages and beside people on the map
+        if (brick?.lessons?.length && !brick.deleted) this.brickLessons.set(botId, brick.lessons);
+        else this.brickLessons.delete(botId);
         // Its name, for the words of what it may not do with an App ("Delete for good is off for Sam in Gmail.")
         if (name?.trim()) this.brickNames.set(botId, name.trim());
         if (brick && !brick.deleted) this.knownBricks.add(botId);
@@ -4993,6 +4998,7 @@ ${toolsOffClosing()}`;
     private ownBricks = new Set<string>();
     /** The names of the bots this server answered for in direct messages. */
     private brickNames = new Map<string, string>();
+    private brickLessons = new Map<string, BrickLessonText[]>();
 
     /** A bot's name as its config says: on the map its client's, in a direct message the one last noted. */
     private brickNameOf(botId: string, botClient?: BotClient): string | undefined {
@@ -5411,7 +5417,9 @@ ${toolsOffClosing()}`;
         runTool: (name: string, args: Record<string, unknown>) => Promise<string>;
         final: string;
         usage: { runId: string; attempt: number; userId?: string };
-    }): Promise<{ ended: 'final' | 'no_tool' | 'steps' | 'not_permitted' | 'resting' | 'failed'; error?: string; status?: number; refusal?: string }> {
+        /** The run ends with the model's own words (a lesson's practice question), given back as `said`, instead of a finishing tool. */
+        answerInWords?: boolean;
+    }): Promise<{ ended: 'final' | 'no_tool' | 'steps' | 'not_permitted' | 'resting' | 'failed'; error?: string; status?: number; refusal?: string; said?: string }> {
         const resolved = await this.resolveProvider(opts.providerId, opts.botId);
         if (resolved.resting) return { ended: 'resting' };
         const config = resolved.config;
@@ -5483,6 +5491,7 @@ ${toolsOffClosing()}`;
             }
             const pending = Array.from(calls.values()).filter((call) => call.name.trim() !== '');
             if (pending.length === 0) {
+                if (opts.answerInWords && content.trim()) return { ended: 'final', said: content };
                 if (nudged || round >= opts.maxSteps) return { ended: 'no_tool' };
                 nudged = true;
                 user = `${opts.user}\n\nAnswer by calling a tool this time: end the check by calling ${opts.final}, not with plain words.`;
@@ -6700,6 +6709,9 @@ ${toolsOffClosing()}`;
                         break;
 
                     case READ_WEB_PAGE_TOOL: {
+                        // This reply looked something up (what the lesson on looking things up is about)
+                        const turn = botId && playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId) : undefined;
+                        if (turn) turn.usedWeb = true;
                         const parsedArgs = typeof toolCall.arguments === 'string'
                             ? this.safeParseToolArgs(toolCall.arguments)
                             : toolCall.arguments || {};
