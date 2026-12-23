@@ -123,6 +123,8 @@
                 return words.paid();
             case "sent":
                 return words.sent();
+            case "partly_refunded":
+                return words.partlyRefunded();
             case "refunded":
                 return words.refunded();
             case "checking":
@@ -196,7 +198,7 @@
                             {words.contact({ contact: `\u2068${sale.contact}\u2069` })}
                         </p>
                     {/if}
-                    {#if sale.state === "paid"}
+                    {#if sale.state === "paid" || (sale.state === "partly_refunded" && !sale.sent)}
                         <div class="sl-acts">
                             <PageButton
                                 tall
@@ -205,7 +207,7 @@
                                 on:click={() => void mark(sale, true)}>{words.markSent()}</PageButton
                             >
                         </div>
-                    {:else if sale.state === "sent" && justSent.has(sale.id)}
+                    {:else if sale.sent && sale.state !== "refunded" && justSent.has(sale.id)}
                         <div class="sl-acts">
                             <PageButton
                                 tall
@@ -294,7 +296,8 @@
         background: rgba(245, 196, 81, 0.18);
         color: #fbe7b5;
     }
-    .sl-pill.refunded {
+    .sl-pill.refunded,
+    .sl-pill.partly_refunded {
         background: rgba(255, 112, 92, 0.18);
         color: #ffcfc7;
     }

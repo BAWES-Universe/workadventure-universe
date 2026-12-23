@@ -682,6 +682,7 @@ const chat: DeepPartial<Translation["chat"]> = {
                     "قد تكتمل عملية دفع فتحها شخص لدى {app} من قبل. لا يستطيع Universe تأكيدها بعد قطع الاتصال، فتحقق منها لدى {app}.",
                 disconnectOpenMaybe:
                     "إذا كان لدى شخص ما عملية دفع مفتوحة لدى {app}، فقد تكتمل. لا يستطيع Universe تأكيدها بعد قطع الاتصال، فتحقق منها لدى {app}.",
+                disconnectSales: "مبيعاتك السابقة محفوظة. سترى مبيعات أي صفحة من جديد عندما تستقبل المدفوعات.",
                 disconnectKey: "يبقى مفتاحك صالحًا لدى {app}. احذفه هناك أيضًا إن لم تعد تحتاجه.",
                 disconnectKeyStopped: "قطع الاتصال لا يوقف مفتاحك لدى {app}. احذفه هناك إذا لم تعد بحاجة إليه.",
                 disconnectFoot: "تتوقف Bricks الخاصة بك وصفحاتك عن استخدامه فورًا.",
@@ -702,6 +703,7 @@ const chat: DeepPartial<Translation["chat"]> = {
                 paid: "مدفوع",
                 checking: "قيد التحقق",
                 sent: "أُرسل",
+                partlyRefunded: "مُسترد جزئيًا",
                 refunded: "مُسترد",
                 cantConfirm: "تعذّر التأكيد",
                 markSent: "وضع علامة أُرسل",

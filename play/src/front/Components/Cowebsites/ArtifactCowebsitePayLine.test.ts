@@ -182,6 +182,27 @@ describe("the line under a paying page in the artifact window (the approved mock
         other.view.$destroy();
     });
 
+    it("leaves out a contact left blank, so it never replaces the one the order has", async () => {
+        api.payOnArtifact.mockResolvedValue({ status: "paid", testPayment: false, orderId: "o9", via: "own" });
+        const { say, target, view } = await mount();
+        await say({ universe: "use-app", app: "examplepay", request: "load1", session: "s1", restore: true });
+        const byId = (id: string) => target.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+        byId("artifactReachOpen")?.click();
+        await settle();
+        const note = byId("artifactReachNote") as HTMLInputElement;
+        note.value = "Ring twice";
+        note.dispatchEvent(new Event("input"));
+        await settle();
+        api.payOnArtifact.mockResolvedValue({ saved: true });
+        byId("artifactReachSend")?.click();
+        await settle();
+        expect(api.payOnArtifact).toHaveBeenLastCalledWith("a1", undefined, {
+            reach: { note: "Ring twice" },
+            recoveryCode: expect.any(String),
+        });
+        view.$destroy();
+    });
+
     it("o1, o2: a guest who paid is given the receipt link to keep (the code in its fragment) and told once it is copied", async () => {
         api.payOnArtifact
             .mockResolvedValueOnce({ orderId: "o1", checkoutUrl: "https://checkout.examplepay.com/c1", app: "Example" })

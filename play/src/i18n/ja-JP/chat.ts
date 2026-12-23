@@ -373,6 +373,8 @@ const chat: DeepPartial<Translation["chat"]> = {
                     "{app}で誰かがすでに開いた決済は、完了する可能性があります。接続を解除するとUniverseでは確認できないため、{app}で確認してください。",
                 disconnectOpenMaybe:
                     "{app}で誰かがすでに決済を開いている場合、完了する可能性があります。接続を解除するとUniverseでは確認できないため、{app}で確認してください。",
+                disconnectSales:
+                    "これまでの販売は保存されます。ページが再び決済を受け付けると、そのページの販売がまた表示されます。",
                 disconnectKey: "キーは{app}で引き続き有効です。不要な場合は{app}でも削除してください。",
                 disconnectKeyStopped:
                     "接続を解除しても、{app}側のキーは無効になりません。不要になった場合は{app}で削除してください。",
@@ -395,6 +397,7 @@ const chat: DeepPartial<Translation["chat"]> = {
                 paid: "支払い済み",
                 checking: "確認中",
                 sent: "発送済み",
+                partlyRefunded: "一部返金済み",
                 refunded: "返金済み",
                 cantConfirm: "確認できません",
                 markSent: "発送済みにする",

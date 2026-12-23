@@ -64,6 +64,7 @@ const chat: DeepPartial<Translation["chat"]> = {
                     "别人已经在 {app} 打开的结账仍可能完成。断开连接后 Universe 无法确认，请到 {app} 查看。",
                 disconnectOpenMaybe:
                     "如果有人已经在 {app} 打开了结账，它仍可能完成。断开连接后 Universe 无法确认，请到 {app} 查看。",
+                disconnectSales: "以往的销售会保留。页面重新开始收款后，你会再次看到它的销售记录。",
                 disconnectKey: "你的密钥在 {app} 仍然有效。如果不再需要，也请在那里删除。",
                 disconnectKeyStopped: "断开连接不会停用你在 {app} 的密钥。如果不再需要，请到那里删除。",
                 disconnectFoot: "你的 Bricks 和页面会立即停止使用它。",
@@ -84,6 +85,7 @@ const chat: DeepPartial<Translation["chat"]> = {
                 paid: "已付款",
                 checking: "核实中",
                 sent: "已发货",
+                partlyRefunded: "部分退款",
                 refunded: "已退款",
                 cantConfirm: "无法确认",
                 markSent: "标记为已发货",

@@ -70,6 +70,8 @@ const chat: DeepPartial<Translation["chat"]> = {
                     "Un pagament que algú ja ha obert a {app} encara es pot completar. Universe no el podrà confirmar un cop desconnectada, així que revisa-ho a {app}.",
                 disconnectOpenMaybe:
                     "Si algú ja té un pagament obert a {app}, encara es pot completar. Universe no el podrà confirmar un cop desconnectada, així que revisa-ho a {app}.",
+                disconnectSales:
+                    "Les vendes anteriors es conserven. Tornaràs a veure les vendes d'una pàgina quan torni a acceptar pagaments.",
                 disconnectKey:
                     "La teva clau continua funcionant a {app}. Esborra-la també allà si ja no la necessites.",
                 disconnectKeyStopped:
@@ -93,6 +95,7 @@ const chat: DeepPartial<Translation["chat"]> = {
                 paid: "Pagat",
                 checking: "En comprovació",
                 sent: "Enviat",
+                partlyRefunded: "Reemborsat en part",
                 refunded: "Reemborsat",
                 cantConfirm: "No s’ha pogut confirmar",
                 markSent: "Marca com a enviat",

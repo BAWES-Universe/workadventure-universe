@@ -163,7 +163,7 @@ export interface ArtifactPayRequest {
     /** With a start: the version the window has open (Orbit never charges terms set on a newer one on it) */
     shownVersion?: number;
     /** After paying: how the seller can reach the buyer, and a note with the order */
-    reach?: { contact: string; note?: string };
+    reach?: { contact?: string; note?: string };
 }
 
 /**

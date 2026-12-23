@@ -288,6 +288,8 @@
             ...(of.kind === "direct" && unread && !hadPages
                 ? [{ text: text.pages.disconnectOpenMaybe({ app: of.name }), bold: [] }]
                 : []),
+            // The pages' sales lists are reached from here, so they are out of sight until a page takes payments again
+            ...(of.kind === "direct" && (hadPages || unread) ? [{ text: text.pages.disconnectSales(), bold: [] }] : []),
             // The key itself outlasts Disconnect, pages or none. One the app already refused is not said to work
             ...(of.kind === "direct"
                 ? [

@@ -230,6 +230,8 @@ const chat: DeepPartial<Translation["chat"]> = {
                     "Płaśenje, kótarež jo něchten južo pla {app} wócynił, móžo se hyšći radźiś. Pó źělenju njamóžo Universe jo wobkšuśiś, togodla pśeglědaj pla {app}.",
                 disconnectOpenMaybe:
                     "Jolic jo něchten južo płaśenje pla {app} wócynił, móžo se hyšći radźiś. Pó źělenju njamóžo Universe jo wobkšuśiś, togodla pśeglědaj pla {app}.",
+                disconnectSales:
+                    "Twóje dotychměstne pśedawanja se wobchowaju. Pśedawanja boka zasej wiźiš, gaž płaśenja pśiwzejo.",
                 disconnectKey:
                     "Twój kluc pla {app} hyšći funkcioněrujo. Wulašuj jen teke tam, jolic jen wěcej njetrjebaš.",
                 disconnectKeyStopped:
@@ -253,6 +255,7 @@ const chat: DeepPartial<Translation["chat"]> = {
                 paid: "Zapłaśony",
                 checking: "Pśeglědujo se",
                 sent: "Wótpósłany",
+                partlyRefunded: "Źělnje slědk płaśony",
                 refunded: "Slědk płaśony",
                 cantConfirm: "Njejo se dało wobkšuśiś",
                 markSent: "Ako wótpósłany markěrowaś",

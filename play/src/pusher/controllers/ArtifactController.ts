@@ -58,7 +58,7 @@ const PayBody = z
         shownVersion: z.number().int().min(1).max(1_000_000).optional(),
         /** A buyer who has paid tells the seller how to reach them. Only the page's owner is shown it. */
         reach: z
-            .object({ contact: z.string().max(200), note: z.string().max(500).optional() })
+            .object({ contact: z.string().max(200).optional(), note: z.string().max(500).optional() })
             .strict()
             .optional(),
     })
