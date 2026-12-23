@@ -16,6 +16,7 @@ import { MCPConnector } from '../mcp/MCPConnector';
 import { BotBusyError, BotCannotCallError, BotUnavailableError } from '../utils/summonErrors';
 import { helloSourceOf, typedVoiceName, type HelloSource, type VoiceHello } from '../voice/VoiceHello';
 import { buildVoiceHello } from '../voice/VoiceHelloWiring';
+import type { ReplyListen } from '../voice/ReplyListen';
 import { LoadMeter } from '../services/filereading/LoadMeter';
 import { GuestBrickService, GUEST_FILES_MAX, isGuestBrickId, readCarriedLines, readCarriedPart } from './GuestBrickService';
 import { buildCarryCopy, buildGuestBrickMedia, CarryNotNowError, copyCarriedMedia, type CarryCopy } from './GuestBrickMedia';
@@ -279,6 +280,10 @@ export interface BotAPIOptions {
     carryCopy?: (guestId: string, userUuid: string) => CarryCopy | null;
     /** What answers a guest in their Brick (game #1997). Left out, it is built from the bot server's own parts the first time it is asked for; null: off. */
     guestBrick?: GuestBrickService | null;
+    /** The words of a reply that has the Listen button, from the person's own chat with the bot; only when Matrix DMs are on. */
+    listenableReply?: (botId: string, chatId: string, roomId: string, eventId: string) => Promise<string | null>;
+    /** Says those words for the Listen button. Left out or null: the button is not available. */
+    replyListen?: Pick<ReplyListen, 'listen'> | null;
     /** "Hear this voice say hello" on the bot page (#1852). Left out, it is built from the bot server's own parts the first time it is asked for; null: not available. */
     voiceHello?: VoiceHello | null;
 }
@@ -330,6 +335,8 @@ export class BotAPI {
     /** Per person, how many Brick changes they told in the current minute. */
     private brickChangedCounts = new Map<string, { count: number; since: number }>();
     private voiceHelloOption: BotAPIOptions['voiceHello'];
+    private listenableReply: BotAPIOptions['listenableReply'];
+    private replyListen: BotAPIOptions['replyListen'];
     private guestBrickOption: BotAPIOptions['guestBrick'];
     private carryCopyOption: BotAPIOptions['carryCopy'];
 
@@ -353,6 +360,8 @@ export class BotAPI {
         this.carryGuestChat = options.carryGuestChat;
         this.carryBrick = options.carryBrick;
         this.voiceHelloOption = options.voiceHello;
+        this.listenableReply = options.listenableReply;
+        this.replyListen = options.replyListen;
         this.guestBrickOption = options.guestBrick;
         this.carryCopyOption = options.carryCopy;
 
@@ -1328,6 +1337,49 @@ export class BotAPI {
             } catch (error) {
                 console.error(`[BotAPI] Error keeping "Not now" for bot ${botId}:`, error);
                 res.status(502).json({ error: 'Could not keep that' });
+            }
+        });
+
+        // The Listen button on a bot's reply to a voice note: the reply said once in the bot's voice, for the person whose chat it
+        // is. They name the message; its words are read from the chat by the server. Never said anywhere else.
+        this.app.post('/api/bots/:botId/listen', requireSession, async (req: BotAPIRequest, res: Response) => {
+            if (!this.listenableReply || !this.replyListen) {
+                res.status(404).json({ error: 'unavailable' });
+                return;
+            }
+            const { botId } = req.params;
+            const { chatId, roomId, eventId } = req.body ?? {};
+            const fits = (value: unknown, first: string): value is string => typeof value === 'string' && value.startsWith(first) && value.length <= 255 && !/\s/.test(value);
+            if (!/^[A-Za-z0-9_-]{1,64}$/.test(botId) || !fits(chatId, '@') || !fits(roomId, '!') || !fits(eventId, '$')) {
+                res.status(400).json({ error: 'bad_request' });
+                return;
+            }
+            try {
+                const access = await this.adminApiService.checkDmAccess(botId, chatId);
+                if (!access.allowed && (access.reason ?? '').startsWith('admin_api_')) {
+                    res.status(503).json({ error: 'unavailable' });
+                    return;
+                }
+                if (!access.allowed || !access.user || !req.sessionUuid || access.user.uuid !== req.sessionUuid) {
+                    res.status(403).json({ error: 'not_allowed' });
+                    return;
+                }
+                const text = await this.listenableReply(botId, chatId, roomId, eventId);
+                if (!text) {
+                    res.status(404).json({ error: 'not_found' });
+                    return;
+                }
+                const result = await this.replyListen.listen({ botId, personId: req.sessionUuid, replyId: `${roomId} ${eventId}`, text });
+                if (result.ok === false) {
+                    res.status(result.status).json({ error: result.error, ...(result.error === 'used_up' ? { resetsAt: result.resetsAt } : {}) });
+                    return;
+                }
+                res.setHeader('Cache-Control', 'no-store');
+                res.type('audio/wav').send(result.wav);
+            } catch (error) {
+                // What the error holds is never sent or logged: it could be about a key
+                console.error('[BotAPI] Listen failed:', error instanceof Error ? error.constructor.name : 'error');
+                res.status(500).json({ error: 'failed' });
             }
         });
 

@@ -329,6 +329,7 @@ export class VoiceWorker {
             connectors: this.connectors,
             speechTimeoutMs: (options.speechTimeoutSeconds ?? DEFAULT_SPEECH_TIMEOUT_SECONDS) * 1000,
             maxPreviewMs: Math.min(options.maxPreviewSeconds ?? DEFAULT_MAX_PREVIEW_SECONDS, options.maxReplySeconds ?? DEFAULT_MAX_REPLY_SECONDS) * 1000,
+            maxReplyMs: (options.maxReplySeconds ?? DEFAULT_MAX_REPLY_SECONDS) * 1000,
             maxPreviews: options.maxPreviews ?? DEFAULT_MAX_PREVIEWS,
             inc: (counter, by) => this.counters.inc(counter, by),
         });

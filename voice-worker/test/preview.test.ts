@@ -289,3 +289,24 @@ describe('reading a preview request', () => {
         expect(wav.readInt16LE(46)).toBe(-1);
     });
 });
+
+describe('a whole reply said on request (the Listen button)', () => {
+    it('may be as long as a spoken reply, where a hello is cut at its own shorter limit', async () => {
+        const connectors = new ConnectorRegistry();
+        connectors.registerSpeech('long', {
+            async *speak() {
+                // Two seconds of 24 kHz audio
+                yield new Int16Array(48_000).fill(5);
+            },
+        } as unknown as SpeechConnector);
+        const { url } = await start({ connectors, maxPreviewSeconds: 1, maxReplySeconds: 3 });
+        const say = { adapter: 'long', model: 'm', voiceId: 'v' };
+        const text = 'word '.repeat(300);
+        expect((await ask(url, { speech: say, text })).status).toBe(400);
+        const hello = await ask(url, { speech: say, text: 'hi' });
+        expect(Number(hello.headers.get('x-audio-ms'))).toBeLessThanOrEqual(1000);
+        const reply = await ask(url, { speech: say, text, reply: true });
+        expect(reply.status).toBe(200);
+        expect(Number(reply.headers.get('x-audio-ms'))).toBe(2000);
+    });
+});

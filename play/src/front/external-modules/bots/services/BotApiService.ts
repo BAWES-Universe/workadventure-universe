@@ -935,6 +935,18 @@ export class BotApiService {
     }
 
     /**
+     * A Brick's reply said in its voice, for the Listen button under it. Only the message's address goes: the bot server reads
+     * the words from the person's own chat with the Brick. Throws the bot server's error, with its status and answer.
+     */
+    async listenToReply(botId: string, message: { chatId: string; roomId: string; eventId: string }): Promise<Blob> {
+        const response = await this.fetchBotServer(`/api/bots/${encodeURIComponent(botId)}/listen`, {
+            method: "POST",
+            body: JSON.stringify(message),
+        });
+        return response.blob();
+    }
+
+    /**
      * Asks a speech server of the person's own whether it takes a voice name (#1874): the same hello as `sayBotHello`, with the
      * name typed and not saved yet, and nothing played. Resolves when audio came back (the name works); throws the bot server's
      * error, with its status and answer, when it did not.

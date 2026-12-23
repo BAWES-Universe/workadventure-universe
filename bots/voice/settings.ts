@@ -77,3 +77,11 @@ export function voiceHelloCacheSettings(env: NodeJS.ProcessEnv = process.env): V
         maxBytes: megabytes === undefined || megabytes === 0 ? DEFAULT_VOICE_HELLO_CACHE_SETTINGS.maxBytes : Math.round(megabytes * 1024 * 1024),
     };
 }
+
+/**
+ * How long a reply said for the Listen button is kept and how much audio, so tapping again plays it instead of paying again.
+ * Ordinary settings, like the hello's (`VOICE_LISTEN_CACHE_MINUTES`, `VOICE_LISTEN_CACHE_MB`).
+ */
+export function voiceListenCacheSettings(env: NodeJS.ProcessEnv = process.env): VoiceHelloCacheSettings {
+    return voiceHelloCacheSettings({ VOICE_HELLO_CACHE_MINUTES: env.VOICE_LISTEN_CACHE_MINUTES, VOICE_HELLO_CACHE_MB: env.VOICE_LISTEN_CACHE_MB });
+}

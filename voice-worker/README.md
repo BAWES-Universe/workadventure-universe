@@ -157,7 +157,8 @@ maker's browser ("Hear the bot say hello", game #1852). Same bearer secret as `/
 voiceId, key, endpoint?, region?, language? }, text, expression?, maxSeconds? }` (text up to 1000 characters, body up to
 16 KB). The answer is `200 audio/wav` (24 kHz mono 16-bit, `x-audio-ms` is its length), `400` for a request or an adapter the
 worker does not have, `401`, `413`, `429 {error:"busy"}` over `VOICE_MAX_PREVIEWS`, or `502 {error:"provider", status?,
-rejected}` when the voice company refused or failed (`rejected`: it refused the key). It uses the same connectors as a bubble,
+rejected}` when the voice company refused or failed (`rejected`: it refused the key). With `reply: true` (the Listen button
+on a bot's reply) the text may be up to 4000 characters and plays up to `VOICE_MAX_REPLY_SECONDS`, like a spoken reply. It uses the same connectors as a bubble,
 so ElevenLabs `eleven_v4_turbo` goes over the Text-to-Dialogue socket. The key is held for the call only and never logged. The
 call is cancelled if the caller goes away.
 

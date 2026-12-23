@@ -140,6 +140,11 @@ const say: BaseTranslation = {
             playAudioOf: "Play {bot}'s audio",
             rowLabel: "{bot}: {state}",
         },
+        /** The Listen button on a Brick's reply to a voice note. */
+        replyListen: {
+            listen: "Listen",
+            failed: "Couldn't play this reply. Tap Listen to try again.",
+        },
         /** Hold to talk: hold the button to talk only to the bot, with your mic off. */
         hold: {
             hint: "Hold to talk to {bot}",

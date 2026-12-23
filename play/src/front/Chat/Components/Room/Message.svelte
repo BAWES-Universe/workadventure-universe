@@ -19,6 +19,7 @@
     import BotStepsLine from "../../Bots/BotStepsLine.svelte";
     import ArtifactCardView from "../../../Artifacts/ArtifactCardView.svelte";
     import SpokenReplyControl from "../Bots/SpokenReplyControl.svelte";
+    import ListenReply from "../Bots/ListenReply.svelte";
     import { readArtifactLine } from "../../../Artifacts/artifactCard";
     import { bodyShownWithCard } from "../../LinkPreview/ChatLinkKind";
     import MessageOptions from "./MessageOptions.svelte";
@@ -439,6 +440,9 @@
                     {/if}
                     {#if message.voiceReply && !$isDeleted}
                         <SpokenReplyControl reply={message.voiceReply} />
+                    {/if}
+                    {#if message.listenable && !isMyMessage && !$isDeleted && !isQuotedMessage}
+                        <ListenReply reply={message.listenable} />
                     {/if}
                 {:else if $content.body.trim() !== ""}
                     <div class="opacity-70">
