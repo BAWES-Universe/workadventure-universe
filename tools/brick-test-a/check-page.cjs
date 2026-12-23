@@ -118,6 +118,10 @@ const TYPES = { ".html": "text/html; charset=utf-8", ".mp3": "audio/mpeg", ".js"
             await context.close();
         }
         seen.songs = [...new Set(seen.songs)];
+        // The same error on every drawn frame is one error, with how often it came
+        const counts = new Map();
+        for (const e of seen.errors) counts.set(e, (counts.get(e) ?? 0) + 1);
+        seen.errors = [...counts].map(([error, times]) => ({ error, times }));
         result.pages.push(seen);
     }
     fs.writeFileSync(path.join(out, "check.json"), JSON.stringify(result, null, 2));
