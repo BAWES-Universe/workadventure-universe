@@ -31,7 +31,7 @@
         const notAskAgainValue = localStorage.getItem("notAskAgainHelpWebRtcSettingsPopup");
         if (notAskAgainValue === "true") {
             // Close this popup but show warning message
-            warningMessageStore.addWarningMessage($LL.camera.webrtc.content());
+            warningMessageStore.addWarningMessage($LL.camera.webrtc.content(), { stays: true });
             close();
         }
     });

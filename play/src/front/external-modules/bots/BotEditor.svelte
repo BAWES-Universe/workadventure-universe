@@ -863,7 +863,9 @@
                 if (!placed.ok)
                     warningMessageStore.addWarningMessage(ll.chat.brick.placeFailed({ name: brick.name ?? "" }));
                 else if (placed.keyNotLent)
-                    warningMessageStore.addWarningMessage(ll.chat.brick.keyNotLent({ name: brick.name ?? "" }));
+                    warningMessageStore.addWarningMessage(ll.chat.brick.keyNotLent({ name: brick.name ?? "" }), {
+                        stays: true,
+                    });
             })
             .catch((e) => console.error(e));
     });

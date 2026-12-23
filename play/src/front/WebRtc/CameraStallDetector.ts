@@ -146,7 +146,7 @@ export function watchCameraForStalls(rawLocalStreamStore: Readable<LocalStreamSt
         } else if (action === "give_up") {
             console.warn("The camera still delivers no frame after a restart: turning it off");
             requestedCameraState.disableWebcam();
-            warningMessageStore.addWarningMessage(get(LL).warning.cameraStalled(), { closable: true });
+            warningMessageStore.addWarningMessage(get(LL).warning.cameraStalled(), { stays: true });
         }
     };
 

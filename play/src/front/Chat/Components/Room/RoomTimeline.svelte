@@ -887,21 +887,22 @@
                 if (result === "connected") closeBrickCard(tappedKey);
                 // Connected and let use it, but the Brick could not be told to carry on: said, and only that is left to ask
                 else if (result === "not_resumed") {
-                    warningMessageStore.addWarningMessage(text.couldNotResume({ name: offer.name }));
+                    warningMessageStore.addWarningMessage(text.couldNotResume({ name: offer.name }), { stays: true });
                     closeBrickCard(tappedKey);
                 } else if (result === "stopped")
                     warningMessageStore.addWarningMessage(text.signInStopped({ name: offer.name }));
                 else if (result === "unchecked")
                     warningMessageStore.addWarningMessage(text.signInUnchecked({ name: offer.name }));
-                else if (result === "blocked") warningMessageStore.addWarningMessage(text.signInBlocked());
-                else warningMessageStore.addWarningMessage(text.couldNotLet({ name: offer.name }));
+                else if (result === "blocked")
+                    warningMessageStore.addWarningMessage(text.signInBlocked(), { stays: true });
+                else warningMessageStore.addWarningMessage(text.couldNotLet({ name: offer.name }), { stays: true });
                 // Connected but not let: the card goes, the Apps page is where to finish
                 if (result === "not_let") closeBrickCard(tappedKey);
                 return true;
             })
             .catch((error: unknown) => {
                 console.error("Could not connect an App from a card", error);
-                warningMessageStore.addWarningMessage(text.signInBlocked());
+                warningMessageStore.addWarningMessage(text.signInBlocked(), { stays: true });
                 return true;
             })
             .finally(() => {

@@ -161,9 +161,9 @@
                 // The list stopped coming part of the way, or some files could not be read: the person must not take
                 // the zip for all of it
                 else if (!done.complete)
-                    warningMessageStore.addWarningMessage($LL.chat.brick.files.everythingListCut());
+                    warningMessageStore.addWarningMessage($LL.chat.brick.files.everythingListCut(), { stays: true });
                 else if (done.missed > 0)
-                    warningMessageStore.addWarningMessage($LL.chat.brick.files.everythingPartial());
+                    warningMessageStore.addWarningMessage($LL.chat.brick.files.everythingPartial(), { stays: true });
             })
             .catch((error) => {
                 console.error(error);

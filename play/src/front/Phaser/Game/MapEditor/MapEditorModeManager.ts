@@ -388,7 +388,7 @@ export class MapEditorModeManager {
                         this.pendingCommands.splice(this.pendingCommands.indexOf(command), 1);
                     }
                     // The refusal only reaches the player who made the edit.
-                    warningMessageStore.addWarningMessage(get(LL).mapEditor.editNotSaved());
+                    warningMessageStore.addWarningMessage(get(LL).mapEditor.editNotSaved(), { stays: true });
                     return;
                 }
 

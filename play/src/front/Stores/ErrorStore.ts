@@ -7,7 +7,7 @@ interface ErrorMessage {
     message: string | number | boolean | undefined;
 }
 
-type WarningMessage = ErrorMessage;
+type WarningMessage = ErrorMessage & { id: string; stays?: boolean };
 
 /**
  * A store that contains a list of error messages to be displayed.
@@ -63,50 +63,57 @@ export const hasClosableMessagesInErrorStore = derived(errorStore, ($errorStore)
     return !!closableMessage;
 });
 
+/** How long a routine warning stays on the card before it clears by itself. */
+export const ROUTINE_WARNING_MS = 10000;
+
+/**
+ * The warnings waiting to be read. One card shows the last of them (game, decision 109). A routine one clears by itself
+ * after ROUTINE_WARNING_MS on the card; one marked `stays` (the person has to do something) is there until they close it.
+ */
 function createWarningMessageStore() {
     const { subscribe, update } = writable<WarningMessage[]>([]);
 
+    // The countdown runs for the warning on the card only, so none clears while another covers it
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let timedId: string | undefined;
+
+    function close(id: string): void {
+        change((messages) => messages.filter((message) => message.id !== id));
+    }
+
+    function change(next: (messages: WarningMessage[]) => WarningMessage[]): void {
+        let shown: WarningMessage | undefined;
+        update((messages) => {
+            const result = next(messages);
+            shown = result[result.length - 1];
+            return result;
+        });
+        const id = shown && !shown.stays ? shown.id : undefined;
+        if (id === timedId) return;
+        clearTimeout(timer);
+        timedId = id;
+        if (id !== undefined) timer = setTimeout(() => close(id), ROUTINE_WARNING_MS);
+    }
+
     return {
         subscribe,
+        close,
         addWarningMessage: (
             e: string | Error,
             options?: {
                 closable?: boolean;
                 id?: string;
+                /** The person has to do something: it stays until they close it. */
+                stays?: boolean;
             }
         ): void => {
-            update((messages: WarningMessage[]) => {
-                let message: string;
-                if (e instanceof Error) {
-                    message = e.message;
-                } else {
-                    message = e;
-                }
-
-                const newWarningMessage = {
-                    message,
-                    closable: options?.closable ?? true,
-                    id: options?.id ?? uuid(),
-                };
-                if (
-                    !messages.find(
-                        (errorMessage) =>
-                            errorMessage.message === newWarningMessage.message ||
-                            (errorMessage.id != undefined &&
-                                newWarningMessage.id != undefined &&
-                                errorMessage.id === newWarningMessage.id)
-                    )
-                ) {
-                    messages.push(newWarningMessage);
-
-                    setTimeout(() => {
-                        update((messages: WarningMessage[]) => {
-                            return messages.filter((message) => message.id !== newWarningMessage.id);
-                        });
-                    }, 10000);
-                }
-
-                return messages;
+            change((messages: WarningMessage[]) => {
+                const message = e instanceof Error ? e.message : e;
+                const id = options?.id ?? uuid();
+                const same = messages.find((other) => other.message === message || other.id === id);
+                // Said again: the same warning comes back on the card
+                if (same) return [...messages.filter((other) => other !== same), same];
+                return [...messages, { message, closable: options?.closable ?? true, id, stays: options?.stays }];
             });
         },
     };

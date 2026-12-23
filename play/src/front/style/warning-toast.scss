@@ -1,23 +1,82 @@
+/* One warning card near the top of the screen: under the notch on a phone, under the action bar on a computer. */
 .warning-toast {
-  @apply rounded px-2 py-1 z-20;
-  position: absolute;
-  top: 21%;
-  max-height: clamp(150px, 10vh, 15vh); /*replace @media for small screen*/
-  width: fit-content;
-  max-width: 80%;
-  margin-left: auto;
-  margin-right: auto;
-  left: 0;
-  right: 0;
-  display: grid;
-  text-align: center;
-  pointer-events: auto;
+    position: absolute;
+    top: calc(12px + env(safe-area-inset-top));
+    inset-inline: 0;
+    z-index: 20;
+    margin-inline: auto;
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: fit-content;
+    max-width: min(440px, calc(100% - 24px));
+    min-height: 56px;
+    padding-block: 6px;
+    padding-inline: 16px 6px;
+    border: 1px solid rgb(77 75 103);
+    border-radius: 14px;
+    background-color: rgb(39 39 54 / 0.92);
+    -webkit-backdrop-filter: blur(4px);
+    backdrop-filter: blur(4px);
+    color: white;
+    font-size: 14px;
+    line-height: 1.4;
+    pointer-events: auto;
+}
 
+@screen md {
+    .warning-toast {
+        top: 88px;
+    }
+}
 
-  /* TODO : delete after systemUI import */
-  border-color: rgb(77 75 103 / var(--border-opacity));
-  background-color: rgb(39 39 54 / 0.8);
-  --backdrop-blur: blur(4px);
-  -webkit-backdrop-filter: var(--backdrop-blur) var(--backdrop-brightness) var(--backdrop-contrast) var(--backdrop-grayscale) var(--backdrop-hue-rotate) var(--backdrop-invert) var(--backdrop-opacity) var(--backdrop-saturate) var(--backdrop-sepia);
-  backdrop-filter: var(--backdrop-blur) var(--backdrop-brightness) var(--backdrop-contrast) var(--backdrop-grayscale) var(--backdrop-hue-rotate) var(--backdrop-invert) var(--backdrop-opacity) var(--backdrop-saturate) var(--backdrop-sepia);
+.warning-toast-icon {
+    flex: none;
+    font-size: 18px;
+}
+
+.warning-toast-message {
+    flex: 1;
+    min-width: 0;
+    /* A long one scrolls inside the card instead of covering the map */
+    max-height: 30vh;
+    overflow-y: auto;
+    padding-block: 4px;
+    white-space: pre-line;
+    overflow-wrap: anywhere;
+    text-align: start;
+}
+
+.warning-toast-count {
+    flex: none;
+    padding: 3px 9px;
+    border-radius: 9999px;
+    background: rgba(255, 255, 255, 0.14);
+    font-size: 12px;
+    font-weight: 700;
+}
+
+.warning-toast-close {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 9999px;
+    background: transparent;
+    color: rgba(255, 255, 255, 0.7);
+    cursor: pointer;
+
+    &:hover {
+        background: rgba(255, 255, 255, 0.1);
+        color: white;
+    }
+
+    &:focus-visible {
+        outline: 2px solid #c4b5fd;
+    }
 }
