@@ -45,7 +45,7 @@ jobs:
     # Every case the step below acts on has the label on the PR, or is the label being removed. Anything else
     # would only take a place in the runner queue to decide nothing.
     if: >-
-      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'workflow_dispatch' && inputs.tag == '') ||
       (github.event.pull_request.head.repo.full_name == github.repository &&
       (contains(github.event.pull_request.labels.*.name, 'on-dev') || github.event.label.name == 'on-dev'))
     permissions:
@@ -55,7 +55,6 @@ jobs:
       branch: ${{ steps.decide.outputs.branch }}
       pr: ${{ steps.decide.outputs.pr }}
       mode: ${{ steps.decide.outputs.mode }}
-      tag: ${{ steps.decide.outputs.tag }}
     steps:
       - id: decide
         env:
@@ -67,16 +66,15 @@ jobs:
           PR: ${{ github.event.pull_request.number }}
           HEAD_REF: ${{ github.event.pull_request.head.ref }}
           INPUT_BRANCH: ${{ inputs.branch }}
-          INPUT_TAG: ${{ inputs.tag }}
         run: |
           set -euo pipefail
-          branch=""; pr=""; mode=""; tag=""
+          branch=""; pr=""; mode=""
           # Every GitHub read is a plain assignment, so a failed call fails this step (set -e)
           # instead of being read as "no PR holds the label".
           holders=$(gh pr list --repo "$GITHUB_REPOSITORY" --state open --label "$LABEL" --json number --jq ".[].number")
 
           if [ "$EVENT" = workflow_dispatch ]; then
-            branch="$INPUT_BRANCH"; mode=manual; tag="$INPUT_TAG"
+            branch="$INPUT_BRANCH"; mode=manual
           elif [ "$ACTION" = labeled ] && [ "$EVENT_LABEL" = "$LABEL" ]; then
             branch="$HEAD_REF"; pr="$PR"; mode=pr
             # Single slot: take the label off every other open PR.
@@ -106,16 +104,10 @@ jobs:
             echo "::error::Branch '$branch' would be tagged like a production image; it never goes on dev through this workflow"
             exit 1
           fi
-          # A given tag is only ever a dev branch build: never a production tag.
-          if [ -n "$tag" ] && { ! [[ "$tag" =~ ^[A-Za-z0-9._-]+$ ]] || [[ "$tag" =~ ^(universe|latest)$ ]] || [[ "$tag" =~ ^universe-[0-9a-f]{7}$ ]]; }; then
-            echo "::error::Tag '$tag' is not a dev branch image tag"
-            exit 1
-          fi
           echo "branch=$branch" >> "$GITHUB_OUTPUT"
           echo "pr=$pr" >> "$GITHUB_OUTPUT"
           echo "mode=$mode" >> "$GITHUB_OUTPUT"
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
-          echo "Decision: branch='${branch:-none}' pr='${pr:-none}' mode='${mode:-none}' tag='${tag:-build}'"
+          echo "Decision: branch='${branch:-none}' pr='${pr:-none}' mode='${mode:-none}'"
 
   build:
     needs: decide
@@ -133,15 +125,8 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           BRANCH: ${{ needs.decide.outputs.branch }}
-          GIVEN_TAG: ${{ needs.decide.outputs.tag }}
         run: |
           set -euo pipefail
-          if [ -n "$GIVEN_TAG" ]; then
-            # Images already built (a manual run): the switch checks every image exists.
-            echo "tag=$GIVEN_TAG" >> "$GITHUB_OUTPUT"
-            echo "sha=" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
           if [ "$BRANCH" = "$DEFAULT_BRANCH" ]; then
             # universe-develop images are built on every push to it; use the moving tag.
             echo "tag=$DEFAULT_BRANCH" >> "$GITHUB_OUTPUT"
@@ -199,5 +184,21 @@ jobs:
       pr: ${{ needs.decide.outputs.pr }}
       sha: ${{ needs.build.outputs.sha }}
       mode: ${{ needs.decide.outputs.mode }}
+    secrets:
+      DEV_COOLIFY_TOKEN: ${{ secrets.DEV_COOLIFY_TOKEN }}
+
+  # Images that are already built, named by hand: this one job switches dev to them, without a place in the runner
+  # queue for each of the two jobs above. The switch itself refuses a production tag, and checks that every image
+  # exists before it changes anything.
+  switch-to-tag:
+    if: github.event_name == 'workflow_dispatch' && inputs.tag != ''
+    permissions:
+      contents: read
+      packages: read
+      pull-requests: write
+    uses: ./.github/workflows/dev-server-switch.yml
+    with:
+      tag: ${{ inputs.tag }}
+      mode: manual
     secrets:
       DEV_COOLIFY_TOKEN: ${{ secrets.DEV_COOLIFY_TOKEN }}
