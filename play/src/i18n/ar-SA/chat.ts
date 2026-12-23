@@ -655,6 +655,8 @@ const chat: DeepPartial<Translation["chat"]> = {
             chatPrivate: "دردشتك معه خاصة.",
             neverYours: "لا يحصل أبدًا على Apps أو ملفاتك.",
             leaveAnyTime: "يمكنك المغادرة في أي وقت.",
+            usesYours: "محادثاتك هنا تستهلك رصيدك الخاص من Universe AI، وهو الرصيد نفسه لبقية Bricks لديك.",
+            runnersChange: "يمكن لمن يديرونه تغيير طريقة تصرّفه.",
             join: "انضمام",
             notNow: "ليس الآن",
             share: "مشاركة",

@@ -35,7 +35,7 @@ export type ReplyLimitKind = (typeof REPLY_LIMIT_KINDS)[number];
 /** Who reached it, so the card shows the one button that fits them: Sign in, Ask the maker, or Use my AI key. */
 export const REPLY_ASKERS = ['guest', 'member', 'maker'] as const;
 export type ReplyAsker = (typeof REPLY_ASKERS)[number];
-export type ReplyAllowance = { allowed: true } | { allowed: false; limit: ReplyLimitKind; resetsAt: string; who: ReplyAsker };
+export type ReplyAllowance = { allowed: true } | { allowed: false; limit: ReplyLimitKind; resetsAt: string; who: ReplyAsker; team?: boolean };
 
 export function resolveAdminApiEndpoint(adminApiUrl: string | URL, endpoint: string): string {
     const baseUrl = new URL(adminApiUrl.toString());
@@ -343,6 +343,8 @@ export interface BotAccessAnswer {
     allowed: boolean;
     /** Allowed as someone the Brick is shared with: asked about again every time, so someone removed is out at once. */
     member?: boolean;
+    /** For them, a line to say once: someone changed what the Brick is told to do. */
+    note?: { line: string; at: string };
     code: 'allowed' | 'sign_in_required' | 'not_allowed' | 'no_room_access' | 'unknown_person' | 'shared_chat_id' | 'banned';
     /** A line to show as it is. Null when allowed. */
     reason: string | null;
@@ -1508,6 +1510,7 @@ export class AdminApiService {
         reason: string | null;
         user: { uuid: string; name: string | null; isGuest: boolean } | null;
         member?: boolean;
+        note?: { line: string; at: string };
     }> {
         const denied = (reason: string) => ({ allowed: false, reason, user: null });
         if (!this.isConfigured() || !process.env.BOT_SERVICE_TOKEN) {
@@ -1539,7 +1542,17 @@ export class AdminApiService {
             reason: null,
             user: { uuid: person.uuid, name: typeof person.name === 'string' ? person.name : null, isGuest: false },
             ...(answer.member === true ? { member: true } : {}),
+            ...(typeof answer.note?.line === 'string' && typeof answer.note.at === 'string' ? { note: answer.note } : {}),
         };
+    }
+
+    /** The line about changed instructions was said to this person: Orbit does not give it again. Never throws. */
+    async instructionsTold(botId: string, userId: string, at: string): Promise<void> {
+        try {
+            await this.brickCall('post', `api/bots/${encodeURIComponent(botId)}/instructions-told`, { userId, at });
+        } catch (error) {
+            console.warn('[AdminApiService] Could not note that a line was said:', error instanceof Error ? error.message : error);
+        }
     }
 
     private async brickCall<T>(method: 'get' | 'post' | 'put' | 'patch' | 'delete', path: string, body?: unknown, params?: Record<string, string>, timeoutMs: number = BRICK_CALL_TIMEOUT_MS, extraHeaders?: Record<string, string>): Promise<AxiosResponse<T>> {
@@ -2968,12 +2981,12 @@ export class AdminApiService {
                 input,
                 { headers: { Authorization: `Bearer ${botServiceToken}` }, timeout: 5000 }
             );
-            const body = response.data as Partial<{ allowed: boolean; limit: string; resetsAt: string; who: string }>;
+            const body = response.data as Partial<{ allowed: boolean; limit: string; resetsAt: string; who: string; team: boolean }>;
             if (body?.allowed !== false) return { allowed: true };
             const limit = REPLY_LIMIT_KINDS.find((kind) => kind === body.limit);
             const who = REPLY_ASKERS.find((asker) => asker === body.who);
             if (!limit || !who || typeof body.resetsAt !== 'string' || Number.isNaN(Date.parse(body.resetsAt))) return { allowed: true };
-            return { allowed: false, limit, resetsAt: body.resetsAt, who };
+            return { allowed: false, limit, resetsAt: body.resetsAt, who, ...(body.team === true ? { team: true } : {}) };
         } catch (error) {
             const msg = (axios.isAxiosError(error) && error.response?.status) || (error as Error)?.message || 'Unknown error';
             console.warn(`[AdminApiService] Reply limit check failed, letting the reply through: ${msg}`);

@@ -56,6 +56,11 @@
         <li>{invite.part === "runs" ? t.canRun() : t.canUse()}</li>
         {#if invite.handOver}<li>{t.takeOverComes()}</li>{/if}
         <li>{t.chatPrivate()}</li>
+        <!-- Whose usage it is, and who can change what they are paying for, before they say yes -->
+        {#if !invite.handOver}
+            <li>{t.usesYours()}</li>
+            {#if invite.part !== "runs"}<li>{t.runnersChange()}</li>{/if}
+        {/if}
         <!-- Neither is so for whoever holds it: they can give it Apps, and leave only by handing it on -->
         {#if !invite.handOver}<li>{t.neverYours()}</li>{/if}
     </ul>

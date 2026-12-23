@@ -47,6 +47,11 @@ describe('asking Orbit for a reply allowance', () => {
         expect(asked).toEqual({ url: '/api/bots/bot-1/reply-allowance', auth: 'Bearer service-token', body: ASK });
     });
 
+    it('keeps that it was someone in a shared Brick, for the card', async () => {
+        answer = { status: 200, body: JSON.stringify({ ...NO, team: true }) };
+        expect(await service.checkReplyAllowance('bot-1', ASK)).toEqual({ ...NO, team: true });
+    });
+
     it("passes on Orbit's no with the card's facts", async () => {
         answer = { status: 200, body: JSON.stringify(NO) };
         expect(await service.checkReplyAllowance('bot-1', ASK)).toEqual(NO);

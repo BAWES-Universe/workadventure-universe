@@ -74,6 +74,7 @@ describe("eventProcessorInit", () => {
                 who: "member",
                 botId: "b-1",
                 botName: "Nora",
+                team: false,
             },
         };
         const person = spaceUser("room_7", []);
@@ -102,6 +103,7 @@ describe("eventProcessorInit", () => {
             botVoiceDraft: {
                 botId: "b-1",
                 botName: "Nora",
+                team: false,
                 turnId: "3-1",
                 state: "live",
                 text: "Actually which",
@@ -134,6 +136,7 @@ describe("eventProcessorInit", () => {
             botVoiceStatus: {
                 botId: "b-1",
                 botName: "Nora",
+                team: false,
                 state: "on",
                 followUpSeconds: 0,
                 repliesResetAt: "",
@@ -162,7 +165,10 @@ describe("eventProcessorInit", () => {
         });
     });
     describe("voiceModeChoice", () => {
-        const choice = { $case: "voiceModeChoice" as const, voiceModeChoice: { mode: "type_and_listen", listen: "", stopSpeaking: "" } };
+        const choice = {
+            $case: "voiceModeChoice" as const,
+            voiceModeChoice: { mode: "type_and_listen", listen: "", stopSpeaking: "" },
+        };
         const sender = spaceUser("room_7", []);
 
         it("passes on a choice sent to a bot", () => {

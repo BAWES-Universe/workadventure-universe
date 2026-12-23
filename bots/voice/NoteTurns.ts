@@ -29,7 +29,7 @@ export interface NoteSender {
 }
 
 /** A reply limit that stopped the note before it was heard: the caller shows the usual limit card. */
-export type TurnHeard = HeardNote | { ok: false; reason: 'reply-limit'; allowance: { limit: string; resetsAt: string; who: string } };
+export type TurnHeard = HeardNote | { ok: false; reason: 'reply-limit'; allowance: { limit: string; resetsAt: string; who: string; team?: boolean } };
 
 /** Where a guest's note to the Brick for guests stands. */
 export type GuestNoteTurn =
@@ -580,8 +580,8 @@ function refusal(reservation: Reservation): TurnHeard | null {
     if (!('reason' in reservation)) return null;
     switch (reservation.reason) {
         case 'reply-limit': {
-            const { limit, resetsAt, who } = (reservation as Extract<Reservation, { reason: 'reply-limit' }>).allowance;
-            return { ok: false, reason: 'reply-limit', allowance: { limit, resetsAt, who } };
+            const { limit, resetsAt, who, team } = (reservation as Extract<Reservation, { reason: 'reply-limit' }>).allowance;
+            return { ok: false, reason: 'reply-limit', allowance: { limit, resetsAt, who, ...(team ? { team } : {}) } };
         }
         case 'note-minutes':
             return { ok: false, reason: 'allowance' };

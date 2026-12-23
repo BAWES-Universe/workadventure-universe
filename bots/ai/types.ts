@@ -159,6 +159,8 @@ export interface ReplyLimitReached {
     resetsAt: string;
     /** Which button the card shows: Sign in (guest), Ask the maker (member) or Use my AI key (maker). */
     who: 'guest' | 'member' | 'maker';
+    /** Someone in a Brick a team shares: their replies never run on the holder's key, so the card offers "Ask for more". */
+    team?: boolean;
 }
 
 export interface AIStreamChunk {

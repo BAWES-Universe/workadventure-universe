@@ -41,7 +41,7 @@
         <IconClock class="reply-limit-icon" />
         <div class="flex min-w-0 flex-col gap-0.5">
             <b class="reply-limit-title" dir="auto">
-                {#if kind === "member" || kind === "maker"}
+                {#if kind === "member" || kind === "team" || kind === "maker"}
                     {$LL.chat.replyLimit.titleUniverseAi()}
                 {:else if kind === "guest"}
                     {$LL.chat.replyLimit.titleGuest()}
@@ -52,6 +52,8 @@
             <p class="reply-limit-line m-0" dir="auto">
                 {#if kind === "member"}
                     {$LL.chat.replyLimit.lineMember({ name, time })}
+                {:else if kind === "team"}
+                    {$LL.chat.replyLimit.lineTeam({ name, time })}
                 {:else if kind === "maker"}
                     {$LL.chat.replyLimit.lineMaker({ name, time })}
                 {:else if kind === "guest"}
@@ -62,7 +64,7 @@
             </p>
         </div>
     </div>
-    {#if kind === "member"}
+    {#if kind === "member" || kind === "team"}
         <button
             class="reply-limit-cta"
             class:done={asked}
@@ -73,7 +75,9 @@
             {#if asked}
                 <IconCheck />{$LL.chat.replyLimit.asked()}
             {:else}
-                <IconBell />{$LL.chat.replyLimit.askMaker({ name })}
+                <IconBell />{kind === "team"
+                    ? $LL.chat.replyLimit.askForMore()
+                    : $LL.chat.replyLimit.askMaker({ name })}
             {/if}
         </button>
         {#if askFailed}

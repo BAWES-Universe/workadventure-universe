@@ -1477,6 +1477,7 @@ message BotReplyLimitMessage {
   string who = 3;       // "guest" | "member" | "maker": which button the card shows
   string botId = 4;
   string botName = 5;
+  bool team = 6;        // someone in a Brick a team shares: their replies never run on the holder's key
 }
 
 /**

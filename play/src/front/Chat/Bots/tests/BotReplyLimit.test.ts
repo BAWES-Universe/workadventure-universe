@@ -45,6 +45,12 @@ describe("replyLimitCardKind", () => {
         expect(replyLimitCardKind({ limit: "guests", who: "guest" })).toBe("guest");
     });
 
+    it("never sends someone in a shared Brick to its holder for a key they are not served on", () => {
+        const team = parseBotReplyLimit({ ...LIMIT, who: "member", team: true }, BOT_ID, "Nora")!;
+        expect(replyLimitCardKind(team)).toBe("team");
+        expect(replyLimitCardKind({ limit: "bot", who: "member", team: true })).toBe("bot");
+    });
+
     it("offers nothing but the time at the bot's own limit, whoever reached it", () => {
         expect(replyLimitCardKind({ limit: "bot", who: "maker" })).toBe("bot");
         expect(replyLimitCardKind({ limit: "bot", who: "guest" })).toBe("bot");

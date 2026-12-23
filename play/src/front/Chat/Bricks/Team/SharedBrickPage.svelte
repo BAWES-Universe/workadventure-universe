@@ -140,7 +140,13 @@
                     <label class="bkt-cap" for="bkt-line">{t.lineLabel()}</label>
                     <input id="bkt-line" class="bkt-field" maxlength="300" bind:value={settings.description} />
                     <label class="bkt-cap" for="bkt-inst">{t.instructionsLabel()}</label>
-                    <textarea id="bkt-inst" class="bkt-field" rows="6" bind:value={settings.chatInstructions} />
+                    <textarea
+                        id="bkt-inst"
+                        class="bkt-field"
+                        rows="6"
+                        maxlength="4000"
+                        bind:value={settings.chatInstructions}
+                    />
                     {#if saveFailed}
                         <p class="bkt-note bkt-bad" role="alert">{t.saveFailed()}</p>
                     {:else if saved}

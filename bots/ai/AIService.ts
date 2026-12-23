@@ -1999,8 +1999,8 @@ export class AIService {
                     source: resolved.source,
                 });
                 if (allowance && 'limit' in allowance) {
-                    const { limit, resetsAt, who } = allowance;
-                    yield { content: '', done: true, replyLimit: { limit, resetsAt, who }, metadata: { tokensUsed: 0, latency: Date.now() - startTime } };
+                    const { limit, resetsAt, who, team } = allowance;
+                    yield { content: '', done: true, replyLimit: { limit, resetsAt, who, ...(team ? { team } : {}) }, metadata: { tokensUsed: 0, latency: Date.now() - startTime } };
                     return;
                 }
             }
@@ -2310,7 +2310,8 @@ export class AIService {
                       this.gatePerson(botId, playerId, botClient, spaceName),
                       computerOn,
                       instantListing,
-                      computerOn || (channel === 'dm' && !!botId && playerId !== undefined && this.computerCouldBeOn(botId, playerId))
+                      computerOn || (channel === 'dm' && !!botId && playerId !== undefined && this.computerCouldBeOn(botId, playerId)),
+                      forOthers
                   );
             // The bot's own tools, by name, at the moment an event is made (the list changes as tools are offered or taken away): the only names analytics may carry
             const ownToolNames = (): Set<string> => new Set<string>((tools as Array<{ function?: { name?: string } }>).map((tool) => tool.function?.name ?? '').filter((name) => name && !toolServerMap.has(name) && !isInstantTool(name)));
@@ -4314,7 +4315,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
     /**
      * Build tool definitions for function calling
      */
-    private async buildTools(botId?: string, botClient?: BotClient, adminApiService?: AdminApiService, channel: 'world' | 'dm' = 'world', providerId?: string, asking?: BotAccessPerson, computerOn = false, instant: InstantListing | null = null, fileOffer = false): Promise<{ tools: any[]; toolServerMap: Map<string, ToolServerEntry>; issues: ToolIssue[] | undefined }> {
+    private async buildTools(botId?: string, botClient?: BotClient, adminApiService?: AdminApiService, channel: 'world' | 'dm' = 'world', providerId?: string, asking?: BotAccessPerson, computerOn = false, instant: InstantListing | null = null, fileOffer = false, forOthers = false): Promise<{ tools: any[]; toolServerMap: Map<string, ToolServerEntry>; issues: ToolIssue[] | undefined }> {
         const tools: any[] = [];
         const toolServerMap = new Map<string, ToolServerEntry>();
         // Undefined when the tool servers could not be asked: nothing is known then
@@ -4545,13 +4546,15 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
 
         // Add MCP tools
         if (botId && adminApiService) {
+            // Sorting new tools is a small model call on what the Brick runs on for its owner: never made by someone else's reply
+            const suggester = forOthers ? undefined : this.toolSuggesterFor(providerId, botId);
             try {
                 const mcpResult = await MCPConnector.discoverToolsWithMapping(
                     botId,
                     this.adminApiUrl,
                     adminApiService['adminApiToken'],
                     process.env.BOT_SERVICE_TOKEN || '',
-                    { suggest: this.toolSuggesterFor(providerId, botId) }
+                    { suggest: suggester }
                 );
                 // An Instant App's name is ours (`instant_app_<slug>`): when a tool server has a tool of that very name, the Instant App is the one
                 // offered and the one run, so the definition the model reads and the call that runs always belong together
@@ -4569,7 +4572,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                 }
                 // A ready-made App came along: its actions that are still waiting to be sorted are sorted now, on this Brick's own provider
                 // as its own tools are, without making the reply wait
-                if ([...mcpResult.toolServerMap.values()].some((entry) => appsOf(entry).some((app) => app.readyMade))) void this.appActionSorter.maybeSort(this.toolSuggesterFor(providerId, botId));
+                if ([...mcpResult.toolServerMap.values()].some((entry) => appsOf(entry).some((app) => app.readyMade))) void this.appActionSorter.maybeSort(suggester);
 
                 // Tools this person can't use are not offered to the model (#1656). The call is checked again when it is made.
                 const offered = new Set<string>();
