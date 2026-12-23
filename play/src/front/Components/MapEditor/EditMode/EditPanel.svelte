@@ -78,9 +78,12 @@
         right: 80px;
         width: auto !important;
     }
-    /* A warning card sits where the panel would start: the panel starts under it for as long as the card is up. */
-    :global(body:has(.warning-toast-editing)) :global(.em-phone) .em-panel {
-        top: calc(max(var(--tiles-clear, 0px), env(safe-area-inset-top, 0px)) + 150px);
+    /* A warning card sits where the panel would start: the panel starts under it for as long as the card is up. Not on
+       a phone held sideways, where the card lies on the top bar instead (warning-toast.scss). */
+    @media (min-height: 501px), (max-width: 559px) {
+        :global(body:has(.warning-toast-editing)) :global(.em-phone) .em-panel {
+            top: calc(max(var(--tiles-clear, 0px), env(safe-area-inset-top, 0px)) + 150px);
+        }
     }
     .em-resize {
         position: absolute;

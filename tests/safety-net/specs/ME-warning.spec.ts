@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { expect, isPhone, test } from "../lib/game";
 import { editRoom, module, openEditor, rail } from "../lib/me";
 import { newArea } from "../lib/me-areas";
@@ -13,6 +13,11 @@ async function warn(page: Page): Promise<void> {
         )
     );
     await expect(page.getByTestId("warning-toast")).toBeVisible();
+}
+
+async function box(locator: Locator) {
+    const b = (await locator.boundingBox())!;
+    return { ...b, right: b.x + b.width, bottom: b.y + b.height };
 }
 
 // A tap fails when something else lies over the middle of the button, so each tap below proves the button is free.
@@ -35,6 +40,30 @@ test("ME-093 @local Phone: a warning while editing leaves the panel's buttons an
     await page.locator("#map-editor-right input").first().tap();
     await page.getByTestId("edit-panel-hide").tap();
     await expect(page.getByTestId("edit-panel")).toBeHidden();
+    await page.getByTestId("warning-toast-close").tap();
+    await expect(page.getByTestId("warning-toast")).toBeHidden();
+
+    // The hint at the top, here the Delete tool's, moves down while a card is up.
+    await warn(page);
+    await rail(page, "TrashEditor").tap();
+    const hint = page.getByTestId("edit-delete-hint");
+    await expect
+        .poll(async () => (await box(hint)).y >= (await box(page.getByTestId("warning-toast"))).bottom)
+        .toBe(true);
+
+    // Held sideways there is no height to give away: the card lies on the top bar, between Done and Undo.
+    await rail(page, "EntityEditor").tap();
+    await page.setViewportSize({ width: 780, height: 360 });
+    await expect
+        .poll(async () => {
+            const card = await box(page.getByTestId("warning-toast"));
+            const pill = await box(page.getByTestId("edit-pill"));
+            const done = await box(page.getByTestId("closeMapEditorButton"));
+            const undo = await box(page.getByTestId("edit-undo"));
+            return card.bottom <= pill.bottom + 1 && card.x >= done.right && card.right <= undo.x;
+        })
+        .toBe(true);
+    await page.locator("#map-editor-right input").first().tap();
     await page.getByTestId("warning-toast-close").tap();
     await expect(page.getByTestId("warning-toast")).toBeHidden();
 });

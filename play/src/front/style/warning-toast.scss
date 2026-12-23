@@ -33,8 +33,9 @@
 /* "Editing a room" has its pill (Done, Undo, Redo) along the top, its tool rail down the right and its panel beside
    the rail, in a layer at 100. The card goes over that layer (still under the action bar, 301), and none of those is
    under it: on a computer it is below the panel's header and keeps beside the panel (--editor-panel-width, 92px from the
-   right) as far as its smallest width allows; on a phone it is right under the pill, and the panel starts below it
-   (EditPanel.svelte). The sides are physical: the editor places its own with left and right. */
+   right) as far as its smallest width allows; on a phone it is right under the pill, and the panel and the top hint
+   start below it (EditPanel.svelte, EditMode.svelte), except on a phone held sideways, below. The sides are physical:
+   the editor places its own with left and right. */
 .warning-toast-editing {
     top: calc(var(--tiles-clear, 0px) + 128px);
     left: 14px;
@@ -56,6 +57,24 @@
    the panel leaves for it. */
 .warning-toast-phone.warning-toast-editing .warning-toast-message {
     max-height: calc(3.5em + 4px);
+}
+
+/* A phone held sideways has no height to give away, but the pill's middle is wide: the card lies there, over the
+   "Editing" line and between Done and Undo, and nothing below moves. */
+@media (max-height: 500px) and (min-width: 560px) {
+    .warning-toast-phone.warning-toast-editing {
+        top: calc(max(var(--tiles-clear, 0px), env(safe-area-inset-top, 0px)) + 10px);
+        left: 150px;
+        right: 150px;
+        padding-block: 0;
+    }
+
+    /* The card stays as tall as the pill: a little less of the third line shows, clear of the card's edge. */
+    .warning-toast-phone.warning-toast-editing .warning-toast-message {
+        max-height: 3.4em;
+        margin-bottom: 4px;
+        padding-block: 0;
+    }
 }
 
 /* "Look around the map" on a computer: its hint sits at the top, and its Places panel (360px, 92px from the right)
