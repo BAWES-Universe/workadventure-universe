@@ -6,28 +6,40 @@
      * paying and nothing is required. Universe holds no buyer names, so this is the only way a seller can get back to a buyer.
      * Orbit's public page draws the same.
      */
+    export let saved: () => { contact: string; note: string };
     export let send: (contact: string, note: string) => Promise<boolean>;
 
     let step: "closed" | "open" | "sending" | "sent" | "failed" = "closed";
     let contact = "";
     let note = "";
-    $: empty = !contact.trim() && !note.trim();
+    // The seller was given something: emptying both fields is then a thing to send (it removes it)
+    let given = false;
+    $: empty = !contact.trim() && !note.trim() && !given;
+
+    function open() {
+        ({ contact, note } = saved());
+        given = !!(contact || note);
+        step = "open";
+    }
 
     function submit() {
         if (empty || step === "sending") return;
         step = "sending";
+        // With everything removed there is nothing the seller sees, so no "Sent" line: the form just closes
+        const left = !!(contact.trim() || note.trim());
         send(contact.trim(), note.trim())
-            .then((kept) => (step = kept ? "sent" : "failed"))
+            .then((kept) => (step = !kept ? "failed" : left ? "sent" : "closed"))
             .catch(() => (step = "failed"));
     }
 </script>
 
-{#if step === "closed"}
-    <button type="button" class="pc-btn pc-open" data-testid="artifactReachOpen" on:click={() => (step = "open")}
+{#if step === "closed" || step === "sent"}
+    {#if step === "sent"}
+        <p class="pc-s" role="status" data-testid="artifactReachSent">{$LL.chat.artifacts.reachSent()}</p>
+    {/if}
+    <button type="button" class="pc-btn pc-open" data-testid="artifactReachOpen" on:click={open}
         >{$LL.chat.artifacts.reachOpen()}</button
     >
-{:else if step === "sent"}
-    <p class="pc-s" role="status" data-testid="artifactReachSent">{$LL.chat.artifacts.reachSent()}</p>
 {:else}
     <form class="pc-form" data-testid="artifactReachForm" on:submit|preventDefault={submit}>
         <label class="pc-field">

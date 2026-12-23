@@ -203,6 +203,52 @@ describe("the line under a paying page in the artifact window (the approved mock
         view.$destroy();
     });
 
+    it("shows what was sent again, and sends a contact the buyer cleared as empty", async () => {
+        api.payOnArtifact.mockResolvedValue({ status: "paid", testPayment: false, orderId: "o9", via: "own" });
+        const { say, target, view } = await mount();
+        await say({ universe: "use-app", app: "examplepay", request: "load1", session: "s1", restore: true });
+        const byId = (id: string) => target.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+        const type = async (id: string, value: string) => {
+            const input = byId(id) as HTMLInputElement;
+            input.value = value;
+            input.dispatchEvent(new Event("input"));
+            await settle();
+        };
+        const open = async () => {
+            byId("artifactReachOpen")?.click();
+            await settle();
+        };
+        const send = async () => {
+            byId("artifactReachSend")?.click();
+            await settle();
+        };
+        await open();
+        await type("artifactReachContact", "dana@example.com");
+        await type("artifactReachNote", "Ring twice");
+        api.payOnArtifact.mockResolvedValue({ saved: true });
+        await send();
+
+        await open();
+        expect((byId("artifactReachContact") as HTMLInputElement).value).toBe("dana@example.com");
+        await type("artifactReachContact", "");
+        await send();
+        expect(api.payOnArtifact).toHaveBeenLastCalledWith("a1", undefined, {
+            reach: { contact: "", note: "Ring twice" },
+            recoveryCode: expect.any(String),
+        });
+
+        // The last thing left is cleared too: it can still be sent, and nothing then says "Sent"
+        await open();
+        await type("artifactReachNote", "");
+        await send();
+        expect(api.payOnArtifact).toHaveBeenLastCalledWith("a1", undefined, {
+            reach: { note: "" },
+            recoveryCode: expect.any(String),
+        });
+        expect(byId("artifactReachSent")).toBeNull();
+        view.$destroy();
+    });
+
     it("o1, o2: a guest who paid is given the receipt link to keep (the code in its fragment) and told once it is copied", async () => {
         api.payOnArtifact
             .mockResolvedValueOnce({ orderId: "o1", checkoutUrl: "https://checkout.examplepay.com/c1", app: "Example" })
