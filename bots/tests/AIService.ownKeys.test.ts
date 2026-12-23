@@ -110,6 +110,28 @@ describe("AIService – finding a bot's AI by bot id", () => {
     const reply = (service: any, ref: string, botId = "bot-1") =>
         drain(service.generateBotResponseStream(botId, 42, "hello", "You are a bot.", ref, "space-1", ""));
 
+    describe("a Brick and its computer, with people nearby (23 Dec: it said it had none and made a pretend one)", () => {
+        const said = () => JSON.stringify(mockGenerateStream.mock.calls.at(-1));
+        const inBubble = (service: any) => drain(service.generateBotResponseStream("bot-1", 42, "wake up your computer", "You are a bot.", "deepseek-flash", "space-1", ""));
+
+        it("a Brick is told its computer is for direct messages, and never to say it has none", async () => {
+            const { admin, memory } = buildMocks();
+            mockGenerateStream.mockImplementation(answer);
+            const service = new AIService(memory, admin, "http://admin.local");
+            service.noteRoomBrick("bot-1", { ownerUuid: "test-uuid", ownerName: "Alice", roomUrl: "https://play.example/_/a/b.json" });
+            await inBubble(service);
+            expect(said()).toContain("**YOUR COMPUTER:**");
+            expect(said()).toContain("Never say you have no computer");
+        });
+
+        it("a bot that is no Brick is told nothing of a computer", async () => {
+            const { admin, memory } = buildMocks();
+            mockGenerateStream.mockImplementation(answer);
+            await inBubble(new AIService(memory, admin, "http://admin.local"));
+            expect(said()).not.toContain("**YOUR COMPUTER:**");
+        });
+    });
+
     describe("a server provider is untouched", () => {
         it.each(["deepseek-flash", "lmstudio-local", "any-id-at-all"])("%s is fetched by provider id and Orbit is never asked by bot", async (ref) => {
             const { admin, memory } = buildMocks();

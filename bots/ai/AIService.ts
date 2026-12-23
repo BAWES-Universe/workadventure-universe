@@ -184,6 +184,7 @@ import { CANCEL_JOB_TOOL, COMPUTER_JOBS_TOOL, JOB_FIRST_TOOL, PAUSE_JOB_TOOL, RE
 import { acceptedOfferArgs, askBeforeNewJob, blockedComputerCall, computerRequest, NEW_JOB_ASK_NOTE, NEW_JOB_CARD_NOTE, newJobAskSaid, settleCarryOn, READ_ONLY_NOTE, unavailableForRequest, type ComputerRequest } from './ComputerRequest';
 import { asksToTryAgain, offersTryAgain, tryAgainNote, type RetryJob } from './ComputerTryAgain';
 import { NO_COMPUTER_NOTE, computerJobsNote, type ComputerJobsNow } from './ComputerJobsNow';
+import { COMPUTER_LOOK_TOOL, LOOK_FAILED_NOTE, NEARBY_COMPUTER_NOTE, computerLookAsk, computerLookDefinition, formatComputerLook } from './ComputerLook';
 import { COMPUTER_TOOL, ConfirmationQueue, computerToolDefinitions, computerToolsNote, forgetSettledStarts, isComputerTool, reviewAppSteps, runComputerTool, withReviewNote, type AppStepReview } from './ComputerTools';
 import { pretendRunnerOn, runPretendJob } from './ComputerPretendRunner';
 import { OFFER_FILE_TOOL, offerFileToolDefinition, runOfferFileTool } from './ComputerFileJob';
@@ -2307,6 +2308,8 @@ export class AIService {
                     // Any bot, in a direct message: what it remembers about the person, and forgetting it (#2003)
                     channel === 'dm' && this.memoryToolsOn(botId, botClient) ? memoryToolsNote() : '',
                     computerOn ? computerToolsNote() : '',
+                    // With people nearby the computer is not looked at or used, and a Brick there must not say it has none (23 Dec)
+                    channel === 'world' && botId && (this.knownBricks.has(botId) || this.roomBricks.has(botId)) ? NEARBY_COMPUTER_NOTE : '',
                     computerOn && computerTurn.readOnly && !computerTurn.requestedArtifact ? READ_ONLY_NOTE : '',
                     computerTurn.offer ? 'They accepted your last offer for a new computer job. Call use_computer without try_again for that task only.' : '',
                     // What is on its computer right now, and what ended lately, read fresh with this message: it never claims a job that is not there (the Brick chat audit, 26 Nov)
@@ -2371,7 +2374,7 @@ export class AIService {
                 for (const [name, entry] of [...toolServerMap]) if (!sharedForOthers(entry)) toolServerMap.delete(name);
             }
             const canOffer = (name: string) => !brickChat || toolServerMap.has(name) || !unavailableForRequest(computerTurn, name, !!turnMemory?.computerRetry);
-            const canAnnounce = (name: string) => canOffer(name) && (!brickChat || toolServerMap.has(name) || !computerTurn.readOnly || !isComputerTool(name) || name === COMPUTER_JOBS_TOOL);
+            const canAnnounce = (name: string) => canOffer(name) && (!brickChat || toolServerMap.has(name) || !computerTurn.readOnly || !isComputerTool(name) || name === COMPUTER_JOBS_TOOL || name === COMPUTER_LOOK_TOOL);
             if (brickChat && (computerTurn.control || computerTurn.rejected || computerTurn.readOnly || computerTurn.carriesOn || computerTurn.conditionalControl || computerTurn.destination || computerTurn.assent || computerTurn.decline)) {
                 for (let at = tools.length - 1; at >= 0; at--) {
                     if (!canOffer(tools[at]?.function?.name ?? '')) tools.splice(at, 1);
@@ -4627,7 +4630,7 @@ ${toolsOffClosing()}`;
         if (channel === 'dm' && this.memoryToolsOn(botId, botClient)) tools.push(...memoryToolDefinitions());
         // Tool: a job on the Brick's own computer (game #2000), the last way after an answer and an app. Only when it is on for its owner.
         // With it, Brick's controls of those jobs: see them, pause, carry on, do first, cancel one, stop, pass words on (computers full plan, piece 5)
-        if (channel === 'dm' && computerOn && !botClient) tools.push(...computerToolDefinitions(), ...computerControlToolDefinitions());
+        if (channel === 'dm' && computerOn && !botClient) tools.push(...computerToolDefinitions(), ...computerControlToolDefinitions(), computerLookDefinition());
         // Tool: ask the owner, with a card, whether to use the computer on a file they sent (file reading, steps 6 and 7). Offered when the computer is on, and when it could be turned on (the card then says it is off)
         if (channel === 'dm' && fileOffer && !botClient && this.approvals) tools.push(offerFileToolDefinition());
         // Tools: Instant Apps, exactly the list Orbit gave for this Brick. Owner only, in their Brick's direct messages.
@@ -5301,6 +5304,15 @@ ${toolsOffClosing()}`;
         // What the bar says may change with a card's answer: read it fresh next time
         this.computerOnCache.delete(`${botId}|${userId}`);
         return result;
+    }
+
+    /** The Brick looks at its own computer for the person in this direct message. Orbit checks the owner. */
+    private async runComputerLookCall(args: Record<string, unknown>, where: { adminApiService?: AdminApiService; botId?: string; playerId?: number }): Promise<Record<string, unknown>> {
+        const admin = where.adminApiService ?? this.adminApiService;
+        const memory = where.botId && where.playerId !== undefined ? this.conversationMemory?.getMemory(where.botId, where.playerId) : undefined;
+        if (!admin?.computerLook || !where.botId || !memory?.userUuid || !this.ownBricks.has(where.botId)) return { note: LOOK_FAILED_NOTE };
+        const look = await admin.computerLook(where.botId, memory.userUuid, computerLookAsk(args), typeof memory.isGuest === 'boolean' ? memory.isGuest : undefined);
+        return look ?? { note: LOOK_FAILED_NOTE };
     }
 
     /** Runs one of Brick's controls of its computer jobs for the person in this direct message. Orbit checks the owner and the job, as for a start. */
@@ -6672,6 +6684,10 @@ ${toolsOffClosing()}`;
                     case STOP_COMPUTER_TOOL:
                     case TELL_JOB_TOOL:
                         result = await this.runComputerControlCall(toolCall.name, typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : toolCall.arguments || {}, { adminApiService, botId, playerId });
+                        break;
+
+                    case COMPUTER_LOOK_TOOL:
+                        result = await this.runComputerLookCall(typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : toolCall.arguments || {}, { adminApiService, botId, playerId });
                         break;
 
                     case SHOW_CARDS_TOOL:
@@ -8059,6 +8075,7 @@ ${toolsOffClosing()}`;
             return formatArtifactResult(r.name, r.result);
         }
         if (isMakeFileTool(r.name) && r.result && typeof r.result === 'object' && !fromToolServer) return formatMakeFileResult(r.result);
+        if (r.name === COMPUTER_LOOK_TOOL && !fromToolServer && r.result && typeof r.result === 'object') return formatComputerLook(r.result);
         // The file tools ran (Orbit keeps files here), not an MCP tool of the same name
         if (isFileTool(r.name) && r.result && this.keepsFiles(botId)) {
             return formatFileResult(r.name, r.result);

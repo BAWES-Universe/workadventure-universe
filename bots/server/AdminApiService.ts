@@ -18,6 +18,7 @@ import { computerReportOf, type ComputerReport, type UndeliverableWhy } from './
 import { dueRunOf, failedNoticeOf, heldNoticeOf, type DueRun, type FailedNotice, type HeldNotice, type ReportAnswer, type RunCheck, type RunReport } from './BrickRunner';
 import { retryJobOf, type RetryJob } from '../ai/ComputerTryAgain';
 import { computerJobsNowOf, type ComputerJobsNow } from '../ai/ComputerJobsNow';
+import type { ComputerLookAsk } from '../ai/ComputerLook';
 
 // Optional Sentry integration (uncomment if @sentry/node is installed)
 // import * as Sentry from '@sentry/node';
@@ -591,6 +592,8 @@ export type GuestBrickAllowance =
     | { allowed: false; limit: 'guest' | 'universe'; resetsAt: string };
 
 const BRICK_CALL_TIMEOUT_MS = 8_000;
+/** A look at a Brick's computer may ask the computer itself, twice for the overview (Orbit ends each on the machine at 15 seconds). */
+const COMPUTER_LOOK_TIMEOUT_MS = 30_000;
 /** Ending a computer job: Orbit hands its files over before it answers, which can take up to about four minutes. */
 const COMPUTER_FINISH_TIMEOUT_MS = 6 * 60_000;
 /**
@@ -2061,6 +2064,26 @@ export class AdminApiService {
         } catch (error) {
             console.warn("[AdminApiService] Could not read a Brick's computer:", error instanceof Error ? error.message : error);
             return { on: false, retry: null, available: false, jobs: null, read: false };
+        }
+    }
+
+    /**
+     * The Brick looks at its own computer for its owner (ai/ComputerLook): what Orbit sees on it now, or kept from its last job. Read only; Orbit answers `{ mine: false }`
+     * to anyone but the owner. Null when Orbit cannot be asked (an Orbit without this answers 404).
+     */
+    async computerLook(viaBotId: string, userId: string, ask: ComputerLookAsk, isGuest?: boolean): Promise<Record<string, unknown> | null> {
+        try {
+            const params: Record<string, string> = { userId, view: ask.view };
+            if (isGuest !== undefined) params.isGuest = String(isGuest);
+            if (ask.path) params.path = ask.path;
+            if (ask.query) params.query = ask.query;
+            if (ask.offset) params.offset = String(ask.offset);
+            // Longer than other reads: the computer itself may be asked
+            const response = await this.brickCall<Record<string, unknown>>('get', `api/bots/${encodeURIComponent(viaBotId)}/computer-look`, undefined, params, COMPUTER_LOOK_TIMEOUT_MS);
+            return response.data && typeof response.data === 'object' ? response.data : null;
+        } catch (error) {
+            console.warn("[AdminApiService] Could not look at a Brick's computer:", error instanceof Error ? error.message : error);
+            return null;
         }
     }
 
