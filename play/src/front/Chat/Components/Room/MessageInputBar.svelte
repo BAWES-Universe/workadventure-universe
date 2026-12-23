@@ -434,6 +434,8 @@
                             failures
                         );
                         reportUploadFailure([...failures.values()], failedIds.length);
+                        // The files left to send again keep their reply
+                        if (!destroyed) giveReplyBack(reply, sentAt);
                         // Don't return — still send text and successful uploads below
                     } else {
                         // All succeeded — clear and send messages
@@ -522,8 +524,11 @@
                         new Map(pendingFiles.map(({ id }) => [id, failure]))
                     );
                     reportUploadFailure(failures, pendingFiles.length);
-                    if (!messageToSend.trim() && isSendDestinationOpen(destination))
-                        giveReplyBack(reply ?? unshown, sentAt);
+                    if (isSendDestinationOpen(destination)) {
+                        if (!messageToSend.trim()) giveReplyBack(reply ?? unshown, sentAt);
+                        // The words go on below with the reply, and the files left in the box keep it too
+                        else if (!destroyed) giveReplyBack(reply, sentAt);
+                    }
                     // Don't return — still send text message below
                 } finally {
                     isUploading = false;

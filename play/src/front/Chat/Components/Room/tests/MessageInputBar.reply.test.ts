@@ -47,6 +47,7 @@ import { setLocale } from "../../../../../i18n/i18n-svelte";
 import { MatrixChatRoom } from "../../../Connection/Matrix/MatrixChatRoom";
 import { ProximityChatRoom } from "../../../Connection/Proximity/ProximityChatRoom";
 import { leaveChat } from "../../../ChatBack";
+import { composerDraftStore } from "../../../Stores/ComposerDraftStore";
 import { selectedChatMessageToReply } from "../../../Stores/ChatStore";
 import DropPickedReply from "../DropPickedReply.svelte";
 import MessageInputBar from "../MessageInputBar.svelte";
@@ -155,6 +156,7 @@ describe("a reply picked in one chat, when another chat is opened", () => {
     });
     beforeEach(() => {
         drafts.clear();
+        composerDraftStore.clear("proximity");
         selectedChatMessageToReply.set(null);
     });
     afterEach(() => {
@@ -587,6 +589,41 @@ describe("a reply picked in one chat, when another chat is opened", () => {
 
         expect(quoted).toEqual([one]);
         expect(replyShown(second.target)).toBeUndefined();
+    });
+
+    it.each([
+        ["some files fail", "", [true, false]],
+        ["every file fails and the words go", "look at this", [false, false]],
+    ])("keeps the reply for the nearby files left to send again when %s", async (_, words, results) => {
+        vi.spyOn(console, "error").mockImplementation(() => {});
+        for (const goes of results) {
+            upload.uploadToUploader.mockImplementationOnce((file) =>
+                goes
+                    ? Promise.resolve({ location: "https://files.test/x", name: file.name, type: "text/plain" })
+                    : Promise.reject(new Error("no"))
+            );
+        }
+        composerDraftStore.save("proximity", { message: words, replyingToMessageId: null, spaceGeneration: 1 });
+        const one = message("$near");
+        const box = await openBox(nearbyChat(one));
+        selectedChatMessageToReply.set(one);
+        await settle();
+        vi.stubGlobal(
+            "DataTransfer",
+            class {
+                files: File[] = [];
+                items = { add: (file: File) => this.files.push(file) };
+            }
+        );
+        const picked = ["a.txt", "b.txt"].map((name) => new File(["x"], name));
+        box.box.handleFiles(new CustomEvent("files", { detail: picked as unknown as FileList }));
+        await settle();
+
+        box.target.querySelector<HTMLButtonElement>('[data-testid="sendMessageButton"]')?.click();
+        await settle();
+
+        expect(box.target.querySelector('[title="b.txt"]')).not.toBeNull();
+        expect(replyShown(box.target)).toContain("words of $near");
     });
 
     it("does not leave a sent file's reply in the draft of a chat left during the upload", async () => {
