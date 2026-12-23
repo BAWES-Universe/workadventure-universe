@@ -105,7 +105,9 @@ describe("Private usage recovery", () => {
             expect(actions.openAppsPage).not.toHaveBeenCalled();
             button("Connect my own").click();
             await vi.waitFor(() =>
-                expect(actions.openAppsPage).toHaveBeenCalledWith(product === "apps" ? {} : { search: "search" })
+                expect(actions.openAppsPage).toHaveBeenCalledWith(
+                    product === "apps" ? { own: true } : { search: "search" }
+                )
             );
             expect(actions.askForAppUsage).not.toHaveBeenCalled();
         }

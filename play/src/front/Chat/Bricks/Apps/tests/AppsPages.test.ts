@@ -130,6 +130,7 @@ import { setLocale } from "../../../../../i18n/i18n-svelte";
 import AddManagerSheet from "../AddManagerSheet.svelte";
 import AppPage from "../AppPage.svelte";
 import AppsPage from "../AppsPage.svelte";
+import { appsOwnStart } from "../AppsSearch";
 import { appBrickStart, requestAppBrick, requestAppPage, takeAppBrickStart } from "../AppLink";
 import { forgetMyApps } from "../AppsStore";
 import GitHubWaitingSheet from "../GitHubWaitingSheet.svelte";
@@ -468,6 +469,17 @@ describe("the Apps pages (#2001)", () => {
             expect(byId("addAppSheet")).toBeNull();
             expect(game.getMyApp).toHaveBeenCalledWith("zapier");
             expect(byId("appPage")).not.toBeNull();
+        });
+
+        it("leads with Add a custom App when opened from a run-out notice, and only then", async () => {
+            page = new AppsPage({ target, props: { onBack: () => {} } });
+            await settle();
+            expect(byId("appsOwnFirst")).toBeNull();
+            appsOwnStart.set(true);
+            await settle();
+            expect(words(byId("appsOwnFirst"))).toContain("Add a custom App");
+            await click("appsOwnFirst");
+            expect(byId("addAppSheet")).not.toBeNull();
         });
 
         it("says so when no Brick uses an app yet, and when its sign-in ended", async () => {

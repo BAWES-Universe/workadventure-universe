@@ -32,7 +32,7 @@
         }
         try {
             const { openAppsPage } = await import("./Apps/OpenApps");
-            openAppsPage(search ? { search: "search" } : {});
+            openAppsPage(search ? { search: "search" } : { own: true });
         } catch {
             failedToOpen = true;
         }
