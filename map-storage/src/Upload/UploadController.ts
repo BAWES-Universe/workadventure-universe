@@ -32,6 +32,7 @@ import { overlayWam } from "../Services/WamMerge";
 import { _axios } from "../Services/axiosInstance";
 import type { FileSystemInterface } from "./FileSystemInterface";
 import { FileNotFoundError } from "./FileNotFoundError";
+import { RECOVERY_COPY } from "./RecoveryCopy";
 
 const limit = pLimit(10);
 
@@ -239,6 +240,10 @@ export class UploadController {
                             );
                             const wamUrl = `${req.protocol}://${req.hostname}${directory}/${zipEntry.path}`;
                             wamToPurge.push(wamUrl);
+                        } else if (RECOVERY_COPY.test(key)) {
+                            // A kept copy can be the only one of an edit: a ZIP can put a missing one back, never
+                            // change one.
+                            promises.push(this.restoreRecoveryCopy(key, zipEntry));
                         } else {
                             promises.push(this.fileSystem.writeFile(zipEntry, key));
                             if (
@@ -433,6 +438,10 @@ export class UploadController {
                     });
             }
         );
+    }
+
+    private async restoreRecoveryCopy(key: string, zipEntry: unzipper.File): Promise<void> {
+        await this.fileSystem.writeStringAsFileIfAbsent(key, (await zipEntry.buffer()).toString("utf-8"));
     }
 
     private async writeWamReplacement(key: string, content: string): Promise<void> {

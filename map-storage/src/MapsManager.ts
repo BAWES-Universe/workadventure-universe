@@ -289,7 +289,7 @@ class MapsManager {
             .waitForLock(key, async () => {
                 if (this.getGameMap(key) !== map) return;
                 const version: FileVersion = {};
-                const stored = await fileSystem.readFileAsString(key, version);
+                const stored = await fileSystem.readFileAsString(key, version, true);
                 await this.syncWithStore(key, stored, version);
             })
             .catch((error) => {
@@ -324,7 +324,7 @@ class MapsManager {
         const map = this.getGameMap(key);
         const source = map && this.persisted.get(map);
         if (!map || !source) return;
-        const seen = fingerprint(await fileSystem.readFileAsString(key));
+        const seen = fingerprint(await fileSystem.readFileAsString(key, undefined, true));
         if (seen === source.file && !this.pendingPatches.has(map)) return;
         await editionLocks.waitForLock(key, async () => {
             const live = this.getGameMap(key);
@@ -334,7 +334,7 @@ class MapsManager {
             const from = this.persisted.get(live);
             if (from?.pending && !("etag" in from.version)) throw new Error("Save unconfirmed: " + key);
             const version: FileVersion = {};
-            const stored = await fileSystem.readFileAsString(key, version);
+            const stored = await fileSystem.readFileAsString(key, version, true);
             await this.syncWithStore(key, stored, version);
         });
     }

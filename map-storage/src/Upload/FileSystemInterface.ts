@@ -24,7 +24,11 @@ export interface FileSystemInterface {
 
     serveStaticFile(virtualPath: string, res: Response, next: NextFunction): void;
 
-    readFileAsString(virtualPath: string, version?: FileVersion): Promise<string>;
+    /**
+     * With readOnly, nothing is written to tell a missing file from a refused one: a refusal is thrown as it is.
+     * For reads that anyone's request can start.
+     */
+    readFileAsString(virtualPath: string, version?: FileVersion, readOnly?: boolean): Promise<string>;
 
     listFiles(virtualDirectory: string, extension?: string): Promise<string[]>;
 

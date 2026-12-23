@@ -221,6 +221,7 @@ describe("GameRoom after a map-storage restart", () => {
     it("gives a joiner the object sounds as they are after the area rules are read", async () => {
         const id = roomId + "-join-sounds";
         vi.spyOn(adminApi, "fetchMapDetails").mockResolvedValue(restored);
+        vi.spyOn(mapFetcher, "fetchMap").mockResolvedValue(tmj);
         vi.spyOn(mapFetcher, "fetchWamFile").mockResolvedValue(wam);
         const room = await socketManager.getOrCreateRoom(id);
         const sound = { entityId: "radio", propertyId: "sound" };
@@ -244,6 +245,7 @@ describe("GameRoom after a map-storage restart", () => {
     it("stops reading for a join when the area rules keep changing, refusing until a broadcast says", async () => {
         const id = roomId + "-join-busy";
         vi.spyOn(adminApi, "fetchMapDetails").mockResolvedValue(restored);
+        vi.spyOn(mapFetcher, "fetchMap").mockResolvedValue(tmj);
         vi.spyOn(mapFetcher, "fetchWamFile").mockResolvedValue(wam);
         const room = await socketManager.getOrCreateRoom(id);
         let version = 0;

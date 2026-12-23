@@ -435,7 +435,7 @@ export class S3FileSystem implements FileSystemInterface {
             });
     }
 
-    async readFileAsString(virtualPath: string, version?: FileVersion): Promise<string> {
+    async readFileAsString(virtualPath: string, version?: FileVersion, readOnly?: boolean): Promise<string> {
         try {
             const file = await this.s3.getObject({ Bucket: this.bucketName, Key: virtualPath });
 
@@ -446,7 +446,7 @@ export class S3FileSystem implements FileSystemInterface {
             if (version && this.ifMatch) version.etag = file.ETag;
             return file.Body.transformToString("utf-8");
         } catch (e) {
-            if (e instanceof NoSuchKey || (await this.confirmsMissing(e))) {
+            if (e instanceof NoSuchKey || (!(readOnly && statusOf(e) === 403) && (await this.confirmsMissing(e)))) {
                 throw new FileNotFoundError((e as Error).message, {
                     cause: e as Error,
                 });

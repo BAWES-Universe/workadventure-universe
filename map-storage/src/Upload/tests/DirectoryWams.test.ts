@@ -104,6 +104,30 @@ describe("folder changes and unsaved edits", () => {
     });
     /* eslint-enable no-await-in-loop */
 
+    it("never changes a recovery copy from a ZIP, and puts a missing one back", async () => {
+        const [kept, missing] = ["unsaved", "replaced"].map(
+            (reason) => `rooms/a/map.wam.${reason}-${"0".repeat(64)}.bak`
+        );
+        await disk.writeStringAsFile(kept, "the kept edit");
+        const chunks: Buffer[] = [];
+        const archive = archiver("zip");
+        archive.on("data", (chunk: Buffer) => chunks.push(chunk));
+        const finished = once(archive, "end");
+        archive.append("other bytes", { name: path.basename(kept) });
+        archive.append("a copy from a download", { name: path.basename(missing) });
+        await archive.finalize();
+        await finished;
+        const body = new FormData();
+        body.append("directory", "rooms/a");
+        body.append("file", new Blob([Buffer.concat(chunks)]), "rooms.zip");
+
+        const upload = await fetch(url + "/upload", { method: "POST", body });
+
+        expect(upload.status).toBe(200);
+        expect(await disk.readFileAsString(kept)).toBe("the kept edit");
+        expect(await disk.readFileAsString(missing)).toBe("a copy from a download");
+    });
+
     async function edit(name: string) {
         await disk.writeStringAsFile(name, blank);
         const map = await mapsManager.getOrLoadGameMap(name);

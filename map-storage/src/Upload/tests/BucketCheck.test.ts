@@ -3,8 +3,10 @@ import type { Server } from "node:http";
 import { S3, S3ServiceException } from "@aws-sdk/client-s3";
 import express from "express";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { fileSystem } from "../../fileSystem";
+import { mapsManager } from "../../MapsManager";
 import { FileNotFoundError } from "../FileNotFoundError";
-import type { FileVersion } from "../FileSystemInterface";
+import type { FileSystemInterface, FileVersion } from "../FileSystemInterface";
 import { S3FileSystem } from "../S3FileSystem";
 
 vi.hoisted(() => {
@@ -162,6 +164,43 @@ describe("the startup bucket check", () => {
         await expect(files.isFile("map.wam")).rejects.toMatchObject({ name: "Forbidden" });
         await expect(files.readFileAsString("map.wam")).rejects.toMatchObject({ name: "Forbidden" });
     });
+
+    it.each(["confirmation", "refresh"])(
+        "writes nothing to the bucket when a resident map's %s is refused",
+        async (check) => {
+            const files = await bucket("403 if missing");
+            await files.checkBucket();
+            const blank = { version: "2.0.0", mapUrl: "./map.tmj", areas: [], entities: {}, entityCollections: [] };
+            vi.spyOn(fileSystem as FileSystemInterface, "readFileAsString")
+                .mockImplementation(files.readFileAsString.bind(files))
+                .mockImplementationOnce((_key, version) => {
+                    if (version) version.etag = '"current"';
+                    return Promise.resolve(JSON.stringify(blank));
+                });
+            vi.spyOn(console, "info").mockImplementation(() => undefined);
+            await mapsManager.getOrLoadGameMap("gone.wam");
+            const before = puts.length;
+            try {
+                if (check === "confirmation") {
+                    await expect(mapsManager.confirmWithStore("gone.wam")).rejects.toMatchObject({
+                        $metadata: { httpStatusCode: 403 },
+                    });
+                } else {
+                    vi.spyOn(Date, "now").mockReturnValue(Date.now() + 60_000);
+                    mapsManager.refreshFromStore("gone.wam");
+                    await vi.waitFor(() =>
+                        expect(console.error).toHaveBeenCalledWith(
+                            "Could not check gone.wam for changes",
+                            expect.anything()
+                        )
+                    );
+                }
+                expect(puts).toHaveLength(before);
+            } finally {
+                mapsManager.clearAfterUpload("gone.wam");
+            }
+        }
+    );
 
     it("reads 403 as missing when that is how the bucket answers for a missing key", async () => {
         const files = await bucket("403 if missing");
