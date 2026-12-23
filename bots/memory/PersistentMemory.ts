@@ -753,13 +753,17 @@ export class PersistentMemory extends ConversationMemory {
             const base = freshest.lastUpdated > (snapshot?.lastUpdated || 0) ? freshest : snapshot!;
             // A copy, so neither the cached snapshot nor another chat changes with what follows
             loadedMemory = this.cloneMemory(base);
+            // Someone a Brick is shared with keeps their own limits from chat to chat, so no line their replies read is cut here
+            const theirs = base.replyLimits ?? [...others, snapshot].find((one) => one?.replyLimits)?.replyLimits;
+            if (theirs) loadedMemory.replyLimits = theirs;
+            const keep = Math.max(this.historyLimit(botId, playerId), theirs?.messages ?? 0);
             // Lines from every chat of this person (and the snapshot), so none is lost when they have several
             for (const source of [snapshot, ...others]) {
                 if (!source || source === base) continue;
                 loadedMemory.conversationHistory = PersistentMemory.mergeHistories(
                     loadedMemory.conversationHistory,
                     source.conversationHistory ?? [],
-                    this.historyLimit(botId, playerId)
+                    keep
                 );
             }
         }
@@ -874,7 +878,7 @@ export class PersistentMemory extends ConversationMemory {
                     existingOrNew.conversationHistory = PersistentMemory.mergeHistories(
                         existingOrNew.conversationHistory,
                         loadedMemory.conversationHistory ?? [],
-                        Math.max(this.historyLimit(botId, playerId), existingOrNew.maxHistorySize || 0)
+                        Math.max(this.historyLimit(botId, playerId), existingOrNew.maxHistorySize || 0, loadedMemory.replyLimits?.messages ?? 0)
                     );
                 }
             } else {

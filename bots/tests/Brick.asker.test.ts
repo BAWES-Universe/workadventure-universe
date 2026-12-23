@@ -159,6 +159,25 @@ describe("a Brick's reply is asked about by who it is for, wherever this server 
         expect(owner.memory.setHistoryWindow).toHaveBeenCalledWith("brick-1", 200);
     });
 
+    it("a teammate's first reply reads the history their own limits give, and a file before it is read on them too", async () => {
+        const limits = { replyTokens: 16000, steps: 2, continuations: 1, messages: 200, readChars: 90000, waitSeconds: 120, artifactBytes: 1048576, artifactVersions: 0, artifactSaveSeconds: 60, guard: true };
+        const { admin, memory } = build(OTHER, () => served({ forOthers: true, member: { part: "uses" }, limits }));
+        const chat: any = { userUuid: OTHER, dmRoomId: "!dm:matrix.test" };
+        memory.getMemory.mockImplementation(() => chat);
+        memory.windowFor = vi.fn(() => chat.replyLimits?.messages ?? 20);
+        memory.getConversationContext = vi.fn(() => (chat.replyLimits ? "HISTORY-OF-200" : "HISTORY-OF-20"));
+        const service = openToolGate(new AIService(memory, admin, "http://admin.local"));
+        service.noteBrick("brick-1", ownersBrick);
+        await drain(service.generateBotResponseStream("brick-1", 42, "hello", "You are a bot.", "universe-ai", "!dm:matrix.test", "HISTORY-OF-20", undefined, undefined, undefined, undefined, "dm"));
+        const sent = JSON.stringify(mockGenerateStream.mock.calls[0]);
+        expect(sent).toContain("HISTORY-OF-200");
+        expect(sent).not.toContain("HISTORY-OF-20\"");
+
+        delete chat.replyLimits;
+        await service.readyReplyLimits("brick-1", 42, "universe-ai", "dm");
+        expect(service.readCharsFor("brick-1", 42)).toBe(90000);
+    });
+
     it("a person this server cannot name is asked about as 'unknown', and is never taken for the owner", async () => {
         const { admin, memory } = build(undefined, () => served({ forOthers: true }));
         const service = openToolGate(new AIService(memory, admin, "http://admin.local"));

@@ -588,6 +588,7 @@ export class DmReplyService extends BaseBehavior {
         const [primary, ...gallery] = attachments;
         if (primary) {
             const galleryUrls = gallery.map((a) => a.url);
+            await this.aiService?.readyReplyLimits?.(botId, playerId, config.aiProviderRef, 'dm');
             augmented = await this.formatParsedAttachment(text, primary.url, primary.mimeType, primary.mediaType, galleryUrls, botId, read, this.aiService?.readCharsFor(botId, playerId));
             images = await this.collectImageUrls(primary.url, primary.mediaType, primary.mimeType, galleryUrls);
         }

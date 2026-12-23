@@ -2642,7 +2642,9 @@ export abstract class BaseBehavior {
         // up meanwhile was never sent the message or its files (#1993)
         const arrived = { heard: this.bot?.heardIn?.(spaceName, senderId) };
         const read = new Map<string, ParsedFile | null>();
-        const readChars = this.aiService?.readCharsFor(this.bot?.getBotId(), senderId);
+        const ofBot = this.bot?.getBotId();
+        if (ofBot) await this.aiService?.readyReplyLimits?.(ofBot, senderId, this.bot?.getFullConfig?.()?.aiProviderRef, 'world');
+        const readChars = this.aiService?.readCharsFor(ofBot, senderId);
         const augmented = await this.formatParsedAttachment(message, url, mimeType, mediaType, galleryUrls, undefined, read, readChars);
         const botId = this.bot?.getBotId();
         if (!uploads?.length || !botId || !this.bot) return { augmented, line: message, keep: () => undefined, arrived };

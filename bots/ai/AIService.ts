@@ -1184,6 +1184,27 @@ export class AIService {
         return theirs || (botId && this.botLimits.get(botId)) || BOT_LIMIT_DEFAULTS;
     }
 
+    /** What was served to someone a Brick is shared with goes on their own chat with it; anyone else's chat holds none. */
+    private keepTheirLimits(botId: string, playerId: number, resolved: ResolvedProvider): void {
+        const chat = this.conversationMemory?.getMemory?.(botId, playerId);
+        if (chat && !resolved.resting) chat.replyLimits = (resolved as { member?: TeamMember }).member ? resolved.config.limits : undefined;
+    }
+
+    /**
+     * Asked before anything is read for a person's reply (a file they sent), so someone a Brick is shared with has it read
+     * on their own limits from the first one. A failure is left to the reply, which asks again and says what went wrong.
+     */
+    async readyReplyLimits(botId: string, playerId: number, providerId: string | undefined, channel: 'world' | 'dm'): Promise<void> {
+        if (!providerId || !needsBotRoute(providerId) || !this.conversationMemory?.getMemory?.(botId, playerId)) return;
+        try {
+            const talker = this.whoTalked(botId, playerId, channel);
+            const visit = this.roomBrickFor(botId, talker.userId);
+            this.keepTheirLimits(botId, playerId, await this.resolveProvider(providerId, botId, this.brickAsk(botId, talker.userId, visit?.roomUrl, channel === 'world')));
+        } catch (error) {
+            console.warn(`[AIService] Bot ${botId}: limits not known before reading:`, error instanceof Error ? error.message : error);
+        }
+    }
+
     /** A bot's limits as Orbit last served them (the recommended ones until it has). */
     botLimitsFor(botId?: string, playerId?: number): BotLimits {
         return this.limitsFor(botId, playerId);
@@ -2015,9 +2036,16 @@ export class AIService {
                 }
             }
 
-            // A teammate's reply reads on the limits served for them, never on what somebody else's reply set
-            const chatOfTheirs = playerId !== undefined ? this.conversationMemory?.getMemory?.(botId, playerId) : undefined;
-            if (chatOfTheirs) chatOfTheirs.replyLimits = (resolved as { member?: TeamMember }).member ? resolved.config.limits : undefined;
+            // A teammate's reply reads on the limits served for them. Where that is more or less history than the words
+            // handed in were built with (their first reply in this chat, or another key since), they are built again
+            if (playerId !== undefined) {
+                const view = options?.shared ? { present: options.present ?? [SOMEONE_UNKNOWN] } : undefined;
+                const read = () => this.conversationMemory?.getConversationContext?.(botId, playerId, view);
+                const was = this.conversationMemory?.windowFor?.(botId, playerId);
+                const built = (resolved as { member?: TeamMember }).member ? read() : undefined;
+                this.keepTheirLimits(botId, playerId, resolved);
+                if (built !== undefined && built === conversationContext && this.conversationMemory?.windowFor?.(botId, playerId) !== was) conversationContext = read() ?? conversationContext;
+            }
 
             let config = resolved.config;
             // Where this bot's images go, read here where `resolved` is known to be a provider and not a resting bot
