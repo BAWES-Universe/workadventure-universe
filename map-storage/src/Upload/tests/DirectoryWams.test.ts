@@ -129,6 +129,52 @@ describe("folder changes and unsaved edits", () => {
         expect(await disk.readFileAsString(missing)).toBe("a copy from a download");
     });
 
+    it("says which recovery copies a ZIP left unchanged, and only those", async () => {
+        const [different, same, missing] = ["0", "1", "2"].map(
+            (hash) => `rooms/a/<b>.wam.unsaved-${hash.repeat(64)}.bak`
+        );
+        await disk.writeStringAsFile(different, "the kept edit");
+        await disk.writeStringAsFile(same, "the same edit");
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        const upload = async (entries: [string, string][]) => {
+            const chunks: Buffer[] = [];
+            const archive = archiver("zip");
+            archive.on("data", (chunk: Buffer) => chunks.push(chunk));
+            const finished = once(archive, "end");
+            for (const [name, content] of entries) archive.append(content, { name: path.basename(name) });
+            await archive.finalize();
+            await finished;
+            const body = new FormData();
+            body.append("directory", "rooms/a");
+            body.append("file", new Blob([Buffer.concat(chunks)]), "rooms.zip");
+            return fetch(url + "/upload", { method: "POST", body });
+        };
+
+        const quiet = await upload([
+            [same, "the same edit"],
+            [missing, "a copy from a download"],
+        ]);
+        expect(quiet.status).toBe(200);
+        expect(await quiet.text()).toBe("File successfully uploaded.");
+        expect(warn).not.toHaveBeenCalled();
+
+        const skipped = await upload([
+            [different, "other bytes"],
+            [same, "the same edit"],
+        ]);
+        expect(skipped.status).toBe(200);
+        expect(skipped.headers.get("content-type")).toMatch(/^text\/plain/);
+        expect(await skipped.text()).toBe(
+            `File successfully uploaded. Left unchanged, a different recovery copy already exists: ${path.basename(
+                different
+            )}`
+        );
+        expect(warn).toHaveBeenCalledTimes(1);
+        expect(warn.mock.calls[0][1]).toContain(path.basename(different));
+        expect(warn.mock.calls[0][1]).not.toContain(path.basename(same));
+        expect(await disk.readFileAsString(different)).toBe("the kept edit");
+    });
+
     const copy = `rooms/a/map.wam.unsaved-${"0".repeat(64)}.bak`;
     const newCopy = `rooms/a/map.wam.replaced-${"0".repeat(64)}.bak`;
     // A PUT of a new file, and one that may replace a file, as JSON and as a form.

@@ -224,6 +224,7 @@ export class UploadController {
 
                     const promises: Promise<void>[] = [];
                     const wamToPurge: string[] = [];
+                    const copiesLeftUnchanged: string[] = [];
                     const wamFilesNames = zipEntries
                         .filter((zipEntry) => zipEntry.path.includes(".wam"))
                         .map((zipEntry) => path.parse(zipEntry.path).name);
@@ -245,7 +246,11 @@ export class UploadController {
                         } else if (isRecoveryCopy(key)) {
                             // A kept copy can be the only one of an edit: a ZIP can put a missing one back, never
                             // change one.
-                            promises.push(this.restoreRecoveryCopy(key, zipEntry));
+                            promises.push(
+                                this.restoreRecoveryCopy(key, zipEntry).then((held) => {
+                                    if (!held) copiesLeftUnchanged.push(zipEntry.path);
+                                })
+                            );
                         } else {
                             promises.push(this.fileSystem.writeFile(zipEntry, key));
                             if (
@@ -275,7 +280,21 @@ export class UploadController {
                     }
                     await this.mapListService.generateCacheFile(storageDomain(req));
 
-                    res.send("File successfully uploaded.");
+                    if (copiesLeftUnchanged.length === 0) {
+                        res.send("File successfully uploaded.");
+                        return;
+                    }
+                    const names = copiesLeftUnchanged.sort();
+                    console.warn(
+                        `[${new Date().toISOString()}] ZIP upload left recovery copies unchanged, different ones exist`,
+                        JSON.stringify({ directory: virtualDirectory, names })
+                    );
+                    // The names come from the ZIP: never let a browser read them as HTML.
+                    res.type("text/plain").send(
+                        `File successfully uploaded. Left unchanged, a different recovery copy already exists: ${names.join(
+                            ", "
+                        )}`
+                    );
                 });
 
                 if (limiter.activeCount === 0 && limiter.pendingCount === 0) {
@@ -446,8 +465,13 @@ export class UploadController {
         );
     }
 
-    private async restoreRecoveryCopy(key: string, zipEntry: unzipper.File): Promise<void> {
-        await this.fileSystem.writeStringAsFileIfAbsent(key, (await zipEntry.buffer()).toString("utf-8"));
+    /** Puts a missing copy back. Returns false if the copy there is not the same as the ZIP's: it stays as it is. */
+    private async restoreRecoveryCopy(key: string, zipEntry: unzipper.File): Promise<boolean> {
+        const content = (await zipEntry.buffer()).toString("utf-8");
+        if (await this.fileSystem.writeStringAsFileIfAbsent(key, content)) return true;
+        // Read only: telling the caller must not write anything, or fail an upload that has already landed.
+        const stored = await this.fileSystem.readFileAsString(key, undefined, true).catch(() => undefined);
+        return stored === content;
     }
 
     private async writeWamReplacement(key: string, content: string): Promise<void> {
