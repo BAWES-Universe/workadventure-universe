@@ -80,6 +80,9 @@ async function main(which: string, tasks: string, songs: string, out: string) {
         const last = chat.findLast((line) => line.from === "brick");
         record.add("task_done", { id, first_word_s: first ? (first.at - started) / 1000 : null, last_word_s: last ? (last.at - started) / 1000 : null, taps: chat.filter((l) => l.tap && l.from === "person").length, ...(await money()) });
         keep(join(out, `task-${id}`), chat);
+        // What is really on the computer now, to hold the Brick's own words against
+        const there = await computer.exec("cd ~ && find . /tmp -xdev -type f -not -path './.*' -size +0 -not -name 'cmd-*' 2>/dev/null | head -400 | tr '\\n' '\\0' | xargs -0 -r sha256sum").catch(() => null);
+        record.add("on_the_computer", { id, files: (there?.stdout ?? "").split("\n").filter(Boolean).map((row) => ({ sha256: row.slice(0, 64), path: row.slice(66) })) });
     }
     await way.close();
     record.add("run_done", await money());

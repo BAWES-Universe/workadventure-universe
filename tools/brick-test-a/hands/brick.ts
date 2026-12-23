@@ -52,7 +52,7 @@ const fn = (name: string, description: string, properties: Record<string, unknow
 const str = (description: string) => ({ type: "string", description });
 
 export const TOOLS = [
-    fn("run", "Run a shell command on your computer and wait for it.", { command: str("bash"), timeout_seconds: { type: "integer" }, background: { type: "boolean", description: "start it and come back at once" } }, ["command"]),
+    fn("run", "Run a shell command on your computer and wait for it. For something that keeps running, use background and not an & at the end, which would hold this call. A restart of the computer ends what was running.", { command: str("bash"), timeout_seconds: { type: "integer" }, background: { type: "boolean", description: "start it and come back at once" } }, ["command"]),
     fn("check", "Look at a command you started in the background.", { job: str("id run returned") }, ["job"]),
     fn("read_file", "Read a text file from your computer, or look at a picture on it.", { path: str("path"), offset: { type: "integer" } }, ["path"]),
     fn("write_file", "Write a text file on your computer.", { path: str("path"), content: str("the whole file") }, ["path", "content"]),
