@@ -630,7 +630,8 @@ export function carriedWords(line: GuestChatNote): string {
 
 /** How many hand-overs of a guest's chat are remembered as brought, so one is never brought twice. */
 const CARRIED_CHATS_MAX = 5000;
-/** The room a part of a carried chat goes to, and whether it is known to be in it. */
+/** How old an unconfirmed carried part's claim is before its chat is read to see whether it arrived: far past the send's own timeout. */
+const CARRY_CLAIM_MS = 10 * 60 * 1000;
 /** An answer made in nearby chat waits this long for its person's direct chat to be known, and no more than these at once (#1993). */
 const NEARBY_ANSWER_WAIT_MS = 2 * 60 * 60 * 1000;
 const NEARBY_ANSWERS_PER_CHAT = 10;
@@ -1338,8 +1339,12 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 if (theirs === null && (await this.mayStillBeIn(bot, bound.roomId))) return 'wait';
                 return theirs ? this.finishCarry(botId, matrixUserId, bound.roomId, handed) : 'sent';
             }
-            // A send of it may have been taken (one that was refused is no longer counted, and leaves no record): neither dropped nor moved
-            if (!theirs) return 'wait';
+            // A send of it may have been taken (one that was refused is no longer counted, and leaves no record): neither dropped nor
+            // moved, unless the claim is old and that chat shows it never arrived
+            if (!theirs) {
+                if (theirs === null || !(await this.dropUnsentClaim(key, bot, bound.roomId, part))) return 'wait';
+                roomId = undefined;
+            }
         }
         if (!roomId) {
             const known = await this.lookUpDirectRoom(botId, matrixUserId);
@@ -1383,6 +1388,27 @@ export class MatrixDmBridge implements MatrixEventHandler {
             return 'wait';
         }
         return this.finishCarry(botId, matrixUserId, chat, handed);
+    }
+
+    /**
+     * A claim outlives a server that stopped before its request left. Once it is old, the claimed chat itself is read (the Brick stays
+     * in a chat its person left). The claim is dropped only when nothing there can be the part, not even a message whose words were
+     * removed: a transaction id stops a second copy in one room only, so this read is what stops one in another.
+     */
+    private async dropUnsentClaim(key: string, bot: string, roomId: string, part: CarriedPart | null): Promise<boolean> {
+        try {
+            const claimedAt = await this.carries.staleCarry(key, CARRY_CLAIM_MS);
+            if (claimedAt === null) return false;
+            const said = await this.client.getOldestMessages(bot, roomId, Number.MAX_SAFE_INTEGER, { types: ['m.room.message'], senders: [bot] });
+            const mayBeIt = said.some(({ content }) => {
+                if (!content?.msgtype) return true;
+                const at = content[GUEST_CHAT_PART_KEY] as { from?: number; to?: number } | undefined;
+                return !!content[GUEST_CHAT_KEY] && at?.from === part?.from && at?.to === part?.to;
+            });
+            return !mayBeIt && (await this.carries.expireCarry(key, claimedAt));
+        } catch {
+            return false;
+        }
     }
 
     private get carries(): CarryStore {

@@ -332,8 +332,8 @@ export class BotRegistry {
             return this.carriedHere.claimCarry(key, roomId);
         }
         return (await this.redis.eval(
-            "redis.call('HSETNX', KEYS[1], 'room', ARGV[1]) local room = redis.call('HGET', KEYS[1], 'room') if room == ARGV[1] then redis.call('HINCRBY', KEYS[1], 'open', 1) end redis.call('PEXPIRE', KEYS[1], ARGV[2]) return room",
-            { keys: [`bots:matrix:carried-in:${key}`], arguments: [roomId, String(CARRY_KEPT_MS)] }
+            "redis.call('HSETNX', KEYS[1], 'room', ARGV[1]) local room = redis.call('HGET', KEYS[1], 'room') if room == ARGV[1] then redis.call('HINCRBY', KEYS[1], 'open', 1) redis.call('HSET', KEYS[1], 'at', ARGV[3]) end redis.call('PEXPIRE', KEYS[1], ARGV[2]) return room",
+            { keys: [`bots:matrix:carried-in:${key}`], arguments: [roomId, String(CARRY_KEPT_MS), String(Date.now())] }
         )) as string;
     }
 
@@ -347,6 +347,29 @@ export class BotRegistry {
             "if redis.call('HINCRBY', KEYS[1], 'open', -1) <= 0 and redis.call('HEXISTS', KEYS[1], 'written') == 0 then redis.call('DEL', KEYS[1]) end return 0",
             { keys: [`bots:matrix:carried-in:${key}`], arguments: [] }
         );
+    }
+
+    /** When the last send of an unwritten claim started, if that was at least `olderThanMs` ago; otherwise null. */
+    async staleCarry(key: string, olderThanMs: number): Promise<number | null> {
+        if (!isUp(this.redis)) {
+            if (this.sharedStoreSeen) throw new Error('The shared store is down');
+            return this.carriedHere.staleCarry(key, olderThanMs);
+        }
+        const kept = await this.redis.hGetAll(`bots:matrix:carried-in:${key}`);
+        return kept?.at && !kept.written && Date.now() - Number(kept.at) >= olderThanMs ? Number(kept.at) : null;
+    }
+
+    /** Drops that claim, only while it is still unwritten and no send has started since `claimedAt`. */
+    async expireCarry(key: string, claimedAt: number): Promise<boolean> {
+        if (!isUp(this.redis)) {
+            if (this.sharedStoreSeen) throw new Error('The shared store is down');
+            return this.carriedHere.expireCarry(key, claimedAt);
+        }
+        const dropped = await this.redis.eval(
+            "if redis.call('HGET', KEYS[1], 'at') == ARGV[1] and redis.call('HEXISTS', KEYS[1], 'written') == 0 then return redis.call('DEL', KEYS[1]) end return 0",
+            { keys: [`bots:matrix:carried-in:${key}`], arguments: [String(claimedAt)] }
+        );
+        return dropped === 1;
     }
 
     /** The part is in the room it was claimed for. */

@@ -629,6 +629,8 @@ describe('the first event in a Brick chat', () => {
             releaseCarry: (key: string) => store.releaseCarry(key),
             markCarried: (key: string) => store.markCarried(key),
             getCarriedIn: (key: string) => store.getCarriedIn(key),
+            staleCarry: (key: string, olderThanMs: number) => store.staleCarry(key, olderThanMs),
+            expireCarry: (key: string, claimedAt: number) => store.expireCarry(key, claimedAt),
         });
     }
     function leaveForReplacement(client: ReturnType<typeof setup>['client'], deps: ReturnType<typeof setup>['deps']) {
@@ -655,6 +657,49 @@ describe('the first event in a Brick chat', () => {
         leaveForReplacement(client, deps);
         expect(await anotherServer().carryGuestChat('berry', alice, 'guest-one', lines)).toBe('wait');
         expect(client.sendMessage).toHaveBeenCalledTimes(2);
+    });
+    /** A server claims the part for the first chat and stops: its request never answers. Then the person replaces that chat. */
+    async function stopAfterClaim() {
+        const made = setup();
+        sharedCarries(made.deps);
+        made.client.sendMessage.mockImplementationOnce(() => new Promise<string>(() => undefined));
+        void made.carry();
+        await vi.waitFor(() => expect(made.client.sendMessage).toHaveBeenCalledTimes(1));
+        leaveForReplacement(made.client, made.deps);
+        const retry = () => made.anotherServer().carryGuestChat('berry', alice, 'guest-one', lines);
+        return { ...made, retry };
+    }
+    const later = () => vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 11 * 60 * 1000);
+
+    it('a claim left by a server that stopped before sending expires, and the part goes once to the new chat', async () => {
+        const { client, retry } = await stopAfterClaim();
+        expect(await retry()).toBe('wait');
+        const clock = later();
+        try {
+            expect(await retry()).toBe('sent');
+            expect(await retry()).toBe('sent');
+        } finally {
+            clock.mockRestore();
+        }
+        expect(client.sendMessage.mock.calls.map((call) => call[1])).toEqual([roomId, replacement]);
+        // The same transaction id as the try that stopped
+        expect(client.sendMessage.mock.calls[1][3]).toBe(client.sendMessage.mock.calls[0][3]);
+    });
+    it.each([
+        ['the part itself', { msgtype: 'm.text', body: 'You: Hello?', 'universe.guest_chat': lines }],
+        ['a message whose words were removed', {}],
+        ['nothing that can be read', undefined],
+    ])('an old claim still holds the part when its chat shows %s', async (_name, content) => {
+        const { client, history, retry } = await stopAfterClaim();
+        if (content) history.push({ ...first, event_id: '$there', content });
+        else client.getOldestMessages.mockRejectedValue(new Error('offline'));
+        const clock = later();
+        try {
+            expect(await retry()).toBe('wait');
+        } finally {
+            clock.mockRestore();
+        }
+        expect(client.sendMessage).toHaveBeenCalledTimes(1);
     });
     it('a part already written is done once the Brick is no longer in that room, and waits while that cannot be told', async () => {
         const { client, carry, history, anotherServer } = setup();
