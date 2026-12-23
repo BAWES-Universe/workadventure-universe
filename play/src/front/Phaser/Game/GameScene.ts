@@ -73,6 +73,7 @@ import { shareOnACall } from "../../Chat/Bricks/Call/CallPresence";
 import { ownOnACallCaption } from "../../Chat/Bricks/Call/OnACallCaption";
 import { onACallStore } from "../../Chat/Bricks/Call/CallStore";
 import { bindPodiumToRaiseHand, clearStageState } from "../../Space/RaiseHand/PodiumStore";
+import { insideMeetingRoomsStore } from "../../Stores/MeetingRoomLinksStore";
 import { Loader } from "../Components/Loader";
 import { RemotePlayer } from "../Entity/RemotePlayer";
 import { SelectCharacterScene, SelectCharacterSceneName } from "../Login/SelectCharacterScene";
@@ -1434,6 +1435,7 @@ export class GameScene extends DirtyScene {
         clearAreaPresence();
         // Nor do they bring back the raise hand an Audience or a meeting room switched off (#1625)
         clearHandsOffHere();
+        insideMeetingRoomsStore.set(new Set());
         // Nor do they stop showing our camera to a Stage's speakers (#1623)
         stopShowingCameraToSpeakers();
         // Nor do they stop a speaker's broadcast to a Stage or end the Audience state: leave them behind with the room.
