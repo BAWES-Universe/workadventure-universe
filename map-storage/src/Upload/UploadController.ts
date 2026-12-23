@@ -32,9 +32,11 @@ import { overlayWam } from "../Services/WamMerge";
 import { _axios } from "../Services/axiosInstance";
 import type { FileSystemInterface } from "./FileSystemInterface";
 import { FileNotFoundError } from "./FileNotFoundError";
-import { RECOVERY_COPY } from "./RecoveryCopy";
+import { isRecoveryCopy, RECOVERY_COPY } from "./RecoveryCopy";
 
 const limit = pLimit(10);
+
+const RECOVERY_COPY_REFUSAL = "Recovery copies cannot be changed.";
 
 function applyDirtyWamToStored(stored: string, dirty: WAMFileFormat): WAMFileFormat {
     const raw = JSON.parse(stored) as WAMFileFormat;
@@ -326,6 +328,10 @@ export class UploadController {
                     }
 
                     const virtualPath = mapPath(filePath, req);
+                    if (isRecoveryCopy(virtualPath)) {
+                        res.status(403).send(RECOVERY_COPY_REFUSAL);
+                        return;
+                    }
                     // Share one key with PATCH, editor commands and autosave, including disk aliases such as a//b.
                     await editionLocks.waitForLock(virtualPath, async () => {
                         if (file && file.size > MAX_UNCOMPRESSED_SIZE) {
@@ -791,6 +797,10 @@ export class UploadController {
                 }
 
                 const virtualPath = mapPath(filePath, req);
+                if (isRecoveryCopy(virtualPath)) {
+                    res.status(403).send(RECOVERY_COPY_REFUSAL);
+                    return;
+                }
 
                 const isWamFile = filePath.endsWith(".wam");
 
@@ -882,6 +892,12 @@ export class UploadController {
                 const virtualPath = mapPath(source, req);
                 const newVirtualPath = mapPath(destination, req);
 
+                // Moving a copy away is as much a change as writing over it.
+                if (isRecoveryCopy(virtualPath) || isRecoveryCopy(newVirtualPath)) {
+                    res.status(403).send(RECOVERY_COPY_REFUSAL);
+                    return;
+                }
+
                 const from = directoryRoot(virtualPath);
                 const to = directoryRoot(newVirtualPath);
                 await withDirectoryChange([from, to], async () => {
@@ -943,6 +959,12 @@ export class UploadController {
 
                 const virtualPath = mapPath(source, req);
                 const newVirtualPath = mapPath(destination, req);
+
+                // Copying from a copy stays allowed: that is how its edits are recovered.
+                if (isRecoveryCopy(newVirtualPath)) {
+                    res.status(403).send(RECOVERY_COPY_REFUSAL);
+                    return;
+                }
 
                 if (await this.fileSystem.exist(newVirtualPath)) {
                     res.status(409).send("Destination already exist!");

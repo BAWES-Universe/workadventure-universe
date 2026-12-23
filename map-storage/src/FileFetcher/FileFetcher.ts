@@ -3,7 +3,7 @@ import type { Request, Response, NextFunction } from "express";
 import { mapPath, mapPathUsingDomain, storageDomain } from "../Services/PathMapper";
 import { passportAuthenticator } from "../Services/Authentication";
 import type { FileSystemInterface } from "../Upload/FileSystemInterface";
-import { RECOVERY_COPY } from "../Upload/RecoveryCopy";
+import { isRecoveryCopy } from "../Upload/RecoveryCopy";
 import { CACHE_CONTROL } from "../Enum/EnvironmentVariable";
 
 const staticFileExtensions = ["png", "css", "js", "jpg", "jpeg", "ico", "svg", "html", "htm", "jpeg"];
@@ -107,7 +107,7 @@ export function proxyFiles(fileSystem: FileSystemInterface) {
         // The file system resolves "x.svg/", "x.svg/." and "dir/../x.svg" to the SVG: so the rules look at that form.
         const resolvedPath = path.posix.normalize(unescapedPath).replace(/\/+$/, "");
         // Copies kept for manual recovery can hold what an editor replaced or never published.
-        if (RECOVERY_COPY.test(resolvedPath)) {
+        if (isRecoveryCopy(resolvedPath)) {
             res.set("Cache-Control", "no-store");
             res.status(404).end();
             return;

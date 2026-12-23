@@ -128,6 +128,81 @@ describe("folder changes and unsaved edits", () => {
         expect(await disk.readFileAsString(missing)).toBe("a copy from a download");
     });
 
+    const copy = `rooms/a/map.wam.unsaved-${"0".repeat(64)}.bak`;
+    const newCopy = `rooms/a/map.wam.replaced-${"0".repeat(64)}.bak`;
+    // A PUT of a new file, and one that may replace a file, as JSON and as a form.
+    function put(name: string, headers: Record<string, string> = {}, form = false) {
+        const body = new FormData();
+        body.append("file", new Blob(["other bytes"]), "file.bak");
+        return fetch(`${url}/${name}`, {
+            method: "PUT",
+            headers: form ? headers : { "Content-Type": "application/json", ...headers },
+            body: form ? body : JSON.stringify({ other: "bytes" }),
+        });
+    }
+    function post(route: "move" | "copy", source: string, destination: string) {
+        return fetch(`${url}/${route}`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ source, destination }),
+        });
+    }
+
+    // The disk store resolves all of these to the copy itself.
+    it.each(["", "/", "/.", "//."])("refuses every write to a recovery copy, named with '%s' after it", async (end) => {
+        await disk.writeStringAsFile(copy, "the kept edit");
+        await disk.writeStringAsFile("rooms/a/other.txt", "other bytes");
+        // fetch() resolves a last "." itself, so send it encoded in URLs; request bodies arrive as they are.
+        const inUrl = copy + end;
+        const writes = [
+            () => put(inUrl),
+            () => put(inUrl, {}, true),
+            () => put(inUrl, { "If-None-Match": "*" }),
+            () => fetch(`${url}/${inUrl}`, { method: "DELETE" }),
+            () => post("move", "rooms/a/other.txt", copy + end),
+            () => post("move", copy + end, "rooms/a/moved.txt"),
+            () => post("copy", "rooms/a/other.txt", copy + end),
+        ];
+
+        for (const write of writes) {
+            // eslint-disable-next-line no-await-in-loop
+            expect((await write()).status).toBe(403);
+        }
+
+        expect(await disk.readFileAsString(copy)).toBe("the kept edit");
+        expect(await disk.readFileAsString("rooms/a/other.txt")).toBe("other bytes");
+        expect(await disk.exist("rooms/a/moved.txt")).toBe(false);
+    });
+
+    /* eslint-disable no-await-in-loop -- each case reuses the same files */
+    it("refuses to create a file under a recovery copy's name", async () => {
+        await disk.writeStringAsFile("rooms/a/other.txt", "other bytes");
+        for (const name of [copy, newCopy, newCopy.toUpperCase()]) {
+            await disk.deleteFiles(name);
+            for (const write of [
+                () => put(name),
+                () => put(name, { "If-None-Match": "*" }, true),
+                () => post("move", "rooms/a/other.txt", name),
+                () => post("copy", "rooms/a/other.txt", name),
+            ]) {
+                expect((await write()).status).toBe(403);
+            }
+            expect(await disk.exist(name)).toBe(false);
+        }
+    });
+    /* eslint-enable no-await-in-loop */
+
+    it("still copies out of a recovery copy, writes other .bak files and moves a folder with copies", async () => {
+        await disk.writeStringAsFile(copy, "the kept edit");
+
+        expect((await post("copy", copy, "rooms/a/recovered.wam")).status).toBe(201);
+        expect((await put("rooms/a/map.wam.bak")).status).toBe(200);
+        expect((await post("move", "rooms/a", "rooms/b")).status).toBe(200);
+
+        expect(await disk.readFileAsString("rooms/b/recovered.wam")).toBe("the kept edit");
+        expect(await disk.readFileAsString(copy.replace("rooms/a", "rooms/b"))).toBe("the kept edit");
+    });
+
     async function edit(name: string) {
         await disk.writeStringAsFile(name, blank);
         const map = await mapsManager.getOrLoadGameMap(name);
