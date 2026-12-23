@@ -205,6 +205,96 @@ describe('a typed line answered while its person was alone with the bot', () => 
     });
 });
 
+describe('a typed line whose person was alone with the bot when it arrived, and left before it was judged', () => {
+    /** A typed line as the game delivers it to the bot. */
+    const line = (text: string) => ({
+        $case: 'publicEvent',
+        publicEvent: {
+            spaceName: SPACE,
+            senderUserId: KHALID.spaceUserId,
+            spaceEvent: { event: { $case: 'spaceMessage', spaceMessage: { message: text, name: KHALID.name } } },
+        },
+    });
+    /** Sara comes and Khalid goes. */
+    async function swap(t: Awaited<ReturnType<typeof setup>>) {
+        await t.receive({ $case: 'addSpaceUserMessage', addSpaceUserMessage: { spaceName: SPACE, user: SARA } });
+        await t.leave(KHALID);
+    }
+    async function alone() {
+        const t = await setup();
+        await t.leave(SARA);
+        return t;
+    }
+
+    it('reaches nobody else when they leave while the line is still on its way to the model', async () => {
+        const t = await alone();
+        await t.receive(line('what is my code'));
+        // The reply has not started: the model was not asked yet, or has not said who the reply is for
+        await swap(t);
+        await settled();
+        t.model.write!();
+        await settled();
+        expect(t.said()).toEqual([]);
+        expect(t.speech.final).not.toHaveBeenCalled();
+    });
+
+    it('reaches nobody else when it waited in line behind another answer', async () => {
+        const t = await alone();
+        await t.receive(line('what is my code'));
+        await settled();
+        t.ai.quickClassify.mockResolvedValueOnce({ action: 'queue', message: '' });
+        await t.receive(line('and my password?'));
+        await settled();
+        await swap(t);
+        t.send.mockClear();
+        t.model.write!();
+        await settled();
+        // The queued line is being answered now
+        t.model.write!();
+        await settled();
+        expect(t.model.heldDuring).toEqual([false, false]);
+        expect(t.said()).toEqual([]);
+        expect(t.speech.final).not.toHaveBeenCalled();
+    });
+
+    it('keeps a quick answer to it from others too', async () => {
+        const t = await alone();
+        await t.receive(line('what is my code'));
+        await settled();
+        t.ai.quickClassify.mockResolvedValueOnce({ action: 'answer', message: 'It ends in 11.' });
+        await t.receive(line('how does it end?'));
+        await settled();
+        await swap(t);
+        t.send.mockClear();
+        t.model.write!();
+        await settled();
+        expect(t.said()).toEqual([]);
+    });
+
+    it('answers a line queued with others there to everyone, apart from the one queued while alone', async () => {
+        const t = await alone();
+        await t.receive(line('what is my code'));
+        await settled();
+        t.ai.quickClassify.mockResolvedValue({ action: 'queue', message: '' });
+        await t.receive(line('and my password?'));
+        await settled();
+        await t.receive({ $case: 'addSpaceUserMessage', addSpaceUserMessage: { spaceName: SPACE, user: SARA } });
+        await t.receive(line('@Nora when is the demo?'));
+        await settled();
+        t.model.write!();
+        await settled();
+        t.send.mockClear();
+        t.model.write!();
+        await settled();
+        expect(new Set(t.said().map((piece) => piece.onlyFor))).toEqual(new Set([KHALID.spaceUserId]));
+        t.send.mockClear();
+        t.model.write!();
+        await settled();
+        expect(t.said().length).toBeGreaterThan(0);
+        expect(t.said().every((piece) => piece.onlyFor === undefined)).toBe(true);
+    });
+});
+
 describe('a held turn whose holder stepped out while the bot was thinking', () => {
     it('sends nothing: no answer to the bubble, nothing spoken', async () => {
         const t = await setup();

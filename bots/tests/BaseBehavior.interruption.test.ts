@@ -166,7 +166,7 @@ describe('BaseBehavior interruption routing', () => {
 
         expect(action).toBe('queued');
         const state = behavior.getState(SENDER);
-        expect(state.pendingAnswers).toEqual(['the quick answer']);
+        expect(state.pendingAnswers).toEqual([{ text: 'the quick answer' }]);
         expect(state.messageQueue).toHaveLength(0);
     });
 

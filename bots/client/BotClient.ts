@@ -64,7 +64,7 @@ import type { PrivateEventPusherToFront } from '@workadventure/messages';
 import { audioFileNameFor } from '../utils/audioFileName';
 import { isGreetingReply } from './GreetingReply';
 import { playerOfReply, ReplyReaders } from './ReplyReaders';
-import { heldTurn, inTurn, keepTurnToOne, privateTurn, type PrivateTurn } from './PrivateTurn';
+import { heldTurn, inArrivedTurn, inTurn, keepTurnToOne, privateTurn, type PrivateTurn } from './PrivateTurn';
 import { isCallSpaceName, parseCallSpaceName } from '../../libs/shared-utils/src/Space/callSpaceName';
 
 // Get the secret key from environment - must match pusher's SECRET_KEY
@@ -598,6 +598,18 @@ export class BotClient {
         const id = this.spaceUserIdOf(spaceName, playerId);
         const who = id ? this.audience.who(spaceName, id) : undefined;
         return { playerId, spaceName, ...(who !== undefined ? { who } : {}) };
+    }
+
+    /** By received message: what `arrivalTurn` found when it arrived, kept for one that is handled again (see mayChat). */
+    private readonly arrivals = new WeakMap<object, PrivateTurn | null>();
+
+    /** The private turn of a typed line arriving now, when its person is alone with the bot; null when others are there or the bot cannot tell. */
+    private arrivalTurn(spaceName: string, playerId: number, message?: object): PrivateTurn | null {
+        const known = message && this.arrivals.get(message);
+        if (known !== undefined) return known;
+        const turn: PrivateTurn | null = this.aloneWith(spaceName, playerId) ? { ...this.privateTurnFor(spaceName, playerId), typed: true } : null;
+        if (message) this.arrivals.set(message, turn);
+        return turn;
     }
 
     /** The holder's id in this space, when this is where they may be sent the turn and they are still there; else undefined. */
@@ -2810,10 +2822,13 @@ export class BotClient {
         if (!this.behavior || !this.spaces.has(spaceName) || !this.inBubble(playerId)) return false;
         // The owner may have limited who can chat with the bot since the card was shown: a tap is held to it like a message
         if (this.isMeetingSpace(spaceName)) return false;
+        // Taken at the tap, as for a typed line (see arrivalTurn)
+        const arrived = alone ? null : this.arrivalTurn(spaceName, playerId);
         if (this.accessGate && !(await this.chatAllowed(this.accessGate, spaceName, playerId))) return false;
+        const behavior = this.behavior;
         const carryOn = alone
-            ? this.behavior.onChatMessage(spaceName, text, playerId, undefined, undefined, undefined, undefined, undefined, undefined, true)
-            : this.behavior.onChatMessage(spaceName, text, playerId);
+            ? behavior.onChatMessage(spaceName, text, playerId, undefined, undefined, undefined, undefined, undefined, undefined, true)
+            : inArrivedTurn(arrived, () => behavior.onChatMessage(spaceName, text, playerId));
         carryOn.catch((error) => {
             // What went wrong while answering, not its words: an error message can quote what was said (#1841)
             console.error(`[Bot ${this.config.botId}] onChatMessage error for a card answer: ${error?.name ?? 'Error'}`);
@@ -4143,7 +4158,9 @@ export class BotClient {
                         if (!this.attention.hears(message.updateSpaceUserMessage.spaceName, message.updateSpaceUserMessage.userId ?? 0, chatMessage)) {
                             break;
                         }
-                        if (!(await this.mayChat(message.updateSpaceUserMessage.spaceName, message.updateSpaceUserMessage.userId ?? 0, message))) {
+                        // Whether they were alone with the bot when the line arrived, taken before anything is waited for
+                        const arrived = this.arrivalTurn(message.updateSpaceUserMessage.spaceName, message.updateSpaceUserMessage.userId ?? 0, message);
+                        if (!(await inArrivedTurn(arrived, () => this.mayChat(message.updateSpaceUserMessage.spaceName, message.updateSpaceUserMessage.userId ?? 0, message)))) {
                             break;
                         }
                         // Extract ALL URLs (not just the first) so multi-link
@@ -4151,7 +4168,8 @@ export class BotClient {
                         const textUrls = this.extractUrlsFromText(chatMessage);
                         const detectedUrl = textUrls[0] || undefined;
                         const detectedMime = detectedUrl ? await this.inferMimeTypeFromUrl(detectedUrl) : undefined;
-                        this.behavior.onChatMessage(
+                        const behavior = this.behavior;
+                        inArrivedTurn(arrived, () => behavior.onChatMessage(
                             message.updateSpaceUserMessage.spaceName,
                             chatMessage,
                             message.updateSpaceUserMessage.userId ?? 0,
@@ -4161,7 +4179,7 @@ export class BotClient {
                             textUrls.length > 1 ? textUrls.slice(1) : undefined,
                             undefined,
                             heardAt
-                        ).catch(error => {
+                        )).catch(error => {
                             // What went wrong while answering, not its words: an error message can quote what was said (#1841)
                             console.error(`[Bot ${this.config.botId}] onChatMessage error: ${error?.name ?? 'Error'}`);
                             Sentry.captureException(sanitizedError(error, `onChatMessage failed (${error?.name ?? 'Error'})`));
@@ -4251,6 +4269,8 @@ export class BotClient {
                             // Typed: whatever was said out loud before is not what this answers (#1661)
                             this.lastSpoken.delete(`${spaceName}|${senderId}`);
                         }
+                        // Whether they were alone with the bot when the line arrived, taken before anything is waited for
+                        const arrived = this.arrivalTurn(spaceName, senderId, message);
                         // With others in the bubble, a line not meant for the bot goes no further: it is not read, saved or
                         // answered, and the person is not even asked about (#1220). Before anything else is done with it.
                         // A voice note is for the bot only when it was sent to it (alone with it, or as a reply to its message): only then
@@ -4260,7 +4280,7 @@ export class BotClient {
                             break;
                         }
                         // Before anything is done with the message (links looked up, files read, the AI asked)
-                        if (!(await this.mayChat(spaceName, senderId, message, senderUserId))) {
+                        if (!(await inArrivedTurn(arrived, () => this.mayChat(spaceName, senderId, message, senderUserId)))) {
                             break;
                         }
                         // Heard once, here; the people who got the note see what was heard under it
@@ -4296,7 +4316,8 @@ export class BotClient {
                         const detectedMime: string | null | undefined = detectedUrl && !spaceMessage.mimeType
                             ? await this.inferMimeTypeFromUrl(detectedUrl)
                             : spaceMessage.mimeType;
-                        this.behavior.onChatMessage(
+                        const behavior = this.behavior;
+                        inArrivedTurn(arrived, () => behavior.onChatMessage(
                             spaceName,
                             lineText,
                             senderId,
@@ -4306,7 +4327,7 @@ export class BotClient {
                             galleryUrls.length > 0 ? galleryUrls : undefined,
                             BotClient.uploadsOf(spaceMessage, detectedMime),
                             heardAt
-                        ).catch(error => {
+                        )).catch(error => {
                             // What went wrong while answering, not its words: an error message can quote what was said (#1841)
                             console.error(`[Bot ${this.config.botId}] onChatMessage error: ${error?.name ?? 'Error'}`);
                             Sentry.captureException(sanitizedError(error, `onChatMessage failed (${error?.name ?? 'Error'})`));

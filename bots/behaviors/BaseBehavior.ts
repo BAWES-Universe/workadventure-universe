@@ -52,7 +52,7 @@ export interface ConversationState {
     /** Monotonically increasing generation counter — used by .finally() to detect stale calls */
     generation: number;
     /** LLM-generated answers for 'answer' classifications, drained after stream finishes */
-    pendingAnswers: string[];
+    pendingAnswers: PendingAnswer[];
     /** LLM-generated acknowledgment for 'update', sent before new generation starts */
     pendingUpdateMessage?: string;
     /** Stream id of the bubble the current generation writes into, so an abort can close it */
@@ -91,6 +91,13 @@ export function createConversationState(
     };
 }
 
+/** A quick answer waiting for the running reply to finish. */
+export interface PendingAnswer {
+    text: string;
+    /** The private turn of the line it answers, when that line was private */
+    turn?: PrivateTurn;
+}
+
 /**
  * A message received while the bot was mid-response, queued for later processing.
  */
@@ -111,7 +118,7 @@ export interface QueuedMessage {
     heard?: ReadonlyArray<Heard | undefined>;
     /** Said by holding the bot's button: answered on its own turn, to that person alone */
     held?: boolean;
-    /** The private turn it was said in, when it was held: it is answered in that turn (see PrivateTurn) */
+    /** The private turn it came in, when it was held or its person was alone as it arrived: it is answered in that turn (see PrivateTurn) */
     turn?: PrivateTurn;
 }
 
@@ -2129,12 +2136,12 @@ export abstract class BaseBehavior {
             // first) does not and never comes through here (game #1220 option b)
             // ...nor does a turn in which the person told the bot they are done (#1670)
             if (!state.endedByPerson) this.onAnswerFinished?.(senderId, state.spaceName);
-            // Drain LLM-generated answers first (one-shot, no new generation). Only lines said to everyone have one, so
-            // they are nobody's private turn, whichever turn has just ended
+            // Drain LLM-generated answers first (one-shot, no new generation). Each goes in the turn of the line it answers,
+            // never in the one that has just ended
             while (state.pendingAnswers.length > 0) {
                 const answer = state.pendingAnswers.shift()!;
                 const answerId = `bot-answer-${senderId}-${crypto.randomUUID()}`;
-                inTurn(null, () => this.bot?.sendStreamMessage(state.spaceName, answerId, '', true, answer));
+                inTurn(answer.turn, () => this.bot?.sendStreamMessage(state.spaceName, answerId, '', true, answer.text));
             }
             if (state.messageQueue.length > 0) {
                 this.flushMessageQueue(senderId);
@@ -2169,7 +2176,7 @@ export abstract class BaseBehavior {
         // A held turn, and all it does, is private to its holder (see PrivateTurn). The turn is the one the words came
         // in with; one that is not known is made here, and sends nothing to anyone who is not the holder
         const answer = () => this.generateInTurn(spaceName, senderId, originalMessage, augmentedMessage, botId, generator, url, mediaType, mimeType, galleryUrls, heardAt, answers, held);
-        // A typed one is private only if it is judged to be for its person alone (see inTypedTurn)
+        // A typed one is private when its person was alone as it arrived, or it is judged to be for them alone (see inTypedTurn)
         if (!held) return inTypedTurn(senderId, answer);
         const running = heldTurn();
         const turn = running?.playerId === senderId ? running : this.bot?.privateTurnFor?.(spaceName, senderId) ?? { playerId: senderId, spaceName };
@@ -2215,7 +2222,7 @@ export abstract class BaseBehavior {
         if (started) {
             started.heardAt = heardAt;
             started.held = held;
-            started.turn = heldTurn();
+            started.turn = privateTurn();
         }
         const capturedGen = started?.generation ?? 0;
         // The AbortController for THIS generation — passed to the stream so
@@ -2294,7 +2301,8 @@ export abstract class BaseBehavior {
         if (!first.url) {
             const words = [first];
             // A held turn is answered to its person alone, so it is never answered together with a line said to everyone
-            while (state.messageQueue.length > 0 && !state.messageQueue[0].url && !state.messageQueue[0].held === !first.held) words.push(state.messageQueue.shift()!);
+            // Nor is a typed line that was private to them when it arrived
+            while (state.messageQueue.length > 0 && !state.messageQueue[0].url && !state.messageQueue[0].held === !first.held && !state.messageQueue[0].turn === !first.turn) words.push(state.messageQueue.shift()!);
             if (words.length > 1) {
                 queued = {
                     ...first,
@@ -2426,7 +2434,7 @@ export abstract class BaseBehavior {
                 // the question gets answered twice (one-shot + full regeneration).
                 currentState.pendingAnswers = currentState.pendingAnswers || [];
                 if (result.message) {
-                    currentState.pendingAnswers.push(result.message);
+                    currentState.pendingAnswers.push({ text: result.message, turn: privateTurn() });
                 } else {
                     // No quick answer produced — fall back to queueing so it isn't lost.
                     await this.enqueueMessage(senderId, originalMessage, augmentedMessage, url, mediaType, mimeType, galleryUrls, 'answer', false, heardAt, heard);
@@ -2481,7 +2489,8 @@ export abstract class BaseBehavior {
             return;
         }
 
-        state.messageQueue.push({ originalMessage, message, url, mediaType, mimeType, galleryUrls, classification, timestamp: heardAt, heard, ...(held ? { held, turn: heldTurn() } : {}) });
+        const turn = privateTurn();
+        state.messageQueue.push({ originalMessage, message, url, mediaType, mimeType, galleryUrls, classification, timestamp: heardAt, heard, ...(held ? { held } : {}), ...(turn ? { turn } : {}) });
     }
 
     /**
