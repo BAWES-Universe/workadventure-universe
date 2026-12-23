@@ -31,33 +31,43 @@
 }
 
 /* "Editing a room" has its pill (Done, Undo, Redo) along the top, its tool rail down the right and its panel beside
-   the rail, in a layer at 100. The card goes over that layer (still under the action bar, 301), below the panel's header,
-   so none of those buttons is under it. The sides are physical: the editor places its own with left and right. */
+   the rail, in a layer at 100. The card goes over that layer (still under the action bar, 301), and none of those is
+   under it: on a computer it is below the panel's header and keeps beside the panel (--editor-panel-width, 92px from the
+   right) as far as its smallest width allows; on a phone it is right under the pill, and the panel starts below it
+   (EditPanel.svelte). The sides are physical: the editor places its own with left and right. */
 .warning-toast-editing {
     top: calc(var(--tiles-clear, 0px) + 128px);
     left: 14px;
     right: auto;
     margin-inline: 0;
-    max-width: min(440px, calc(100% - 104px));
+    max-width: max(260px, min(440px, calc(100% - var(--editor-panel-width, 448px) - 120px)));
     z-index: 101;
 }
 
 .warning-toast-phone.warning-toast-editing {
-    top: calc(max(var(--tiles-clear, 0px), env(safe-area-inset-top, 0px)) + 142px);
+    top: calc(max(var(--tiles-clear, 0px), env(safe-area-inset-top, 0px)) + 74px);
     left: 10px;
     right: 80px;
     margin-inline: auto;
     max-width: none;
 }
 
+/* Two and a half lines there (the half shows there is more to scroll to), so the card is never taller than the room
+   the panel leaves for it. */
+.warning-toast-phone.warning-toast-editing .warning-toast-message {
+    max-height: calc(3.5em + 4px);
+}
+
 /* "Look around the map" on a computer: its hint sits at the top, and its Places panel (360px, 92px from the right)
-   down the right side. The card keeps to the left of both. */
+   down the right side. The card keeps to the left of both, and where the game is too narrow for that it lies over the
+   list (which is at 21), so its X is always there. */
 .warning-toast-looking:not(.warning-toast-phone) {
     top: calc(var(--tiles-clear, 0px) + 96px);
     left: 14px;
     right: auto;
     margin-inline: 0;
     max-width: max(260px, min(440px, calc(100% - 478px)));
+    z-index: 22;
 }
 
 .warning-toast-icon {

@@ -22,6 +22,10 @@ vi.mock("../../../Stores/MapEditorStore", async () => {
     layout.looking = writable(false);
     return { mapEditorToolbarInUseStore: layout.editing, mapExplorationModeStore: layout.looking };
 });
+vi.mock("../../MapEditor/MapEditorSideBarWidthStore", async () => {
+    const { writable } = await import("svelte/store");
+    return { mapEditorSideBarWidthStore: writable(448) };
+});
 vi.mock("../../../Stores/MobileLayoutStore", async () => {
     const { writable } = await import("svelte/store");
     layout.phone = writable(false);
@@ -112,6 +116,29 @@ describe("the warning card", () => {
         expect(get(warningMessageStore)).toHaveLength(1);
 
         ring.remove();
+        vi.advanceTimersByTime(ROUTINE_WARNING_MS + 500);
+        expect(get(warningMessageStore)).toHaveLength(0);
+    });
+
+    it("waits under the Places list on a phone only: on a computer the card lies over it", () => {
+        vi.useFakeTimers();
+        const places = document.createElement("div");
+        places.dataset.testid = "look-around-places";
+        document.body.append(places);
+        vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue({
+            left: 0,
+            top: 0,
+            right: 100,
+            bottom: 50,
+        } as DOMRect);
+        (layout.phone as Writable<boolean>).set(true);
+        warningMessageStore.addWarningMessage("no access");
+        mount();
+
+        vi.advanceTimersByTime(ROUTINE_WARNING_MS * 3);
+        expect(get(warningMessageStore)).toHaveLength(1);
+
+        (layout.phone as Writable<boolean>).set(false);
         vi.advanceTimersByTime(ROUTINE_WARNING_MS + 500);
         expect(get(warningMessageStore)).toHaveLength(0);
     });

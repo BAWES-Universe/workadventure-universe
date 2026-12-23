@@ -6,16 +6,17 @@
     import { warningMessageStore } from "../../Stores/ErrorStore";
     import { mapEditorToolbarInUseStore, mapExplorationModeStore } from "../../Stores/MapEditorStore";
     import { mobileLayoutStore } from "../../Stores/MobileLayoutStore";
+    import { mapEditorSideBarWidthStore } from "../MapEditor/MapEditorSideBarWidthStore";
     import { IconX } from "@wa-icons";
 
     // What can lie over the card on a higher layer: rings and their lines, received broadcasts, the Live pill where it
-    // floats over the map, and the Places list of "Look around the map".
+    // floats over the map and, on a phone, the Places list of "Look around the map" (on a computer the card is over it).
     const OVER_THE_CARD = [
         '[data-testid="ringOverlay"] > *',
         '[data-testid="broadcast-inbox"] > *',
         '.fixed[data-testid="broadcast-live-pill"]',
-        '[data-testid="look-around-places"]',
     ].join();
+    const OVER_THE_CARD_ON_A_PHONE = `${OVER_THE_CARD},[data-testid="look-around-places"]`;
     const LOOK_EVERY_MS = 400;
 
     let card: HTMLDivElement | undefined;
@@ -26,7 +27,8 @@
     function isCovered(): boolean {
         if (!card) return false;
         const mine = card.getBoundingClientRect();
-        return [...document.querySelectorAll(OVER_THE_CARD)].some((element) => {
+        const over = $mobileLayoutStore ? OVER_THE_CARD_ON_A_PHONE : OVER_THE_CARD;
+        return [...document.querySelectorAll(over)].some((element) => {
             const other = element.getBoundingClientRect();
             return (
                 other.left < mine.right && other.right > mine.left && other.top < mine.bottom && other.bottom > mine.top
@@ -51,7 +53,10 @@
         class:warning-toast-phone={$mobileLayoutStore}
         class:warning-toast-editing={$mapEditorToolbarInUseStore}
         class:warning-toast-looking={$mapExplorationModeStore}
-        style="--tiles-clear: {$cameraTilesClearStore}px"
+        style="--tiles-clear: {$cameraTilesClearStore}px; --editor-panel-width: {Math.max(
+            300,
+            $mapEditorSideBarWidthStore
+        )}px"
         transition:fly={{ y: -80, duration: 300 }}
         data-testid="warning-toast"
     >
