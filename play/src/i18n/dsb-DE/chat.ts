@@ -198,7 +198,7 @@ const chat: DeepPartial<Translation["chat"]> = {
                 removeRepoKey: "Wótwónoźeś",
                 repoKeyRemoveFailed: "Kluc njedajo se rowno wótwónoźeś. Wopytaj hyšći raz.",
             },
-            lead: "Zwězaj App jano jaden raz. Pótom wuběraj, kótare twójich Brickow a botow smějo ju wužywaś.",
+            lead: "Zwězaj App jano jaden raz. Pótom wuběraj, kótare twójich Brickow smějo ju wužywaś.",
             directory: {
                 searchCount: "{count} Apps pśepytaś",
                 search: "Apps pśepytaś",
@@ -301,7 +301,7 @@ const chat: DeepPartial<Translation["chat"]> = {
                 keyWhere: "Źo jen namakaś",
                 keyGuide: "Swójski pśewódnik {app}",
                 keySafe:
-                    "Źo direktnje k wěstemu pśizjawjenju {app} a Universe jen nigdy njespominajo. Žeden Brick, bot, chat abo bok jen njewiźi.",
+                    "Źo direktnje k wěstemu pśizjawjenju {app} a Universe jen nigdy njespominajo. Žeden Brick, chat abo bok jen njewiźi.",
                 keyRefused: "{app} njejo toś ten kluc pśiwzeła. Pśekontrolěruj, lěc sy jen cełego kopěrował.",
                 keyMissing: "Wupołni wšo, což {app} pšosy.",
                 keyUnavailable: "{app} njejo se tuchylu dała dojśpiś. Wopytaj za mało znowa.",
@@ -438,7 +438,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         kindPage: "Bok",
         kindMarkdown: "Dokument",
         kindSvg: "Kreslenje",
-        kindUnknown: "Wót bota napórany",
+        kindUnknown: "Wót Bricka napórany",
         badgeApp: "APP",
         badgePage: "BOK",
         badgeMarkdown: "DOK",
@@ -449,7 +449,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         cardAria: "{title}, wersija {version} wócyniś",
         by: "Wót {maker}",
         yours: "Twóje artefakty",
-        yoursLine: "{count} wót wšych botow a chatow",
+        yoursLine: "{count} wót wšych Brickow a chatow",
         opening: "Wócynijo se…",
         cantOpen: "Njedajo se wócyniś",
         cantOpenHelp:
