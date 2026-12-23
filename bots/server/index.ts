@@ -439,10 +439,11 @@ async function setupMatrix(): Promise<void> {
         brick: async (brickId) => {
             const config = await dmReplyService.getBotConfig(brickId, true);
             if (!config || !config.brick) return null;
-            return { name: config.name || 'Brick', instructions: instructionsFor(config), providerId: config.aiProviderRef ?? null, deleted: config.brick.deleted === true };
+            return { name: config.name || 'Brick', instructions: instructionsFor(config), providerId: config.aiProviderRef ?? null, deleted: config.brick.deleted === true, ownerId: config.brick.ownerId };
         },
         say: async (brickId, matrixUserId, text, transactionId, content) => (await bridge.speakInDirectChat(brickId, matrixUserId, text, transactionId, { content })).ok,
-        finished: (brickId) => void botManager.refreshBrickLessons(brickId),
+        // Said to every bot server as Forget is: the Brick may stand on a map that another one runs
+        finished: (brickId, ownerId) => void brickChanged?.(brickId, ownerId),
     });
     brickLessons.start();
     // A computer job that ended or waits for its person: Brick says so in the same chat, as it says a goal's news. Nothing to switch on.

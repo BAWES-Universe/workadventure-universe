@@ -5,6 +5,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { hasTable, lessonsNote, usedLessons, type BrickLessonText } from '../ai/BrickLessonNote';
 import { BRICK_LESSON_KEY, BrickLessons, type LessonDeps, type LessonWork } from '../server/BrickLessons';
+import { brickChangedEverywhere } from '../server/brickChanges';
 import { DmReplyService } from '../server/DmReplyService';
 import { BotManager } from '../server/BotManager';
 
@@ -39,7 +40,7 @@ function lessons(options: { work?: LessonWork | null; tell?: unknown[]; run?: (r
                 return options.run ? options.run(run) : { ended: 'final', said: 'Its page says closed.' };
             },
         },
-        brick: async () => ({ name: 'Moss', instructions: 'Help me plan trips.', providerId: 'universe-ai', deleted: false }),
+        brick: async () => ({ name: 'Moss', instructions: 'Help me plan trips.', providerId: 'universe-ai', deleted: false, ownerId: 'owner-orbit-id' }),
         say,
         finished,
     });
@@ -60,8 +61,31 @@ describe('a lesson test', () => {
             ['after', 1, work.lease],
             ['after', 2, work.lease],
         ]);
-        expect(finished).toHaveBeenCalledWith('brick-1');
+        expect(finished).toHaveBeenCalledWith('brick-1', 'owner-orbit-id');
         expect(runs.every((run) => run.system.includes('Answer this practice question in English.'))).toBe(true);
+    });
+
+    it('reports every model call of both rounds under ids no other call has', async () => {
+        const { runner, runs } = lessons();
+        await runner.tick();
+        // The same test taken up again, as after waiting for usage
+        await runner.tick();
+        // AIService names each call of a run `attempt.step`, and a question takes up to `maxSteps` calls
+        const ids = runs.flatMap((run) => Array.from({ length: run.maxSteps }, (_, step) => `${run.usage.runId}|${run.usage.attempt}.${step + 1}`));
+        expect(ids).toHaveLength(24);
+        expect(new Set(ids).size).toBe(ids.length);
+        // Orbit keeps 36 characters of a run id
+        expect(runs.every((run) => run.usage.runId.length <= 36)).toBe(true);
+    });
+
+    it('tells every bot server what was learned, as Forget does', async () => {
+        const tellBrickChanged = vi.fn(async () => undefined);
+        const forget = vi.fn(() => true);
+        const { runner, finished } = lessons();
+        finished.mockImplementation(brickChangedEverywhere({ tellBrickChanged }, forget));
+        await runner.tick();
+        await vi.waitFor(() => expect(tellBrickChanged).toHaveBeenCalledWith('brick-1', 'owner-orbit-id'));
+        expect(forget).toHaveBeenCalledWith('brick-1', 'owner-orbit-id');
     });
 
     it('asks only what is still to be answered, and says when a question has begun', async () => {

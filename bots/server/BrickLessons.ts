@@ -45,10 +45,10 @@ export interface LessonTell {
 export interface LessonDeps {
     orbit<T>(body: Record<string, unknown>): Promise<T>;
     ai: Pick<AIService, 'runBrickTask'>;
-    brick(botId: string): Promise<TaskBrick | null>;
+    brick(botId: string): Promise<(TaskBrick & { ownerId: string }) | null>;
     say(botId: string, matrixUserId: string, text: string, transactionId: string, content: Record<string, unknown>): Promise<boolean>;
-    /** A test finished: a copy of the Brick standing on a map learns what it now keeps. */
-    finished?(botId: string): void;
+    /** A test finished: every bot server reads again what the Brick keeps, so a copy of it on a map learns it. */
+    finished?(botId: string, ownerId: string): void;
 }
 
 const SEARCH_TOOL = {
@@ -110,7 +110,6 @@ export class BrickLessons {
         const putBack = (broke: boolean) => this.deps.orbit({ action: 'put_back', ...test, broke }).catch(() => undefined);
         const brick = await this.deps.brick(botId).catch(() => null);
         if (!brick || brick.deleted || !brick.providerId) return void (await putBack(false));
-        const runId = randomUUID();
         for (const [round, name] of (['before', 'after'] as const).entries()) {
             // The Brick as it is (its own instructions), and in the second round with the lesson
             const system = [
@@ -127,6 +126,8 @@ export class BrickLessons {
                 if (work.done?.[name].includes(question.id)) continue;
                 // A question already begun is finished: Orbit is told so, and then asks only whether the lesson is still wanted
                 let asked = 0;
+                // Each question of each round is a run of its own: its calls are named `round.step`, so every one is counted once
+                const runId = randomUUID();
                 const permit = async () =>
                     (await this.deps.orbit<{ ok: boolean }>({ action: 'check', ...test, ...(asked++ > 0 ? { begun: true } : {}) }).catch(() => ({ ok: false }))).ok;
                 const ended = await this.deps.ai.runBrickTask({
@@ -149,6 +150,6 @@ export class BrickLessons {
                 if (!saved.ok) return;
             }
         }
-        this.deps.finished?.(botId);
+        this.deps.finished?.(botId, brick.ownerId);
     }
 }
