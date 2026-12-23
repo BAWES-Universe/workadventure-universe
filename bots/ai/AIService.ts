@@ -67,6 +67,11 @@ export type InterruptionAction = 'update' | 'cancel' | 'answer' | 'queue';
  * upstream call rather than leaving it dangling (see the call sites).
  */
 const ORDER_CHECK_TIMEOUT_MS = 20_000;
+/**
+ * Room for the order check's answer, whatever length the Brick's own replies are set to: a thinking model counts its thinking in it (up to 909 tokens seen on DeepSeek V4.1 Flash,
+ * 23 Dec 2026), and one that runs out answers nothing. Only what is used is paid for, and the time above still bounds it.
+ */
+const ORDER_CHECK_MAX_TOKENS = 4_000;
 const QUICK_LLM_TIMEOUT_MS = 3000;
 /** Suggesting a heading for every tool of a server reads a whole list, so it gets longer (#1654). */
 const TOOL_SUGGEST_TIMEOUT_MS = 30_000;
@@ -5283,10 +5288,11 @@ ${toolsOffClosing()}`;
         where.signal?.addEventListener('abort', stop, { once: true });
         const timer = setTimeout(stop, ORDER_CHECK_TIMEOUT_MS);
         const sentAt = new Date();
+        const config: AIProviderConfig = { ...where.config, maxTokens: Math.max(where.config.maxTokens || 0, ORDER_CHECK_MAX_TOKENS), temperature: 0 };
         try {
-            const provider = this.providerRegistry.getOrCreateProvider(where.config);
+            const provider = this.providerRegistry.getOrCreateProvider(config);
             if (!provider) return 'unchecked';
-            const response = await provider.generate(ORDER_CHECK_SYSTEM, prompt, where.config, undefined, controller.signal);
+            const response = await provider.generate(ORDER_CHECK_SYSTEM, prompt, config, undefined, controller.signal);
             where.ledger.add(priceMetadata(where.config, { tokensUsed: response.tokensUsed, ...(response.usage ?? {}), error: response.error }, sentAt));
             return response.error ? 'unchecked' : orderAnswer(response.content ?? '');
         } catch (error) {

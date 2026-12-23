@@ -122,7 +122,7 @@ describe('words passed to a running job', () => {
 });
 
 describe('the check in AIService', () => {
-    const config = { providerId: 'p', model: 'm' } as never;
+    const config = { providerId: 'p', model: 'm', maxTokens: 500 } as never;
     const memory = {
         userUuid: 'u',
         dmRoomId: '!dm:matrix.test',
@@ -151,6 +151,13 @@ describe('the check in AIService', () => {
         expect(prompt).not.toContain('song.mp3');
         expect(prompt).toContain('"their_latest_message":"Summarise this page"');
         expect(prompt).not.toContain('evil.example');
+    });
+    it('has its own room to answer, whatever length the Brick’s replies are set to: a thinking model that runs out answers nothing', async () => {
+        const generate = says('{"asked":true}');
+        await check(generate)({ job: 'x', files: [] });
+        const sent = (generate.mock.calls[0] as unknown as unknown[])[2] as { model: string; maxTokens: number; temperature: number };
+        expect(sent).toMatchObject({ model: 'm', maxTokens: 4_000, temperature: 0 });
+        expect((config as { maxTokens?: number }).maxTokens).toBe(500);
     });
     it('tries once more when a call gives no answer, then says it could not check', async () => {
         const down = vi.fn(async () => Promise.reject(new Error('down')));
