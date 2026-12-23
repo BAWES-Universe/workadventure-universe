@@ -203,6 +203,37 @@ describe("the line under a paying page in the artifact window (the approved mock
         view.$destroy();
     });
 
+    it("keeps what the buyer wrote on Your order when they go back to change it", async () => {
+        const menu = {
+            currency: "KWD",
+            exponent: 3,
+            seller: "Dana",
+            items: [{ id: "i1", name: "Cedar", amount: "3.000", amountMinor: 3000, soldOut: false }],
+        };
+        api.payOnArtifact.mockResolvedValue({ enabled: true, menu });
+        const { say, target, view } = await mount();
+        const byId = (id: string) => target.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+        const order = (request: string) =>
+            say({ universe: "use-app", app: "examplepay", request, session: "s1", items: [{ id: "i1", qty: 1 }] });
+        await order("r1");
+        for (const [id, value] of [
+            ["orderNote", "Ring twice"],
+            ["orderContact", "dana@example.com"],
+        ]) {
+            const input = byId(id) as HTMLInputElement;
+            input.value = value;
+            input.dispatchEvent(new Event("input"));
+        }
+        await settle();
+        byId("orderBack")?.click();
+        await settle();
+        expect(byId("orderCheck")).toBeNull();
+        await order("r2");
+        expect((byId("orderNote") as HTMLInputElement).value).toBe("Ring twice");
+        expect((byId("orderContact") as HTMLInputElement).value).toBe("dana@example.com");
+        view.$destroy();
+    });
+
     it("o1, o2: a guest who paid is given the receipt link to keep (the code in its fragment) and told once it is copied", async () => {
         api.payOnArtifact
             .mockResolvedValueOnce({ orderId: "o1", checkoutUrl: "https://checkout.examplepay.com/c1", app: "Example" })

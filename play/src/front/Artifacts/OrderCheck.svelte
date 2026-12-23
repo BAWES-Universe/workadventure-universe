@@ -9,11 +9,11 @@
      * Orbit's public page draws the same.
      */
     export let basket: BasketLine;
-    export let onBack: () => void;
+    export let onBack: (note: string, contact: string) => void;
     export let onPay: (note: string, contact: string) => void;
 
-    let note = "";
-    let contact = "";
+    let note = basket.note ?? "";
+    let contact = basket.contact ?? "";
     $: words = $LL.chat.artifacts;
     $: seller = basket.menu.seller;
     $: lines = basket.picked.flatMap((one) => {
@@ -36,7 +36,7 @@
                 class="oc-back"
                 aria-label={words.orderBack()}
                 data-testid="orderBack"
-                on:click={onBack}><IconChevronLeft font-size="18" /></button
+                on:click={() => onBack(note, contact)}><IconChevronLeft font-size="18" /></button
             >
             <h2>{words.orderTitle()}</h2>
         </header>

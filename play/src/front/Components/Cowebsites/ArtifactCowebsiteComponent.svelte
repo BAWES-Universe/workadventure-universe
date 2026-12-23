@@ -1662,7 +1662,7 @@
                 {#if $payLine.basket}
                     <OrderCheck
                         basket={$payLine.basket}
-                        onBack={() => payments.cancelBasket()}
+                        onBack={(note, contact) => payments.cancelBasket(note, contact)}
                         onPay={(note, contact) => payments.confirmBasket(note, contact)}
                     />
                 {:else if payView}

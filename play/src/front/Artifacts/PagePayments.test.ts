@@ -2950,6 +2950,7 @@ describe("a page with items, in the game's window", () => {
                     { id: "i2", qty: 2 },
                 ],
                 total: 12000,
+                currency: "KWD",
                 note: "Reception",
             },
         });
@@ -2983,5 +2984,22 @@ describe("a page with items, in the game's window", () => {
         payments.confirmBasket("", "");
         await flush();
         expect(get(payments.line).basket?.problem).toBe("price_changed");
+    });
+
+    it("has what the buyer wrote there again when the order is shown again", async () => {
+        const { payments, say } = make(() => Promise.reject(new ArtifactRequestError(409, "price_changed")));
+        await say({ request: "r1", items: [{ id: "i1", qty: 1 }] });
+        payments.confirmBasket("Reception", "maya@example.test");
+        await flush();
+        expect(get(payments.line).basket).toMatchObject({
+            problem: "price_changed",
+            note: "Reception",
+            contact: "maya@example.test",
+        });
+        // Back to change the order: the next one still has it
+        payments.cancelBasket("Ring twice", "maya@example.test");
+        await say({ request: "r2", items: [{ id: "i2", qty: 1 }] });
+        expect(get(payments.line).basket).toMatchObject({ note: "Ring twice", contact: "maya@example.test" });
+        payments.destroy();
     });
 });

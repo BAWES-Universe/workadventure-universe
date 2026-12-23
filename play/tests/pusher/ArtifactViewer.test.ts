@@ -74,6 +74,10 @@ describe("what the payment side of a page accepts", () => {
             request: { start: true, intentId: wish, shownVersion: 3 },
         });
         expect(parsePayBody({ order: "o1" })).toEqual({ chat: undefined, request: { order: "o1" } });
+        // A basket says the currency of the total the buyer was shown
+        const basket = { items: [{ id: "i1", qty: 1 }], total: 500, currency: "JPY" };
+        expect(parsePayBody({ start: true, basket })?.request).toEqual({ start: true, basket });
+        expect(parsePayBody({ start: true, basket: { items: basket.items, total: 500 } })).toBeNull();
         const reach = { contact: "dana@example.com", note: "Reception" };
         expect(parsePayBody({ reach, recoveryCode: code })).toEqual({
             chat: undefined,

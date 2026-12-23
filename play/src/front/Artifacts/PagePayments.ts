@@ -74,6 +74,9 @@ export interface BasketLine {
     picked: { id: string; qty: number }[];
     /** Why Orbit did not take it: an item sold out, or the prices changed. The list shown is the one read since. */
     problem: "sold_out" | "price_changed" | null;
+    /** What the buyer had already written for the seller, so it is there again. */
+    note?: string;
+    contact?: string;
 }
 
 /** What the page picked, when it is a list of known items with whole numbers of each; null otherwise. */
@@ -220,7 +223,7 @@ export interface PagePayments {
     /** "Continue to pay" on "Your order", with what the buyer wrote for the seller. */
     confirmBasket: (note: string, contact: string) => void;
     /** The buyer went back from "Your order": nothing is made, and the page is told `cancelled`. */
-    cancelBasket: () => void;
+    cancelBasket: (note?: string, contact?: string) => void;
     /** The buyer, after paying, says how the seller can reach them. True when it was kept. */
     leaveContact: (contact: string, note: string) => Promise<boolean>;
     /** The buyer closed a line that can be closed (a quiet offer, or "no purchase found"). A payment on its way is never hidden. */
@@ -615,6 +618,8 @@ export function pagePayments(options: PagePaymentsOptions): PagePayments {
 
     /** The request, opening and document "Your order" is open for. */
     let ordering: { request: string; from: number; session: string } | null = null;
+    /** What the buyer last wrote on "Your order": there again if it is shown again, until a checkout is made with it */
+    let written = { note: "", contact: "" };
 
     /** What the page sells, asked fresh each time; null when it has no items (or it could not be asked). */
     const readMenu = async (): Promise<PayMenu | null> => {
@@ -658,12 +663,14 @@ export function pagePayments(options: PagePaymentsOptions): PagePayments {
             return end({ problem: "unavailable" }, "unavailable", request, from, false, session);
         }
         const soldOut = picked.some((one) => menu.items.find((item) => item.id === one.id)?.soldOut);
-        show({ basket: { menu, picked, problem: soldOut ? "sold_out" : null } });
+        show({ basket: { menu, picked, problem: soldOut ? "sold_out" : null, ...written } });
     };
 
-    const cancelBasket = () => {
+    const cancelBasket = (note?: string, contact?: string) => {
         const open = ordering;
         if (destroyed || !open) return;
+        // Gone back to change the order: what they wrote is there for the next one
+        written = { note: note ?? written.note, contact: contact ?? written.contact };
         ordering = null;
         end({}, "cancelled", open.request, open.from, false, open.session);
     };
@@ -672,6 +679,7 @@ export function pagePayments(options: PagePaymentsOptions): PagePayments {
         const open = ordering;
         const basket = current.basket;
         if (destroyed || !open || !basket) return;
+        written = { note, contact };
         // The page that asked is gone with its opening or its document: nothing is bought for it
         if (open.from !== opening() || open.session !== speaker) return cancelBasket();
         if (basket.picked.some((one) => basket.menu.items.find((item) => item.id === one.id)?.soldOut)) return;
@@ -725,6 +733,7 @@ export function pagePayments(options: PagePaymentsOptions): PagePayments {
                 ? {
                       items: basket.line.picked,
                       total: basketTotal(basket.line),
+                      currency: basket.line.menu.currency,
                       ...(basket.note.trim() ? { note: basket.note.trim() } : {}),
                       ...(basket.contact.trim() ? { contact: basket.contact.trim() } : {}),
                   }
@@ -777,6 +786,7 @@ export function pagePayments(options: PagePaymentsOptions): PagePayments {
                     // An answer with no checkout to show may still stand for an order that is paid: it can be checked
                     return end({ problem: "unavailable", canCheck: true }, "unavailable", request, from, false, asker);
                 }
+                written = { note: "", contact: "" };
                 if (popup) popup.location.href = url;
                 adopt(answer.orderId, { url, app: answer.app ?? "", popup }, request, from, asker);
                 if (opening() === from && stillSpeaking(request)) tellRequest("started", request);
@@ -797,7 +807,7 @@ export function pagePayments(options: PagePaymentsOptions): PagePayments {
                     const picked = basket.line.picked.filter((one) => menu?.items.some((item) => item.id === one.id));
                     if (menu && picked.length > 0 && asker !== undefined) {
                         ordering = { request, from, session: asker };
-                        return show({ basket: { menu, picked, problem: code } });
+                        return show({ basket: { menu, picked, problem: code, ...written } });
                     }
                 }
                 const refusal: PayProblem = limit

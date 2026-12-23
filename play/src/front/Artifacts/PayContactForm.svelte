@@ -2,8 +2,7 @@
     import LL from "../../i18n/i18n-svelte";
 
     /**
-     * Under "Paid" on a page that takes payments: the buyer may tell the seller how to reach them. Nothing is asked before
-     * paying and nothing is required. Universe holds no buyer names, so this is the only way a seller can get back to a buyer.
+     * Under "Paid" on a page that takes payments: the buyer may tell the seller how to reach them. Nothing is required. Universe holds no buyer names, so this is the only way a seller can get back to a buyer.
      * Orbit's public page draws the same.
      */
     export let send: (contact: string, note: string) => Promise<boolean>;

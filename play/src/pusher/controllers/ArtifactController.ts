@@ -56,7 +56,7 @@ const PayBody = z
         receiptCode: z.string().max(200).optional(),
         /** With a start: the version the window has open. Orbit never charges terms set on a newer version on it. */
         shownVersion: z.number().int().min(1).max(1_000_000).optional(),
-        /** With a start, on a page with items: what the buyer picked and the total they were shown. Never a price. */
+        /** With a start, on a page with items: what the buyer picked, and the total and currency they were shown. Never a price. */
         basket: z
             .object({
                 items: z
@@ -64,6 +64,7 @@ const PayBody = z
                     .min(1)
                     .max(50),
                 total: z.number().int().positive(),
+                currency: z.string().length(3),
                 note: z.string().max(500).optional(),
                 contact: z.string().max(200).optional(),
             })
