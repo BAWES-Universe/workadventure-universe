@@ -74,6 +74,8 @@
                         ? problems.tooOften({ count: choices?.shortestRepeat ?? 1 })
                         : result === "unavailable"
                         ? problems.unavailable()
+                        : result === "no_room"
+                        ? problems.noRoom()
                         : problems.failed()
                 );
             })
@@ -227,6 +229,7 @@
                             <span>{$LL.chat.brick.wake.timesADay()}</span>
                         </label>
                         <span class="bkg-cn">{$LL.chat.brick.wake.usage()}</span>
+                        <span class="bkg-cn" data-testid="wakeArrivalUse">{$LL.chat.brick.wake.arrivalUse()}</span>
                     </div>
                 {:else}
                     <fieldset class="ws-card">

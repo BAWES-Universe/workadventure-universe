@@ -166,6 +166,7 @@ describe("the sheet and the row", () => {
         expect(text()).toContain("Waking Atlas does not change them.");
         expect(text()).toContain("it also asks before it makes, sends or deletes anything");
         expect(text()).toContain("It can't give Atlas a new job.");
+        expect(text(all("wakeArrivalUse")[0])).toBe("Every arrival also counts as App use.");
         expect((all("wakeKeep")[0] as HTMLButtonElement).disabled).toBe(true);
         await type("wakeWords", "Find the order it is about and draft a reply for me.");
         await type("wakeMax", "12");
@@ -189,6 +190,20 @@ describe("the sheet and the row", () => {
         await type("wakeMax", "1");
         await press("wakeKeep");
         expect(game.warn).toHaveBeenCalledWith("That's the most goals and tasks at once. Finish or remove one first.");
+        expect(game.closeModal).not.toHaveBeenCalled();
+    });
+
+    it("says nothing was kept when App use is used up", async () => {
+        game.makeBrickWake.mockRejectedValue(Object.assign(new Error("no"), { code: "no_room" }));
+        vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        part = new WakeSheet({ target, props: { isOpen: true, botId: BOT, name: "Atlas" } });
+        await settle();
+        await press("wakeApp", 0);
+        await press("wakeNext");
+        await type("wakeWords", "x");
+        await type("wakeMax", "1");
+        await press("wakeKeep");
+        expect(game.warn).toHaveBeenCalledWith("App use is used up for now, so nothing was changed. Try again later.");
         expect(game.closeModal).not.toHaveBeenCalled();
     });
 

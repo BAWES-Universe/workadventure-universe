@@ -106,7 +106,7 @@ export async function readWakeChoices(brickId: string): Promise<WakeChoices> {
     return parseWakeChoices(await botApiService.getBrickWake(brickId));
 }
 
-export type WakeKept = "kept" | "off" | "too_many" | "too_often" | "unavailable" | "failed";
+export type WakeKept = "kept" | "off" | "too_many" | "too_often" | "unavailable" | "no_room" | "failed";
 
 /** "Keep watch": how it ended, in the words the sheet can say. */
 export async function keepWatch(brickId: string, request: Record<string, unknown>): Promise<WakeKept> {
@@ -116,7 +116,7 @@ export async function keepWatch(brickId: string, request: Record<string, unknown
     } catch (error) {
         console.warn("Could not keep watch", error);
         const code = (error as { code?: unknown } | null)?.code;
-        if (code === "off" || code === "too_many" || code === "too_often") return code;
+        if (code === "off" || code === "too_many" || code === "too_often" || code === "no_room") return code;
         return code === "unavailable" || code === "not_at_once" ? "unavailable" : "failed";
     }
 }
