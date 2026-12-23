@@ -216,6 +216,8 @@ export interface SystemPromptParts {
     recentFiles?: string;
     /** Only a voice bot with other people in the bubble (#1670): how the bot tells that this person is done talking with it. */
     endFollowUp?: boolean;
+    /** Only a voice bot set to say its answers short, on a turn that is said out loud. */
+    spokenShort?: boolean;
 }
 
 /**
@@ -241,6 +243,12 @@ export function visitingRule(ownerName: string | null, forOthers: boolean, share
  * It sits after the Now line so the fixed rules above stay the same from message to message.
  */
 export const END_FOLLOW_UP_RULE = `\n\n**WHEN THIS PERSON IS DONE TALKING WITH YOU (other people are here too):** If this person is clearly telling YOU that they are done talking with you right now (a natural "stop", "we're done", "that's all", "please stay quiet", "enough", in any language), write NO reply text at all: only the [EMOTION_UPDATE] block, with "doneTalking": true added to its JSON. Do not say goodbye, do not confirm, do not ask anything. In every other case leave "doneTalking" out. These are NOT a request to stop talking with you, so answer them as usual: someone quoting the word, telling another person to stop, a request about something else ("stop the music", "how do I stop the build?"), or a question about the word. Stopping never cancels anything you are already working on for anyone.`;
+
+/**
+ * A Brick whose maker set it to say its answers in a sentence or two. Only the start is said (voice/SpokenText.ts), so the Brick is
+ * asked to write the answer first; whether they asked to hear it all is its own judgement, in any language.
+ */
+export const SPOKEN_SHORT_RULE = `\n\n**ONLY THE START OF YOUR REPLY IS SAID OUT LOUD:** Your reply is heard as its first one or two sentences; the chat shows all of it. Begin with the answer itself in one or two short sentences, and put any warning, any cost and any question you are asking in those sentences. Then write the rest as you would. If this person asks you to read it all or to hear the whole of what you just wrote (in any language), reply with one short sentence in their language saying you will, and add "readItAll": true to the JSON of your [EMOTION_UPDATE] block. In every other case leave "readItAll" out.`;
 
 const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -317,7 +325,7 @@ function oneLine(text: string): string {
 }
 
 export function buildSystemPromptWithEnds(parts: SystemPromptParts): BuiltSystemPrompt {
-    const { chatInstructions, mapContextInfo, conversationContext, pendingMediaNotice, now, channel = 'world', recentFiles, endFollowUp, noRoom } = parts;
+    const { chatInstructions, mapContextInfo, conversationContext, pendingMediaNotice, now, channel = 'world', recentFiles, endFollowUp, spokenShort, noRoom } = parts;
     // Only a person's own Brick in a direct message: every other bot keeps the rules it always had
     const brick = parts.brick === true && channel === 'dm';
 
@@ -358,6 +366,7 @@ export function buildSystemPromptWithEnds(parts: SystemPromptParts): BuiltSystem
     // After the Now line: it changes as files come, so the cached part above stays the same
     if (recentFiles) systemPrompt += recentFiles;
     if (endFollowUp) systemPrompt += END_FOLLOW_UP_RULE;
+    if (spokenShort) systemPrompt += SPOKEN_SHORT_RULE;
     systemPrompt += brick ? BRICK_CLOSING_REMINDER : CLOSING_REMINDER;
     return { prompt: systemPrompt, cacheEnds };
 }

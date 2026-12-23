@@ -81,7 +81,7 @@ export function sayingCallReplies(calls: Pick<BotManager, 'callOf' | 'noteCallRo
             const waitsFor = hooks.roomId ? askedSince?.(hooks.roomId, startedAt) : undefined;
             if (waitsFor) answer.callAsk = waitsFor;
             // The mic mark says the words were said, so it goes only once that is known
-            if (turn && (await within(turn.say(answer.text, answer.mood), SAID_WAIT_MS))) answer.spokenInCall = true;
+            if (turn && (await within(answer.readItAll ? turn.say(answer.text, answer.mood, true) : turn.say(answer.text, answer.mood), SAID_WAIT_MS))) answer.spokenInCall = true;
         };
         try {
             const answer = await reply(botId, person, text, attachments, { ...hooks, onMoreWords: () => turn?.moreWords(), sayAnswer: say });

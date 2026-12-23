@@ -32,7 +32,7 @@ import type { VoiceLink } from './VoiceLink';
 import { hearingTerms } from './VoiceTerms';
 import type { ListeningBudget } from './VoiceListening';
 import { VOICE_BOT_TAG } from './VoiceBotTag';
-import type { ActiveVoice, PartProvider, VoiceSettings } from './VoiceSettings';
+import { voiceMannerOf, type ActiveVoice, type PartProvider, type VoiceSettings } from './VoiceSettings';
 
 /** What the relay needs from the bot's connection to the game. */
 export interface GameSide {
@@ -1732,7 +1732,17 @@ export class VoiceCalls {
             return { action: 'wait' };
         }
         this.resume(spaceName, turn);
-        return { action: 'speak', limits: active.replyLimits };
+        return { action: 'speak', limits: active.replyLimits, ...(active.short ? { short: true } : {}) };
+    }
+
+    /** Whether what this bot says in this bubble is shown above it, with the chat left closed (its voice setting). */
+    wordsAbove(spaceName: string): boolean {
+        return this.bubbles.has(spaceName) && voiceMannerOf(this.botId).above;
+    }
+
+    /** Whether this bot says its answers in this bubble in a sentence or two (its voice setting). */
+    saysShort(spaceName: string): boolean {
+        return this.bubbles.has(spaceName) && voiceMannerOf(this.botId).short;
     }
 
     /** Whether the person this turn is for chose "Text only" (no bot voice for them). A turn for nobody the bot can name is not one. */

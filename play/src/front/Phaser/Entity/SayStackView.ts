@@ -25,6 +25,10 @@ export class SayStackDomView implements SayStackView {
     private readonly column: HTMLDivElement;
     private readonly lineItems = new Map<number, HTMLDivElement>();
     private thoughtItem: HTMLDivElement | undefined;
+    private spoken:
+        | { item: HTMLDivElement; bubble: HTMLElement; words: HTMLElement; stop: HTMLButtonElement }
+        | undefined;
+    private onStopSpoken: () => void = () => {};
     private readonly leaveTimers = new Set<ReturnType<typeof setTimeout>>();
     private destroyed = false;
 
@@ -90,6 +94,46 @@ export class SayStackDomView implements SayStackView {
         }
     }
 
+    /**
+     * The words a Brick is saying, two short lines in the Say bubble, with a one-tap Stop speaking beside them. Calling
+     * it again only changes the words.
+     */
+    public showSpokenWords(lines: readonly string[], stopLabel: string, onStop: () => void): void {
+        if (this.destroyed) {
+            return;
+        }
+        this.onStopSpoken = onStop;
+        const shown = this.spoken ?? this.createSpokenWords();
+        shown.words.replaceChildren(
+            ...lines.map((line) => {
+                const element = document.createElement("div");
+                element.classList.add("say-spoken__line");
+                element.dir = "auto";
+                element.textContent = line;
+                return element;
+            })
+        );
+        shown.stop.setAttribute("aria-label", stopLabel);
+        shown.stop.title = stopLabel;
+        if (!this.spoken) {
+            this.spoken = shown;
+            this.insert(shown.item);
+        } else {
+            this.onChange();
+        }
+        this.sizeStop();
+        // Where Phaser puts a new element is known only from the next frame
+        requestAnimationFrame(() => this.sizeStop());
+    }
+
+    public hideSpokenWords(): void {
+        const shown = this.spoken;
+        this.spoken = undefined;
+        if (shown) {
+            this.leave(shown.item);
+        }
+    }
+
     public destroy(): void {
         this.destroyed = true;
         for (const timer of this.leaveTimers) {
@@ -98,8 +142,50 @@ export class SayStackDomView implements SayStackView {
         this.leaveTimers.clear();
         this.lineItems.clear();
         this.thoughtItem = undefined;
+        this.spoken = undefined;
         this.column.replaceChildren();
         this.root.remove();
+    }
+
+    private createSpokenWords() {
+        const content = document.createElement("div");
+        content.classList.add("say-spoken");
+        const bubble = new SpeechBubble("").getElement();
+        bubble.classList.remove("rounded-full");
+        bubble.classList.add("say-spoken__bubble");
+        const words = document.createElement("div");
+        words.setAttribute("data-testid", "brick-spoken-words");
+        bubble.appendChild(words);
+        const stop = document.createElement("button");
+        stop.type = "button";
+        stop.classList.add("say-spoken__stop");
+        stop.setAttribute("data-testid", "brick-stop-speaking");
+        // A tap on it is for it alone: the map under it must not walk us there
+        const keep = (event: Event) => event.stopPropagation();
+        stop.onpointerdown = stop.onpointerup = keep;
+        stop.onmousedown = stop.onmouseup = keep;
+        stop.ontouchstart = stop.ontouchend = keep;
+        stop.onclick = (event) => {
+            event.stopPropagation();
+            this.onStopSpoken();
+        };
+        content.append(bubble, stop);
+        return { item: this.createItem(content), bubble, words, stop };
+    }
+
+    /** Keeps Stop speaking at least 44px on the screen whatever the map's zoom is. */
+    private sizeStop(): void {
+        const shown = this.spoken;
+        if (!shown || !shown.bubble.offsetWidth) {
+            return;
+        }
+        const scale = shown.bubble.getBoundingClientRect().width / shown.bubble.offsetWidth;
+        if (!(scale > 0)) {
+            return;
+        }
+        const size = `${Math.ceil(44 / scale)}px`;
+        shown.stop.style.width = size;
+        shown.stop.style.height = size;
     }
 
     private createItem(content: HTMLElement): HTMLDivElement {

@@ -547,6 +547,18 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
                     helloFailed: "تعذّر تشغيل الصوت الآن. حاول مرة أخرى.",
                     change: "تغيير",
                     howItSpeaks: "طريقة الكلام",
+                    howMuchAloud: "كم يقول بصوت مسموع",
+                    aloudChoice: { all: "الرد كله", short: "جملة أو جملتان" },
+                    aloudHint: {
+                        all: "يقرأ رده بصوت مسموع، في حدود أطول رد منطوق.",
+                        short: "يقول الجواب في جملة أو جملتين. «اقرأه كله» يقرأ الباقي، والمحادثة تحتفظ بكل كلمة.",
+                    },
+                    whereWords: "أين تظهر كلماته",
+                    wordsChoice: { chat: "تفتح المحادثة", above: "فوقه" },
+                    wordsHint: {
+                        chat: "تُفتح المحادثة عندما يبدأ بالرد.",
+                        above: "أثناء كلامه يظهر سطران قصيران فوقه وتبقى المحادثة مغلقة.",
+                    },
                     payerUniverseAiTitle: "ذكاء Universe يدفع تكلفة الاستماع والكلام.",
                     payerUniverseAiNote:
                         "كل شخص يستخدم ردوده الصوتية الخاصة: حتى {replies} كل {hours} ساعات، ثم يكملون المحادثة بالنص.",

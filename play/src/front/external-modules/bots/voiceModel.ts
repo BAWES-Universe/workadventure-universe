@@ -9,11 +9,22 @@ export const VOICE_EXPRESSIONS: readonly VoiceExpression[] = ["restrained", "nat
 
 export type VoiceLanguage = { mode: "follow" } | { mode: "fixed"; code: string };
 
+/** How much of an answer a Brick says aloud: all of it (up to the longest spoken reply), or a sentence or two. */
+export type VoiceAloud = "all" | "short";
+/** Where what a Brick says shows: the chat opens for it, or it shows above the Brick and the chat stays closed. */
+export type VoiceWords = "chat" | "above";
+export const VOICE_ALOUD: readonly VoiceAloud[] = ["all", "short"];
+export const VOICE_WORDS: readonly VoiceWords[] = ["chat", "above"];
+
 export interface VoiceProfile {
     recognition?: { providerId?: string; model?: string };
     speech?: { providerId?: string; model?: string; voiceId?: string; voiceName?: string };
     expression?: VoiceExpression;
     language?: VoiceLanguage;
+    /** Left out: "all", as every Brick did before. */
+    aloud?: VoiceAloud;
+    /** Left out: "chat", as every Brick did before. */
+    words?: VoiceWords;
 }
 
 /** A profile that names everything: what a published version holds. */
@@ -22,6 +33,8 @@ export interface FullVoiceProfile {
     speech: { providerId: string; model: string; voiceId: string; voiceName?: string };
     expression: VoiceExpression;
     language: VoiceLanguage;
+    aloud?: VoiceAloud;
+    words?: VoiceWords;
 }
 
 /**
@@ -223,6 +236,8 @@ function readProfile(value: unknown): VoiceProfile {
         const code = text(value.language.code);
         profile.language = value.language.mode === "fixed" && code ? { mode: "fixed", code } : { mode: "follow" };
     }
+    if (VOICE_ALOUD.includes(value.aloud as VoiceAloud)) profile.aloud = value.aloud as VoiceAloud;
+    if (VOICE_WORDS.includes(value.words as VoiceWords)) profile.words = value.words as VoiceWords;
     return profile;
 }
 
@@ -784,6 +799,8 @@ export function fullProfile(profile: VoiceProfile): FullVoiceProfile | null {
         },
         expression: profile.expression ?? "natural",
         language: profile.language ?? { mode: "follow" },
+        ...(profile.aloud ? { aloud: profile.aloud } : {}),
+        ...(profile.words ? { words: profile.words } : {}),
     };
 }
 

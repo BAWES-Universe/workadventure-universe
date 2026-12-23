@@ -182,3 +182,15 @@ describe('doneTalking (#1670)', () => {
         expect(parse(', "doneTalking": true').cleanedResponse).toBe('');
     });
 });
+
+describe('read it all (voice setting)', () => {
+    const parse = (extra: string) =>
+        parseEmotionsFromResponse(`[EMOTION_UPDATE]{"personSentiment":0,"isInsult":false,"insultSeverity":0,"context":"neutral"${extra}}[/EMOTION_UPDATE]`);
+
+    it('is read only when the bot wrote the boolean true', () => {
+        expect(parse(', "readItAll": true').emotions?.readItAll).toBe(true);
+        for (const extra of ['', ', "readItAll": false', ', "readItAll": "true"', ', "readItAll": 1']) {
+            expect(parse(extra).emotions?.readItAll).toBeUndefined();
+        }
+    });
+});

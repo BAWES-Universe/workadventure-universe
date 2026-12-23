@@ -744,6 +744,51 @@ div.emoji-picker {
     display: none;
 }
 
+/* What a Brick is saying, above it (Chat/Bots/BrickCaption.ts): two lines, with Stop speaking beside them. */
+.say-spoken {
+    position: relative;
+}
+
+.say-spoken__bubble {
+    border-radius: 14px;
+    max-width: none;
+}
+
+.say-spoken__line {
+    white-space: nowrap;
+}
+
+.say-spoken__stop {
+    position: absolute;
+    top: 50%;
+    inset-inline-start: calc(100% + 4px);
+    transform: translateY(-50%);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 9999px;
+    background: rgba(255, 255, 255, 0.9);
+    cursor: pointer;
+    pointer-events: auto;
+    -webkit-tap-highlight-color: transparent;
+}
+
+.say-spoken__stop::before {
+    content: "";
+    width: 34%;
+    height: 34%;
+    border-radius: 2px;
+    background: #000;
+}
+
+.say-spoken__stop:focus-visible {
+    outline: 2px solid #a78bfa;
+    outline-offset: 2px;
+}
+
 .say-stack__item--thought {
     margin-bottom: 12px;
 }

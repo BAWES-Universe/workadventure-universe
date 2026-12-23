@@ -422,3 +422,41 @@ describe('a reply for one person alone is said to that person and nobody else (#
         });
     });
 });
+
+describe('words above a Brick (voice setting)', () => {
+    const events = (send: ReturnType<typeof vi.fn>) =>
+        send.mock.calls.map(([m]) => m.message?.publicEvent?.spaceEvent?.event?.spaceStreamMessage).filter(Boolean);
+    const above = (bot: unknown) => ((bot as { voice: { wordsAbove: () => boolean } }).voice.wordsAbove = () => true);
+
+    it('adds nothing for a Brick that opens the chat', async () => {
+        const t = await voiceBot();
+        t.worker({ type: 'participant.join' });
+        t.bot.sendStreamMessage(SPACE, 'bot-voice-1-player-3-aaa', '', true, 'Hello there.');
+        t.worker({ type: 'playback.progress', segmentId: 's1', playedMs: 10, totalMs: 900, finished: false, interrupted: false });
+        const sent = events(t.send);
+        expect(sent.length).toBeGreaterThan(1);
+        expect(sent.filter((e) => 'wordsAbove' in e || 'said' in e)).toEqual([]);
+    });
+
+    it('marks the reply, and sends what is being said with the news that it is', async () => {
+        const t = await voiceBot();
+        t.worker({ type: 'participant.join' });
+        above(t.bot);
+        t.bot.sendStreamMessage(SPACE, 'bot-voice-1-player-3-aaa', 'Hello there.', false);
+        t.bot.sendStreamMessage(SPACE, 'bot-voice-1-player-3-aaa', '', true, 'Hello there.');
+        t.worker({ type: 'playback.progress', segmentId: 's1', playedMs: 10, totalMs: 900, finished: false, interrupted: false });
+        const sent = events(t.send);
+        expect(sent.filter((e) => e.speaking === undefined).map((e) => e.wordsAbove)).toEqual([true, true]);
+        expect(sent.find((e) => e.speaking === true)).toMatchObject({ said: 'Hello there.' });
+    });
+
+    it('says a reply will not be heard, so a chat left closed for it opens', async () => {
+        const t = await voiceBot();
+        t.worker({ type: 'participant.join' });
+        above(t.bot);
+        vi.spyOn((t.bot as unknown as { voice: { say: () => boolean } }).voice, 'say').mockReturnValue(false);
+        t.bot.sendStreamMessage(SPACE, 'bot-voice-1-player-3-aaa', '', true, 'Hello there.');
+        await Promise.resolve();
+        expect(events(t.send).filter((e) => e.speaking === false)).toHaveLength(1);
+    });
+});

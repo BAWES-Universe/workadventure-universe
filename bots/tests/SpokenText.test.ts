@@ -3,7 +3,7 @@
  * left out, and no more than the limit.
  */
 import { describe, expect, it } from 'vitest';
-import { SPOKEN_PHRASES, spokenVersion } from '../voice/SpokenText';
+import { SPOKEN_PHRASES, spokenParts, spokenVersion } from '../voice/SpokenText';
 
 const LIMIT = 600;
 
@@ -94,5 +94,66 @@ describe('the limit', () => {
         const spoken = spokenVersion(sentence.repeat(10).trim(), 120);
         expect(spoken.length).toBeLessThanOrEqual(120);
         expect(spoken.endsWith(SPOKEN_PHRASES.rest)).toBe(true);
+    });
+});
+
+/** The plan from the approved picture (item 59). */
+const SOUQ_PLAN = `Go on Thursday evening. It's cooler, and the crowd is smaller than on Friday.
+
+Here's the full plan. Leave at 5:15 to miss the traffic on Gulf Road. Park behind the library: it's free after 5. Start at the spice shops, because they close first, around 7. Walk to the old coffee house for a break; ask for the table upstairs. Dinner is best at 8, before the families arrive. The grilled fish place takes no bookings, so put your name down on the way in. After dinner, see the gold shops, which stay open until 10. Bring cash for the small stalls. Go home by the inner road, since the front is slow after 10.
+
+If it rains, swap the walk for the covered part.`;
+
+describe('a Brick set to say its answer short', () => {
+    it('says the answer in two sentences and stops, with no line about the rest', () => {
+        expect(spokenVersion(SOUQ_PLAN, 600, true)).toBe("Go on Thursday evening. It's cooler, and the crowd is smaller than on Friday.");
+    });
+
+    it('says a short answer whole', () => {
+        expect(spokenVersion('Thursday before noon. It fills up after 5.', 600, true)).toBe('Thursday before noon. It fills up after 5.');
+    });
+
+    it.each([
+        ['a question', 'Shall I book it for you?'],
+        ['a cost', 'The tickets cost 12 KD each.'],
+        ['an amount with a currency sign', 'Entry is $5 at the door.'],
+        ['a warning', 'Be careful, the road is closed after 9.'],
+        ['an Arabic question', 'هل أحجز لك؟'],
+        ['an Arabic cost', 'الدخول بخمسة دينار.'],
+        ['an Arabic warning', 'انتبه، الطريق مغلق.'],
+    ])('never leaves out %s further down', (_what, late) => {
+        const reply = `Go on Thursday. It is cooler. The spice shops close first. ${late} Bring a bag.`;
+        expect(spokenVersion(reply, 600, true)).toBe(`Go on Thursday. It is cooler. ${late}`);
+    });
+
+    it('takes a line of its own as a sentence, with or without a full stop', () => {
+        expect(spokenVersion('**Yes, three places**\n\n- The spice shops\n- The coffee house\n- The fish place', 600, true)).toBe('Yes, three places. The spice shops.');
+    });
+
+    it('keeps the warning first when even that is over the longest spoken reply, and says there is more', () => {
+        const reply = `${'This first sentence is long enough to fill the reply. '.repeat(1)}Another long sentence that takes up the rest of it. Do not eat the red one.`;
+        const spoken = spokenVersion(reply, 110, true);
+        expect(spoken).toContain('Do not eat the red one.');
+        expect(spoken.endsWith(SPOKEN_PHRASES.rest)).toBe(true);
+        expect(spoken.length).toBeLessThanOrEqual(110);
+    });
+
+    it('changes nothing for a Brick that is not set so', () => {
+        expect(spokenVersion(SOUQ_PLAN, 600)).toBe(spokenVersion(SOUQ_PLAN, 600, false));
+        expect(spokenVersion(SOUQ_PLAN, 600).endsWith(SPOKEN_PHRASES.rest)).toBe(true);
+    });
+});
+
+describe('read it all', () => {
+    it('reads every word in parts no longer than the longest spoken reply', () => {
+        const parts = spokenParts(SOUQ_PLAN, 300);
+        expect(parts.length).toBeGreaterThan(1);
+        expect(parts.every((part) => part.length <= 300)).toBe(true);
+        expect(parts.join(' ')).toBe(spokenParts(SOUQ_PLAN, 100000)[0]);
+        expect(parts.join(' ')).toContain('If it rains, swap the walk for the covered part.');
+    });
+
+    it('cuts a text with no sentence or space to cut at', () => {
+        expect(spokenParts('x'.repeat(25), 10).join('')).toBe('x'.repeat(25));
     });
 });

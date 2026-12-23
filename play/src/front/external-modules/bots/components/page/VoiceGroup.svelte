@@ -11,7 +11,9 @@
     import type { BotData } from "../../types";
     import { botApiService } from "../../services/BotApiService";
     import {
+        VOICE_ALOUD,
         VOICE_EXPRESSIONS,
+        VOICE_WORDS,
         choiceOfSource,
         choicesFor,
         coversBoth,
@@ -58,6 +60,8 @@
         type VoiceListPart,
         type VoicePart,
         type VoiceProfile,
+        type VoiceAloud,
+        type VoiceWords,
     } from "../../voiceModel";
     import { playingSample, stopSample, toggleSample } from "../../voicePlayer";
     import PageGroup from "./PageGroup.svelte";
@@ -242,6 +246,8 @@
     $: currentList = speakChoice ? lists[listKey(speakChoice, speakPart)] : undefined;
     $: currentVoice = currentList?.find((candidate) => candidate.voiceId === profile?.speech?.voiceId);
     $: expression = profile?.expression ?? "natural";
+    $: aloud = profile?.aloud ?? "all";
+    $: words = profile?.words ?? "chat";
     // "How it speaks" is offered only where the company uses it
     $: styleShown = voice && profile ? styleReaches(voice, profile) : true;
     $: language = profile?.language ?? { mode: "follow" as const };
@@ -572,6 +578,8 @@
                     // The style and language the bot had stay when only the voice or the place to pay changes
                     expression: before?.expression ?? "natural",
                     language: before?.language ?? { mode: "follow" },
+                    ...(before?.aloud ? { aloud: before.aloud } : {}),
+                    ...(before?.words ? { words: before.words } : {}),
                 };
                 await botApiService.saveBotVoice(botId, settleTalk(data, fresh));
             }
@@ -741,6 +749,18 @@
         const current = base();
         if (!current || saving || current.expression === next) return;
         void commit({ ...current, expression: next });
+    }
+
+    function chooseAloud(next: VoiceAloud) {
+        const current = base();
+        if (!current || saving || (current.aloud ?? "all") === next) return;
+        void commit({ ...current, aloud: next });
+    }
+
+    function chooseWords(next: VoiceWords) {
+        const current = base();
+        if (!current || saving || (current.words ?? "chat") === next) return;
+        void commit({ ...current, words: next });
     }
 
     function chooseLanguageMode(mode: "follow" | "fixed") {
@@ -1382,6 +1402,31 @@
                             />
                         </PageField>
                     {/if}
+
+                    <PageField title={v.howMuchAloud()} hint={v.aloudHint[aloud]()}>
+                        <PageSegment
+                            label={v.howMuchAloud()}
+                            options={VOICE_ALOUD.map((value) => ({
+                                value,
+                                label: v.aloudChoice[value](),
+                                testId: `bot-voice-aloud-${value}`,
+                            }))}
+                            value={aloud}
+                            onPick={chooseAloud}
+                        />
+                    </PageField>
+                    <PageField title={v.whereWords()} hint={v.wordsHint[words]()}>
+                        <PageSegment
+                            label={v.whereWords()}
+                            options={VOICE_WORDS.map((value) => ({
+                                value,
+                                label: v.wordsChoice[value](),
+                                testId: `bot-voice-words-${value}`,
+                            }))}
+                            value={words}
+                            onPick={chooseWords}
+                        />
+                    </PageField>
 
                     {#if !moreOpen}
                         <p class="bp-note" data-testid="bot-voice-payer">

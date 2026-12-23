@@ -891,3 +891,23 @@ describe("How it speaks is offered only where the company uses it", () => {
         expect(styleReaches(on(stayed, { serverProviderIds: ["uai-old-speak"] }), stayed)).toBe(true);
     });
 });
+
+describe("how much is said aloud, and where the words show", () => {
+    const profile = {
+        recognition: { providerId: "ears", model: "stt" },
+        speech: { providerId: "voice", model: "tts", voiceId: "v1" },
+    };
+
+    it("names neither for a Brick whose maker chose neither, so nothing new is saved for it", () => {
+        const full = fullProfile(profile);
+        expect(full).not.toHaveProperty("aloud");
+        expect(full).not.toHaveProperty("words");
+    });
+
+    it("keeps what was chosen through a later change", () => {
+        expect(fullProfile({ ...profile, aloud: "short", words: "above" })).toMatchObject({
+            aloud: "short",
+            words: "above",
+        });
+    });
+});

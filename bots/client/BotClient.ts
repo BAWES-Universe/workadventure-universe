@@ -2360,6 +2360,8 @@ export class BotClient {
                                 reset: reset ?? false,
                                 ...(steps !== undefined ? { steps } : {}),
                                 ...(mood ? { mood } : {}),
+                                // Its words show above it (its voice setting): someone who hears it keeps their chat closed
+                                ...(this.voice?.wordsAbove?.(spaceName) && !isGreetingReply(responseId) && !isError ? { wordsAbove: true } : {}),
                                 ...(onlyFor ? { onlyFor } : {}),
                             },
                         },
@@ -2377,9 +2379,9 @@ export class BotClient {
         // the voice is handed their name with it, and does not say it at all when it cannot keep it to them (#1993)
         if (this.speech && steps === undefined && !isError) {
             if (isFinal) {
-                if (finalContent) {
-                    if (onlyFor === undefined) this.speech.final(spaceName, responseId, finalContent);
-                    else this.speech.final(spaceName, responseId, finalContent, onlyFor);
+                if (finalContent || this.speech.wantsAll?.(spaceName, responseId)) {
+                    if (onlyFor === undefined) this.speech.final(spaceName, responseId, finalContent ?? '');
+                    else this.speech.final(spaceName, responseId, finalContent ?? '', onlyFor);
                 }
             } else if (token) {
                 this.speech.begin(responseId);
@@ -2499,7 +2501,7 @@ export class BotClient {
     }
 
     /** Says a voice bot's reply began to be heard, or is over (round 8): the reply in everyone's chat shows Stop speaking meanwhile. */
-    private sendSpeaking(spaceName: string, responseId: string, speaking: boolean): void {
+    private sendSpeaking(spaceName: string, responseId: string, speaking: boolean, words?: string): void {
         const to = this.onlyForOf(spaceName, responseId);
         if (!to) return;
         this.send({
@@ -2510,12 +2512,32 @@ export class BotClient {
                     spaceEvent: {
                         event: {
                             $case: 'spaceStreamMessage',
-                            spaceStreamMessage: { responseId, token: '', isFinal: true, isError: false, reset: false, speaking, ...to },
+                            spaceStreamMessage: {
+                                responseId,
+                                token: '',
+                                isFinal: true,
+                                isError: false,
+                                reset: false,
+                                speaking,
+                                // A Brick set to show its words above it: what is being said goes with it
+                                ...(speaking && words && this.voice?.wordsAbove?.(spaceName) ? { said: words } : {}),
+                                ...to,
+                            },
                         },
                     },
                 },
             },
         });
+    }
+
+    /** Whether this bot says its answers here in a sentence or two (its voice setting). */
+    saysShort(spaceName: string): boolean {
+        return this.voice?.saysShort?.(spaceName) === true;
+    }
+
+    /** This person asked to have it all read: the reply that answers them reads the one before it in full. */
+    readItAll(spaceName: string, playerId: number): void {
+        this.speech?.readItAll(spaceName, playerId);
     }
 
     /** A tool round or a retry of this person's reply is under way: what finishes meanwhile is not spoken (see BotSpeech). */
@@ -3247,7 +3269,11 @@ export class BotClient {
         this.speech.onOver = (spaceName, personId) => this.attention.answered(spaceName, personId);
         this.voice.onCrowded =(spaceName) => this.speech?.crowded(spaceName);
         // A reply being heard shows Stop speaking in everyone's chat, and a tap on it stops it for the bubble as speaking over it would (round 8)
-        this.speech.onSpeaking = (spaceName, responseId, speaking) => this.sendSpeaking(spaceName, responseId, speaking);
+        this.speech.onSpeaking = (spaceName, responseId, speaking, words) => this.sendSpeaking(spaceName, responseId, speaking, words);
+        // A reply that was to show above the bot and is not said: told as over, so a chat left closed for it opens
+        this.speech.onNotSaid = (spaceName, responseId) => {
+            if (this.voice?.wordsAbove?.(spaceName)) this.sendSpeaking(spaceName, responseId, false);
+        };
         this.voice.onStopSpeaking = (spaceName, responseId) => {
             if (this.speech?.stopReply(spaceName, responseId)) this.sendSpeechStopped(spaceName, responseId);
         };
@@ -3360,7 +3386,7 @@ export class BotClient {
      * A reply to the caller's direct message that belongs to the live call: it is said in the call, with its mood beside the
      * bot's face. The words also go into the call's space, which only the two of them are in. Undefined with nobody calling.
      */
-    startCallReply(spaceName: string): { moreWords(): void; say(text: string, mood?: string): Promise<boolean>; done(): void } | undefined {
+    startCallReply(spaceName: string): { moreWords(): void; say(text: string, mood?: string, readAll?: boolean): Promise<boolean>; done(): void } | undefined {
         const caller = this.callerIds.get(spaceName);
         if (!caller) return undefined;
         const responseId = `bot-${this.config.botId}-player-${BotClient.playerIdOf(caller)}-call-${uuidv4()}`;
@@ -3370,7 +3396,7 @@ export class BotClient {
         let over = false;
         return {
             moreWords: () => this.speech?.restart(responseId),
-            say: async (text, mood) => {
+            say: async (text, mood, readAll) => {
                 if (!this.spaces.has(spaceName) || !this.speech) return false;
                 // On hold nothing is said: the latest reply is kept, and said after Resume (onModeChanged)
                 if (this.voice && !this.voice.takesMicFrom(spaceName, caller)) {
@@ -3378,6 +3404,7 @@ export class BotClient {
                     return false;
                 }
                 const speech = this.speech;
+                if (readAll) speech.readItAll(spaceName, BotClient.playerIdOf(caller));
                 const spoken = speech.outcome(responseId);
                 // Sending the finished reply is what has it said (see sendStreamMessage)
                 this.sendStreamMessage(spaceName, responseId, '', true, text, false, undefined, undefined, undefined, mood);

@@ -188,6 +188,8 @@ export interface DmReply {
     mood?: string;
     /** It was said in the person's live call: the chat shows the mic mark beside it. */
     spokenInCall?: boolean;
+    /** They asked in a call to have it all read: the reply before this one is said in full (see BotSpeech). */
+    readItAll?: boolean;
     /** Said in a call and waiting for the person's OK: what for, in one line (see CALL_ASK_KEY) */
     callAsk?: string;
     /** Media the bot's tools produced, to send after the text. */
@@ -881,6 +883,7 @@ export class DmReplyService extends BaseBehavior {
 
         let replyText = '';
         let replyMood: string | undefined;
+        let readItAll = false;
         let askedForRoom = false;
         // A failure past the stream still stops the line, so it never spins on
         try {
@@ -888,6 +891,7 @@ export class DmReplyService extends BaseBehavior {
             const parsed = parseEmotionsFromResponse(fullMessage);
             replyText = parsed.cleanedResponse;
             replyMood = moodOf(parsed.emotions);
+            readItAll = parsed.emotions?.readItAll === true;
             memory.updateEmotionsFromAI(
                 botId,
                 playerId,
@@ -1069,6 +1073,7 @@ export class DmReplyService extends BaseBehavior {
         return {
             text: replyText,
             ...(replyMood ? { mood: replyMood } : {}),
+            ...(readItAll ? { readItAll: true } : {}),
             media,
             newJobDelivered: () => {
                 if (newJob?.ask && askedLine) rememberAskedNewJob(askedLine, hooks.roomId, newJob.title);

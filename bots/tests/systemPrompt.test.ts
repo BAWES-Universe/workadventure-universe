@@ -6,7 +6,7 @@
  * The date line (issue #268) must survive the reorder.
  */
 import { describe, it, expect } from 'vitest';
-import { buildSystemPrompt, buildNowLine, END_FOLLOW_UP_RULE } from '../ai/systemPrompt';
+import { buildSystemPrompt, buildNowLine, END_FOLLOW_UP_RULE, SPOKEN_SHORT_RULE } from '../ai/systemPrompt';
 
 const INSTRUCTIONS = 'You are Zed, a grumpy guard.';
 const MAP = `\n\nCurrent Location Context (you are always here):\n- Universe: BAWES\n- World: Hub\n- Room: Lobby`;
@@ -156,5 +156,22 @@ describe('ending a follow-up (#1670)', () => {
         expect(END_FOLLOW_UP_RULE).toContain('NO reply text');
         expect(END_FOLLOW_UP_RULE).toContain('"stop the music"');
         expect(END_FOLLOW_UP_RULE).toContain('never cancels');
+    });
+});
+
+describe('a short spoken answer (voice setting)', () => {
+    const base = { chatInstructions: INSTRUCTIONS, mapContextInfo: MAP, now: NOW };
+
+    it('is only in the prompt of a bot set to it, after the rules providers cache', () => {
+        const plain = buildSystemPrompt(base);
+        const short = buildSystemPrompt({ ...base, spokenShort: true });
+        expect(plain).not.toContain('readItAll');
+        expect(short).toContain(SPOKEN_SHORT_RULE);
+        const fixed = plain.indexOf('**NOW:**');
+        expect(short.slice(0, fixed)).toBe(plain.slice(0, fixed));
+    });
+
+    it('asks for warnings, costs and questions in the short answer', () => {
+        for (const word of ['warning', 'cost', 'question']) expect(SPOKEN_SHORT_RULE).toContain(word);
     });
 });

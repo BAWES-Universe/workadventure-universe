@@ -868,3 +868,37 @@ describe('the hearing is told the names to expect (#1864)', () => {
         expect(hearingTerms('', [])).toEqual([]);
     });
 });
+
+describe('how much is said aloud, and where the words show (voice settings)', () => {
+    async function heard(botId: string, chosen: object) {
+        const o = orbit();
+        o.state.active[botId] = speaking({ profile: profile(chosen), parts: { recognition: 'owner', speech: 'owner' } });
+        o.state.providers.ears = provider('ears', 'soniox', KEYS.ears);
+        o.state.providers['voice-a'] = provider('voice-a', 'elevenlabs', KEYS.voiceA);
+        const t = bot(botId, o.fake);
+        await t.connect();
+        t.joined();
+        return t;
+    }
+    const turn = { turnId: 'bot-x-player-7-turn', playerId: 7 };
+
+    it('is as before for a profile that names neither', async () => {
+        const t = await heard('plain', {});
+        expect(t.calls.wordsAbove(SPACE)).toBe(false);
+        expect(t.calls.saysShort(SPACE)).toBe(false);
+        await expect(t.calls.beforeSpeaking(SPACE, turn)).resolves.not.toHaveProperty('short');
+    });
+
+    it('is taken from the profile, each on its own', async () => {
+        const short = await heard('brief', { aloud: 'short', words: 'chat' });
+        expect(short.calls.saysShort(SPACE)).toBe(true);
+        expect(short.calls.wordsAbove(SPACE)).toBe(false);
+        await expect(short.calls.beforeSpeaking(SPACE, turn)).resolves.toMatchObject({ action: 'speak', short: true });
+
+        const above = await heard('caption', { aloud: 'all', words: 'above' });
+        expect(above.calls.wordsAbove(SPACE)).toBe(true);
+        expect(above.calls.saysShort(SPACE)).toBe(false);
+        // A bubble the bot is not in has neither
+        expect(above.calls.wordsAbove('proximity-2')).toBe(false);
+    });
+});

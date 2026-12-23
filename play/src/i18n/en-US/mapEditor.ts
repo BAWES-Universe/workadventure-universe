@@ -1075,6 +1075,18 @@ const mapEditor: BaseTranslation = {
                     helloFailed: "Couldn’t play the voice just now. Try again.",
                     change: "Change",
                     howItSpeaks: "How it speaks",
+                    howMuchAloud: "How much it says aloud",
+                    aloudChoice: { all: "All of it", short: "A sentence or two" },
+                    aloudHint: {
+                        all: "It reads its answer aloud, up to the longest spoken reply.",
+                        short: "It says the answer in a sentence or two. “Read it all” reads the rest, and the chat keeps every word.",
+                    },
+                    whereWords: "Where its words show",
+                    wordsChoice: { chat: "Open the chat", above: "Above it" },
+                    wordsHint: {
+                        chat: "The chat opens when it starts to answer.",
+                        above: "While it talks, two short lines show above it and the chat stays closed.",
+                    },
                     payerUniverseAiTitle: "Universe AI pays for listening and speaking.",
                     payerUniverseAiNote:
                         "Each person uses their own voice replies: up to {replies:number} every {hours:number} hours, then they keep chatting in text.",

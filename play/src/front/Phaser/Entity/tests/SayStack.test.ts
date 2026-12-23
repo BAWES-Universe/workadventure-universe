@@ -199,3 +199,31 @@ describe("SayStack with the DOM view", () => {
         expect(document.querySelectorAll(".say-stack-anchor, .say-bubble, .thinking-cloud")).toHaveLength(0);
     });
 });
+
+describe("a Brick's words above it", () => {
+    it("shows two lines in the Say bubble with Stop speaking beside them, and takes them away", () => {
+        const view = new SayStackDomView();
+        const stop = vi.fn();
+        const root = view.getElement();
+        const reachedTheMap = vi.fn();
+        root.onpointerdown = reachedTheMap;
+
+        view.showSpokenWords(["Plan A keeps four stalls open", "on Friday."], "Stop speaking", stop);
+        view.showSpokenWords(["It costs 40 KWD."], "Stop speaking", stop);
+        expect(root.querySelectorAll(".say-spoken")).toHaveLength(1);
+        expect([...root.querySelectorAll(".say-spoken__line")].map((line) => line.textContent)).toEqual([
+            "It costs 40 KWD.",
+        ]);
+
+        const button = root.querySelector<HTMLButtonElement>(".say-spoken__stop")!;
+        expect(button.getAttribute("aria-label")).toBe("Stop speaking");
+        button.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+        button.click();
+        expect(stop).toHaveBeenCalledOnce();
+        expect(reachedTheMap).not.toHaveBeenCalled();
+
+        view.hideSpokenWords();
+        view.destroy();
+        expect(root.querySelector(".say-spoken")).toBeNull();
+    });
+});

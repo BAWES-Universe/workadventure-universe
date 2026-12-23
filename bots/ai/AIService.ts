@@ -46,6 +46,7 @@ import { ASK_PERSON_TOOL, NEVER_ASK_RULE, askPersonDefinition, readQuestion, typ
 import { SHOW_CARDS_TOOL, isShowCardsTool, linksIn, reportLine, runShowCards, showCardsDefinition } from './ReplyCards';
 import type { BotAsksPort } from '../mcp/NearbyAsks';
 import { appendStreamedChunk, parseEmotionsFromResponse } from './EmotionParser';
+import { voiceMannerOf } from '../voice/VoiceSettings';
 import { mayUse, SOMEONE_UNKNOWN, viewFor } from '../memory/Heard';
 import { MarkerWatch, PrivateAnswers, answeredPrivatelyLine, continuedIn, emotionBlockOf, onlyForThemRule, othersHereRule, privateAnswerRule, privateBodyOf, type PrivateAnswerCopies } from './PrivateAnswers';
 import { describeStep, resultOf, showsAsStep, stepDetails, type ToolStep } from './ToolSteps';
@@ -1454,8 +1455,20 @@ export class AIService {
         if (instantTurn) instantTurn.over = false;
         // The cards of the reply being written again are dropped with it, so the new attempt may show its own (show_cards refuses a second set)
         if (isRetry && memory) delete memory.pendingCards;
+        const spaceName = args[5];
+        const botClient = args[7];
+        let text = '';
         try {
-            yield* this.streamBotResponse(...args);
+            for await (const chunk of this.streamBotResponse(...args)) {
+                if (chunk.reset) text = '';
+                text += chunk.content ?? '';
+                // They asked to have it all read (a Brick that says its answers short): the voice is told before the reply is finished.
+                // A call's own reply carries it to the call instead (DmReplyService)
+                if (chunk.done && spaceName && playerId !== undefined && text.includes('"readItAll"') && parseEmotionsFromResponse(text).emotions?.readItAll) {
+                    botClient?.readItAll?.(spaceName, playerId);
+                }
+                yield chunk;
+            }
         } finally {
             // However the turn ends, the Instant tasks it ran get their receipts closed once (game #2053)
             await this.endInstantTurn(botId, memory?.userUuid, instantTurn, adminApiService);
@@ -2288,6 +2301,11 @@ export class AIService {
                 recentFiles: await recentFiles,
                 // A voice bot with others in the bubble tells, by its own judgement, when this person is done talking with it (#1670)
                 endFollowUp: channel === 'world' && !!spaceName && playerId !== undefined && !!botClient?.mayEndFollowUp?.(spaceName, playerId),
+                // A Brick set to say its answers short: in a bubble where it speaks, and for words said to it in a call
+                spokenShort:
+                    channel === 'world'
+                        ? !!spaceName && !!botClient?.saysShort?.(spaceName)
+                        : !!botId && voiceMannerOf(botId).short && this.saidOutLoud(botId, playerId, botClient),
             });
 
             // Check if Qwen model (for /no_think directive)
