@@ -300,7 +300,8 @@ async function shownFor(args: Raw, context: TeamToolContext): Promise<TeamChange
 
     const mine = str(args.my_key);
     if (mine) {
-        const keys = brick.myKey ?? say(`${brick.name} is theirs, so its AI key is set on its own page. Tell them that.`);
+        if (args.take_over === true) say(`Taking ${brick.name} over makes it theirs, and its AI key is then set on its own page. Leave out my_key.`);
+        const keys = brick.myKey ?? say(brick.you === 'holder' ? `${brick.name} is theirs, so its AI key is set on its own page. Tell them that.` : `${brick.name}'s AI cannot be changed for one person: it is set to a provider of its own. Tell them that.`);
         const named = meant(mine, keys.options);
         if (named.length > 1) say(`They have more than one AI key called "${mine}". Ask them to pick it on the Brick's People page.`);
         if (named.length === 1) {
@@ -446,6 +447,7 @@ const WHY: Record<string, string> = {
     taken_off: 'they were taken off it, and only whoever holds it can add them back',
     changed: 'it changed since this card was made, so ask again',
     unknown_key: 'that AI key is not one of yours any more',
+    fixed_provider: 'that Brick is set to a provider of its own',
 };
 
 const listed = (names: string[]) => (names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : (names[0] ?? ''));

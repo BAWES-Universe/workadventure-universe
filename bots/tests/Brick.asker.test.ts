@@ -140,6 +140,20 @@ describe("a Brick's reply is asked about by who it is for, wherever this server 
         expect(promptSent()).not.toContain("NOT TO THIS PERSON");
     });
 
+    it("what a teammate is served sets nothing other people's replies read: their own key's limits stay theirs", async () => {
+        const limits = { replyTokens: 16000, steps: 2, continuations: 1, messages: 200, readChars: 90000, waitSeconds: 120, artifactBytes: 1048576, artifactVersions: 0, artifactSaveSeconds: 60, guard: true };
+        const { admin, memory } = build(OTHER, () => served({ forOthers: true, member: { part: "uses" }, limits }));
+        const service = openToolGate(new AIService(memory, admin, "http://admin.local"));
+        service.noteBrick("brick-1", ownersBrick);
+        await reply(service);
+        expect(memory.setHistoryWindow).not.toHaveBeenCalled();
+        const owner = build(OWNER, () => served({ limits }));
+        const theirs = openToolGate(new AIService(owner.memory, owner.admin, "http://admin.local"));
+        theirs.noteBrick("brick-1", ownersBrick);
+        await reply(theirs);
+        expect(owner.memory.setHistoryWindow).toHaveBeenCalledWith("brick-1", 200);
+    });
+
     it("a person this server cannot name is asked about as 'unknown', and is never taken for the owner", async () => {
         const { admin, memory } = build(undefined, () => served({ forOthers: true }));
         const service = openToolGate(new AIService(memory, admin, "http://admin.local"));

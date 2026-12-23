@@ -174,8 +174,8 @@ export function teamArgsOf(value: unknown): TeamChangeArgs | null {
         if (!isRec(row) || !only(row, ['id', 'name'])) return null;
         const id = row.id === null ? null : oneLine(row.id, NAME_MAX);
         const name = row.id === null && row.name === '' ? '' : oneLine(row.name, NAME_MAX);
-        // Which key is theirs to choose on a Brick there is that they stay in: never beside making or leaving one
-        if (name === null || (row.id !== null && !id) || args.newBrick || args.leave) return null;
+        // Which key is theirs to choose on a Brick there is that they stay a teammate in: never beside making, leaving or taking it over
+        if (name === null || (row.id !== null && !id) || args.newBrick || args.leave || args.takeOver?.take) return null;
         args.myKey = { id, name };
     }
 

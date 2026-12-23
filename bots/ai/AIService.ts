@@ -1117,10 +1117,14 @@ export class AIService {
                         staleUntil: Date.now() + this.BOT_CREDENTIAL_TTL + this.BOT_CREDENTIAL_STALE_GRACE,
                     });
                 }
-                if (current && !resolved.resting && resolved.config.limits) {
-                    this.botLimits.set(botId, resolved.config.limits);
-                    if (this.botLimits.get(botId)?.files === true) this.orbitKeepsFiles = true;
-                    this.conversationMemory?.setHistoryWindow?.(botId, resolved.config.limits.messages);
+                const limits = current && !resolved.resting ? resolved.config.limits : undefined;
+                if (limits) {
+                    if (limits.files === true) this.orbitKeepsFiles = true;
+                    // These are read by every reply of the Brick: what is served to a teammate (their own key has its own) sets none
+                    if (!forMember) {
+                        this.botLimits.set(botId, limits);
+                        this.conversationMemory?.setHistoryWindow?.(botId, limits.messages);
+                    }
                 }
                 // Only an answer that is still current prices the shared ref: a lookup from before the Brick moved can finish after a fresh one
                 if (current && !resolved.resting) {

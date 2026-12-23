@@ -201,6 +201,9 @@ describe('which AI key their own chats use', () => {
         expect((await ask({ my_key: 'Work key' }, { ...none, options: [] })).answer.error).toContain('no AI key of their own yet');
         expect((await ask({ my_key: 'Work key' }, null, 'holder')).answer.error).toContain('its AI key is set on its own page');
         expect((await ask({ my_key: 'Work key', leave: true }, none)).answer.error).toContain('cannot both be done');
+        expect((await ask({ my_key: 'Work key', take_over: true }, none)).answer.error).toContain('makes it theirs');
+        // A Brick set to a provider of its own takes nobody's key
+        expect((await ask({ my_key: 'Work key' }, null)).answer.error).toContain('set to a provider of its own');
         expect((await ask({ my_key: 'Work key', new_brick: { name: 'Insta Brick', line: 'Drafts posts', instructions: 'You draft posts.' } }, none)).shown).toBeUndefined();
     });
 
@@ -215,6 +218,7 @@ describe('which AI key their own chats use', () => {
         expect(teamArgsOf(args)).toEqual(args);
         for (const bad of [{ id: 'k-work', name: '' }, { id: '', name: 'Work key' }, { id: 'k-work' }, { id: 'k-work', name: 'Work key', extra: 1 }]) expect(teamArgsOf({ ...args, myKey: bad })).toBeNull();
         expect(teamArgsOf({ ...args, leave: { holder: false } })).toBeNull();
+        expect(teamArgsOf({ ...args, takeOver: { take: true, from: 'Sara' } })).toBeNull();
         const admin = { changeTeam: vi.fn(async (_bot: string, _user: string, _body: unknown) => ({ brickId: SOCIAL, done: [{ step: 'myKey' }], failed: [] })) };
         await expect(runTeamChange(admin, SOCIAL, 'u-adam', args)).resolves.toBe('Your chats with Social Brick use your key Work key now.');
         expect(admin.changeTeam.mock.calls[0][2]).toEqual({ brickId: SOCIAL, myKey: { keyId: 'k-work' } });
