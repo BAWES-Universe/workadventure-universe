@@ -20,6 +20,14 @@
         background: #14121e;
         pointer-events: auto;
     }
+    /* The chats below have round corners: this goes on behind them. */
+    .places-above::after {
+        content: "";
+        position: absolute;
+        inset: 100% 0 auto;
+        height: 30px;
+        background: inherit;
+    }
     .places-above :global(.live-head) {
         margin: 8px 16px;
     }

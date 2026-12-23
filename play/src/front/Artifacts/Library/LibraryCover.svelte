@@ -7,12 +7,25 @@
     export let kind: string;
     export let small = false;
     $: badge = artifactBadge(artifactKindOf(kind), $LL);
+
+    const DRAWINGS = ["days", "bars", "list", "dial"] as const;
+    const TONES = 4;
+    // The same title always gives the same picture: two Apps side by side are told apart by it.
+    $: seed = [...title].reduce((sum, letter) => (sum * 31 + (letter.codePointAt(0) ?? 0)) % 9973, 7);
+    $: drawing = DRAWINGS[seed % DRAWINGS.length];
+    $: tone = Math.floor(seed / DRAWINGS.length) % TONES;
 </script>
 
 <!-- A plain cover from the title and the kind only: a team's page is never loaded to draw a thumbnail -->
-<span class="cover {kind}" class:small aria-hidden="true">
+<span class="cover {kind} tone-{tone}" class:small aria-hidden="true">
     <span class="kind">{badge.label}</span>
-    {#if kind === "app"}
+    {#if kind === "app" && drawing === "bars"}
+        <span class="bars"><i /><i /><i /></span>
+    {:else if kind === "app" && drawing === "list"}
+        <span class="list"><i /><i /><i /></span>
+    {:else if kind === "app" && drawing === "dial"}
+        <span class="dial" />
+    {:else if kind === "app"}
         <span class="days">
             {#each [...Array(21).keys()] as n (n)}<i
                     class:a={[3, 9, 10, 17].includes(n)}
@@ -86,8 +99,76 @@
     .lines i:last-child {
         width: 60%;
     }
+    .cover:not(.markdown, .svg, .app).tone-1 {
+        background: linear-gradient(135deg, #0f766e, #2dd4bf);
+    }
+    .cover:not(.markdown, .svg, .app).tone-2 {
+        background: linear-gradient(135deg, #6d28d9, #c084fc);
+    }
+    .cover:not(.markdown, .svg, .app).tone-3 {
+        background: linear-gradient(135deg, #b45309, #fbbf24);
+    }
     .app {
         background: #1b1730;
+    }
+    .app.tone-1 {
+        background: #0d3a49;
+    }
+    .app.tone-2 {
+        background: #3a1f14;
+    }
+    .app.tone-3 {
+        background: #12283f;
+    }
+    .bars,
+    .list {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+    }
+    .bars i {
+        width: 88%;
+        height: 9px;
+        border-radius: 5px;
+        background: #8b5cf6;
+    }
+    .bars i:nth-child(2) {
+        width: 56%;
+        background: #22c55e;
+    }
+    .bars i:nth-child(3) {
+        width: 32%;
+        background: #f59e0b;
+    }
+    .list i {
+        position: relative;
+        height: 9px;
+        margin-inline-start: 16px;
+        border-radius: 5px;
+        background: #ffffff2e;
+    }
+    .list i:nth-child(2) {
+        width: 60%;
+    }
+    .list i::before {
+        content: "";
+        position: absolute;
+        inset-inline-start: -16px;
+        width: 9px;
+        height: 9px;
+        border-radius: 3px;
+        background: #fbbf24;
+    }
+    .list i:last-child::before {
+        background: #ffffff2e;
+    }
+    .dial {
+        align-self: center;
+        width: 42%;
+        aspect-ratio: 1;
+        border-radius: 50%;
+        background: conic-gradient(#fbbf24 0 68%, #ffffff24 68%);
+        mask: radial-gradient(circle, transparent 54%, #000 56%);
     }
     .app .kind {
         background: #7c3aed;

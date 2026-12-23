@@ -228,7 +228,7 @@
             {/if}
             {#if universes.length + rooms.length > 0}
                 <div class="uh-sh"><h3>{words.places()}</h3></div>
-                {#each universes as universe (universe.id)}<UniverseRow {universe} />{/each}
+                {#each universes as universe (universe.id)}<UniverseRow {universe} sayKind />{/each}
                 {#each rooms as place (place.url)}<RoomRow {place} />{/each}
             {/if}
             {#if made.length > 0}

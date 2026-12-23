@@ -462,6 +462,21 @@
         transition: none;
     }
 }
+/* In the new home it is as large as a thumb wants it. */
+.uh .u-set-switch {
+    width: 50px;
+    height: 30px;
+}
+.uh .u-set-switch::after {
+    width: 24px;
+    height: 24px;
+}
+.uh .u-set-switch:checked::after {
+    transform: translateX(20px);
+}
+[dir="rtl"] .uh .u-set-switch:checked::after {
+    transform: translateX(-20px);
+}
 
 /* The options of a choice, picked like the status in the profile menu (u-menu-row, u-selected). */
 .u-set-options {

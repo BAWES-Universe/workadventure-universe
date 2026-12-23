@@ -21,6 +21,8 @@
     export let person: HomePerson;
     /** The list says where they are already. */
     export let sayWhere = true;
+    /** There is room to say which universe that is in. */
+    export let sayUniverse = false;
 
     $: words = $LL.home.people;
     $: here = sameRoom(person.place?.url, $whoIsHereStore.roomUrl);
@@ -32,7 +34,9 @@
     $: where = !person.online
         ? words.offline()
         : person.place && sayWhere
-        ? person.place.name
+        ? sayUniverse && person.place.universe
+            ? `${person.place.name} · ${person.place.universe}`
+            : person.place.name
         : person.friend
         ? words.friend()
         : person.reachable

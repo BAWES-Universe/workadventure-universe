@@ -24,7 +24,8 @@
             {/each}
         </span>
     {/if}
-    {#if !compact}<bdi>{title}</bdi>{/if}
+    <!-- A Brick is its own picture, and its name stands right under it. -->
+    {#if !compact && format !== "brick_template"}<bdi>{title}</bdi>{/if}
 </span>
 
 <style>
@@ -115,12 +116,16 @@
         align-items: center;
         justify-content: space-evenly;
         width: 35%;
+        /* The app's own class of this name (the login's) makes it as high as its frame. */
+        height: auto;
         aspect-ratio: 1.2;
         background: var(--tile);
         box-shadow: inset 0 9cqi #ffffff38, inset 0 -4cqi #0002, 0 4px 6px #0004;
-        margin-top: 13%;
+        border-radius: 5cqi;
+        margin-top: 8%;
     }
     .compact .brick {
+        border-radius: 4px;
         margin-top: 0;
     }
     .brick i {

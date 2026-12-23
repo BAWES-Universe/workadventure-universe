@@ -318,6 +318,7 @@
                 >
                     <div
                         class="absolute bottom-2 right-1 md:right-2 xl:right-4 flex flex-col items-end gap-2 pointer-events-none"
+                        class:home-column={$homeNavShownStore}
                     >
                         <ExplorerMenu />
                         <!-- Someone who only looks in has nobody to show these to. -->

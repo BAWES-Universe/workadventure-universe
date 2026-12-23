@@ -67,6 +67,12 @@
         border-radius: 24px;
         white-space: nowrap;
     }
+    @media (min-width: 1024px) {
+        :global(.uh) .room-pill {
+            height: 52px;
+            border-radius: 26px;
+        }
+    }
     .room-pill-name {
         min-width: 0;
         max-width: 240px;

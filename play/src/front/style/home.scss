@@ -217,15 +217,20 @@
     height: 20px;
     padding: 0 6px;
     border-radius: 10px;
-    background: linear-gradient(135deg, #8629fc, #4156f6);
+    background: #6d28d9;
     color: #fff;
     font-size: 11.5px;
     font-weight: 700;
     line-height: 20px;
     font-variant-numeric: tabular-nums;
 }
+/* A plain number, which waits for nobody. */
 .uh-count.q {
-    background: rgba(255, 255, 255, 0.14);
+    background: #3b3752;
+}
+.uh [aria-pressed="true"] > .uh-count,
+.uh [aria-selected="true"] > .uh-count {
+    background: rgba(12, 8, 28, 0.5);
 }
 
 /* A person, a Brick, a group or a room, small. */
@@ -282,7 +287,7 @@
     padding: 9px 16px;
 }
 .uh .uh-row.k {
-    min-height: 54px;
+    min-height: 58px;
     padding: 5px 16px;
 }
 .uh .uh-row > svg {
@@ -314,7 +319,8 @@
 .uh .uh-box .uh-row {
     padding-inline: 14px;
 }
-.uh .uh-box .uh-row + .uh-row {
+.uh .uh-box .uh-row + .uh-row,
+.uh .uh-box .u-set-row + .uh-row {
     border-top: 1px solid var(--uh-line);
 }
 .uh-note {
@@ -672,6 +678,25 @@
 .uh-hw .hardware {
     gap: 2px;
 }
+/* The round buttons beside the map: all as far from its edge as the bar above and the tabs below. */
+.home-column {
+    right: 10px;
+}
+.home-column .explorer-pill {
+    --explorer-btn: 44px;
+    margin-bottom: 0;
+    background: var(--uh-surf);
+    box-shadow: 0 1px 0 rgba(255, 255, 255, 0.08) inset, 0 0 0 1px var(--uh-edge);
+}
+.home-column .explorer-btn svg {
+    width: 20px;
+    height: 20px;
+}
+@media (min-width: 1024px) {
+    .home-column {
+        right: 16px;
+    }
+}
 
 /* What is being changed waits for the server: the button says so itself. */
 .uh .uh-spin {
@@ -1014,8 +1039,16 @@
     top: 0;
     max-height: none;
     padding-top: env(safe-area-inset-top, 0px);
+    padding-bottom: 0;
     border-radius: 0;
     background: var(--uh-ink);
+}
+/* What scrolls on a page goes on to its very edge, and stops above it. */
+.uh-sheet.page .uh-scroll:last-child {
+    padding-bottom: calc(24px + env(safe-area-inset-bottom, 0px));
+}
+.uh-sheet.page .uh-foot {
+    padding-bottom: calc(18px + env(safe-area-inset-bottom, 0px));
 }
 .uh-vio {
     color: #c4b5fd;
@@ -1028,14 +1061,15 @@
     left: 50%;
     width: 440px;
     max-width: calc(100% - 24px);
-    max-height: min(700px, calc(100% - 24px));
+    max-height: min(780px, calc(100% - 24px));
     padding-bottom: 12px;
     border-radius: 28px;
     transform: translate(-50%, -50%);
 }
 .uh-sheet.mid.page {
     width: 480px;
-    height: 680px;
+    height: 760px;
+    padding-bottom: 0;
 }
 .uh-sheet.mid.page.lg {
     width: 920px;
@@ -1375,6 +1409,7 @@
     font-weight: 400;
 }
 .uh-chats .chat-line {
+    gap: 14px;
     min-height: 20px;
     color: var(--uh-mut);
     font-size: 13.5px;
@@ -1391,7 +1426,8 @@
     min-width: 20px;
     height: 20px;
     padding: 0 6px;
-    background: linear-gradient(135deg, #8629fc, #4156f6);
+    background: #6d28d9;
+    box-shadow: none;
     color: #fff;
     font-size: 11.5px;
     font-weight: 700;
@@ -1435,8 +1471,7 @@
     height: 38px;
     padding: 0 16px;
     border-radius: 19px;
-    font-size: 13.5px;
-    font-weight: 600;
+    font: 600 13.5px/1.35 "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 }
 .uh-chats .chat-invitation .chat-decline {
     border-color: rgba(255, 255, 255, 0.14);
@@ -1474,6 +1509,9 @@
 .uh .u-set-eyebrow::before {
     display: none;
 }
+.uh .u-set-section:first-child > .u-set-eyebrow {
+    margin-top: 4px;
+}
 .uh .u-set-rows {
     margin: 0 16px;
     overflow: hidden;
@@ -1489,7 +1527,7 @@
 }
 .uh .u-set-row {
     width: 100%;
-    min-height: 54px;
+    min-height: 58px;
     margin: 0;
     padding: 8px 14px;
     border-radius: 0;
@@ -1525,6 +1563,9 @@
 .uh .uh-chips.wrap {
     margin-top: 0;
     padding-bottom: 4px;
+}
+.uh .uh-chips.wrap .uh-chip {
+    padding-inline: 10px;
 }
 .uh-sheet.mid .uh-chips.wrap {
     flex-wrap: wrap;
@@ -1568,17 +1609,11 @@
     background: rgba(134, 41, 252, 0.28);
     box-shadow: 0 0 0 2px #a78bfa inset;
 }
-.uh .uh-count {
-    display: inline-grid;
-    place-items: center;
-    min-width: 20px;
-    height: 20px;
-    padding: 0 6px;
-    border-radius: 10px;
-    background: #3b3752;
-    font-size: 11.5px;
-    font-weight: 700;
-}
-.uh [aria-selected="true"] > .uh-count {
-    background: rgba(12, 8, 28, 0.5);
+
+/* The pages and the chat are the same ink from edge to edge: no map shines through, and nothing has to be blurred. */
+.chatWindow.uh.home-panel,
+.chatWindow.uh-page:not(.two-cards) {
+    background: linear-gradient(160deg, #1f1c2f, #14121e);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
 }

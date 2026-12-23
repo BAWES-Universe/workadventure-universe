@@ -388,6 +388,7 @@
         class="chatWindow chat-sheet u-surface-flat p-0 screen-blocker ph-mask ph-sensitive"
         class:dragging={sheetDragHeight !== undefined}
         class:page={sheetHeld && sheetHeight >= $windowSize.height}
+        class:uh-page={$homeNavShownStore}
     >
         {#if !sheetHeld}
             <SheetHandle
@@ -434,6 +435,7 @@
         class=" chatWindow !min-w-[150px] max-sm:!min-w-[150px] u-surface-flat p-0 screen-blocker ph-mask ph-sensitive"
         class:cards={$homeCardsStore}
         class:two-cards={twoCards}
+        class:uh-page={$homeNavShownStore}
     >
         {#if ownClose}
             <!-- The same plain close as the one beside the Chats and People tabs, in the same place. -->

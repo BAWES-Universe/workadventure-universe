@@ -13,6 +13,8 @@
     import { ENABLE_OPENID } from "../../Enum/EnvironmentVariable";
     import { openOrbitPage } from "../../external-modules/admin-api/index";
     import { orbitInReachStore } from "../../Home/OrbitReach";
+    import { countLocaleStore } from "../../Home/Digits";
+    import { glanceStore, refreshGlance, sayApps, sayKeys } from "../../Home/Glance";
     import { homeNavPlaceStore } from "../../Home/HomeNavPlace";
     import { homePlaceStore } from "../../Home/HomePlace";
     import { homeSheetStore } from "../../Home/HomeSheets";
@@ -23,6 +25,7 @@
     import { moodOf } from "../../Home/Mood";
     import { noticesStore } from "../../Home/Notices";
     import { myPlacesStore, roleIn } from "../../Home/OrbitPlaces";
+    import { sayWhen } from "../../Home/placeWords";
     import { installApp } from "../../Install/InstallWiring";
     import { pushAvailability, thisDeviceStateStore, updateThisDeviceState } from "../../Notification/Push/PushDevice";
     import { gameManager } from "../../Phaser/Game/GameManager";
@@ -110,6 +113,7 @@
         updateThisDeviceState();
         refreshInvitations().catch((error: unknown) => console.error(error));
         artifacts.refresh().catch((error: unknown) => console.error(error));
+        if ($orbitInReachStore) refreshGlance().catch((error: unknown) => console.info("Could not count", error));
         if (!$myPlacesStore.places) myPlacesStore.refresh().catch((error: unknown) => console.error(error));
         desk = findPersonalDesk();
         const checking = setInterval(() => (desk = findPersonalDesk()), 2000);
@@ -126,6 +130,8 @@
     $: controlsHere = $homeNavPlaceStore !== "floating";
     $: bricks = ($myBricksStore ?? []).length;
     $: made = $artifacts.artifacts.length;
+    $: glance = $glanceStore;
+    $: lastRoom = $myPlacesStore.places?.recent.find(({ yourLastVisit }) => yourLastVisit);
     $: waiting = $invitationsStore.length + (orbit ? $noticesStore.length : 0);
     $: run = ($myPlacesStore.places?.universes ?? []).filter((universe) =>
         ["owner", "admin"].includes(roleIn(universe) ?? "")
@@ -160,7 +166,16 @@
 <div class="uh-scroll" data-testid="youTab">
     {#if head}
         <div class="head">
-            {#if place}<span class="head-picture"><RoomPicture roomUrl={place.url} name={place.name} /></span>{/if}
+            {#if place}<span class="head-picture"
+                    ><RoomPicture
+                        roomUrl={place.url}
+                        name={place.name}
+                        view="door"
+                        avatar={84}
+                        feet={38}
+                        across={0.17}
+                    /></span
+                >{/if}
             <span class="head-me" aria-hidden="true">
                 <WokaFromUserId userId={-1} placeholderSrc="" customWidth="84px" />
                 {#if $gameSceneIsLoadedStore}
@@ -229,7 +244,7 @@
             data-testid="youStatus"
             on:click={() => homeSheetStore.set({ kind: "status" })}
         >
-            <span class="status" style="background: {moodOf($availabilityStatusStore, $LL).color}" />
+            <span class="status" style="--mood: {moodOf($availabilityStatusStore, $LL).color}" />
             <span class="uh-grow uh-t1">{getStatusLabel($availabilityStatusStore)}</span>
             <span class="uh-mut end">{words.status()}</span>
             <IconChevronDown font-size="18" aria-hidden="true" />
@@ -302,7 +317,9 @@
                 <span class="teal"><IconTicket font-size="26" /></span>
                 <span>
                     <span class="uh-t1">{words.passport()}</span>
-                    <span class="uh-t2">{words.passportHint()}</span>
+                    <span class="uh-t2"
+                        >{glance?.worlds ? words.worldsVisited(glance.worlds) : words.passportHint()}</span
+                    >
                 </span>
             </button>
             <button
@@ -314,7 +331,14 @@
                 <span class="gold"><IconHistory font-size="26" /></span>
                 <span>
                     <span class="uh-t1">{words.timeline()}</span>
-                    <span class="uh-t2">{words.timelineHint()}</span>
+                    <span class="uh-t2">
+                        {lastRoom?.yourLastVisit
+                            ? words.lastAt({
+                                  place: lastRoom.name,
+                                  when: sayWhen($LL, lastRoom.yourLastVisit, $countLocaleStore),
+                              })
+                            : words.timelineHint()}
+                    </span>
                 </span>
             </button>
         {/if}
@@ -333,6 +357,7 @@
             <YouRow
                 icon={IconEye}
                 title={words.whoSeesYou()}
+                hint={glance ? words.seenBy[glance.shareRoom]() : ""}
                 testId="youSharing"
                 on:click={() => openOrbitPage("/admin/sharing")}
             />
@@ -363,14 +388,22 @@
             <YouRow
                 icon={IconBolt}
                 title={words.usage()}
+                hint={words.usageHint()}
                 testId="youUsage"
                 on:click={() => inChats(() => openUsagePage())}
             />
-            <YouRow icon={IconApps} title={words.apps()} testId="youApps" on:click={() => inChats(openAppsPage)} />
+            <YouRow
+                icon={IconApps}
+                title={words.apps()}
+                hint={glance ? sayApps($LL, glance) : ""}
+                testId="youApps"
+                on:click={() => inChats(openAppsPage)}
+            />
             {#if orbit}
                 <YouRow
                     icon={IconKey}
                     title={words.aiKeys()}
+                    hint={glance ? sayKeys($LL, glance) : ""}
                     testId="youKeys"
                     on:click={() => openOrbitPage("/admin/you/ai-keys")}
                 />
@@ -476,11 +509,6 @@
     .head-picture {
         position: absolute;
         inset: 0;
-        transform: scale(1.9);
-        transform-origin: 20% 62%;
-    }
-    :global([dir="rtl"]) .head-picture {
-        transform-origin: 80% 62%;
     }
     .head::after {
         content: "";
@@ -529,6 +557,7 @@
         position: relative;
         z-index: 1;
         background: rgba(20, 18, 30, 0.82);
+        box-shadow: 0 0 0 1px var(--uh-edge);
     }
     .looks {
         display: grid;
@@ -574,6 +603,8 @@
         height: 12px;
         margin: 0 5px;
         border-radius: 6px;
+        background: var(--mood);
+        box-shadow: 0 0 9px -1px var(--mood);
     }
     .end {
         font-size: 13px;

@@ -5,7 +5,10 @@
     import { playTestSound } from "../../../Home/DevicePreview";
     import type { HomeChoice } from "../../../Home/HomeSheets";
     import { homeSheetStore } from "../../../Home/HomeSheets";
-    import { backgroundConfigStore, backgroundProcessingEnabledStore } from "../../../Stores/BackgroundTransformStore";
+    import {
+        backgroundConfigStore,
+        backgroundProcessingSupportedStore,
+    } from "../../../Stores/BackgroundTransformStore";
     import {
         requestedCameraDeviceIdStore,
         requestedMicrophoneDeviceIdStore,
@@ -177,7 +180,7 @@
                     <IconChevronRight font-size="18" class="rtl:-scale-x-100" />
                 </button>
             {/if}
-            {#if $backgroundProcessingEnabledStore}
+            {#if $backgroundProcessingSupportedStore}
                 <button
                     type="button"
                     class="uh-row k"

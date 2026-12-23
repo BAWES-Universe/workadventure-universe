@@ -23,10 +23,12 @@
     }
     .uh-t1 {
         font-weight: 500;
+        letter-spacing: -0.01em;
     }
     .hint {
         flex: none;
         max-width: 45%;
+        margin-inline-end: -6px;
         overflow: hidden;
         text-overflow: ellipsis;
         font-size: 13px;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { framingOf, isPainted, placeInFrame } from "../../../src/front/Home/Pictures/PictureFraming";
+import { framingOf, isPainted, middleForDoor, placeInFrame } from "../../../src/front/Home/Pictures/PictureFraming";
 
 /** A picture of one floor colour, with `furniture` where given. */
 function picture(width: number, height: number, colourAt: (x: number, y: number) => number): Uint8ClampedArray {
@@ -27,6 +27,42 @@ describe("framingOf", () => {
     it("tells a painting from small coloured squares", () => {
         expect(isPainted(picture(320, 320, (x, y) => (x * 7919 + y * 104729) & 0xffffff))).toBe(true);
         expect(isPainted(picture(320, 320, (x, y) => ((x >> 3) + (y >> 3)) % 4))).toBe(false);
+    });
+});
+
+describe("a picture kept smaller than the room", () => {
+    it("is a painting, and knows its door and its scale", () => {
+        const framing = framingOf(
+            picture(320, 320, () => 0x202040),
+            320,
+            320,
+            { x: 40, y: 300 },
+            0.5
+        );
+        expect(framing).toMatchObject({ painted: true, scale: 0.5, door: { x: 40, y: 300 } });
+    });
+    it("has its door in the middle when nobody says where it is", () => {
+        expect(
+            framingOf(
+                picture(320, 160, () => 0x202040),
+                320,
+                160
+            )
+        ).toMatchObject({
+            door: { x: 160, y: 80 },
+            scale: 1,
+        });
+    });
+});
+
+describe("middleForDoor", () => {
+    it("puts the door under the feet of whoever stands in the picture", () => {
+        const frame = { width: 400, height: 200 };
+        const door = { x: 500, y: 600 };
+        const middle = middleForDoor(door, frame, 2, { across: 0.25, feet: 30 });
+        const { left, top } = placeInFrame({ width: 1000, height: 1000 }, middle, frame, 2);
+        expect(door.x * 2 + left).toBe(100);
+        expect(door.y * 2 + top).toBe(170);
     });
 });
 

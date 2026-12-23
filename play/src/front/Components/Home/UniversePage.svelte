@@ -170,7 +170,7 @@
     <div class="uh-scroll" data-testid="universePage">
         {#if universe.tab === "rooms"}
             {#if places || $read.status === "loading"}<PlaceNumbers {numbers} wide />{/if}
-            {#if about?.rank}
+            {#if about?.rank && about.rank.position <= 3 && about.rank.position < about.rank.of}
                 <p class="uh-hint about">
                     {rankWords[0]}<b class="uh-rank">#{about.rank.position.toLocaleString($countLocaleStore)}</b
                     >{rankWords[1]}
@@ -188,7 +188,11 @@
                                         aria-label={words.private()}
                                     />{/if}
                             </h3>
-                            {#if world.description}<p class="uh-t2">{world.description}</p>{/if}
+                            <p class="uh-t2" data-testid="worldAccess">
+                                {world.open ? words.openToEveryone() : words.onlyItsMembers()}{world.description
+                                    ? ` · ${world.description}`
+                                    : ""}
+                            </p>
                             <p class="uh-t2 world-facts">
                                 {[
                                     words.roomCount(world.rooms.length),

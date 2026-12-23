@@ -67,7 +67,12 @@
     $: chip = $chatChipStore;
     $: if (chip === "bricks") myGoalsList.load().catch((error: unknown) => console.error(error));
     $: running = groupGoalItems($goals).progress;
-    $: goalsLine = $goalsState === "ready" ? sayBrief($goals, Date.now(), $LL, $countLocaleStore) : "";
+    $: goalsLine =
+        $goalsState !== "ready"
+            ? ""
+            : $goals.length === 0
+            ? words.noGoals()
+            : sayBrief($goals, Date.now(), $LL, $countLocaleStore);
     $: waiting = running.filter((goal) => goal.asking !== null).length;
     $: lonely =
         chip === "all" &&

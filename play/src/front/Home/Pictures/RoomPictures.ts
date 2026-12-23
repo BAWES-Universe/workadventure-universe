@@ -6,8 +6,8 @@ import type { PictureFraming } from "./PictureFraming";
  * and then, since rooms change. Two are drawn at a time, so a long list never gets in the way of the room on screen.
  */
 
-const CACHE_NAME = "room-pictures-v3";
-const OLD_CACHE_NAMES = ["room-pictures-v1", "room-pictures-v2"];
+const CACHE_NAME = "room-pictures-v4";
+const OLD_CACHE_NAMES = ["room-pictures-v1", "room-pictures-v2", "room-pictures-v3"];
 const FRAMING = "x-framing";
 const DRAWN_AT = "x-drawn-at";
 const FRESH_MS = 60 * 60 * 1000;

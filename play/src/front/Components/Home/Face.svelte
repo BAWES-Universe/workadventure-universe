@@ -23,7 +23,16 @@
     {#if person.woka.length > 0}
         <StillWoka layers={person.woka} scale={SCALE[size]} />
     {:else}
-        <img src={$picture ?? defaultWoka} alt="" style="width: {32 * SCALE[size]}px" draggable="false" />
+        <img src={$picture ?? defaultWoka} alt="" style="--side: {32 * SCALE[size]}px" draggable="false" />
     {/if}
     {#if dot && person.online}<span class="uh-dot {moodOf($availability, $LL).dot}" />{/if}
 </span>
+
+<style>
+    /* A picture may be taller than it is wide: the whole figure stays in its circle. */
+    img {
+        width: var(--side);
+        height: var(--side);
+        object-fit: contain;
+    }
+</style>

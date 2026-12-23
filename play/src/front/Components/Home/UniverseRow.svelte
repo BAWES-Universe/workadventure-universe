@@ -10,17 +10,20 @@
 
     /** A universe on a line: what you are in it, and how many are there now. Pressed, its page opens. */
     export let universe: PlaceUniverse;
+    /** Among rooms and people it says what it is. */
+    export let sayKind = false;
 
     $: role = roleIn(universe);
     $: here = $hereNowByUniverseStore.get(universe.id) ?? 0;
 </script>
 
-<button type="button" class="uh-row k" data-testid="homeUniverse" on:click={() => homeUniverseStore.open(universe)}>
+<button type="button" class="uh-row" data-testid="homeUniverse" on:click={() => homeUniverseStore.open(universe)}>
     <Badge id={universe.id} name={universe.name} />
     <span class="uh-grow">
         <span class="uh-t1">{universe.name}</span>
         <span class="uh-t2">
-            {#if role}<RoleName {role} /><span aria-hidden="true">&nbsp;·&#32;</span>{/if}
+            {#if sayKind}{$LL.home.space.aUniverse()}<span aria-hidden="true">&nbsp;·&#32;</span
+                >{:else if role}<RoleName {role} /><span aria-hidden="true">&nbsp;·&#32;</span>{/if}
             {here > 0
                 ? $LL.home.space.hereNow(here)
                 : universe.members > 0

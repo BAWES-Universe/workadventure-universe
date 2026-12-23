@@ -2,7 +2,7 @@ import type { TranslationFunctions } from "../../i18n/i18n-types";
 import { formatRowTime } from "../Chat/Components/OneList/OneListOrder";
 import type { LivePlace } from "./LivePlaces";
 
-/** Who is in a place, in a few words: their names while there are one or two of them. */
+/** Who is in a place: their names, short enough to be read whole beside a green dot. */
 export function whoIsIn(LL: TranslationFunctions, place: Pick<LivePlace, "people" | "count" | "you">): string {
     const names = place.people.map((person) => person.name);
     if (place.count === 0 && names.length === 0) return LL.home.place.quiet();
@@ -21,13 +21,9 @@ export function listNames(names: string[], locale: string, more: (count: number)
     return new Intl.ListFormat(locale, { style: "long", type: "conjunction" }).format(shown);
 }
 
-/** The line under a live place's name: the universe it is part of, and what goes on in it. Never a count: its card says that. */
+/** The line under a live place's name: the universe it is part of, and its Bricks. Never how many are in it: its card says that. */
 export function placeLine(LL: TranslationFunctions, place: LivePlace): string {
-    return [
-        place.universe?.name,
-        place.count === 0 ? LL.home.place.quiet() : undefined,
-        place.bricks ? LL.home.place.brickCount(place.bricks) : undefined,
-    ]
+    return [place.universe?.name, place.bricks ? LL.home.place.brickCount(place.bricks) : undefined]
         .filter(Boolean)
         .join(" · ");
 }

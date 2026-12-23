@@ -68,7 +68,7 @@
                         data-testid="universeInvitePerson"
                         on:click={() => universeInviteStore.pick(person)}
                     >
-                        <Face person={{ woka: person.woka, online: false }} dot={false} />
+                        <Face person={{ woka: person.woka, online: false }} dot={false} size="l" />
                         <span class="name">{person.name}</span>
                     </button>
                 {/each}
@@ -150,8 +150,8 @@
         display: grid;
         flex: none;
         justify-items: center;
-        gap: 5px;
-        width: 70px;
+        gap: 7px;
+        width: 74px;
         min-height: 78px;
         padding: 8px 4px;
         border-radius: 18px;

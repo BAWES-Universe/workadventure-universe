@@ -3,6 +3,7 @@ import { mapEditorModeStore } from "../../Stores/MapEditorStore";
 import { Easing } from "../../types";
 import { HtmlUtils } from "../../WebRtc/HtmlUtils";
 import { mapCoveredBelowStore } from "../../Home/HomeNavSize";
+import { roomBelowMap } from "../../Home/MapUnderControls";
 import { measureBiggestAvailableArea } from "../../Stores/BiggestAvailableAreaStore";
 import type { Box } from "../../WebRtc/LayoutManager";
 import type { Player } from "../Player/Player";
@@ -13,6 +14,7 @@ import type { ActiveEventList } from "../UserInput/UserInputManager";
 import { UserInputEvent } from "../UserInput/UserInputManager";
 import { debugZoom } from "../../Utils/Debuggers";
 import type { RemotePlayer } from "../Entity/RemotePlayer";
+import { MapEdgeFade } from "./MapEdgeFade";
 import type { GameScene } from "./GameScene";
 import Clamp = Phaser.Math.Clamp;
 
@@ -135,6 +137,7 @@ export class CameraManager extends Phaser.Events.EventEmitter {
         this.animateCallback = this.animate.bind(this);
 
         this.camera = scene.cameras.main;
+        this.edgeFade = new MapEdgeFade(scene);
         this.cameraLocked = false;
         this.zoomLocked = false;
 
@@ -637,6 +640,7 @@ export class CameraManager extends Phaser.Events.EventEmitter {
     private editorBounds = false;
     /** How much of the canvas's lower part a sheet covers, in CSS pixels. */
     private coveredBelow = 0;
+    private readonly edgeFade: MapEdgeFade;
     private coveredBelowTween: Phaser.Tweens.Tween | undefined;
     private setCoveredBelow(covered: number): void {
         this.coveredBelowTween?.stop();
@@ -669,11 +673,18 @@ export class CameraManager extends Phaser.Events.EventEmitter {
         const fitsWidth = viewWidth >= this.mapSize.width;
         const width =
             fitsWidth || !this.editorBounds ? Math.max(this.mapSize.width, viewWidth) : this.mapSize.width * 2;
-        // What a sheet covers is not part of the view: the map's last row can come up above it, and a map smaller than
-        // what is left sits in the middle of that.
+        // What a sheet or the phone's buttons cover is not part of the view: the avatar stays above it on the map's last
+        // rows, and a map smaller than what is left sits in the middle of that.
         const covered = Math.min(this.coveredBelow / (this.scene.scale.zoom * zoom), viewHeight) || 0;
         const freeHeight = viewHeight - covered;
-        const height = Math.max(this.mapSize.height, freeHeight) + covered;
+        const height =
+            Math.max(this.mapSize.height, freeHeight) +
+            roomBelowMap({
+                mapHeight: this.mapSize.height,
+                viewHeight,
+                covered,
+                avatarY: this.scene.CurrentPlayer?.y,
+            });
         const x = fitsWidth ? (this.mapSize.width - width) / 2 : 0;
         const y = Math.min((this.mapSize.height - freeHeight) / 2, 0);
         return { x, y, width, height, viewWidth, viewHeight };
@@ -694,6 +705,11 @@ export class CameraManager extends Phaser.Events.EventEmitter {
         }
         this.mapBounds = { x, y, width, height };
         this.camera.setBounds(x, y, width, height);
+        if (this.coveredBelow > 0 && !this.editorBounds && y + height > this.mapSize.height + 1) {
+            this.edgeFade.show(this.mapSize);
+        } else {
+            this.edgeFade.hide();
+        }
         this.scene.markDirty?.();
     };
 
@@ -744,6 +760,7 @@ export class CameraManager extends Phaser.Events.EventEmitter {
         this.camera.setFollowOffset(0, 0);
 
         this.mapBoundsActive = false;
+        this.edgeFade.hide();
         this.camera.setBounds(
             -this.mapSize.width,
             -this.mapSize.height,

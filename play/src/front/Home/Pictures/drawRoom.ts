@@ -14,7 +14,7 @@ import { axiosToPusher } from "../../Connection/AxiosUtils";
 import { PUBLIC_MAP_STORAGE_PREFIX } from "../../Enum/EnvironmentVariable";
 import { localUserStore } from "../../Connection/LocalUserStore";
 import type { PictureFraming } from "./PictureFraming";
-import { framingOf } from "./PictureFraming";
+import { framingOf, PAINTED_SCALE } from "./PictureFraming";
 import type { DrawnLayer, MapBox, PlacedTile } from "./RoomMapView";
 import { drawnLayers, entranceOf, mapSizeOf, tileSizeOf, tilesetOf, tilesIn, viewAround } from "./RoomMapView";
 
@@ -25,6 +25,8 @@ import { drawnLayers, entranceOf, mapSizeOf, tileSizeOf, tilesetOf, tilesIn, vie
 
 /** 26 of the usual 32px squares: enough of the room to know it, and an avatar-sized thing in it can still be made out. */
 const VIEW_WIDTH = 832;
+/** A painting stays clear at half its size, so as good as the whole room is kept: 60 squares, in as many pixels. */
+const PAINTED_VIEW_WIDTH = 1920;
 const VIEW_SHAPE = 16 / 9;
 /** Objects start at their top left corner: one this far away can still reach into the picture. */
 const LARGEST_OBJECT = 640;
@@ -279,7 +281,7 @@ async function save(canvas: HTMLCanvasElement): Promise<Blob> {
     return blob;
 }
 
-/** The part of the room around its entrance, at the size the game shows it, in the shape of a wide screen. */
+/** The part of the room around its entrance, in the shape of a wide screen: as large as the game shows it, or half that. */
 export async function drawRoom(roomUrl: string): Promise<DrawnRoom> {
     const files = await filesOf(roomUrl);
     const { map, mapUrl, wam } = files;
@@ -288,25 +290,60 @@ export async function drawRoom(roomUrl: string): Promise<DrawnRoom> {
     if (size.width === 0 || size.height === 0 || below.length + above.length === 0) {
         throw new Error("The room's map is empty");
     }
-    const view = viewAround(entranceOf(map, wam?.areas ?? []), size, VIEW_WIDTH, VIEW_SHAPE);
+    const entrance = entranceOf(map, wam?.areas ?? []);
     const tilesets = await tilesetsOf(map, mapUrl);
     const load = imageLoader();
 
-    const { canvas, context } = canvasOf(view.width, view.height);
-    context.imageSmoothingEnabled = false;
-    context.fillStyle = map.backgroundcolor ?? "#000000";
-    context.fillRect(0, 0, view.width, view.height);
-    context.translate(-view.x, -view.y);
-    for (const layer of below) {
-        // eslint-disable-next-line no-await-in-loop
-        await drawLayer(context, layer, map, tilesets, view, load);
-    }
-    await drawObjects(context, files, view, load);
-    for (const layer of above) {
-        // eslint-disable-next-line no-await-in-loop
-        await drawLayer(context, layer, map, tilesets, view, load);
-    }
+    const drawView = async (
+        view: MapBox
+    ): Promise<{ canvas: HTMLCanvasElement; context: CanvasRenderingContext2D }> => {
+        const { canvas, context } = canvasOf(view.width, view.height);
+        context.imageSmoothingEnabled = false;
+        context.fillStyle = map.backgroundcolor ?? "#000000";
+        context.fillRect(0, 0, view.width, view.height);
+        context.translate(-view.x, -view.y);
+        for (const layer of below) {
+            // eslint-disable-next-line no-await-in-loop
+            await drawLayer(context, layer, map, tilesets, view, load);
+        }
+        await drawObjects(context, files, view, load);
+        for (const layer of above) {
+            // eslint-disable-next-line no-await-in-loop
+            await drawLayer(context, layer, map, tilesets, view, load);
+        }
+        return { canvas, context };
+    };
+    const doorIn = (view: MapBox, scale: number) => ({
+        x: Math.round((entrance.x - view.x) * scale),
+        y: Math.round((entrance.y - view.y) * scale),
+    });
 
-    const pixels = context.getImageData(0, 0, view.width, view.height).data;
-    return { blob: await save(canvas), framing: framingOf(pixels, view.width, view.height) };
+    const near = viewAround(entrance, size, VIEW_WIDTH, VIEW_SHAPE);
+    const drawn = await drawView(near);
+    const framing = framingOf(
+        drawn.context.getImageData(0, 0, near.width, near.height).data,
+        near.width,
+        near.height,
+        doorIn(near, 1)
+    );
+    const wide = viewAround(entrance, size, PAINTED_VIEW_WIDTH, VIEW_SHAPE);
+    if (!framing.painted || wide.width <= near.width) return { blob: await save(drawn.canvas), framing };
+
+    const { canvas: whole } = await drawView(wide);
+    const { canvas, context } = canvasOf(
+        Math.round(wide.width * PAINTED_SCALE),
+        Math.round(wide.height * PAINTED_SCALE)
+    );
+    context.imageSmoothingQuality = "high";
+    context.drawImage(whole, 0, 0, canvas.width, canvas.height);
+    return {
+        blob: await save(canvas),
+        framing: framingOf(
+            context.getImageData(0, 0, canvas.width, canvas.height).data,
+            canvas.width,
+            canvas.height,
+            doorIn(wide, PAINTED_SCALE),
+            PAINTED_SCALE
+        ),
+    };
 }

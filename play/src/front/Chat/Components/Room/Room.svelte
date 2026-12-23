@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { AvailabilityStatus } from "@workadventure/messages";
     import { getContext, hasContext } from "svelte";
     import { readable } from "svelte/store";
     import type { Readable } from "svelte/store";
@@ -105,7 +106,11 @@
     $: place = online?.place?.name;
     $: availability = online?.availability ?? readable(undefined);
     $: quietDot = $homeNavShownStore && statusDot === OFFLINE_GREY ? undefined : statusDot;
-    $: dot = online ? moodOf($availability, $LL).color : quietDot;
+    $: dot = online
+        ? moodOf($availability, $LL).color
+        : $homeNavShownStore && ownBrickChat?.enabled
+        ? moodOf(AvailabilityStatus.ONLINE, $LL).color
+        : quietDot;
 
     $: isSelected = $selectedRoomStore?.id === room.id;
 

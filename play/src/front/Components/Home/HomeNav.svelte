@@ -1,5 +1,6 @@
 <script lang="ts">
     import { onDestroy, onMount } from "svelte";
+    import { fade } from "svelte/transition";
     import LL from "../../../i18n/i18n-svelte";
     import { gameManager } from "../../Phaser/Game/GameManager";
     import { chatBeforeRoomStore } from "../../Home/ChatBeforeRoom";
@@ -156,8 +157,8 @@
 </script>
 
 {#if place === "bar"}
-    {#if backed && !away}
-        <div class="home-bar-back" aria-hidden="true" />
+    {#if !away && (backed || $tallestSheetHeightStore > 0)}
+        <div class="home-bar-back" class:page={!backed} aria-hidden="true" transition:fade={{ duration: 160 }} />
     {/if}
     <nav
         class="home-bar uh uh-surf screen-blocker"
@@ -208,6 +209,7 @@
         height: 68px;
         padding: 0 6px;
         border-radius: 34px;
+        background: linear-gradient(160deg, #1f1c2f, #14121e);
         pointer-events: auto;
         user-select: none;
         -webkit-user-select: none;
@@ -222,9 +224,14 @@
         position: absolute;
         inset-inline: 0;
         bottom: 0;
-        z-index: 2000;
+        z-index: 2001;
         height: var(--u-home-bar-space, 0px);
         background: var(--uh-ink);
+        pointer-events: none;
+    }
+    /* A page scrolls under the bar and is gone there: no half words around it. */
+    .home-bar-back.page {
+        background: linear-gradient(transparent, var(--uh-ink) 55%);
     }
     .home-rail {
         position: absolute;

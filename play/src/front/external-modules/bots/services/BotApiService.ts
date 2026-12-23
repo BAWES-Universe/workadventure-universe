@@ -1410,6 +1410,11 @@ export class BotApiService {
         return (await (await this.fetch("/api/me/notices")).json()) as unknown;
     }
 
+    /** How this person's own things stand: worlds visited, Apps, AI keys, who sees where they are. */
+    async getMyGlance(): Promise<unknown> {
+        return (await (await this.fetch("/api/me/glance")).json()) as unknown;
+    }
+
     async answerInvitation(id: string, accept: boolean): Promise<void> {
         await this.fetch(`/api/me/invitations/${encodeURIComponent(id)}`, {
             method: "POST",

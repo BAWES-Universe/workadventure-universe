@@ -2,6 +2,7 @@
     import { onMount } from "svelte";
     import LL from "../../../../i18n/i18n-svelte";
     import { homeSheetStore } from "../../../Home/HomeSheets";
+    import { homePeopleStore } from "../../../Home/People";
     import type { ContactRequest } from "../../../Home/Requests";
     import { acceptRequest, contactRequestsStore, ignoreRequest, refreshChatRequests } from "../../../Home/Requests";
     import Face from "../Face.svelte";
@@ -31,13 +32,21 @@
     <div class="uh-scroll">
         {#each $contactRequestsStore as request (request.key)}
             {@const { person, text, sharedWorld } = request}
+            {@const seen = $homePeopleStore.online.find(({ uuid }) => uuid === person.uuid)}
             <article class="request" aria-label={person.name} data-testid="contactRequest">
                 <button type="button" class="who" on:click={() => homeSheetStore.open({ kind: "person", person })}>
-                    <Face {person} size="l" />
+                    <Face
+                        person={seen ? { ...seen, woka: person.woka.length > 0 ? person.woka : seen.woka } : person}
+                        size="l"
+                    />
                     <span class="uh-grow">
                         <span class="uh-t1">{person.name}</span>
                         <span class="uh-t2">
-                            {sharedWorld ? words.shared({ world: sharedWorld }) : $LL.home.people.stranger()}
+                            {sharedWorld
+                                ? words.shared({ world: sharedWorld })
+                                : seen?.place
+                                ? $LL.home.people.in({ room: seen.place.name })
+                                : $LL.home.people.stranger()}
                         </span>
                     </span>
                 </button>

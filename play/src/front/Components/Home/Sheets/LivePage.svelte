@@ -2,6 +2,7 @@
     import LL from "../../../../i18n/i18n-svelte";
     import { homeSheetStore } from "../../../Home/HomeSheets";
     import { fullestFirst, liveNowStore } from "../../../Home/LivePlaces";
+    import { chatSheetLayoutStore } from "../../../Chat/ChatSheetStore";
     import { homePeopleStore } from "../../../Home/People";
     import { homePlaceStore } from "../../../Home/HomePlace";
     import { sameRoom } from "../../../Chat/Components/Room/DirectChat/PartnerNowIn";
@@ -78,7 +79,7 @@
                 <h3>{$LL.home.search.people()}</h3>
                 <span class="uh-count q">{people.length}</span>
             </div>
-            {#each people as person (person.uuid)}<PersonRow {person} />{/each}
+            {#each people as person (person.uuid)}<PersonRow {person} sayUniverse={!$chatSheetLayoutStore} />{/each}
         {/if}
         <div class="uh-row k shown-note">
             <IconEyeOff font-size="18" aria-hidden="true" />

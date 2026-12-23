@@ -50,6 +50,12 @@
     :global(.uh) .room-door.uh-cta {
         padding: 0 22px;
     }
+    @media (min-width: 1024px) {
+        :global(.uh) .room-door.room-door {
+            height: 52px;
+            border-radius: 26px;
+        }
+    }
     :global(.uh) .room-door.icon-only {
         width: 48px;
         padding: 0;

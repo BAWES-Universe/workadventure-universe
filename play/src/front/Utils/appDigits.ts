@@ -3,5 +3,5 @@
  * them, Arabic gets digits of its own from the browser, next to the others on the same line.
  */
 export function withAppDigits(language: string): string {
-    return `${language}-u-nu-latn`;
+    return new Intl.Locale(language, { numberingSystem: "latn" }).toString();
 }

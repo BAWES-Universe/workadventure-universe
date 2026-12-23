@@ -27,7 +27,10 @@
     >
         <span class="uh-pic sq"><RoomPicture roomUrl={place.url} name={place.name} view="spot" /></span>
         <span class="uh-grow">
-            <span class="uh-t1">{place.name}</span>
+            <span class="uh-t1">
+                {place.name}
+                {#if place.count > 0 && sayUniverse && place.universe}<span class="of">{place.universe.name}</span>{/if}
+            </span>
             <span class="uh-t2">
                 {#if place.count > 0}<span class="uh-dot" />{/if}
                 {place.count > 0 || !sayUniverse || !place.universe ? whoIsIn($LL, place) : place.universe.name}
@@ -60,6 +63,12 @@
         gap: 12px;
         min-width: 0;
         border-radius: 14px;
+    }
+    .of {
+        margin-inline-start: 3px;
+        color: var(--uh-mut);
+        font-size: 13px;
+        font-weight: 400;
     }
     .here {
         flex: none;

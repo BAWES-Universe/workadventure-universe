@@ -11,7 +11,7 @@
     import { homeNavShownStore } from "../../Home/HomePanelStore";
     import { displayName } from "../Exploration/exploreText";
     import { toggleExploreList } from "../Exploration/toggleExploreList";
-    import { IconMinus, IconPlanet, IconPlus, IconZoomOutArea } from "@wa-icons";
+    import { IconMinus, IconPlanet, IconPlus, IconWorldSearch, IconZoomOutArea } from "@wa-icons";
 
     function zoomIn() {
         analyticsClient.clickToZoomIn();
@@ -116,7 +116,7 @@
             on:touchcancel={holdEnd}
             on:contextmenu|preventDefault
         >
-            <IconZoomOutArea font-size="20" />
+            <svelte:component this={$homeNavShownStore ? IconWorldSearch : IconZoomOutArea} font-size="20" />
             <span class="explorer-tip" class:shown={tipShown} aria-hidden="true"
                 >{$mapExplorationModeStore
                     ? $LL.mapEditor.explorer.showMyLocation()

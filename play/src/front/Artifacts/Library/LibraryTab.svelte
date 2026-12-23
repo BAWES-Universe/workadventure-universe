@@ -51,7 +51,7 @@
     type View = { kind: "home" } | { kind: "shelf"; id: string } | { kind: "collections" } | { kind: "removed" };
     type SheetState =
         | { kind: "about" | "unshelve" | "withdraw" | "collections"; item: LibraryItem }
-        | { kind: "move" }
+        | { kind: "move" | "newCollection" }
         | undefined;
 
     let teams: LibraryTeam[] = [];
@@ -366,6 +366,17 @@
         if (made && newName.trim() === name) newName = "";
     }
 
+    /** The first things of a collection that are already on this page: its picture on the tile. */
+    const coversOf = (id: string, items: LibraryItem[]) =>
+        items.filter((item) => item.shelfIds.includes(id)).slice(0, 3);
+
+    async function createAndClose() {
+        const name = newName.trim();
+        if (!name || !team) return;
+        const id = team.id;
+        if (await change(() => createShelf(id, name))) sheet = undefined;
+    }
+
     const count = (n: number, one: string, many: string) => (n === 1 ? one : fill(many, { count: numbers.format(n) }));
     $: numbers = new Intl.NumberFormat($locale);
 </script>
@@ -403,7 +414,9 @@
                 <input
                     data-testid="librarySearch"
                     aria-label={fill(words.search, { team: team.name })}
-                    placeholder={fill(words.search, { team: team.name })}
+                    placeholder={onlyThisTeam
+                        ? $LL.home.space.searchLibrary()
+                        : fill(words.search, { team: team.name })}
                     maxlength={LIBRARY_QUERY_MAX}
                     autocomplete="off"
                     bind:value={input}
@@ -489,8 +502,14 @@
             {#if start.length}
                 <div class="title">
                     <h3>{words.startHere}</h3>
-                    <small>{words.startHelp}</small>
-                    {#if startShelf}<button
+                    {#if !onlyThisTeam}<small>{words.startHelp}</small>{/if}
+                    {#if onlyThisTeam && rights.organize && start.length > 1}<button
+                            type="button"
+                            class="link"
+                            data-testid="libraryArrange"
+                            on:click={() => ask({ kind: "move" })}>{$LL.home.space.arrange()}</button
+                        >{/if}
+                    {#if startShelf && (!onlyThisTeam || start.length > HOME_SHELF || !rights.organize)}<button
                             type="button"
                             class="link"
                             on:click={() => openShelfView(startShelf?.id ?? "")}>{words.seeAll}</button
@@ -517,11 +536,29 @@
                             class="link"
                             on:click={() => (view = { kind: "collections" })}>{words.seeAll}</button
                         >{/if}
+                    {#if onlyThisTeam && rights.organize}<button
+                            type="button"
+                            class="link"
+                            data-testid="libraryNewCollection"
+                            aria-label={words.newCollection}
+                            on:click={() => ask({ kind: "newCollection" })}>{$LL.home.space.newCollection()}</button
+                        >{/if}
                 </div>
-                <div class="tiles">
+                <div class="tiles" class:shelf={onlyThisTeam}>
                     {#each collections.slice(0, HOME_COLLECTIONS) as one (one.id)}
+                        {@const inside = onlyThisTeam ? coversOf(one.id, shown) : []}
                         <button type="button" class="tile" on:click={() => openShelfView(one.id)}>
-                            <span class="mosaic" aria-hidden="true"><i /><i /><i /><i /></span>
+                            {#if inside.length > 0}
+                                <span class="stack" aria-hidden="true"
+                                    >{#each inside as item (item.id)}<LibraryCover
+                                            title={item.title}
+                                            kind={item.kind}
+                                            small
+                                        />{/each}</span
+                                >
+                            {:else}
+                                <span class="mosaic" aria-hidden="true"><i /><i /><i /><i /></span>
+                            {/if}
                             <span
                                 ><b dir="auto">{one.name}</b><small
                                     >{count(one.itemCount, words.item, words.items)}</small
@@ -782,6 +819,25 @@
         <div class="acts">
             <button type="button" class="go" on:click={() => (sheet = undefined)}>{words.done}</button>
         </div>
+    </Sheet>
+{:else if sheet?.kind === "newCollection"}
+    <Sheet title={words.newCollection} {rtl} on:close={() => (sheet = undefined)}>
+        <form class="new-shelf" on:submit|preventDefault={createAndClose}>
+            <label class="fact">
+                <small>{words.collectionName}</small>
+                <input
+                    aria-label={words.collectionName}
+                    maxlength={SHELF_NAME_MAX}
+                    data-testid="libraryCollectionName"
+                    bind:value={newName}
+                />
+            </label>
+            {#if sheetError}<p role="alert">{sheetError}</p>{/if}
+            <div class="acts">
+                <button type="button" on:click={() => (sheet = undefined)}>{words.cancel}</button>
+                <button type="submit" class="go" disabled={busy || !newName.trim()}>{words.create}</button>
+            </div>
+        </form>
     </Sheet>
 {:else if sheet?.kind === "collections"}
     {@const item = sheet.item}
@@ -1257,6 +1313,14 @@
         padding: 0 16px 20px;
         font-size: 15px;
     }
+    .on-universe .bar form > button :global(svg) {
+        width: 19px;
+        height: 19px;
+    }
+    .on-universe .bar form > button {
+        display: grid;
+        place-items: center;
+    }
     .on-universe .bar form {
         height: 44px;
         box-sizing: border-box;
@@ -1326,6 +1390,10 @@
         position: absolute;
         inset: -5px;
     }
+    .on-universe :global(.lib-card .new) {
+        top: 12px;
+        inset-inline-end: 46px;
+    }
     .on-universe :global(.lib-card .num) {
         top: 8px;
         inset-inline-start: 8px;
@@ -1350,6 +1418,69 @@
     .on-universe .tile small {
         font-size: 12.5px;
         color: var(--uh-mut);
+    }
+    .on-universe .tiles.shelf {
+        display: flex;
+        gap: 12px;
+        margin: 0 -16px;
+        padding: 0 16px 4px;
+        overflow-x: auto;
+        scroll-padding: 16px;
+        scrollbar-width: none;
+    }
+    .on-universe .tiles.shelf .tile {
+        flex: none;
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 14px;
+        width: 150px;
+        padding: 13px;
+    }
+    .on-universe .tiles.shelf .tile > span:last-child {
+        max-width: 100%;
+    }
+    .stack {
+        display: flex;
+        height: 34px;
+        pointer-events: none;
+    }
+    .stack > :global(.cover) {
+        width: 50px;
+        height: 34px;
+        aspect-ratio: auto;
+        padding: 5px;
+        border-radius: 8px;
+    }
+    .stack > :global(.cover + .cover) {
+        margin-inline-start: -14px;
+        box-shadow: 0 0 0 2px #1d1a2b;
+    }
+    .stack > :global(.cover .kind) {
+        display: none;
+    }
+    .stack > :global(.cover bdi) {
+        max-height: 1.2em;
+        font-size: 7px;
+        white-space: nowrap;
+    }
+    .stack > :global(.cover .days) {
+        gap: 1px;
+    }
+    .stack > :global(.cover .days i) {
+        height: 4px;
+        border-radius: 1px;
+    }
+    .stack > :global(.cover .bars),
+    .stack > :global(.cover .list) {
+        gap: 3px;
+    }
+    .stack > :global(.cover .bars i),
+    .stack > :global(.cover .list i),
+    .stack > :global(.cover .list i::before) {
+        height: 4px;
+    }
+    .new-shelf {
+        display: contents;
     }
     .check-row input {
         width: 18px;

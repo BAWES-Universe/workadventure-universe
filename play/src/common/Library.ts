@@ -21,6 +21,8 @@ const item = z.object({
     kind: z.string(),
     makerName: z.string(),
     addedByName: z.string(),
+    /** Their avatar as it is now, bottom layer first; Orbit leaves it out where there is none. */
+    addedByWoka: z.array(z.string()).optional(),
     latestVersion: version,
     createdAt: z.string(),
     updatedAt: z.string(),

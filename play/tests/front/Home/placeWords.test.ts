@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import type { LivePerson } from "../../../src/front/Home/LivePlaces";
-import { listNames, sayHour, sayHowLong, whoIsIn } from "../../../src/front/Home/placeWords";
+import { listNames, sayHour, sayHowLong, sayWhen, whoIsIn } from "../../../src/front/Home/placeWords";
 import { withAppDigits } from "../../../src/front/Utils/appDigits";
 import type { TranslationFunctions } from "../../../src/i18n/i18n-types";
 import { i18nObject } from "../../../src/i18n/i18n-util";
@@ -17,15 +17,15 @@ describe("words about a place", () => {
 
     it("says who is in, with names for one or two of them", () => {
         expect(whoIsIn(LL, { people: [], count: 0 })).toBe("Quiet right now");
-        expect(whoIsIn(LL, { people: named("Sara"), count: 1 })).toBe("Sara is here");
-        expect(whoIsIn(LL, { people: named("Sara", "Dana"), count: 2 })).toBe("Sara and Dana are here");
-        expect(whoIsIn(LL, { people: named("Sara", "Dana"), count: 5 })).toBe("Sara, Dana and 3 more are here");
+        expect(whoIsIn(LL, { people: named("Sara"), count: 1 })).toBe("Sara");
+        expect(whoIsIn(LL, { people: named("Sara", "Dana"), count: 2 })).toBe("Sara, Dana");
+        expect(whoIsIn(LL, { people: named("Sara", "Dana"), count: 5 })).toBe("Sara, Dana and 3 more");
     });
 
     it("counts people without a name, and never counts the one reading as another", () => {
         expect(whoIsIn(LL, { people: [], count: 4 })).toBe("4 here");
         expect(whoIsIn(LL, { people: named("Sara"), count: 3 })).toBe("3 here");
-        expect(whoIsIn(LL, { people: named("Sara"), count: 2, you: true })).toBe("Sara is here");
+        expect(whoIsIn(LL, { people: named("Sara"), count: 2, you: true })).toBe("Sara");
     });
 
     it("never says that one more is there where the one name fits", () => {
@@ -49,6 +49,10 @@ describe("words about a place", () => {
 
     it("writes hours with the digits of the counts next to them", () => {
         expect(sayHour(9, withAppDigits("ar-SA"))).toMatch(/\d/);
+        // Asked twice, it is the same language still.
+        expect(withAppDigits(withAppDigits("ar-SA"))).toBe(withAppDigits("ar-SA"));
+        const now = Date.parse("2026-12-23T12:30:00Z");
+        expect(sayWhen(LL, "2026-12-23T12:00:00Z", withAppDigits("en-US"), now)).toMatch(/^\d{1,2}:00 [AP]M$/);
     });
 
     it("says how long ago, and nothing where nobody came", () => {

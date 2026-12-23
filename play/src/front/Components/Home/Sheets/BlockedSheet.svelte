@@ -41,7 +41,7 @@
                 </button>
             </div>
         {:else}
-            <p class="uh-mut none">{words.nobodyBlocked()}</p>
+            <p class="uh-mut none">{words.nobodyBlockedYet()}</p>
         {/each}
     </div>
 </HomeSheet>

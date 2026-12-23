@@ -7,6 +7,7 @@
     import { openTeamCopy } from "../../Artifacts/Library/open";
     import { defaultTeam, libraryChanges, markSeen } from "../../Artifacts/Library/state";
     import { homeUniverseStore } from "../../Home/HomeUniverse";
+    import StillWoka from "./StillWoka.svelte";
 
     /** What a team of yours shares, newest first: the way to its Library, which is on its universe's own page. */
 
@@ -55,7 +56,11 @@
                 <button type="button" class="thing" data-testid="teamThing" on:click={() => open(item)}>
                     <LibraryCover title={item.title} kind={item.kind} />
                     <span class="uh-t1" dir="auto">{item.title}</span>
-                    <span class="uh-t2">{item.addedByName}</span>
+                    <span class="uh-t2 by"
+                        >{#if item.addedByWoka?.length}<StillWoka layers={item.addedByWoka} scale={0.75} />{/if}<bdi
+                            >{item.addedByName}</bdi
+                        ></span
+                    >
                 </button>
             {/each}
         </div>
@@ -72,7 +77,15 @@
         margin-top: 8px;
         font-size: 14.5px;
     }
-    .thing .uh-t2 {
+    .thing .by {
+        display: flex;
+        align-items: center;
+        gap: 5px;
+        min-height: 24px;
         font-size: 12.5px;
+    }
+    .thing .by bdi {
+        overflow: hidden;
+        text-overflow: ellipsis;
     }
 </style>

@@ -71,4 +71,7 @@
     .message {
         padding: 0 16px;
     }
+    .message .uh-hint {
+        margin-top: 12px;
+    }
 </style>

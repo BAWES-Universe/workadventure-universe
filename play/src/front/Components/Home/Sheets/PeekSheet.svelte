@@ -98,8 +98,6 @@
         {/each}
         {#if unnamed > 0}
             <p class="uh-row k"><span class="uh-dot" />{words.here(now.count)}</p>
-        {:else if people.length === 0}
-            <p class="uh-hint last">{words.nobodyInside()}</p>
         {/if}
         {#if now.bricks}
             <p class="uh-row k">

@@ -130,7 +130,9 @@
         <div class="uh-sh">
             <h3>{words.hereNow()}</h3>
             <span class="uh-count q" data-testid="placeCount">{count}</span>
-            <button type="button" on:click={everyone}>{words.seeAllPeople()}</button>
+            {#if count > 1}
+                <button type="button" on:click={everyone}>{words.seeAllPeople()}</button>
+            {/if}
         </div>
         {#each people as person (person.uuid)}
             <PersonRow {person} sayWhere={false} />

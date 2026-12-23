@@ -202,7 +202,7 @@
         >
             <div
                 class="relative z-[1] {tabs
-                    ? 'uh-hw uh-surf tabs-hardware me-2'
+                    ? 'uh-hw uh-surf tabs-hardware'
                     : 'flex justify-center gap-1 @md/actions:gap-2 @xl/actions:gap-4 mx-1 @md/actions:mx-2 @xl/actions:mx-4'}"
             >
                 <div class="hidden @sm/actions:flex items-center">
@@ -226,7 +226,11 @@
             {/if}
         </svelte:fragment>
 
-        <div slot="right" id="action-wrapper" class="flex flex-1 justify-end gap-1 @md/actions:gap-2 @xl/actions:gap-4">
+        <div
+            slot="right"
+            id="action-wrapper"
+            class="flex flex-1 justify-end {tabs ? 'gap-3' : 'gap-1 @md/actions:gap-2 @xl/actions:gap-4'}"
+        >
             <div class="flex flex-row flex-0 gap-0">
                 {#if rightDiv}
                     {#each rightItems as button, index (button.id)}
@@ -249,7 +253,7 @@
                 {/if}
             </div>
 
-            <div class="flex justify-end gap-1 md:gap-2 xl:gap-4 {tabs ? 'items-center' : ''}">
+            <div class="flex justify-end {tabs ? 'items-center gap-3' : 'gap-1 md:gap-2 xl:gap-4'}">
                 {#if tabs}
                     {#if pillFits}<RoomPill />{/if}
                     <RoomDoor iconOnly={shortDoor} />
@@ -268,7 +272,8 @@
 <style>
     /* With the tabs: one pill, as round as the ones beside it. */
     .tabs-hardware {
-        padding: 4px;
-        border-radius: 28px;
+        height: 52px;
+        padding: 0 4px;
+        border-radius: 26px;
     }
 </style>

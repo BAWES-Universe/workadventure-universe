@@ -1,6 +1,7 @@
 <script lang="ts">
     import { onMount } from "svelte";
     import { fade } from "svelte/transition";
+    import { chatSheetLayoutStore } from "../../Chat/ChatSheetStore";
     import { closeHomeSheet, homeSheetStore } from "../../Home/HomeSheets";
     import { askedToChatStore } from "../../Home/Requests";
     import { gameManager } from "../../Phaser/Game/GameManager";
@@ -57,7 +58,9 @@
 </script>
 
 {#if $menuVisiblilityStore}
-    <div class="home-sheets screen-blocker"><Menu home /></div>
+    <div class="home-sheets screen-blocker" class:under={view !== undefined && !$chatSheetLayoutStore}>
+        <Menu home />
+    </div>
 {/if}
 {#if view}
     <div class="home-sheets screen-blocker" data-testid="homeSheets">
@@ -131,5 +134,10 @@
         position: fixed;
         inset: 0;
         z-index: 2002;
+    }
+    /* One window at a time in the middle of the screen: the settings wait behind the choice they opened. */
+    .under {
+        visibility: hidden;
+        transition: visibility 0s 0.15s;
     }
 </style>

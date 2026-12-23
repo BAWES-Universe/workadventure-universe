@@ -93,7 +93,7 @@
     $: ringOptions = [
         {
             value: "friends_and_members",
-            label: $LL.chat.friends.settings.ringFromEveryone(),
+            label: home ? $LL.home.settings.friendsAndUniverses() : $LL.chat.friends.settings.ringFromEveryone(),
             hint: $LL.chat.friends.settings.ringFromEveryoneHint(),
         },
         {

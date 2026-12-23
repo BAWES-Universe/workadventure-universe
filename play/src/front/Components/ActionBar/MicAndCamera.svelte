@@ -171,4 +171,32 @@
             transform: rotate(180deg);
         }
     }
+    /* In the round pill of the home (PhoneHardware.svelte) it is at the pill's end on a touch screen: a tab of its own
+       over the pill hid the map. */
+    @media (hover: none) {
+        :global(.uh-hw) .device-arrow-anchor {
+            order: 3;
+            width: 32px;
+        }
+        :global(.uh-hw) .device-arrow {
+            top: 0;
+            bottom: auto;
+            left: 0;
+            align-items: center;
+            width: 32px;
+            height: 100%;
+            padding: 0;
+            transform: none;
+        }
+        :global(.uh-hw) .device-arrow-tab {
+            width: 28px;
+            height: 28px;
+            color: var(--uh-mut);
+        }
+        :global(.uh-hw) .device-arrow:not(.open) .device-arrow-tab {
+            background: none;
+            box-shadow: none;
+            backdrop-filter: none;
+        }
+    }
 </style>

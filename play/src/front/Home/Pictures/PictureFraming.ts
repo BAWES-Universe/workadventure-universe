@@ -15,8 +15,12 @@ export interface PictureFraming {
     spot: Point;
     /** The middle of the fullest wide part, for a card. */
     scene: Point;
+    /** Where people come in. */
+    door: Point;
     /** Painted, not made of small coloured squares: it stays clear when it is made smaller, so more of it is shown. */
     painted: boolean;
+    /** How large the picture is beside the room in the game: 0.5 holds four times as much of it as 1. */
+    scale: number;
 }
 
 /** How large a painted picture is shown where the others are at the game's own size. */
@@ -92,19 +96,42 @@ export function isPainted(pixels: Uint8ClampedArray): boolean {
     return seen > 0 && colours.size / seen >= PAINTED_FROM;
 }
 
-export function framingOf(pixels: Uint8ClampedArray, width: number, height: number): PictureFraming {
+export function framingOf(
+    pixels: Uint8ClampedArray,
+    width: number,
+    height: number,
+    door: Point = { x: width / 2, y: height / 2 },
+    scale = 1
+): PictureFraming {
     const cells = busynessOf(pixels, width, height);
-    const painted = isPainted(pixels);
-    const scene = painted
-        ? { columns: SCENE_CELLS.columns / PAINTED_SCALE, rows: SCENE_CELLS.rows / PAINTED_SCALE }
-        : SCENE_CELLS;
+    // Only a painting is ever kept smaller than the game shows it.
+    const painted = scale < 1 || isPainted(pixels);
+    const scene =
+        scale > PAINTED_SCALE && painted
+            ? { columns: SCENE_CELLS.columns / PAINTED_SCALE, rows: SCENE_CELLS.rows / PAINTED_SCALE }
+            : SCENE_CELLS;
     const inPixels = ({ x, y }: Point): Point => ({ x: Math.round(x * CELL_PX), y: Math.round(y * CELL_PX) });
     return {
         width,
         height,
         spot: inPixels(fullestPart(cells, SPOT_CELLS)),
         scene: inPixels(fullestPart(cells, scene)),
+        door,
         painted,
+        scale,
+    };
+}
+
+/** The point to show in the middle of a frame for the door to be this far across it, and this high above its bottom. */
+export function middleForDoor(
+    door: Point,
+    frame: { width: number; height: number },
+    scale: number,
+    { across, feet }: { across: number; feet: number }
+): Point {
+    return {
+        x: door.x + (frame.width * (0.5 - across)) / scale,
+        y: door.y - (frame.height / 2 - feet) / scale,
     };
 }
 

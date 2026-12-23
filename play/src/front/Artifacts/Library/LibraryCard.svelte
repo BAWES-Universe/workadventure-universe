@@ -1,5 +1,7 @@
 <script lang="ts">
     import { createEventDispatcher } from "svelte";
+    import LL from "../../../i18n/i18n-svelte";
+    import StillWoka from "../../Components/Home/StillWoka.svelte";
     import type { LibraryItem } from "./api";
     import { isNew } from "./state";
     import LibraryCover from "./LibraryCover.svelte";
@@ -22,10 +24,15 @@
         <LibraryCover title={item.title} kind={item.kind} />
         <span class="name" dir="auto">{item.title}</span>
         <span class="by">
-            <TeamBadge name={item.addedByName} round size={18} />
+            {#if item.addedByWoka?.length}
+                <span class="author"><StillWoka layers={item.addedByWoka} scale={0.75} /></span>
+            {:else}
+                <TeamBadge name={item.addedByName} round size={18} />
+            {/if}
             <bdi>{item.addedByName}</bdi>
-            {#if seenTick >= 0 && isNew(item)}<span class="dot" title={words.newForYou} />{/if}
         </span>
+        {#if seenTick >= 0 && isNew(item)}<span class="new" title={words.newForYou}>{$LL.home.space.newThing()}</span
+            >{/if}
     </button>
     {#if place}<span class="num" aria-hidden="true">{place}</span>{/if}
     <button
@@ -77,13 +84,26 @@
         font-size: 12px;
         color: #ffffffa6;
     }
-    .dot {
-        width: 8px;
-        height: 8px;
+    .by bdi {
+        overflow: hidden;
+        white-space: nowrap;
+        text-overflow: ellipsis;
+    }
+    .author {
         flex: none;
-        border-radius: 50%;
-        background: #a78bfa;
-        margin-inline-start: auto;
+        margin: -4px 0;
+    }
+    .new {
+        position: absolute;
+        top: 8px;
+        inset-inline-end: 42px;
+        padding: 2px 8px;
+        border-radius: 999px;
+        background: #ffd54a;
+        color: #2a1c02;
+        font-size: 11px;
+        font-weight: 700;
+        line-height: 1.4;
     }
     .num {
         position: absolute;
