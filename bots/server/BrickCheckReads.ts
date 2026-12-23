@@ -52,9 +52,12 @@ function inspect(text: string, { ids, payments }: Read): 'ok' | 'partial' | 'fai
         const ref = row.invoiceId ?? row.invoice_id ?? row.paymentId ?? row.payment_id ?? row.id;
         const date = row.timestamp ?? row.created_at ?? row.date ?? row.at;
         const state = row.payment_status ?? row.status ?? row.state;
-        if (typeof ref !== 'string' || typeof date !== 'string' || typeof state !== 'string' || !MONEY.has(state.trim().toLowerCase().replace(/[\s-]+/g, '_'))) continue;
+        if (typeof ref !== 'string' || typeof date !== 'string' || typeof state !== 'string') continue;
+        // "Paid" and "paid" are one word, and a payment that succeeded is paid
+        const word = state.trim().toLowerCase().replace(/[\s-]+/g, '_');
+        if (!MONEY.has(word)) continue;
         const at = Date.parse(date);
-        if (Number.isFinite(at) && at > (payments.get(ref)?.at ?? -Infinity)) payments.set(ref, { at, state });
+        if (Number.isFinite(at) && at > (payments.get(ref)?.at ?? -Infinity)) payments.set(ref, { at, state: word === 'succeeded' ? 'paid' : word });
     }
     return partial ? 'partial' : 'ok';
 }
