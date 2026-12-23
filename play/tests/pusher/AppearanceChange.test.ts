@@ -28,7 +28,7 @@ const guest = { roomUrl: "https://play.example/@/u/w/r", identifier: "guest-uuid
 const member = { ...guest, identifier: "sara@example.com", isLogged: true };
 
 const ask = (query: Partial<ChangeAppearanceQuery>, person = guest, from: AppearanceSources = sources().from) =>
-    resolveAppearance(ChangeAppearanceQuery.fromPartial(query), person, from, 8);
+    resolveAppearance(ChangeAppearanceQuery.fromPartial(query), person, from, { maxLength: 8, isFixed: false });
 
 describe("a change of name, avatar or companion made in the room", () => {
     it("takes the name trimmed, and nothing else", async () => {
@@ -40,6 +40,25 @@ describe("a change of name, avatar or companion made in the room", () => {
 
     it.each(["", "   ", "nine chars"])("refuses the name %j", async (name) => {
         await expect(ask({ name })).rejects.toThrow("name");
+    });
+
+    it("refuses any name when the sign-in fixes it", async () => {
+        const query = ChangeAppearanceQuery.fromPartial({ name: "Sara" });
+        const fixed = { maxLength: 8, isFixed: true };
+        await expect(resolveAppearance(query, member, sources().from, fixed)).rejects.toThrow("name");
+    });
+
+    it("refuses a picture asked for twice", async () => {
+        await expect(ask({ characterTextureIds: ["male1", "male1"] })).rejects.toThrow("avatar");
+    });
+
+    it("does not put on the outfit a player wears elsewhere when it may not be worn here", async () => {
+        const elsewhere: WokaMine = {
+            current: { ...mine.current!, wearableHere: false, reason: "no_access" },
+            recent: [],
+        };
+        const from: AppearanceSources = { ...sources().from, wokaMine: () => Promise.resolve(elsewhere) };
+        await expect(ask({ characterTextureIds: ["granted"] }, member, from)).rejects.toThrow("avatar");
     });
 
     it("looks the pictures up in the list this person may choose from, in the order asked", async () => {

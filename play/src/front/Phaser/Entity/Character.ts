@@ -497,6 +497,8 @@ export abstract class Character extends Container implements OutlineableInterfac
         }
 
         for (const texture of textures) {
+            // The sprites are kept by texture: a second one of the same would be drawn but never removed.
+            if (this.sprites.has(texture)) continue;
             if (this.scene && !this.scene.textures.exists(texture)) {
                 throw new CharacterTextureError(`Texture "${texture}" not found`);
             }

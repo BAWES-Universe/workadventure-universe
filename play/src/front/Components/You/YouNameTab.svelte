@@ -1,5 +1,6 @@
 <script lang="ts">
     import { onMount } from "svelte";
+    import { cleanUserName } from "@workadventure/shared-utils/src/String/cleanUserName";
     import { LL } from "../../../i18n/i18n-svelte";
     import { gameManager } from "../../Phaser/Game/GameManager";
     import { isUserNameTooLong, isUserNameValid, maxUserNameLength } from "../../Connection/LocalUserUtils";
@@ -21,7 +22,7 @@
     });
 
     async function save() {
-        const next = name.trim();
+        const next = cleanUserName(name);
         // The same rules as the name screen
         if (next === "") {
             error = $LL.you.name.empty();

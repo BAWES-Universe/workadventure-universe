@@ -75,6 +75,7 @@ import {
     GRPC_MAX_MESSAGE_SIZE,
     SECRET_KEY,
     FRONT_ENVIRONMENT_VARIABLES,
+    OPID_WOKA_NAME_POLICY,
 } from "../enums/EnvironmentVariable";
 import type { SpaceInterface } from "../models/Space";
 import { Space } from "../models/Space";
@@ -94,7 +95,7 @@ import { adminService } from "./AdminService";
 import { chatIdVerifier, verifyChatId, withoutChatIdUpdate, withoutUncheckedChatId } from "./ChatIdVerifier";
 import type { ShortMapDescription } from "./ShortMapDescription";
 import { matrixProvider } from "./MatrixProvider";
-import { resolveAppearance, withoutAppearance } from "./AppearanceChange";
+import { AppearanceRefusal, resolveAppearance, withoutAppearance } from "./AppearanceChange";
 import type { AppearanceSources } from "./AppearanceChange";
 import { WokaService } from "./WokaService";
 import { CompanionService } from "./CompanionService";
@@ -164,6 +165,7 @@ export class SocketManager implements ZoneEventListener {
         lookupPlace: (playUri) => this.friendsPresence.placeOf(playUri),
     });
     private readonly friendActionLimiter = new PerSocketRateLimiter<Socket>(20, 60_000);
+    private readonly appearanceLimiter = new PerSocketRateLimiter<Socket>(20, 60_000);
     private readonly friendSearchLimiter = new PerSocketRateLimiter<Socket>(10, 60_000);
     private readonly ringLimiter = new PerSocketRateLimiter<Socket>(10, 60_000);
 
@@ -815,7 +817,13 @@ export class SocketManager implements ZoneEventListener {
             }
         });
 
-        await Promise.all(spacePromises);
+        // The room has been told by now: one space failing (the player just left it) must not say nothing changed.
+        for (const result of await Promise.allSettled(spacePromises)) {
+            if (result.status === "rejected") {
+                console.warn("Could not tell a space about a player's new details", result.reason);
+                Sentry.captureException(result.reason);
+            }
+        }
     }
 
     async handleReportMessage(client: Socket, reportPlayerMessage: ReportPlayerMessage): Promise<void> {
@@ -2002,9 +2010,18 @@ export class SocketManager implements ZoneEventListener {
      */
     handleChangeAppearanceQuery(client: Socket, query: ChangeAppearanceQuery): Promise<ChangeAppearanceAnswer> {
         const socketData = client.getUserData();
+        // One change being applied and one waiting for it, and only so many a minute: each one is shown to everyone.
+        const pending = socketData.pendingAppearanceChanges ?? 0;
+        if (pending >= 2 || !this.appearanceLimiter.take(client)) {
+            return Promise.reject(new AppearanceRefusal("Too many changes, try again in a moment"));
+        }
+        socketData.pendingAppearanceChanges = pending + 1;
         const answer = (socketData.appearanceChange ?? Promise.resolve())
             .catch(() => {})
-            .then(() => this.changeAppearance(client, query));
+            .then(() => this.changeAppearance(client, query))
+            .finally(() => {
+                socketData.pendingAppearanceChanges = (socketData.pendingAppearanceChanges ?? 1) - 1;
+            });
         socketData.appearanceChange = answer;
         return answer;
     }
@@ -2019,10 +2036,13 @@ export class SocketManager implements ZoneEventListener {
                 isLogged: socketData.isLogged,
             },
             appearanceSources,
-            FRONT_ENVIRONMENT_VARIABLES.MAX_USERNAME_LENGTH
+            {
+                maxLength: FRONT_ENVIRONMENT_VARIABLES.MAX_USERNAME_LENGTH,
+                isFixed: OPID_WOKA_NAME_POLICY === "force_opid",
+            }
         );
         if (socketData.disconnecting) {
-            throw new Error("The connection is closing");
+            throw new AppearanceRefusal("The connection is closing");
         }
 
         // Kept on the socket: what a space joined later, a message sent to the world and friends are shown.

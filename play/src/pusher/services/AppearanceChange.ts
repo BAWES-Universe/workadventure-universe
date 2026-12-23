@@ -8,6 +8,7 @@ import type {
     WokaMine,
 } from "@workadventure/messages";
 import { wokaPartNames } from "@workadventure/messages";
+import { cleanUserName } from "@workadventure/shared-utils/src/String/cleanUserName";
 
 /**
  * A player changing their name, avatar or companion while they stay in the room. The browser only says what it picked
@@ -20,6 +21,15 @@ export interface AppearanceSources {
     /** What a signed-in player wears and wore lately: it can hold pictures the picker no longer lists. */
     wokaMine(identifier: string, roomUrl: string): Promise<WokaMine | undefined>;
     companionList(roomUrl: string, identifier: string): Promise<CompanionTextureCollection[] | undefined>;
+}
+
+/** A change that is turned down: the player is told, and it is not a fault to report. */
+export class AppearanceRefusal extends Error {}
+
+export interface NameRules {
+    maxLength: number;
+    /** The sign-in fixes the name (force_opid): it cannot be changed in the room. */
+    isFixed: boolean;
 }
 
 export interface AppearancePerson {
@@ -45,14 +55,14 @@ export async function resolveAppearance(
     query: ChangeAppearanceQuery,
     person: AppearancePerson,
     sources: AppearanceSources,
-    maxNameLength: number
+    nameRules: NameRules
 ): Promise<Appearance> {
     const appearance: Appearance = {};
 
     if (query.name !== undefined) {
-        const name = query.name.trim();
-        if (name.length === 0 || name.length > maxNameLength) {
-            throw new Error("This name is not valid");
+        const name = cleanUserName(query.name);
+        if (nameRules.isFixed || name.length === 0 || name.length > nameRules.maxLength) {
+            throw new AppearanceRefusal("This name is not valid");
         }
         appearance.name = name;
     }
@@ -69,7 +79,7 @@ export async function resolveAppearance(
             ?.flatMap((collection) => collection.textures)
             .find((texture) => texture.id === query.companionTextureId);
         if (!companion) {
-            throw new Error("This companion is not available here");
+            throw new AppearanceRefusal("This companion is not available here");
         }
         appearance.companionTexture = { id: companion.id, url: companion.url };
     }
@@ -82,9 +92,9 @@ async function resolveWoka(
     person: AppearancePerson,
     sources: AppearanceSources
 ): Promise<CharacterTextureMessage[]> {
-    // An avatar is one picture per part at most.
-    if (ids.length > wokaPartNames.length) {
-        throw new Error("This avatar is not available here");
+    // An avatar is one picture per part at most, each a different one.
+    if (ids.length > wokaPartNames.length || new Set(ids).size !== ids.length) {
+        throw new AppearanceRefusal("This avatar is not available here");
     }
 
     const urls = new Map<string, string>();
@@ -99,7 +109,9 @@ async function resolveWoka(
 
     if (person.isLogged && ids.some((id) => !urls.has(id))) {
         const mine = await sources.wokaMine(person.identifier, person.roomUrl);
-        const outfits = [mine?.current, mine?.suggestion, ...(mine?.recent ?? [])];
+        // Orbit leaves what may not be worn here out of the suggestion and the recent ones, but not out of "current".
+        const current = mine?.current?.wearableHere ? mine.current : undefined;
+        const outfits = [current, mine?.suggestion, ...(mine?.recent ?? [])];
         for (const outfit of outfits) {
             for (const texture of outfit?.textures ?? []) {
                 urls.set(texture.id, texture.url);
@@ -110,7 +122,7 @@ async function resolveWoka(
     return ids.map((id) => {
         const url = urls.get(id);
         if (!url) {
-            throw new Error("This avatar is not available here");
+            throw new AppearanceRefusal("This avatar is not available here");
         }
         return { id, url };
     });

@@ -41,6 +41,7 @@ export type SocketData = {
     companionTexture?: CompanionTextureMessage;
     /** The live change of name or look under way, so that the next one waits for it. */
     appearanceChange?: Promise<unknown>;
+    pendingAppearanceChanges?: number;
     position: PointInterface;
     viewport: ViewportInterface;
     availabilityStatus: AvailabilityStatus;
