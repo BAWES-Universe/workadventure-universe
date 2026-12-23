@@ -153,6 +153,102 @@ describe("the line under a paying page in the artifact window (the approved mock
         view.$destroy();
     });
 
+    it("lets a buyer who paid say how the seller can reach them, and not on a purchase a receipt link found", async () => {
+        api.payOnArtifact.mockResolvedValue({ status: "paid", testPayment: false, orderId: "o9", via: "own" });
+        const { say, target, view } = await mount();
+        await say({ universe: "use-app", app: "examplepay", request: "load1", session: "s1", restore: true });
+        const byId = (id: string) => target.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+        byId("artifactReachOpen")?.click();
+        await settle();
+        const contact = byId("artifactReachContact") as HTMLInputElement;
+        contact.value = " dana@example.com ";
+        contact.dispatchEvent(new Event("input"));
+        await settle();
+        api.payOnArtifact.mockResolvedValue({ saved: true });
+        byId("artifactReachSend")?.click();
+        await settle();
+        expect(api.payOnArtifact).toHaveBeenLastCalledWith("a1", undefined, {
+            reach: { contact: "dana@example.com" },
+            recoveryCode: expect.any(String),
+        });
+        expect(byId("artifactReachSent")?.textContent).toBe("Sent. Only the seller sees it.");
+        view.$destroy();
+        document.body.innerHTML = "";
+
+        api.payOnArtifact.mockResolvedValue({ status: "paid", testPayment: false, orderId: "o9", via: "receipt" });
+        const other = await mount();
+        await other.say({ universe: "use-app", app: "examplepay", request: "load1", session: "s1", restore: true });
+        expect(other.target.querySelector('[data-testid="artifactReachOpen"]')).toBeNull();
+        other.view.$destroy();
+    });
+
+    it("leaves out a contact left blank, so it never replaces the one the order has", async () => {
+        api.payOnArtifact.mockResolvedValue({ status: "paid", testPayment: false, orderId: "o9", via: "own" });
+        const { say, target, view } = await mount();
+        await say({ universe: "use-app", app: "examplepay", request: "load1", session: "s1", restore: true });
+        const byId = (id: string) => target.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+        byId("artifactReachOpen")?.click();
+        await settle();
+        const note = byId("artifactReachNote") as HTMLInputElement;
+        note.value = "Ring twice";
+        note.dispatchEvent(new Event("input"));
+        await settle();
+        api.payOnArtifact.mockResolvedValue({ saved: true });
+        byId("artifactReachSend")?.click();
+        await settle();
+        expect(api.payOnArtifact).toHaveBeenLastCalledWith("a1", undefined, {
+            reach: { note: "Ring twice" },
+            recoveryCode: expect.any(String),
+        });
+        view.$destroy();
+    });
+
+    it("shows what was sent again, and sends a contact the buyer cleared as empty", async () => {
+        api.payOnArtifact.mockResolvedValue({ status: "paid", testPayment: false, orderId: "o9", via: "own" });
+        const { say, target, view } = await mount();
+        await say({ universe: "use-app", app: "examplepay", request: "load1", session: "s1", restore: true });
+        const byId = (id: string) => target.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+        const type = async (id: string, value: string) => {
+            const input = byId(id) as HTMLInputElement;
+            input.value = value;
+            input.dispatchEvent(new Event("input"));
+            await settle();
+        };
+        const open = async () => {
+            byId("artifactReachOpen")?.click();
+            await settle();
+        };
+        const send = async () => {
+            byId("artifactReachSend")?.click();
+            await settle();
+        };
+        await open();
+        await type("artifactReachContact", "dana@example.com");
+        await type("artifactReachNote", "Ring twice");
+        api.payOnArtifact.mockResolvedValue({ saved: true });
+        await send();
+
+        await open();
+        expect((byId("artifactReachContact") as HTMLInputElement).value).toBe("dana@example.com");
+        await type("artifactReachContact", "");
+        await send();
+        expect(api.payOnArtifact).toHaveBeenLastCalledWith("a1", undefined, {
+            reach: { contact: "", note: "Ring twice" },
+            recoveryCode: expect.any(String),
+        });
+
+        // The last thing left is cleared too: it can still be sent, and nothing then says "Sent"
+        await open();
+        await type("artifactReachNote", "");
+        await send();
+        expect(api.payOnArtifact).toHaveBeenLastCalledWith("a1", undefined, {
+            reach: { note: "" },
+            recoveryCode: expect.any(String),
+        });
+        expect(byId("artifactReachSent")).toBeNull();
+        view.$destroy();
+    });
+
     it("o1, o2: a guest who paid is given the receipt link to keep (the code in its fragment) and told once it is copied", async () => {
         api.payOnArtifact
             .mockResolvedValueOnce({ orderId: "o1", checkoutUrl: "https://checkout.examplepay.com/c1", app: "Example" })
@@ -169,13 +265,13 @@ describe("the line under a paying page in the artifact window (the approved mock
         await vi.advanceTimersByTimeAsync(3_000);
         await settle();
         expect(text()).toBe(
-            "Paid. Thank you. A guest purchase on this browser. Save your private receipt link: it brings this purchase back on any device, so share it with no one. Copy private receipt link"
+            "Paid. Thank you. A guest purchase on this browser. Save your private receipt link: it brings this purchase back on any device, so share it with no one. Copy private receipt link Let the seller reach you"
         );
         await press("copy");
         expect(written).toHaveLength(1);
         expect(written[0]).toMatch(/^https:\/\/play\.test\/a\/a1#receipt=[A-Za-z0-9_-]{43}$/);
         expect(text()).toBe(
-            "Private receipt link copied. Keep it somewhere safe, like your notes or email. Anyone who has it can bring this purchase back. Copied"
+            "Private receipt link copied. Keep it somewhere safe, like your notes or email. Anyone who has it can bring this purchase back. Copied Let the seller reach you"
         );
         expect((target.querySelector('[data-testid="artifactPay-copy"]') as HTMLButtonElement).disabled).toBe(true);
         view.$destroy();
@@ -376,7 +472,9 @@ describe("the line under a paying page in the artifact window (the approved mock
             pollAfterMs: 3000,
         });
         await press("check");
-        expect(text()).toBe("Test payment received. No money moved. Only a live payment counts as a purchase.");
+        expect(text()).toBe(
+            "Test payment received. No money moved. Only a live payment counts as a purchase. Let the seller reach you"
+        );
         view.$destroy();
     });
 
@@ -423,7 +521,7 @@ describe("the line under a paying page in the artifact window (the approved mock
         await vi.advanceTimersByTimeAsync(3_000);
         await settle();
         expect(text()).toBe(
-            "Paid. Thank you. It's kept in this browser, so it comes back whenever you open this page here."
+            "Paid. Thank you. It's kept in this browser, so it comes back whenever you open this page here. Let the seller reach you"
         );
         view.$destroy();
     });

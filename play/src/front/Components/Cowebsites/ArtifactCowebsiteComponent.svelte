@@ -18,6 +18,7 @@
     } from "../../Artifacts/ArtifactApi";
     import { artifactBadge } from "../../Artifacts/artifactBadge";
     import { pagePayments } from "../../Artifacts/PagePayments";
+    import PayContactForm from "../../Artifacts/PayContactForm.svelte";
     import { describePayLine, type PayAction } from "../../Artifacts/payLineView";
     import { nearbyPeopleNames } from "../../Artifacts/nearbyPeople";
     import type { ArtifactKind } from "../../Artifacts/artifactCard";
@@ -262,6 +263,8 @@
         },
         $LL.chat.artifacts
     );
+    // After paying, the buyer may say how the seller can reach them: on a purchase found again only when it is their own
+    $: canReach = !!$payLine.paid && (!$payLine.restored || $payLine.restored.own === true);
     function payAction(action: PayAction) {
         if (action.kind === "check") payments.checkPayment();
         else if (action.kind === "restore") payments.restorePurchase();
@@ -1692,6 +1695,12 @@
                                     {/if}
                                 {/each}
                             </div>
+                        {/if}
+                        {#if canReach}
+                            <PayContactForm
+                                saved={() => payments.savedWords()}
+                                send={(contact, note) => payments.leaveContact(contact, note)}
+                            />
                         {/if}
                         {#if receiptByHand}
                             <p class="pay-s" role="alert">{$LL.chat.artifacts.copyFailed()}</p>
