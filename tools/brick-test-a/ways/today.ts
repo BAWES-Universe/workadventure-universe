@@ -140,6 +140,9 @@ export class TodayWay implements Way {
         this.seen = now;
         // A job that only waits for its person is not work going on
         if (jobs.some((job) => job.status !== "waiting") || this.person.typing) return true;
+        // A job that has ended is over for the person only once they are told, which can take a minute
+        const untold = sql<{ id: string }>(`select id from computer_jobs where bot_id = '${this.brick}' and ended_at is not null and ended_told_at is null and ended_by is distinct from 'person' and ended_at > (now() at time zone 'utc') - interval '5 minutes'`);
+        if (untold.length > 0) return true;
         const spoke = (this.chat.findLast((line) => line.from === "brick")?.at ?? 0) >= this.saidAt;
         return !spoke && Date.now() - this.saidAt < 5 * 60_000;
     }
