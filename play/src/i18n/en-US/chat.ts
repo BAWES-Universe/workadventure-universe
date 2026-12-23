@@ -1205,6 +1205,8 @@ const chat: BaseTranslation = {
         },
         // A Brick's own page, and deleting it with Undo
         backToBricks: "Back to Bricks",
+        // A wide window with no Brick chosen: said where its page will open
+        chooseBrick: "Choose a Brick to see its page here",
         openItsChat: "Open its chat",
         openChatOf: "Open {name}",
         // A note the Brick sent to the Universe team (mock "Brick reports inbox"): the line under its answer, and what was sent
@@ -1485,6 +1487,13 @@ const chat: BaseTranslation = {
             tapStale: "Done, but the list could not be refreshed. Close this page and open it again.",
             // The Goals and tasks page across all Bricks (mock t-7-all), opened from its row on the Bricks page
             pageNote: "Tap one to open it on its Brick's page. To add one, tell any Brick in its chat.",
+            // A wide window: the chosen goal opens beside the list
+            pageNoteBeside: "Tap one to open it on the right. To add one, tell any Brick in its chat.",
+            chooseOne: "Choose a goal or task to see it here",
+            steps: "Steps",
+            nextStep: "Next",
+            nextCheck: "Next check",
+            nextTime: "Next time",
             didRow: "Everything {name} did",
             didRowNote: "Each run, with its result",
             didBack: "Back to {name}",

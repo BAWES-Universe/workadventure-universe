@@ -1858,4 +1858,134 @@ describe("the Bricks page (#1995)", () => {
             expect(byId("goalsPage")).not.toBeNull();
         });
     });
+
+    describe("on a wide panel, beside the list", () => {
+        const goal = {
+            id: "g1",
+            brickId: BRICK,
+            brickName: "Brick",
+            kind: "goal",
+            words: "Visa in hand before 12 Dec",
+            cadence: { type: "daily", time: "08:00", days: [0, 1, 2, 3, 4, 5, 6] },
+            nextDueAt: "2099-11-15T13:00:00.000Z",
+            steps: [
+                { text: "Book the appointment", state: "done" },
+                { text: "Send the papers", state: "doing" },
+                { text: "Collect the passport", state: "todo" },
+            ],
+            state: "on",
+            setBy: "you",
+        };
+        const byIds = (id: string) => [...target.querySelectorAll<HTMLElement>(`[data-testid="${id}"]`)];
+        const words = (el: Element | null) =>
+            (el?.textContent ?? "").replace(new RegExp("[\\u202f\\u00a0]", "g"), " ").replace(/\s+/g, " ").trim();
+        const split = () => target.querySelector(".bks")?.classList.contains("split");
+
+        async function openWide() {
+            page = new BricksPage({ target, props: { beside: true } });
+            await settle();
+        }
+        async function tap(el: HTMLElement | null | undefined) {
+            if (!el) throw new Error("Nothing to tap");
+            el.click();
+            await settle();
+        }
+        const room = (id: string) => ({ id } as unknown as ChatRoom);
+
+        beforeEach(() => selectedRoomStore.set(undefined));
+        afterEach(() => selectedRoomStore.set(undefined));
+
+        it("keeps the list, and says where a Brick's page will show until one is chosen", async () => {
+            await openWide();
+            expect(split()).toBe(true);
+            expect(byId("bricksPage")).not.toBeNull();
+            expect(words(byId("bricksChoose"))).toBe("Choose a Brick to see its page here");
+            expect(byId("brickPage")).toBeNull();
+        });
+
+        it("says nothing and leaves the right side to a conversation that is open", async () => {
+            selectedRoomStore.set(room("!open"));
+            await openWide();
+            expect(split()).toBe(false);
+            expect(byId("bricksChoose")).toBeNull();
+        });
+
+        it("opens the chosen Brick beside the list, marks its row, and follows another tap", async () => {
+            await openWide();
+            await tap(byIds("bricksRow")[0]);
+            expect(byId("bricksPage")).not.toBeNull();
+            expect(byId("brickPage")).not.toBeNull();
+            expect(byIds("bricksRow")[0].getAttribute("aria-current")).toBe("true");
+            // Nothing to go back to: the list is right there
+            expect(byId("brickPage")?.querySelector('[data-testid="edit-panel-back"]')).toBeNull();
+
+            await tap(byIds("bricksRow")[1]);
+            expect(target.querySelectorAll('[data-testid="brickPage"]')).toHaveLength(1);
+            expect(byIds("bricksRow")[1].getAttribute("aria-current")).toBe("true");
+            expect(byIds("bricksRow")[0].getAttribute("aria-current")).toBeNull();
+            expect(game.getBot).toHaveBeenLastCalledWith(MADE);
+        });
+
+        it("makes way for a conversation that is opened, and not for the same one read again", async () => {
+            selectedRoomStore.set(room("!open"));
+            await openWide();
+            await tap(byIds("bricksRow")[0]);
+            expect(split()).toBe(true);
+
+            // The chat server sent the same conversation again: nobody asked for it
+            selectedRoomStore.set(room("!open"));
+            await settle();
+            expect(byId("brickPage")).not.toBeNull();
+
+            selectedRoomStore.set(room("!other"));
+            await settle();
+            expect(byId("brickPage")).toBeNull();
+            expect(byId("bricksPage")).not.toBeNull();
+            expect(split()).toBe(false);
+        });
+
+        it("keeps a page opened from its chat in the list's column, with that chat beside it", async () => {
+            selectedRoomStore.set(room("!brick"));
+            openBrickPage(BRICK, { backToChat: true, chatKept: true } as { backToChat: boolean });
+            await openWide();
+            expect(byId("brickPage")).not.toBeNull();
+            expect(byId("bricksPage")).toBeNull();
+            expect(split()).toBe(false);
+        });
+
+        it("opens the chosen goal beside Goals and tasks, with its steps, next check and buttons", async () => {
+            game.getAllBrickItems.mockResolvedValue({ items: [goal] });
+            await openWide();
+            await tap(byId("bricksGoalsRow")?.querySelector<HTMLElement>("button"));
+            expect(words(byId("bricksChoose"))).toBe("Choose a goal or task to see it here");
+
+            await tap(byId("goalsPageRow"));
+            expect(byId("goalsPage")).not.toBeNull();
+            expect(byId("brickPage")).toBeNull();
+            expect(words(byId("goalDetailWords"))).toBe("Visa in hand before 12 Dec");
+            expect(byIds("goalDetailStep").map(words)).toEqual([
+                "Book the appointment Done",
+                "Send the papers In progress",
+                "Collect the passport Next",
+            ]);
+            expect(words(byId("goalDetailNext"))).toContain("15 Nov");
+            expect(byId("goalsPageRow")?.getAttribute("aria-current")).toBe("true");
+
+            await tap(byId("goalDetailPause"));
+            expect(game.tapBrickItem).toHaveBeenCalledWith(BRICK, "g1", "pause");
+
+            // Its Brick's line opens the Brick's page in the same place
+            await tap(byId("goalDetailBrick"));
+            expect(byId("brickPage")).not.toBeNull();
+            expect(byId("goalsPage")).not.toBeNull();
+        });
+
+        it("closes an open Brick page when a row under the list is tapped", async () => {
+            await openWide();
+            await tap(byIds("bricksRow")[0]);
+            await tap(byId("bricksGoalsRow")?.querySelector<HTMLElement>("button"));
+            expect(byId("goalsPage")).not.toBeNull();
+            expect(byId("brickPage")).toBeNull();
+        });
+    });
 });

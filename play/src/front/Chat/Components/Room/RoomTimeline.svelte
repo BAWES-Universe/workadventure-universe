@@ -187,6 +187,8 @@
     import { IconChevronLeft, IconChevronRight, IconLoader, IconLock, IconMailBox } from "@wa-icons";
 
     export let room: ChatRoom;
+    /** Set while something else is drawn where the conversation is (a wide Bricks page): nothing in it is read then. */
+    export let covered = false;
 
     // Messages show the sender's woka when their chat account has no picture (Matrix users).
     if (!hasContext(WOKA_BY_CHAT_ID_CONTEXT)) {
@@ -1065,7 +1067,8 @@
     });
 
     afterUpdate(() => {
-        room.setTimelineAsRead();
+        // Not while another page covers the conversation: what arrives then has not been seen
+        if (!covered) room.setTimelineAsRead();
         // While the list is hidden for its first fill, it is scrolled once, when it is done.
         if (firstFillPending) return;
         // A message you just sent always shows, even if you had scrolled up (a GIF alone has no text to report it).

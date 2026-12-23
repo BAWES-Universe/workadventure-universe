@@ -378,6 +378,28 @@ export function sayStatus(
     return g.statusOnTrack();
 }
 
+/** What a goal asked in the chat, with the question its buttons answer. */
+export function sayAsked(item: GoalItem, name: string, ll: TranslationFunctions): string {
+    const g = ll.chat.brick.goals;
+    if (item.asked === null) return item.asking === "unsure" ? g.askUnsure({ name }) : g.askDatePassed();
+    const asked = g.askedInChat({ asked: item.asked });
+    if (/[?؟]$/.test(item.asked)) return asked;
+    return `${asked} ${item.asking === "unsure" ? g.askIsItDone() : g.askCloseOrKeep()}`;
+}
+
+/**
+ * When the Brick looks at a goal next: the soonest of the goal's own and its checks'. Null when the goal is paused or done,
+ * waits for usage, or nothing is due.
+ */
+export function nextCheckAt(item: GoalItem, items: readonly GoalItem[] = []): number | null {
+    if (!running(item) || isHeld(item, items)) return null;
+    const due = withChecks(item, items)
+        .filter((one) => running(one) && one.nextDueAt !== null)
+        .map((one) => one.nextDueAt as number)
+        .sort((a, b) => a - b)[0];
+    return due ?? null;
+}
+
 /** A watch that saw what it was told to look for: Orbit closes it with what it saw. */
 const isMetWatch = (item: GoalItem) => item.kind === "watch" && item.state === "done" && item.result !== null;
 

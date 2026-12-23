@@ -26,12 +26,15 @@
     /**
      * Goals and tasks across all of the person's Bricks (game #2002, mock t-7-all), opened from its row on the Bricks
      * page or from "Goals and tasks" in a Brick's words. The same three parts as on a Brick's page, each row with its
-     * Brick's face and name. Run now, Pause, Resume and Snooze work here; a tap on a row opens it on its Brick's page, where
-     * Change, Mark done and Reopen are. Nothing is added here: a person tells any Brick in its chat.
+     * Brick's face and name. Run now, Pause, Resume and Snooze work here; a tap on a row opens it on its Brick's page, or on
+     * a wide panel beside this list, where Change, Mark done and Reopen are. Nothing is added here: a person tells any Brick in its chat.
      */
     export let onBack: () => void;
-    /** Opens a Brick's own page, on its Goals and tasks. */
-    export let onOpen: (brickId: string) => void;
+    /** A row was tapped. */
+    export let onOpen: (item: GoalItem) => void;
+    /** Set on a wide panel, where the chosen row opens beside the list; `chosenId` is that row. */
+    export let beside = false;
+    export let chosenId: string | undefined = undefined;
     /** Each Brick's look and name, from the Bricks page's own list. */
     export let looks: Record<string, string | null> = {};
     export let names: Record<string, string> = {};
@@ -80,7 +83,7 @@
         // Only the row itself: Enter on its button is the button's
         if (event.target !== event.currentTarget || (event.key !== "Enter" && event.key !== " ")) return;
         event.preventDefault();
-        onOpen(item.brickId);
+        onOpen(item);
     }
 
     const nameOf = (item: GoalItem) => item.brickName || names[item.brickId] || "";
@@ -125,12 +128,16 @@
                     {#each part.rows as item (item.id)}
                         <div
                             class="bkg-tap row"
+                            class:chosen={item.id === chosenId}
+                            aria-current={item.id === chosenId ? "true" : undefined}
                             role="button"
                             tabindex="0"
-                            aria-label={$LL.chat.brick.goals.openOnPage({ words: item.words, name: nameOf(item) })}
+                            aria-label={beside
+                                ? undefined
+                                : $LL.chat.brick.goals.openOnPage({ words: item.words, name: nameOf(item) })}
                             data-testid="goalsPageRow"
                             data-group={item.group}
-                            on:click={() => onOpen(item.brickId)}
+                            on:click={() => onOpen(item)}
                             on:keydown={(event) => onRowKey(event, item)}
                         >
                             <span class="face"><BrickPicture look={looks[item.brickId]} /></span>
@@ -197,7 +204,9 @@
                     {/if}
                 {/if}
             {/each}
-            <p class="bkg-note note" data-testid="goalsPageNote">{$LL.chat.brick.goals.pageNote()}</p>
+            <p class="bkg-note note" data-testid="goalsPageNote">
+                {beside ? $LL.chat.brick.goals.pageNoteBeside() : $LL.chat.brick.goals.pageNote()}
+            </p>
         {/if}
     </div>
 </div>
@@ -233,6 +242,10 @@
         .row:hover {
             background: rgba(255, 255, 255, 0.05);
         }
+    }
+    .row.chosen {
+        background: rgb(134 41 252 / 0.18);
+        box-shadow: inset 0 0 0 1px rgb(167 139 250 / 0.45);
     }
     .row:focus-visible {
         outline: 2px solid #a78bfa;

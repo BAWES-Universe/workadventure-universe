@@ -11,6 +11,7 @@
         groupGoalItems,
         isHeld,
         isPausedWithGoal,
+        sayAsked,
         sayBrief,
         sayDone,
         sayScheduled,
@@ -95,17 +96,6 @@
         );
     }
 
-    /** What it asked in the chat, with the question the buttons answer. */
-    const askedLine = (item: GoalItem, ll: TranslationFunctions) => {
-        const g = ll.chat.brick.goals;
-        if (item.asked === null) {
-            return item.asking === "unsure" ? g.askUnsure({ name }) : g.askDatePassed();
-        }
-        const asked = g.askedInChat({ asked: item.asked });
-        if (/[?؟]$/.test(item.asked)) return asked;
-        return `${asked} ${item.asking === "unsure" ? g.askIsItDone() : g.askCloseOrKeep()}`;
-    };
-
     const stepClass = (step: string) => (step === "done" ? "done" : step === "doing" ? "now" : "todo");
     // $LL and $locale are passed in from the markup, so a change of language redraws these lines
     const by = (item: GoalItem, ll: TranslationFunctions) =>
@@ -189,7 +179,7 @@
                         {/if}
                         {#if item.asking && item.state === "on"}
                             <div class="askrow" data-testid="goalAsk">
-                                <span class="bkg-cn asked" role="status" dir="auto">{askedLine(item, $LL)}</span>
+                                <span class="bkg-cn asked" role="status" dir="auto">{sayAsked(item, name, $LL)}</span>
                                 <div class="row">
                                     <PageButton
                                         disabled={busy.has(item.id)}
