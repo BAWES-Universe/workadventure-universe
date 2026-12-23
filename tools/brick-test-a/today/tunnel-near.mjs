@@ -1,0 +1,81 @@
+// Runs here, next to the test copy of Universe. Takes the calls the test computer made (tunnel-far.mjs) and carries them out:
+// the model relay to the local bot server, the file store and the test websites. Nothing else can be reached through it.
+//   node tunnel-near.mjs <test-computer.json> <secret file> <routes.json>   routes: {"8443":[["/files/","http://127.0.0.1:4100"],["/","http://127.0.0.1:3001"]], "7001":[["/","http://127.0.0.1:7001"]]}
+import fs from 'node:fs';
+const [, , computerFile, secretFile, routesFile] = process.argv;
+const { id } = JSON.parse(fs.readFileSync(computerFile, 'utf8'));
+const secret = fs.readFileSync(secretFile, 'utf8').trim();
+const routes = JSON.parse(fs.readFileSync(routesFile, 'utf8'));
+const DROP = new Set(['host', 'connection', 'keep-alive', 'transfer-encoding', 'content-length', 'content-encoding']);
+let base = null, madeAt = 0;
+async function address() {
+    if (base && Date.now() - madeAt < 40 * 60_000) return base;
+    const answer = await fetch(`https://api.agent37.com/v1/instances/${id}/signed-url`, { method: 'POST', headers: { authorization: `Bearer ${process.env.AGENT37_API_KEY}`, 'content-type': 'application/json' }, body: JSON.stringify({ port: 9700, ttl_seconds: 3600 }) });
+    if (!answer.ok) throw new Error(`signed url ${answer.status}`);
+    base = new URL((await answer.json()).url); madeAt = Date.now();
+    return base;
+}
+async function far(path, init = {}) {
+    const to = new URL((await address()).href);
+    const [name, query] = path.split('?');
+    to.pathname = name;
+    for (const [key, value] of new URLSearchParams(query ?? '')) to.searchParams.set(key, value);
+    return fetch(to, { ...init, headers: { ...(init.headers ?? {}), 'x-tunnel-secret': secret } });
+}
+async function push(callId, chunk, { end = false, status, headers } = {}) {
+    for (let attempt = 0; ; attempt++) {
+        const answer = await far(`/push?id=${callId}${end ? '&end=1' : ''}`, { method: 'POST', body: chunk, headers: status ? { 'x-status': String(status), 'x-headers': Buffer.from(JSON.stringify(headers)).toString('base64') } : {} }).catch(() => null);
+        if (answer?.ok) return true;
+        if (answer?.status === 410 || attempt >= 2) return false;
+    }
+}
+async function carry(call) {
+    const route = (routes[String(call.port)] ?? []).find(([prefix]) => call.path.startsWith(prefix));
+    const started = Date.now();
+    if (!route) return push(call.id, 'no route', { end: true, status: 502, headers: { 'content-type': 'text/plain' } });
+    const headers = Object.fromEntries(Object.entries(call.headers).filter(([name]) => !DROP.has(name)));
+    const abort = new AbortController();
+    try {
+        const answer = await fetch(`${route[1]}${call.path}`, { method: call.method, headers, redirect: 'manual', signal: abort.signal, ...(call.body && !['GET', 'HEAD'].includes(call.method) ? { body: Buffer.from(call.body, 'base64') } : {}) });
+        const kept = {};
+        for (const [name, value] of answer.headers) if (!DROP.has(name)) kept[name] = value;
+        const cookies = answer.headers.getSetCookie?.() ?? [];
+        if (cookies.length) kept['set-cookie'] = cookies;
+        let first = { status: answer.status, headers: kept };
+        // What arrives while a piece is on its way goes with the next one
+        let held = [], done = false, wake = () => {};
+        const reading = (async () => {
+            for await (const part of answer.body ?? []) { held.push(Buffer.from(part)); wake(); }
+        })().finally(() => { done = true; wake(); });
+        while (true) {
+            if (!held.length && !done) await new Promise((resolve) => (wake = resolve));
+            const chunk = Buffer.concat(held); held = [];
+            const last = done && !held.length;
+            for (let at = 0; at === 0 || at < chunk.length; at += 900_000) {
+                const ok = await push(call.id, chunk.subarray(at, at + 900_000), { end: last && at + 900_000 >= chunk.length, ...first });
+                first = {};
+                if (!ok) { abort.abort(); return; }
+            }
+            if (last) break;
+        }
+        await reading;
+        console.log(JSON.stringify({ at: new Date().toISOString(), port: call.port, method: call.method, path: call.path.split('?')[0], status: answer.status, ms: Date.now() - started }));
+    } catch (error) {
+        await push(call.id, 'the test tunnel could not carry this call', { end: true, status: 502, headers: { 'content-type': 'text/plain' } });
+        console.log(JSON.stringify({ at: new Date().toISOString(), port: call.port, path: call.path.split('?')[0], error: String(error).slice(0, 120) }));
+    }
+}
+async function pull() {
+    for (;;) {
+        try {
+            const answer = await far('/pull');
+            if (!answer.ok) throw new Error(`pull ${answer.status}`);
+            const call = JSON.parse(await answer.text());
+            if (call) void carry(call);
+        } catch (error) {
+            console.error(new Date().toISOString(), String(error).slice(0, 160));
+            await new Promise((resolve) => setTimeout(resolve, 2000));
+        }
+    }
+}
+for (let n = 0; n < 6; n++) void pull();

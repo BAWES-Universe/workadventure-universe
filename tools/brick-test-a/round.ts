@@ -10,7 +10,8 @@ import { Brick, Sent } from "./hands/brick";
 import { Agent37Computer, getFile, putFile, quote, sha256 } from "./hands/computer";
 import { Record_ } from "./hands/record";
 
-const MODEL = "deepseek/deepseek-v4.1-flash";
+// The build DeepSeek serves today under the name the live Bricks ask for (api-docs.deepseek.com/quick_start/pricing, 22 Dec 2026)
+const MODEL = "deepseek/deepseek-v4.1-flash-1214";
 const KEY = process.env.AGENT37_API_KEY!;
 const MINUTES_PER_TASK = 40;
 export const TASKS = [
