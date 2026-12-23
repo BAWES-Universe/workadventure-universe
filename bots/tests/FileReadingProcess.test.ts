@@ -4,6 +4,7 @@
  * outcomes reach the Brick as plain words, and that ZIP reading can be switched off on its own.
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { deflateSync } from 'node:zlib';
 import { join } from 'node:path';
@@ -17,7 +18,7 @@ vi.mock('dns/promises', () => ({ resolve4: mockResolve4, resolve6: mockResolve6 
 
 import { FileParser } from '../services/FileParser';
 import { readDocument } from '../services/filereading/DocumentReaders';
-import { inlineExecutor, ParserPool, processExecutor, type PoolConfig } from '../services/filereading/ParserPool';
+import { childEnvironment, inlineExecutor, ParserPool, processExecutor, type PoolConfig } from '../services/filereading/ParserPool';
 import { READ_LIMITS, setZipSizeLimits } from '../services/filereading/limits';
 import { installPdfMeter } from '../services/filereading/PdfSize';
 import { linkPara, makeDocx, makePdf, makeZip, oleBytes, oneBlock, para } from './helpers/office';
@@ -153,6 +154,17 @@ describe('files read in a parser process', () => {
         const out = await FileParser.parseFile('https://cdn.example.com/f.zip', 'application/zip', 50_000);
         expect(out.text).toContain('[1] vast.pdf — not read: it unpacks to more than the limit for this archive');
     }, 60_000);
+
+    it.runIf(existsSync('/proc/self/status'))('keeps the parser process its memory: the PDF library does not take a gigabyte of it by loading', () => {
+        // The process's own start, then the library as a read loads it, then how much of the memory limit is taken (kB)
+        const script = join(__dirname, '..', 'services', 'filereading', 'parserChild.cjs');
+        const taken = execFileSync(
+            process.execPath,
+            ['-e', `require(${JSON.stringify(script)}); require('pdf-parse'); process.stdout.write(require('fs').readFileSync('/proc/self/status', 'utf8').match(/VmData:\\s+(\\d+)/)[1]); process.exit(0)`],
+            { cwd: join(__dirname, '..'), env: childEnvironment() }
+        );
+        expect(Number(taken.toString())).toBeLessThan(600 * 1024);
+    }, 30_000);
 
     it('reads ten small files of one message, none told "busy" on an idle server', async () => {
         for (let i = 0; i < 10; i++) serve(makeDocx(para(`file number ${i}`)));
