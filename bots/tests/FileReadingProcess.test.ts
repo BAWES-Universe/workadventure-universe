@@ -20,7 +20,7 @@ import { readDocument } from '../services/filereading/DocumentReaders';
 import { inlineExecutor, ParserPool, processExecutor, type PoolConfig } from '../services/filereading/ParserPool';
 import { READ_LIMITS, setZipSizeLimits } from '../services/filereading/limits';
 import { installPdfMeter } from '../services/filereading/PdfSize';
-import { linkPara, makeDocx, makePdf, makeZip, oleBytes, para } from './helpers/office';
+import { linkPara, makeDocx, makePdf, makeZip, oleBytes, oneBlock, para } from './helpers/office';
 
 const DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
@@ -138,6 +138,21 @@ describe('files read in a parser process', () => {
             setZipSizeLimits({ zipTotalBytes: READ_LIMITS.zip.maxTotalBytes });
         }
     }, 30_000);
+
+    it('names a PDF with one enormous block for its size, though the process runs out of room first', async () => {
+        const packed = oneBlock(700 * 1024 * 1024);
+        const pdf = Buffer.concat([
+            Buffer.from(
+                `%PDF-1.5\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Contents 4 0 R >>\nendobj\n4 0 obj\n<< /Filter /FlateDecode /Length ${packed.length} >>\nstream\n`,
+                'latin1'
+            ),
+            packed,
+            Buffer.from('\nendstream\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF', 'latin1'),
+        ]);
+        serve(makeZip([{ name: 'vast.pdf', data: pdf }]));
+        const out = await FileParser.parseFile('https://cdn.example.com/f.zip', 'application/zip', 50_000);
+        expect(out.text).toContain('[1] vast.pdf — not read: it unpacks to more than the limit for this archive');
+    }, 60_000);
 
     it('reads ten small files of one message, none told "busy" on an idle server', async () => {
         for (let i = 0; i < 10; i++) serve(makeDocx(para(`file number ${i}`)));

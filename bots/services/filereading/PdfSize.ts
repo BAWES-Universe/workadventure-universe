@@ -26,6 +26,7 @@ const SLACK = 64 * 1024;
 
 const FILLED = Symbol('bytes filled');
 const BEYOND = Symbol('bytes written past the source');
+const JOINED = Symbol('parts joined so far');
 
 /** What the count needs of one of the library's decoders. */
 interface Decoder {
@@ -43,11 +44,28 @@ interface Methods {
     asyncGetBytes(): Promise<never>;
 }
 
+/** The decoder that joins a page's parts into one. */
+interface Joiner extends Decoder {
+    [JOINED]?: Set<number>;
+    /** The parts still to be joined. */
+    streams: Array<{ constructor: { name: string }; str?: unknown }>;
+}
+
+/** Bytes the file holds as they are. */
+interface Stored {
+    start: number;
+    length: number;
+}
+
 interface Library {
     DecodeStream: { prototype: Methods };
     FlateStream: { prototype: Methods; new (source: unknown): { getBytes(): Uint8Array } };
     PredictorStream: { new (...args: never[]): unknown };
+    StreamsSequenceStream: { prototype: { readBlock(this: Joiner): void } };
     Stream: { new (bytes: Uint8Array): unknown };
+    JpegStream: { prototype: Methods };
+    JpxStream: { prototype: Methods };
+    Jbig2Stream: { prototype: Methods };
 }
 
 /** The count of the PDF being read now. A parser process reads one file, and the PDFs in it one at a time. */
@@ -63,11 +81,15 @@ function load(): void {
     const exported = /export\s*\{\s*WorkerMessageHandler\s*\};?\s*$/;
     if (!exported.test(source)) throw new Error('the PDF library is not in the shape the size count knows');
     const body = source
-        .replace(exported, 'return { DecodeStream, FlateStream, PredictorStream, Stream };')
+        .replace(
+            exported,
+            'return { DecodeStream, FlateStream, PredictorStream, StreamsSequenceStream, Stream, JpegStream, JpxStream, Jbig2Stream };'
+        )
         .replace(/\bimport\.meta\.url\b/g, JSON.stringify(pathToFileURL(worker).href));
     // Running it also sets globalThis.pdfjsWorker, which is where the library looks
     // eslint-disable-next-line @typescript-eslint/no-implied-eval, no-new-func
-    const { DecodeStream, FlateStream, PredictorStream, Stream } = new Function(`'use strict';\n${body}`)() as Library;
+    const library = new Function(`'use strict';\n${body}`)() as Library;
+    const { DecodeStream, FlateStream, PredictorStream, StreamsSequenceStream, Stream } = library;
 
     // Every decoder writes how far it has filled here, so this sees each byte as it is unpacked
     Object.defineProperty(DecodeStream.prototype, 'bufferLength', {
@@ -100,7 +122,28 @@ function load(): void {
                 if (size - held > count.remaining + SLACK) count.charge(size - held);
             }
         }
-        return ensureBuffer.call(this, size);
+        try {
+            return ensureBuffer.call(this, size);
+        } catch (error) {
+            // No room for it in this process (a buffer is taken in doubling steps): past what is safe, whatever is left to count
+            if (count && error instanceof RangeError) count.charge(count.remaining + 1);
+            throw error;
+        }
+    };
+
+    // Joining a page's parts copies them. A part that was unpacked is counted already, but one the file holds as it is was not,
+    // so naming it again and again is counted from the second time
+    const { readBlock: joinNext } = StreamsSequenceStream.prototype;
+    StreamsSequenceStream.prototype.readBlock = function (this: Joiner) {
+        const next = this.streams[0];
+        const stored = next?.constructor.name === 'DecryptStream' ? next.str : next;
+        if (count && stored instanceof Stream) {
+            const part = stored as Stored;
+            const joined = (this[JOINED] ??= new Set());
+            if (joined.has(part.start)) count.charge(part.length);
+            joined.add(part.start);
+        }
+        joinNext.call(this);
     };
 
     // A block that ends in an error has still unpacked what it wrote
@@ -122,6 +165,12 @@ function load(): void {
     DecodeStream.prototype.getImageData = noPictures;
     FlateStream.prototype.getImageData = noPictures;
     FlateStream.prototype.asyncGetBytes = noPictures;
+    // Nor is a picture format unpacked when a PDF passes it off as page text: it would be decoded whole before it is counted
+    for (const decoder of [library.JpegStream, library.JpxStream, library.Jbig2Stream]) {
+        decoder.prototype.readBlock = () => {
+            throw new Error('pictures are not read');
+        };
+    }
 
     // A known stream must count exactly, or an upgrade has moved what is watched here
     const probe = new ByteBudget(SLACK);

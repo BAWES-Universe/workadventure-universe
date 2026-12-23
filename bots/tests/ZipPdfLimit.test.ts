@@ -11,7 +11,7 @@ import { readPdf } from '../services/filereading/PdfReader';
 import { meterPdf } from '../services/filereading/PdfSize';
 import { ByteBudget } from '../services/filereading/ZipInspector';
 import type { ReadJob, ZipSizeLimits } from '../services/filereading/types';
-import { makeZip } from './helpers/office';
+import { makeZip, oneBlock } from './helpers/office';
 
 const MiB = 1024 * 1024;
 
@@ -464,36 +464,6 @@ describe('the ways around the count', () => {
         expect((await both(pdf)).text).toContain('save 11');
     }, 30_000);
 
-    /** One Flate block that unpacks to `size` bytes (a real compressor would end a block long before that). */
-    function oneBlock(size: number, ended = true): Buffer {
-        const out: number[] = [0x78, 0x9c];
-        let held = 0;
-        let bits = 0;
-        const put = (value: number, length: number) => {
-            held |= value << bits;
-            bits += length;
-            while (bits >= 8) {
-                out.push(held & 0xff);
-                held >>>= 8;
-                bits -= 8;
-            }
-        };
-        // A Huffman code goes in from its first bit
-        const code = (value: number, length: number) => {
-            for (let i = length - 1; i >= 0; i--) put((value >> i) & 1, 1);
-        };
-        put(1, 1); // the last block
-        put(1, 2); // with the fixed codes
-        code(0x30 + 0x20, 8); // one space
-        for (let i = 0; i < Math.ceil(size / 258); i++) {
-            code(0xc5, 8); // 258 more
-            code(0, 5); // of the byte before
-        }
-        if (ended) code(0, 7);
-        put(0, 7);
-        return Buffer.from(out);
-    }
-
     /** Page text written with a PNG predictor whose rows are `columns` long: the input holds one short row. */
     function predicted(
         columns: number,
@@ -543,6 +513,53 @@ describe('the ways around the count', () => {
     it('refuses one very large block before it is unpacked, and counts one that ends in an error', async () => {
         await refused(content('/Filter /FlateDecode', oneBlock(400 * MiB)));
         await refused(content('/Filter /FlateDecode', oneBlock(30 * MiB, false), `[ ${'4 0 R '.repeat(20)}]`));
+    }, 30_000);
+
+    it('counts a part stored as it is when a page names it again and again', async () => {
+        const stored: [string, Buffer] = ['', padded(MiB, showing('again'))];
+        await refused(content(...stored, `[ ${'4 0 R '.repeat(60)}]`));
+    }, 30_000);
+
+    it('reads a page in several parts stored as they are, without counting them', async () => {
+        const pdf = pdfOf(
+            CATALOG,
+            PAGES,
+            page('[ 4 0 R 5 0 R ]'),
+            ['', padded(MiB, showing('part one'))],
+            ['', padded(MiB, showing('part two'))]
+        );
+        expect((await both(pdf)).text).toContain('part two');
+        expect(await metered(pdf)).toBe(0);
+    }, 30_000);
+
+    it('does not decode a JPEG passed off as page text', async () => {
+        // A 64 by 64 grey JPEG
+        const jpeg = Buffer.from(
+            '/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCABAAEABAREA/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/9oACAEBAAA/ACiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiv/Z',
+            'base64'
+        );
+        const pdf = pdfOf(
+            CATALOG,
+            PAGES,
+            page('[ 4 0 R 5 0 R ]'),
+            ['/Filter /DCTDecode', jpeg],
+            ['', Buffer.from(showing('the words'), 'latin1')]
+        );
+        // The decoder's first step is to take a table of 16-bit numbers for the whole picture
+        const real = globalThis.Int16Array;
+        let tables = 0;
+        globalThis.Int16Array = class extends real {
+            constructor(length: number) {
+                super(length);
+                if (length >= 64 * 64) tables++;
+            }
+        } as Int16ArrayConstructor;
+        try {
+            expect((await both(pdf)).text).toContain('the words');
+            expect(tables).toBe(0);
+        } finally {
+            globalThis.Int16Array = real;
+        }
     }, 30_000);
 
     it('unpacks no picture, not even for a font that draws its letters with them', async () => {
