@@ -10,6 +10,7 @@
     import { keepFocusInside } from "../keepFocusInside";
     import { makeMyBrickFromTemplate } from "../MyBricksStore";
     import { newBricksLimitLine, newBricksLimitOf } from "../NewBrick";
+    import DiscoverTemplate from "./DiscoverTemplate.svelte";
     import { openBrickPage } from "./OpenBrick";
     import type { DiscoverOpening } from "./OpenTemplates";
     import { missingNeeds, type TemplatePreview } from "./Template";
@@ -65,10 +66,40 @@
             phase = read.why;
             return;
         }
+        // A maker can replace a template between the listing check and this preview.
+        if (discover && (read.value.id !== templateId || read.value.version !== discover.version)) {
+            phase = "gone";
+            return;
+        }
         preview = read.value;
         name = read.value.name;
         starred = read.value.starred;
         phase = "ready";
+    }
+
+    function fitGallery(node: HTMLElement) {
+        if (discover === undefined) return;
+        const gallery = document.querySelector<HTMLElement>(".your-artifacts:not(.hidden)");
+        if (!gallery) return;
+        function fit() {
+            const rect = gallery?.getBoundingClientRect();
+            if (!rect || !rect.width || !rect.height) return;
+            // Keep the full modal click shield even though only the gallery is dimmed.
+            const edges = [rect.top, window.innerWidth - rect.right, window.innerHeight - rect.bottom, rect.left];
+            const inset = (gap: number) => edges.map((n) => Math.max(0, n) + gap + "px").join(" ");
+            node.style.setProperty("--gallery-inset", inset(0));
+            node.style.padding = inset(10);
+        }
+        fit();
+        const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(fit);
+        observer?.observe(gallery);
+        window.addEventListener("resize", fit);
+        return {
+            destroy: () => {
+                observer?.disconnect();
+                window.removeEventListener("resize", fit);
+            },
+        };
     }
 
     onMount(() => {
@@ -91,12 +122,14 @@
     }
 
     async function create() {
+        if (guest) {
+            asked = true;
+            return;
+        }
         if (!ready) return;
         busy = true;
         try {
-            const made = await (discover
-                ? makeMyBrickFromTemplate(templateId, name.trim(), true)
-                : makeMyBrickFromTemplate(templateId, name.trim()));
+            const made = await makeMyBrickFromTemplate(templateId, name.trim(), !!discover, preview?.version);
             if (!made) {
                 warningMessageStore.addWarningMessage($LL.chat.brick.makeFailed());
                 return;
@@ -118,6 +151,13 @@
                 warningMessageStore.addWarningMessage(newBricksLimitLine(limit.retryAt, $locale, $LL.chat.brick));
             } else if ((error as { status?: number } | null)?.status === 404) {
                 phase = "gone";
+            } else if ((error as { code?: string } | null)?.code === "changed") {
+                // Nothing was made. They see what it says now; from Discover only the listed version is shown, so it is gone
+                warningMessageStore.addWarningMessage(t.justChanged());
+                const typed = name;
+                await load();
+                // eslint-disable-next-line require-atomic-updates -- The form is busy, so nothing else types meanwhile.
+                if (phase === "ready") name = typed;
             } else {
                 warningMessageStore.addWarningMessage($LL.chat.brick.makeFailed());
             }
@@ -129,7 +169,7 @@
 
 {#if isOpen}
     <!-- svelte-ignore a11y-click-events-have-key-events a11y-no-static-element-interactions -->
-    <div class="tp-scrim" on:click|self={closeModal}>
+    <div class="tp-scrim" class:discover={discover !== undefined} use:fitGallery on:click|self={closeModal}>
         <form
             class="tp-sheet u-surface"
             role="dialog"
@@ -140,33 +180,35 @@
             transition:fly={{ y: 16, duration: 200 }}
             on:submit|preventDefault={create}
         >
-            <button
-                type="button"
-                class="u-close absolute top-2 end-2"
-                aria-label={$LL.chat.brick.closeCard()}
-                data-testid="templateSheetClose"
-                on:click={closeModal}
-            >
-                <IconX font-size="20" />
-            </button>
+            {#if discover === undefined || (phase !== "ready" && !guest)}
+                <button
+                    type="button"
+                    class="u-close absolute top-2 end-2"
+                    aria-label={$LL.chat.brick.closeCard()}
+                    data-testid="templateSheetClose"
+                    on:click={closeModal}
+                >
+                    <IconX font-size="20" />
+                </button>
+            {/if}
             {#if guest}
-                <h2 id="template-sheet-title" class="u-display tp-title">{t.previewTitle({ name: guest.name })}</h2>
-                <p class="tp-sub">{maker ? t.previewSub({ maker }) : t.previewSubNoMaker()}</p>
-                <div class="tp-btns">
-                    <span class="tp-first" />
-                    <PageButton tall testId="templateCancel" on:click={closeModal}
-                        >{$LL.mapEditor.edit.bots.page.create.cancel()}</PageButton
-                    >
-                    {#if asked}
-                        <button type="button" class="tp-go" data-testid="templateSignIn" on:click={guest.signIn}
-                            >{words.signIn}</button
-                        >
-                    {:else}
-                        <button type="button" class="tp-go" data-testid="templateCreate" on:click={() => (asked = true)}
-                            >{t.create()}</button
-                        >
-                    {/if}
-                </div>
+                <!-- Only what the public card says: needs and routines are read once they are signed in -->
+                <DiscoverTemplate
+                    preview={{
+                        name: guest.name,
+                        instructions: null,
+                        firstThing: null,
+                        setupRequired: false,
+                        routines: [],
+                    }}
+                    {maker}
+                    missing={[]}
+                    ready
+                    back={closeModal}
+                    signIn={asked ? guest.signIn : undefined}
+                />
+            {:else if phase === "ready" && preview && discover !== undefined}
+                <DiscoverTemplate {preview} {maker} {missing} {ready} back={closeModal} />
             {:else if phase === "ready" && preview}
                 <h2 id="template-sheet-title" class="u-display tp-title">{t.previewTitle({ name: preview.name })}</h2>
                 <p class="tp-sub">
@@ -307,6 +349,28 @@
 {/if}
 
 <style>
+    .tp-scrim.discover {
+        align-items: flex-end;
+        box-sizing: border-box;
+        padding: 10px;
+        background: transparent;
+    }
+    .tp-scrim.discover::before {
+        content: "";
+        position: absolute;
+        inset: var(--gallery-inset, 0);
+        background: #0008;
+        pointer-events: none;
+        border-radius: 18px;
+    }
+    .discover .tp-sheet {
+        max-width: 456px;
+        padding: 16px;
+        background: #1b1927;
+        border: 1px solid #ffffff29;
+        border-radius: 18px;
+        gap: 10px;
+    }
     .tp-go {
         height: 44px;
         margin: 0;

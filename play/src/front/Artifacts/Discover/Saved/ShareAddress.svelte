@@ -18,7 +18,13 @@
 </script>
 
 {#if "maker" in resource || resource.collection.state === "public"}
-    <button type="button" class="pill" disabled={state === "saving"} on:click={share}>
+    <button
+        type="button"
+        class="pill"
+        class:primary={"collection" in resource}
+        disabled={state === "saving"}
+        on:click={share}
+    >
         {state === "copied" ? w.copied : "maker" in resource ? w.sharePage : w.copy}
     </button>
     {#if state === "failed"}<p role="alert">{w.failed}</p>{/if}

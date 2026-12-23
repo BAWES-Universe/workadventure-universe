@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { Request, Response } from "express";
 import Debug from "debug";
 import { galleryRequest } from "../../common/SavedGallery";
-import { browseRoutes, ownerRoutes } from "../../common/Discover";
+import { browseRoutes, memberRoutes } from "../../common/Discover";
 import type { ResponseWithUserIdentifier } from "../middlewares/Authenticated";
 import { authenticated } from "../middlewares/Authenticated";
 import { PerUserRateLimiter } from "../services/LinkPreviewService";
@@ -106,6 +106,11 @@ export function viewerOf(
     };
 }
 
+/** The person's Do Not Track and Global Privacy Control, passed on to Orbit where it measures. */
+function optOuts(req: Request): { dnt: boolean; gpc: boolean } {
+    return { dnt: req.get("dnt")?.trim() === "1", gpc: req.get("sec-gpc")?.trim() === "1" };
+}
+
 function sendError(res: Response, error: unknown, what: string): void {
     if (error instanceof ArtifactsError) {
         res.status(error.status).json({ error: error.code, ...(error.unsure ? { unsure: true } : {}) });
@@ -141,9 +146,7 @@ export class ArtifactController extends BaseHttpController {
                             body.data,
                             who,
                             route.answer,
-                            action === "measure" || action === "star"
-                                ? { dnt: req.get("dnt")?.trim() === "1", gpc: req.get("sec-gpc")?.trim() === "1" }
-                                : undefined
+                            action === "measure" || action === "star" ? optOuts(req) : undefined
                         );
                     },
                     true,
@@ -152,7 +155,7 @@ export class ArtifactController extends BaseHttpController {
                 );
             });
         }
-        for (const [action, route] of Object.entries(ownerRoutes)) {
+        for (const [action, route] of Object.entries(memberRoutes)) {
             const path = `/artifacts/:id/${action}`;
             this.app.options(path, (_req, res) => res.status(200).send(""));
             this.app.post(path, [authenticated], async (req: Request, res: ResponseWithUserIdentifier) => {
@@ -169,7 +172,9 @@ export class ArtifactController extends BaseHttpController {
                             `/api/artifacts/${id}/${action}`,
                             body.data,
                             who,
-                            route.answer
+                            route.answer,
+                            // Orbit counts a copy as an event, so it hears the person's opt-out too
+                            action === "copy" ? optOuts(req) : undefined
                         );
                     },
                     false,

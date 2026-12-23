@@ -6,6 +6,7 @@ import type {
     DiscoverResult,
     Format,
     Reason,
+    PrivateCopy,
     Shelf,
 } from "../../../common/Discover";
 import { localUserStore } from "../../Connection/LocalUserStore";
@@ -25,11 +26,14 @@ export type {
 async function request<T>(path: string, body: Record<string, unknown> = {}): Promise<T> {
     const token = localUserStore.getAuthToken();
     const { post } = await import("../ArtifactApi");
+    if (token !== localUserStore.getAuthToken()) throw new Error("Session changed");
     const result = await post<T>(path, body);
     if (token !== localUserStore.getAuthToken()) throw new Error("Session changed");
     return result;
 }
 
+export const copyListed = (id: string, version: number) =>
+    request<PrivateCopy>(`${encodeURIComponent(id)}/copy`, { version });
 export const getDiscoverStatus = (id: string) => request<DiscoverResult>(`${encodeURIComponent(id)}/discover/status`);
 export const setDiscover = (id: string, change: { on?: boolean; shelf?: string }) =>
     request<DiscoverResult>(`${encodeURIComponent(id)}/discover`, change);

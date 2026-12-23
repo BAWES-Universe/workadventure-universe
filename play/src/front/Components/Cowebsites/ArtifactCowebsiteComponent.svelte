@@ -31,6 +31,8 @@
     import { windowSize } from "../../Stores/CoWebsiteStore";
     import { localUserStore } from "../../Connection/LocalUserStore";
     import { askOpenHereForRoom } from "../../Stores/OpenHereSheetStore";
+    import DiscoverStatus from "../../Artifacts/Discover/DiscoverStatus.svelte";
+    import { discoverWords as galleryWords } from "../../../i18n/discover";
     import DiscoverShare from "../../Artifacts/Discover/DiscoverShare.svelte";
     import { discoverShare } from "../../Artifacts/Discover/shareState";
     import { publishWarning, statusTitle } from "../../Artifacts/Discover/share";
@@ -54,6 +56,9 @@
         IconEye,
         IconEyeOff,
         IconHistory,
+        IconDots,
+        IconLock,
+        IconLink,
         IconLoader,
         IconRefresh,
         IconShare,
@@ -97,6 +102,7 @@
     /** `private`: its owner keeps it to themselves ("Just you"), said to someone in the chat it was made in. */
     let failure: "gone" | "private" | "offline" = "offline";
     let opened: OpenedArtifact | undefined;
+    let everOpened = false;
     let versions: ArtifactVersionInfo[] | undefined;
     let versionsFailed = false;
     /** Another version was asked for and could not be opened; the one that was showing stays. */
@@ -107,6 +113,7 @@
     let restoreFailed = false;
     /** The owner's Share list is open (one list drops down at a time). */
     let shareOpen = false;
+    let discoverChoice: DiscoverShare | undefined;
     const discovery = discoverShare(id);
     let discoverTimer: ReturnType<typeof setInterval> | undefined;
     /** The Download list is open: only a document with a table has one, any other downloads its file at once. */
@@ -377,6 +384,17 @@
         return `${by} · ${state}`;
     })();
     $: discovery.connect(visible && !!opened?.you.owner && phase === "ready", publishState, $locale);
+    $: gallery = galleryWords($locale);
+    // "Isn't shared with you" only answers a link someone followed. Elsewhere (their own list or calendar, or a page
+    // that was showing and is gone) the plain "can't open" screen blames nobody and asks nobody for access.
+    $: denied =
+        phase === "failed" &&
+        failure !== "offline" &&
+        !offByOwner &&
+        !everOpened &&
+        actualCowebsite.fromLink &&
+        !actualCowebsite.chat;
+    $: if (denied) summaryStore.set({ title: gallery.deniedTitle, kind: undefined, makerName: undefined });
     $: discoverCopy = discoverWords($locale);
     $: ownerStatus = opened?.you.owner ? $discovery.status : undefined;
     $: discoverLine =
@@ -385,7 +403,14 @@
             : "";
     $: discoverWarning = publishWarning(ownerStatus || undefined, discoverCopy);
     // Reuse this window's visitor refresh cadence. A failed read may retry, a write never does.
-    $: watchDiscover(visible && !!opened?.you.owner && (shareOpen || ownerStatus?.state === "checking"));
+    $: watchDiscover(
+        visible &&
+            !!opened?.you.owner &&
+            (shareOpen ||
+                ownerStatus?.state === "checking" ||
+                ownerStatus?.state === "cant_verify" ||
+                !!ownerStatus?.held)
+    );
     function watchDiscover(watch: boolean) {
         if (watch && !discoverTimer) discoverTimer = setInterval(() => void discovery.read(), VISITOR_POLL_MS);
         if (!watch && discoverTimer) {
@@ -551,6 +576,7 @@
             const answer = await fetchArtifact(id, actualCowebsite.chat, version);
             if (destroyed || mine !== request) return false;
             opened = withNewerChoices(answer, choicesBefore);
+            everOpened = true;
             shownNumber = answer.version.number;
             // What this opening shows is newer than any renewal of a version that was on show before it: that one is not used,
             // also when the same version is on show again (1, then 2, then 1)
@@ -998,7 +1024,14 @@
         // preview opened (`previewReviewed`), not one made since: that one has to be opened and looked at first. And only once
         // that version has come on show in the preview (`previewSeen`): a newer one the list revealed after the sheet opened
         // is never sent without having been opened.
-        if (!opened || publishing || unpublishing || pendingShare || !(previewing ? previewPublishable : isLatest))
+        if (
+            !opened ||
+            publishing ||
+            unpublishing ||
+            pendingShare ||
+            $discovery.pending ||
+            !(previewing ? previewPublishable : isLatest)
+        )
             return;
         const first = publishState.kind !== "published";
         const number = previewing ? previewReviewed ?? latest : opened.version.number;
@@ -1044,7 +1077,7 @@
 
     // Takes the page back from everyone who has its link, at once (also for those with it open). It can be published again.
     function unpublish() {
-        if (!opened || unpublishing || publishing || pendingShare) return;
+        if (!opened || unpublishing || publishing || pendingShare || $discovery.pending) return;
         // Yes is disabled while this runs, and a disabled button drops the keyboard focus to the page: keep it in the question
         confirmCancel?.focus();
         const asked = confirmSerial;
@@ -1152,7 +1185,15 @@
         // "Public" (an older choice) is "Anyone with the link" now, so tapping that row again changes nothing: it must not
         // become a plain link, which shows the latest version to everyone
         const now = opened?.artifact.openScope;
-        if (!opened || pendingShare || publishing || change === now || (change === "link" && now === "public")) return;
+        if (
+            !opened ||
+            pendingShare ||
+            publishing ||
+            $discovery.pending ||
+            change === now ||
+            (change === "link" && now === "public")
+        )
+            return;
         const before = opened.artifact.openScope;
         pendingShare = change;
         shareFailed = false;
@@ -1372,19 +1413,33 @@
     bind:clientHeight={panelHeight}
     data-testid="artifactPanel"
 >
-    <OpenHereRow name={title} line={discoverLine && !shareOpen ? discoverLine : line}>
-        <span slot="icon"><OpenHereItemIcon {badge} /></span>
+    <OpenHereRow name={denied ? gallery.deniedTitle : title} line={denied ? undefined : line}>
+        <span slot="icon"
+            >{#if !denied}<OpenHereItemIcon {badge} />{/if}</span
+        >
         {#if phase === "ready" && opened && !previewing}
+            {#if visitorView && link && linkOpens}
+                <button
+                    type="button"
+                    class="open-here-action"
+                    title={$LL.chat.artifacts.copyLink()}
+                    aria-label={copied === "yes" ? $LL.chat.artifacts.linkCopied() : $LL.chat.artifacts.copyLink()}
+                    on:click={copyLink}
+                >
+                    {#if copied === "yes"}<IconCheck font-size="22" />{:else}<IconLink font-size="22" />{/if}
+                </button>
+            {/if}
             <button
                 type="button"
                 class="open-here-action"
                 class:picked={menuOpen}
-                title={$LL.chat.artifacts.versions()}
-                aria-label={$LL.chat.artifacts.versions()}
+                title={visitorView ? gallery.menu : $LL.chat.artifacts.versions()}
+                aria-label={visitorView ? gallery.menu : $LL.chat.artifacts.versions()}
                 aria-expanded={menuOpen}
                 data-testid="artifactVersions"
                 bind:this={versionsButton}
-                on:click={toggleVersions}><IconHistory font-size="22" /></button
+                on:click={toggleVersions}
+                >{#if visitorView}<IconDots font-size="22" />{:else}<IconHistory font-size="22" />{/if}</button
             >
             {#if opened.you.owner}
                 <button
@@ -1429,6 +1484,16 @@
             {/if}
         {/if}
     </OpenHereRow>
+    {#if phase === "ready" && opened?.you.owner && isLatest && !shareOpen && !sheetOpen && !previewing && !menuOpen}
+        <DiscoverStatus
+            controller={discovery}
+            changing={publishing || unpublishing || !!pendingShare}
+            onWhy={toggleShare}
+        />
+    {/if}
+    {#if visitorView && link && linkOpens && copied === "failed" && !menuOpen}
+        <div class="download-note" role="alert">{$LL.chat.artifacts.copyFailed()} <bdi>{link}</bdi></div>
+    {/if}
 
     <!-- Drawn while the other side opens too: the bar the keys were pressed in stays, and keeps the keyboard focus -->
     {#if (phase === "ready" || phase === "opening") && opened && previewing}
@@ -1529,7 +1594,7 @@
                     <button
                         type="button"
                         class="go publish-pill"
-                        disabled={publishing || !!pendingShare}
+                        disabled={publishing || !!pendingShare || !!$discovery.pending}
                         data-testid="artifactPublishBar"
                         on:click={() => publish()}
                         >{#if publishing}<IconLoader font-size="16" class="spin" />{/if}
@@ -1596,6 +1661,12 @@
                 <IconEyeOff font-size="34" />
                 <b>{$LL.chat.artifacts.offTitle()}</b>
                 <span>{$LL.chat.artifacts.offBody({ owner: lastOwnerName })}</span>
+            </div>
+        {:else if denied}
+            <div class="state" role="alert" data-testid="artifactFailed" data-failure={failure}>
+                <IconLock font-size="28" />
+                <b>{gallery.denied}</b>
+                <span>{gallery.askSender}</span>
             </div>
         {:else if phase === "failed"}
             <div class="state" role="alert" data-testid="artifactFailed" data-failure={failure}>
@@ -1743,6 +1814,9 @@
 
     {#if previewing && (phase === "ready" || phase === "opening")}
         <div class="foot" data-testid="artifactPreviewFooter">
+            {#if discoverWarning && previewSeen}
+                <p class="foot-hint" data-testid="discoverPreviewWarning">{discoverWarning}</p>
+            {/if}
             {#if !previewSeen}
                 <!-- A newer version came in after the sheet opened: Publish changes waits until it has been opened here, and says so -->
                 <p class="foot-hint" id="artifact-preview-hint-{id}" data-testid="artifactPreviewHint">
@@ -1755,7 +1829,7 @@
             <button
                 type="button"
                 class="go"
-                disabled={publishing || !previewSeen}
+                disabled={publishing || !!$discovery.pending || !previewSeen}
                 aria-describedby={previewSeen ? undefined : `artifact-preview-hint-${id}`}
                 data-testid="artifactPreviewPublish"
                 on:click={() => publish()}
@@ -1824,7 +1898,9 @@
             data-testid={sheetOpen ? "artifactPublishSheet" : shareOpen ? "artifactShareMenu" : "artifactVersionMenu"}
         >
             {#if sheetOpen}
-                <b class="menu-title">{$LL.chat.artifacts.publishChanges()}</b>
+                <b class="menu-title"
+                    >{discoverWarning ? discoverCopy.confirmPublish : $LL.chat.artifacts.publishChanges()}</b
+                >
                 {#if publishState.kind === "published"}
                     <p class="p dim">{$LL.chat.artifacts.lastPublished({ when: lastPublished })}</p>
                     <div class="sec">{$LL.chat.artifacts.changedSince()}</div>
@@ -1857,6 +1933,11 @@
                 {/if}
                 <p class="menu-note">{$LL.chat.artifacts.onlyYouPublish({ maker: makerName })}</p>
                 <div class="acts">
+                    {#if discoverWarning}
+                        <button type="button" class="glass" on:click={() => (sheetOpen = false)}
+                            >{discoverCopy.cancel}</button
+                        >
+                    {/if}
                     <button type="button" class="glass" data-testid="artifactPreview" on:click={startPreview}
                         ><IconEye font-size="18" /> {$LL.chat.artifacts.preview()}</button
                     >
@@ -1864,7 +1945,7 @@
                         <button
                             type="button"
                             class="go"
-                            disabled={publishing}
+                            disabled={publishing || !!$discovery.pending}
                             data-testid="artifactPublishChanges"
                             on:click={() => publish()}
                             >{#if publishing}<IconLoader font-size="16" class="spin" />{/if}
@@ -1909,7 +1990,7 @@
                             class="choice"
                             class:picked={openScope === "me"}
                             aria-checked={openScope === "me"}
-                            disabled={!!pendingShare || publishing}
+                            disabled={!!pendingShare || publishing || !!$discovery.pending}
                             data-testid="artifactOpenMe"
                             on:click={() => setSharing("me")}
                         >
@@ -1925,7 +2006,7 @@
                             class="choice"
                             class:picked={openScope === "chat"}
                             aria-checked={openScope === "chat"}
-                            disabled={!!pendingShare || publishing}
+                            disabled={!!pendingShare || publishing || !!$discovery.pending}
                             data-testid="artifactOpenChat"
                             on:click={() => setSharing("chat")}
                         >
@@ -1943,7 +2024,7 @@
                             class="choice"
                             class:picked={openScope !== "link" && openScope !== "public"}
                             aria-checked={openScope !== "link" && openScope !== "public"}
-                            disabled={!!pendingShare || publishing}
+                            disabled={!!pendingShare || publishing || !!$discovery.pending}
                             data-testid="artifactOpenChat"
                             on:click={pickJustYou}
                         >
@@ -1959,19 +2040,38 @@
                         type="button"
                         role="radio"
                         class="choice"
-                        class:picked={sharedByLinkNow}
-                        aria-checked={sharedByLinkNow}
-                        disabled={!!pendingShare || publishing}
+                        class:picked={sharedByLinkNow && !(ownerStatus?.on && publishState.kind === "published")}
+                        aria-checked={sharedByLinkNow && !(ownerStatus?.on && publishState.kind === "published")}
+                        disabled={!!pendingShare || publishing || !!$discovery.pending}
                         data-testid="artifactOpenLink"
-                        on:click={() => setSharing("link")}
+                        on:click={() =>
+                            sharedByLinkNow && ownerStatus?.on ? discoverChoice?.askToRemove() : setSharing("link")}
                     >
                         <span class="menu-text"
                             ><b>{$LL.chat.artifacts.openLink()}</b><small
-                                >{ownerStatus?.on ? discoverCopy.openHelp : $LL.chat.artifacts.openLinkHelp()}</small
+                                >{ownerStatus?.on
+                                    ? discoverCopy.openHelp
+                                    : ownerStatus && !ownerStatus.held
+                                    ? discoverCopy.linkOnly
+                                    : $LL.chat.artifacts.openLinkHelp()}</small
                             ></span
                         >
                         <span class="radio" />
                     </button>
+                    {#if opened?.you.owner}
+                        <DiscoverShare
+                            bind:this={discoverChoice}
+                            controller={discovery}
+                            publication={publishState}
+                            changing={publishing || unpublishing || !!pendingShare}
+                            publishedAt={publishState.kind === "published"
+                                ? $LL.chat.artifacts.publishedCheck({ when: lastPublished })
+                                : ""}
+                            publicTitle={publishState.kind === "published" && shown?.number === publishState.version
+                                ? shown.title ?? title
+                                : undefined}
+                        />
+                    {/if}
                 </div>
                 {#if sharedByLinkNow}
                     {#if publishState.kind === "published"}
@@ -1987,7 +2087,7 @@
                                 <button
                                     type="button"
                                     class="quiet danger start"
-                                    disabled={publishing || unpublishing || !!pendingShare}
+                                    disabled={publishing || unpublishing || !!pendingShare || !!$discovery.pending}
                                     data-testid="artifactUnpublishShare"
                                     on:click={() => ask("unpublish")}>{$LL.chat.artifacts.unpublish()}</button
                                 >
@@ -2006,7 +2106,7 @@
                                 <button
                                     type="button"
                                     class="glass publish-full"
-                                    disabled={publishing || !!pendingShare}
+                                    disabled={publishing || !!pendingShare || !!$discovery.pending}
                                     data-testid="artifactPublish"
                                     on:click={() => publish()}
                                     >{#if publishing}<IconLoader font-size="16" class="spin" />{/if}
@@ -2018,7 +2118,7 @@
                                 <button
                                     type="button"
                                     class="quiet danger start"
-                                    disabled={publishing || unpublishing || !!pendingShare}
+                                    disabled={publishing || unpublishing || !!pendingShare || !!$discovery.pending}
                                     data-testid="artifactUnpublishShare"
                                     on:click={() => ask("unpublish")}>{$LL.chat.artifacts.unpublish()}</button
                                 >
@@ -2038,7 +2138,7 @@
                                 <button
                                     type="button"
                                     class="go publish-full"
-                                    disabled={publishing || !!pendingShare}
+                                    disabled={publishing || !!pendingShare || !!$discovery.pending}
                                     data-testid="artifactPublish"
                                     on:click={() => publish(true)}
                                     >{#if publishing}<IconLoader font-size="16" class="spin" />{:else}<IconCopy
@@ -2128,19 +2228,6 @@
                 {:else if openScope === "me" && inItsChat}
                     <p class="menu-note" data-testid="artifactJustYouNote">{$LL.chat.artifacts.justYouNote()}</p>
                 {/if}
-                {#if opened?.you.owner}
-                    <DiscoverShare
-                        controller={discovery}
-                        publication={publishState}
-                        changing={publishing || unpublishing || !!pendingShare}
-                        publishedAt={publishState.kind === "published"
-                            ? $LL.chat.artifacts.publishedCheck({ when: lastPublished })
-                            : ""}
-                        publicTitle={publishState.kind === "published" && shown?.number === publishState.version
-                            ? shown.title ?? title
-                            : undefined}
-                    />
-                {/if}
             {:else}
                 {#if opened}
                     {#await import("../../Artifacts/Discover/OpenActions.svelte") then actions}
@@ -2149,6 +2236,9 @@
                             {id}
                             version={opened.version.number}
                             chat={actualCowebsite.chat}
+                            canCopy={opened.you.copy && !opened.you.owner}
+                            copyLink={link && linkOpens ? copyLink : undefined}
+                            {copied}
                         />
                     {:catch}
                         <!-- History stays available when the gallery chunk cannot load. -->

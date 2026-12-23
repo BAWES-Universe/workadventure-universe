@@ -23,7 +23,7 @@ export function statusTitle(s: DiscoverStatus, shelves: Shelf[], language: "en" 
     if (s.held) return w.restricted;
     switch (s.state) {
         case "off":
-            return w.switchLabel + " · " + w.off;
+            return w.absent;
         case "not_listed":
             return w.absent;
         case "checking":
@@ -31,7 +31,7 @@ export function statusTitle(s: DiscoverStatus, shelves: Shelf[], language: "en" 
         case "needs_changes":
             return w.needs;
         case "cant_verify":
-            return s.reason?.code === "check_unavailable" ? w.longer : w.cannot;
+            return w.cannot;
         case "on_discover": {
             const name = shelves.find(({ id }) => id === (s.shelf.chosen ?? "new"))?.label[language];
             return name ? w.listed + " · " + name : w.listed;

@@ -3,6 +3,7 @@
     import { locale } from "../../../i18n/i18n-svelte";
     import { discoverWords } from "../../../i18n/discover";
     import { SEARCH_MAX } from "../../../common/Discover";
+    import { localUserStore } from "../../Connection/LocalUserStore";
     import { getPage, getShelves, type DiscoverCard, type Shelf, type Format } from "./api";
     import { append, emptyPage, fresh, home, readPage, type Query } from "./model";
     import { openCard } from "./target";
@@ -20,6 +21,8 @@
     let shelves: Shelf[] = [];
     let page = emptyPage();
     let picks: DiscoverCard[] = [];
+    let since = 0;
+    let recorded = false;
     let loading = false;
     let error: "offline" | "gone" | undefined;
     // The card that did not open, so that Try again opens it rather than loading something else
@@ -34,8 +37,6 @@
         ["app", "apps"],
         ["page", "pages"],
         ["brick_template", "templates"],
-        ["markdown", "docs"],
-        ["svg", "pictures"],
     ] as const;
     $: words = discoverWords($locale);
     let lang: "ar" | "en";
@@ -45,8 +46,34 @@
         ? words.results.replace("{query}", () => query.search)
         : query.shelf === "picks"
         ? words.picks
+        : shelf?.slug === "games"
+        ? undefined
         : shelf?.label[lang];
+    $: newer = since && home(query) ? page.items.filter((card) => Date.parse(card.listedAt) > since) : [];
     $: show(visible, focus);
+
+    // Keep only the previous successful visit time in this tab. Do not label older items as new.
+    function visit() {
+        if (recorded || !localUserStore.isLogged()) return;
+        recorded = true;
+        try {
+            const id = localUserStore.getLocalUser()?.uuid;
+            if (!id) return;
+            const key = "discover:lastVisit:" + id;
+            const now = Date.now();
+            const previous = Number(sessionStorage.getItem(key));
+            if (previous > 0 && previous < now) since = previous;
+            sessionStorage.setItem(key, String(now));
+        } catch {
+            // Browsing works without storage.
+        }
+    }
+    function visitDate(date: number, language: string) {
+        return new Date(date).toLocaleDateString(
+            language,
+            Date.now() - date < 7 * 86400000 ? { weekday: "long" } : { month: "short", day: "numeric" }
+        );
+    }
 
     function container() {
         return view?.closest<HTMLElement>(".list") ?? view?.parentElement;
@@ -58,6 +85,8 @@
         if (!active) {
             turn++;
             wasVisible = false;
+            recorded = false;
+            since = 0;
             return;
         }
         if (destination !== lastFocus) {
@@ -102,6 +131,7 @@
             // eslint-disable-next-line require-atomic-updates -- The request generation is checked after each await.
             shelves = rows;
             if (!more) picks = chosen?.items ?? [];
+            if (home(selected) && !focus?.maker) visit();
             if (more) pages++;
             // eslint-disable-next-line require-atomic-updates -- A newer request invalidates this entire turn.
             page = more ? append(page, current) : current;
@@ -188,21 +218,21 @@
                     <button
                         type="button"
                         data-testid="discoverShelf"
-                        aria-pressed={query.shelf === item.id && !query.artifactId}
-                        on:click={() => select({ ...fresh(), shelf: item.id })}>{item.label[lang]}</button
+                        aria-pressed={query.shelf === item.id && !query.artifactId && !query.allNew}
+                        on:click={() => select({ ...fresh(), shelf: item.id })}
+                        >{item.id === "new" ? words.all : item.label[lang]}</button
                     >
                 {/each}
             {/if}
         </div>
     {/if}
-    <SavedTabs {visible} {focus} home={home(query) && !error} onOpen={open} bind:expanded />
     {#if error}
         <div class="notice" role="alert">
             {words[error]}
             <button type="button" on:click={retry}>{words.retry}</button>
         </div>
     {/if}
-    {#if !expanded}
+    <SavedTabs {visible} {focus} home={home(query) && !error} onOpen={open} bind:expanded>
         {#if home(query) && picks.length}
             <div class="title">
                 <h3>{words.picks}</h3>
@@ -216,9 +246,18 @@
             </div>
         {/if}
         {#if page.items.length}
-            {#if heading}<h3>{heading}</h3>{/if}
-            <div class="grid">
-                {#each page.items as card (card.listingId)}
+            {#if home(query)}
+                <div class="title">
+                    <h3>{newer.length ? words.since.replace("{date}", visitDate(since, $locale)) : heading}</h3>
+                    <button
+                        type="button"
+                        data-testid="discoverAllNew"
+                        on:click={() => select({ ...fresh(), allNew: true })}>{words.seeAll}</button
+                    >
+                </div>
+            {:else if heading}<h3>{heading}</h3>{/if}
+            <div class="grid" class:preview={home(query)}>
+                {#each home(query) ? (newer.length ? newer : page.items).slice(0, 6) : page.items as card (card.listingId)}
                     <Card {card} onOpen={open} />
                 {/each}
             </div>
@@ -227,18 +266,18 @@
         {/if}
         {#if loading}
             <div class="loading" role="status" aria-busy="true" />
-        {:else if page.next && !error}
+        {:else if page.next && !error && !home(query)}
             <button type="button" class="more" on:click={() => read(true)}>{words.more}</button>
         {/if}
         {#if shelf?.slug === "games" && !query.search}
             <button
                 type="button"
-                class="more"
+                class="games"
                 on:click={() => select({ ...fresh(), search: shelf?.label[lang] ?? "", format: "brick_template" })}
-                >{words.gameTemplates}</button
+                ><span aria-hidden="true">＋</span> {words.gameTemplates} · <strong>{words.seeAll}</strong></button
             >
         {/if}
-    {/if}
+    </SavedTabs>
 </section>
 
 <style>
@@ -356,9 +395,44 @@
         grid-template-columns: repeat(2, minmax(0, 1fr));
         gap: 16px 10px;
     }
-    @container (min-width:420px) {
+    .games {
+        text-align: start;
+        padding: 10px;
+        border-radius: 12px;
+        color: #c8c2da;
+        border: 1px dashed #ffffff30;
+        background: #ffffff08;
+        font-size: 13px;
+    }
+    .games strong {
+        color: #d7c7ff;
+    }
+    .preview :global(article:nth-child(n + 3)) {
+        display: none;
+    }
+    @container (min-width:456px) {
+        .preview :global(article:nth-child(3)) {
+            display: flex;
+        }
+    }
+    @container (min-width:600px) {
+        .preview :global(article:nth-child(4)) {
+            display: flex;
+        }
+    }
+    @container (min-width:748px) {
+        .preview :global(article:nth-child(5)) {
+            display: flex;
+        }
+    }
+    @container (min-width:896px) {
+        .preview :global(article:nth-child(6)) {
+            display: flex;
+        }
+    }
+    @container (min-width:456px) {
         .grid {
-            grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
+            grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
         }
     }
     .loading {

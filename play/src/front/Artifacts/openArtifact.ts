@@ -34,14 +34,15 @@ export function openArtifactFromCard(card: ArtifactCard, chat: ArtifactChat | un
  * the front as it is.
  */
 export function openArtifactFromLink(id: string, title: string): void {
-    openArtifact(id, undefined, { title, kind: undefined, makerName: undefined }, undefined);
+    openArtifact(id, undefined, { title, kind: undefined, makerName: undefined }, undefined, true);
 }
 
 function openArtifact(
     id: string,
     chat: ArtifactChat | undefined,
     summary: ArtifactSummary,
-    version: number | undefined
+    version: number | undefined,
+    fromLink = false
 ): void {
     lowerChatSheet();
     const existing = openArtifactWindow(id);
@@ -57,5 +58,7 @@ function openArtifact(
         bringOpenHereInFront();
         return;
     }
-    coWebsites.add(openedByPersonCoWebsite(new ArtifactCoWebsite(id, chat, summary, version)));
+    const opening = new ArtifactCoWebsite(id, chat, summary, version);
+    opening.fromLink = fromLink;
+    coWebsites.add(openedByPersonCoWebsite(opening));
 }

@@ -28,6 +28,8 @@ vi.mock("../chatArtifactsList", () => ({
     yourArtifactsList: () => readable({ artifacts: [{ id: "quiz", title: "Quiz" }] }),
 }));
 vi.mock("./api", () => ({ loadPersonal: vi.fn(), loadTeam: vi.fn() }));
+// The Discover maker page in this window reads Orbit's address from the game's settings (window.env in the browser)
+vi.mock("../../Enum/EnvironmentVariable", () => ({ ADMIN_URL: "https://orbit.example/" }));
 
 const quiz = { artifactId: "quiz", version: 1, title: "Monday quiz", kind: "app", makerName: "Sam" };
 const mon = "2026-12-14";
@@ -98,6 +100,26 @@ describe("Sara’s week", () => {
         await tick();
         expect(host.querySelector(".daily.exclusive")).toBeNull();
         expect(text()).toContain("Original project");
+    });
+
+    it("shows Library only for confirmed membership and falls back to Yours if it ends", async () => {
+        vi.mocked(loadPersonal)
+            .mockResolvedValueOnce(sara)
+            .mockResolvedValue({ ...sara, teams: [] });
+        vi.mocked(loadTeam).mockResolvedValue({ teamId: "falcon", today: tue, members: [] });
+        shell = new DailyPublishing({ target: document.body, props: { visible: true } });
+        const tabs = () => Array.from(document.querySelectorAll("nav button"), (button) => button.textContent);
+        // Mounted on its own, nothing fills Discover, so it has no tab.
+        expect(tabs()).toEqual([words.yours]);
+        await vi.waitFor(() => expect(tabs()).toContain(words.library));
+        click(words.library);
+        await tick();
+        shell.$set({ visible: false });
+        await tick();
+        shell.$set({ visible: true });
+        await vi.waitFor(() => expect(text()).toContain(words.recap));
+        expect(tabs()).toEqual([words.yours]);
+        expect(document.querySelector('nav [aria-pressed="true"]')?.textContent).toBe(words.yours);
     });
 
     it("drops a team’s old work after membership is revoked on return", async () => {
@@ -189,5 +211,34 @@ describe("Sara’s week", () => {
     it("covers week boundaries and Arabic receipts", () => {
         expect(weekFor("2027-01-01")[0]).toBe("2026-12-28");
         expect(receipt({ destination: "team", team: "فريق", open: vi.fn() }, wordsFor("ar-SA")).line).toContain("فريق");
+    });
+
+    it("keeps the Library tab and its work while a reload on window focus runs or fails", async () => {
+        vi.mocked(loadPersonal).mockResolvedValueOnce(sara);
+        vi.mocked(loadTeam).mockResolvedValue({
+            teamId: "falcon",
+            today: tue,
+            members: [{ id: "sara", name: "Sara", days: [improved] }],
+        });
+        shell = new DailyPublishing({ target: document.body, props: { visible: true } });
+        const tabs = () => Array.from(document.querySelectorAll("nav button"), (button) => button.textContent);
+        await vi.waitFor(() => expect(tabs()).toContain(words.library));
+        click(words.library);
+        await vi.waitFor(() => expect(text()).toContain("Tuesday quiz"));
+        let fail: (reason: Error) => void = () => undefined;
+        vi.mocked(loadPersonal).mockReturnValueOnce(
+            new Promise((_, reject) => {
+                fail = reject;
+            })
+        );
+        window.dispatchEvent(new Event("focus"));
+        await tick();
+        expect(loadPersonal).toHaveBeenCalledTimes(2);
+        expect(tabs()).toContain(words.library);
+        expect(text()).toContain("Tuesday quiz");
+        fail(new Error("offline"));
+        await vi.waitFor(() => expect(text()).toContain(words.failed));
+        expect(document.querySelector('nav [aria-pressed="true"]')?.textContent).toBe(words.library);
+        expect(text()).toContain("Tuesday quiz");
     });
 });

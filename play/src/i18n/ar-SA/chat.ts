@@ -869,6 +869,7 @@ const chat: DeepPartial<Translation["chat"]> = {
             star: "تمييز بنجمة",
             starred: "مميّز بنجمة",
             starFailed: "تعذّر تغيير النجمة. حاول مرة أخرى.",
+            justChanged: "تغيّر هذا القالب للتو. راجعه مرة أخرى قبل الإنشاء.",
             create: "إنشاء Brick",
             gone: "لم يعد هذا القالب مشاركًا.",
             loadFailed: "تعذّرت قراءة هذا القالب. حاول مرة أخرى.",

@@ -127,7 +127,7 @@
 .saved-gallery .strip {
     display: grid;
     grid-auto-flow: column;
-    grid-auto-columns: minmax(136px, 40%);
+    grid-auto-columns: clamp(132px, 42%, 168px);
     overflow-x: auto;
     gap: 10px;
     padding: 2px;
@@ -145,7 +145,7 @@
 .saved-gallery .tiles > * {
     min-width: 0;
 }
-.saved-gallery .cover {
+.saved-gallery .collection-cover {
     display: block;
     flex: none;
     height: 42px;

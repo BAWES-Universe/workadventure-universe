@@ -1,4 +1,5 @@
 import type { Collection, Entry, GalleryEndpoint, Maker, Profile, Subject } from "../../../../common/SavedGallery";
+import { savedWords } from "../../../../i18n/savedGallery";
 import { localUserStore } from "../../../Connection/LocalUserStore";
 import type { ArtifactChat } from "../../ArtifactApi";
 import type { DiscoverCard } from "../api";
@@ -95,6 +96,15 @@ export const makerPage = async (
 
 export const makerSettings = async (action: { action: "me" | "disable" } | ({ action: "save" } & Profile)) =>
     (await read<{ profile: Profile | null }>("makers", action)).profile;
+
+export function itemCount(collection: Collection, locale: string) {
+    const count = collection.entries.length;
+    const words = savedWords(locale);
+    if (count === 1) return words.oneItem;
+    if (count === 2) return words.twoItems;
+    const form = new Intl.PluralRules(locale).select(count);
+    return (form === "few" ? words.fewItems : words.items).replace("{n}", count.toLocaleString(locale));
+}
 
 export async function copyPublicAddress(resource: { collection: Collection } | { maker: Maker }) {
     const { ADMIN_URL } = await import("../../../Enum/EnvironmentVariable");

@@ -6,11 +6,13 @@ import { savedWords } from "../../../../i18n/savedGallery";
 import Discover from "../Discover.svelte";
 import OpenActions from "../OpenActions.svelte";
 import { starChanged } from "../model";
+import SavedTabs from "./SavedTabs.svelte";
 import MakerVisit from "./MakerVisit.svelte";
 import ListedCard from "./ListedCard.svelte";
 import {
     asCard,
     copyPublicAddress,
+    itemCount,
     listCollections,
     move,
     toggleEntry,
@@ -98,6 +100,14 @@ let settings: { name: string; handle: string; bio: string; enabled: boolean } | 
 
 function mount() {
     const gallery = new Discover({ target: document.body, props: { visible: true } });
+    view = gallery;
+    return gallery;
+}
+function mountYours() {
+    const gallery = new SavedTabs({
+        target: document.body,
+        props: { home: true, yours: true, visible: true, onOpen: fixture.open },
+    });
     view = gallery;
     return gallery;
 }
@@ -221,6 +231,31 @@ afterEach(() => {
 });
 
 describe("Saving in Discover", () => {
+    it("keeps management in Yours, with Starred before collections and no team shelf", async () => {
+        const gallery = mountYours();
+        await shown(current.title);
+        await shown(page.title);
+        const body = document.body.textContent ?? "";
+        expect(body.indexOf(page.title)).toBeLessThan(body.indexOf(current.title));
+        expect(body).toContain("Private · 2 items");
+        expect(called("curated")).toHaveLength(0);
+        document.querySelector<HTMLButtonElement>("button.row")?.click();
+        await shown(current.intro);
+        await click("savedBack");
+        await shown(current.title);
+        gallery.$set({ visible: false });
+        await tick();
+        fixture.signedIn = false;
+        gallery.$set({ visible: true });
+        await tick();
+        expect(document.body.textContent).not.toContain(current.title);
+        expect(lookup("myCollections")).toBeUndefined();
+    });
+    it("counts items in the viewer’s language without counting only one kind", () => {
+        expect(itemCount(curated, "en-US")).toBe("1 item");
+        expect(itemCount(current, "ar-SA")).toBe("عنصران");
+        expect(itemCount({ ...current, entries: [page, template, page] }, "ar-SA")).toContain("عناصر");
+    });
     it("keeps both kinds in a private view and replays the keyset cursor on return", async () => {
         const gallery = mount();
         await click("savedStarred");
@@ -258,8 +293,13 @@ describe("Saving in Discover", () => {
     });
     it("opens the team row read-only and checks the version before sharing the address", async () => {
         mount();
+        await shown(curated.title);
+        expect(lookup("myCollections")).toBeUndefined();
+        expect(lookup("myMakerPage")).toBeUndefined();
+        expect(called("mine")).toHaveLength(0);
         await click("curatedCollection");
         await shown(w.byTeam);
+        expect(document.body.textContent).not.toContain(w.curator);
         expect(lookup(w.delete)).toBeUndefined();
         expect(lookup(w.edit)).toBeUndefined();
         await click(page.title);
@@ -274,6 +314,7 @@ describe("Saving in Discover", () => {
         await click("discoverMenu");
         await click("collectionAdd");
         await shown(w.privateNote);
+        expect(document.querySelector("dialog .choice")?.textContent).toContain("Private · 2 items");
         document.querySelectorAll<HTMLButtonElement>("dialog button.row")[1].click();
         await tick();
         await input(1, "Puzzle week");
@@ -315,7 +356,7 @@ describe("Saving in Discover", () => {
         ).toBeUndefined();
     });
     it("renames and deletes a personal collection only on confirmation", async () => {
-        mount();
+        mountYours();
         await click("myCollections");
         await shown(current.title);
         document.querySelector<HTMLButtonElement>("button.row")?.click();
@@ -332,7 +373,7 @@ describe("Saving in Discover", () => {
         await vi.waitFor(() => expect(called("delete")).toEqual([{ action: "delete", id: "one" }]));
     });
     it("reorders with both identities, removes and waits for the check before offering share", async () => {
-        mount();
+        mountYours();
         await click("myCollections");
         await shown(current.title);
         document.querySelector<HTMLButtonElement>("button.row")?.click();
@@ -354,11 +395,13 @@ describe("Saving in Discover", () => {
     });
     it("exposes D13 review only to the owner and accepts only the version actually opened", async () => {
         current = { ...current, state: "public", entries: [{ ...page, reviewReplacement: true }] };
-        const gallery = mount();
+        const gallery = mountYours();
         await click("myCollections");
         await shown(w.replacement);
         document.querySelector<HTMLButtonElement>("button.row")?.click();
         await click(w.replacement);
+        expect(document.body.textContent).toContain(w.curator);
+        expect(document.body.textContent).toContain(w.newVersion);
         expect(fixture.open).toHaveBeenCalledWith(expect.objectContaining({ version: 3, subjectId: "quiz" }));
         expect(called("replace")).toHaveLength(0);
         gallery.$set({ visible: false });
@@ -400,7 +443,7 @@ describe("Saving in Discover", () => {
             if (!request) throw Object.assign(new Error("Invalid"), { status: 400 });
             return request.output.parse(orbit(request.body));
         });
-        mount();
+        mountYours();
         await click("myCollections");
         await shown(w.replacement);
         document.querySelector<HTMLButtonElement>("button.row")?.click();
@@ -412,7 +455,7 @@ describe("Saving in Discover", () => {
     });
     it("asks for a new review when the page changed between the review and Use this version", async () => {
         current = { ...current, state: "public", entries: [{ ...page, reviewReplacement: true }] };
-        mount();
+        mountYours();
         await click("myCollections");
         await shown(w.replacement);
         document.querySelector<HTMLButtonElement>("button.row")?.click();
@@ -435,7 +478,7 @@ describe("Saving in Discover", () => {
     ])("says why publishing was refused (%s)", async (code, words) => {
         current = { ...current, entries: [{ ...page, version: 2, newerVersion: 3 }] };
         refusals.publish = code;
-        mount();
+        mountYours();
         await click("myCollections");
         await shown("Game night");
         document.querySelector<HTMLButtonElement>("button.row")?.click();
@@ -448,7 +491,7 @@ describe("Saving in Discover", () => {
             ...current,
             entries: [{ ...page, makerName: "Sent by Orbit", makerHandle: null, brickName: null }],
         };
-        mount();
+        mountYours();
         await click("myCollections");
         await shown("Game night");
         document.querySelector<HTMLButtonElement>("button.row")?.click();
@@ -457,7 +500,7 @@ describe("Saving in Discover", () => {
     });
     it("shows the saved and newer versions the right way round", async () => {
         current = { ...current, entries: [{ ...page, version: 5, savedVersion: 4 }, template] };
-        mount();
+        mountYours();
         await click("myCollections");
         await shown("Game night");
         document.querySelector<HTMLButtonElement>("button.row")?.click();
@@ -484,7 +527,7 @@ describe("Saving in Discover", () => {
     });
     it("a second replacement needs a fresh review, and access loss hides the acceptance action", async () => {
         current = { ...current, state: "public", entries: [{ ...page, reviewReplacement: true }] };
-        const gallery = mount();
+        const gallery = mountYours();
         await click("myCollections");
         await shown(w.replacement);
         document.querySelector<HTMLButtonElement>("button.row")?.click();
@@ -538,6 +581,10 @@ describe("Maker visibility", () => {
         await shown(maker.bio);
         expect(called("get")).toContainEqual({ action: "get", handle: maker.handle });
         expect(document.body.textContent).toContain("A new ending");
+        expect(document.querySelector("a")?.href).toBe("https://orbit.example/makers/sara");
+        expect(document.querySelectorAll('[data-testid="publicMaker"] [data-testid="discoverCard"]')).toHaveLength(1);
+        document.querySelector<HTMLButtonElement>("button.pin")?.click();
+        expect(fixture.pin).toHaveBeenCalledWith(expect.objectContaining({ artifactId: "quiz", version: 3 }));
         expect(document.body.textContent).toContain(template.title);
         expect(document.body.textContent).toContain(curated.title);
         expect(document.querySelector('[data-testid="discoverSearch"]')).toBeNull();
@@ -545,7 +592,7 @@ describe("Maker visibility", () => {
         expect(document.querySelector('[data-testid="discoverSearch"]')).toBeTruthy();
     });
     it("saves privately, previews the visitor response, opts in explicitly and opts out", async () => {
-        mount();
+        mountYours();
         await click("myMakerPage");
         await shown(w.handle);
         await input(0, "sara");
@@ -564,6 +611,7 @@ describe("Maker visibility", () => {
         await shown(maker.bio);
         expect(called("preview")).toEqual([{ action: "preview" }]);
         expect(lookup(w.sharePage)).toBeUndefined();
+        expect(document.querySelector("a")).toBeNull();
         await click("savedBack");
         await click(w.optIn);
         await shown(w.optOut);
@@ -615,7 +663,7 @@ describe("Maker visibility", () => {
         expect(guest?.output.safeParse({ collection: curated }).success).toBe(true);
     });
     it("says on the opt-in what the page adds to the visit card", async () => {
-        mount();
+        mountYours();
         await click("myMakerPage");
         await shown(w.optInVisitNote);
     });
