@@ -334,6 +334,8 @@ const hourOf = (value: unknown): string | null => {
 /** The hours a check every few hours keeps to: what was said now, over what it already had. None at all is day and night. */
 function hoursWindow(args: Record<string, unknown>, hours: number, kept?: Partial<Hours>): { window: Hours | Record<string, never> } | { problem: Record<string, unknown> } {
     if (args.all_day === true) return { window: {} };
+    // Once a day or less has no hours of the day: ones it kept are dropped unless some were said now
+    if (hours >= 24 && !hourGiven(args.from_time) && !hourGiven(args.until_time)) return { window: {} };
     for (const given of [args.from_time, args.until_time]) {
         if (hourGiven(given) && !hourOf(given)) return { problem: { error: 'Write the hours as "08:00" and "23:00" (their clock, 24 hour) and call again.' } };
     }

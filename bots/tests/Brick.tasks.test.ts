@@ -982,6 +982,7 @@ describe('a check that keeps to hours of the day', () => {
         expect(await change({ until_time: '21:00' })).toEqual({ type: 'every', minutes: 240, from: '08:00', to: '21:00' });
         expect(await change({ repeat: 'every_hours', hours: 2 })).toEqual({ type: 'every', minutes: 120, from: '08:00', to: '23:00' });
         expect(await change({ all_day: true })).toEqual({ type: 'every', minutes: 240 });
+        expect(await change({ repeat: 'every_hours', hours: 24 })).toEqual({ type: 'every', minutes: 1440 });
     });
 
     it('does not put hours on a check that runs at a time of day', async () => {

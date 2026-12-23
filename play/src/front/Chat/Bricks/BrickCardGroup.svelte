@@ -55,8 +55,22 @@
             .catch((error: unknown) => {
                 console.warn("Could not save a Brick's card", error);
                 outcome = "failed";
+                if ((error as { status?: number }).status === 422) reread();
             })
             .finally(() => (saving = false));
+    }
+
+    // A piece was unpublished while this was open: read what can be picked again, keeping what was typed
+    function reread() {
+        botApiService
+            .getBrickCardChoices(brickId)
+            .then((answer) => {
+                const fresh = parseCardChoices(answer);
+                if (!fresh) return;
+                choices = fresh;
+                work = work.filter((id) => fresh.pieces.some((piece) => piece.id === id && piece.shared !== "private"));
+            })
+            .catch((error: unknown) => console.warn("Could not read a Brick's card", error));
     }
 
     function pick(id: string) {
