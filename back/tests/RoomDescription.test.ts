@@ -16,6 +16,7 @@ describe("describeRoom", () => {
             nbUsers: 4,
             nbBots: 2,
             peopleNames: ["Alice", "Sam"],
+            peopleUuids: ["alice", "guest-1"],
         });
     });
 
@@ -29,6 +30,7 @@ describe("describeRoom", () => {
         expect(room.nbUsers).toBe(4);
         expect(room.nbBots).toBe(0);
         expect(room.peopleNames).toEqual(["ahmad", "Khalid", "zed"]);
+        expect(room.peopleUuids).toEqual(["zed", "me", "a"]);
     });
 
     it("lists no names for a room of bots", () => {
@@ -37,6 +39,7 @@ describe("describeRoom", () => {
             nbUsers: 1,
             nbBots: 1,
             peopleNames: [],
+            peopleUuids: [],
         });
     });
 });

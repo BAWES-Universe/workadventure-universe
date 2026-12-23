@@ -24,7 +24,7 @@ const back = (rooms: { roomId: string; nbUsers: number; nbBots: number }[] | Err
     ) =>
         rooms instanceof Error
             ? callback(rooms)
-            : callback(null, { roomDescription: rooms.map((room) => ({ ...room, peopleNames: [] })) }),
+            : callback(null, { roomDescription: rooms.map((room) => ({ ...room, peopleNames: [], peopleUuids: [] })) }),
 });
 
 describe("getPeopleInRooms", () => {

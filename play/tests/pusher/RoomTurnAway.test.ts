@@ -1,0 +1,91 @@
+import type { AddressInfo } from "net";
+import express from "express";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+
+// The pusher's environment is checked when its services are imported
+const { getRooms, emitTurnAway } = vi.hoisted(() => {
+    process.env.SECRET_KEY ??= "test-secret";
+    process.env.API_URL ??= "localhost:50051";
+    process.env.MAP_STORAGE_API_TOKEN ??= "test-token";
+    process.env.UPLOADER_URL ??= "http://uploader.example.com";
+    process.env.ICON_URL ??= "http://icon.example.com";
+    process.env.ADMIN_API_TOKEN = "secret";
+    return { getRooms: vi.fn(), emitTurnAway: vi.fn().mockResolvedValue(undefined) };
+});
+
+vi.mock("../../src/pusher/services/ApiClientRepository", () => ({
+    apiClientRepository: {
+        getAllClients: () =>
+            Promise.resolve([
+                {
+                    getRooms: (
+                        _request: unknown,
+                        _metadata: unknown,
+                        _options: unknown,
+                        callback: (error: null, result: unknown) => void
+                    ) => callback(null, { roomDescription: getRooms() }),
+                },
+            ]),
+    },
+}));
+vi.mock("../../src/pusher/services/SocketManager", () => ({ socketManager: { emitTurnAway } }));
+
+const room = (roomId: string, peopleUuids: string[]) => ({
+    roomId,
+    nbUsers: peopleUuids.length,
+    nbBots: 0,
+    peopleNames: peopleUuids,
+    peopleUuids,
+});
+
+describe("turning people away from a room", () => {
+    let base = "";
+    let close: () => void;
+
+    beforeAll(async () => {
+        const { AdminController } = await import("../../src/pusher/controllers/AdminController");
+        const app = express();
+        app.use(express.json());
+        new AdminController(app, 1024);
+        const server = app.listen(0);
+        base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+        close = () => server.close();
+    });
+    afterAll(() => close());
+    beforeEach(() => {
+        getRooms.mockReturnValue([
+            room("https://play.test/@/u/w/finance", ["ali", "sara"]),
+            room("https://play.test/@/u/w/lobby", ["omar"]),
+        ]);
+        emitTurnAway.mockClear();
+    });
+
+    const headers = { authorization: "secret", "content-type": "application/json" };
+
+    it("lists who is in one room, matched by its path", async () => {
+        const url = `${base}/room/people?roomUrl=${encodeURIComponent("http://other.host/@/u/w/finance")}`;
+        const response = await fetch(url, { headers });
+        expect(await response.json()).toEqual({ userUuids: ["ali", "sara"] });
+    });
+
+    it("asks for the admin token", async () => {
+        const response = await fetch(`${base}/room/people?roomUrl=x`);
+        expect(response.status).toBe(401);
+    });
+
+    it("sends the named players to the screen given", async () => {
+        const screen = { code: "MEMBERS_ONLY", title: "You can't stay in Finance", subtitle: "s", details: "d" };
+        const response = await fetch(`${base}/room/turn-away`, {
+            method: "POST",
+            headers,
+            body: JSON.stringify({ roomUrl: "https://play.test/@/u/w/finance", userUuids: ["sara"], screen }),
+        });
+        expect(response.status).toBe(200);
+        expect(emitTurnAway).toHaveBeenCalledTimes(1);
+        expect(emitTurnAway).toHaveBeenCalledWith(
+            "sara",
+            expect.objectContaining({ type: "error", ...screen }),
+            "https://play.test/@/u/w/finance"
+        );
+    });
+});

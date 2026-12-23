@@ -1946,6 +1946,8 @@ message BanMessage {
   string roomId = 2;
   string type = 3;
   string message = 4;
+  // Set when the player is turned away from a room they may no longer be in: they get this screen instead of the ban one.
+  ErrorScreenMessage errorScreen = 5;
 }
 
 message RoomDescription {
@@ -1956,6 +1958,8 @@ message RoomDescription {
   int32 nbBots = 3;
   // The people (not bots) in the room, by the name they show in game, one per account, A to Z.
   repeated string peopleNames = 4;
+  // The same people by their id, one per account, in no particular order. For the admin API only.
+  repeated string peopleUuids = 5;
 }
 
 message RoomsList {

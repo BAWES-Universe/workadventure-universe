@@ -1,5 +1,6 @@
 import crypto from "crypto";
 import type {
+    ErrorScreenMessage,
     ZoneMessage,
     AskPositionMessage,
     BanUserMessage,
@@ -1125,7 +1126,12 @@ export class SocketManager {
         }
     }
 
-    public async banUser(roomId: string, recipientUuid: string, message: string): Promise<void> {
+    public async banUser(
+        roomId: string,
+        recipientUuid: string,
+        message: string,
+        errorScreen?: ErrorScreenMessage
+    ): Promise<void> {
         const room = await this.roomsPromises.get(roomId);
         if (!room) {
             console.error(
@@ -1160,14 +1166,12 @@ export class SocketManager {
             // Let's leave the room now.
             room.leave(recipient);
 
-            // Let's close the connection when the user is banned.
-            recipient.write({
-                $case: "banUserMessage",
-                banUserMessage: {
-                    message,
-                    type: "banned",
-                },
-            });
+            // Let's close the connection when the user is banned, or turned away from a room closed to them.
+            recipient.write(
+                errorScreen
+                    ? { $case: "errorScreenMessage", errorScreenMessage: errorScreen }
+                    : { $case: "banUserMessage", banUserMessage: { message, type: "banned" } }
+            );
             recipient.socket.end();
         }
     }

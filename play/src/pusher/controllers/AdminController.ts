@@ -1,5 +1,6 @@
 import { Metadata } from "@grpc/grpc-js";
 import type { Application, Request, Response } from "express";
+import { ErrorScreenMessage } from "@workadventure/messages";
 import type { RoomDescription, RoomsList } from "@workadventure/messages";
 import { z } from "zod";
 import Debug from "debug";
@@ -31,6 +32,8 @@ export class AdminController extends BaseHttpController {
         this.receiveRoomEditionPrompt();
         this.getRoomsList();
         this.getRoomsDetails();
+        this.getRoomPeople();
+        this.turnAwayFromRoom();
         this.getPresence();
         this.dispatchGlobalEvent();
         this.dispatchExternalModuleEvent();
@@ -399,6 +402,118 @@ export class AdminController extends BaseHttpController {
             debug(`AdminController => [${req.method}] ${req.originalUrl} — IP: ${req.ip} — Time: ${Date.now()}`);
             res.setHeader("Cache-Control", "no-store");
             res.json(toRoomDetails(await this.describeOpenRooms()));
+        });
+    }
+
+    /**
+     * @openapi
+     * /room/people:
+     *   get:
+     *     description: The people (not bots) who are in one room right now, by id, so the admin can tell who a change
+     *       to the room's rule affects. The request must be authenticated with the "authorization" header.
+     *     tags:
+     *      - Admin endpoint
+     *     parameters:
+     *      - name: "roomUrl"
+     *        in: "query"
+     *        required: true
+     *        type: "string"
+     *        description: The room (full URL). Rooms are matched by their path.
+     *     responses:
+     *       200:
+     *         description: "{ userUuids: string[] }"
+     */
+    getRoomPeople(): void {
+        this.app.get("/room/people", [adminToken], async (req: Request, res: Response) => {
+            debug(`AdminController => [${req.method}] ${req.originalUrl} — IP: ${req.ip} — Time: ${Date.now()}`);
+            const roomUrl = req.query.roomUrl;
+            if (typeof roomUrl !== "string" || roomUrl === "") {
+                res.status(400).send("roomUrl is required");
+                return;
+            }
+            const wanted = roomPath(roomUrl);
+            const userUuids = new Set<string>();
+            for (const room of await this.describeOpenRooms()) {
+                if (roomPath(room.roomId) !== wanted) continue;
+                for (const userUuid of room.peopleUuids) userUuids.add(userUuid);
+            }
+            res.setHeader("Cache-Control", "no-store");
+            res.json({ userUuids: [...userUuids] });
+        });
+    }
+
+    /**
+     * @openapi
+     * /room/turn-away:
+     *   post:
+     *     description: Sends players who may no longer be in a room out of it, to the screen given. The request must be
+     *       authenticated with the "authorization" header.
+     *     tags:
+     *      - Admin endpoint
+     *     parameters:
+     *      - name: "roomUrl"
+     *        in: "body"
+     *        required: true
+     *        type: "string"
+     *      - name: "userUuids"
+     *        in: "body"
+     *        required: true
+     *        type: array
+     *        description: At most 500
+     *        items:
+     *          type: string
+     *      - name: "screen"
+     *        in: "body"
+     *        required: true
+     *        type: "object"
+     *        description: "{ code, title, subtitle, details } of the screen they see"
+     *     responses:
+     *       200:
+     *         description: Will always return "ok".
+     *         example: "ok"
+     */
+    turnAwayFromRoom(): void {
+        this.app.post("/room/turn-away", [adminToken], async (req: Request, res: Response) => {
+            debug(`AdminController => [${req.method}] ${req.originalUrl} — IP: ${req.ip} — Time: ${Date.now()}`);
+            const body = validatePostQuery(
+                req,
+                res,
+                z.object({
+                    roomUrl: z.string().min(1),
+                    userUuids: z.array(z.string().min(1)).max(500),
+                    screen: z.object({
+                        code: z.string(),
+                        title: z.string(),
+                        subtitle: z.string(),
+                        details: z.string(),
+                    }),
+                })
+            );
+
+            if (body === undefined) {
+                return;
+            }
+
+            const wanted = roomPath(body.roomUrl);
+            const openRoomIds = Object.keys(await this.getOpenRooms()).filter((roomId) => roomPath(roomId) === wanted);
+            const results = await Promise.allSettled(
+                openRoomIds.flatMap((roomId) =>
+                    body.userUuids.map((userUuid) =>
+                        socketManager.emitTurnAway(
+                            userUuid,
+                            ErrorScreenMessage.fromPartial({ type: "error", ...body.screen }),
+                            roomId
+                        )
+                    )
+                )
+            );
+            for (const result of results) {
+                if (result.status === "rejected") {
+                    console.warn("Could not turn one player away: ", result.reason);
+                }
+            }
+
+            res.send("ok");
         });
     }
 

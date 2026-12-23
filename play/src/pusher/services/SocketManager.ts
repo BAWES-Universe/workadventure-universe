@@ -982,12 +982,27 @@ export class SocketManager implements ZoneEventListener {
             roomId,
             recipientUuid: userUuid,
             type,
+            errorScreen: undefined,
         };
         backConnection.ban(banMessage, (error: unknown) => {
             if (error !== null) {
                 Sentry.captureException("Error while sending admin message", error);
                 console.error("Error while sending admin message", error);
             }
+        });
+    }
+
+    /**
+     * Sends a player out of a room they may no longer be in, to the screen given (the admin words it). The back closes
+     * their connection there, so the game does not come back on its own.
+     */
+    public async emitTurnAway(userUuid: string, errorScreen: ErrorScreenMessage, roomId: string): Promise<void> {
+        const backConnection = await apiClientRepository.getClient(roomId, GRPC_MAX_MESSAGE_SIZE);
+        await new Promise<void>((resolve, reject) => {
+            backConnection.ban(
+                { message: "", roomId, recipientUuid: userUuid, type: "turnAway", errorScreen },
+                (error: Error | null) => (error !== null ? reject(error) : resolve())
+            );
         });
     }
 

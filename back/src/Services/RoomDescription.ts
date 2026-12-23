@@ -3,7 +3,8 @@ import { isBot } from "./AreaSpaceRights";
 
 /**
  * Who is in a room, for the admin's room list (the Discord report, #1389): everyone (nbUsers, as before), how many of
- * them are bots, and the people's names, one per account (several tabs of one person are one name), A to Z.
+ * them are bots, and the people's names, one per account (several tabs of one person are one name), A to Z. Their ids
+ * go along, so the admin can tell who is inside a room whose rule changed.
  */
 export function describeRoom(
     roomId: string,
@@ -21,5 +22,5 @@ export function describeRoom(
         }
     }
     const peopleNames = [...names.values()].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base" }));
-    return { roomId, nbUsers, nbBots, peopleNames };
+    return { roomId, nbUsers, nbBots, peopleNames, peopleUuids: [...names.keys()] };
 }

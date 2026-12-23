@@ -488,7 +488,8 @@ const roomManager = {
     },
     ban(call: ServerUnaryCall<BanMessage, Empty>, callback: sendUnaryData<Empty>): void {
         // FIXME Work in progress
-        socketManager.banUser(call.request.roomId, call.request.recipientUuid, call.request.message).catch((e) => {
+        const { roomId, recipientUuid, message, errorScreen } = call.request;
+        socketManager.banUser(roomId, recipientUuid, message, errorScreen).catch((e) => {
             console.error(e);
             Sentry.captureException(e);
         });
