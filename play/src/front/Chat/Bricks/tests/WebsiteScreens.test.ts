@@ -72,6 +72,8 @@ const view = (over: Partial<WebsiteView> = {}): WebsiteView => ({
     perVisitorSeconds: 240,
     totalReplies: null,
     totalHours: null,
+    fileMbPerVisitor: null,
+    fileMbTotal: null,
     keepMonths: 12,
     problem: "no-payer",
     allowance: { out: false, resetsAt: null, asked: false },
@@ -124,8 +126,57 @@ describe("the owner's website screens (item 73)", () => {
         await settle();
     }
 
-    it("picks nobody to pay until the owner does", async () => {
+    const total = { totalReplies: 100, totalHours: 24 };
+    const typeIn = (id: string, value: string) => {
+        const field = byId<HTMLInputElement>(id) as HTMLInputElement;
+        field.value = value;
+        field.dispatchEvent(new Event("input"));
+    };
+
+    it("asks for the total at the moment who pays is picked, with nothing filled in, and saves both together", async () => {
+        const key = { id: "k1", name: "My key", model: "m1", down: false };
+        await website({ keys: [key] });
+        byId<HTMLInputElement>("websitePayKey")?.click();
+        await settle();
+        expect(game.saveBrickWebsite).not.toHaveBeenCalled();
+        expect(byId<HTMLInputElement>("websiteTotalReplies")?.value).toBe("");
+        expect(byId<HTMLInputElement>("websiteTotalHours")?.value).toBe("");
+        expect(text()).toContain("Universe doesn't limit what your key costs you");
+        expect(text()).not.toContain("Bounded by");
+        byId<HTMLButtonElement>("websiteSave")?.click();
+        await settle();
+        expect(game.saveBrickWebsite).not.toHaveBeenCalled();
+
+        game.saveBrickWebsite.mockResolvedValue(view({ keys: [key], payer: "own-key", keyId: "k1", ...total }));
+        typeIn("websiteTotalReplies", "100");
+        typeIn("websiteTotalHours", "24");
+        byId<HTMLButtonElement>("websiteSave")?.click();
+        await settle();
+        expect(game.saveBrickWebsite).toHaveBeenCalledWith("b1", { payer: "own-key", keyId: "k1", ...total });
+        expect(byId("websiteTotalReplies")).toBeNull();
+    });
+
+    it("asks how much space files may take before it turns them on", async () => {
         await website();
+        byId<HTMLInputElement>("websiteFiles")?.click();
+        await settle();
+        expect(game.saveBrickWebsite).not.toHaveBeenCalled();
+        expect(byId<HTMLInputElement>("websiteFiles")?.checked).toBe(false);
+        game.saveBrickWebsite.mockResolvedValue(view({ filesOn: true, fileMbPerVisitor: 50, fileMbTotal: 500 }));
+        typeIn("websiteFileMbPerVisitor", "50");
+        typeIn("websiteFileMbTotal", "500");
+        byId<HTMLButtonElement>("websiteSave")?.click();
+        await settle();
+        expect(game.saveBrickWebsite).toHaveBeenCalledWith("b1", {
+            filesOn: true,
+            fileMbPerVisitor: 50,
+            fileMbTotal: 500,
+        });
+        expect(byId("websiteEditFileSpace")?.textContent).toContain("50 MB per visitor");
+    });
+
+    it("picks nobody to pay until the owner does", async () => {
+        await website(total);
         expect(byId<HTMLInputElement>("websitePayUniverse")?.checked).toBe(false);
         expect(byId<HTMLInputElement>("websitePayKey")?.checked).toBe(false);
         expect(text()).toContain("Visitors aren't answered until you choose");
@@ -150,7 +201,7 @@ describe("the owner's website screens (item 73)", () => {
 
     it("saves the one key when 'Your own key' is chosen, and waits for a pick among several", async () => {
         const key = { id: "k1", name: "My key", model: "m1", down: false };
-        await website({ keys: [key] });
+        await website({ keys: [key], ...total });
         game.saveBrickWebsite.mockResolvedValue(view({ keys: [key], payer: "own-key", keyId: "k1", problem: null }));
         byId<HTMLInputElement>("websitePayKey")?.click();
         await settle();
@@ -159,7 +210,7 @@ describe("the owner's website screens (item 73)", () => {
         page?.$destroy();
         forgetBrickWebsites();
         game.saveBrickWebsite.mockClear();
-        await website({ keys: [key, { ...key, id: "k2", name: "Other" }] });
+        await website({ keys: [key, { ...key, id: "k2", name: "Other" }], ...total });
         byId<HTMLInputElement>("websitePayKey")?.click();
         await settle();
         expect(game.saveBrickWebsite).not.toHaveBeenCalled();

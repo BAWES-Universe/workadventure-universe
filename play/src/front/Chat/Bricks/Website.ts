@@ -16,7 +16,7 @@ export interface WebsiteSite {
 }
 
 export type WebsitePayer = "universe-ai" | "own-key";
-export type WebsiteProblem = "off" | "no-sites" | "no-payer" | "no-key";
+export type WebsiteProblem = "off" | "no-sites" | "no-payer" | "no-total" | "no-key";
 
 export interface WebsiteView {
     brick: { id: string; name: string };
@@ -42,6 +42,9 @@ export interface WebsiteView {
     perVisitorSeconds: number;
     totalReplies: number | null;
     totalHours: number | null;
+    /** The space visitors' files may take, in MB. Null until the owner says: no file is taken before. */
+    fileMbPerVisitor: number | null;
+    fileMbTotal: number | null;
     keepMonths: number;
     problem: WebsiteProblem | null;
     allowance: { out: boolean; resetsAt: string | null; asked: boolean };
@@ -66,6 +69,8 @@ export type WebsiteChange = Partial<{
     perVisitorSeconds: number;
     totalReplies: number | null;
     totalHours: number | null;
+    fileMbPerVisitor: number | null;
+    fileMbTotal: number | null;
     keepMonths: number;
 }>;
 
@@ -217,6 +222,7 @@ export function websiteBrief(
     if (view.sites.length === 0) return text.rowNone();
     if (view.problem === "off") return text.rowOff({ name });
     if (view.problem === "no-payer") return text.rowNoPayer();
+    if (view.problem === "no-total") return text.rowNoTotal();
     if (view.problem === "no-key") return text.rowNoKey();
     if (view.allowance.out) return text.rowUsedUp();
     return text.rowOn({ found: view.sites.filter((site) => site.check?.found).length, total: view.sites.length });
@@ -255,6 +261,10 @@ export function saveProblem(error: unknown, words: TranslationFunctions): string
             return text.pageNotYours();
         case "bad_key":
             return text.badKey();
+        case "total_needed":
+            return text.totalNeeded();
+        case "file_space_needed":
+            return text.fileSpaceNeeded();
         case "too_many_sites":
             return text.tooManySites();
         default:

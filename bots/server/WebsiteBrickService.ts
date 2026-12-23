@@ -108,19 +108,20 @@ export class WebsiteBrickService {
             if ('answered' in answer) return { status: 200, body: { reply: answer.answered } };
             return { status: 200, body: { busy: true } };
         }
+        let called = false;
         try {
-            const reply = await this.generate(answer);
-            await this.admin.finishWebsiteTurn(answer.turnId, { failed: false, text: reply });
+            const reply = await this.generate(answer, () => (called = true));
+            await this.admin.finishWebsiteTurn(answer.turnId, { failed: false, text: reply, called });
             return { status: 200, body: { reply } };
         } catch (error) {
             console.warn('[WebsiteBrick] The reply failed:', error instanceof Error ? error.message : error);
-            // Not counted against anyone's limit: the visitor can send the same try again
-            await this.admin.finishWebsiteTurn(answer.turnId, { failed: true, text: '' });
+            // The visitor can send the same try again. It stops counting only if the AI was never called
+            await this.admin.finishWebsiteTurn(answer.turnId, { failed: true, text: '', called });
             return FAILED;
         }
     }
 
-    private async generate(claim: WebsiteTurnClaimed): Promise<string> {
+    private async generate(claim: WebsiteTurnClaimed, calling: () => void): Promise<string> {
         const { credentials } = claim;
         const limits = readBotLimits(credentials.limits);
         const config = {
@@ -156,15 +157,45 @@ export class WebsiteBrickService {
         const sentAt = this.clock();
         const provider = this.providers.getOrCreateProvider(config);
         if (!provider.isReady()) throw new Error(AI_FAILED);
-        const response = images.length
-            ? await provider.generate(claim.system, turn, config, undefined, undefined, images)
-            : await provider.generate(claim.system, turn, config);
+        // The owner pays, from their allowance or their own key, so the usage of every call is theirs, answered or not.
+        // Told before the turn is closed, so the next claim already sees it.
+        const report = (
+            used: { tokensUsed: number; latency: number; failed: boolean },
+            metadata: Parameters<typeof priceMetadata>[1]
+        ) => {
+            const priced = priceMetadata(config, metadata, sentAt);
+            return this.admin.trackAIUsage({
+                botId: claim.botId,
+                providerId: credentials.providerId,
+                tokensUsed: used.tokensUsed,
+                latency: used.latency,
+                price: {
+                    ...priced.usage,
+                    costMicros: priced.cost.micros,
+                    costBasis: priced.cost.basis,
+                    priceSource: priced.cost.source,
+                    priceVersion: priced.cost.version,
+                },
+                channel: 'website',
+                userId: claim.usageUserId,
+                isGuest: false,
+                ...(used.failed ? { error: true } : {}),
+            });
+        };
+        calling();
+        let response;
+        try {
+            response = images.length
+                ? await provider.generate(claim.system, turn, config, undefined, undefined, images)
+                : await provider.generate(claim.system, turn, config);
+        } catch (error) {
+            // A call that ran out of time may still have been billed: it is kept with its cost not known, never as free
+            await report({ tokensUsed: 0, latency: this.clock().getTime() - sentAt.getTime(), failed: true }, {});
+            throw error;
+        }
         const failed = Boolean(response.error) || !response.content?.trim();
-
-        // The owner pays, from their allowance or their own key, so the usage is theirs. Told before the turn is closed,
-        // so the next claim already sees it.
-        const priced = priceMetadata(
-            config,
+        await report(
+            { tokensUsed: response.tokensUsed, latency: response.latency, failed },
             {
                 tokensUsed: response.tokensUsed,
                 promptTokens: response.usage?.promptTokens,
@@ -174,26 +205,8 @@ export class WebsiteBrickService {
                 reasoningTokens: response.usage?.reasoningTokens,
                 costUsd: response.usage?.costUsd,
                 error: response.error,
-            },
-            sentAt
+            }
         );
-        await this.admin.trackAIUsage({
-            botId: claim.botId,
-            providerId: credentials.providerId,
-            tokensUsed: response.tokensUsed,
-            latency: response.latency,
-            price: {
-                ...priced.usage,
-                costMicros: priced.cost.micros,
-                costBasis: priced.cost.basis,
-                priceSource: priced.cost.source,
-                priceVersion: priced.cost.version,
-            },
-            channel: 'website',
-            userId: claim.usageUserId,
-            isGuest: false,
-            ...(failed ? { error: true } : {}),
-        });
         // What a visitor reads is cleaned like any chat: no part of a key, token or login code
         const said = failed ? '' : hideSecrets(response.content).trim();
         if (!said) throw new Error(AI_FAILED);

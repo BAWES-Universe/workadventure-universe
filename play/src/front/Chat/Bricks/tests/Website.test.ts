@@ -50,6 +50,8 @@ const websiteView = (over: Partial<WebsiteView> = {}): WebsiteView => ({
     perVisitorSeconds: 240,
     totalReplies: null,
     totalHours: null,
+    fileMbPerVisitor: null,
+    fileMbTotal: null,
     keepMonths: 12,
     problem: null,
     allowance: { out: false, resetsAt: null, asked: false },

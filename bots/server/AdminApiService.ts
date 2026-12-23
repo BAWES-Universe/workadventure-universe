@@ -1815,8 +1815,8 @@ export class AdminApiService {
         return { claim: answer.data };
     }
 
-    /** Closes a claimed reply: the words are kept for the visitor, or a failed one is given back. Never throws. */
-    async finishWebsiteTurn(turnId: string, result: { failed: boolean; text: string }): Promise<void> {
+    /** Closes a claimed reply: the words are kept for the visitor; a failed one whose AI call was never made is given back. Never throws. */
+    async finishWebsiteTurn(turnId: string, result: { failed: boolean; text: string; called: boolean }): Promise<void> {
         await this.brickCall('put', `api/website-brick/turns/${encodeURIComponent(turnId)}`, result).catch((error) => {
             console.warn('[AdminApiService] Could not close a website reply:', error instanceof Error ? error.message : error);
         });

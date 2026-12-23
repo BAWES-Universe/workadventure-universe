@@ -7,6 +7,7 @@
     import PageSwitch from "../../external-modules/bots/components/page/PageSwitch.svelte";
     import { modalVisibilityStore } from "../../Stores/ModalStore";
     import { ensureBrickChat } from "./BrickChat";
+    import BrickWebsiteNumbers from "./BrickWebsiteNumbers.svelte";
     import {
         ago,
         brickWebsite,
@@ -25,7 +26,8 @@
     /**
      * A Brick's "Website" screen (item 73): where its bubble shows, the line to paste, what it may use for visitors, what
      * visitors see, who pays for their answers, and the limits. Every change is saved as it is made. Nothing is picked for
-     * the owner: who pays stays empty until they choose, and visitors are not answered before that.
+     * the owner: who pays stays empty until they choose, together with how many replies all visitors may get, and visitors
+     * are not answered before that.
      */
     export let botId: string;
     export let name: string;
@@ -34,8 +36,22 @@
     const website = brickWebsite(botId);
     const { data } = website;
 
-    type Editor = "" | "instructions" | "material" | "company" | "hello" | "questions" | "link" | "privacy" | "total";
+    type Editor =
+        | ""
+        | "instructions"
+        | "material"
+        | "company"
+        | "hello"
+        | "questions"
+        | "link"
+        | "privacy"
+        | "total"
+        | "files";
     let editing: Editor = "";
+    // A pick of who pays that waits for the total it is saved with
+    let pendingPay: WebsiteChange | null = null;
+    // The key shown as picked: the one waiting to be saved, else the saved one
+    $: pickedKey = pendingPay ? pendingPay.keyId : view?.payer === "own-key" ? view.keyId : null;
     let text = "";
     let second = "";
     let notes: string[] = [];
@@ -54,7 +70,7 @@
     let payerPart: HTMLElement | undefined;
 
     $: view = $data.view;
-    $: selected = ownKeyPicked ? "own-key" : view?.payer ?? null;
+    $: selected = pendingPay?.payer ?? (ownKeyPicked ? "own-key" : view?.payer ?? null);
     $: out = !!view && view.allowance.out && view.payer === "universe-ai";
     // A visitor who asks for a person is told to the owner in their chat with the Brick: it has to exist before then
     $: if (view && view.sites.length > 0 && !chatMade) {
@@ -80,6 +96,7 @@
     }
 
     function edit(which: Editor, value = "", other = "") {
+        if (pendingPay) dropPick();
         editing = which;
         problem = "";
         text = value;
@@ -129,20 +146,69 @@
                 }
                 change = { privacyUrl: text.trim() };
                 break;
-            case "total": {
-                const replies = wholeNumber(text, 1_000_000_000);
-                const hours = wholeNumber(second, 366 * 24);
-                if (replies === null || hours === null) {
-                    problem = $LL.chat.brick.website.badNumber();
-                    return;
-                }
-                change = { totalReplies: replies, totalHours: hours };
-                break;
-            }
             default:
                 return;
         }
         closeOnSave(change);
+    }
+
+    function dropPick() {
+        pendingPay = null;
+        ownKeyPicked = false;
+        editing = "";
+        redraw += 1;
+    }
+
+    function cancelNumbers() {
+        if (pendingPay) dropPick();
+        else edit("");
+    }
+
+    async function saveNumbers(change: WebsiteChange) {
+        if (!(await save(change))) return;
+        editing = "";
+        pendingPay = null;
+        ownKeyPicked = false;
+    }
+
+    function saveTotal(typedReplies: string, typedHours: string) {
+        const replies = wholeNumber(typedReplies, 1_000_000_000);
+        const hours = wholeNumber(typedHours, 366 * 24);
+        if (replies === null || hours === null) {
+            problem = $LL.chat.brick.website.badNumber();
+            return;
+        }
+        saveNumbers({ ...pendingPay, totalReplies: replies, totalHours: hours }).catch((error) => console.error(error));
+    }
+
+    function saveFileSpace(typedVisitor: string, typedTotal: string) {
+        const fileMbPerVisitor = wholeNumber(typedVisitor, 1_000_000);
+        const fileMbTotal = wholeNumber(typedTotal, 1_000_000);
+        if (fileMbPerVisitor === null || fileMbTotal === null) {
+            problem = $LL.chat.brick.website.badNumber();
+            return;
+        }
+        saveNumbers({ filesOn: true, fileMbPerVisitor, fileMbTotal }).catch((error) => console.error(error));
+    }
+
+    function switchFiles(filesOn: boolean) {
+        if (filesOn && (!view?.fileMbPerVisitor || !view.fileMbTotal)) {
+            // Asked first how much space they may take: the switch goes on with that
+            edit("files");
+            redraw += 1;
+            return;
+        }
+        save({ filesOn }).catch((error) => console.error(error));
+    }
+
+    /** Saves who pays, or first asks for the total where none was ever typed. */
+    async function savePayer(change: WebsiteChange) {
+        if (view && (view.totalReplies === null || view.totalHours === null)) {
+            edit("total");
+            pendingPay = change;
+            return;
+        }
+        if (await save(change)) ownKeyPicked = false;
     }
 
     async function check(site: string) {
@@ -195,8 +261,9 @@
     async function pay(payer: WebsitePayer) {
         if (!view) return;
         if (payer === "universe-ai") {
+            if (pendingPay) dropPick();
             ownKeyPicked = false;
-            await save({ payer });
+            await savePayer({ payer });
             return;
         }
         // One key: choosing "Your own key" is choosing that key. Several or none: the person picks or connects one first
@@ -205,7 +272,7 @@
     }
 
     async function payWith(keyId: string) {
-        if (await save({ payer: "own-key", keyId })) ownKeyPicked = false;
+        await savePayer({ payer: "own-key", keyId });
     }
 
     function useMyKey() {
@@ -493,10 +560,48 @@
                         disabled={busy}
                         testId="websiteFiles"
                         id="website-files-{botId}"
-                        onChange={(filesOn) => save({ filesOn })}
+                        onChange={switchFiles}
                     />
                 {/key}
             </label>
+            {#if view.filesOn}
+                <button
+                    type="button"
+                    class="bw-row bw-tap"
+                    data-testid="websiteEditFileSpace"
+                    on:click={() => edit("files")}
+                >
+                    <span class="bw-k">{$LL.chat.brick.website.fileSpace()}</span>
+                    <span class="bw-v"
+                        >{view.fileMbPerVisitor !== null && view.fileMbTotal !== null
+                            ? $LL.chat.brick.website.fileSpaceIs({
+                                  visitor: view.fileMbPerVisitor,
+                                  total: view.fileMbTotal,
+                              })
+                            : $LL.chat.brick.website.none()}</span
+                    >
+                </button>
+            {/if}
+            {#if editing === "files"}
+                <BrickWebsiteNumbers
+                    hint={$LL.chat.brick.website.fileSpaceHint()}
+                    first={{
+                        label: $LL.chat.brick.website.mbPerVisitor(),
+                        unit: $LL.chat.brick.website.mbPerVisitor(),
+                        testId: "websiteFileMbPerVisitor",
+                        value: view.fileMbPerVisitor,
+                    }}
+                    second={{
+                        label: $LL.chat.brick.website.mbTotal(),
+                        unit: $LL.chat.brick.website.mbTotal(),
+                        testId: "websiteFileMbTotal",
+                        value: view.fileMbTotal,
+                    }}
+                    {busy}
+                    onSave={saveFileSpace}
+                    onCancel={cancelNumbers}
+                />
+            {/if}
             <div class="bw-row">
                 <span class="bw-k">{$LL.chat.brick.website.person()}</span>
                 <span class="bw-v">{$LL.chat.brick.website.personGoes()}</span>
@@ -717,12 +822,12 @@
                     {#key redraw}
                         <div class="bw-radios" role="radiogroup" aria-label={$LL.chat.brick.website.whichKey()}>
                             {#each view.keys as key (key.id)}
-                                <label class="bw-radio" class:on={view.payer === "own-key" && view.keyId === key.id}>
+                                <label class="bw-radio" class:on={pickedKey === key.id}>
                                     <input
                                         type="radio"
                                         name="website-key-{botId}"
                                         data-testid="websiteKey"
-                                        checked={view.payer === "own-key" && view.keyId === key.id}
+                                        checked={pickedKey === key.id}
                                         disabled={busy}
                                         on:change={() => payWith(key.id)}
                                     />
@@ -748,6 +853,31 @@
                 <p class="bw-lead">
                     {selected === null ? $LL.chat.brick.website.whoNone() : $LL.chat.brick.website.whoSwitch()}
                 </p>
+            {/if}
+
+            {#if pendingPay && editing === "total"}
+                <BrickWebsiteNumbers
+                    hint={selected === "own-key"
+                        ? $LL.chat.brick.website.totalHintOwnKey()
+                        : $LL.chat.brick.website.totalHint()}
+                    first={{
+                        label: $LL.chat.brick.website.total(),
+                        unit: $LL.chat.brick.website.repliesIn(),
+                        testId: "websiteTotalReplies",
+                        value: view.totalReplies,
+                    }}
+                    second={{
+                        label: $LL.chat.brick.website.hours(),
+                        unit: $LL.chat.brick.website.hours(),
+                        testId: "websiteTotalHours",
+                        value: view.totalHours,
+                    }}
+                    {busy}
+                    onSave={saveTotal}
+                    onCancel={cancelNumbers}
+                />
+            {:else if view.problem === "no-total"}
+                <p class="bw-warn" data-testid="websiteNoTotal">{$LL.chat.brick.website.totalNeeded()}</p>
             {/if}
 
             <h3 class="bw-sec">{$LL.chat.brick.website.limits()}</h3>
@@ -784,61 +914,35 @@
                     <span class="bw-v" data-testid="websiteTotal">
                         {view.totalReplies !== null && view.totalHours !== null
                             ? $LL.chat.brick.website.totalIs({ replies: view.totalReplies, hours: view.totalHours })
-                            : $LL.chat.brick.website.totalBounded()}
+                            : $LL.chat.brick.website.totalNone()}
                     </span>
-                    <button
-                        type="button"
-                        class="bw-small"
-                        data-testid="websiteEditTotal"
-                        on:click={() => edit("total", String(view?.totalReplies ?? ""), String(view?.totalHours ?? ""))}
+                    <button type="button" class="bw-small" data-testid="websiteEditTotal" on:click={() => edit("total")}
                         >{view.totalReplies === null
                             ? $LL.chat.brick.website.totalSet()
                             : $LL.chat.brick.website.edit()}</button
                     >
                 </div>
-                {#if editing === "total"}
-                    <form class="bw-editor" novalidate on:submit|preventDefault={saveEditor}>
-                        <div class="bw-acts">
-                            <input
-                                class="bw-num"
-                                type="number"
-                                min="1"
-                                data-testid="websiteTotalReplies"
-                                aria-label={$LL.chat.brick.website.total()}
-                                value={text}
-                                on:input={(e) => (text = e.currentTarget.value)}
-                            />
-                            {$LL.chat.brick.website.repliesIn()}
-                            <input
-                                class="bw-num"
-                                type="number"
-                                min="1"
-                                data-testid="websiteTotalHours"
-                                aria-label={$LL.chat.brick.website.hours()}
-                                value={second}
-                                on:input={(e) => (second = e.currentTarget.value)}
-                            />
-                            {$LL.chat.brick.website.hours()}
-                        </div>
-                        <div class="bw-acts">
-                            <button type="submit" class="bw-small go" data-testid="websiteSave" disabled={busy}
-                                >{$LL.chat.brick.website.save()}</button
-                            >
-                            {#if view.totalReplies !== null}
-                                <button
-                                    type="button"
-                                    class="bw-small"
-                                    data-testid="websiteRemoveTotal"
-                                    disabled={busy}
-                                    on:click={() => closeOnSave({ totalReplies: null, totalHours: null })}
-                                    >{$LL.chat.brick.website.totalRemove()}</button
-                                >
-                            {/if}
-                            <button type="button" class="bw-small" on:click={() => edit("")}
-                                >{$LL.chat.brick.website.cancel()}</button
-                            >
-                        </div>
-                    </form>
+                {#if editing === "total" && !pendingPay}
+                    <BrickWebsiteNumbers
+                        hint={view.payer === "own-key"
+                            ? $LL.chat.brick.website.totalHintOwnKey()
+                            : $LL.chat.brick.website.totalHint()}
+                        first={{
+                            label: $LL.chat.brick.website.total(),
+                            unit: $LL.chat.brick.website.repliesIn(),
+                            testId: "websiteTotalReplies",
+                            value: view.totalReplies,
+                        }}
+                        second={{
+                            label: $LL.chat.brick.website.hours(),
+                            unit: $LL.chat.brick.website.hours(),
+                            testId: "websiteTotalHours",
+                            value: view.totalHours,
+                        }}
+                        {busy}
+                        onSave={saveTotal}
+                        onCancel={cancelNumbers}
+                    />
                 {/if}
                 <div class="bw-row">
                     <span class="bw-k">{$LL.chat.brick.website.keep()}</span>

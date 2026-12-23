@@ -80,7 +80,7 @@ describe('A website visitor gets a reply', () => {
         expect(turn).toBe('The chat so far:\nVisitor: Hi\nYou: Hello.\n\nThe visitor now writes:\nA chemistry tutor?');
         expect(tools).toBeUndefined();
         expect(admin.trackAIUsage).toHaveBeenCalledWith(expect.objectContaining({ botId: 'brick-1', providerId: 'universe-1', channel: 'website', userId: 'owner-uuid', isGuest: false, tokensUsed: 120 }));
-        expect(admin.finishWebsiteTurn).toHaveBeenCalledWith('turn-0001', { failed: false, text: 'Yes, two.' });
+        expect(admin.finishWebsiteTurn).toHaveBeenCalledWith('turn-0001', { failed: false, text: 'Yes, two.', called: true });
     });
 
     it("calls a person's own key through the address guard", async () => {
@@ -114,11 +114,34 @@ describe('A website visitor gets a reply', () => {
         expect(generate.mock.calls[0][1]).toContain('[school report]');
     });
 
-    it('gives a failed reply back and says it could not answer', async () => {
-        const { service, admin } = make({ error: 'provider down', answer: '' });
+    it('keeps a failed or empty answer counted once the AI was called', async () => {
+        for (const options of [{ error: 'provider down', answer: '' }, { answer: '  ' }]) {
+            const { service, admin } = make(options);
+            expect((await service.reply(ask())).status).toBe(502);
+            expect(admin.finishWebsiteTurn).toHaveBeenCalledWith('turn-0001', { failed: true, text: '', called: true });
+            expect(admin.trackAIUsage).toHaveBeenCalledWith(expect.objectContaining({ error: true }));
+        }
+    });
+
+    it('records the usage of a call that ran out of time, with its cost not known', async () => {
+        const { service, admin, generate, order } = make();
+        generate.mockRejectedValueOnce(new Error('OpenAI request timeout after 7000ms'));
         expect((await service.reply(ask())).status).toBe(502);
-        expect(admin.finishWebsiteTurn).toHaveBeenCalledWith('turn-0001', { failed: true, text: '' });
-        expect(admin.trackAIUsage).toHaveBeenCalledWith(expect.objectContaining({ error: true }));
+        expect(admin.trackAIUsage).toHaveBeenCalledWith(
+            expect.objectContaining({ channel: 'website', userId: 'owner-uuid', error: true, price: expect.objectContaining({ costMicros: null, costBasis: 'unknown' }) })
+        );
+        expect(admin.finishWebsiteTurn).toHaveBeenCalledWith('turn-0001', { failed: true, text: '', called: true });
+        expect(order.slice(-2)).toEqual(['usage', 'finish']);
+    });
+
+    it('gives back a try that failed before the AI was called', async () => {
+        const claim = { claim: { ...CLAIMED, files: [{ id: FILE, name: 'a.pdf', type: 'application/pdf' }] } };
+        const { service, admin, generate } = make({ claim });
+        admin.websiteFile.mockResolvedValueOnce(null);
+        expect((await service.reply(ask({ files: [FILE] }))).status).toBe(502);
+        expect(generate).not.toHaveBeenCalled();
+        expect(admin.trackAIUsage).not.toHaveBeenCalled();
+        expect(admin.finishWebsiteTurn).toHaveBeenCalledWith('turn-0001', { failed: true, text: '', called: false });
     });
 });
 
