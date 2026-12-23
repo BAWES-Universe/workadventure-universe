@@ -552,16 +552,14 @@ test("ME-040 In this area: the setting shows with a switch, off keeps it, on bri
         .toBe(true);
 });
 
-test("ME-041 Meeting room: room name and more options, Highlight added by itself, Stage and Audience still offered", async ({
+test("ME-041 Meeting room: talks with and more options, Highlight added by itself, Stage and Audience still offered", async ({
     page,
 }, testInfo) => {
     const url = await areasOpen(page, testInfo);
     const id = await newArea(page, testInfo, url, "Meeting");
     await page.getByTestId("livekitRoomProperty").click();
     const pg = propertyPage(page);
-    await expect(pg.locator("#roomName")).toBeVisible();
-    await pg.locator("#roomName").fill("standup");
-    await pg.locator("#roomName").press("Enter");
+    await expect(pg.getByTestId("talksWith")).toHaveValue("");
     await page.getByTestId("livekitRoomMoreOptionsButton").click();
     await expect(page.getByTestId("startWithAudioMuted")).toBeVisible();
     await expect

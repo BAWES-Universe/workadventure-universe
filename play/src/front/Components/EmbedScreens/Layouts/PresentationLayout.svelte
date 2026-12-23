@@ -5,6 +5,7 @@
     import CamerasContainer from "../CamerasContainer.svelte";
     import BroadcastLivePill from "../../Broadcast/BroadcastLivePill.svelte";
     import NearbyQuietNote from "../../Broadcast/NearbyQuietNote.svelte";
+    import LinkedRoomNote from "../LinkedRoomNote.svelte";
     import { liveBroadcastStore } from "../../../Stores/MegaphoneStore";
     import MediaBox from "../../Video/MediaBox.svelte";
     import ListenerBox from "../../Video/ListenerBox.svelte";
@@ -120,6 +121,7 @@
         {/if}
 
         {#if !inPictureInPicture}
+            <LinkedRoomNote />
             <NearbyQuietNote />
         {/if}
 

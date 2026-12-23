@@ -339,10 +339,14 @@ const mapEditor: BaseTranslation = {
         livekitRoomProperty: {
             label: "Meeting Room",
             description: "Start a meeting on enter.",
-            roomNameLabel: "Room Name",
-            roomNamePlaceholder: "Room name",
             highlightAreaOnEnter: "Highlight area on enter",
             moreOptionsLabel: "More Options",
+            talksWithLabel: "Talks with",
+            onlyThisArea: "Only this area",
+            talksWithHelp: "People here and in {rooms:string} hear and see each other.",
+            talksWith: "Talks with {rooms:string}",
+            openPrivateWarning:
+                "Anyone in {open:string} can hear and see the people in {restricted:string}, which not everyone can enter.",
             livekitRoomConfig: {
                 addConfig: "Add an option",
                 startWithAudioMuted: "Start with microphone muted",

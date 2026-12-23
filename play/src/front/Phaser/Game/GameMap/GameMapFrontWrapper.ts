@@ -25,6 +25,7 @@ import { DEPTH_OVERLAY_INDEX } from "../DepthIndexes";
 import type { ITiledPlace } from "../GameMapPropertiesListener";
 import type { GameScene } from "../GameScene";
 import { areaChatRooms, collectAreaChatRoomIds } from "../../../Chat/Stores/AreaPresenceStore";
+import { mapAreasChangedStore } from "../../../Stores/MeetingRoomLinksStore";
 import { EntitiesManager } from "./EntitiesManager";
 import type { AreaCapacityOptions } from "./AreasManager";
 import { AreasManager } from "./AreasManager";
@@ -976,10 +977,12 @@ export class GameMapFrontWrapper {
             throw new Error("AreasManager is not initialized. Are you on a public map?");
         }
         this.areasManager.addArea(areaData);
+        mapAreasChangedStore.update((changes) => changes + 1);
     }
 
     public listenAreaChanges(oldConfig: AtLeast<AreaData, "id">, newConfig: AtLeast<AreaData, "id">): void {
         this.refreshAreaChatRoomIds();
+        mapAreasChangedStore.update((changes) => changes + 1);
         if (this.position === undefined) {
             return;
         }
@@ -1023,6 +1026,7 @@ export class GameMapFrontWrapper {
 
     public listenAreaDeletion(areaData: AreaData | undefined) {
         this.refreshAreaChatRoomIds();
+        mapAreasChangedStore.update((changes) => changes + 1);
         if (areaData === undefined || this.position === undefined) {
             console.error('Area with id "' + areaData?.id + '" does not exist, this not supposed to happen');
             return;

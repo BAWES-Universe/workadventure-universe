@@ -241,10 +241,14 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
         livekitRoomProperty: {
             label: "회의실",
             description: "영역에 들어오면 회의를 시작합니다.",
-            roomNameLabel: "회의실 이름",
-            roomNamePlaceholder: "회의실 이름",
             highlightAreaOnEnter: "입장 시 영역 하이라이트",
             moreOptionsLabel: "추가 옵션",
+            talksWithLabel: "함께 대화할 곳",
+            onlyThisArea: "이 영역만",
+            talksWithHelp: "여기와 {rooms}에 있는 사람들은 서로 듣고 볼 수 있습니다.",
+            talksWith: "{rooms}와(과) 대화",
+            openPrivateWarning:
+                "{open}에 있는 누구나, 모두가 들어갈 수 없는 {restricted}의 사람들을 듣고 볼 수 있습니다.",
             livekitRoomConfig: {
                 addConfig: "옵션 추가",
                 startWithAudioMuted: "마이크 음소거 상태로 시작",
