@@ -38,7 +38,7 @@ const chat: DeepPartial<Translation["chat"]> = {
                 removeRepoKey: "Treure",
                 repoKeyRemoveFailed: "No s'ha pogut treure la clau ara. Torna-ho a provar.",
             },
-            lead: "Connecta una App només una vegada. Després tria quins dels teus Bricks i bots la poden fer servir.",
+            lead: "Connecta una App només una vegada. Després tria quins dels teus Bricks la poden fer servir.",
             pages: {
                 title: "Pàgines que la fan servir",
                 opens: "Obre el pagament de {app} per {amount}",
@@ -176,7 +176,7 @@ const chat: DeepPartial<Translation["chat"]> = {
                 keyWhere: "On trobar-la",
                 keyGuide: "La guia de {app}",
                 keySafe:
-                    "Va directament a l'inici de sessió segur de {app} i Universe no la desa mai. Cap Brick, bot, xat o pàgina no la veu.",
+                    "Va directament a l'inici de sessió segur de {app} i Universe no la desa mai. Cap Brick, xat o pàgina no la veu.",
                 keyRefused: "{app} no ha acceptat aquesta clau. Comprova que l'has copiat sencera.",
                 keyMissing: "Omple tot el que demana {app}.",
                 keyUnavailable: "Ara no s'ha pogut contactar amb {app}. Torna-ho a provar d'aquí a un moment.",
@@ -319,7 +319,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         kindPage: "Pàgina",
         kindMarkdown: "Document",
         kindSvg: "Dibuix",
-        kindUnknown: "Creat per un bot",
+        kindUnknown: "Creat per un Brick",
         badgeApp: "APP",
         badgePage: "PÀGINA",
         badgeMarkdown: "DOC",
@@ -330,7 +330,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         cardAria: "Obre {title}, versió {version}",
         by: "De {maker}",
         yours: "Els teus artefactes",
-        yoursLine: "{count} de tots els bots i xats",
+        yoursLine: "{count} de tots els Bricks i xats",
         opening: "S'està obrint…",
         cantOpen: "No es pot obrir",
         cantOpenHelp:

@@ -2093,7 +2093,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
         const known = this.botNames.get(botId);
         if (known) return known;
         const shown = await this.client.getDisplayName(this.botUserId(botId)).catch(() => null);
-        return shown || 'This bot';
+        return shown || 'This Brick';
     }
 
     /** True when this kind of note already went to this chat recently; otherwise records it as sent now. */

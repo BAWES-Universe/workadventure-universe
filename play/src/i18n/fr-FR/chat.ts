@@ -584,7 +584,7 @@ const chat: DeepPartial<Translation["chat"]> = {
     peopleTab: {
         thisRoom: "Cette salle",
         countPeople: "{count} {{personne|personnes}}",
-        countBots: "{count} {{bot|bots}}",
+        countBots: "{count} {{Brick|Bricks}}",
         elsewhere: "Ailleurs dans ce monde",
         offline: "Membres hors ligne",
         offlineHint: "Membres de ce monde qui ne sont pas en ligne.",
@@ -671,7 +671,7 @@ const chat: DeepPartial<Translation["chat"]> = {
                 removeRepoKey: "Retirer",
                 repoKeyRemoveFailed: "Impossible de retirer la clé pour l'instant. Réessayez.",
             },
-            lead: "Connectez une App une seule fois. Choisissez ensuite lesquels de vos Bricks et bots peuvent l'utiliser.",
+            lead: "Connectez une App une seule fois. Choisissez ensuite lesquels de vos Bricks peuvent l'utiliser.",
             pages: {
                 title: "Pages qui l'utilisent",
                 opens: "Ouvre le paiement {app} de {amount}",
@@ -808,7 +808,7 @@ const chat: DeepPartial<Translation["chat"]> = {
                 keyWhere: "Où la trouver",
                 keyGuide: "Guide de {app}",
                 keySafe:
-                    "Elle va directement à la connexion sécurisée de {app} et n'est jamais enregistrée par Universe. Aucun Brick, bot, chat ou page ne la voit.",
+                    "Elle va directement à la connexion sécurisée de {app} et n'est jamais enregistrée par Universe. Aucun Brick, chat ou page ne la voit.",
                 keyRefused: "{app} n'a pas accepté cette clé. Vérifiez que vous l'avez copiée en entier.",
                 keyMissing: "Remplissez tout ce que {app} demande.",
                 keyUnavailable: "Impossible de joindre {app} pour le moment. Réessayez dans un instant.",
@@ -945,7 +945,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         kindPage: "Page",
         kindMarkdown: "Document",
         kindSvg: "Dessin",
-        kindUnknown: "Créé par un bot",
+        kindUnknown: "Créé par un Brick",
         badgeApp: "APP",
         badgePage: "PAGE",
         badgeMarkdown: "DOC",
@@ -956,7 +956,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         cardAria: "Ouvrir {title}, version {version}",
         by: "Par {maker}",
         yours: "Vos artefacts",
-        yoursLine: "{count} de tous les bots et discussions",
+        yoursLine: "{count} de tous les Bricks et discussions",
         opening: "Ouverture…",
         cantOpen: "Impossible de l’ouvrir",
         cantOpenHelp:

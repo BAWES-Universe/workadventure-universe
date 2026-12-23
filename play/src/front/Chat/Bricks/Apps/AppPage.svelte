@@ -521,7 +521,7 @@
                 </div>
             {/if}
             <div class="pg-hero" data-testid="appHero">
-                <AppLogo name={app.name} {logo} size={56} />
+                <AppLogo name={app.name} logo={app.logo ?? logo} size={56} />
                 <div class="pg-tx">
                     <h2 class="pg-name">{app.name}</h2>
                     <span

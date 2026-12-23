@@ -286,7 +286,7 @@ const chat: DeepPartial<Translation["chat"]> = {
                 removeRepoKey: "Verwijderen",
                 repoKeyRemoveFailed: "Kon de sleutel nu niet verwijderen. Probeer het opnieuw.",
             },
-            lead: "Koppel een App één keer. Kies daarna welke van je Bricks en bots hem mogen gebruiken.",
+            lead: "Koppel een App één keer. Kies daarna welke van je Bricks hem mogen gebruiken.",
             pages: {
                 title: "Pagina's die het gebruiken",
                 opens: "Opent de {app}-betaling van {amount}",
@@ -421,7 +421,7 @@ const chat: DeepPartial<Translation["chat"]> = {
                 keyWhere: "Waar vind je hem",
                 keyGuide: "De eigen gids van {app}",
                 keySafe:
-                    "Gaat rechtstreeks naar de beveiligde inlog van {app} en wordt nooit door Universe opgeslagen. Geen enkele Brick, bot, chat of pagina ziet hem.",
+                    "Gaat rechtstreeks naar de beveiligde inlog van {app} en wordt nooit door Universe opgeslagen. Geen enkele Brick, chat of pagina ziet hem.",
                 keyRefused: "{app} heeft die sleutel niet geaccepteerd. Controleer of je hem helemaal hebt gekopieerd.",
                 keyMissing: "Vul alles in wat {app} vraagt.",
                 keyUnavailable: "{app} was nu niet bereikbaar. Probeer het zo opnieuw.",
@@ -558,7 +558,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         kindPage: "Pagina",
         kindMarkdown: "Document",
         kindSvg: "Tekening",
-        kindUnknown: "Gemaakt door een bot",
+        kindUnknown: "Gemaakt door een Brick",
         badgeApp: "APP",
         badgePage: "PAGINA",
         badgeMarkdown: "DOC",
@@ -569,7 +569,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         cardAria: "Open {title}, versie {version}",
         by: "Door {maker}",
         yours: "Jouw artefacten",
-        yoursLine: "{count} van alle bots en chats",
+        yoursLine: "{count} van alle Bricks en chats",
         opening: "Openen…",
         cantOpen: "Kan dit niet openen",
         cantOpenHelp:

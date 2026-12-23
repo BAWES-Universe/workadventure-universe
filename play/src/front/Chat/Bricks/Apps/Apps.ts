@@ -5,6 +5,7 @@
  * whether it still works.
  */
 
+import { logoPath } from "./Directory";
 import { parseGitHubWhere, type GitHubWhere } from "./GitHub";
 
 /** The four things bots may use an app for, as Orbit names them for a lend. */
@@ -44,6 +45,8 @@ export interface MyApp {
     switchedOff?: boolean;
     /** How many of the person's pages take payments through it now. Absent until Orbit says. */
     pages?: number;
+    /** Orbit's picture path of its logo (see AppLogo), or null when the list has none. Absent from an older Orbit. */
+    logo?: string | null;
 }
 
 export interface BrickChoice {
@@ -205,6 +208,7 @@ export function parseMyApp(value: unknown): MyApp | undefined {
         bricks,
         switchedOff: value.switchedOff === true,
         pages: count(value.pages) ?? 0,
+        logo: logoPath(value.logo),
     };
 }
 

@@ -361,7 +361,7 @@ const chat: DeepPartial<Translation["chat"]> = {
                 removeRepoKey: "Rimuovi",
                 repoKeyRemoveFailed: "Impossibile rimuovere la chiave ora. Riprova.",
             },
-            lead: "Collega un'App una sola volta. Poi scegli quali dei tuoi Brick e bot possono usarla.",
+            lead: "Collega un'App una sola volta. Poi scegli quali dei tuoi Brick possono usarla.",
             pages: {
                 title: "Pagine che la usano",
                 opens: "Apre il pagamento {app} di {amount}",
@@ -495,7 +495,7 @@ const chat: DeepPartial<Translation["chat"]> = {
                 keyWhere: "Dove trovarla",
                 keyGuide: "La guida di {app}",
                 keySafe:
-                    "Va direttamente all'accesso sicuro di {app} e Universe non la salva mai. Nessun Brick, bot, chat o pagina la vede.",
+                    "Va direttamente all'accesso sicuro di {app} e Universe non la salva mai. Nessun Brick, chat o pagina la vede.",
                 keyRefused: "{app} non ha accettato questa chiave. Controlla di averla copiata per intero.",
                 keyMissing: "Compila tutto ciò che {app} richiede.",
                 keyUnavailable: "Impossibile raggiungere {app} in questo momento. Riprova tra poco.",
@@ -633,7 +633,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         kindPage: "Pagina",
         kindMarkdown: "Documento",
         kindSvg: "Disegno",
-        kindUnknown: "Creato da un bot",
+        kindUnknown: "Creato da un Brick",
         badgeApp: "APP",
         badgePage: "PAGINA",
         badgeMarkdown: "DOC",
@@ -644,7 +644,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         cardAria: "Apri {title}, versione {version}",
         by: "Di {maker}",
         yours: "I tuoi artefatti",
-        yoursLine: "{count} da tutti i bot e le chat",
+        yoursLine: "{count} da tutti i Brick e le chat",
         opening: "Apertura…",
         cantOpen: "Impossibile aprirlo",
         cantOpenHelp:
