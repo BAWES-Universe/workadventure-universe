@@ -13,11 +13,15 @@
      * answers again in their own clock, and the one way out that fits them. Only they see it; no AI wrote it.
      */
     export let replyLimit: BotReplyLimit;
+    /** The message the card came with. */
+    export let cardId: string;
 
     $: kind = replyLimitCardKind(replyLimit);
     $: name = replyLimit.botName;
     $: time = replyLimitTime(replyLimit.resetsAt, $locale);
-    $: askKey = `${replyLimit.botId}|${replyLimit.resetsAt}`;
+    // In a shared Brick an ask for more is answered within the same window and can be used up again, so it is remembered
+    // for the one card only; asking the maker counts once per window
+    $: askKey = `${replyLimit.botId}|${replyLimit.resetsAt}${kind === "team" ? `|${cardId}` : ""}`;
     $: asked = $askedBotMakers.has(askKey);
 
     let asking = false;

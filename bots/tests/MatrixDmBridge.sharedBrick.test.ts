@@ -119,7 +119,7 @@ describe('a teammate and changed instructions', () => {
     const linesSent = (client: ReturnType<typeof makeClient>) =>
         client.sendMessage.mock.calls.filter((call: unknown[]) => (call[2] as { body?: string }).body === note.line);
 
-    it('says it once and tells Orbit it was said', async () => {
+    it('says it once, and tells Orbit again while Orbit still gives it', async () => {
         const client = makeClient();
         const deps = makeDeps();
         deps.checkAccess = vi.fn(async () => member(note));
@@ -130,6 +130,7 @@ describe('a teammate and changed instructions', () => {
         await bridge.onEvent(message('again'));
         expect(linesSent(client)).toHaveLength(1);
         expect(linesSent(client)[0][2]).toMatchObject({ msgtype: 'm.notice' });
+        expect(deps.noteSaid).toHaveBeenCalledTimes(2);
         expect(deps.noteSaid).toHaveBeenCalledWith(BOT, 'uuid-alice', note.at);
     });
 

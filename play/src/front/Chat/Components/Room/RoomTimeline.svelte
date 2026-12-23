@@ -1811,7 +1811,7 @@
                             <MessageSystem message={entry.message} />
                         {:else if entry.message.replyLimit}
                             {#if shownReplyLimits.has(entry.message.id)}
-                                <BotReplyLimitCard replyLimit={entry.message.replyLimit} />
+                                <BotReplyLimitCard replyLimit={entry.message.replyLimit} cardId={entry.message.id} />
                             {/if}
                         {:else if askById.has(entry.message.id)}
                             <!-- A waiting card is pinned above the message box, so the chat never repeats it. Once it

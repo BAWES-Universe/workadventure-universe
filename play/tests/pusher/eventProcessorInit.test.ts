@@ -103,7 +103,6 @@ describe("eventProcessorInit", () => {
             botVoiceDraft: {
                 botId: "b-1",
                 botName: "Nora",
-                team: false,
                 turnId: "3-1",
                 state: "live",
                 text: "Actually which",
@@ -136,7 +135,6 @@ describe("eventProcessorInit", () => {
             botVoiceStatus: {
                 botId: "b-1",
                 botName: "Nora",
-                team: false,
                 state: "on",
                 followUpSeconds: 0,
                 repliesResetAt: "",
