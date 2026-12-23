@@ -414,6 +414,66 @@ describe("a reply picked in one chat, when another chat is opened", () => {
         expect(get(selectedChatMessageToReply)).toBeNull();
     });
 
+    it("does not give the reply back once another box of the chat has opened", async () => {
+        vi.spyOn(console, "error").mockImplementation(() => {});
+        const uploading = held<number[]>();
+        const room = chatA();
+        Object.assign(room, { sendFilesWithWords: () => uploading.promise });
+        drafts.set("!a-0", { id: "!a-0", message: "look at this", replyingToMessageId: null });
+        const old = await openBox(room);
+        selectedChatMessageToReply.set(message("$one"));
+        await settle();
+
+        await sendFile(old.box, old.target);
+        const next = await openBox(room);
+        uploading.reject(new Error("offline"));
+        await settle();
+
+        expect(replyShown(next.target)).toBeUndefined();
+        expect(get(selectedChatMessageToReply)).toBeNull();
+    });
+
+    it("does not bring the reply back over a newer pick that was then cancelled", async () => {
+        vi.spyOn(console, "error").mockImplementation(() => {});
+        const uploading = held<void>();
+        const room = chatA();
+        Object.assign(room, { sendFiles: () => uploading.promise });
+        const box = await openBox(room);
+        selectedChatMessageToReply.set(message("$one"));
+        await settle();
+
+        await sendFile(box.box, box.target);
+        selectedChatMessageToReply.set(message("$two"));
+        await settle();
+        box.target.querySelector<HTMLButtonElement>('[data-testid="cancelReplyButton"]')?.click();
+        await settle();
+        uploading.reject(new Error("no"));
+        await settle();
+
+        expect(replyShown(box.target)).toBeUndefined();
+    });
+
+    it("lets an unshown reply go once another box of the chat sends without it", async () => {
+        vi.spyOn(console, "error").mockImplementation(() => {});
+        const looking = held<ChatMessage>();
+        const uploading = held<number[]>();
+        drafts.set("!a-0", { id: "!a-0", message: "look at this", replyingToMessageId: "$one" });
+        const room = chat("!a", () => looking.promise);
+        Object.assign(room, { sendFilesWithWords: () => uploading.promise, sendMessage: () => {} });
+        const first = await openBox(room);
+        const second = await openBox(room);
+
+        await sendFile(first.box, first.target);
+        second.target.querySelector<HTMLButtonElement>('[data-testid="sendMessageButton"]')?.click();
+        await settle();
+        uploading.reject(new Error("offline"));
+        looking.resolve(message("$one"));
+        await settle();
+
+        expect(replyShown(first.target)).toBeUndefined();
+        expect(get(selectedChatMessageToReply)).toBeNull();
+    });
+
     it("does not bring back a draft's reply that was looked up only after a send", async () => {
         const looking = held<ChatMessage>();
         drafts.set("!a-0", { id: "!a-0", message: "half a line", replyingToMessageId: "$one" });

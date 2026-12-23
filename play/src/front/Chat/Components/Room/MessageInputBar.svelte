@@ -2,6 +2,10 @@
     // The chats that have a message box right now, one entry per box: there are two for one chat while the layout slides
     // between phone and desktop, and the box that goes must not take the reply from the one that stays.
     const openBoxes: string[] = [];
+
+    // Per chat, one count of everything that touches its reply: a message picked, a send, a box opened. A reply waited
+    // for (a lookup, an upload) is picked again only when the count has not moved since.
+    const replyTouches = new Map<string, number>();
 </script>
 
 <script lang="ts">
@@ -182,7 +186,9 @@
     // - The proximity chat: in this tab's memory only (ComposerDraftStore), tied to the space it was written in,
     //   so clones never share it and it never shows up in a later bubble.
     const draftRoomId = room.id;
+    const touchReply = () => replyTouches.set(draftRoomId, (replyTouches.get(draftRoomId) ?? 0) + 1);
     openBoxes.push(draftRoomId);
+    touchReply();
     // Marks the draft this box saves as it goes
     const boxId = uuid();
     const draftId = `${room.id}-${localUserStore.getChatId() ?? "0"}`;
@@ -233,8 +239,10 @@
     let destroyed = false;
     const selectedChatChatMessageToReplyUnsubscriber = selectedChatMessageToReply.subscribe((chatMessage) => {
         replyMessageId = chatMessage?.id ?? null;
+        if (chatMessage === null) return;
+        touchReply();
         // Also called at once, before the field is drawn: there is nothing to focus yet then
-        if (chatMessage !== null) messageInput?.focus();
+        messageInput?.focus();
     });
 
     /** Picks again the message this chat's draft was replying to. */
@@ -242,6 +250,7 @@
         if (get(selectedChatMessageToReply) !== null) return;
         // Held at once: a box left before the message is found still keeps it in the draft
         replyMessageId = messageId;
+        const asked = replyTouches.get(draftRoomId);
         let found: ChatMessage | undefined;
         try {
             found =
@@ -256,9 +265,8 @@
             // says is not there is let go of.
             if ((error as { errcode?: string } | undefined)?.errcode !== "M_NOT_FOUND") return;
         }
-        // The box may be gone by now (another chat was opened), or another message picked
-        // Something sent meanwhile went without it, and dropped the id held for it: it is not brought back
-        if (destroyed || replyMessageId !== messageId || get(selectedChatMessageToReply) !== null) return;
+        // By now the box may be gone, or the reply touched: another message picked, something sent, the chat reopened
+        if (destroyed || replyTouches.get(draftRoomId) !== asked || get(selectedChatMessageToReply) !== null) return;
         if (found) selectedChatMessageToReply.set(found);
         else replyMessageId = null;
     }
@@ -317,9 +325,11 @@
         // A draft's reply this send goes without: it is this chat's again if nothing goes out
         let unshown: string | undefined;
         if (hasSomethingToSend) {
-            unshown = forgetUnshownReply();
+            unshown = startSend();
             analyticsClient.chatMessageSent(room instanceof ProximityChatRoom ? "proximity" : "matrix");
         }
+
+        const sentAt = replyTouches.get(draftRoomId);
 
         // Set when this send takes the reply before an upload: its text, sent further down, still carries it
         let takenReply: { reply: ChatMessage | undefined } | undefined;
@@ -400,7 +410,7 @@
                     // go in galleryUrls. User's typed text becomes the message body.
                     const messageText = messageToSend.trim();
                     // Nothing goes out: the message stays picked for the next try
-                    if (succeeded.length === 0 && !messageText) giveReplyBack(reply ?? unshown);
+                    if (succeeded.length === 0 && !messageText) giveReplyBack(reply ?? unshown, sentAt);
                     if (succeeded.length === 1 && messageText) {
                         // 1 file + text: merge into one message
                         const first = succeeded[0];
@@ -476,7 +486,8 @@
                         new Map(pendingFiles.map(({ id }) => [id, failure]))
                     );
                     reportUploadFailure(failures, pendingFiles.length);
-                    if (!messageToSend.trim() && isSendDestinationOpen(destination)) giveReplyBack(reply ?? unshown);
+                    if (!messageToSend.trim() && isSendDestinationOpen(destination))
+                        giveReplyBack(reply ?? unshown, sentAt);
                     // Don't return — still send text message below
                 } finally {
                     isUploading = false;
@@ -522,7 +533,7 @@
                             reportUploadFailure([failure], failedFiles.length);
                         }
                     } catch (error: unknown) {
-                        giveReplyBack(reply ?? unshown);
+                        giveReplyBack(reply ?? unshown, sentAt);
                         console.error("Error sending files with words:", error);
                         const failure =
                             error instanceof UploadFailure
@@ -552,7 +563,7 @@
                         filesPreview = [];
                     })
                     .catch((error) => {
-                        giveReplyBack(reply ?? unshown);
+                        giveReplyBack(reply ?? unshown, sentAt);
                         console.error("Error sending files:", error);
                         // The Brick for guests uploads here too: its refusal (too big, turned off) keeps its reason
                         const failure =
@@ -637,24 +648,18 @@
     }
 
     /**
-     * Nothing went: the reply is this box's again, unless another message is picked (one not found yet, given by its id,
-     * is looked up again). When the chat was left meanwhile, it goes back into its draft, beside the words that did not
-     * go. A box of this chat opened since is left alone: what it holds by now never chose this reply.
+     * Nothing went: the reply taken (or still unshown, given by its id) is this chat's again, if nothing has touched the
+     * chat's reply since the send: in this box, or in its draft when the box is gone.
      */
-    function giveReplyBack(reply: ChatMessage | string | undefined) {
-        if (!reply) return;
-        if (destroyed) {
-            if (!openBoxes.includes(draftRoomId)) keepReplyInDraft(typeof reply === "string" ? reply : reply.id);
-        } else if (get(selectedChatMessageToReply) === null) {
-            if (typeof reply !== "string") selectedChatMessageToReply.set(reply);
-            else restoreReply(reply).catch((error) => console.error(error));
-        }
+    function giveReplyBack(reply: ChatMessage | string | undefined, sentAt: number | undefined) {
+        if (!reply || replyTouches.get(draftRoomId) !== sentAt) return;
+        if (destroyed) keepReplyInDraft(typeof reply === "string" ? reply : reply.id);
+        else if (get(selectedChatMessageToReply) !== null) return;
+        else if (typeof reply !== "string") selectedChatMessageToReply.set(reply);
+        else restoreReply(reply).catch((error) => console.error(error));
     }
 
-    /**
-     * Puts the reply into the draft this box saved as it was left. Only that very draft: one saved since (another box of
-     * this chat, in this tab or another) or deleted once sent is left as it is.
-     */
+    /** Puts the reply into the draft this box saved as it was left, unless that was saved over or deleted since. */
     function keepReplyInDraft(messageId: string) {
         if (!keepsDraft) return;
         if (hasSpaceDrafts) {
@@ -667,10 +672,11 @@
     }
 
     /**
-     * A draft's reply not looked up (yet) is held unshown: once something is sent without it, it is over. Returns its id,
-     * for a send that may turn out not to go.
+     * Every send touches the chat's reply, and goes without a draft's reply not looked up (yet): that one is over once
+     * something is sent. Returns its id, for a send that may turn out not to go.
      */
-    function forgetUnshownReply(): string | undefined {
+    function startSend(): string | undefined {
+        touchReply();
         if (get(selectedChatMessageToReply) !== null || replyMessageId === null) return undefined;
         const id = replyMessageId;
         replyMessageId = null;
@@ -918,7 +924,7 @@
         const destination = captureSendDestination(room);
         if (!isSendDestinationOpen(destination)) return;
         analyticsClient.chatMessageSent(room instanceof ProximityChatRoom ? "proximity" : "matrix");
-        forgetUnshownReply();
+        startSend();
         destination.room.sendMessage(url);
         // Only with a mouse: on a phone, focusing the box would open the keyboard after a GIF.
         if (canHover()) messageInput?.focus();
@@ -1138,7 +1144,8 @@
         const destination = captureSendDestination(room);
         const stayId = voiceSessionId;
         clearUploadError();
-        const unshown = forgetUnshownReply();
+        const unshown = startSend();
+        const sentAt = replyTouches.get(draftRoomId);
         isUploading = true;
         sendingVoice = true;
         let reply: ChatMessage | undefined;
@@ -1182,7 +1189,7 @@
             analyticsClient.chatMessageSent(destination.room instanceof ProximityChatRoom ? "proximity" : "matrix");
             return true;
         } catch (error: unknown) {
-            if (isSendDestinationOpen(destination)) giveReplyBack(reply ?? unshown);
+            if (isSendDestinationOpen(destination)) giveReplyBack(reply ?? unshown, sentAt);
             console.error("Error sending a voice note:", error);
             if (
                 destination.room instanceof ProximityChatRoom &&
