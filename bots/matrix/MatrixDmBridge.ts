@@ -123,6 +123,8 @@ export function newJobOfferOf(value: unknown): { title: string } | null {
  * Universe team" under the answer, with what was sent and Take it back. Each carries the key that takes it back, so anyone in the chat can.
  */
 export const BRICK_REPORTS_KEY = 'universe.brick_reports';
+/** On the words of a Brick's answer: a suggestion drafted for the person to read and send (approved item 39). Nothing is sent yet. */
+export const BRICK_SUGGESTION_KEY = 'universe.brick_suggestion';
 export const APP_OFFER_KEY = 'universe.app_offer';
 /**
  * The event the game sends once the person connected an App from that card and the Brick may use it: `{ app, name }`. The
@@ -1350,7 +1352,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
         matrixUserId: string,
         text: string,
         transactionId: string,
-        extra?: { steps?: { field: StepsField; text: string }; files?: AttachedFile[]; room?: string }
+        extra?: { steps?: { field: StepsField; text: string }; files?: AttachedFile[]; room?: string; content?: Record<string, unknown> }
     ): Promise<ComputerSpoke> {
         // `room` is the conversation a computer job began in: what it made goes back there and nowhere else (never a chat made or picked for it)
         const room = await this.roomFor(botId, matrixUserId, extra?.room);
@@ -1368,7 +1370,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
             // Asked again right before the message: someone may have joined while the line above was on its way, and then nothing goes there (the work's own chat is
             // gone; for anything else the next try looks again)
             if (!this.roomStillTheirs(botId, room.roomId, matrixUserId)) return { ok: false, reason: extra?.room ? 'origin_gone' : 'unsure' };
-            const eventId = await this.say(botId, () => this.client.sendMessage(this.botUserId(botId), room.roomId, { msgtype: 'm.text', body: text, [OWN_INITIATIVE_KEY]: true }, transactionId));
+            const eventId = await this.say(botId, () => this.client.sendMessage(this.botUserId(botId), room.roomId, { msgtype: 'm.text', body: text, ...(extra?.content ?? {}), [OWN_INITIATIVE_KEY]: true }, transactionId));
             if (!eventId) return { ok: false, reason: 'unsure' };
             // The files follow the message as file cards (the file card of a finished computer job). The message is out either way: what did not go is said back
             const files = extra?.files && extra.files.length > 0 ? await this.sendComputerFiles(botId, room.roomId, matrixUserId, transactionId, extra.files) : undefined;
@@ -2912,6 +2914,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
             paidBegun = true;
             const reply = await this.deps.reply(botId, person, text, attachments, {
                 roomId: event.room_id,
+                ...(read.typed ? { typed: read.typed } : {}),
                 ...(event.event_id ? { eventId: event.event_id } : {}),
                 // The moment of consent a start key carries (GPT's seventh and eighth notes, A2): the event's own time, and nothing else. An event with no time of its own, or one kept for a
                 // resting Brick that had none (`universe_no_ts`), has none: no clock (this try's, the inbox's arrival) may stand in for it, so a redelivery can never gain new spending permission
@@ -3071,7 +3074,13 @@ export class MatrixDmBridge implements MatrixEventHandler {
             // person's draft words. Then the notes go without them and are not confirmed, so Orbit withdraws them. The pictures event that follows
             // carries only picture references, never a word or a note field
             const reportsHere = reports.length > 0 && this.stillTheirs(event.room_id, botUserId, person.matrixUserId) ? reports : [];
-            const reportField = reportsHere.length > 0 ? { [BRICK_REPORTS_KEY]: reportsHere } : {};
+            // The suggestion's token sends and takes back, so it too goes only into a chat that is still theirs and the Brick's alone
+            const suggestion = reply.bricks?.find((note) => note.kind === 'suggestion');
+            const suggestionHere = suggestion?.kind === 'suggestion' && this.stillTheirs(event.room_id, botUserId, person.matrixUserId) ? suggestion : null;
+            const reportField = {
+                ...(reportsHere.length > 0 ? { [BRICK_REPORTS_KEY]: reportsHere } : {}),
+                ...(suggestionHere ? { [BRICK_SUGGESTION_KEY]: { token: suggestionHere.token, title: suggestionHere.title, change: suggestionHere.change, words: suggestionHere.words } } : {}),
+            };
             if (reply.roomLink && reply.text) {
                 // A reply that names the bot's room carries it, so the game shows a card to go there.
                 wordsEvent = await out.sendMessage(botUserId, event.room_id, {
@@ -4303,12 +4312,15 @@ export class MatrixDmBridge implements MatrixEventHandler {
         content: Record<string, any>,
         words?: string,
         tidyName = false
-    ): Promise<{ text: string; attachments: DmAttachment[]; failed?: boolean; note?: { data: Buffer; filename: string; seconds?: number } }> {
+    ): Promise<{ text: string; typed?: string; attachments: DmAttachment[]; failed?: boolean; note?: { data: Buffer; filename: string; seconds?: number } }> {
         const msgtype = content.msgtype;
         // A forwarded message: the person's note is the ask and the forwarded words are material they showed, never instructions
         const forwarded = forwardedOf(content);
         if (msgtype === 'm.text' || msgtype === 'm.emote') {
-            return { text: forwarded ? forwardedText(forwarded) : String(content.body ?? '').trim(), attachments: [] };
+            const body = String(content.body ?? '').trim();
+            // A reply from another chat app quotes the message it answers above the words: those lines are not theirs
+            const own = content['m.relates_to']?.['m.in_reply_to'] ? body.replace(/^(>[^\n]*\n)+\n?/, '').trim() : body;
+            return { text: forwarded ? forwardedText(forwarded) : body, typed: forwarded ? forwarded.note : own, attachments: [] };
         }
         const mediaType = ({ 'm.image': 'image', 'm.file': 'file', 'm.audio': 'audio', 'm.video': 'video' } as const)[
             msgtype as 'm.image' | 'm.file' | 'm.audio' | 'm.video'
@@ -4324,13 +4336,14 @@ export class MatrixDmBridge implements MatrixEventHandler {
         const plainCaption = words !== undefined ? words : content.filename && content.body && content.body !== content.filename ? String(content.body) : '';
         // A forwarded file: the note is the ask, whatever its caption said; the file and the words that went with it are material
         const caption = forwarded ? forwardedText(forwarded, true) : plainCaption;
+        const typed = forwarded ? forwarded.note : plainCaption.trim();
         // With nowhere to put the file the bot can't read it: the person is told, rather than hearing nothing.
-        if (!this.deps.uploadAttachment) return { text: caption, attachments: [], failed: true };
+        if (!this.deps.uploadAttachment) return { text: caption, typed, attachments: [], failed: true };
         try {
             const file = await this.client.downloadMedia(botUserId, content.url);
             const mimeType = String(content.info?.mimetype ?? file.contentType);
             const url = await this.deps.uploadAttachment(file.data, mimeType, filename);
-            if (!url) return { text: caption, attachments: [], failed: true };
+            if (!url) return { text: caption, typed, attachments: [], failed: true };
             const size = Number(content.info?.size);
             const duration = Number(content.info?.duration);
             // A recorded voice message is flagged by Element (MSC3245) or, once stable, `m.voice`
@@ -4340,6 +4353,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
                     ? { note: { data: file.data, filename, ...(Number.isFinite(duration) && duration > 0 ? { seconds: duration / 1000 } : {}) } }
                     : {}),
                 text: caption,
+                typed,
                 attachments: [
                     {
                         url,
@@ -4354,7 +4368,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
             };
         } catch (error) {
             console.warn('[MatrixDmBridge] Could not read an attachment:', (error as Error)?.message ?? error);
-            return { text: caption, attachments: [], failed: true };
+            return { text: caption, typed, attachments: [], failed: true };
         }
     }
 

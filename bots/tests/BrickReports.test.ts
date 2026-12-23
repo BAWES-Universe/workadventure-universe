@@ -85,7 +85,7 @@ describe('The send_to_universe_team tool', () => {
         expect(tool.function.description).toContain('The note holds no words');
         const parameters = tool.function.parameters as { required: string[]; properties: Record<string, unknown> };
         expect(parameters.required).toEqual(['kind', 'area', 'effect']);
-        expect(Object.keys(parameters.properties).sort()).toEqual(['app', 'area', 'effect', 'kind', 'lookup', 'reason', 'step', 'words']);
+        expect(Object.keys(parameters.properties).sort()).toEqual(['app', 'area', 'effect', 'kind', 'lookup', 'reason', 'step', 'suggestion', 'words']);
     });
 
     it('a check that told the same thing again is one closed note about Checks and goals: no step, no words, whatever else the model said (mock "tell once", frame 6)', async () => {
@@ -174,7 +174,7 @@ describe('The send_to_universe_team tool', () => {
     });
 
     it('with no step, how it failed comes from the kind', async () => {
-        for (const [kind, failure] of [['cant_do', 'missing_ability'], ['friction', 'corrected'], ['idea', 'idea']] as const) {
+        for (const [kind, failure] of [['cant_do', 'missing_ability'], ['friction', 'corrected']] as const) {
             const ctx = context();
             await runReportTool({ kind, area: 'chat', effect: 'slowed' }, ctx);
             expect(sentOf(ctx)).toMatchObject({ operation: 'none', failure });
@@ -259,10 +259,10 @@ describe('The send_to_universe_team tool', () => {
             expect(sentOf(beside)).toMatchObject({ operation: 'app:linear', failure: 'not_allowed' });
         });
 
-        it('ideas, friction and repeated alerts are never about an App; two Apps\' notes are two notes', async () => {
-            const idea = withApps([app()]);
-            await runReportTool({ ...aboutLinear, kind: 'idea', effect: 'idea' }, idea);
-            expect(sentOf(idea)).toMatchObject({ operation: 'none', failure: 'idea' });
+        it('friction and repeated alerts are never about an App; two Apps\' notes are two notes', async () => {
+            const friction = withApps([app()]);
+            await runReportTool({ ...aboutLinear, kind: 'friction', effect: 'slowed' }, friction);
+            expect(sentOf(friction)).toMatchObject({ operation: 'none', failure: 'corrected' });
             const repeated = withApps([app()]);
             await runReportTool({ ...aboutLinear, reason: 'repeated_alert' }, repeated);
             expect(sentOf(repeated)).toMatchObject({ failure: 'repeated', area: 'tasks' });
@@ -375,7 +375,7 @@ describe('The send_to_universe_team tool', () => {
         await runReportTool(args, refused);
         expect(refused.admin.sendBrickReport).toHaveBeenCalledTimes(1);
         // Two notes that did not go fill the reply: a third is not sent
-        await runReportTool({ kind: 'idea', area: 'chat', effect: 'idea' }, refused);
+        await runReportTool({ kind: 'friction', area: 'chat', effect: 'slowed' }, refused);
         expect(await runReportTool({ kind: 'cant_do', area: 'voice', effect: 'stopped' }, refused)).toMatchObject({ note: expect.stringContaining('Enough notes') });
         expect(refused.admin.sendBrickReport).toHaveBeenCalledTimes(2);
     });
@@ -383,11 +383,11 @@ describe('The send_to_universe_team tool', () => {
     it('two notes that fail side by side are both remembered: neither is sent again, and both count (CodeRabbit)', async () => {
         const ctx = context();
         ctx.admin.sendBrickReport.mockResolvedValue({ sent: false, reason: 'refused' });
-        const idea = { kind: 'idea', area: 'chat', effect: 'idea' };
+        const friction = { kind: 'friction', area: 'chat', effect: 'slowed' };
         const cantDo = { kind: 'cant_do', area: 'voice', effect: 'stopped' };
-        await Promise.all([runReportTool(idea, ctx), runReportTool(cantDo, ctx)]);
+        await Promise.all([runReportTool(friction, ctx), runReportTool(cantDo, ctx)]);
         expect(ctx.admin.sendBrickReport).toHaveBeenCalledTimes(2);
-        await runReportTool(idea, ctx);
+        await runReportTool(friction, ctx);
         await runReportTool(cantDo, ctx);
         expect(ctx.admin.sendBrickReport).toHaveBeenCalledTimes(2);
         expect(await runReportTool({ kind: 'friction', area: 'memory', effect: 'slowed' }, ctx)).toMatchObject({ note: expect.stringContaining('Enough notes') });
@@ -543,7 +543,7 @@ describe('The send_to_universe_team tool', () => {
         await runReportTool(args, ctx);
         expect(await runReportTool(args, ctx)).toMatchObject({ sent: true, note: expect.stringContaining('Already sent') });
         ctx.admin.sendBrickReport.mockResolvedValueOnce(kept({ id: 'note-2' }));
-        await runReportTool({ kind: 'idea', area: 'chat', effect: 'idea' }, ctx);
+        await runReportTool({ kind: 'friction', area: 'chat', effect: 'slowed' }, ctx);
         expect(await runReportTool({ kind: 'cant_do', area: 'voice', effect: 'stopped' }, ctx)).toMatchObject({ sent: false, note: expect.stringContaining('Enough notes') });
         expect(ctx.admin.sendBrickReport).toHaveBeenCalledTimes(2);
     });
