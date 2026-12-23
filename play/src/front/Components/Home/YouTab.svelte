@@ -358,6 +358,7 @@
                 icon={IconEye}
                 title={words.whoSeesYou()}
                 hint={glance ? words.seenBy[glance.shareRoom]() : ""}
+                under
                 testId="youSharing"
                 on:click={() => openOrbitPage("/admin/sharing")}
             />

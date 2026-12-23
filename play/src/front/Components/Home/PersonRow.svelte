@@ -124,16 +124,6 @@
     :global(.uh) .uh-row {
         gap: 4px;
     }
-    :global(.uh) .uh-who {
-        display: flex;
-        flex: 1 1 auto;
-        align-items: center;
-        gap: 12px;
-        min-width: 0;
-        min-height: 44px;
-        padding-inline-end: 4px;
-        border-radius: 12px;
-    }
     .asked {
         flex: none;
         padding: 0 10px;

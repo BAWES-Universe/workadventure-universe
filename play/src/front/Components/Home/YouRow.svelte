@@ -6,13 +6,18 @@
     export let icon: ComponentType;
     export let title: string;
     export let hint = "";
+    /** The hint stands under the title: for one too long to share the line with it. */
+    export let under = false;
     export let testId: string;
 </script>
 
 <button type="button" class="uh-row k" data-testid={testId} on:click>
     <span class="icon" aria-hidden="true"><svelte:component this={icon} font-size="22" /></span>
-    <span class="uh-grow uh-t1">{title}</span>
-    {#if hint}<span class="uh-mut hint">{hint}</span>{/if}
+    <span class="uh-grow">
+        <span class="uh-t1">{title}</span>
+        {#if hint && under}<span class="uh-t2">{hint}</span>{/if}
+    </span>
+    {#if hint && !under}<span class="uh-mut hint">{hint}</span>{/if}
     <IconChevronRight font-size="18" class="rtl:-scale-x-100" aria-hidden="true" />
 </button>
 
