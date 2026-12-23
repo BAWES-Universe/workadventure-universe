@@ -1216,6 +1216,77 @@ describe("the Apps pages (#2001)", () => {
             expect(byId("appPageUse")).toBeNull();
         });
 
+        it("does not show what the old key's pages did while a replaced key is being read", async () => {
+            await open();
+            expect(byId("appPageUse")).not.toBeNull();
+            game.getAppPages.mockImplementation(() => new Promise(() => {}));
+            keySaves.update((count) => count + 1);
+            await settle();
+            expect(byId("appPageUse")).toBeNull();
+            expect(byId("appPageStop")).toBeNull();
+        });
+
+        it("names no old page on the Disconnect sheet while a replaced key is being read", async () => {
+            await open();
+            game.getAppPages.mockImplementation(() => new Promise(() => {}));
+            keySaves.update((count) => count + 1);
+            await settle();
+            await click("appDisconnect");
+            const sheet = words(byId("appDisconnectSheet"));
+            expect(sheet).toContain("Your Bricks and your 2 pages stop using it at once.");
+            expect(sheet).not.toContain("Cookie box");
+        });
+
+        it("sends the person to their other Apps when the page is gone and they have left", async () => {
+            let fail: (error: Error) => void = () => {};
+            game.stopAppPage.mockImplementation(
+                () =>
+                    new Promise((_resolve, reject) => {
+                        fail = reject;
+                    })
+            );
+            await open();
+            await click("appPageStop", 0);
+            page?.$destroy();
+            page = undefined;
+            game.getAppPages.mockResolvedValue({ pages: [] });
+            fail(new Error("lost"));
+            await settle();
+            expect(game.warn).toHaveBeenCalledWith(
+                "Couldn't confirm the page “Cookie box” stopped. It may use another App now, so check your other Apps."
+            );
+        });
+
+        it("names the page when a Stop fails after the person left the screen", async () => {
+            let fail: (error: Error) => void = () => {};
+            game.stopAppPage.mockImplementation(
+                () =>
+                    new Promise((_resolve, reject) => {
+                        fail = reject;
+                    })
+            );
+            await open();
+            await click("appPageStop", 0);
+            page?.$destroy();
+            page = undefined;
+            fail(new Error("lost"));
+            await settle();
+            expect(game.warn).toHaveBeenCalledWith(
+                "Couldn't confirm the page “Cookie box” stopped. Open Tap to check."
+            );
+        });
+
+        it("does not say a refused key still works", async () => {
+            game.getMyApp.mockResolvedValue(
+                appPage({ app: { ...tap, reconnectRequired: true, signInLostAt: new Date().toISOString() } })
+            );
+            await open();
+            await click("appDisconnect");
+            const sheet = words(byId("appDisconnectSheet"));
+            expect(sheet).toContain("Disconnect doesn't switch your key off at Tap.");
+            expect(sheet).not.toContain("Your key still works");
+        });
+
         it("neither claims nor rules out an open checkout when the pages of a key could not be read", async () => {
             game.getMyApp.mockResolvedValue(appPage({ app: { ...tap, pages: 0 } }));
             game.getAppPages.mockRejectedValue(new Error("down"));
@@ -1545,6 +1616,26 @@ describe("the Apps pages (#2001)", () => {
             servers([]);
             await settle();
             expect(game.getMcpServerTools).not.toHaveBeenCalled();
+        });
+
+        it("does not leave the screen the person moved to when a Disconnect answers late", async () => {
+            let done: () => void = () => {};
+            game.disconnectMyApp.mockImplementation(
+                () =>
+                    new Promise<void>((resolve) => {
+                        done = resolve;
+                    })
+            );
+            const onBack = vi.fn();
+            page = new AppPage({ target, props: { appId: "tavily", onBack } });
+            await settle();
+            await click("appDisconnect");
+            await click("appDisconnectSheet-confirm");
+            page.$destroy();
+            page = undefined;
+            done();
+            await settle();
+            expect(onBack).not.toHaveBeenCalled();
         });
 
         it("asks before it disconnects", async () => {

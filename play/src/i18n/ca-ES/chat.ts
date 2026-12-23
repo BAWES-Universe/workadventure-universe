@@ -49,8 +49,12 @@ const chat: DeepPartial<Translation["chat"]> = {
                 notTaking: "No accepta pagaments. Substitueix la clau o demana al teu Brick que la torni a configurar",
                 stopUnconfirmed:
                     "No s'ha pogut confirmar que la pàgina s'ha aturat. Prem Torna-ho a provar per comprovar-ho.",
+                stopUnconfirmedLeft:
+                    "No s'ha pogut confirmar que la pàgina «{page}» s'ha aturat. Obre {app} per comprovar-ho.",
                 stopGone:
                     "No s'ha pogut confirmar que la pàgina s'ha aturat. Potser ara fa servir una altra App, així que revisa les altres Apps.",
+                stopGoneLeft:
+                    "No s'ha pogut confirmar que la pàgina «{page}» s'ha aturat. Potser ara fa servir una altra App, així que revisa les altres Apps.",
                 waitsForPublish: "Els visitants podran pagar quan la publiquis",
                 stop: "Atura",
                 note: "Una pàgina mai no té la teva clau. El seu botó Paga ho demana a Universe, i Universe obre el pagament de {app} només per a aquella venda. Després d'aturar-la, en prémer Paga apareix «Pagaments no disponibles».",
@@ -67,6 +71,8 @@ const chat: DeepPartial<Translation["chat"]> = {
                     "Si algú ja té un pagament obert a {app}, encara es pot completar. Universe no el podrà confirmar un cop desconnectada, així que revisa-ho a {app}.",
                 disconnectKey:
                     "La teva clau continua funcionant a {app}. Esborra-la també allà si ja no la necessites.",
+                disconnectKeyStopped:
+                    "Desconnectar no desactiva la teva clau a {app}. Elimina-la allà si ja no la necessites.",
                 disconnectFoot: "Els teus Bricks i pàgines deixen de fer-la servir a l'instant.",
                 namedPage: "la pàgina {page}",
                 pagesCount: "les teves {count} pàgines",

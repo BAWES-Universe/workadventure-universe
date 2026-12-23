@@ -48,7 +48,9 @@ const chat: DeepPartial<Translation["chat"]> = {
                 stopped: "已停止。在那里点按支付会显示“暂时无法支付”",
                 notTaking: "不接受付款。请更换密钥，或让你的 Brick 重新设置",
                 stopUnconfirmed: "无法确认页面已停止。请点按“重试”进行检查。",
+                stopUnconfirmedLeft: "无法确认页面“{page}”已停止。请打开 {app} 查看。",
                 stopGone: "无法确认页面已停止。它现在可能在使用另一个 App，请检查你的其他 Apps。",
+                stopGoneLeft: "无法确认页面“{page}”已停止。它现在可能使用了其他 App，请查看你的其他 App。",
                 waitsForPublish: "发布后访客即可付款",
                 stop: "停止",
                 note: "页面从不持有你的密钥。它的支付按钮向 Universe 发出请求，Universe 只为这一笔交易打开 {app} 结账页面。停止后，点按支付会显示“暂时无法支付”。",
@@ -62,6 +64,7 @@ const chat: DeepPartial<Translation["chat"]> = {
                 disconnectOpenMaybe:
                     "如果有人已经在 {app} 打开了结账，它仍可能完成。断开连接后 Universe 无法确认，请到 {app} 查看。",
                 disconnectKey: "你的密钥在 {app} 仍然有效。如果不再需要，也请在那里删除。",
+                disconnectKeyStopped: "断开连接不会停用你在 {app} 的密钥。如果不再需要，请到那里删除。",
                 disconnectFoot: "你的 Bricks 和页面会立即停止使用它。",
                 namedPage: "“{page}”页面",
                 pagesCount: "你的 {count} 个页面",

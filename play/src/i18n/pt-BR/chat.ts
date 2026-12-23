@@ -520,8 +520,12 @@ const chat: DeepPartial<Translation["chat"]> = {
                     "Não está aceitando pagamentos. Troque a chave ou peça ao seu Brick para configurá-la de novo",
                 stopUnconfirmed:
                     "Não foi possível confirmar que a página parou. Toque em Tentar novamente para verificar.",
+                stopUnconfirmedLeft:
+                    "Não foi possível confirmar que a página “{page}” parou. Abra o {app} para verificar.",
                 stopGone:
                     "Não foi possível confirmar que a página parou. Ela pode estar usando outro App agora, então confira seus outros Apps.",
+                stopGoneLeft:
+                    "Não foi possível confirmar que a página “{page}” parou. Talvez ela use outro App agora, então confira seus outros Apps.",
                 waitsForPublish: "Os visitantes poderão pagar depois que você publicar",
                 stop: "Parar",
                 note: "Uma página nunca guarda sua chave. O botão Pagar dela pede ao Universe, e o Universe abre o checkout do {app} só para aquela venda. Depois de parar, tocar em Pagar mostra “Pagamentos indisponíveis”.",
@@ -537,6 +541,8 @@ const chat: DeepPartial<Translation["chat"]> = {
                 disconnectOpenMaybe:
                     "Se alguém já abriu um pagamento no {app}, ele ainda pode ser concluído. O Universe não consegue confirmar depois de desconectar, então confira no {app}.",
                 disconnectKey: "Sua chave continua funcionando no {app}. Apague-a lá também se não precisar mais dela.",
+                disconnectKeyStopped:
+                    "Desconectar não desativa sua chave no {app}. Exclua-a lá se não precisar mais dela.",
                 disconnectFoot: "Seus Bricks e páginas param de usar na hora.",
                 namedPage: "a página {page}",
                 pagesCount: "suas {count} páginas",

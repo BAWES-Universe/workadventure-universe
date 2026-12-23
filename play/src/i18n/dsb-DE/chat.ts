@@ -209,8 +209,12 @@ const chat: DeepPartial<Translation["chat"]> = {
                 notTaking: "Njepśiwzejo płaśenja. Wuměń kluc abo popšos swójogo Brick, aby ju znowego zarědował",
                 stopUnconfirmed:
                     "Njejo se dało wobkšuśiś, až bok jo zastajony. Pótłoc na „Hyšći raz wopytaś“, aby pśekontrolěrował.",
+                stopUnconfirmedLeft:
+                    "Njejo se dało wobkšuśiś, až bok „{page}“ jo zastajony. Wócyń {app}, aby pśekontrolěrował.",
                 stopGone:
                     "Njejo se dało wobkšuśiś, až bok jo zastajony. Snaź něnto drugu App wužywa, togodla pśeglědaj swóje druge Apps.",
+                stopGoneLeft:
+                    "Njejo se dało wobkšuśiś, až bok „{page}“ jo zastajony. Snaź něnto drugu App wužywa, togodla pśeglědaj swóje druge Apps.",
                 waitsForPublish: "Woglědarje mógu płaśiś, za tym až sy ju wózjawił",
                 stop: "Zastajiś",
                 note: "Bok nigda njama twój kluc. Jeje tłocašk Płaśiś se Universe pšaša, a Universe wócynja płaśenje {app} jano za to jadno pśedawanje. Pó zastajenju pokazujo pótłocenje na Płaśiś „Płaśenja njejsu k dispoziciji“.",
@@ -227,6 +231,8 @@ const chat: DeepPartial<Translation["chat"]> = {
                     "Jolic jo něchten južo płaśenje pla {app} wócynił, móžo se hyšći radźiś. Pó źělenju njamóžo Universe jo wobkšuśiś, togodla pśeglědaj pla {app}.",
                 disconnectKey:
                     "Twój kluc pla {app} hyšći funkcioněrujo. Wulašuj jen teke tam, jolic jen wěcej njetrjebaš.",
+                disconnectKeyStopped:
+                    "Źělenje njewótšaltujo twój kluc pla {app}. Wulašuj jen tam, jolic jen wěcej njetrjebaš.",
                 disconnectFoot: "Twóje Bricks a boki ju ned wěcej njewužywaju.",
                 namedPage: "bok {page}",
                 pagesCount: "twóje boki ({count})",

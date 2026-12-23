@@ -208,8 +208,12 @@ const chat: DeepPartial<Translation["chat"]> = {
                 notTaking: "Njepřijimuje płaćenja. Wuměń kluč abo poproš swój Brick, zo by ju znowa zarjadował",
                 stopUnconfirmed:
                     "Njeda so wobkrućić, zo je strona zastajena. Klikńće na „Hišće raz spytać“, zo byšće přepruwował.",
+                stopUnconfirmedLeft:
+                    "Njeda so wobkrućić, zo je strona „{page}“ zastajena. Wočiń {app}, zo by přepruwował.",
                 stopGone:
                     "Njeda so wobkrućić, zo je strona zastajena. Snano nětko druhu App wužiwa, tohodla přepruwuj swoje druhe Apps.",
+                stopGoneLeft:
+                    "Njeda so wobkrućić, zo je strona „{page}“ zastajena. Snano wužiwa nětko druhu App, tohodla přepruwuj swoje druhe Apps.",
                 waitsForPublish: "Wopytowarjo móža płaćić, po tym zo sy ju wozjewił",
                 stop: "Zastajić",
                 note: "Strona nihdy twój kluč nima. Jeje tłóčatko Płaćić so Universe praša, a Universe wočinja płaćenje {app} jenož za to jedne předawanje. Po zastajenju pokazuje kliknjenje na Płaćić „Płaćenja k dispoziciji njejsu“.",
@@ -225,6 +229,8 @@ const chat: DeepPartial<Translation["chat"]> = {
                 disconnectOpenMaybe:
                     "Jeli je něchtó hižo płaćenje pola {app} wočinił, móže so hišće poradźić. Po dźělenju njemóže Universe je wobkrućić, tohodla přepruwuj pola {app}.",
                 disconnectKey: "Twój kluč pola {app} hišće funguje. Zhašej jón tež tam, jeli jón wjace njetrjebaš.",
+                disconnectKeyStopped:
+                    "Dźělenje njewotšaltuje twój kluč pola {app}. Zhašej jón tam, jeli jón hižo njetrjebaš.",
                 disconnectFoot: "Twoje Bricks a strony ju hnydom wjace njewužiwaja.",
                 namedPage: "strona {page}",
                 pagesCount: "twoje strony ({count})",

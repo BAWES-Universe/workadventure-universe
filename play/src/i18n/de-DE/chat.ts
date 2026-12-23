@@ -278,8 +278,12 @@ const chat: DeepPartial<Translation["chat"]> = {
                     "Nimmt keine Zahlungen an. Ersetze den Schlüssel oder bitte deinen Brick, sie neu einzurichten",
                 stopUnconfirmed:
                     "Es ließ sich nicht bestätigen, dass die Seite gestoppt ist. Tippe zum Prüfen auf „Erneut versuchen“.",
+                stopUnconfirmedLeft:
+                    "Es ließ sich nicht bestätigen, dass die Seite „{page}“ gestoppt ist. Öffne {app} zum Prüfen.",
                 stopGone:
                     "Es ließ sich nicht bestätigen, dass die Seite gestoppt ist. Vielleicht nutzt sie jetzt eine andere App, prüfe also deine anderen Apps.",
+                stopGoneLeft:
+                    "Es ließ sich nicht bestätigen, dass die Seite „{page}“ gestoppt ist. Vielleicht nutzt sie jetzt eine andere App, prüfe also deine anderen Apps.",
                 waitsForPublish: "Besucher können bezahlen, nachdem du sie veröffentlicht hast",
                 stop: "Stoppen",
                 note: "Eine Seite hat nie deinen Schlüssel. Ihr Bezahlen-Knopf fragt Universe, und Universe öffnet die {app}-Kasse für genau diesen Verkauf. Nach dem Stoppen zeigt ein Tippen auf Bezahlen „Zahlungen nicht verfügbar“.",
@@ -296,6 +300,8 @@ const chat: DeepPartial<Translation["chat"]> = {
                     "Falls schon jemand eine Zahlung bei {app} geöffnet hat, kann sie noch durchgehen. Universe kann sie nach dem Trennen nicht bestätigen, prüfe also bei {app}.",
                 disconnectKey:
                     "Dein Schlüssel funktioniert bei {app} weiterhin. Lösche ihn dort auch, wenn du ihn nicht mehr brauchst.",
+                disconnectKeyStopped:
+                    "Durch das Trennen wird dein Schlüssel bei {app} nicht abgeschaltet. Lösche ihn dort, wenn du ihn nicht mehr brauchst.",
                 disconnectFoot: "Deine Bricks und Seiten nutzen sie sofort nicht mehr.",
                 namedPage: "die Seite {page}",
                 pagesCount: "deine {count} Seiten",

@@ -72,6 +72,8 @@
     let page: MyAppPage | undefined;
     let loadFailed = false;
     let busy = false;
+    // The person went back: a change still on its way can only speak over another screen
+    let left = false;
     // The sheet that is open over the page: lending, changing a lend, taking one back, disconnecting
     let sheet:
         | { kind: "lend" }
@@ -155,6 +157,21 @@
             pageUsesFailed = true;
         }
     }
+    // A key was saved (a replacement, from the form this page opened): the end and the mode shown under the name are read again
+    let savesSeen = $keySaves;
+    $: if ($keySaves !== savesSeen) {
+        savesSeen = $keySaves;
+        readAfterNewKey();
+    }
+
+    // Kept above the lines worked out from the list: Svelte does not run an earlier one again for what this clears
+    function readAfterNewKey() {
+        // What the list said about each page was about the old key
+        pageUses = undefined;
+        pageUsesFailed = false;
+        load().catch((error) => console.error(error));
+    }
+
     $: activePages = (pageUses ?? []).filter((one) => one.active);
     // Until the pages are read, or when the latest reading failed, the app's own count says how many are live and no old
     // titles are named
@@ -173,6 +190,10 @@
     async function stopPage(jobId: string) {
         if (busy) return;
         busy = true;
+        const stopping = {
+            page: pageUses?.find((one) => one.id === jobId)?.title ?? "",
+            app: page?.app.name ?? "",
+        };
         try {
             let failed = false;
             try {
@@ -193,7 +214,13 @@
             // With no fresh list nobody can say either way. A page gone from a fresh one may have been moved to another app,
             // where it still takes payments
             const row = pageUses?.find((one) => one.id === jobId);
-            if (loadFailed || pageUsesFailed) warningMessageStore.addWarningMessage(text.pages.stopUnconfirmed());
+            // Left this screen meanwhile: the warning lands over another one, so it names the page and where to look
+            if (left) {
+                if (loadFailed || pageUsesFailed || row?.active)
+                    warningMessageStore.addWarningMessage(text.pages.stopUnconfirmedLeft(stopping));
+                else if (!row) warningMessageStore.addWarningMessage(text.pages.stopGoneLeft({ page: stopping.page }));
+            } else if (loadFailed || pageUsesFailed)
+                warningMessageStore.addWarningMessage(text.pages.stopUnconfirmed());
             else if (!row) warningMessageStore.addWarningMessage(text.pages.stopGone());
             else if (row.active) warningMessageStore.addWarningMessage(text.workFailed());
         } finally {
@@ -251,7 +278,17 @@
             ...(hadPages ? [{ text: text.pages.disconnectOpen({ app: of.name }), bold: [] }] : []),
             // With no page known and the list unread, an open checkout is neither claimed nor ruled out
             ...(saysKey && !hadPages ? [{ text: text.pages.disconnectOpenMaybe({ app: of.name }), bold: [] }] : []),
-            ...(saysKey ? [{ text: text.pages.disconnectKey({ app: of.name }), bold: [] }] : []),
+            // A key the app already refused is not said to work
+            ...(saysKey
+                ? [
+                      {
+                          text: of.reconnectRequired
+                              ? text.pages.disconnectKeyStopped({ app: of.name })
+                              : text.pages.disconnectKey({ app: of.name }),
+                          bold: [],
+                      },
+                  ]
+                : []),
         ];
         if (count === 0) {
             return [{ text: who ?? text.directory.disconnectNoOne({ app: of.name }), bold: [] }, ...after];
@@ -305,13 +342,6 @@
         }
     }
 
-    // A key was saved (a replacement, from the form this page opened): the end and the mode shown under the name are read again
-    let savesSeen = $keySaves;
-    $: if ($keySaves !== savesSeen) {
-        savesSeen = $keySaves;
-        load().catch((error) => console.error(error));
-    }
-
     const letUse = (botId: string) => change(() => botApiService.letBrickUseApp(appId, botId));
 
     /** A Brick picked in the Add a Brick sheet: only that sheet is closed, never one opened while Orbit was answering */
@@ -354,7 +384,8 @@
     async function disconnect() {
         if (busy) return;
         sheet = undefined;
-        if (await change(() => botApiService.disconnectMyApp(appId))) onBack();
+        // Not once the person has left: going back then would close the screen they moved to
+        if ((await change(() => botApiService.disconnectMyApp(appId))) && !left) onBack();
     }
 
     let openingKey = false;
@@ -489,6 +520,7 @@
         window.addEventListener("focus", cameBack);
     });
     onDestroy(() => window.removeEventListener("focus", cameBack));
+    onDestroy(() => (left = true));
 </script>
 
 {#if brickScreen && app}

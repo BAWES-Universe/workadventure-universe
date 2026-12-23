@@ -298,8 +298,12 @@ const chat: DeepPartial<Translation["chat"]> = {
                     "Neemt geen betalingen aan. Vervang de sleutel of vraag je Brick om haar opnieuw in te stellen",
                 stopUnconfirmed:
                     "Kon niet bevestigen dat de pagina is gestopt. Tik op Opnieuw proberen om te controleren.",
+                stopUnconfirmedLeft:
+                    "Kon niet bevestigen dat de pagina “{page}” is gestopt. Open {app} om te controleren.",
                 stopGone:
                     "Kon niet bevestigen dat de pagina is gestopt. Misschien gebruikt ze nu een andere App, controleer dus je andere Apps.",
+                stopGoneLeft:
+                    "Kon niet bevestigen dat de pagina “{page}” is gestopt. Misschien gebruikt ze nu een andere App, controleer dus je andere Apps.",
                 waitsForPublish: "Bezoekers kunnen betalen nadat je haar publiceert",
                 stop: "Stoppen",
                 note: "Een pagina heeft nooit je sleutel. De knop Betalen vraagt het aan Universe, en Universe opent de {app}-betaling alleen voor die ene verkoop. Na Stoppen toont tikken op Betalen “Betalingen niet beschikbaar”.",
@@ -316,6 +320,8 @@ const chat: DeepPartial<Translation["chat"]> = {
                     "Als iemand al een betaling bij {app} heeft geopend, kan die nog doorgaan. Universe kan die na het ontkoppelen niet bevestigen, controleer dus bij {app}.",
                 disconnectKey:
                     "Je sleutel werkt nog bij {app}. Verwijder hem daar ook als je hem niet meer nodig hebt.",
+                disconnectKeyStopped:
+                    "Ontkoppelen schakelt je sleutel bij {app} niet uit. Verwijder hem daar als je hem niet meer nodig hebt.",
                 disconnectFoot: "Je Bricks en pagina's gebruiken het meteen niet meer.",
                 namedPage: "de pagina {page}",
                 pagesCount: "je {count} pagina's",

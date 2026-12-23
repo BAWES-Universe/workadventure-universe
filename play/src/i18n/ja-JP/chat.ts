@@ -352,8 +352,12 @@ const chat: DeepPartial<Translation["chat"]> = {
                 stopped: "停止済み。ここで「支払う」を押すと「お支払いは利用できません」と表示されます",
                 notTaking: "支払いを受け付けていません。キーを入れ替えるか、Brickにもう一度設定を頼んでください",
                 stopUnconfirmed: "ページが停止したことを確認できませんでした。「再試行」を押して確認してください。",
+                stopUnconfirmedLeft:
+                    "ページ「{page}」が停止したことを確認できませんでした。{app}を開いて確認してください。",
                 stopGone:
                     "ページが停止したことを確認できませんでした。別のAppを使っている可能性があるので、他のAppsを確認してください。",
+                stopGoneLeft:
+                    "ページ「{page}」が停止したことを確認できませんでした。現在は別のAppを使っている可能性があるため、他のAppを確認してください。",
                 waitsForPublish: "公開すると訪問者が支払えるようになります",
                 stop: "停止",
                 note: "ページがあなたのキーを持つことはありません。「支払う」ボタンはUniverseに依頼し、Universeがその1件の販売だけのために{app}の決済画面を開きます。停止後に「支払う」を押すと「お支払いは利用できません」と表示されます。",
@@ -369,6 +373,8 @@ const chat: DeepPartial<Translation["chat"]> = {
                 disconnectOpenMaybe:
                     "{app}で誰かがすでに決済を開いている場合、完了する可能性があります。接続を解除するとUniverseでは確認できないため、{app}で確認してください。",
                 disconnectKey: "キーは{app}で引き続き有効です。不要な場合は{app}でも削除してください。",
+                disconnectKeyStopped:
+                    "接続を解除しても、{app}側のキーは無効になりません。不要になった場合は{app}で削除してください。",
                 disconnectFoot: "あなたのBricksとページは、すぐに使えなくなります。",
                 namedPage: "「{page}」ページ",
                 pagesCount: "あなたの{count}ページ",
