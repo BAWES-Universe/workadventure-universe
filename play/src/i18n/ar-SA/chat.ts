@@ -777,10 +777,8 @@ const chat: DeepPartial<Translation["chat"]> = {
             sharedLent: "{count} بمفتاح مُعار",
             sharedOwn: "{count} بمفتاحك",
             sharedSeparator: "، و",
-            sharedAllAllowance:
-                "{count} {{ردود|ردّ|ردّان|ردود|ردًا|ردّ}} في آخر 30 يومًا، من رصيدك بالكامل",
-            sharedAllLent:
-                "{count} {{ردود|ردّ|ردّان|ردود|ردًا|ردّ}} في آخر 30 يومًا، بمفتاح مُعار بالكامل",
+            sharedAllAllowance: "{count} {{ردود|ردّ|ردّان|ردود|ردًا|ردّ}} في آخر 30 يومًا، من رصيدك بالكامل",
+            sharedAllLent: "{count} {{ردود|ردّ|ردّان|ردود|ردًا|ردّ}} في آخر 30 يومًا، بمفتاح مُعار بالكامل",
             sharedAllOwn: "{count} {{ردود|ردّ|ردّان|ردود|ردًا|ردّ}} في آخر 30 يومًا، بمفتاحك بالكامل",
         },
         // The card that asks before a paid start (the 17 Dec mock): a job of theirs is on record, so the new one waits for a tap or a typed yes
