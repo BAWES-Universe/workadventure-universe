@@ -485,7 +485,8 @@ export interface AppOffer {
 const APP_ASK_MAX = 200;
 const APP_NAME_MAX = 60;
 const APP_OTHER_MAX = 80;
-const APP_HOST_MAX = 120;
+// The longest a host and its port can be: an address is shown whole or it could read as another one
+const APP_HOST_MAX = 260;
 
 /** The App offer a bot's message carries; undefined for anyone else's message or one that lacks a part. */
 export function readAppOffer(

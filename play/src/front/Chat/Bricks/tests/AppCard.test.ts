@@ -87,6 +87,11 @@ describe("the card", () => {
         expect(brickAppCard(own(false), LL()).question?.choices[0].line).toBe(
             "⚠ This address isn't secure. No Universe fee. Attio may charge you. Connects to mcp.attio.com"
         );
+        // A long address is shown whole: a cut one could read as another
+        const long = `${"a".repeat(63)}.${"b".repeat(63)}.${"c".repeat(63)}.example.com:8443`;
+        expect(readAppOffer(BRICK, content({ ...raw, ownSignIn: { host: long, secure: true } }))?.ownSignIn?.host).toBe(
+            long
+        );
         // Not said to be secure is not secure; no address is no line about one
         expect(readAppOffer(BRICK, content({ ...raw, ownSignIn: { host: "mcp.attio.com" } }))?.ownSignIn?.secure).toBe(
             false

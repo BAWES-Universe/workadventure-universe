@@ -492,6 +492,7 @@
         line-height: 1.4;
         text-align: center;
         color: rgba(244, 242, 250, 0.6);
+        overflow-wrap: anywhere;
     }
     .dp-unsafe {
         color: #f0c97a;
