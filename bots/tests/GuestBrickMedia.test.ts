@@ -384,7 +384,13 @@ describe('POST /api/guest-brick/reply with files and notes, and the delivery', (
     it('says what the Brick for guests takes now', async () => {
         guestBrick.canTake.mockResolvedValueOnce({ files: true, notes: false });
         const response = await fetch(`${base}/api/guest-brick/media`, { headers: { 'X-WA-Auth': token(GUEST) } });
-        expect(await response.json()).toEqual({ files: true, notes: false, carryParts: true });
+        expect(await response.json()).toEqual({ available: true, files: true, notes: false, carryParts: true });
+    });
+
+    it('says there is none when there is no Brick for guests, so no first screen waits for it', async () => {
+        guestBrick.available.mockReturnValueOnce(false);
+        const response = await fetch(`${base}/api/guest-brick/media`, { headers: { 'X-WA-Auth': token(GUEST) } });
+        expect(await response.json()).toEqual({ available: false, files: false, notes: false, carryParts: true });
     });
 
     it("closes a kept answer only for the guest it was for", async () => {

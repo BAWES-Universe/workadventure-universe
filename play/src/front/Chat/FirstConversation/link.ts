@@ -65,16 +65,18 @@ function keepInAddress(hash: string) {
     history.replaceState(history.state, "", window.location.pathname + window.location.search + hash);
 }
 
-export function waitForMapTap(contact: Contact): Promise<void> {
+// `inAddress` is false for a screen nobody asked for by link (a guest's first one): the room's address stays as it was,
+// with its own start point, and a reload or a sign-in lands where it did.
+export function waitForMapTap(contact: Contact, inAddress = true): Promise<void> {
     return new Promise((resolve) => {
         let left = false;
-        keepInAddress(contactHash(contact));
+        if (inAddress) keepInAddress(contactHash(contact));
         beforeMap.set({
             contact,
             go: () => {
                 if (left) return;
                 left = true;
-                keepInAddress("");
+                if (inAddress) keepInAddress("");
                 beforeMap.set(undefined);
                 resolve();
             },

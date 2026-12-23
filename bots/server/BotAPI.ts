@@ -1157,11 +1157,12 @@ export class BotAPI {
         this.app.get('/api/guest-brick/media', identifySummoner, async (req: BotAPIRequest, res: Response) => {
             const brick = this.guestBrick();
             // `carryParts`: a guest's chat is brought in parts after sign-in (plan v3 section 7), whatever the guest Brick takes
+            // `available`: whether there is a Brick for guests at all, asked before a guest's first screen is shown
             if (!brick?.available()) {
-                res.json({ files: false, notes: false, carryParts: true });
+                res.json({ available: false, files: false, notes: false, carryParts: true });
                 return;
             }
-            res.json({ ...(await brick.canTake()), carryParts: true });
+            res.json({ available: true, ...(await brick.canTake()), carryParts: true });
         });
 
         // The guest's device has the answer to a voice note: its kept copy at Orbit is deleted. Only the guest it was for can say it.

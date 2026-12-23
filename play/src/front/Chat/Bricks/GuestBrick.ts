@@ -380,6 +380,8 @@ export function guestBrickCard(ll: TranslationFunctions, now: number): BrickCard
 export const GUEST_STARTERS_CARD = "guest.starters";
 export const GUEST_STARTER_PLACE = "place";
 export const GUEST_STARTER_BRICK = "brick";
+export const GUEST_STARTER_MADE = "made";
+export const GUEST_STARTER_PERSON = "person";
 export const GUEST_KEEP_CARD = "guest.keep";
 export const GUEST_KEEP_YES = "yes";
 export const GUEST_KEEP_NO = "no";
@@ -393,10 +395,27 @@ export function guestStartersCard(ll: TranslationFunctions): BotAsk {
     ]);
 }
 
-/** What a tap on a starter sends, in the guest's words; undefined for anything that is not a starter. */
+/**
+ * The ways to start on a guest's first screen, before they are in the room (approved mock): about this place, what people
+ * made, or going in to talk to a person.
+ */
+export function guestFirstStartersCard(ll: TranslationFunctions, placeName: string): BotAsk {
+    const words = ll.chat.brick.guest;
+    return ownCard(GUEST_STARTERS_CARD, ll.chat.brick.startTitle(), [
+        { id: GUEST_STARTER_PLACE, label: words.thisPlaceAsk(), line: words.thisPlaceLine() },
+        { id: GUEST_STARTER_MADE, label: words.tryMadeAsk(), line: words.tryMadeLine() },
+        { id: GUEST_STARTER_PERSON, label: words.personAsk(), line: words.personLine({ room: placeName }) },
+    ]);
+}
+
+/**
+ * What a tap on a starter sends, in the guest's words; undefined for anything that sends nothing ("Talk to a person" goes
+ * into the room).
+ */
 export function guestStarterWords(starter: string, ll: TranslationFunctions): string | undefined {
     const words = ll.chat.brick.guest;
     if (starter === GUEST_STARTER_PLACE) return words.thisPlaceAsk();
+    if (starter === GUEST_STARTER_MADE) return words.tryMadeAsk();
     if (starter === GUEST_STARTER_BRICK) return words.whatCanABrickDoAsk();
     return undefined;
 }

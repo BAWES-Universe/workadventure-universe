@@ -15,6 +15,7 @@ import {
     CARRIED_LINE_CHARS,
     carriedPart,
     guestBrickCard,
+    guestFirstStartersCard,
     guestKeepCard,
     guestStarterWords,
     guestStartersCard,
@@ -456,6 +457,29 @@ describe("the Brick for guests: the chat a guest's device keeps (#1997)", () => 
         expect(carriedPart(many, 20)).toMatchObject({ to: 25, last: true });
         // Links never go along: the bot server copies each by its receipt
         expect(JSON.stringify(first)).not.toContain("up.test");
+    });
+});
+
+describe("the ways to start on a guest's first screen", () => {
+    beforeAll(() => {
+        loadLocale("en-US");
+    });
+
+    it("offers the place, what people made, and going in to talk to a person", () => {
+        const card = guestFirstStartersCard(i18nObject("en-US"), "Default Room");
+        const choices = card.question?.choices ?? [];
+        expect(choices.map((choice) => choice.label)).toEqual([
+            "What is this place?",
+            "Try something people made",
+            "Talk to a person",
+        ]);
+        expect(choices[2].line).toBe("Enter Default Room and walk up to someone");
+    });
+
+    it("sends the person's words for the first two, and nothing for going in", () => {
+        const ll = i18nObject("en-US");
+        expect(guestStarterWords("made", ll)).toBe("Try something people made");
+        expect(guestStarterWords("person", ll)).toBeUndefined();
     });
 });
 

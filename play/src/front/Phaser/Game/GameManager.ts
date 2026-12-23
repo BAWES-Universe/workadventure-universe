@@ -25,7 +25,7 @@ import { hasCapability } from "../../Connection/Capabilities";
 import type { StepAfterName } from "../../Connection/LocalUserUtils";
 import { stepAfterName } from "../../Connection/LocalUserUtils";
 import type { ChatConnectionInterface } from "../../Chat/Connection/ChatConnection";
-import { MATRIX_PUBLIC_URI } from "../../Enum/EnvironmentVariable";
+import { ADMIN_URL, MATRIX_PUBLIC_URI } from "../../Enum/EnvironmentVariable";
 import { InvalidLoginTokenError, MatrixClientWrapper } from "../../Chat/Connection/Matrix/MatrixClientWrapper";
 import { MatrixChatConnection } from "../../Chat/Connection/Matrix/MatrixChatConnection";
 import { VoidChatConnection } from "../../Chat/Connection/VoidChatConnection";
@@ -34,6 +34,7 @@ import { initializeChatVisibilitySubscription } from "../../Chat/Stores/ChatStor
 import { keepOnlyProximityHistory } from "../../Chat/Stores/ProximitySessionStore";
 import { softReconnect } from "../../Connection/SoftReconnect";
 import { launchContact, rememberContact, waitForMapTap } from "../../Chat/FirstConversation/link";
+import { GUEST_BRICK_CONTACT, talksToBrickFirst } from "../../Chat/FirstConversation/guestFirst";
 import { GameScene } from "./GameScene";
 /**
  * This class should be responsible for any scene starting/stopping
@@ -102,6 +103,8 @@ export class GameManager {
         this.loadNextScene = result.nextScene;
         // Authentication and room policy are known. Hold map assets, the room socket and media until requested.
         if (contact) await waitForMapTap(contact);
+        else if (this.brickComesFirst(url, result.room, result.nextScene))
+            await waitForMapTap(GUEST_BRICK_CONTACT, false);
         this.loadMap(this.startRoom);
 
         const preferredAudioInputDeviceId = localUserStore.getPreferredAudioInputDevice();
@@ -133,6 +136,19 @@ export class GameManager {
             //TODO fix to return href with # saved in localstorage
             return this.startRoom.key;
         }
+    }
+
+    /** A guest who would be asked for a name or an avatar talks to a Brick before that (see talksToBrickFirst). */
+    private brickComesFirst(url: URL, room: Room, nextScene: string): boolean {
+        return talksToBrickFirst({
+            url,
+            room,
+            orbitUrl: ADMIN_URL,
+            signedIn: localUserStore.isLogged(),
+            named: !!this.playerName,
+            hasAvatar: nextScene !== "selectCharacterScene" && !!localUserStore.getCharacterTextures()?.length,
+            embedded: window.self !== window.top,
+        });
     }
 
     public setPlayerName(name: string | null): void {

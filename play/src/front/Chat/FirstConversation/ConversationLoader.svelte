@@ -1,11 +1,18 @@
 <script lang="ts">
+    import type { ComponentType } from "svelte";
     import type { Game } from "../../Phaser/Game/Game";
+    import { localUserStore } from "../../Connection/LocalUserStore";
+    import { isGuestBrickContact } from "./guestFirst";
     import type { Contact } from "./link";
 
     export let game: Game;
     export let contact: Contact;
     export let go: () => void;
-    export let load = () => import("./Conversation.svelte");
+    // A guest's chat with Universe's Brick has its own screen: the room's row, and the way in.
+    export let load: () => Promise<{ default: ComponentType }> = () =>
+        isGuestBrickContact(contact) && !localUserStore.isLogged()
+            ? import("./GuestFirst.svelte")
+            : import("./Conversation.svelte");
     const view = load();
     const mapWords = () => (document.documentElement.dir === "rtl" ? "اذهب إلى الخريطة" : "Go to the map");
 </script>

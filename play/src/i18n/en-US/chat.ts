@@ -1736,6 +1736,19 @@ const chat: BaseTranslation = {
             notNow: "Not now",
             signIn: "Sign in",
             close: "Close",
+            // A guest's first screen, before they are in the room (approved mock)
+            openToGuests: "Open to guests",
+            enter: "Enter as a guest",
+            thisRoom: "This room",
+            askBrick: "Ask Brick",
+            tryMadeAsk: "Try something people made",
+            tryMadeLine: "Pages, mini apps and Bricks",
+            personAsk: "Talk to a person",
+            personLine: "Enter {room:string} and walk up to someone",
+            // Said on the chat itself: it is AI, who pays and what is kept
+            aiNotice: "Brick is AI. Universe pays for its replies.",
+            keptNotice:
+                "An AI company reads your messages to answer them. The chat stays on this device and comes with you if you sign in. Universe keeps a count of replies, and any files or voice notes you send.",
         },
         // A Brick's computer (#2000): for the jobs no app can do. It says what it is for, what it is doing, how the month is
         // counted, where its files are and how to watch. Never a price, a count or the name of a provider.

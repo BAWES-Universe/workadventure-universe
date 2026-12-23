@@ -119,11 +119,14 @@
     import PendingBrickTitle from "../../Bricks/PendingBrickTitle.svelte";
     import GuestBrickSignIn from "../../Bricks/GuestBrickSignIn.svelte";
     import GuestBrickTitle from "../../Bricks/GuestBrickTitle.svelte";
+    import GuestBrickNotice from "../../Bricks/GuestBrickNotice.svelte";
     import {
         GUEST_BRICK_ID,
         GUEST_KEEP_CARD,
         GUEST_KEEP_YES,
+        GUEST_STARTER_PERSON,
         guestBrickCard,
+        guestFirstStartersCard,
         guestKeepCard,
         guestStarterWords,
         guestStartersCard,
@@ -186,6 +189,8 @@
 
     export let room: ChatRoom;
     export let onLeave: (() => void) | undefined = undefined;
+    /** Set on a guest's first screen, before they are in the room (see FirstConversation/GuestFirst.svelte). */
+    export let guestFirst: { placeName: string; enter: () => void; signIn: () => void } | undefined = undefined;
     const merger = gameManager.tryGetCurrentGameScene()?.userProviderMerger;
 
     // Messages show the sender's woka when their chat account has no picture (Matrix users).
@@ -727,7 +732,9 @@
             ? undefined
             : shownHello
             ? guestRoom
-                ? guestStartersCard($LL)
+                ? guestFirst
+                    ? guestFirstStartersCard($LL, guestFirst.placeName)
+                    : guestStartersCard($LL)
                 : brickStartersCard($LL)
             : guestRoom
             ? guestKeepCard($LL)
@@ -918,6 +925,10 @@
         if (card.id === GUEST_KEEP_CARD) {
             if (choice === GUEST_KEEP_YES) openModal(GuestBrickSignIn);
             else if (brickCardKey) closeBrickCard(brickCardKey);
+            return true;
+        }
+        if (choice === GUEST_STARTER_PERSON && guestFirst) {
+            guestFirst.enter();
             return true;
         }
         const words = guestStarterWords(choice, $LL);
@@ -1594,6 +1605,14 @@
                         </svelte:element>
                     {/if}
                 </div>
+                {#if guestRoom && guestFirst}
+                    <button
+                        type="button"
+                        class="u-cta m-0 me-2 flex h-10 shrink-0 items-center justify-center rounded-full px-4 text-sm font-bold"
+                        data-testid="guestFirstSignIn"
+                        on:click={guestFirst.signIn}>{$LL.chat.brick.guest.signIn()}</button
+                    >
+                {/if}
                 {#if partnerBotId !== undefined && $canCall && !$botCallStore}
                     <div class="flex h-12 w-12 shrink-0 items-center justify-center">
                         <CallButton onCall={() => void startCallWith(partnerBotId, $roomName)} />
@@ -1618,6 +1637,10 @@
                     </div>
                 {/if}
             </div>
+            {#if guestRoom}
+                <!-- A guest is told what they are talking to, who pays and what is kept, wherever this chat is open. -->
+                <GuestBrickNotice legal={guestFirst !== undefined} />
+            {/if}
             {#if matrixRoom}
                 <!-- Made again when the chat is, so it never shows the old one's pins. -->
                 {#key roomInstance}
@@ -1959,7 +1982,7 @@
                             headLine={brickCard.id === BRICK_NEW_JOB_CARD && shownNewJob?.newJobOffer?.ask
                                 ? $LL.chat.brick.newJobCard.head({ name: ownBrick.name })
                                 : $LL.chat.brick.suggests({ name: ownBrick.name })}
-                            compact={askCompact}
+                            compact={askCompact && !guestFirst}
                             onTap={tapBrickCard}
                             onOpen={() => chatSheetSnapStore.set("full")}
                         />
@@ -1983,7 +2006,7 @@
                         disabled={$shouldRetrySendingEvents}
                         {room}
                         partner={$directPartner}
-                        inputHint={botPlaceholder}
+                        inputHint={guestFirst ? $LL.chat.brick.guest.askBrick() : botPlaceholder}
                         allowVoiceNotes={pendingRoom
                             ? false
                             : guestRoom

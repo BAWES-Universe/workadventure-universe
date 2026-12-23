@@ -2500,6 +2500,20 @@ export class BotApiService {
         }
     }
 
+    /**
+     * Whether there is a Brick for guests to talk to here: asked before a guest's first screen is shown. False when the bot
+     * server can't be asked or says it has none; a bot server from before says neither, and has one.
+     */
+    async guestBrickAvailable(): Promise<boolean> {
+        try {
+            const response = await this.fetchBotServer("/api/guest-brick/media", { method: "GET" });
+            const data = (await response.json()) as { available?: unknown } | null;
+            return data?.available !== false;
+        } catch {
+            return false;
+        }
+    }
+
     /** What the Brick for guests takes now (plan v3): files, and voice notes. Nothing when it can't say. */
     async guestBrickTakes(): Promise<{ files: boolean; notes: boolean }> {
         try {

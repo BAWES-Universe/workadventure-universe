@@ -61,6 +61,16 @@ describe("Conversation before the map", () => {
         expect(window.location.hash).toBe("");
         expect(window.location.search).toBe("?x=1");
     });
+    it("leaves the address as it was for a screen nobody asked for by link", async () => {
+        history.replaceState(null, "", "/_/room/map.json?x=1#start");
+        const waiting = waitForMapTap({ kind: "brick", id: "guest-brick" }, false);
+        expect(window.location.hash).toBe("#start");
+        expect(get(beforeMap)?.contact).toEqual({ kind: "brick", id: "guest-brick" });
+        get(beforeMap)?.go();
+        await waiting;
+        expect(window.location.hash).toBe("#start");
+        expect(get(beforeMap)).toBeUndefined();
+    });
     it("does not load the map or request media until a single handoff", async () => {
         const launch = vi.fn();
         const waiting = waitForMapTap({ kind: "room", id: "!a:b" }).then(launch);

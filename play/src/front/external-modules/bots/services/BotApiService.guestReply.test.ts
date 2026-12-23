@@ -126,3 +126,48 @@ describe("BotApiService.botServerCarriesParts (#1997)", () => {
         await expect(service().botServerCarriesParts()).rejects.toThrow();
     });
 });
+
+describe("whether there is a Brick for guests to show a first screen for", () => {
+    const fetchMock = vi.fn();
+
+    beforeEach(() => {
+        sessionStorage.clear();
+        fetchMock.mockReset();
+        vi.stubGlobal("fetch", fetchMock);
+    });
+    afterEach(() => vi.unstubAllGlobals());
+
+    function service(): BotApiService {
+        const api = new BotApiService();
+        api.initialize(
+            jwtWith({ identifier: "guest-uuid" }),
+            "https://orbit.example.com",
+            "https://play.example.com/@/u/w/r",
+            "https://bots.example.com"
+        );
+        sessionStorage.setItem("orbit_admin_session_v2", SESSION);
+        sessionStorage.setItem("orbit_admin_session_v2_expires", String(Date.now() + 60 * 60 * 1000));
+        return api;
+    }
+    const answers = (body: unknown, status = 200) =>
+        fetchMock.mockResolvedValue(new Response(JSON.stringify(body), { status }));
+
+    it("is what the bot server says", async () => {
+        answers({ available: false, files: false, notes: false });
+        expect(await service().guestBrickAvailable()).toBe(false);
+        answers({ available: true, files: true, notes: false });
+        expect(await service().guestBrickAvailable()).toBe(true);
+    });
+
+    it("is yes for a bot server from before, which does not say", async () => {
+        answers({ files: false, notes: false });
+        expect(await service().guestBrickAvailable()).toBe(true);
+    });
+
+    it("is no when the server can't be asked", async () => {
+        answers({ error: "down" }, 503);
+        expect(await service().guestBrickAvailable()).toBe(false);
+        fetchMock.mockRejectedValue(new Error("offline"));
+        expect(await service().guestBrickAvailable()).toBe(false);
+    });
+});
