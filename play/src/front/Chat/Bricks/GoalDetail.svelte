@@ -46,11 +46,15 @@
     $: held = isHeld(item, items);
     $: asking = item.group === "progress" && item.asking !== null && item.state === "on";
     $: firstTodo = item.steps.findIndex((step) => step.state === "todo");
-    // A one-off's line already says its time, and a held or paused one has none to say
+    // A one-off's line and a check with hours already say their time, and a held or paused one has none to say
     $: nextAt =
         item.group === "progress"
             ? nextCheckAt(item, items)
-            : item.group === "scheduled" && item.state === "on" && !held && item.cadence.type !== "once"
+            : item.group === "scheduled" &&
+              item.state === "on" &&
+              !held &&
+              item.cadence.type !== "once" &&
+              !keepsHours(item)
             ? item.nextDueAt
             : null;
 

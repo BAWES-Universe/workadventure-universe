@@ -1999,6 +1999,9 @@ describe("the Bricks page (#1995)", () => {
             await tap(byId("goalsPageRow"));
             expect(byId("goalDetailChange")).not.toBeNull();
             expect(words(byId("goalDetailHours"))).not.toBe("");
+            // Its line already says when it comes next: not said a second time
+            expect(words(byId("goalDetailStatus")).match(/Next check/g)).toHaveLength(1);
+            expect(byId("goalDetailNext")).toBeNull();
         });
 
         it("closes an open Brick page when a row under the list is tapped", async () => {
