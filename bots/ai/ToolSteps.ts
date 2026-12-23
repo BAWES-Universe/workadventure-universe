@@ -264,6 +264,10 @@ export function resultOf(id: string, result: unknown, name?: string): ToolStepRe
         if (Array.isArray(r.forgotten) && r.forgotten.length === 0 && !r.error) {
             return { id, ok: false, noChange: true, done: 'Forgot nothing yet', note: r.unclear === true ? 'Asked which one. Nothing forgotten yet' : 'Nothing was forgotten' };
         }
+        // Going over chats at night that only asked: the step must not read "Started the night reread" when nothing started
+        if (name === THINK_OVERNIGHT_TOOL && r.on === false && r.asking === true) {
+            return { id, ok: false, noChange: true, done: 'Asked before starting', note: 'Nothing started yet' };
+        }
         // A note to the Universe team that did not go (the day's limit, Orbit away, enough for one reply): never "Sent" (mock "Brick reports inbox")
         if (r.sent === false && r.uncertain === true) return { id, ok: false, unknown: true, note: 'Not confirmed' };
         if (r.sent === false && !r.error) return { id, ok: false, note: 'Not sent' };

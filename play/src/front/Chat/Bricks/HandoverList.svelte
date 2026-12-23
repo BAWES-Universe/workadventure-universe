@@ -27,17 +27,22 @@
     // Another account on the same page: these notes were the one before's
     let account = 0;
 
-    onMount(() => {
+    function read() {
         const asked = account;
         loadHandovers()
             .then((saved) => {
                 if (asked === account) notes = saved ?? [];
             })
             .catch((error) => console.error(error));
+    }
+
+    onMount(() => {
+        read();
         return botApiService.onIdentityChange(() => {
             account++;
             notes = [];
             keys.clear();
+            read();
         });
     });
 

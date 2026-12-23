@@ -22,7 +22,7 @@
     // Another account on the same page: these notes were the one before's
     let account = 0;
 
-    onMount(() => {
+    function read() {
         const asked = account;
         readBrickNight(botId)
             .then((read) => {
@@ -33,10 +33,15 @@
                 return undefined;
             })
             .catch((error) => console.error(error));
+    }
+
+    onMount(() => {
+        read();
         return botApiService.onIdentityChange(() => {
             account++;
             night = undefined;
             savedHere = [];
+            read();
         });
     });
 

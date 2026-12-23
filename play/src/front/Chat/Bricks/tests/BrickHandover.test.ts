@@ -220,8 +220,11 @@ describe("a Brick's handover note (universe-ux #145)", () => {
         api.getHandovers.mockResolvedValue({ handovers: [saved()] });
         await list();
         expect(q("handoverList")).not.toBeNull();
+        api.getHandovers.mockClear();
+        api.getHandovers.mockResolvedValue({ handovers: [] });
         for (const [listener] of api.onIdentityChange.mock.calls) listener();
         await settled();
+        expect(api.getHandovers).toHaveBeenCalledTimes(1);
         expect(q("handoverList")).toBeNull();
     });
 });

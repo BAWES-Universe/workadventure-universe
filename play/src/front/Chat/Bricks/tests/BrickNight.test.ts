@@ -102,6 +102,17 @@ describe("a Brick's page after a night", () => {
         expect(q("brickAwayNotes")).not.toBeNull();
     });
 
+    it("reads the night again for whoever it is after an account change", async () => {
+        api.getOvernight.mockResolvedValue(NOTES);
+        await show();
+        api.getOvernight.mockClear();
+        api.getOvernight.mockResolvedValue({ on: false, notes: [], notesAt: null });
+        for (const [listener] of api.onIdentityChange.mock.calls) listener();
+        await settled();
+        expect(api.getOvernight).toHaveBeenCalledTimes(1);
+        expect(target.textContent?.trim()).toBe("");
+    });
+
     it("reads only well formed notes", () => {
         expect(
             parseBrickNight({ on: true, notes: [{ text: " " }, { text: "a", kind: "save" }, 5], notesAt: 3 })

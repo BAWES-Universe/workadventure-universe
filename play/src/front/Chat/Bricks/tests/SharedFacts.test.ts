@@ -1,17 +1,17 @@
 import { get } from "svelte/store";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+const listeners = vi.hoisted((): Array<() => void> => []);
 const api = vi.hoisted(() => ({
     getSharedFacts: vi.fn(),
     saveSharedFact: vi.fn(),
     dismissSharedFact: vi.fn(),
     editSharedFact: vi.fn(),
     forgetSharedFact: vi.fn(),
-    onIdentityChange: vi.fn(
-        (_listener: () => void): (() => void) =>
-            () =>
-                undefined
-    ),
+    onIdentityChange: vi.fn((listener: () => void): (() => void) => {
+        listeners.push(listener);
+        return () => undefined;
+    }),
 }));
 vi.mock("../../../external-modules/bots/services/BotApiService", () => ({ botApiService: api }));
 vi.mock("../../../Stores/MenuStore", async () => {
@@ -125,5 +125,16 @@ describe("what all of the person's Bricks know", () => {
         await loadSharedFacts();
         expect(get(sharedFacts).state).toBe("unavailable");
         quiet.mockRestore();
+    });
+
+    it("reads the list again for whoever it is after an account change", async () => {
+        api.getSharedFacts.mockResolvedValue({ facts: [fact], declined: [] });
+        await loadSharedFacts();
+        api.getSharedFacts.mockClear();
+        api.getSharedFacts.mockResolvedValue({ facts: [], declined: ["o2"] });
+        for (const listener of listeners) listener();
+        await loadSharedFacts();
+        expect(api.getSharedFacts).toHaveBeenCalledTimes(1);
+        expect(get(sharedFacts)).toEqual({ state: "ready", facts: [], declined: ["o2"] });
     });
 });

@@ -212,7 +212,7 @@ import {
 } from './InstantTools';
 import { brickFollowUpRules } from './brickRules';
 import { brickAbilitiesNote } from './BrickYou';
-import { hearForOvernight, mayStartOvernight } from './overnightYes';
+import { hearForOvernight } from './overnightYes';
 import { FORGET_SHARED_FACT_TOOL, SUGGEST_FACT_TOOL, isSharedFactTool, runSharedFactTool, sharedFactToolDefinitions, sharedFactsNote, type SharedFacts } from './SharedFactTools';
 import { MAKE_BRICK_TOOL, SUGGEST_BRICK_TOOL, brickToolDefinitions, brickToolsNote, isBrickTool, runBrickTool, type BrickNote } from './BrickTools';
 import { CHANGE_TASK_TOOL, KEEP_WORKDAYS_TOOL, MY_TASKS_TOOL, SET_BRIEFING_TOOL, SET_GOAL_TOOL, SET_REMINDER_TOOL, SET_WATCH_TOOL, THINK_OVERNIGHT_TOOL, isTaskTool, runTaskTool, taskSettingsFor, taskToolDefinitions, taskToolsNote, tasksAreOn, type TaskSettings } from './BrickTasks';
@@ -5570,8 +5570,10 @@ ${toolsOffClosing()}`;
         const admin = where.adminApiService ?? this.adminApiService;
         const memory = where.botId && where.playerId !== undefined ? this.conversationMemory?.getMemory(where.botId, where.playerId) : undefined;
         if (!admin || !where.botId || !memory?.userUuid) return { error: "That can't be done in this chat right now." };
-        const asked = memory.overnightAsk;
-        return runTaskTool(name, args, { admin, botId: where.botId, userId: memory.userUuid, mayStartOvernight: () => !!asked && mayStartOvernight(asked) });
+        const state = memory.overnightAsk;
+        const queue = memory.computerConfirmations;
+        const overnight = state ? { state, ...(queue ? { say: (line: string, onTold: () => void) => queue.say(line, onTold) } : {}) } : undefined;
+        return runTaskTool(name, args, { admin, botId: where.botId, userId: memory.userUuid, ...(overnight ? { overnight } : {}) });
     }
 
     /** Whether this reply has the two memory tools: a direct message, with a memory that can forget (one kept with Orbit). */

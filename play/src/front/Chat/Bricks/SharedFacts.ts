@@ -63,7 +63,11 @@ let watching = false;
 function watchAccount(): void {
     if (watching) return;
     watching = true;
-    botApiService.onIdentityChange(() => forgetSharedFacts());
+    // The service calls any changed access token an identity change: drop the list, and read it again for whoever it is now
+    botApiService.onIdentityChange(() => {
+        forgetSharedFacts();
+        loadSharedFacts().catch((error) => console.error(error));
+    });
     let signedIn = get(userIsConnected);
     // Lives as long as the game: never stopped
     // eslint-disable-next-line svelte/no-ignored-unsubscribe
