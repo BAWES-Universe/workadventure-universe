@@ -1,5 +1,5 @@
 import { tick } from "svelte";
-import { get } from "svelte/store";
+import { get, readable } from "svelte/store";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 // A Brick's page is the bot page, which reads the game's settings as it loads
@@ -16,6 +16,8 @@ vi.hoisted(() => {
     // The page reads the uploader's address from the page's environment
     (globalThis as unknown as { window: { env: Record<string, string> } }).window.env = {
         UPLOADER_URL: "http://uploader.test",
+        // A Brick's chat address is one on the game's own chat server
+        MATRIX_DOMAIN: "chat.test",
     };
 });
 const game = vi.hoisted(() => ({
@@ -175,7 +177,12 @@ vi.mock("../../../Stores/MapEditorStore", async () => {
 vi.mock("../../../Stores/ErrorStore", () => ({ warningMessageStore: { addWarningMessage: game.warn } }));
 vi.mock("../../Stores/ChatStore", async () => {
     const store = await import("svelte/store");
-    return { bricksPageOpenStore: store.writable(true) };
+    return {
+        bricksPageOpenStore: store.writable(true),
+        // Leaving a chat (a deleted Brick's) clears these
+        selectedChatMessageToReply: store.writable(null),
+        shouldRestoreChatStateStore: store.writable(false),
+    };
 });
 // Opening Usage from a chat leaves the chat first, which this test has no chat for: only the request is real
 vi.mock("../OpenUsage", async () => {
@@ -205,16 +212,20 @@ vi.mock("../Templates/OpenBrick", async () => {
     const store = await import("svelte/store");
     const requested = store.writable<string | undefined>(undefined);
     let fromChat = false;
+    let chatKept = false;
     return {
         brickPageRequest: { subscribe: requested.subscribe },
         takeBrickPageRequest: () => {
             const backToChat = fromChat;
+            const kept = chatKept;
             fromChat = false;
+            chatKept = false;
             requested.set(undefined);
-            return { backToChat };
+            return { backToChat, chatKept: kept };
         },
-        openBrickPage: (id: string, options: { backToChat?: boolean } = {}) => {
+        openBrickPage: (id: string, options: { backToChat?: boolean; chatKept?: boolean } = {}) => {
             fromChat = options.backToChat === true;
+            chatKept = options.chatKept === true;
             requested.set(id);
         },
     };
@@ -228,6 +239,8 @@ import { readBotVoice } from "../../../external-modules/bots/voiceModel";
 import { loadLocale } from "../../../../i18n/i18n-util.sync";
 import { setLocale } from "../../../../i18n/i18n-svelte";
 import { bricksPageOpenStore } from "../../Stores/ChatStore";
+import { selectedRoomStore } from "../../Stores/SelectRoomStore";
+import type { ChatRoom } from "../../Connection/ChatConnection";
 import { forgetMyBricks } from "../MyBricksStore";
 import { forgetBrickHome, provideBrickLocator } from "../BrickHomeStore";
 import { forgetBrickVisit, provideOwnPosition } from "../BrickVisitStore";
@@ -1285,6 +1298,75 @@ describe("the Bricks page (#1995)", () => {
             await settle();
             expect(get(bricksPageOpenStore)).toBe(false);
             expect(game.openBrickChat).toHaveBeenCalledWith(MADE);
+        });
+
+        it("only closes the page when the chat stayed open beside it (a wide panel): the chat is not opened again", async () => {
+            game.listMyBricks.mockResolvedValue({ bricks: [card(), made()], deleted: [], undoDays: 7 });
+            // The mock of the request also knows whether the chat stayed open beside the page (the real one decides that itself)
+            selectedRoomStore.set({ id: "!made" } as unknown as ChatRoom);
+            (openBrickPage as (id: string, options: { backToChat?: boolean; chatKept?: boolean }) => void)(MADE, {
+                backToChat: true,
+                chatKept: true,
+            });
+            await open();
+            expect(byId("brickPage")).not.toBeNull();
+
+            byId("edit-panel-back")?.click();
+            await settle();
+            expect(get(bricksPageOpenStore)).toBe(false);
+            expect(game.openBrickChat).not.toHaveBeenCalled();
+        });
+
+        it.each([
+            ["closed", undefined],
+            ["left for another chat", { id: "!other" } as unknown as ChatRoom],
+        ])("opens the chat again when the one kept beside the page was %s meanwhile", async (_, now) => {
+            game.listMyBricks.mockResolvedValue({ bricks: [card(), made()], deleted: [], undoDays: 7 });
+            selectedRoomStore.set({ id: "!made" } as unknown as ChatRoom);
+            (openBrickPage as (id: string, options: { backToChat?: boolean; chatKept?: boolean }) => void)(MADE, {
+                backToChat: true,
+                chatKept: true,
+            });
+            await open();
+            selectedRoomStore.set(now);
+            await settle();
+
+            byId("edit-panel-back")?.click();
+            await settle();
+            expect(get(bricksPageOpenStore)).toBe(false);
+            expect(game.openBrickChat).toHaveBeenCalledWith(MADE);
+        });
+
+        it.each([
+            ["closes the Brick's own chat", `@bot_${MADE}:chat.test`, undefined],
+            ["leaves another chat open", `@bot_${BRICK}:chat.test`, "!open"],
+        ])("when the Brick is deleted from the page beside the chat, %s", async (_, partner, left) => {
+            game.listMyBricks.mockResolvedValue({ bricks: [card(), made()], deleted: [], undoDays: 7 });
+            game.deleteMyBrick.mockResolvedValue({
+                brick: made({
+                    enabled: false,
+                    deletedAt: "2026-11-11T18:00:00.000Z",
+                    goneAt: "2026-11-18T18:00:00.000Z",
+                }),
+            });
+            selectedRoomStore.set({
+                id: "!open",
+                type: "direct",
+                members: readable([{ id: "@omar:chat.test" }, { id: partner }]),
+            } as unknown as ChatRoom);
+            (openBrickPage as (id: string, options: { backToChat?: boolean; chatKept?: boolean }) => void)(MADE, {
+                backToChat: true,
+                chatKept: true,
+            });
+            await open();
+
+            byId("brickDelete")?.click();
+            await settle();
+            byId("brickDeleteConfirm")?.click();
+            await settle();
+            expect(game.deleteMyBrick).toHaveBeenCalledWith(MADE);
+            expect(byId("bricksPage")).not.toBeNull();
+            expect(get(selectedRoomStore)?.id).toBe(left);
         });
 
         it("goes back to the Bricks list, as it always did, when it was opened from the list", async () => {
