@@ -22,6 +22,11 @@ vi.mock("../../../../Phaser/Entity/CharacterLayerManager", () => ({ CharacterLay
 vi.mock("../../../../Rules/StatusRules/statusChangerFunctions", () => ({}));
 vi.mock("../../../../Phaser/Game/UI/UIWebsiteManager", () => ({ uiWebsiteManager: {} }));
 vi.mock("../../../../external-modules/bots/index", () => ({ openBotPage: vi.fn() }));
+const recorder = vi.hoisted(() => ({ start: vi.fn() }));
+vi.mock("../../../VoiceNote/VoiceNoteRecorder", () => ({
+    startVoiceNoteRecording: recorder.start,
+    makeVoiceNoteContext: vi.fn(),
+}));
 vi.mock("../../../Connection/Matrix/MatrixMedia", () => ({ holdMatrixMedia: vi.fn() }));
 vi.mock("../../../Connection/Matrix/MatrixChatUser", () => ({ chatUserFactory: () => undefined }));
 
@@ -199,6 +204,46 @@ describe("files attached and not sent", () => {
         expect(next.target.textContent).toContain("The voice note wasn't sent.");
         next.box.$destroy();
     });
+
+    it.each(["waiting to be sent", "still being recorded"])(
+        "brings a voice note %s into the next box's recorder",
+        async (when) => {
+            const note = { file: new File(["a"], "Voice message.m4a"), details: { duration: 2, waveform: [0.5] } };
+            vi.stubGlobal("MediaRecorder", Object.assign(class {}, { isTypeSupported: () => true }));
+            Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: {} });
+            URL.createObjectURL = () => "blob:note";
+            URL.revokeObjectURL = () => undefined;
+            HTMLMediaElement.prototype.pause = () => undefined;
+            const stop = vi.fn(() => Promise.resolve(note));
+            recorder.start.mockResolvedValue({ level: () => 0, cancel: vi.fn(), stop });
+            // The mic shows once the uploader says it is set up
+            vi.stubGlobal("fetch", () => Promise.resolve(Response.json({ cdnConfigured: true })));
+            const { room, open } = guestRoom();
+
+            if (when === "waiting to be sent") {
+                carryUnsentOf(room.id);
+                leaveUnsent(room.id, [])?.({ files: [], note });
+            }
+            const first = open();
+            if (when === "still being recorded") await press(first.target, "voiceRecordButton");
+            const shown = when === "still being recorded" ? "voiceRecording" : "voiceReview";
+            await vi.waitFor(() => expect(first.target.querySelector(`[data-testid="${shown}"]`)).not.toBeNull());
+
+            const held = vi.fn();
+            carryUnsentOf(room.id, held);
+            first.box.$destroy();
+            first.target.remove();
+            // Said at once, so the chat opens over the map for a note alone
+            expect(held).toHaveBeenCalledOnce();
+            expect(stop).toHaveBeenCalledTimes(when === "still being recorded" ? 1 : 0);
+
+            const next = open();
+            await vi.waitFor(() => expect(next.target.querySelector('[data-testid="voiceReview"]')).not.toBeNull());
+            expect(next.target.textContent).not.toContain("wasn't sent");
+            next.box.$destroy();
+            vi.unstubAllGlobals();
+        }
+    );
 
     it("says nothing was held when the box is empty", () => {
         const first = show();

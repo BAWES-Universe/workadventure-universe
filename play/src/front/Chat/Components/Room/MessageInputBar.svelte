@@ -714,11 +714,14 @@
 
     onDestroy(() => {
         stopTakingHandedBack?.();
-        // The Brick for guests keeps no draft: what is typed goes with the files, and only in memory
+        // The Brick for guests keeps no draft: what is typed goes with the files, and only in memory. A note left in the
+        // recorder goes too; one on its way up does not.
+        const recorder = voiceComposer;
         handBack = leaveUnsent(
             room.id,
             files.filter((one) => !sendingFiles.includes(one)).map(({ file }) => file),
-            room.id === GUEST_BRICK_ID && !keyHeld && !isEmptyMessage(message) ? message : ""
+            room.id === GUEST_BRICK_ID && !keyHeld && !isEmptyMessage(message) ? message : "",
+            !sendingVoice && recorder?.holdsNote() ? () => recorder.takeNote() : undefined
         );
         unsubscribeComposerFocusRequest();
         // Leaving the conversation ends the typing status there.

@@ -8,7 +8,7 @@ import type { UnsentVoiceNote } from "../VoiceNote/VoiceNote";
 export interface Unsent {
     files: File[];
     words: string;
-    /** A voice note whose upload failed: it goes back in the recorder. */
+    /** A voice note not sent from the recorder, or whose upload failed: it goes back in the recorder. */
     note?: UnsentVoiceNote;
     /** Why the upload of these failed. */
     failure?: UploadFailure;
@@ -26,19 +26,36 @@ export function carryUnsentOf(roomId: string, onHeld?: () => void): void {
     carryingFrom = { roomId, onHeld };
 }
 
-/** A closing message box hands over what it still holds, when it was asked to. */
-export function leaveUnsent(roomId: string, files: File[], words = ""): HandBack | undefined {
+/**
+ * A closing message box hands over what it still holds, when it was asked to. `takeNote` empties its recorder, when
+ * that holds a note: it is only called when the note is handed over.
+ */
+export function leaveUnsent(
+    roomId: string,
+    files: File[],
+    words = "",
+    takeNote?: () => Promise<UnsentVoiceNote | undefined>
+): HandBack | undefined {
     if (carryingFrom?.roomId !== roomId) return undefined;
     const { onHeld } = carryingFrom;
     carryingFrom = undefined;
     carried = files.length > 0 || words ? { roomId, files, words } : undefined;
-    if (carried) onHeld?.();
-    return (failed) => {
+    const add: HandBack = (more) => {
         const held = carried?.roomId === roomId ? carried : { roomId, files: [], words: "" };
-        carried = { ...held, ...failed, files: [...held.files, ...failed.files] };
+        carried = { ...held, ...more, files: [...held.files, ...more.files] };
         boxes.forEach((box) => {
             if (box.roomId === roomId) box.take();
         });
+    };
+    if (carried || takeNote) onHeld?.();
+    // A note still being recorded takes a moment to finish, so it follows the rest
+    takeNote?.()
+        .then((note) => {
+            if (note) add({ files: [], note });
+        })
+        .catch((error) => console.error(error));
+    return (failed) => {
+        add(failed);
         onHeld?.();
     };
 }

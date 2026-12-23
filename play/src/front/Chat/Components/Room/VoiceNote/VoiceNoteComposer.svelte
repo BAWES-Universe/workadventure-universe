@@ -386,6 +386,11 @@
         });
     }
 
+    /** Whether a note is being recorded or waits to be sent, so `takeNote` has one to hand over. */
+    export function holdsNote(): boolean {
+        return state !== "idle";
+    }
+
     /** Whether a note kept from before can go back in: nothing is being recorded, held or asked for. */
     export function canLoad(): boolean {
         return state === "idle" && !starting;
