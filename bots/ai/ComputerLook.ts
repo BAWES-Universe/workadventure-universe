@@ -133,8 +133,9 @@ export function asksForAPage(message: string): boolean {
         )
     )
         return true;
-    // "ممكن تعمل صفحة", "أكتب لي": said with a word after it, and not "لا تعمل" (does not work)
-    if (/(?<![\p{L}\p{M}])(?<!(?:لا|ما|مش|لم) )[وف]?(?:[أاتن]عمل|[أا]كتب) +\p{L}/u.test(words.replace(/[\u064b-\u065f\u0670]/g, ''))) return true;
+    // "تعمل" also means "works", so it and "تكتب" count only when asked for: after "ممكن", "تقدر", "أن" or "بدي", or before "لي"
+    const unmarked = words.replace(/[\u064b-\u065f\u0670]/g, '');
+    if (/(?<![\p{L}\p{M}])(?:(?:ممكن|تقدر|تقدري|[أا]ن|بدي) +[أاتن](?:عمل|كتب) +\p{L}|[وف]?[أاتن](?:عمل|كتب) +لي(?!\p{L}))/u.test(unmarked)) return true;
     const thing = /\b(?:artifact|page|app|web ?site|site|game|calculator|dashboard|chart|table|tracker|board|list|document|doc|poster|mock ?up|mock|form|timer|quiz|slides?|svg|diagram)\b/;
     // A thing to be made, said anywhere in the sentence: "create a nice, simple game"
     const named = words.split(/[.?!\n]+/).some((sentence) => {

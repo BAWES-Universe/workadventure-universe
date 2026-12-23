@@ -506,3 +506,10 @@ describe('the eighth read notes', () => {
         expect(addressesIn({ ids: '1572395042:80/1234' }).length).toBeGreaterThan(0);
     });
 });
+
+describe('the ninth read notes', () => {
+    it('counts "تعمل" only when something is asked for', () => {
+        for (const asked of ['ممكن تعمل صفحة', 'ممكن أعمل صفحة', 'تقدر تعمل صفحة', 'أكتب لي قصة', 'ممكن تكتب لي', 'تعمل لي صفحة']) expect(asksForAPage(asked), asked).toBe(true);
+        for (const other of ['هل تعمل الصفحة الآن؟', 'كيف تعمل الصفحة', 'أنا أعمل في شركة', 'الصفحة لا تعمل الان']) expect(asksForAPage(other), other).toBe(false);
+    });
+});
