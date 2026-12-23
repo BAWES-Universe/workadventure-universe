@@ -75,6 +75,24 @@ export function parsePayBody(
     if (request.shownVersion !== undefined && !request.start) return null;
     return { chat, request };
 }
+/** A page's AI job (item 45): one thing at a time. Orbit checks the values against the job itself. */
+const AiBody = z
+    .object({
+        chat: Chat.optional(),
+        inputs: z.record(z.string().max(40), z.union([z.string().max(4_000), z.number()])).optional(),
+        approve: z
+            .object({
+                hash: z.string().length(64),
+                runsOn: z.string().min(1).max(100),
+                usesPerDay: z.number().int().min(1),
+                usesPerVisitor: z.number().int().min(1),
+            })
+            .strict()
+            .optional(),
+        stop: z.boolean().optional(),
+    })
+    .strict()
+    .refine((body) => [body.inputs, body.approve, body.stop].filter(Boolean).length <= 1);
 const UnpublishBody = z.object({ chat: Chat.optional() }).strict();
 const PublishBody = z.object({ chat: Chat.optional(), version: z.number().int().min(1).optional() }).strict();
 const ShareBody = z
@@ -162,6 +180,9 @@ export class ArtifactController extends BaseHttpController {
             res.status(200).send("");
         });
         this.app.options("/artifacts/:id/pay", (req: Request, res: Response) => {
+            res.status(200).send("");
+        });
+        this.app.options("/artifacts/:id/ai", (req: Request, res: Response) => {
             res.status(200).send("");
         });
 
@@ -402,6 +423,34 @@ export class ArtifactController extends BaseHttpController {
                 if (!parsed) throw new ArtifactsError("invalid_request", 400);
                 const { chat, request } = parsed;
                 return artifactsService.pay(id, request, viewer(chat));
+            });
+        });
+
+        /**
+         * @openapi
+         * /artifacts/{id}/ai:
+         *   post:
+         *     description: A page with one AI job. With nothing more, where it stands (and, for its owner, the job and their
+         *       settings); with `inputs`, one use of it; `approve` and `stop` are its owner's alone.
+         *     responses:
+         *       200:
+         *         description: Where the job stands, or how the use ended
+         *       403:
+         *         description: Only its owner can change it
+         *       404:
+         *         description: No such artifact, or the person may not open it
+         *       409:
+         *         description: The job changed since it was shown, or the chosen key is gone
+         *       429:
+         *         description: Too many requests; try again in a minute
+         */
+        this.app.post("/artifacts/:id/ai", [authenticated], async (req: Request, res: ResponseWithUserIdentifier) => {
+            await this.answer(req, res, "use the AI of", async (viewer, id) => {
+                const body = AiBody.safeParse(req.body ?? {});
+                if (!body.success) throw new ArtifactsError("invalid_request", 400);
+                const { chat, ...request } = body.data;
+                // The address is only for counting a guest's uses (Orbit keeps a keyed hash of it, never the address)
+                return artifactsService.ai(id, request, viewer(chat), req.ip);
             });
         });
     }

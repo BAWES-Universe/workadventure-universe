@@ -287,3 +287,41 @@ export function payOnArtifact(
 ): Promise<ArtifactPay> {
     return post<ArtifactPay>(`${encodeURIComponent(id)}/pay`, { chat, ...request }, signal);
 }
+
+/** The one AI job of a page, as its owner sees it (item 45). */
+export interface ArtifactAiOwner {
+    job: { instruction: string; sends: { name: string; label: string }[]; returns: string; hash: string };
+    state: string;
+    /** `universe-ai`, or the id of one of the owner's own keys; null until they choose */
+    runsOn: string | null;
+    usesPerDay: number | null;
+    usesPerVisitor: number | null;
+    usedToday: number;
+    keys: { id: string; name: string; model: string; working: boolean }[];
+}
+
+/** Where a page's AI job stands for this person, or how one use of it ended. */
+export interface ArtifactAi {
+    status?: string;
+    text?: string;
+    /** `none`, `waiting` (for its owner's yes), `on` or `stopped` */
+    state?: string;
+    usedUp?: boolean;
+    /** It runs on the maker's own AI server, which may keep what is typed */
+    makersServer?: boolean;
+    owner?: ArtifactAiOwner;
+}
+
+export interface ArtifactAiRequest {
+    inputs?: Record<string, string | number>;
+    approve?: { hash: string; runsOn: string; usesPerDay: number; usesPerVisitor: number };
+    stop?: boolean;
+}
+
+export function aiOnArtifact(
+    id: string,
+    chat: ArtifactChat | undefined,
+    request: ArtifactAiRequest = {}
+): Promise<ArtifactAi> {
+    return post<ArtifactAi>(`${encodeURIComponent(id)}/ai`, { chat, ...request });
+}

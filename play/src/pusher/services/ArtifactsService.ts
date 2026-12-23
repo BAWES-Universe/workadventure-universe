@@ -219,6 +219,41 @@ interface HttpClient {
  * server: it names the person from their signed token and says whether they are in the chat the artifact was made in,
  * so the browser can never claim either.
  */
+/** What the window asks about a page's AI job: nothing more for where it stands, `inputs` for one use, `approve` or `stop` for its owner. */
+export interface ArtifactAiRequest {
+    inputs?: Record<string, string | number>;
+    approve?: { hash: string; runsOn: string; usesPerDay: number; usesPerVisitor: number };
+    stop?: boolean;
+}
+
+const AiAnswer = z.object({
+    // One use: how it ended, with the text when it worked
+    status: z.string().optional(),
+    text: z.string().optional(),
+    // Where the job stands: none, waiting, on or stopped
+    state: z.string().optional(),
+    usedUp: z.boolean().optional(),
+    makersServer: z.boolean().optional(),
+    owner: z
+        .object({
+            job: z.object({
+                instruction: z.string(),
+                sends: z.array(z.object({ name: z.string(), label: z.string() })),
+                returns: z.string(),
+                hash: z.string(),
+            }),
+            state: z.string(),
+            runsOn: z.string().nullable(),
+            usesPerDay: z.number().nullable(),
+            usesPerVisitor: z.number().nullable(),
+            usedToday: z.number(),
+            keys: z.array(z.object({ id: z.string(), name: z.string(), model: z.string(), working: z.boolean() })),
+        })
+        .optional(),
+});
+
+export type ArtifactAiAnswer = z.infer<typeof AiAnswer>;
+
 export class ArtifactsService {
     constructor(
         private readonly baseUrl: string | undefined,
@@ -300,6 +335,15 @@ export class ArtifactsService {
             ...(buyer === "account" || buyer === "guest" ? { buyer } : {}),
             ...(via === "own" || via === "receipt" ? { via } : {}),
         };
+    }
+
+    /** A page with an AI job (item 45): where it stands, one use of it, and its owner's yes or stop. Orbit decides and calls the model. */
+    ai(id: string, request: ArtifactAiRequest, viewer: ArtifactViewer, address?: string): Promise<ArtifactAiAnswer> {
+        return this.call(
+            `/api/artifacts/${encodeURIComponent(id)}/ai`,
+            { viewer, ...(address ? { address } : {}), ...request },
+            AiAnswer
+        );
     }
 
     /** The code of one version, for the Code view. */

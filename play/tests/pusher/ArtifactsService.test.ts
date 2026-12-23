@@ -41,6 +41,37 @@ function orbitError(status: number, data: unknown): AxiosError {
 }
 
 describe("ArtifactsService", () => {
+    it("asks about a page's AI job as the viewer, with the address only for counting, and keeps only what the window may know", async () => {
+        const http = {
+            put: vi.fn(),
+            post: vi.fn().mockResolvedValue({
+                data: {
+                    state: "on",
+                    usedUp: false,
+                    makersServer: true,
+                    apiKey: "never",
+                    text: "a story",
+                    status: "ok",
+                },
+            }),
+        };
+        const service = new ArtifactsService("http://orbit", "token", http);
+        expect(await service.ai(ID, { inputs: { name: "Sara" } }, viewer, "203.0.113.7")).toEqual({
+            state: "on",
+            usedUp: false,
+            makersServer: true,
+            text: "a story",
+            status: "ok",
+        });
+        expect(http.post).toHaveBeenCalledWith(
+            `http://orbit/api/artifacts/${ID}/ai`,
+            { viewer, address: "203.0.113.7", inputs: { name: "Sara" } },
+            { headers: { Authorization: "token" } }
+        );
+        http.post.mockRejectedValue(orbitError(409, { error: "changed" }));
+        await expect(service.ai(ID, { stop: true }, viewer)).rejects.toEqual(new ArtifactsError("changed", 409));
+    });
+
     it("is unavailable without an admin", async () => {
         const http = { put: vi.fn(), post: vi.fn() };
         const service = new ArtifactsService(undefined, undefined, http);

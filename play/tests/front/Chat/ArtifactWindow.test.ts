@@ -26,6 +26,8 @@ const api = vi.hoisted(() => {
         publishArtifact: vi.fn(),
         unpublishArtifact: vi.fn(),
         payOnArtifact: vi.fn(),
+        // No AI in the page unless a test says so
+        aiOnArtifact: vi.fn(() => Promise.resolve({ state: "none" } as Record<string, unknown>)),
         artifactLink: (id: string) => `https://orbit.test/a/${id}`,
     };
 });
@@ -112,6 +114,68 @@ describe("the artifact window", () => {
         component = new ArtifactCowebsiteComponent({ target, props: { actualCowebsite: website, visible: true } });
         return website;
     }
+
+    describe("a page with an AI job (item 45)", () => {
+        const job = { instruction: "Write", sends: [{ name: "name", label: "Name" }], returns: "A story", hash: "h" };
+        const ownerView = (state: string, usedToday = 0) => ({
+            job,
+            state,
+            runsOn: state === "waiting" ? null : "universe-ai",
+            usesPerDay: state === "waiting" ? null : 2,
+            usesPerVisitor: state === "waiting" ? null : 1,
+            usedToday,
+            keys: [],
+        });
+        const looks = (view: Record<string, unknown>) =>
+            api.aiOnArtifact.mockImplementation(() => Promise.resolve(view));
+        afterEach(() => looks({ state: "none" }));
+
+        it("tells a visitor the privacy line, and no maker's bar", async () => {
+            looks({ state: "on", usedUp: false, makersServer: false });
+            api.fetchArtifact.mockResolvedValue(opened(3, 3, "app", false));
+            mountWindow();
+            await vi.waitFor(() => expect(byTestId("artifactAiLine")).not.toBeNull());
+            expect(api.aiOnArtifact).toHaveBeenCalledWith(ID, { kind: "nearby", ref: "bubble" }, {});
+            expect(byTestId("artifactAiOwner")).toBeNull();
+        });
+
+        it("shows nothing for a page with no job", async () => {
+            api.fetchArtifact.mockResolvedValue(opened(3));
+            mountWindow();
+            await vi.waitFor(() => expect(byTestId("artifactFrame")).not.toBeNull());
+            await tick();
+            expect(byTestId("artifactAiFoot")).toBeNull();
+        });
+
+        it("asks its owner before publishing a page whose job waits, and publishes after their answer", async () => {
+            looks({ state: "waiting", usedUp: false, makersServer: false, owner: ownerView("waiting") });
+            const byLink = { ...opened(3), artifact: { ...opened(3).artifact, openScope: "link" } };
+            api.fetchArtifact.mockResolvedValue(byLink);
+            api.publishArtifact.mockResolvedValue(byLink.artifact);
+            mountWindow();
+            await vi.waitFor(() => expect(byTestId("artifactAiOwner")).not.toBeNull());
+            await vi.waitFor(() => expect(byTestId("artifactPublishBar")).not.toBeNull());
+            byTestId("artifactPublishBar")?.click();
+            await tick();
+            expect(byTestId("artifactAiSheet")).not.toBeNull();
+            expect(api.publishArtifact).not.toHaveBeenCalled();
+            byTestId("artifactAiWithout")?.click();
+            await tick();
+            expect(byTestId("artifactAiSheet")).toBeNull();
+            expect(api.publishArtifact).toHaveBeenCalledTimes(1);
+        });
+
+        it("says when today's uses are finished, and Stop AI is the owner's one tap", async () => {
+            looks({ state: "on", usedUp: true, makersServer: false, owner: ownerView("on", 2) });
+            api.fetchArtifact.mockResolvedValue(opened(3));
+            mountWindow();
+            await vi.waitFor(() => expect(byTestId("artifactAiStop")).not.toBeNull());
+            byTestId("artifactAiStop")?.click();
+            await vi.waitFor(() =>
+                expect(api.aiOnArtifact).toHaveBeenCalledWith(ID, { kind: "nearby", ref: "bubble" }, { stop: true })
+            );
+        });
+    });
 
     it("opens the version asked for in a locked frame, with no note when it is the latest", async () => {
         api.fetchArtifact.mockResolvedValue(opened(3));
