@@ -301,6 +301,8 @@
         // Enter saves and takes the field away. Chrome fires blur when a focused field is removed (a second save,
         // and a second name label on the map), Firefox fires nothing (the game's keys stay off, as if a field were
         // still focused): so the field is blurred here first, once, and the save runs on that blur only.
+        // The field saves on focusout, not blur: a press elsewhere (Done, a tool) fires blur and then focusout, and
+        // taken away in between, the field's focusout never reaches the page, leaving the game's keys off (#2259).
         if (!renaming) return;
         renaming = false;
         if (nameInput && document.activeElement === nameInput) {
@@ -533,7 +535,7 @@
                         id="objectName"
                         bind:value={areaName}
                         placeholder={$LL.mapEditor.edit.areas.namePlaceholder()}
-                        on:blur={saveName}
+                        on:focusout={saveName}
                         on:keydown={(e) => e.key === "Enter" && saveName()}
                     />
                 {:else}

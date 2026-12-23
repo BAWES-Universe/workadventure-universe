@@ -7,7 +7,7 @@ import type { FriendsState } from "../../../src/front/Chat/Stores/FriendsStore";
 import type { LiveNow, LivePerson } from "../../../src/front/Home/LivePlaces";
 import type { HomePeopleContext } from "../../../src/front/Home/People";
 import { peopleAround, peopleNamed } from "../../../src/front/Home/People";
-import type { UsersByRoom } from "../../../src/front/Stores/WhoIsHereStore";
+import type { UsersByRoom } from "../../../src/front/Chat/UserProviderMerger/UserProviderMerger";
 
 vi.mock("../../../src/front/Chat/Components/UserList/PersonNavigation", () => ({}));
 vi.mock("../../../src/front/Chat/Components/Room/DirectChat/PartnerActions", () => ({}));

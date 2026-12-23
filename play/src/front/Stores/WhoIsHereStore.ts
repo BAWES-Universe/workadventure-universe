@@ -2,16 +2,17 @@ import type { Unsubscriber } from "svelte/store";
 import { derived, readable } from "svelte/store";
 import type { ChatUser } from "../Chat/Connection/ChatConnection";
 import { countPeopleAndBots } from "../Chat/UserProvider/WorldUserProvider";
+import type { UsersByRoom } from "../Chat/UserProviderMerger/UserProviderMerger";
 import { gameManager } from "../Phaser/Game/GameManager";
 import { gameSceneIsLoadedStore } from "./GameSceneStore";
-
-/** The People tab's own list: who is in each room of this world. Who belongs to it and is away is in no room. */
-export type UsersByRoom = Map<string | undefined, { roomName?: string; users: ChatUser[] }>;
 
 interface WorldUsers {
     roomName: string | undefined;
     roomUrl: string | undefined;
-    /** Undefined until it is known, and in a room that does not list people. */
+    /**
+     * Everyone in each room of this world, whatever is typed in a search. Who belongs to it and is away is in no room.
+     * Undefined until it is known, and in a room that does not list people.
+     */
     byRoom: UsersByRoom | undefined;
 }
 
@@ -36,7 +37,7 @@ const worldUsersStore = readable<WorldUsers>(NOBODY, (set) => {
         scene.userProviderMerger
             .then((merger) => {
                 if (mine !== generation) return;
-                stopUsers = merger.usersByRoomStore.subscribe((byRoom) => set({ ...room, byRoom }));
+                stopUsers = merger.allUsersByRoomStore.subscribe((byRoom) => set({ ...room, byRoom }));
             })
             .catch((error: unknown) => console.error("Could not read who is in the room", error));
     });

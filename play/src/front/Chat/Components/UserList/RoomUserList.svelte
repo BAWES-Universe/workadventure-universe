@@ -14,7 +14,7 @@
     import type { ChatUser } from "../../Connection/ChatConnection";
     import { LL } from "../../../../i18n/i18n-svelte";
     import { chatSearchBarValue, peopleSectionsOpenStore, peopleViewStore } from "../../Stores/ChatStore";
-    import type { UserProviderMerger } from "../../UserProviderMerger/UserProviderMerger";
+    import type { UserProviderMerger, UsersByRoom } from "../../UserProviderMerger/UserProviderMerger";
     import InviteFooter from "../InviteFooter.svelte";
     import { peopleCardReturn } from "../../Stores/PeopleCardReturnStore";
     import { searchesForBots } from "../../Bricks/Brick";
@@ -71,7 +71,9 @@
     const currentRoomUrl = gameScene.roomUrl;
     const mapRoomName = gameScene.room.roomName?.trim();
 
-    $: usersByRoom = userProviderMerger.usersByRoomStore;
+    // Two readings of who is there: what the search found (the rows), and everyone, whatever is typed (the counts).
+    $: foundByRoom = userProviderMerger.usersByRoomStore;
+    $: usersByRoom = userProviderMerger.allUsersByRoomStore;
     $: query = $chatSearchBarValue.trim().toLocaleLowerCase();
     $: isSearching = query !== "";
     // "Bot" and "Brick" are the same word (game #1995): either one, typed whole, finds every bot whatever its name.
@@ -132,7 +134,7 @@
     }
 
     // Counts are of sessions (one per open tab or device), before the search filters them: "6 people · 21 bots" is
-    // unchanged. People and bots are counted apart (#1389), and Elsewhere counts people only (#1396).
+    // unchanged by typing. People and bots are counted apart (#1389), and Elsewhere counts people only (#1396).
     $: hereEntry = $usersByRoom.get(currentRoomUrl);
     $: hereCount = countPeopleAndBots(hereEntry?.users ?? []);
     $: hereCountText =
@@ -146,14 +148,18 @@
 
     // Rows are of people: all the sessions of one account make one row, shown with the room of its primary session
     // (this tab for you, one on this map when there is one).
-    $: onlinePeople = groupSessions(
-        Array.from($usersByRoom.entries())
-            .filter(([playUri]) => playUri !== undefined)
-            .flatMap(([, entry]) => entry.users),
-        myIdentity(),
-        currentRoomUrl,
-        statusOf
-    );
+    function onlineIn(byRoom: UsersByRoom): Person[] {
+        return groupSessions(
+            Array.from(byRoom.entries())
+                .filter(([playUri]) => playUri !== undefined)
+                .flatMap(([, entry]) => entry.users),
+            myIdentity(),
+            currentRoomUrl,
+            statusOf
+        );
+    }
+    $: onlinePeople = onlineIn($usersByRoom);
+    $: foundOnline = onlineIn($foundByRoom);
 
     $: friendUuids = new Set(
         Array.from($relationshipsStore.entries())
@@ -165,35 +171,52 @@
         onlinePeople.filter((person) => person.primary.playUri === currentRoomUrl),
         friendUuids
     );
-    $: hereShown = shown(hereAll);
+    $: hereShown = shown(
+        sortPeople(
+            foundOnline.filter((person) => person.primary.playUri === currentRoomUrl),
+            friendUuids
+        )
+    );
 
     // Online without being in a room: they have the app open, or look in a room without having walked in.
     $: noRoomAll = sortPeople(
         onlinePeople.filter((person) => !person.primary.playUri),
         friendUuids
     );
-    $: noRoomShown = shown(noRoomAll);
+    $: noRoomShown = shown(
+        sortPeople(
+            foundOnline.filter((person) => !person.primary.playUri),
+            friendUuids
+        )
+    );
 
-    $: elsewhereGroups = Array.from(
-        onlinePeople
-            .filter((person) => person.primary.playUri && person.primary.playUri !== currentRoomUrl)
-            .reduce((groups, person) => {
-                const uri = person.primary.playUri ?? "";
-                const group = groups.get(uri) ?? {
-                    key: uri,
-                    name: roomNameOf(uri, $usersByRoom.get(uri)?.roomName ?? person.primary.roomName),
-                    people: [],
-                };
-                group.people.push(person);
-                groups.set(uri, group);
-                return groups;
-            }, new Map<string, RoomGroup>())
-            .values()
-    )
-        .map((group) => ({ ...group, people: sortPeople(group.people, friendUuids) }))
-        .sort((a, b) => a.name.localeCompare(b.name));
-    $: elsewhereShown = elsewhereGroups
-        .map((group) => ({ ...group, all: group.people, people: shown(group.people) }))
+    function otherRooms(people: Person[], byRoom: UsersByRoom, friends: ReadonlySet<string>): RoomGroup[] {
+        return Array.from(
+            people
+                .filter((person) => person.primary.playUri && person.primary.playUri !== currentRoomUrl)
+                .reduce((groups, person) => {
+                    const uri = person.primary.playUri ?? "";
+                    const group = groups.get(uri) ?? {
+                        key: uri,
+                        name: roomNameOf(uri, byRoom.get(uri)?.roomName ?? person.primary.roomName),
+                        people: [],
+                    };
+                    group.people.push(person);
+                    groups.set(uri, group);
+                    return groups;
+                }, new Map<string, RoomGroup>())
+                .values()
+        )
+            .map((group) => ({ ...group, people: sortPeople(group.people, friends) }))
+            .sort((a, b) => a.name.localeCompare(b.name));
+    }
+    $: elsewhereGroups = otherRooms(onlinePeople, $usersByRoom, friendUuids);
+    $: elsewhereShown = otherRooms(foundOnline, $foundByRoom, friendUuids)
+        .map((group) => ({
+            ...group,
+            all: elsewhereGroups.find((everyone) => everyone.key === group.key)?.people ?? group.people,
+            people: shown(group.people),
+        }))
         .filter((group) => group.people.length > 0);
 
     $: offlineCount = $usersByRoom.get(undefined)?.users.length ?? 0;
@@ -201,7 +224,13 @@
         groupSessions($usersByRoom.get(undefined)?.users ?? [], myIdentity(), currentRoomUrl, statusOf),
         friendUuids
     );
-    $: offlineShown = shown(offlineAll);
+    // Found by their own list: the world's members are searched on the server, which gives only the first few of them.
+    $: offlineShown = shown(
+        sortPeople(
+            groupSessions($foundByRoom.get(undefined)?.users ?? [], myIdentity(), currentRoomUrl, statusOf),
+            friendUuids
+        )
+    );
 
     // Searching unfolds the sections that match; clearing the search goes back to what you had unfolded.
     $: elsewhereOpen = isSearching ? elsewhereShown.length > 0 : $peopleSectionsOpenStore.elsewhere;
@@ -372,7 +401,7 @@
             {#if !isSearching}
                 <FriendFaces {faces} {lookOf} on:open={(event) => openFriend(event.detail)} />
             {/if}
-            {#if hereAll.length > 0 && (!isSearching || hereShown.length > 0)}
+            {#if isSearching ? hereShown.length > 0 : hereAll.length > 0}
                 <section class="flex flex-col" data-testid="peopleHere">
                     <h3
                         class="m-0 flex h-12 items-center gap-2.5 px-4 pt-1 text-sm font-bold text-white"
@@ -392,7 +421,7 @@
                 </section>
             {/if}
 
-            {#if noRoomAll.length > 0 && (!isSearching || noRoomShown.length > 0)}
+            {#if isSearching ? noRoomShown.length > 0 : noRoomAll.length > 0}
                 <section class="flex flex-col" data-testid="peopleNoRoom">
                     <h3 class="m-0 flex h-11 items-center gap-2.5 px-4 text-sm font-bold text-white/85">
                         <span class="u-eyebrow truncate">{$LL.chat.friends.online()}</span>
@@ -409,7 +438,7 @@
                 </section>
             {/if}
 
-            {#if elsewhereGroups.length > 0 && (!isSearching || elsewhereShown.length > 0)}
+            {#if isSearching ? elsewhereShown.length > 0 : elsewhereGroups.length > 0}
                 <section class="flex flex-col" data-testid="peopleElsewhere">
                     <button
                         type="button"
@@ -454,7 +483,7 @@
                 </section>
             {/if}
 
-            {#if offlineAll.length > 0 && (!isSearching || offlineShown.length > 0)}
+            {#if isSearching ? offlineShown.length > 0 : offlineAll.length > 0}
                 <section class="flex flex-col" data-testid="peopleOffline">
                     <button
                         type="button"

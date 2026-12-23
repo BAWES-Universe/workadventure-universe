@@ -7,7 +7,7 @@ import type { FriendsState } from "../Chat/Stores/FriendsStore";
 import { friendsStore } from "../Chat/Stores/FriendsStore";
 import { sameRoom } from "../Chat/Components/Room/DirectChat/PartnerNowIn";
 import { localUserStore } from "../Connection/LocalUserStore";
-import type { UsersByRoom } from "../Stores/WhoIsHereStore";
+import type { UsersByRoom } from "../Chat/UserProviderMerger/UserProviderMerger";
 import { usersByRoomStore } from "../Stores/WhoIsHereStore";
 import type { LiveNow, LivePerson, LivePlace } from "./LivePlaces";
 import { liveNowStore } from "./LivePlaces";
