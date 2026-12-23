@@ -153,15 +153,22 @@
 
     /**
      * After a send: only what went leaves the box. A file attached while it was going up stays, and so does one that did
-     * not upload (given by its place in what was sent), with the error line.
+     * not upload (given by its place in what was sent), with the error line and the reply it was to carry.
      */
-    function keepNotUploaded(sentFiles: typeof files, notUploaded: number[]) {
+    function keepNotUploaded(
+        sentFiles: typeof files,
+        notUploaded: number[],
+        reply: ChatMessage | undefined,
+        sentAt: ReturnType<typeof replyCounts>
+    ) {
         const failed = notUploaded.map((at) => sentFiles[at]).filter((one) => one !== undefined);
         const keptIds = new Set(failed.map(({ id }) => id));
         const sentIds = new Set(sentFiles.map(({ id }) => id).filter((id) => !keptIds.has(id)));
         files = files.filter(({ id }) => !sentIds.has(id));
         filesPreview = filesPreview.filter(({ id }) => !sentIds.has(id));
         if (failed.length === 0) return;
+        // Not once the box is gone: the files went with it, so there is nothing left to send again
+        if (!destroyed) giveReplyBack(reply, sentAt);
         const failure = new UploadFailure("other", undefined, "matrix-error");
         showUploadError(
             uploadFailureLine(
@@ -541,7 +548,7 @@
                         reply = takeReply();
                         const notUploaded = await sending;
                         // The words went with the first file, so they are cleared whatever else failed
-                        keepNotUploaded(sentFiles, notUploaded);
+                        keepNotUploaded(sentFiles, notUploaded, reply, sentAt);
                         clearComposerIfUnchanged(submittedDraft);
                         const moment = partner ? replyMoment(partner, get(destination.room.name)) : undefined;
                         if (moment) askForNotifications(moment);
@@ -571,7 +578,7 @@
                 // As above: read by the room as it was called
                 const reply = takeReply();
                 sending
-                    .then((notUploaded) => keepNotUploaded(sentFiles, notUploaded ?? []))
+                    .then((notUploaded) => keepNotUploaded(sentFiles, notUploaded ?? [], reply, sentAt))
                     .catch((error) => {
                         giveReplyBack(reply ?? unshown, sentAt);
                         console.error("Error sending files:", error);

@@ -622,11 +622,17 @@ describe("a reply picked in one chat, when another chat is opened", () => {
         expect(replyShown(box.target)).toContain("words of $one");
     });
 
-    it("keeps a file that did not upload, with the error line, when the others went without words", async () => {
+    it.each([
+        ["without words", ""],
+        ["with words", "look at this"],
+    ])("keeps a file that did not upload, with its reply, when the others went %s", async (_, words) => {
         const uploading = held<number[]>();
+        drafts.set("!a-0", { id: "!a-0", message: words, replyingToMessageId: null });
         const room = chatA();
-        Object.assign(room, { sendFiles: () => uploading.promise });
+        Object.assign(room, { sendFiles: () => uploading.promise, sendFilesWithWords: () => uploading.promise });
         const box = await openBox(room);
+        selectedChatMessageToReply.set(message("$one"));
+        await settle();
         vi.stubGlobal(
             "DataTransfer",
             class {
@@ -651,5 +657,6 @@ describe("a reply picked in one chat, when another chat is opened", () => {
         expect(box.target.querySelector('[title="b.txt"]')).not.toBeNull();
         expect(box.target.querySelector('[title="later.txt"]')).not.toBeNull();
         expect(box.target.querySelector('[data-testid="chatUploadError"]')).not.toBeNull();
+        expect(replyShown(box.target)).toContain("words of $one");
     });
 });
