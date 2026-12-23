@@ -78,7 +78,7 @@ export class BotPreview extends Phaser.GameObjects.Container {
         this.add(this.square);
 
         // Name label
-        this.nameText = scene.add.text(0, -TILE_SIZE / 2 - 8, botData.name || "Bot", {
+        this.nameText = scene.add.text(0, -TILE_SIZE / 2 - 8, botData.name || "Brick", {
             fontSize: "11px",
             color: "#ffffff",
             backgroundColor: "#000000cc",

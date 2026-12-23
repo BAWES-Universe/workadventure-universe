@@ -2,6 +2,34 @@ import type { DeepPartial } from "../DeepPartial";
 import type { Translation } from "../i18n-types";
 
 const mapEditor: DeepPartial<Translation["mapEditor"]> = {
+    lookAround: {
+        title: "استكشف الخريطة",
+        sheetTitle: "استكشاف",
+        hidePlaces: "إخفاء الأماكن",
+        showPlaces: "عرض الأماكن",
+        justYou: "أنت وحدك هنا",
+        peopleHere: "هنا {count}",
+        backToMe: "العودة إليّ",
+        closeAndBack: "إغلاق والعودة إلى موقعي",
+        dragHandle: "اسحب لأعلى أو لأسفل",
+        hintDrag: "اسحب لاستكشاف الخريطة",
+        hintPinch: "باعد بين إصبعين للتكبير وقرّبهما للتصغير",
+        hintScroll: "مرّر لتغيير التكبير · اضغط Esc للعودة",
+        you: "أنت",
+        searchPlaces: "الأماكن والعناصر",
+        filter: "تصفية",
+        showOnlyWith: "اعرض فقط الأماكن التي تحتوي على",
+        areas: "المناطق",
+        objects: "العناصر",
+        area: "منطقة",
+        people: "عدد الأشخاص {count}",
+        onePerson: "شخص واحد",
+        nothingFound: "لا توجد نتائج مطابقة",
+        walkThere: "المشي إلى هناك",
+        editRoom: "تعديل الغرفة",
+        close: "إغلاق",
+        youAreHere: "أنت هنا",
+    },
     map: {
         refreshPrompt: "تم اكتشاف إصدار جديد من الخريطة. يتطلب التحديث", // Neue Version der Karte erkannt. Aktualisierung erforderlich
     },
@@ -415,6 +443,22 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
         showMyLocation: "إظهار موقعي", // Show my location
     },
     edit: {
+        properties: {
+            livekitRoomProperty: { title: "غرفة اجتماعات" },
+            silent: { title: "منطقة هادئة" },
+            speakerMegaphone: { title: "منصّة العرض" },
+            listenerMegaphone: { title: "الجمهور" },
+            restrictedRightsPropertyData: { title: "من يمكنه الدخول" },
+            personalAreaPropertyData: { title: "مكتب شخصي" },
+            openWebsite: { title: "فتح موقع" },
+            openFile: { title: "فتح ملف" },
+            playAudio: { title: "تشغيل صوت" },
+            exit: { title: "انتقال إلى غرفة" },
+            start: { title: "نقطة البداية" },
+            focusable: { title: "تركيز الكاميرا" },
+            highlight: { title: "إبراز المنطقة" },
+            matrixRoomPropertyData: { title: "غرفة محادثة" },
+        },
         bots: {
             page: {
                 voice: {
@@ -433,7 +477,7 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
                     payerTheirKeys: "مفاتيح {maker}",
                     payerUniverseAiAndYourKey: "ذكاء Universe ومفتاحك",
                     payerUniverseAiAndTheirKey: "ذكاء Universe ومفتاح {maker}",
-                    makerFallback: "صانع البوت",
+                    makerFallback: "صانع الـ Brick",
                     yourKey: "مفتاحك",
                     theirKey: "مفتاح {maker}",
                     pausedCredit: "متوقف مؤقتًا · رصيد {key} انتهى",
@@ -474,9 +518,9 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
                     doorNoteUniverseAi:
                         "مجاني لك. يحصل كل شخص على ما يصل إلى {replies} رد صوتي كل {hours} ساعات، ثم يجيبه {bot} بالنص.",
                     onNoteUniverseAi: "مجاني لك. يحصل كل شخص على ما يصل إلى {replies} رد صوتي كل {hours} ساعات.",
-                    notAllowedTitle: "البوتات الصوتية متوقفة في هذا الكون",
+                    notAllowedTitle: "Bricks الصوتية متوقفة في هذا الكون",
                     notAllowedLine:
-                        "يستطيع المشرف تشغيل «السماح بالبوتات الصوتية» من إعدادات الكون. يبقى {bot} يتحدث بالنص.",
+                        "يستطيع المشرف تشغيل «السماح بـ Bricks الصوتية» من إعدادات الكون. يبقى {bot} يتحدث بالنص.",
                     universeSettings: "إعدادات الكون",
                     noServiceTitle: "لم يُجهَّز أي صوت هنا بعد",
                     noServiceLine: "يبقى {bot} يتحدث بالنص. يتحول هذا الصف إلى قائمة أصوات تلقائيًا عندما يتوفر الصوت.",
@@ -531,7 +575,7 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
                     limitsYourKey: " هذه حدود مفتاحك.",
                     limitsTheirKey: " هذه حدود مفتاح {maker}.",
                     coManager:
-                        "فقط مفاتيح {maker} أو ذكاء Universe تستطيع دفع تكلفة صوت {bot}، لأن {maker} هو من صنعه. مفاتيحك تعمل على البوتات التي صنعتها.",
+                        "فقط مفاتيح {maker} أو ذكاء Universe تستطيع دفع تكلفة صوت {bot}، لأن {maker} هو من صنعه. مفاتيحك تعمل على Bricks التي صنعتها.",
                     more: "المزيد من إعدادات الصوت",
                     moreLine: "اللغة، من يدفع، الإصدارات",
                     moreLineModel: "اللغة، من يدفع، النموذج، الإصدارات",

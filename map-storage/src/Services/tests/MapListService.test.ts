@@ -19,6 +19,12 @@ vi.mock("../../fileSystem", () => ({
 // Mock WebHookService
 vi.mock("../WebHookService");
 
+vi.mock("@sentry/node", async (importOriginal) => ({
+    ...(await importOriginal<Record<string, unknown>>()),
+    captureException: vi.fn(),
+}));
+
+import * as Sentry from "@sentry/node";
 import { MapListService } from "../MapListService";
 import type { FileSystemInterface } from "../../Upload/FileSystemInterface";
 import type { WebHookService } from "../WebHookService";
@@ -89,5 +95,36 @@ describe("MapListService.readWamFile", () => {
         expect((thrown as Error).message).toContain('{"self":"[Circular]"}');
         expect((thrown as Error).message).not.toMatch(/circular structure/i);
         expect((thrown as Error).cause).toBe(circular);
+    });
+});
+
+describe("MapListService.readCacheFile", () => {
+    it("reports and rethrows an S3 error whose response is circular instead of failing to stringify it", async () => {
+        const response: Record<string, unknown> = {};
+        const request: Record<string, unknown> = { res: response };
+        response.req = request;
+        const slowDown = Object.assign(new Error("UnknownError"), {
+            name: "SlowDown",
+            $response: { body: response },
+        });
+        const fileSystem = {
+            readFileAsString: vi.fn().mockRejectedValue(slowDown),
+            writeStringAsFile: vi.fn().mockResolvedValue(undefined),
+        } as unknown as FileSystemInterface;
+        const webHookService = { callWebHook: vi.fn() } as unknown as WebHookService;
+        const service = new MapListService(fileSystem, webHookService);
+        const captureException = vi.mocked(Sentry.captureException);
+        captureException.mockClear();
+
+        const thrown = await service.readCacheFile("example.com").catch((e: unknown) => e);
+
+        expect(thrown).toBe(slowDown);
+        expect(captureException).toHaveBeenCalledTimes(1);
+        const [reported, hint] = captureException.mock.calls[0];
+        expect(reported).toBeInstanceOf(Error);
+        expect((reported as Error).message).toContain("Error while trying to read a cache file for domain example.com");
+        expect((reported as Error).message).toContain("UnknownError");
+        expect((reported as Error).cause).toBe(slowDown);
+        expect(hint).toEqual({ extra: { domain: "example.com" } });
     });
 });
