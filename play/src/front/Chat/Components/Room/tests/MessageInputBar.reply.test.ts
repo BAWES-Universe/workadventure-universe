@@ -489,6 +489,40 @@ describe("a reply picked in one chat, when another chat is opened", () => {
         expect(drafts.get("!a-0")?.replyingToMessageId).toBeNull();
     });
 
+    it("keeps an unshown reply in the draft when the newer of two boxes closes first", async () => {
+        vi.spyOn(console, "warn").mockImplementation(() => {});
+        drafts.set("!a-0", { id: "!a-0", message: "half a line", replyingToMessageId: "$one" });
+        const room = chat("!a", () => Promise.reject(new Error("offline")));
+        const older = await openBox(room);
+        const newer = await openBox(room);
+
+        closeBox(newer.box);
+        closeBox(older.box);
+
+        expect(drafts.get("!a-0")?.replyingToMessageId).toBe("$one");
+    });
+
+    it("picks the reply again when a send with it fails after something else was sent", async () => {
+        vi.spyOn(console, "error").mockImplementation(() => {});
+        const uploading = held<number[]>();
+        drafts.set("!a-0", { id: "!a-0", message: "look at this", replyingToMessageId: null });
+        const room = chatA();
+        Object.assign(room, { sendFilesWithWords: () => uploading.promise, sendMessage: () => {} });
+        const box = await openBox(room);
+        const other = await openBox(room);
+        selectedChatMessageToReply.set(message("$one"));
+        await settle();
+
+        await sendFile(box.box, box.target);
+        // A line sent meanwhile: the file's reply is still the file's
+        other.target.querySelector<HTMLButtonElement>('[data-testid="sendMessageButton"]')?.click();
+        await settle();
+        uploading.reject(new Error("no"));
+        await settle();
+
+        expect(replyShown(box.target)).toContain("words of $one");
+    });
+
     it("does not bring back a draft's reply that was looked up only after a send", async () => {
         const looking = held<ChatMessage>();
         drafts.set("!a-0", { id: "!a-0", message: "half a line", replyingToMessageId: "$one" });

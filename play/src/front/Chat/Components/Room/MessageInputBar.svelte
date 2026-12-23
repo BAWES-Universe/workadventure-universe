@@ -3,9 +3,11 @@
     // between phone and desktop, and the box that goes must not take the reply from the one that stays.
     const openBoxes: string[] = [];
 
-    // Per chat, one count of everything that touches its reply: a message picked, a send, a box opened. A reply waited
-    // for (a lookup, an upload) is picked again only when the count has not moved since.
-    const replyTouches = new Map<string, number>();
+    // Per chat, two counts that say whether a reply waited for (a lookup, an upload) is still wanted: `touches` goes up
+    // when a message is picked to reply to and when a box opens, `sends` when anything is sent.
+    const touches = new Map<string, number>();
+    const sends = new Map<string, number>();
+    const countUp = (counts: Map<string, number>, chat: string) => counts.set(chat, (counts.get(chat) ?? 0) + 1);
 </script>
 
 <script lang="ts">
@@ -181,16 +183,16 @@
     }
 
     let replyMessageId: string | null = null;
-    // The chat's touch count when a draft's reply was taken up to be looked for
-    let heldAt: number | undefined;
+    // What had been sent when a draft's reply was taken up to be looked for
+    let heldAtSends: number | undefined;
+    const replyCounts = () => ({ touches: touches.get(draftRoomId), sends: sends.get(draftRoomId) });
     // Drafts are kept per conversation.
     // - Saved rooms and DMs: in IndexedDB, as always, so they survive a reload.
     // - The proximity chat: in this tab's memory only (ComposerDraftStore), tied to the space it was written in,
     //   so clones never share it and it never shows up in a later bubble.
     const draftRoomId = room.id;
-    const touchReply = () => replyTouches.set(draftRoomId, (replyTouches.get(draftRoomId) ?? 0) + 1);
     openBoxes.push(draftRoomId);
-    touchReply();
+    countUp(touches, draftRoomId);
     // Marks the draft this box saves as it goes
     const boxId = uuid();
     const draftId = `${room.id}-${localUserStore.getChatId() ?? "0"}`;
@@ -242,7 +244,7 @@
     const selectedChatChatMessageToReplyUnsubscriber = selectedChatMessageToReply.subscribe((chatMessage) => {
         replyMessageId = chatMessage?.id ?? null;
         if (chatMessage === null) return;
-        touchReply();
+        countUp(touches, draftRoomId);
         // Also called at once, before the field is drawn: there is nothing to focus yet then
         messageInput?.focus();
     });
@@ -252,8 +254,8 @@
         if (get(selectedChatMessageToReply) !== null) return;
         // Held at once: a box left before the message is found still keeps it in the draft
         replyMessageId = messageId;
-        const asked = replyTouches.get(draftRoomId);
-        heldAt = asked;
+        const asked = replyCounts();
+        heldAtSends = asked.sends;
         let found: ChatMessage | undefined;
         try {
             found =
@@ -268,8 +270,10 @@
             // says is not there is let go of.
             if ((error as { errcode?: string } | undefined)?.errcode !== "M_NOT_FOUND") return;
         }
-        // By now the box may be gone, or the reply touched: another message picked, something sent, the chat reopened
-        if (destroyed || replyTouches.get(draftRoomId) !== asked || get(selectedChatMessageToReply) !== null) return;
+        // By now the box may be gone, another message picked, the chat opened again or something sent without this one
+        const now = replyCounts();
+        if (destroyed || now.touches !== asked.touches || now.sends !== asked.sends) return;
+        if (get(selectedChatMessageToReply) !== null) return;
         if (found) selectedChatMessageToReply.set(found);
         else replyMessageId = null;
     }
@@ -332,7 +336,7 @@
             analyticsClient.chatMessageSent(room instanceof ProximityChatRoom ? "proximity" : "matrix");
         }
 
-        const sentAt = replyTouches.get(draftRoomId);
+        const sentAt = replyCounts();
 
         // Set when this send takes the reply before an upload: its text, sent further down, still carries it
         let takenReply: { reply: ChatMessage | undefined } | undefined;
@@ -651,11 +655,14 @@
     }
 
     /**
-     * Nothing went: the reply taken (or still unshown, given by its id) is this chat's again, if nothing has touched the
-     * chat's reply since the send: in this box, or in its draft when the box is gone.
+     * Nothing went: the reply taken (or still unshown, given by its id) is this chat's again, unless another message was
+     * picked or a box opened since: in this box, or in its draft when the box is gone. An unshown one is also over once
+     * something else was sent without it.
      */
-    function giveReplyBack(reply: ChatMessage | string | undefined, sentAt: number | undefined) {
-        if (!reply || replyTouches.get(draftRoomId) !== sentAt) return;
+    function giveReplyBack(reply: ChatMessage | string | undefined, sentAt: ReturnType<typeof replyCounts>) {
+        const now = replyCounts();
+        if (!reply || now.touches !== sentAt.touches) return;
+        if (typeof reply === "string" && now.sends !== sentAt.sends) return;
         if (destroyed) keepReplyInDraft(typeof reply === "string" ? reply : reply.id);
         else if (get(selectedChatMessageToReply) !== null) return;
         else if (typeof reply !== "string") selectedChatMessageToReply.set(reply);
@@ -675,11 +682,11 @@
     }
 
     /**
-     * Every send touches the chat's reply, and goes without a draft's reply not looked up (yet): that one is over once
+     * Every send is counted, and goes without a draft's reply not looked up (yet): that one is over once
      * something is sent. Returns its id, for a send that may turn out not to go.
      */
     function startSend(): string | undefined {
-        touchReply();
+        countUp(sends, draftRoomId);
         if (get(selectedChatMessageToReply) !== null || replyMessageId === null) return undefined;
         const id = replyMessageId;
         replyMessageId = null;
@@ -819,10 +826,9 @@
         ) {
             keepVoiceNoteIn(room, voiceSessionId);
         }
-        // A reply still unshown is saved only if nothing has touched it since: one sent without it is over, also when the
-        // other box of this chat did the sending
-        const untouched = get(selectedChatMessageToReply) !== null || replyTouches.get(draftRoomId) === heldAt;
-        const savedReply = untouched ? replyMessageId : null;
+        // A reply still unshown is over once something was sent without it, also from the other box of this chat
+        const stillHeld = get(selectedChatMessageToReply) !== null || sends.get(draftRoomId) === heldAtSends;
+        const savedReply = stillHeld ? replyMessageId : null;
         // A key held in the box is never kept as a draft, on screen or on this device (game #2044)
         const draftText = keyHeld ? "" : message;
         if (
@@ -1152,7 +1158,7 @@
         const stayId = voiceSessionId;
         clearUploadError();
         const unshown = startSend();
-        const sentAt = replyTouches.get(draftRoomId);
+        const sentAt = replyCounts();
         isUploading = true;
         sendingVoice = true;
         let reply: ChatMessage | undefined;
