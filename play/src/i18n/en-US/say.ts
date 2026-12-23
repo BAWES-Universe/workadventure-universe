@@ -140,6 +140,22 @@ const say: BaseTranslation = {
             playAudioOf: "Play {bot}'s audio",
             rowLabel: "{bot}: {state}",
         },
+        /** The Listen button on a Brick's reply to a voice note. */
+        replyListen: {
+            listen: "Listen",
+            failed: "Couldn't play this reply. Tap Listen to try again.",
+        },
+        /** Hold to talk: hold the button to talk only to the bot, with your mic off. */
+        hold: {
+            hint: "Hold to talk to {bot}",
+            hintPrivate: "Your mic stays off for everyone else",
+            letGo: "Let go to send",
+            releaseToCancel: "Release to cancel",
+            micBlocked:
+                "Your microphone is blocked. Allow it in your browser's settings for this site, then try again.",
+            micMissing: "No microphone was found. Plug one in, then try again.",
+            failed: "The recording could not start. Try again.",
+        },
         /** The Voice button's name for screen readers in a group: the bot, what it hears of you, then what a tap does. */
         groupLabel: {
             on: "{bot}, listening to you. Opens voice options.",

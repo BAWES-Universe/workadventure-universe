@@ -159,6 +159,8 @@ export interface HelloPreviewRequest {
     lang?: string;
     expression: string;
     maxSeconds: number;
+    /** A whole reply (the Listen button), not a hello: the worker lets it be as long as a spoken reply. */
+    reply?: boolean;
 }
 
 /** How the worker answered. `busy`: it is making its limit of these already. `down`: it could not be reached. */

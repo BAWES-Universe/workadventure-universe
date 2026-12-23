@@ -168,6 +168,18 @@ eventProcessor.registerPrivateEventProcessor("voiceModeChoice", (event, _sender,
     return event;
 });
 
+// What a person said while holding a bot's voice button goes to that bot and to nobody else: it is their voice.
+eventProcessor.registerPrivateEventProcessor("voiceHeld", (event, _sender, receiver) => {
+    if (event.$case !== "voiceHeld") {
+        throw new Error("Invalid event type");
+    }
+    const uuid = receiver?.uuid ?? "";
+    if (!receiver || !(receiver.tags.includes("bot") || uuid.startsWith("bot-"))) {
+        throw new Error("Held words can only be sent to a bot");
+    }
+    return event;
+});
+
 // The card a bot shows one person in nearby chat (#1658), or a reply only that person needs: only a bot may send it, and
 // only about itself.
 eventProcessor.registerPrivateEventProcessor("botAsk", (event, sender) => {

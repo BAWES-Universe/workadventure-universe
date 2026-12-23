@@ -13,6 +13,7 @@ import type { BotToolSignIn } from "../Bots/BotToolSignIn";
 import type { BotGitHubAccess } from "../Bots/BotGitHubAccess";
 import type { BotSteps } from "../Bots/BotSteps";
 import type { NoteTranscript } from "../Bots/BotTranscript";
+import type { ListenableReply } from "../Bots/ListenReply";
 import type { ArtifactCard } from "../../Artifacts/artifactCard";
 import type { BotAsk, BotAskTap } from "../Bots/BotAsk";
 import type { RoomConnection } from "../../Connection/RoomConnection";
@@ -265,6 +266,8 @@ export interface ChatMessage {
     replyCards?: ParsedReply;
     /** Set on a bot's direct message that is the one copy of an answer it gave this person alone in nearby chat (#1993): a quiet line under it says so. */
     answeredNearby?: boolean;
+    /** A Brick's reply to a voice note: it has a Listen button. */
+    listenable?: ListenableReply;
     /** Set on a Brick's fixed "what I can do" answer (#1995): while it is the newest message, its ideas show above the message box. */
     brickIdeas?: boolean;
     /** The Bricks a Brick made while writing this answer (#1996): each is one tap from its chat, under the answer. */

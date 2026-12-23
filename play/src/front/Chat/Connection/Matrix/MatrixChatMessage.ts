@@ -16,6 +16,7 @@ import { readBotGitHubAccess, type BotGitHubAccess } from "../../Bots/BotGitHubA
 import { CARD_PICK_KEY } from "../../Bots/ReplyCards/replyCardsContext";
 import { readBotAsk, type BotAsk } from "../../Bots/BotAsk";
 import { readAnsweredNearby } from "../../Bots/PrivateAnswer";
+import { readListenable, type ListenableReply } from "../../Bots/ListenReply";
 import {
     readAppOffer,
     readBrickIdeas,
@@ -232,6 +233,7 @@ export class MatrixChatMessage implements ChatMessage {
     /** The cards of a Brick's reply (reply cards), read against its words; undefined when there is nothing to draw. */
     replyCards: ParsedReply | undefined;
     answeredNearby: boolean;
+    listenable: ListenableReply | undefined;
     /** A Brick's fixed "what I can do" answer (#1995): shown in the person's language, with its ideas under it. */
     brickIdeas: boolean;
     /** The Bricks a Brick made while writing this answer (#1996). */
@@ -289,6 +291,7 @@ export class MatrixChatMessage implements ChatMessage {
         this.githubAccess = cards.githubAccess;
         this.artifact = cards.artifact;
         this.answeredNearby = cards.answeredNearby;
+        this.listenable = cards.listenable;
         this.brickIdeas = cards.brickIdeas;
         this.brickMade = cards.brickMade;
         this.brickReports = cards.brickReports;
@@ -626,6 +629,13 @@ export class MatrixChatMessage implements ChatMessage {
             githubAccess: readBotGitHubAccess(sender, content, this.room.getMember(sender ?? "")?.name ?? ""),
             artifact: readArtifactField(sender, content),
             answeredNearby: readAnsweredNearby(sender, content),
+            listenable: this.isDirect
+                ? readListenable(sender, content, {
+                      chatId: this.room.client.getUserId(),
+                      roomId: this.room.roomId,
+                      eventId: this.event.getId(),
+                  })
+                : undefined,
             brickIdeas: readBrickIdeas(sender, content),
             brickMade: readBrickMade(sender, content),
             brickReports: readBrickReports(sender, content),
@@ -675,6 +685,7 @@ export class MatrixChatMessage implements ChatMessage {
             githubAccess: this.githubAccess,
             artifact: this.artifact,
             answeredNearby: this.answeredNearby,
+            listenable: this.listenable,
             brickIdeas: this.brickIdeas,
             brickMade: this.brickMade,
             brickReports: this.brickReports,

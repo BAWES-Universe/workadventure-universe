@@ -64,6 +64,7 @@ import { OPENAI_COMPATIBLE_ADAPTER, OpenAiCompatibleRecognition, OpenAiCompatibl
 import { DEFAULT_SONIOX_FINAL_TIMEOUT_MS, SONIOX_ADAPTER, SonioxRecognition } from './soniox.ts';
 import { checkMessage } from './validate.ts';
 import { DEFAULT_MAX_PREVIEWS, DEFAULT_MAX_PREVIEW_SECONDS, type PreviewFailure, Previewer, readPreviewRequest } from './preview.ts';
+import { DEFAULT_HELD_PACE, DEFAULT_MAX_HELD, HELD_BYTES_PER_SECOND, type HearFailure, HeldHearing, readHearRequest } from './held.ts';
 
 export interface WorkerOptions {
     port: number;
@@ -98,6 +99,10 @@ export interface WorkerOptions {
     maxPreviewSeconds?: number;
     /** How many of those lines are made at once; more are told to come back. Default 8. */
     maxPreviews?: number;
+    /** How much faster than it was said a held clip (hold to talk) is handed to the hearing provider. Default 3. */
+    heldPace?: number;
+    /** How many held clips are heard at once; more are told to come back. Default 8. */
+    maxHeld?: number;
     /** Internal, off when absent: a second listener that only counts what a speech detector says (speechObserver.ts). It changes nothing anyone hears. */
     speechObserver?: SpeechObserverSettings;
     /**
@@ -115,6 +120,28 @@ function parseRequestUrl(raw: string | undefined): URL | null {
         return new URL(raw ?? '/', 'http://worker');
     } catch {
         return null;
+    }
+}
+
+/** A request's JSON body, up to `maxBytes`, or the status and reason it is not one. */
+async function readJsonBody(req: http.IncomingMessage, maxBytes: number): Promise<{ body: unknown } | { status: number; error: string }> {
+    // Bytes first, text once the whole body is in: a character can be split across two pieces
+    const pieces: Buffer[] = [];
+    let received = 0;
+    try {
+        for await (const piece of req) {
+            const bytes = Buffer.isBuffer(piece) ? piece : Buffer.from(piece as string);
+            received += bytes.length;
+            if (received > maxBytes) return { status: 413, error: 'the request is too big' };
+            pieces.push(bytes);
+        }
+    } catch {
+        return { status: 400, error: 'the request could not be read' };
+    }
+    try {
+        return { body: JSON.parse(Buffer.concat(pieces).toString('utf8')) };
+    } catch {
+        return { status: 400, error: 'the request is not JSON' };
     }
 }
 
@@ -153,6 +180,9 @@ export class VoiceWorker {
     readonly engineId: string;
     private pingTimer?: NodeJS.Timeout;
     private readonly previewer: Previewer;
+    private readonly heldHearing: HeldHearing;
+    /** The most a /hear request may carry: the longest stretch of speech in base64, the settings and a key. */
+    private readonly maxHearBodyBytes: number;
     /** Only when the worker was started with it. */
     private readonly observer?: SpeechObserver;
 
@@ -299,7 +329,19 @@ export class VoiceWorker {
             connectors: this.connectors,
             speechTimeoutMs: (options.speechTimeoutSeconds ?? DEFAULT_SPEECH_TIMEOUT_SECONDS) * 1000,
             maxPreviewMs: Math.min(options.maxPreviewSeconds ?? DEFAULT_MAX_PREVIEW_SECONDS, options.maxReplySeconds ?? DEFAULT_MAX_REPLY_SECONDS) * 1000,
+            maxReplyMs: (options.maxReplySeconds ?? DEFAULT_MAX_REPLY_SECONDS) * 1000,
             maxPreviews: options.maxPreviews ?? DEFAULT_MAX_PREVIEWS,
+            inc: (counter, by) => this.counters.inc(counter, by),
+        });
+                const maxClipSeconds = options.maxUtteranceSeconds ?? DEFAULT_MAX_UTTERANCE_SECONDS;
+        this.maxHearBodyBytes = Math.ceil((maxClipSeconds * HELD_BYTES_PER_SECOND * 4) / 3) + MAX_PREVIEW_BODY_BYTES;
+        this.heldHearing = new HeldHearing({
+            connectors: this.connectors,
+            maxClipMs: maxClipSeconds * 1000,
+            pace: options.heldPace && options.heldPace > 0 ? options.heldPace : DEFAULT_HELD_PACE,
+            maxAtOnce: options.maxHeld ?? DEFAULT_MAX_HELD,
+            // The connector has its own shorter wait for the last words: this is the net under it
+            finalTimeoutMs: ((options.recognitionFinalTimeoutSeconds ?? DEFAULT_SONIOX_FINAL_TIMEOUT_MS / 1000) + 5) * 1000,
             inc: (counter, by) => this.counters.inc(counter, by),
         });
         this.server.on('upgrade', (req, socket, head) => this.onUpgrade(req, socket, head));
@@ -446,6 +488,15 @@ export class VoiceWorker {
             void this.onPreview(req, res, json);
             return;
         }
+        if (path === '/hear') {
+            if (req.method !== 'POST') return json(405, { error: 'method not allowed' });
+            if (!this.authorized(req)) {
+                this.counters.inc('hear_unauthorized');
+                return json(401, { error: 'unauthorized' });
+            }
+            void this.onHear(req, res, json);
+            return;
+        }
         json(404, { error: 'not found' });
     }
 
@@ -454,30 +505,9 @@ export class VoiceWorker {
      * The answer never carries the key or the provider's own words.
      */
     private async onPreview(req: http.IncomingMessage, res: http.ServerResponse, json: (code: number, body: unknown) => void): Promise<void> {
-        // Bytes first, text once the whole body is in: a character can be split across two pieces
-        const pieces: Buffer[] = [];
-        let received = 0;
-        let tooBig = false;
-        try {
-            for await (const piece of req) {
-                const bytes = Buffer.isBuffer(piece) ? piece : Buffer.from(piece as string);
-                received += bytes.length;
-                if (received > MAX_PREVIEW_BODY_BYTES) {
-                    tooBig = true;
-                    break;
-                }
-                pieces.push(bytes);
-            }
-        } catch {
-            return json(400, { error: 'bad_request', message: 'the request could not be read' });
-        }
-        if (tooBig) return json(413, { error: 'bad_request', message: 'the request is too big' });
-        let body: unknown;
-        try {
-            body = JSON.parse(Buffer.concat(pieces).toString('utf8'));
-        } catch {
-            return json(400, { error: 'bad_request', message: 'the request is not JSON' });
-        }
+        const read = await readJsonBody(req, MAX_PREVIEW_BODY_BYTES);
+        if ('error' in read) return json(read.status, { error: 'bad_request', message: read.error });
+        const body = read.body;
         const request = readPreviewRequest(body);
         if (typeof request === 'string') return json(400, { error: 'bad_request', message: request });
         // The asker going away closes the provider call
@@ -503,6 +533,44 @@ export class VoiceWorker {
                 default:
                     this.counters.inc('preview_errors');
                     console.error('[voice-worker] preview failed', error);
+                    return json(500, { error: 'internal' });
+            }
+        }
+    }
+
+    /**
+     * A clip someone recorded by holding a bot's voice button (see held.ts): its words come back, or a short JSON answer that
+     * says why not. The answer never carries the key or the provider's own words.
+     */
+    private async onHear(req: http.IncomingMessage, res: http.ServerResponse, json: (code: number, body: unknown) => void): Promise<void> {
+        const read = await readJsonBody(req, this.maxHearBodyBytes);
+        if ('error' in read) return json(read.status, { error: 'bad_request', message: read.error });
+        const request = readHearRequest(read.body);
+        if (typeof request === 'string') return json(400, { error: 'bad_request', message: request });
+        // The asker going away closes the provider call
+        const gone = new AbortController();
+        res.once('close', () => {
+            if (!res.writableEnded) gone.abort();
+        });
+        try {
+            const heard = await this.heldHearing.hear(request, gone.signal);
+            if (res.writableEnded || res.destroyed) return;
+            json(200, heard);
+        } catch (error) {
+            if (res.writableEnded || res.destroyed) return;
+            const failure = error as HearFailure | undefined;
+            switch (failure?.kind) {
+                case 'no_adapter':
+                    return json(400, { error: 'no_adapter' });
+                case 'too_long':
+                    return json(413, { error: 'too_long' });
+                case 'busy':
+                    return json(429, { error: 'busy' });
+                case 'provider':
+                    return json(502, { error: 'provider', ...(failure.status !== undefined ? { status: failure.status } : {}), rejected: failure.rejected, text: failure.text });
+                default:
+                    this.counters.inc('hear_errors');
+                    console.error('[voice-worker] held clip failed', error);
                     return json(500, { error: 'internal' });
             }
         }

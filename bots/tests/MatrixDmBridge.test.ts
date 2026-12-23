@@ -3251,6 +3251,41 @@ describe('MatrixDmBridge', () => {
             await bridge.onEvent(invite());
         });
 
+        const answers = () => client.sendMessage.mock.calls.map((call: any[]) => call[2]).filter((content: any) => content?.body === 'Hello Alice!');
+
+        it('marks the answer to a voice note for the Listen button, only when the bot can speak, and never a typed line\'s', async () => {
+            deps.canSpeakReply = vi.fn(async () => true);
+            await bridge.onEvent(note);
+            expect(answers()).toEqual([{ msgtype: 'm.text', body: 'Hello Alice!', 'universe.listen': { v: 1 } }]);
+            client.sendMessage.mockClear();
+            client.sendText.mockClear();
+            await bridge.onEvent(message('typed'));
+            expect(client.sendText).toHaveBeenCalledWith(BOT_USER, ROOM, 'Hello Alice!');
+            expect(answers()).toEqual([]);
+        });
+
+        it('leaves the answer plain for a bot with no voice', async () => {
+            deps.canSpeakReply = vi.fn(async () => false);
+            await bridge.onEvent(note);
+            expect(client.sendText).toHaveBeenCalledWith(BOT_USER, ROOM, 'Hello Alice!');
+            expect(answers()).toEqual([]);
+        });
+
+        it('reads a listenable reply only from that person\'s own chat, and only the bot\'s marked words', async () => {
+            deps.canSpeakReply = vi.fn(async () => true);
+            await bridge.onEvent(note);
+            const marked = { type: 'm.room.message', room_id: ROOM, sender: BOT_USER, event_id: '$r1', content: { msgtype: 'm.text', body: 'Hello Alice!', 'universe.listen': { v: 1 } } };
+            client.getEvent = vi.fn(async () => marked);
+            expect(await bridge.listenableReply(BOT, ALICE, ROOM, '$r1')).toBe('Hello Alice!');
+            // Someone else's chat address, or another room: nothing
+            expect(await bridge.listenableReply(BOT, '@mallory:matrix.test', ROOM, '$r1')).toBeNull();
+            expect(await bridge.listenableReply(BOT, ALICE, '!other:matrix.test', '$r1')).toBeNull();
+            client.getEvent = vi.fn(async () => ({ ...marked, sender: ALICE }));
+            expect(await bridge.listenableReply(BOT, ALICE, ROOM, '$r1')).toBeNull();
+            client.getEvent = vi.fn(async () => ({ ...marked, content: { msgtype: 'm.text', body: 'typed answer' } }));
+            expect(await bridge.listenableReply(BOT, ALICE, ROOM, '$r1')).toBeNull();
+        });
+
         it('shows Listening, then the words under the note, and gives the bot the words', async () => {
             await bridge.onEvent(note);
             // Counted on the person who sent it

@@ -1530,7 +1530,17 @@ message PrivateSpaceEvent {
     InviteToSpeakPrivateMessage inviteToSpeak = 30;
     DeclineToSpeakPrivateMessage declineToSpeak = 31;
     MoveToAudiencePrivateMessage moveToAudience = 32;
+    // Ours, well clear of the numbers upstream is taking.
+    VoiceHeldMessage voiceHeld = 40;
   }
+}
+
+/**
+ * What a person said while holding a bot's voice button (hold to talk). It goes to that bot and to nobody else: it is
+ * recorded apart from the call microphone and sent once, when they let go. Sliding away sends nothing.
+ */
+message VoiceHeldMessage {
+  bytes audio = 1;       // 16 kHz mono, G.711 mu-law
 }
 
 /**
