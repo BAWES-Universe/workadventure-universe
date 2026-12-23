@@ -4202,7 +4202,7 @@ ${toolsOffClosing()}`;
      * One call to a provider, priced as it finishes and added to the reply's ledger (#1173). Passes every chunk through
      * unchanged. The time the call was sent picks DeepSeek's peak or off-peak price; the call's own context picks a
      * long-context tier. A call that is stopped before the provider said what it used is added as an estimate from the
-     * length of the text, marked as one: it was paid for all the same.
+     * text, marked as one: it was paid for all the same.
      */
     private async *meteredStream(
         ledger: UsageLedger,
@@ -4219,14 +4219,14 @@ ${toolsOffClosing()}`;
         // A call already stopped before it could be sent cost nothing
         const sent = !signal?.aborted;
         let added = false;
-        let receivedChars = 0;
+        let received = '';
         const soFar: UsageSoFar = {};
         // Only a call that can be stopped needs telling what it has used before it ends
         const watched: AIProviderConfig = signal ? { ...config, onUsageSoFar: (now) => Object.assign(soFar, now) } : config;
         try {
             for await (const chunk of this.providerRegistry.generateStream(providerId, systemPrompt, userMessage, watched, tools, signal, images, steps)) {
-                receivedChars += chunk.content?.length ?? 0;
-                for (const call of chunk.toolCalls ?? []) receivedChars += (call.name?.length ?? 0) + (call.arguments?.length ?? 0);
+                received += chunk.content ?? '';
+                for (const call of chunk.toolCalls ?? []) received += (call.name ?? '') + (call.arguments ?? '');
                 // A call that was stopped before it said what it used has no figure here: it is estimated below
                 if (chunk.done && !chunk.metadata?.cancelled && !(signal?.aborted && !hasFigure(chunk.metadata))) {
                     added = true;
@@ -4242,8 +4242,8 @@ ${toolsOffClosing()}`;
         } finally {
             // Also reached when the reader of this stream walks away from it, which is how most stops arrive
             if (sent && !added && signal?.aborted) {
-                const sentChars = systemPrompt.length + userMessage.length + (tools ? JSON.stringify(tools).length : 0) + (steps ? JSON.stringify(steps).length : 0);
-                const estimate = estimateStoppedCall(config, sentChars, receivedChars + (soFar.pendingChars ?? 0), sentAt, soFar);
+                const sentTexts = [systemPrompt, userMessage, tools ? JSON.stringify(tools) : '', steps ? JSON.stringify(steps) : ''];
+                const estimate = estimateStoppedCall(config, sentTexts, received + (soFar.pendingText ?? ''), sentAt, soFar);
                 // An estimate nobody can price must not take away the figure the reply's finished calls already have
                 if (estimate.cost.basis !== 'unknown' || !ledger.summary()) ledger.add(estimate);
                 else ledger.leftOneOut();

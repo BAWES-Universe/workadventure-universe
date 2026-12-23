@@ -283,8 +283,8 @@ describe("AnthropicProvider", () => {
 
             expect(onUsageSoFar.mock.calls.map((call) => call[0])).toEqual([
                 { promptTokens: 25, cachedPromptTokens: 5, cacheWriteTokens: 0 },
-                { pendingChars: 5 },
-                { pendingChars: 0 },
+                { pendingText: '{"pla' },
+                { pendingText: "" },
             ]);
         });
 

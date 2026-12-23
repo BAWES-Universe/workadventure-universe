@@ -4,6 +4,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { countTokens } from "gpt-tokenizer";
 
 const hoisted = vi.hoisted(() => ({
     span: { end: vi.fn(), setAttribute: vi.fn(), setStatus: vi.fn(), spanContext: vi.fn(() => ({ spanId: "s", traceId: "t" })) },
@@ -208,15 +209,29 @@ describe("AIService: a stopped or failed reply", () => {
     });
 
     it("prices the input the provider had already reported, cache reads apart, and counts the estimate's tokens", async () => {
+        const pending = '{"page":"' + "hello world ".repeat(30);
         hoisted.generateStream.mockImplementation(async function* (_id: string, _system: string, _message: string, config: any) {
             config.onUsageSoFar({ promptTokens: 5000, cachedPromptTokens: 4000, cacheWriteTokens: 0 });
-            config.onUsageSoFar({ pendingChars: 400 });
+            config.onUsageSoFar({ pendingText: pending });
             yield { content: "Writing", done: false };
             yield cancelled;
         });
         const rows = await reply({ controller: new AbortController(), after: "Writing" });
 
-        expect(rows[0].price).toMatchObject({ costBasis: "estimated", inputTokens: 1000, cachedTokens: 4000, outputTokens: 102 });
-        expect(rows[0].tokensUsed).toBe(5102);
+        const written = countTokens("Writing" + pending);
+        expect(rows[0].price).toMatchObject({ costBasis: "estimated", inputTokens: 1000, cachedTokens: 4000, outputTokens: written });
+        expect(rows[0].tokensUsed).toBe(5000 + written);
+    });
+
+    it("counts Arabic by its tokens, not as four characters to one, and takes a typed special token as text", async () => {
+        const said = "تُعَدُّ اللُّغَةُ العَرَبِيَّةُ مِنْ أَقْدَمِ اللُّغَاتِ السَّامِيَّةِ <|endoftext|>";
+        hoisted.generateStream.mockImplementation(async function* () {
+            yield { content: said, done: false };
+            yield cancelled;
+        });
+        const rows = await reply({ controller: new AbortController(), after: "<|endoftext|>" });
+
+        expect(rows[0].price.costBasis).toBe("estimated");
+        expect(rows[0].price.outputTokens).toBeGreaterThan(Math.ceil(said.length / 4) * 1.5);
     });
 });

@@ -50,7 +50,7 @@ export interface CallUsage {
  * How a cost was worked out. `priced`: from the price list. `provider`: the provider said what the call cost.
  * `override`: a super admin's own rate. `own_computer`: a model on someone's computer, which costs Universe nothing.
  * `unknown`: nobody knows the price, so no number is made up. `estimated`: the call was stopped before the provider said
- * what it used, so the tokens are worked out from the length of the text and priced.
+ * what it used, so the tokens are counted from the text and priced.
  */
 export type CostBasis = 'priced' | 'provider' | 'override' | 'own_computer' | 'unknown' | 'estimated';
 

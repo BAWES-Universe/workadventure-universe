@@ -107,10 +107,10 @@ function promptTokensOf(usage: ClaudeUsage | undefined): number | undefined {
 }
 
 /** How much of the tool arguments Claude is writing has not been handed on yet. */
-function charsPending(blocks: Map<number, { json: string }>): number {
-    let chars = 0;
-    for (const block of blocks.values()) chars += block.json.length;
-    return chars;
+function textPending(blocks: Map<number, { json: string }>): string {
+    let text = '';
+    for (const block of blocks.values()) text += block.json;
+    return text;
 }
 
 /** Cache reads and writes of a reply: both are inside promptTokens (Claude reports them next to `input_tokens`, not in it). */
@@ -474,7 +474,7 @@ export class AnthropicProvider implements AIProvider {
                             } else if (delta?.type === 'input_json_delta') {
                                 const block = toolBlocks.get(event.index);
                                 if (block) block.json += delta.partial_json || '';
-                                config.onUsageSoFar?.({ pendingChars: charsPending(toolBlocks) });
+                                config.onUsageSoFar?.({ pendingText: textPending(toolBlocks) });
                             }
                             break;
                         }
@@ -483,7 +483,7 @@ export class AnthropicProvider implements AIProvider {
                             if (block) {
                                 toolBlocks.delete(event.index);
                                 // Handed on now, so no longer pending
-                                config.onUsageSoFar?.({ pendingChars: charsPending(toolBlocks) });
+                                config.onUsageSoFar?.({ pendingText: textPending(toolBlocks) });
                                 const call: ToolCall = { id: block.id, name: originalNames.get(block.name) ?? block.name, arguments: block.json || '{}' };
                                 yield { content: '', done: false, toolCalls: [call] };
                             }

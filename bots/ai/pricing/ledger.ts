@@ -3,6 +3,7 @@
  * tool, a continuation after a cut-off); each is priced as it finishes, at its own time and with its own context size,
  * and the ledger adds them up.
  */
+import { countTokens } from 'gpt-tokenizer';
 import { priceCall, type PricedConfig } from './costing';
 import { emptyUsage, type CallCost, type CallUsage, type CostBasis } from './types';
 
@@ -55,8 +56,14 @@ export function priceMetadata(config: PricedConfig, metadata: CallMetadata | und
     return { cost: { basis: 'unknown', micros: null, source: null, version: null, reason: 'the provider did not say what the call used' }, usage };
 }
 
-/** Characters to a token, the usual rough figure. Only for a call whose provider never said what it used. */
-const CHARS_PER_TOKEN = 4;
+/**
+ * Tokens in a text, counted with OpenAI's published o200k_base tokenizer: each provider's own differs, but this counts Arabic
+ * and other scripts far closer than a fixed number of characters to a token. Only for a call whose provider never said what
+ * it used. A special token somebody typed is counted like any other text, never refused.
+ */
+function tokensIn(text: string): number {
+    return countTokens(text, { disallowedSpecial: new Set<string>() });
+}
 
 /** Whether a finished call said anything about what it used: a split of tokens, or its own figure for the cost. */
 export function hasFigure(metadata: CallMetadata | undefined): boolean {
@@ -65,13 +72,13 @@ export function hasFigure(metadata: CallMetadata | undefined): boolean {
 
 /**
  * A call that was stopped before the provider said what it used (the person stopped the reply). It was still paid for, so it
- * is priced from the length of what was sent and of what had come back, and marked `estimated`. A price nobody knows stays
+ * is priced from the text of what was sent and of what had come back, and marked `estimated`. A price nobody knows stays
  * unknown and a model on someone's own computer stays a real zero. Where the provider had already said what the input was
  * (and how much of it came from the cache), that is used in place of the length. Pictures are not in a figure worked out here.
  */
-export function estimateStoppedCall(config: PricedConfig, sentChars: number, receivedChars: number, at: Date, soFar?: CallMetadata): { cost: CallCost; usage: CallUsage } {
-    const input = usageFromMetadata(soFar) ?? { ...emptyUsage(), inputTokens: Math.ceil(sentChars / CHARS_PER_TOKEN) };
-    const usage = { ...input, outputTokens: Math.ceil(receivedChars / CHARS_PER_TOKEN) };
+export function estimateStoppedCall(config: PricedConfig, sent: readonly string[], received: string, at: Date, soFar?: CallMetadata): { cost: CallCost; usage: CallUsage } {
+    const input = usageFromMetadata(soFar) ?? { ...emptyUsage(), inputTokens: sent.reduce((sum, text) => sum + tokensIn(text), 0) };
+    const usage = { ...input, outputTokens: tokensIn(received) };
     const cost = priceCall({ config, usage, at });
     return { cost: cost.basis === 'priced' || cost.basis === 'override' ? { ...cost, basis: 'estimated' } : cost, usage };
 }

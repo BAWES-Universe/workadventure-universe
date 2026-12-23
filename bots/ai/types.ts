@@ -10,7 +10,7 @@ export interface UsageSoFar {
     cachedPromptTokens?: number;
     cacheWriteTokens?: number;
     /** Tool arguments written but not yet handed on as a call. */
-    pendingChars?: number;
+    pendingText?: string;
 }
 
 /**
