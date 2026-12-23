@@ -394,6 +394,26 @@ describe("a reply picked in one chat, when another chat is opened", () => {
         expect(drafts.get("!a-0")).toMatchObject({ message: "look at this", replyingToMessageId: "$one" });
     });
 
+    it("leaves a box opened since alone when the old box's files fail to upload", async () => {
+        vi.spyOn(console, "error").mockImplementation(() => {});
+        const uploading = held<number[]>();
+        const room = chatA();
+        Object.assign(room, { sendFilesWithWords: () => uploading.promise });
+        drafts.set("!a-0", { id: "!a-0", message: "look at this", replyingToMessageId: null });
+        const first = await openBox(room);
+        selectedChatMessageToReply.set(message("$one"));
+        await settle();
+
+        await sendFile(first.box, first.target);
+        closeBox(first.box);
+        const again = await openBox(room);
+        uploading.reject(new Error("offline"));
+        await settle();
+
+        expect(replyShown(again.target)).toBeUndefined();
+        expect(get(selectedChatMessageToReply)).toBeNull();
+    });
+
     it("does not bring back a draft's reply that was looked up only after a send", async () => {
         const looking = held<ChatMessage>();
         drafts.set("!a-0", { id: "!a-0", message: "half a line", replyingToMessageId: "$one" });

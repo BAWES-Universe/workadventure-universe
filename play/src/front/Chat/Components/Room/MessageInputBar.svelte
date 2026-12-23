@@ -637,16 +637,18 @@
     }
 
     /**
-     * Nothing went: the reply is this chat's again. Where the chat is on screen it is picked again, unless another one is
-     * (one not found yet, given by its id, is looked up again). When the chat was left meanwhile, it goes back into its
-     * draft, beside the words that did not go.
+     * Nothing went: the reply is this box's again, unless another message is picked (one not found yet, given by its id,
+     * is looked up again). When the chat was left meanwhile, it goes back into its draft, beside the words that did not
+     * go. A box of this chat opened since is left alone: what it holds by now never chose this reply.
      */
     function giveReplyBack(reply: ChatMessage | string | undefined) {
         if (!reply) return;
-        if (!openBoxes.includes(draftRoomId)) keepReplyInDraft(typeof reply === "string" ? reply : reply.id);
-        else if (get(selectedChatMessageToReply) !== null) return;
-        else if (typeof reply !== "string") selectedChatMessageToReply.set(reply);
-        else if (!destroyed) restoreReply(reply).catch((error) => console.error(error));
+        if (destroyed) {
+            if (!openBoxes.includes(draftRoomId)) keepReplyInDraft(typeof reply === "string" ? reply : reply.id);
+        } else if (get(selectedChatMessageToReply) === null) {
+            if (typeof reply !== "string") selectedChatMessageToReply.set(reply);
+            else restoreReply(reply).catch((error) => console.error(error));
+        }
     }
 
     /**
