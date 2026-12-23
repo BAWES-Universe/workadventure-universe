@@ -234,7 +234,7 @@ export class Brick {
         }
     }
 
-    private async ask(purpose: string): Promise<{ content: string; reasoning: string; calls: { id: string; name: string; arguments: string }[]; cut: boolean; error?: string }> {
+    private async ask(purpose: string): Promise<{ content: string; reasoning: string; calls: { id: string; name: string; arguments: string }[]; cut: boolean; truncated?: boolean; error?: string }> {
         this.call = new AbortController();
         if (this.inbox.length > 0) return { content: "", reasoning: "", calls: [], cut: true };
         this.shorten();
@@ -266,7 +266,7 @@ export class Brick {
         }
         const cut = this.call.signal.aborted;
         this.options.record.add("model_call", { purpose, ms: Date.now() - started, first_ms: first, cut, ...meta, content, calls: [...calls.values()] });
-        return { content, reasoning, calls: [...calls.values()].filter((c) => c.name), cut, ...(meta.error ? { error: String(meta.errorText ?? "the model did not answer") } : {}) };
+        return { content, reasoning, calls: [...calls.values()].filter((c) => c.name), cut, truncated: meta.truncated === true, ...(meta.error ? { error: String(meta.errorText ?? "the model did not answer") } : {}) };
     }
 
     private async tool(name: string, args: Record<string, any>): Promise<string> {
@@ -332,7 +332,7 @@ export class Brick {
             }
             this.say_({ at: Date.now(), text: String(args.text ?? ""), files });
             record.add("sent", { text: args.text, files: files.map((f) => ({ name: f.name, sha256: f.sha256, bytes: f.bytes.length })) });
-            return "sent";
+            return args.last === true ? "sent" : "sent (if you have nothing new to add to this, end your turn without a word)";
         }
         if (name === "read_record") {
             const words = String(args.words ?? "").toLowerCase().split(/\s+/).filter(Boolean);
@@ -354,12 +354,16 @@ export class Brick {
         let placing = false;
         let told = false;
         let silent = 0;
+        let lengthCuts = 0;
+        // When the person last got something, or the model was last reminded that they wait
+        let given = Date.now();
         for (let step = 1; step <= (this.options.maxSteps ?? 200); step++) {
             if (this.control === "paused" || this.control === "taken over") await new Promise<void>((r) => (this.resume = r));
             if ((await this.takeInbox(step > 1)) > 0 && step > 1) {
                 purpose = "after a new message";
                 told = false;
                 silent = 0;
+                given = Date.now();
             }
             if (this.control === "stopped") {
                 record.add("stopped", {});
@@ -374,6 +378,11 @@ export class Brick {
                 record.add("failed", { error: answer.error });
                 this.say_({ at: Date.now(), text: "I could not reach the model, so this is not finished.", files: [] });
                 return;
+            }
+            // Thinking that hit the length limit is not the end of the work: it is left out, the model is told, and the work goes on
+            if (answer.truncated && !answer.content.trim() && answer.calls.length === 0 && ++lengthCuts <= 3) {
+                this.messages.push({ role: "user", content: "(from the system, not the person) Your last answer was too long and was cut off, so nothing of it was done. Go on in small steps: think briefly, then act." });
+                continue;
             }
             this.messages.push({
                 role: "assistant",
@@ -406,9 +415,14 @@ export class Brick {
                     }
                     record.add("step_ms", { call: call.id, ms: Date.now() - started });
                 }
-                if (call.name === "send") last = result === "sent" && JSON.parse(call.arguments).last === true;
+                if (call.name === "send") last = result.startsWith("sent") && JSON.parse(call.arguments).last === true;
                 if (call.name === "send") told = true;
                 else if (!told && ++silent === 2) result += "\n(from the system: you have said nothing yet about this. If there is more to do, send one short line about what you are doing.)";
+                if (call.name === "send") given = Date.now();
+                else if (Date.now() - given > STUDY_MS) {
+                    given = Date.now();
+                    result += "\n(from the system: the person has been waiting a while. If something is to be made, stop studying: make the whole first version now from what you know, open it once, and send it. If you are only waiting for time to pass, carry on.)";
+                }
                 const n = record.add("result", { call: call.id, tool: call.name, result });
                 this.messages.push({ role: "tool", tool_call_id: call.id, content: result, record: n });
             }
@@ -438,6 +452,9 @@ export class Brick {
         this.say_({ at: Date.now(), text: "I reached my step limit and saved where I was.", files: [] });
     }
 }
+
+/** How long the person waits before the loop reminds the model to make something of what it knows. */
+const STUDY_MS = 60_000;
 
 const clip = (s: string): string => (s.length > 20_000 ? `${s.slice(0, 10_000)}\n[... ${s.length - 20_000} characters left out ...]\n${s.slice(-10_000)}` : s);
 

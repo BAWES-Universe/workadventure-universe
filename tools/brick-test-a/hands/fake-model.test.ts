@@ -9,7 +9,7 @@ import { Brick } from "./brick";
 import { LocalComputer } from "./computer";
 import { Record_ } from "./record";
 
-type Reply = { content?: string; calls?: [string, Record<string, unknown>][]; delayMs?: number };
+type Reply = { content?: string; calls?: [string, Record<string, unknown>][]; delayMs?: number; tooLong?: boolean };
 let script: ((messages: any[]) => Reply)[] = [];
 const seen: any[][] = [];
 
@@ -26,7 +26,7 @@ const server = createServer((req, res) => {
             const delta: any = {};
             if (reply.content) delta.content = reply.content;
             if (reply.calls) delta.tool_calls = reply.calls.map(([name, args], i) => ({ index: i, id: `c${seen.length}_${i}`, function: { name, arguments: JSON.stringify(args) } }));
-            res.end(`data: ${JSON.stringify({ choices: [{ delta, finish_reason: reply.calls ? "tool_calls" : "stop" }] })}\n\ndata: [DONE]\n\n`);
+            res.end(`data: ${JSON.stringify({ choices: [{ delta, finish_reason: reply.tooLong ? "length" : reply.calls ? "tool_calls" : "stop" }] })}\n\ndata: [DONE]\n\n`);
         }, reply.delayMs ?? 0);
     });
 });
@@ -110,6 +110,14 @@ async function main() {
     again.say("what is there?");
     await again.idle();
     assert.match(JSON.stringify(seen.at(-1)), /the person: analyse this.*a\.bin.*from message m/);
+
+    // 6. Thinking that hits the length limit does not end the work
+    t = make();
+    script = [() => ({ tooLong: true }), () => ({ content: "Here it is." })];
+    t.brick.say("make it");
+    await t.brick.idle();
+    assert.equal(t.brick.sent.at(-1)!.text, "Here it is.");
+    assert.match(JSON.stringify(seen.at(-1)), /too long and was cut off/);
 
     console.log("steering checks passed");
     server.close();
