@@ -41,3 +41,17 @@ describe("a name as others see it", () => {
         expect(cleanUserName(name)).toBe(name);
     });
 });
+
+describe("a very long name", () => {
+    it("is read only as far as a name can go, so it costs next to nothing", () => {
+        const long = `a${u(0xfe0f, 0x200d).repeat(50_000)}`;
+        const started = performance.now();
+        expect(cleanUserName(long)).toBe("a");
+        expect(performance.now() - started).toBeLessThan(1000);
+    });
+
+    it("is not cut through the middle of an emoji", () => {
+        const long = `a${u(0x1f600).repeat(200)}`;
+        expect(cleanUserName(long)).toBe(`a${u(0x1f600).repeat(99)}`);
+    });
+});

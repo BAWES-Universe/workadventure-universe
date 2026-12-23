@@ -13,7 +13,7 @@ export const maxUserNameLength: number = MAX_USERNAME_LENGTH;
 
 export function isUserNameValid(value: unknown): boolean {
     if (typeof value !== "string") return false;
-    const name = cleanUserName(value);
+    const name = cleanUserName(value, maxUserNameLength);
     return name.length > 0 && name.length <= maxUserNameLength;
 }
 
@@ -52,7 +52,7 @@ export function stepAfterName(state: {
 }
 
 export function isUserNameTooLong(value: unknown): boolean {
-    return typeof value === "string" && cleanUserName(value).length > maxUserNameLength;
+    return typeof value === "string" && cleanUserName(value, maxUserNameLength).length > maxUserNameLength;
 }
 
 export function areCharacterTexturesValid(value: string[] | null): boolean {

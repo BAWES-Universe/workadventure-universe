@@ -22,7 +22,12 @@ import { jwtTokenManager, tokenInvalidException } from "../services/JWTTokenMana
 import type { Socket, SocketUpgradeFailed } from "../services/SocketManager";
 import { socketManager } from "../services/SocketManager";
 import { AppearanceRefusal } from "../services/AppearanceChange";
-import { ADMIN_SOCKETS_TOKEN, DISABLE_ANONYMOUS, SOCKET_IDLE_TIMER } from "../enums/EnvironmentVariable";
+import {
+    ADMIN_SOCKETS_TOKEN,
+    DISABLE_ANONYMOUS,
+    FRONT_ENVIRONMENT_VARIABLES,
+    SOCKET_IDLE_TIMER,
+} from "../enums/EnvironmentVariable";
 import type { AdminSocketData } from "../models/Websocket/AdminSocketData";
 import type { AdminMessageInterface } from "../models/Websocket/Admin/AdminMessages";
 import { isAdminMessageInterface } from "../models/Websocket/Admin/AdminMessages";
@@ -308,7 +313,7 @@ export class IoSocketController {
                         microphoneState,
                     } = query;
                     // Invisible and text-direction characters never reach the room. A name of nothing else is "Guest".
-                    const name = cleanUserName(query.name) || "Guest";
+                    const name = cleanUserName(query.name, FRONT_ENVIRONMENT_VARIABLES.MAX_USERNAME_LENGTH) || "Guest";
 
                     // The chat ID the browser claims is not trusted (it could be anyone's). Only a bot may use one
                     // given here, and only its own bot account; see below.

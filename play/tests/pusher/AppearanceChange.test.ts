@@ -42,6 +42,13 @@ describe("a change of name, avatar or companion made in the room", () => {
         await expect(ask({ name })).rejects.toThrow("name");
     });
 
+    it("refuses a very long name at once, before doing anything with it", async () => {
+        const name = `a${"\uFE0F\u200D".repeat(50_000)}`;
+        const started = performance.now();
+        await expect(ask({ name })).rejects.toThrow("name");
+        expect(performance.now() - started).toBeLessThan(1000);
+    });
+
     it("refuses any name when the sign-in fixes it", async () => {
         const query = ChangeAppearanceQuery.fromPartial({ name: "Sara" });
         const fixed = { maxLength: 8, isFixed: true };

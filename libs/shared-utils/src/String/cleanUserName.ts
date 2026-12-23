@@ -24,12 +24,18 @@ const STRAY_HAN_SELECTOR = /(?<!\p{Script=Han})[\u{E0100}-\u{E01EF}]/gu;
 /** Tag characters, except in the flags that are written with them (a black flag, tags, the end tag). */
 const FLAG_OR_STRAY_TAG = /(\u{1F3F4}[\u{E0020}-\u{E007E}]+\u{E007F})|[\u{E0000}-\u{E007F}]/gu;
 
+/** How much of a typed name is read at all. Cleaning costs much more than in proportion on a very long one. */
+export function longestNameRead(maxLength: number): number {
+    return Math.max(200, 4 * maxLength);
+}
+
 /**
  * A player's name as others are to see it: without characters that make two names look the same or turn the text
  * around it, and without spaces at either end. The join of a room and a change made in it use this one rule.
  */
-export function cleanUserName(name: string): string {
-    let cleaned = name;
+export function cleanUserName(name: string, maxLength = 32): string {
+    // Cut before anything else is done with it, and not through the middle of an emoji.
+    let cleaned = name.slice(0, longestNameRead(maxLength)).replace(/[\uD800-\uDBFF]$/, "");
     let before: string;
     // Again until nothing changes: taking one character out can leave the one next to it with nothing to do.
     do {

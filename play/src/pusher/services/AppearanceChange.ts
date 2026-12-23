@@ -8,7 +8,7 @@ import type {
     WokaMine,
 } from "@workadventure/messages";
 import { wokaPartNames } from "@workadventure/messages";
-import { cleanUserName } from "@workadventure/shared-utils/src/String/cleanUserName";
+import { cleanUserName, longestNameRead } from "@workadventure/shared-utils/src/String/cleanUserName";
 
 /**
  * A player changing their name, avatar or companion while they stay in the room. The browser only says what it picked
@@ -60,8 +60,12 @@ export async function resolveAppearance(
     const appearance: Appearance = {};
 
     if (query.name !== undefined) {
-        const name = cleanUserName(query.name);
-        if (nameRules.isFixed || name.length === 0 || name.length > nameRules.maxLength) {
+        // The length as it was sent is checked first: a browser can send megabytes, and cleaning them takes long.
+        if (nameRules.isFixed || query.name.length > longestNameRead(nameRules.maxLength)) {
+            throw new AppearanceRefusal("This name is not valid");
+        }
+        const name = cleanUserName(query.name, nameRules.maxLength);
+        if (name.length === 0 || name.length > nameRules.maxLength) {
             throw new AppearanceRefusal("This name is not valid");
         }
         appearance.name = name;
