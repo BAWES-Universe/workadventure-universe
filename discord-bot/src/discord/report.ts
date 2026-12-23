@@ -117,13 +117,15 @@ export function groupUniverses(
         if (names?.universeColour) universe.colour = names.universeColour;
         universe.people += details.people;
         universe.bots += details.bots;
+        // A room open to chosen roles only is counted, without saying who is in it or how to get there
+        const restricted = names?.restricted === true;
         universe.rooms.push({
-            url: getRoomClickableUrl(roomUrl, baseUrl),
+            url: restricted ? "" : getRoomClickableUrl(roomUrl, baseUrl),
             name: names?.roomName || roomSlug || path,
             world: names?.worldName || worldSlug,
             people: details.people,
             bots: details.bots,
-            names: details.names ?? [],
+            names: restricted ? [] : details.names ?? [],
         });
     }
     const sorted = [...universes.values()];

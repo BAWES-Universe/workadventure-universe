@@ -2,6 +2,7 @@ import { test } from "node:test";
 import * as assert from "node:assert/strict";
 import { buildReport, buildUniversePosts, escapeMarkdown, groupUniverses, namesLine, peopleAndBots } from "./report";
 import type { ReportIcons, ReportUniverse } from "./report";
+import { createJoinMessage } from "./channels";
 import type { RoomDetailsMap, RoomMetadata } from "../types";
 
 const NOW = new Date("2026-10-25T10:35:00Z");
@@ -271,4 +272,23 @@ test("long room lists stay within Discord's 6000 characters per post", () => {
             embed.fields!.reduce((total, field) => total + field.name.length + field.value.length, 0);
         assert.ok(text <= 6000, `post has ${text} characters`);
     }
+});
+
+test("a room open to chosen roles only is counted, without its people or a way in", () => {
+    const metadata = new Map(METADATA);
+    metadata.set("acme/main/lobby", {
+        universeName: "Acme Universe",
+        worldName: "Main World",
+        roomName: "Private room",
+        restricted: true,
+    });
+    const universes = groupUniverses(ROOMS, metadata, "https://play.test");
+    const hidden = universes.flatMap((universe) => universe.rooms).find((room) => room.name === "Private room");
+    assert.deepEqual([hidden?.people, hidden?.names, hidden?.url], [1, [], ""]);
+    const posted = JSON.stringify(universes.flatMap((universe) => buildUniversePosts(universe, ICONS)));
+    assert.ok(!posted.includes("Omar") && !posted.includes("acme/main/lobby"));
+
+    const join = createJoinMessage("Omar", url("acme/main/lobby"), "uuid-omar", "https://play.test", metadata.get("acme/main/lobby"));
+    assert.equal(join.components, undefined);
+    assert.ok(!join.content.includes("acme/main/lobby"));
 });

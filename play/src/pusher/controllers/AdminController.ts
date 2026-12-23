@@ -411,44 +411,50 @@ export class AdminController extends BaseHttpController {
     /**
      * @openapi
      * /room/people:
-     *   get:
-     *     description: The people (not bots) who are in one room right now, by id, so the admin can tell who a change
-     *       to the room's rule affects. The request must be authenticated with the "authorization" header.
+     *   post:
+     *     description: The people (not bots) who are in each of the rooms asked about, by id, so the admin can tell who
+     *       a change to a room's rule affects. One request covers many rooms. The request must be authenticated with
+     *       the "authorization" header.
      *     tags:
      *      - Admin endpoint
      *     parameters:
-     *      - name: "roomUrl"
-     *        in: "query"
+     *      - name: "roomUrls"
+     *        in: "body"
      *        required: true
-     *        type: "string"
-     *        description: The room (full URL). Rooms are matched by their path.
+     *        type: array
+     *        description: At most 1000 rooms (full URLs). Rooms are matched by their path.
+     *        items:
+     *          type: string
      *     responses:
      *       200:
-     *         description: "{ userUuids: string[] }"
+     *         description: "{ people: { [roomUrl]: string[] } }, with every room asked about"
      *       503:
      *         description: A back server did not answer, so who is inside is not known.
      */
     getRoomPeople(): void {
-        this.app.get("/room/people", [adminToken], async (req: Request, res: Response) => {
+        this.app.post("/room/people", [adminToken], async (req: Request, res: Response) => {
             debug(`AdminController => [${req.method}] ${req.originalUrl} — IP: ${req.ip} — Time: ${Date.now()}`);
-            const roomUrl = req.query.roomUrl;
-            if (typeof roomUrl !== "string" || roomUrl === "") {
-                res.status(400).send("roomUrl is required");
+            const body = validatePostQuery(req, res, z.object({ roomUrls: z.array(z.string().min(1)).max(1000) }));
+            if (body === undefined) {
                 return;
             }
-            const wanted = roomPath(roomUrl);
+
             const rooms = await this.describeOpenRooms(true).catch(() => undefined);
             if (rooms === undefined) {
                 res.status(503).send("Could not check every back server");
                 return;
             }
-            const userUuids = new Set<string>();
+            const inside = new Map<string, Set<string>>();
             for (const room of rooms) {
-                if (roomPath(room.roomId) !== wanted) continue;
-                for (const userUuid of room.peopleUuids) userUuids.add(userUuid);
+                const path = roomPath(room.roomId);
+                const people = inside.get(path) ?? new Set<string>();
+                for (const userUuid of room.peopleUuids) people.add(userUuid);
+                inside.set(path, people);
             }
             res.setHeader("Cache-Control", "no-store");
-            res.json({ userUuids: [...userUuids] });
+            res.json({
+                people: Object.fromEntries(body.roomUrls.map((url) => [url, [...(inside.get(roomPath(url)) ?? [])]])),
+            });
         });
     }
 

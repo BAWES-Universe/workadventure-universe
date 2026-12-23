@@ -21,6 +21,8 @@ export interface RoomMetadata {
     worldName: string;
     roomName: string;
     universeColour?: string;
+    /** Open to chosen roles only: who is in it, and the way to it, are not posted. */
+    restricted?: boolean;
 }
 
 export interface UserCacheEntry {

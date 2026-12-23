@@ -81,7 +81,7 @@ export function createJoinMessage(
     roomId: string,
     uuid: string,
     baseUrl?: string,
-    roomMetadata?: { universeName: string; worldName: string; roomName: string } | null
+    roomMetadata?: { universeName: string; worldName: string; roomName: string; restricted?: boolean } | null
 ): { content: string; components?: DiscordActionRow[] } {
     const roomPath = parseRoomUrl(roomId);
     const clickableUrl = getRoomClickableUrl(roomId, baseUrl);
@@ -98,7 +98,8 @@ export function createJoinMessage(
     
     return {
         content: `🟢 **${userName}** (${userIdentifier}) has spawned ${locationText}`,
-        components: [
+        // A room open to chosen roles only gets no Join button: it would carry its address
+        components: roomMetadata?.restricted ? undefined : [
             {
                 type: 1, // ActionRow
                 components: [

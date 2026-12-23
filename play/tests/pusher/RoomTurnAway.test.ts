@@ -63,14 +63,18 @@ describe("turning people away from a room", () => {
 
     const headers = { authorization: "secret", "content-type": "application/json" };
 
-    it("lists who is in one room, matched by its path", async () => {
-        const url = `${base}/room/people?roomUrl=${encodeURIComponent("http://other.host/@/u/w/finance")}`;
-        const response = await fetch(url, { headers });
-        expect(await response.json()).toEqual({ userUuids: ["ali", "sara"] });
+    const askWho = (roomUrls: string[]) =>
+        fetch(`${base}/room/people`, { method: "POST", headers, body: JSON.stringify({ roomUrls }) });
+
+    it("lists who is in each room asked about, matched by its path", async () => {
+        const response = await askWho(["http://other.host/@/u/w/finance", "https://play.test/@/u/w/empty"]);
+        expect(await response.json()).toEqual({
+            people: { "http://other.host/@/u/w/finance": ["ali", "sara"], "https://play.test/@/u/w/empty": [] },
+        });
     });
 
     it("asks for the admin token", async () => {
-        const response = await fetch(`${base}/room/people?roomUrl=x`);
+        const response = await fetch(`${base}/room/people`, { method: "POST" });
         expect(response.status).toBe(401);
     });
 
