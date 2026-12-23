@@ -13,6 +13,8 @@ export interface ComposerDraft {
     replyingToMessageId: string | null;
     /** The proximity space generation the draft was written in; undefined for other rooms. */
     spaceGeneration?: number;
+    /** The message box that saved it as it was left. */
+    savedBy?: string;
 }
 
 function isBlank(message: string): boolean {
@@ -43,6 +45,14 @@ export class ComposerDraftStore {
             return undefined;
         }
         return { ...draft };
+    }
+
+    /** Adds a reply to the draft only while it is still the one `savedBy` wrote and has none. */
+    addReplyIfSavedBy(roomId: string, savedBy: string, replyingToMessageId: string): void {
+        const draft = this.drafts.get(roomId);
+        if (draft?.savedBy === savedBy && draft.replyingToMessageId === null) {
+            this.drafts.set(roomId, { ...draft, replyingToMessageId });
+        }
     }
 
     /**

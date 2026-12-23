@@ -6,6 +6,8 @@ export type DraftMessage = {
     userId: string | null;
     message: string;
     replyingToMessageId?: string | null;
+    /** The message box that saved it as it was left. */
+    savedBy?: string;
 };
 
 class DraftMessageService {
@@ -85,6 +87,31 @@ class DraftMessageService {
             request.onsuccess = (event) => {
                 const draft = (event.target as IDBRequest).result as DraftMessage | undefined;
                 if (draft && draft.message === message) store.delete(id);
+            };
+            transaction.oncomplete = () => resolve();
+            transaction.onerror = (event) => reject(asError(event));
+            transaction.onabort = (event) => reject(asError(event));
+        });
+    }
+
+    /**
+     * Adds a reply to the saved draft only while it is still the one `savedBy` wrote and has none, reading and writing in
+     * ONE transaction: a draft saved or deleted meanwhile is never written over or brought back.
+     */
+    public addReplyIfSavedBy(id: string, savedBy: string, replyingToMessageId: string): Promise<void> {
+        return new Promise((resolve, reject) => {
+            if (!this.db) {
+                resolve();
+                return;
+            }
+            const transaction = this.db.transaction("drafts", "readwrite");
+            const store = transaction.objectStore("drafts");
+            const request = store.get(id);
+            request.onsuccess = (event) => {
+                const draft = (event.target as IDBRequest).result as DraftMessage | undefined;
+                if (draft?.savedBy === savedBy && !draft.replyingToMessageId) {
+                    store.put({ ...draft, replyingToMessageId });
+                }
             };
             transaction.oncomplete = () => resolve();
             transaction.onerror = (event) => reject(asError(event));

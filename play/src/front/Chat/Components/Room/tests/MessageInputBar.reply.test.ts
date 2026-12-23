@@ -19,6 +19,13 @@ vi.mock("../../../Services/DraftMessageService", () => ({
         loadDraft: (id: string) => Promise.resolve(drafts.get(id)),
         saveDraft: (draft: { id: string }) => void drafts.set(draft.id, draft),
         deleteDraftIfMessage: () => Promise.resolve(),
+        addReplyIfSavedBy: (id: string, savedBy: string, replyingToMessageId: string) => {
+            const draft = drafts.get(id);
+            if (draft?.savedBy === savedBy && !draft.replyingToMessageId) {
+                drafts.set(id, { ...draft, replyingToMessageId });
+            }
+            return Promise.resolve();
+        },
     },
 }));
 vi.mock("../../../../Phaser/Game/GameManager", () => ({
@@ -41,6 +48,7 @@ import { MatrixChatRoom } from "../../../Connection/Matrix/MatrixChatRoom";
 import { ProximityChatRoom } from "../../../Connection/Proximity/ProximityChatRoom";
 import { leaveChat } from "../../../ChatBack";
 import { selectedChatMessageToReply } from "../../../Stores/ChatStore";
+import DropPickedReply from "../DropPickedReply.svelte";
 import MessageInputBar from "../MessageInputBar.svelte";
 
 function message(id: string): ChatMessage {
@@ -311,6 +319,54 @@ describe("a reply picked in one chat, when another chat is opened", () => {
 
         expect(replyShown(second.target)).toBeUndefined();
         expect(drafts.get("!a-0")).toMatchObject({ message: "look at this", replyingToMessageId: "$one" });
+    });
+
+    it("leaves a draft saved since alone when the old box's files fail to upload", async () => {
+        vi.spyOn(console, "error").mockImplementation(() => {});
+        const uploading = held<number[]>();
+        const room = chatA();
+        Object.assign(room, { sendFilesWithWords: () => uploading.promise });
+        drafts.set("!a-0", { id: "!a-0", message: "look at this", replyingToMessageId: null });
+        const first = await openBox(room);
+        selectedChatMessageToReply.set(message("$one"));
+        await settle();
+
+        await sendFile(first.box, first.target);
+        closeBox(first.box);
+        // Opened and left again, with the very same words
+        closeBox((await openBox(room)).box);
+        uploading.reject(new Error("offline"));
+        await settle();
+
+        expect(drafts.get("!a-0")).toMatchObject({ message: "look at this", replyingToMessageId: null });
+    });
+
+    it("does not bring back a draft's reply that was looked up only after a send", async () => {
+        const looking = held<ChatMessage>();
+        drafts.set("!a-0", { id: "!a-0", message: "half a line", replyingToMessageId: "$one" });
+        const room = chat("!a", () => looking.promise);
+        Object.assign(room, { sendMessage: () => {} });
+        const box = await openBox(room);
+
+        box.target.querySelector<HTMLButtonElement>('[data-testid="sendMessageButton"]')?.click();
+        await settle();
+        looking.resolve(message("$one"));
+        await settle();
+
+        expect(replyShown(box.target)).toBeUndefined();
+        expect(get(selectedChatMessageToReply)).toBeNull();
+    });
+
+    it("lets go at once of a message picked in a chat that has no message box", async () => {
+        const guard = new DropPickedReply({ target: document.body });
+
+        selectedChatMessageToReply.set(message("$one"));
+        await settle();
+        expect(get(selectedChatMessageToReply)).toBeNull();
+
+        guard.$destroy();
+        selectedChatMessageToReply.set(message("$two"));
+        expect(get(selectedChatMessageToReply)?.id).toBe("$two");
     });
 
     it("keeps the reply while a second box of the same chat is on screen", async () => {

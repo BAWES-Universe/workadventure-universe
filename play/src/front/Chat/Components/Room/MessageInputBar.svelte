@@ -183,6 +183,8 @@
     //   so clones never share it and it never shows up in a later bubble.
     const draftRoomId = room.id;
     openBoxes.push(draftRoomId);
+    // Marks the draft this box saves as it goes
+    const boxId = uuid();
     const draftId = `${room.id}-${localUserStore.getChatId() ?? "0"}`;
     const hasSpaceDrafts = spaceGenerationOf(room) !== undefined;
     // The chat with the Brick for guests is kept on the device for a guest and goes with them: an unsent line is not saved
@@ -255,7 +257,8 @@
             if ((error as { errcode?: string } | undefined)?.errcode !== "M_NOT_FOUND") return;
         }
         // The box may be gone by now (another chat was opened), or another message picked
-        if (destroyed || get(selectedChatMessageToReply) !== null) return;
+        // Something sent meanwhile went without it, and dropped the id held for it: it is not brought back
+        if (destroyed || replyMessageId !== messageId || get(selectedChatMessageToReply) !== null) return;
         if (found) selectedChatMessageToReply.set(found);
         else replyMessageId = null;
     }
@@ -641,29 +644,18 @@
         else if (get(selectedChatMessageToReply) === null) selectedChatMessageToReply.set(reply);
     }
 
-    /** Puts the reply into the saved draft of a chat that was left, if the draft still holds what this box held. */
+    /**
+     * Puts the reply into the draft this box saved as it was left. Only that very draft: one saved since (another box of
+     * this chat, in this tab or another) or deleted once sent is left as it is.
+     */
     function keepReplyInDraft(messageId: string) {
         if (!keepsDraft) return;
-        const stillOurs = (draft: { message: string; replyingToMessageId?: string | null } | null | undefined) =>
-            (draft?.message ?? "") === message && !draft?.replyingToMessageId;
         if (hasSpaceDrafts) {
-            const spaceGeneration = spaceGenerationOf(room);
-            if (!stillOurs(composerDraftStore.load(draftRoomId, spaceGeneration))) return;
-            composerDraftStore.save(draftRoomId, { message, replyingToMessageId: messageId, spaceGeneration });
+            composerDraftStore.addReplyIfSavedBy(draftRoomId, boxId, messageId);
             return;
         }
         draftMessageService
-            .loadDraft(draftId)
-            .then((draft) => {
-                if (!stillOurs(draft)) return;
-                draftMessageService.saveDraft({
-                    id: draftId,
-                    roomId: room.id,
-                    userId: localUserStore.getChatId(),
-                    message,
-                    replyingToMessageId: messageId,
-                });
-            })
+            .addReplyIfSavedBy(draftId, boxId, messageId)
             .catch((error) => console.error("Could not keep the reply with the draft:", error));
     }
 
@@ -821,6 +813,7 @@
                 message: draftText,
                 replyingToMessageId: replyMessageId ?? null,
                 spaceGeneration: spaceGenerationOf(room),
+                savedBy: boxId,
             });
         } else if (keepsDraft) {
             draftMessageService.saveDraft({
@@ -829,6 +822,7 @@
                 userId: localUserStore.getChatId(),
                 message: draftText,
                 replyingToMessageId: replyMessageId ?? null,
+                savedBy: boxId,
             });
         }
         hideGifPicker();
