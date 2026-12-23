@@ -22,6 +22,8 @@ export const JITSI_PRIVATE_MODE = env.JITSI_PRIVATE_MODE;
 export const ENABLE_MAP_EDITOR = env.ENABLE_MAP_EDITOR;
 export const MAX_USERNAME_LENGTH = env.MAX_USERNAME_LENGTH;
 export const MAX_PER_GROUP = env.MAX_PER_GROUP;
+/** Whether this server offers "Meet now" (it has a media server and allows people without an account). */
+export const MEET_NOW_AVAILABLE = env.MEET_NOW_AVAILABLE === true;
 export const MAX_DISPLAYED_VIDEOS = env.MAX_DISPLAYED_VIDEOS;
 export const NODE_ENV = env.NODE_ENV;
 export const POSTHOG_API_KEY = env.POSTHOG_API_KEY;

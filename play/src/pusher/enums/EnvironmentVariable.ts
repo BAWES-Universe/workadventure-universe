@@ -157,6 +157,20 @@ export const MATRIX_DOMAIN: string | undefined = env.MATRIX_DOMAIN;
 
 export const ENABLE_SAY: boolean = env.ENABLE_SAY || true;
 export const ENABLE_ISSUE_REPORT: boolean = env.ENABLE_ISSUE_REPORT || true;
+export const MAX_USERNAME_LENGTH: number = env.MAX_USERNAME_LENGTH;
+
+// "Meet now" (a call joined from a private link). Not offered without a media server, or where anonymous access is off:
+// its guests have no account.
+export const LIVEKIT_HOST: string | undefined = env.LIVEKIT_HOST;
+export const LIVEKIT_API_KEY: string | undefined = env.LIVEKIT_API_KEY;
+export const LIVEKIT_API_SECRET: string | undefined = env.LIVEKIT_API_SECRET;
+export const MEET_LINK_LIFETIME_MINUTES: number = env.MEET_LINK_LIFETIME_MINUTES;
+export const MEET_MAX_PEOPLE: number = env.MEET_MAX_PEOPLE;
+export const MEET_HOST_AWAY_MINUTES: number = env.MEET_HOST_AWAY_MINUTES;
+export const MEET_MAX_DECLINES: number = env.MEET_MAX_DECLINES;
+export const MEET_NOW_AVAILABLE: boolean =
+    !!LIVEKIT_HOST && !!LIVEKIT_API_KEY && !!LIVEKIT_API_SECRET && !env.DISABLE_ANONYMOUS;
+
 // Front container:
 export const FRONT_ENVIRONMENT_VARIABLES: FrontConfigurationInterface = {
     DEBUG_MODE: env.DEBUG_MODE,
@@ -182,6 +196,7 @@ export const FRONT_ENVIRONMENT_VARIABLES: FrontConfigurationInterface = {
     KLIPY_API_KEY: env.KLIPY_API_KEY || undefined,
     POSTHOG_URL: env.POSTHOG_URL,
     DISABLE_ANONYMOUS,
+    MEET_NOW_AVAILABLE,
     ENABLE_OPENID: !!env.OPENID_CLIENT_ID || !!env.OPID_CLIENT_ID,
     OPID_PROFILE_SCREEN_PROVIDER: env.OPENID_PROFILE_SCREEN_PROVIDER || env.OPID_PROFILE_SCREEN_PROVIDER,
     OPID_WOKA_NAME_POLICY,

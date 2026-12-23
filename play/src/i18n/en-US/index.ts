@@ -2,6 +2,7 @@ import type { BaseTranslation } from "../i18n-types";
 import audio from "./audio";
 import camera from "./camera";
 import chat from "./chat";
+import meet from "./meet";
 import companion from "./companion";
 import woka from "./woka";
 import error from "./error";
@@ -33,6 +34,7 @@ const en_US: BaseTranslation = {
     audio,
     camera,
     chat,
+    meet,
     companion,
     woka,
     error,

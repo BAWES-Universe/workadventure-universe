@@ -47,6 +47,11 @@ export default defineConfig(({ mode }) => {
                     : true,
             outDir: "./dist/public",
             rollupOptions: {
+                // The game, and the small page behind a "Meet now" call link (no game code in it)
+                input: {
+                    main: "index.html",
+                    meet: "meet.html",
+                },
                 output: {
                     // Both distributions already load on entry. Match these exact files
                     // so lazy workers and the Matrix encryption boundary stay independent.

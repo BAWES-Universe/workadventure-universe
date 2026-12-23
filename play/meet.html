@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="">
+    <head>
+        <title>Universe</title>
+        <meta charset="UTF-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+        <meta name="referrer" content="no-referrer" />
+        <meta name="robots" content="noindex, nofollow" />
+        <meta name="theme-color" content="#f1f0f6" />
+        <base href="/" />
+        <style>
+            body {
+                margin: 0;
+                background: #f1f0f6;
+                font-family: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+            }
+        </style>
+        <!-- The pusher writes window.env here. Left alone by the formatter, which breaks the placeholder. -->
+        <!-- prettier-ignore -->
+        <script>
+            {{{ script }}}
+        </script>
+    </head>
+    <body>
+        <div id="app"></div>
+        <script type="module" src="/src/meet.ts"></script>
+    </body>
+</html>
