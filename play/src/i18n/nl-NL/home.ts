@@ -66,7 +66,8 @@ const home: DeepPartial<Translation["home"]> = {
         nobodySeesYou: "Ze zien dat er iemand meekijkt, niet wie. Je bent pas te zien als je naar binnen gaat.",
         lookers: "{0} kijken mee",
         lookersHint:
-            "Ze zien wie er is, en horen en zien wie naar iedereen uitzendt. Ze zijn niet binnen, en jij ziet niet wie het zijn.",
+            "Ze zien wie er is, en horen en zien wie naar iedereen uitzendt of op een podium spreekt. Ze zijn niet binnen, en jij ziet niet wie het zijn.",
+        lookersHearYou: "Wie meekijkt, kan je zien en horen",
         unnamed: "{{?? persoon|?? mensen}} die je niet kent",
         unnamedHint: "Je ziet de namen van vrienden en mensen uit je universums.",
         nobodyInside: "Er is nu niemand binnen.",

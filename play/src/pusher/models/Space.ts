@@ -6,7 +6,7 @@ import { merge } from "lodash";
 import { applyFieldMask } from "protobuf-fieldmask";
 import type { Socket } from "../services/SocketManager";
 import { isMatrixAreaSpaceName } from "../services/MatrixAreaMembership";
-import { WORLD_SPACE_NAME } from "../services/SpaceJoinPolicy";
+import { onlyListensIn, WORLD_SPACE_NAME } from "../services/SpaceJoinPolicy";
 import type { BackSpaceConnection } from "./Websocket/SocketData";
 import type { EventProcessor } from "./EventProcessor";
 import type { SpaceToBackForwarderInterface } from "./SpaceToBackForwarder";
@@ -395,6 +395,8 @@ export class Space implements SpaceForSpaceConnectionInterface {
         if (!spaceUser) {
             throw new Error(`spaceUser not found for socket ${client.getUserData().spaceUserId} in space ${this.name}`);
         }
+        // Their camera, microphone and raised hand are nobody's business here
+        if (onlyListensIn(this.localName, client.getUserData())) return null;
 
         const messageSpaceUserId = updateSpaceUserMessage.user.spaceUserId;
         if (messageSpaceUserId !== spaceUser.spaceUserId) {

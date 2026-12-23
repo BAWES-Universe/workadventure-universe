@@ -65,7 +65,9 @@ const home: DeepPartial<Translation["home"]> = {
         about: "{room}: wo tutym městnje",
         nobodySeesYou: "Widźa, zo něchtó nutř hlada, ale nic štó. Hakle hdyž nutř dźeš, će widźa.",
         lookers: "{0} hladaja nutř",
-        lookersHint: "Widźa, štó je tu, a słyša a widźa, štóž wšěm sćele. Njejsu nutř šli, a ty njewidźiš, štó su.",
+        lookersHint:
+            "Widźa, štó je tu, a słyša a widźa, štóž wšěm sćele abo na podiumje rěči. Njejsu nutř šli, a ty njewidźiš, štó su.",
+        lookersHearYou: "Štóž nutř hlada, móže će widźeć a słyšeć",
         unnamed: "{{|?? wosoba|?? wosobje|?? wosoby|?? wosobow|?? wosobow}}, kotrež njeznaješ",
         unnamedHint: "Widźiš mjena přećelow a ludźi ze swojich uniwersumow.",
         nobodyInside: "Tuchwilu nichtó nutřka njeje.",

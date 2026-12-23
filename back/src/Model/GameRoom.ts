@@ -62,6 +62,7 @@ import {
     bypassesAreaSpaceRights,
     listenOnlyAreaSpaces,
     refusedAreaSpaces,
+    stageAreaSpaces,
 } from "../Services/AreaSpaceRights";
 import { ModeratorTagFinder } from "../Services/ModeratorTagFinder";
 import { VariableError } from "../Services/VariableError";
@@ -1508,14 +1509,16 @@ export class GameRoom implements BrothersFinder {
             refusedAreaSpaces: [],
             listenOnlyAreaSpaces: [],
             attendeeCameraAreaSpaces: [],
+            stageAreaSpaces: [],
             areaSpacesUnknown: false,
         };
     }
 
     /**
      * Who may join which meeting room and speak on which stage, for this user (see refusedAreaSpaces and
-     * listenOnlyAreaSpaces), and on which stages the audience may show their camera to the speakers
-     * (attendeeCameraAreaSpaces). Asked from the room's saved map, which is read again after every area change.
+     * listenOnlyAreaSpaces), on which stages the audience may show their camera to the speakers
+     * (attendeeCameraAreaSpaces), and which stages they may listen to while they only look in (stageAreaSpaces).
+     * Asked from the room's saved map, which is read again after every area change.
      *
      * When the map cannot be read, the rules from the last time it could be read keep applying, so a hiccup never
      * turns a closed area into an open one. When it has never been read, nothing is known and the answer says so:
@@ -1527,12 +1530,14 @@ export class GameRoom implements BrothersFinder {
         refusedAreaSpaces: string[];
         listenOnlyAreaSpaces: string[];
         attendeeCameraAreaSpaces: string[];
+        stageAreaSpaces: string[];
         areaSpacesUnknown: boolean;
     }> {
         const compute = (wam: WAMFileFormat | undefined) => ({
             refusedAreaSpaces: refusedAreaSpaces(wam, this._roomUrl, user),
             listenOnlyAreaSpaces: listenOnlyAreaSpaces(wam, this._roomUrl, user),
             attendeeCameraAreaSpaces: attendeeCameraAreaSpaces(wam, this._roomUrl),
+            stageAreaSpaces: stageAreaSpaces(wam, this._roomUrl, user),
             areaSpacesUnknown: false,
         });
         try {
@@ -1559,6 +1564,7 @@ export class GameRoom implements BrothersFinder {
             refusedAreaSpaces: [],
             listenOnlyAreaSpaces: [],
             attendeeCameraAreaSpaces: [],
+            stageAreaSpaces: [],
             areaSpacesUnknown: true,
         };
     }

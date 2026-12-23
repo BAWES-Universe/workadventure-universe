@@ -9,6 +9,7 @@ interface MegaphoneSettingsLike {
     areaSpacesUnknown?: boolean;
     listenOnlyAreaSpaces?: string[];
     attendeeCameraAreaSpaces?: string[];
+    stageAreaSpaces?: string[];
 }
 
 /**
@@ -24,6 +25,7 @@ export function setMegaphoneSettings(
         | "areaSpacePolicyUnknown"
         | "listenOnlyAreaSpaces"
         | "attendeeCameraAreaSpaces"
+        | "stageAreaSpaces"
     >,
     megaphoneSettings: MegaphoneSettingsLike | undefined
 ): void {
@@ -47,6 +49,9 @@ export function setMegaphoneSettings(
     );
     socketData.attendeeCameraAreaSpaces = new Set(
         (megaphoneSettings?.attendeeCameraAreaSpaces ?? []).flatMap((name) => [name, slugify(name)])
+    );
+    socketData.stageAreaSpaces = new Set(
+        (megaphoneSettings?.stageAreaSpaces ?? []).flatMap((name) => [name, slugify(name)])
     );
 }
 

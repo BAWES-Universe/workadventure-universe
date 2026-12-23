@@ -116,6 +116,7 @@ import {
     availabilityStatusStore,
     batchGetUserMediaStore,
     deviceListStore,
+    isSpeakerStore,
     lastNewMediaDeviceDetectedStore,
     localVoiceIndicatorStore,
     requestedCameraDeviceIdStore,
@@ -169,6 +170,7 @@ import { debugAddPlayer, debugRemovePlayer, debugUpdatePlayer, debugZoom } from 
 import { checkCoturnServer } from "../../Components/Video/utils";
 import { BroadcastService } from "../../Streaming/BroadcastService";
 import {
+    currentLiveStreamingSpaceStore,
     liveBroadcastStore,
     megaphoneCanBeUsedStore,
     megaphoneChannelsStore,
@@ -226,6 +228,7 @@ import { roomIdOfUrl } from "../../Home/HomeStart";
 import { roomInViewStore } from "../../Home/HomePhone";
 import { whereMostStand } from "../../Home/LookAtPeople";
 import { lookingInStore, startLookingIn, stopLookingIn } from "../../Home/LookIn";
+import { hasAudience, stageNearest, StageListener } from "../../Home/HearStage";
 import { modalVisibilityStore } from "../../Stores/ModalStore";
 import { roomPictureChanged } from "../../Home/Pictures/RoomPictures";
 import { startObjectSounds } from "./objectSoundsForScene";
@@ -306,6 +309,9 @@ const WORLD_SPACE_NAME = "allWorldUser";
 const debug = Debug("GameScene");
 /** Looking in, the people of the room are there within this long of one another. */
 const LOOK_AT_PEOPLE_AFTER_MS = 400;
+/** How often moving the map changes which stage someone looking in hears. */
+const HEAR_STAGE_EVERY_MS = 500;
+const LOOKERS_HEAR_YOU_DURATION_MS = 5000;
 const WALK_IN_GLIDE_MS = 800;
 
 export class GameScene extends DirtyScene {
@@ -411,6 +417,9 @@ export class GameScene extends DirtyScene {
     private showVoiceIndicatorChangeMessageSent = false;
     private cleanupDone = false;
     private _lookingIn = false;
+    /** Looking in: the stages this player may listen to, and the one they do. */
+    private stagesToHear: ReadonlySet<string> = new Set();
+    private stageListener: StageListener | undefined;
     /** Looking in, the view went to where the people are. */
     private lookedAtPeople = false;
     /** The layer that holds the name pill of every player. */
@@ -2656,6 +2665,8 @@ export class GameScene extends DirtyScene {
                     // The Stages that see the audience's cameras (#1623): the server has already stopped ours where
                     // a Stage turned it off, and lets it through again where one turned it on.
                     attendeeCameraAreaSpacesStore.set(new Set(megaphoneSettingsMessage.attendeeCameraAreaSpaces));
+                    this.stagesToHear = new Set(megaphoneSettingsMessage.stageAreaSpaces);
+                    this.hearNearestStage();
                     // Do not disturb: no broadcast reaches this player.
                     if (get(availabilityStatusStore) === AvailabilityStatus.DO_NOT_DISTURB) {
                         return;
@@ -2744,8 +2755,10 @@ export class GameScene extends DirtyScene {
                 this.unsubscribers.push(
                     roomInViewStore.subscribe((inView) => {
                         if (this._lookingIn) this.connection?.emitWatchRoom(inView);
+                        this.hearNearestStage();
                     })
                 );
+                this.cameraManager.on(CameraManagerEvent.CameraUpdate, this.hearNearestStageSoon);
             })
             .catch((e) => console.error(e));
     }
@@ -2781,6 +2794,36 @@ export class GameScene extends DirtyScene {
         this.cameraManager.showSpot(spot);
     });
 
+    /**
+     * Whoever looks in hears the stage closest to what they look at (see HearStage.ts), as long as the room is in view:
+     * the speakers know that someone looks in only that long.
+     */
+    private hearNearestStage(): void {
+        if (this.cleanupDone || !this._spaceRegistry) return;
+        const hears =
+            this._lookingIn &&
+            this.stagesToHear.size > 0 &&
+            get(roomInViewStore) &&
+            get(availabilityStatusStore) !== AvailabilityStatus.DO_NOT_DISTURB;
+        const areas = hears ? this.getGameMap().getGameMapAreas()?.getAreas() : undefined;
+        const { centerX: x, centerY: y } = this.cameras.main.worldView;
+        this.stageListener ??= new StageListener(this._spaceRegistry);
+        this.stageListener.listenTo(areas && stageNearest({ x, y }, areas, this.roomUrl, this.stagesToHear));
+    }
+    private readonly hearNearestStageSoon = throttle(HEAR_STAGE_EVERY_MS, () => this.hearNearestStage());
+
+    /** Whoever goes on a stage, on their own or invited to, is told that people looking in hear them too. */
+    private tellSpeakerOfLookers(): void {
+        const stage = get(currentLiveStreamingSpaceStore)?.getName();
+        const areas = this.getGameMap().getGameMapAreas()?.getAreas();
+        if (!stage || !areas || !hasAudience(stage, areas, this.roomUrl)) return;
+        this.CurrentPlayer.playText(
+            "lookers-hear-you",
+            get(LL).home.place.lookersHearYou(),
+            LOOKERS_HEAR_YOU_DURATION_MS
+        );
+    }
+
     /** Whether the player only looks in this room (see LookIn.ts): their avatar is not in it. */
     public get isLookingIn(): boolean {
         return this._lookingIn;
@@ -2800,6 +2843,8 @@ export class GameScene extends DirtyScene {
             return;
         }
         this._lookingIn = false;
+        // Before they stand somewhere: the audience joins the same stage itself
+        this.hearNearestStage();
         this.CurrentPlayer.setShown(true);
         this.userInputManager.restoreControls("lookingIn");
         if (this.lookedAtPeople) this.cameraManager.startFollowPlayer(this.CurrentPlayer, WALK_IN_GLIDE_MS);
@@ -2965,6 +3010,7 @@ export class GameScene extends DirtyScene {
             if (availabilityStatus === AvailabilityStatus.SILENT) {
                 this.CurrentPlayer.toggleTalk(false, true);
             }
+            this.hearNearestStage();
             // Leaving Do not disturb: join the broadcast channels skipped while it was on.
             if (
                 previousAvailabilityStatus === AvailabilityStatus.DO_NOT_DISTURB &&
@@ -3087,6 +3133,11 @@ export class GameScene extends DirtyScene {
 
         // On a podium, the audience raises hands and the speakers invite them to speak.
         this.unsubscribers.push(bindPodiumToRaiseHand());
+        this.unsubscribers.push(
+            isSpeakerStore.subscribe((speaks) => {
+                if (speaks) this.tellSpeakerOfLookers();
+            })
+        );
 
         // Subscribe to bubble sound changes
         this.unsubscribers.push(

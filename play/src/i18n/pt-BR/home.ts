@@ -66,7 +66,8 @@ const home: DeepPartial<Translation["home"]> = {
         nobodySeesYou: "Eles veem que alguém está olhando, mas não quem. Só quando você entra é que veem você.",
         lookers: "{0} olhando",
         lookersHint:
-            "Eles veem quem está aqui, e ouvem e veem quem transmite para todos. Eles não entraram, e você não vê quem são.",
+            "Eles veem quem está aqui, e ouvem e veem quem transmite para todos ou fala em um pódio. Eles não entraram, e você não vê quem são.",
+        lookersHearYou: "Quem olha de fora pode ver e ouvir você",
         unnamed: "{{?? pessoa|?? pessoas}} que você não conhece",
         unnamedHint: "Você vê os nomes de amigos e de pessoas dos seus universos.",
         nobodyInside: "Não tem ninguém lá dentro agora.",

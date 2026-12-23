@@ -1287,6 +1287,9 @@ message MegaphoneSettings{
   // The stages whose speakers see the audience's cameras (#1623), by the names the front joins them with. Only there
   // may a player in the Audience show their camera to the speakers.
   repeated string attendeeCameraAreaSpaces = 7;
+  // The stages with an audience this user may be in, by the names the front joins them with. Someone who only looks
+  // into the room listens to these, and joins no other area.
+  repeated string stageAreaSpaces = 8;
 }
 
 message MegaphoneChannel {

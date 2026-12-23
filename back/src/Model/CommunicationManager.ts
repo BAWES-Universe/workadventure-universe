@@ -187,7 +187,8 @@ export class CommunicationManager implements ICommunicationManager {
             space: this.space,
             users: this.userRegistry.getUsers(),
             usersToNotify: this.userRegistry.getUsersToNotify(),
-            playUri: user.playUri,
+            // Someone who only looks into a room is in none, so it may take another person to say which room this is for
+            playUri: user.playUri || this.space.getAllUsers().find(({ playUri }) => playUri)?.playUri,
         };
 
         // Handle different transition types

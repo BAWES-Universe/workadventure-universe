@@ -65,7 +65,9 @@ const home: DeepPartial<Translation["home"]> = {
         about: "{room}：この場所について",
         nobodySeesYou: "誰かが見ていることは伝わりますが、誰かは伝わりません。中に入ると姿が見えます。",
         lookers: "{0}人が外から見ています",
-        lookersHint: "ここにいる人と、全員への配信が見聞きできます。中には入っていません。誰かはあなたにも見えません。",
+        lookersHint:
+            "ここにいる人と、全員への配信やポディウムで話す人が見聞きできます。中には入っていません。誰かはあなたにも見えません。",
+        lookersHearYou: "外から見ている人にも、あなたの姿と声が届きます",
         unnamed: "知らない人{{??人}}",
         unnamedHint: "友だちと、同じユニバースの人の名前が見えます。",
         nobodyInside: "今は中に誰もいません。",

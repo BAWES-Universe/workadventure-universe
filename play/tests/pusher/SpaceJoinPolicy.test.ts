@@ -39,6 +39,23 @@ describe("checkSpaceJoin", () => {
         expect(() => checkSpaceJoin(join(WORLD_SPACE_NAME), { ...socketData(), lookingIn: true })).not.toThrow();
     });
 
+    it("lets who only looks in listen to the stages the server named for them, and to no other area", () => {
+        const stage = areaSpaceName("Keynote", ROOM);
+        const listen = (name: string, more: object = {}) => {
+            const looker = { ...socketData(), lookingIn: true, stageAreaSpaces: new Set([stage]), ...more };
+            return () => checkSpaceJoin(join(name, FilterType.LIVE_STREAMING_USERS, MEDIA), looker);
+        };
+        expect(listen(stage)).not.toThrow();
+        expect(listen(areaSpaceName("Board", ROOM))).toThrow(SpaceJoinRefusedError);
+        expect(listen(stage, { stageAreaSpaces: undefined })).toThrow(SpaceJoinRefusedError);
+        expect(listen(stage, { refusedAreaSpaces: new Set([stage]) })).toThrow(SpaceJoinRefusedError);
+        expect(listen(stage, { areaSpacePolicyUnknown: true })).toThrow(SpaceJoinRefusedError);
+        // Never as someone in a meeting, who is told of everyone there
+        expect(() =>
+            checkSpaceJoin(join(stage), { ...socketData(), lookingIn: true, stageAreaSpaces: new Set([stage]) })
+        ).toThrow(SpaceJoinRefusedError);
+    });
+
     describe("bubbles", () => {
         it("lets a member join the bubble the back asked it to join", () => {
             expect(() => checkSpaceJoin(join(BUBBLE, FilterType.ALL_USERS, MEDIA), socketData([BUBBLE]))).not.toThrow();

@@ -68,7 +68,8 @@ const home: BaseTranslation = {
         nobodySeesYou: "They see that someone looks in, not who. Only walking in shows you.",
         lookers: "{0:number} looking in",
         lookersHint:
-            "They see who is here, and hear and see whoever broadcasts. They haven't walked in, and you don't see who.",
+            "They see who is here, and hear and see whoever broadcasts or speaks on a podium. They haven't walked in, and you don't see who.",
+        lookersHearYou: "People looking in can see and hear you",
         unnamed: "{{?? person|?? people}} you don't know",
         unnamedHint: "You see the names of friends and people in your universes.",
         nobodyInside: "Nobody is inside right now.",

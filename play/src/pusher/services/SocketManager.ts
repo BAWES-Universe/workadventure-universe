@@ -96,7 +96,13 @@ import { chatIdVerifier, verifyChatId, withoutChatIdUpdate, withoutUncheckedChat
 import type { ShortMapDescription } from "./ShortMapDescription";
 import { matrixProvider } from "./MatrixProvider";
 import { MatrixAreaMembership } from "./MatrixAreaMembership";
-import { checkCallSpaceRoom, checkSpaceJoin, otherCallAccounts } from "./SpaceJoinPolicy";
+import {
+    checkCallSpaceRoom,
+    checkSpaceJoin,
+    onlyListensIn,
+    otherCallAccounts,
+    takenFromListener,
+} from "./SpaceJoinPolicy";
 import { toGlobalSpaceName } from "./SpaceNames";
 import { SocketsByIdentifier } from "./SocketsByIdentifier";
 import { BubbleSpaceGrants } from "./BubbleSpaceGrants";
@@ -468,6 +474,7 @@ export class SocketManager implements ZoneEventListener {
             if (!space) {
                 throw new Error("Space not found");
             }
+            if (onlyListensIn(space.localName, client.getUserData())) return;
 
             space.forwarder.updateMetadata(metadata);
         } catch (error) {
@@ -2163,6 +2170,8 @@ export class SocketManager implements ZoneEventListener {
             throw new Error("User id not found");
         }
 
+        if (onlyListensIn(space.localName, socketData)) return;
+
         // Only a bot may say that an event is for one person alone (#1993): the sending socket's own tags and uuid are the identity the pusher
         // trusts, so from anyone else that field is cleared before the event goes on
         const spaceEvent = publicEvent.spaceEvent?.event
@@ -2199,6 +2208,8 @@ export class SocketManager implements ZoneEventListener {
         if (!socketData.userId && !socketData.callOnly) {
             throw new Error("User id not found");
         }
+
+        if (onlyListensIn(space.localName, socketData) && !takenFromListener(privateEvent.spaceEvent?.event)) return;
 
         // Turning down an invitation to speak ends it
         if (privateEvent.spaceEvent?.event?.$case === "declineToSpeak") {

@@ -14,7 +14,7 @@ import { applyFieldMask } from "protobuf-fieldmask";
 import { z } from "zod";
 import { Deferred } from "ts-deferred";
 import type { Socket } from "../services/SocketManager";
-import { WORLD_SPACE_NAME } from "../services/SpaceJoinPolicy";
+import { onlyListensIn, WORLD_SPACE_NAME } from "../services/SpaceJoinPolicy";
 import type { SeenAs } from "./SeenFromOutside";
 import { seenFromOutside, shareAUniverse } from "./SeenFromOutside";
 import { forgetSpeakInvitation, recordSpeakInvitation } from "./MegaphoneRights";
@@ -613,11 +613,12 @@ export class SpaceToFrontDispatcher implements SpaceToFrontDispatcherInterface {
 
     /**
      * Notify all users in this space expect the sender. Notification is done despite users watching or not.
-     * It is used solely for public events.
+     * It is used solely for public events: the chat, and what speakers tell everyone. Whoever only looks into the room
+     * gets none of them.
      */
     private notifyAllUsers(subMessage: SubMessage, senderId: string) {
         for (const [socket, spaceUser] of this._space._localConnectedUserWithSpaceUser.entries()) {
-            if (spaceUser.spaceUserId !== senderId) {
+            if (spaceUser.spaceUserId !== senderId && !onlyListensIn(this._space.localName, socket.getUserData())) {
                 socket.getUserData().emitInBatch(subMessage);
             }
         }

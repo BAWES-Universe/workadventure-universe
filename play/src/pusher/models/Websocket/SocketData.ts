@@ -109,6 +109,8 @@ export type SocketData = {
     // The stages whose speakers see the audience's cameras (#1623): the only spaces where this player may show their
     // camera to the speakers. Names as the front joins them, sent by the back with the broadcast settings.
     attendeeCameraAreaSpaces?: ReadonlySet<string>;
+    /** The stages this player may listen to while they only look into the room (see SpaceJoinPolicy). */
+    stageAreaSpaces?: ReadonlySet<string>;
     invitedToSpeak?: Set<string>;
     // The abort controllers for each queries received
     queryAbortControllers: Map<number, AbortController>;

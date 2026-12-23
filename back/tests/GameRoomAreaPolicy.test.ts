@@ -131,6 +131,7 @@ describe("GameRoom area policy when the room's areas cannot be read", () => {
             refusedAreaSpaces: [],
             listenOnlyAreaSpaces: [],
             attendeeCameraAreaSpaces: [],
+            stageAreaSpaces: [],
             areaSpacesUnknown: false,
         };
         expect(editor).toEqual(nothing);
