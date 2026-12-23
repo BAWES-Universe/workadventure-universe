@@ -8,6 +8,8 @@
     const touches = new Map<string, number>();
     const sends = new Map<string, number>();
     const countUp = (counts: Map<string, number>, chat: string) => counts.set(chat, (counts.get(chat) ?? 0) + 1);
+    // Chats that sent something since their draft was last written: the reply that draft still names is over
+    const sentSinceSaved = new Set<string>();
 </script>
 
 <script lang="ts">
@@ -687,6 +689,7 @@
     /** Puts the reply into the draft this box saved as it was left, unless that was saved over or deleted since. */
     function keepReplyInDraft(messageId: string) {
         if (!keepsDraft) return;
+        sentSinceSaved.delete(draftRoomId);
         if (hasSpaceDrafts) {
             composerDraftStore.addReplyIfSavedBy(draftRoomId, boxId, messageId);
             return;
@@ -701,11 +704,14 @@
      * something is sent. Returns its id, for a send that may turn out not to go.
      */
     function startSend(): string | undefined {
+        // The other box of this chat may have sent without it already
+        const stillHeld = sends.get(draftRoomId) === heldAtSends;
         countUp(sends, draftRoomId);
+        sentSinceSaved.add(draftRoomId);
         if (get(selectedChatMessageToReply) !== null || replyMessageId === null) return undefined;
         const id = replyMessageId;
         replyMessageId = null;
-        return id;
+        return stillHeld ? id : undefined;
     }
 
     // A cleared or sent message box starts again with every preview on.
@@ -792,7 +798,8 @@
             const draftHoldsAKey = keysHeldHere && looksLikeAKeyPastedWords(draft.message);
             if (draftHoldsAKey) forgetSavedDraft();
             message = isEmptyMessage(draft.message) || draftHoldsAKey ? "" : draft.message;
-            if (draft.replyingToMessageId && !destroyed) await restoreReply(draft.replyingToMessageId);
+            if (draft.replyingToMessageId && !destroyed && !sentSinceSaved.has(draftRoomId))
+                await restoreReply(draft.replyingToMessageId);
         }
         // The screen of a Brick's chat being made, shown again: what was typed and not sent when it was left comes back
         if (room instanceof PendingBrickChatRoom) {
@@ -844,6 +851,7 @@
         // A reply still unshown is over once something was sent without it, also from the other box of this chat
         const stillHeld = get(selectedChatMessageToReply) !== null || sends.get(draftRoomId) === heldAtSends;
         const savedReply = stillHeld ? replyMessageId : null;
+        sentSinceSaved.delete(draftRoomId);
         // A key held in the box is never kept as a draft, on screen or on this device (game #2044)
         const draftText = keyHeld ? "" : message;
         if (

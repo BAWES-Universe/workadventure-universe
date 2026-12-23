@@ -525,6 +525,41 @@ describe("a reply picked in one chat, when another chat is opened", () => {
         expect(replyShown(box.target)).toContain("words of $one");
     });
 
+    it("does not bring back through the other box a reply already sent without", async () => {
+        vi.spyOn(console, "warn").mockImplementation(() => {});
+        vi.spyOn(console, "error").mockImplementation(() => {});
+        drafts.set("!a-0", { id: "!a-0", message: "half a line", replyingToMessageId: "$one" });
+        // Offline while both boxes open, back afterwards
+        const lookUp = vi.fn((id: string) => Promise.resolve(message(id)));
+        lookUp.mockRejectedValueOnce(new Error("offline")).mockRejectedValueOnce(new Error("offline"));
+        const room = chat("!a", lookUp);
+        Object.assign(room, { sendMessage: () => {}, sendFilesWithWords: () => Promise.reject(new Error("no")) });
+        const box = await openBox(room);
+        const other = await openBox(room);
+
+        box.target.querySelector<HTMLButtonElement>('[data-testid="sendMessageButton"]')?.click();
+        await settle();
+        await sendFile(other.box, other.target);
+
+        expect(replyShown(other.target)).toBeUndefined();
+    });
+
+    it("does not give a second box the saved reply that an upload has taken", async () => {
+        const uploading = held<number[]>();
+        drafts.set("!a-0", { id: "!a-0", message: "look at this", replyingToMessageId: "$one" });
+        const room = chatA();
+        Object.assign(room, { sendFilesWithWords: () => uploading.promise });
+        const box = await openBox(room);
+        await sendFile(box.box, box.target);
+
+        const other = await openBox(room);
+        uploading.resolve([]);
+        await settle();
+
+        expect(replyShown(other.target)).toBeUndefined();
+        expect(get(selectedChatMessageToReply)).toBeNull();
+    });
+
     it("does not bring back a draft's reply that was looked up only after a send", async () => {
         const looking = held<ChatMessage>();
         drafts.set("!a-0", { id: "!a-0", message: "half a line", replyingToMessageId: "$one" });
