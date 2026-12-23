@@ -91,6 +91,17 @@ export class BrickWorkRunner {
         await Promise.allSettled([...this.active.values()].map((job) => job.work));
     }
 
+    /** The chat work began in is gone (the owner cleared it, or it is no longer the two of them): it is called off, and nothing is sent there. */
+    async cleared(fromId: string, roomId: string) {
+        for (const { run, controller } of this.active.values()) if (run.fromId === fromId && run.roomId === roomId) controller.abort();
+        try {
+            await this.deps.api.command({ op: 'cleared', fromId, roomId });
+        } catch {
+            // Told again when the outcome finds no chat to go to
+            this.deps.fault('unavailable');
+        }
+    }
+
     async tick() {
         if (this.polling || this.stopped) return;
         this.polling = true;
@@ -136,7 +147,11 @@ export class BrickWorkRunner {
         if (n.id !== id || n.claim !== claim || n.fromId !== held.fromId || n.roomId !== held.roomId || n.matrixUserId !== held.matrixUserId) return;
         const message = hideSecrets(n.status === 'answered' && n.answer ? n.answer : this.deps.describeEnd(n));
         const spoken = await this.deps.say(n.fromId, n.matrixUserId, message, 'brick-work:' + id, { room: n.roomId, work: id });
-        if (!('eventId' in spoken)) return this.deps.fault('delivery');
+        if (!('eventId' in spoken)) {
+            // That chat is gone for good: said to Orbit, or the same outcome would be offered to it on every poll
+            if (spoken.reason === 'origin_gone' || spoken.reason === 'refused') return this.cleared(n.fromId, n.roomId);
+            return this.deps.fault('delivery');
+        }
         // Kept only once Orbit has the receipt: until then the same message is offered again, and it is remembered once
         if ((await this.deps.api.command({ op: 'delivered', id, claim, eventId: spoken.eventId })).ok) await this.deps.keep(n.fromId, n.matrixUserId, n.userId, message);
     }

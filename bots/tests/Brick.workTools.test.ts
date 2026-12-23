@@ -409,3 +409,47 @@ describe('private work tools', () => {
         expect(await runTaskTool(STOP_BRICK_WORK_TOOL, { id }, context)).toHaveProperty('error');
     });
 });
+
+describe('a very long message', () => {
+    const long = (filler: string, size = 60_000) => `Ask ${name}: check ${filler.repeat(Math.ceil(size / filler.length))} x`;
+
+    it('is refused before any pattern runs, so it cannot hold up the bot server', async () => {
+        // Each of these took whole seconds: the patterns rescan a run of marks, spaces or colons from every place in it
+        for (const filler of ['?', ' ', '؟ ', 'الساعة ' + ':'.repeat(1000)]) {
+            const instruction = long(filler);
+            const { context, command } = fixture({ instruction, files: [] });
+            const started = performance.now();
+            const result = await runTaskTool(ASK_BRICK_TOOL, { name, ask: instruction.slice(`Ask ${name}: `.length) }, context);
+            expect(performance.now() - started).toBeLessThan(500);
+            expect(result).toEqual({ error: expect.stringContaining('too long') });
+            expect(command).not.toHaveBeenCalled();
+        }
+    });
+
+    it('takes a message of the longest size and refuses one a letter longer', async () => {
+        const words = (size: number) => 'x'.repeat(size - `Ask ${name}: `.length);
+        for (const [size, sent] of [[4000, 1], [4001, 0]]) {
+            const task = words(size);
+            const { context, command } = fixture({ instruction: `Ask ${name}: ${task}`, files: [] });
+            await runTaskTool(ASK_BRICK_TOOL, { name, ask: task }, context);
+            expect(command).toHaveBeenCalledTimes(sent);
+        }
+    });
+
+    it('stays quick at the longest size it reads', async () => {
+        for (const filler of ['?', ' ', '؟ ', 'الساعة ' + ':'.repeat(1000)]) {
+            const instruction = long(filler, 3800);
+            const { context } = fixture({ instruction, files: [] });
+            const started = performance.now();
+            await runTaskTool(ASK_BRICK_TOOL, { name, ask: instruction.slice(`Ask ${name}: `.length) }, context);
+            expect(performance.now() - started).toBeLessThan(500);
+        }
+    });
+
+    it('does not take a longer task from the model than it would read from the owner', async () => {
+        const { context, command } = fixture({ files: [] });
+        const result = await runTaskTool(ASK_BRICK_TOOL, { name, ask: ask + '?'.repeat(60_000) }, context);
+        expect(result).toEqual({ error: expect.stringContaining('too long') });
+        expect(command).not.toHaveBeenCalled();
+    });
+});

@@ -16,7 +16,7 @@ export function createBrickWorkService(
     adminApiUrl: string,
     ai: Pick<AIService, 'runBrickTask' | 'appToolsOf' | 'gate'>,
     dm: Pick<DmReplyService, 'getBotConfig' | 'keepSaid'>,
-    bridge: Pick<MatrixDmBridge, 'roomToSpeakIn' | 'speakInDirectChat'>,
+    bridge: Pick<MatrixDmBridge, 'roomToSpeakIn' | 'speakInDirectChat' | 'onChatCleared'>,
     approvals: TaskAppsDeps['approvals'],
     describeEnd: WorkDeps['describeEnd'] = describeWorkEnd
 ) {
@@ -58,5 +58,6 @@ export function createBrickWorkService(
             Sentry.captureMessage('Brick work fault', { level: 'warning', tags: { area: 'brick-work', reason } });
         },
     });
+    bridge.onChatCleared((botId, roomId) => void runner.cleared(botId, roomId));
     return { client, runner };
 }

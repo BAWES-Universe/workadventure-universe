@@ -286,6 +286,45 @@ it('redelivers with one Matrix transaction in the starting DM only, checking the
     await w.go();
     expect(w.say).toHaveBeenCalledTimes(2);
 });
+it('does not remember an answer Orbit has not taken the receipt for', async () => {
+    const w = world();
+    w.state.run = null;
+    w.state.notice = sent;
+    const answer = w.command.getMockImplementation()!;
+    w.command.mockImplementation(async (input) => (input.op === 'delivered' ? (w.commands.push(input), { ok: false }) : answer(input)));
+    await w.go();
+    expect(w.say).toHaveBeenCalledOnce();
+    expect(w.all('delivered')).toHaveLength(1);
+    expect(w.keep).not.toHaveBeenCalled();
+});
+it('calls off what runs for a chat the owner cleared, and no other chat’s', async () => {
+    const held = pending<never>();
+    let signal: AbortSignal | undefined;
+    const w = world(async (input) => {
+        signal = input.signal;
+        return held.promise;
+    });
+    await w.runner.tick();
+    await vi.waitFor(() => expect(signal).toBeDefined());
+    await w.runner.cleared('mock', '!other:test');
+    await w.runner.cleared('build', '!owner:test');
+    expect(signal!.aborted).toBe(false);
+    await w.runner.cleared('mock', '!owner:test');
+    expect(signal!.aborted).toBe(true);
+    expect(w.all('cleared').at(-1)).toEqual({ op: 'cleared', fromId: 'mock', roomId: '!owner:test' });
+    w.runner.stop();
+});
+it.each(['origin_gone', 'refused'])('settles an outcome whose chat is gone (%s), and does not offer it for ever', async (reason) => {
+    const w = world();
+    w.state.run = null;
+    w.state.notice = sent;
+    w.say.mockResolvedValue({ ok: false, reason } as never);
+    await w.go();
+    expect(w.all('cleared')).toEqual([{ op: 'cleared', fromId: 'mock', roomId: '!owner:test' }]);
+    expect(w.all('delivered')).toEqual([]);
+    expect(w.keep).not.toHaveBeenCalled();
+    expect(w.fault).not.toHaveBeenCalled();
+});
 it('never delivers a result to a changed target and uses the fresh decision when access changed', async () => {
     const w = world();
     w.state.run = null;

@@ -35,6 +35,7 @@ export type WorkCommand =
     | (Origin & { op: 'ask'; eventId: string; toName: string; ask: string; files: WorkFile[]; route: WorkRoute })
     | (Origin & { op: 'list' })
     | (Origin & { op: 'stop'; id: string })
+    | { op: 'cleared'; fromId: string; roomId: string }
     | { op: 'claim' }
     | (Proof & { op: 'check'; action: 'model' | 'answer' | 'file' | 'app'; fileId?: string; route?: WorkRoute })
     | (Proof & { op: 'finish'; route: WorkRoute; answer: string })

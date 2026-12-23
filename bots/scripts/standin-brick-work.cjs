@@ -180,6 +180,7 @@ net.Socket.prototype.connect = function (...args) {
           roomToSpeakIn: async () => {
             throw new Error('unexpected DM lookup');
           },
+          onChatCleared: () => {},
           speakInDirectChat: async (from, owner, text, txn, extra) => {
             destinations.push({ from, owner, text, txn, ...extra });
             if (!messages.has(txn)) messages.set(txn, { from, owner, text, ...extra });

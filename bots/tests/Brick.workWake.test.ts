@@ -74,7 +74,7 @@ it('wakes the named responder on a claimed card when neither chat is open', asyn
 
 // The real AIService.runBrickTask, not a stand-in for it: the route the worker records is the one the model loop resolved
 // for this run. A route that can't be named in full (here, whose key) fails closed: no model call, no spend.
-async function realCall(keyOwnerKnown: boolean) {
+async function realCall(keyOwnerKnown: boolean, report: () => Promise<boolean | undefined> = async () => undefined) {
     const { BrickWorkRunner } = await import('../server/BrickWorkRunner');
     const peer = {
         id: 'work-fig', claim: 'run-fig', attempt: 1, toId: 'build', fromId: 'mock', userId: 'fig', matrixUserId: '@fig:test',
@@ -83,7 +83,7 @@ async function realCall(keyOwnerKnown: boolean) {
     const route = { provider: 'build-route', account: 'fig', model: 'glaze', source: 'own-key' as const };
     const ai = Object.create(AIService.prototype) as AIService;
     const streamed = vi.fn();
-    const trackUsage = vi.fn(async () => undefined);
+    const trackUsage = vi.fn(report);
     Object.assign(ai, {
         trackUsage,
         resolveProvider: vi.fn(async () => ({ resting: false, source: 'own-key', ...(keyOwnerKnown ? { keyOwnerId: 'fig' } : {}), config: { providerId: 'build-route', model: 'glaze' } })),
@@ -126,4 +126,44 @@ it('runs one real model round and finishes with the route the model loop resolve
     expect((trackUsage.mock.calls[0] as unknown[]).at(-1)).toMatchObject({ channel: 'task', runId: 'work:work-fig', eventId: '1.1', userId: 'fig' });
     expect(commands.find((c) => c.action === 'model')).toMatchObject({ route });
     expect(commands.filter((c) => c.op === 'finish')).toEqual([expect.objectContaining({ answer: 'Settings checked.', route })]);
+});
+
+/** Runs the clock forward until the work is done, so the waits between reports take no real time. */
+async function onFakeClock<T>(work: () => Promise<T>): Promise<T> {
+    let done = false;
+    const running = work().finally(() => (done = true));
+    for (let i = 0; i < 200 && !done; i++) await vi.advanceTimersByTimeAsync(500);
+    return running;
+}
+
+it('sends a usage report again before it goes on, so one lost report does not leave a call uncounted', async () => {
+    vi.useFakeTimers();
+    try {
+        const reports = [false, true];
+        const { commands, trackUsage } = await onFakeClock(() => realCall(true, async () => reports.shift()));
+        expect(trackUsage).toHaveBeenCalledTimes(2);
+        // The same call both times: Orbit keeps it as one
+        expect(trackUsage.mock.calls[1]).toEqual(trackUsage.mock.calls[0]);
+        expect(commands.filter((c) => c.op === 'finish')).toHaveLength(1);
+    } finally {
+        vi.useRealTimers();
+    }
+});
+
+it('stops the run on a call that cannot be counted, hands the job back, and keeps sending the report', async () => {
+    vi.useFakeTimers();
+    try {
+        const reports = [false, false, false, false, true];
+        const { commands, streamed, trackUsage } = await onFakeClock(() => realCall(true, async () => reports.shift()));
+        expect(streamed).toHaveBeenCalledTimes(1);
+        expect(commands.some((c) => c.op === 'finish' || c.op === 'end')).toBe(false);
+        expect(commands.filter((c) => c.op === 'retry')).toHaveLength(1);
+        expect(trackUsage).toHaveBeenCalledTimes(3);
+        await vi.advanceTimersByTimeAsync(30_000 + 120_000);
+        expect(trackUsage).toHaveBeenCalledTimes(5);
+        await vi.advanceTimersByTimeAsync(3_600_000);
+        expect(trackUsage).toHaveBeenCalledTimes(5);
+    } finally {
+        vi.useRealTimers();
+    }
 });

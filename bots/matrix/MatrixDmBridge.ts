@@ -806,6 +806,13 @@ export class MatrixDmBridge implements MatrixEventHandler {
         this.avatars = draw ? new BotWokaAvatar(client, (botConfig) => draw(botConfig)) : undefined;
     }
 
+    private chatCleared?: (botId: string, roomId: string) => void;
+
+    /** Told when the person has left their chat with a Brick (Clear chat does this), so that what was begun there is called off. */
+    onChatCleared(listener: (botId: string, roomId: string) => void): void {
+        this.chatCleared = listener;
+    }
+
     /** Keeps each bot's chat picture its Woka, for chat apps outside the game (Element). */
     private avatars?: BotWokaAvatar;
 
@@ -2357,6 +2364,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
         if (membership === 'leave' || membership === 'ban') {
             const roomBot = await this.botForRoom(event.room_id);
             if (roomBot && !(await this.someoneStays(roomBot, event.room_id, event.state_key!))) {
+                this.chatCleared?.(roomBot, event.room_id);
                 // A Brick being purged (or a room already being cleared) clears this room through the one per-room run, now that nobody is left in it
                 if (this.purgedBots.has(roomBot) || this.roomPurges.has(event.room_id)) {
                     await this.purgeRoom(roomBot, this.botUserId(roomBot), event.room_id).catch((error) =>

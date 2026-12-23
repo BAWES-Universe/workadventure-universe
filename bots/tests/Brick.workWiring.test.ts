@@ -40,12 +40,12 @@ async function* says() {
 }
 
 /** One reply to the owner's message in their own chat with their Brick, the model asking Build Brick. */
-async function turn(options: { worker?: boolean; guest?: boolean; request?: boolean; botId: string }) {
+async function turn(options: { worker?: boolean; guest?: boolean; request?: boolean; owner?: boolean; model?: string; botId: string }) {
     const { AIService } = await import('../ai/AIService');
     generateStream.mockReset();
     generateStream.mockImplementationOnce(asks).mockImplementation(says);
     const admin: any = {
-        getAIProviderCredentials: vi.fn().mockResolvedValue({ providerId: 'route-a', name: 'A', type: 'lmstudio', enabled: true, endpoint: 'http://localhost:1', apiKeyEncrypted: null, model: 'glaze', temperature: 0.7, maxTokens: 512, supportsStreaming: true, settings: {} }),
+        getAIProviderCredentials: vi.fn().mockResolvedValue({ providerId: 'route-a', name: 'A', type: 'lmstudio', enabled: true, endpoint: 'http://localhost:1', apiKeyEncrypted: null, model: options.model ?? 'glaze', temperature: 0.7, maxTokens: 512, supportsStreaming: true, settings: {} }),
         trackAIUsage: vi.fn().mockResolvedValue(undefined),
         getRoomMetadata: vi.fn().mockResolvedValue(null),
         getAvailableAIProviders: vi.fn().mockResolvedValue([]),
@@ -53,7 +53,7 @@ async function turn(options: { worker?: boolean; guest?: boolean; request?: bool
         appsOfferableFor: vi.fn().mockResolvedValue([]),
         brickOffersFor: vi.fn().mockResolvedValue({ after: 3, topics: [] }),
         computerState: vi.fn().mockResolvedValue({ on: false, retry: null }),
-        brickItemSettings: vi.fn().mockResolvedValue({ timeZone: 'UTC', workdays: [0, 1, 2, 3, 4], limits: {} }),
+        brickItemSettings: vi.fn().mockResolvedValue(options.owner === false ? { ok: false, status: 404, error: 'Not found' } : { timeZone: 'UTC', workdays: [0, 1, 2, 3, 4], limits: {} }),
         instantTools: vi.fn().mockResolvedValue({ ready: false, tools: [] }),
     };
     const memory: any = {
@@ -103,6 +103,39 @@ describe('the owner turn', () => {
         expect(command).not.toHaveBeenCalled();
         expect(memory.pendingWork).toBeUndefined();
     });
+
+    // The tool call and Orbit both check again, so only the turn itself shows whether these two held
+    it.each([
+        ['Orbit says the person is not the owner', { owner: false, botId: 'mock-5' }],
+        ['the route that answers cannot be named in full', { model: '', botId: 'mock-6' }],
+    ])('builds no turn to ask from when %s', async (_label, options) => {
+        const { memory, offered, command } = await turn(options);
+        expect(memory.workTurn).toBeUndefined();
+        expect(offered).toBe(false);
+        expect(command).not.toHaveBeenCalled();
+    });
+});
+
+describe('messages that wait for an answer', () => {
+    it('are marked as joined when more than one is answered at once, so no request is made from them', async () => {
+        const { DmReplyService } = await import('../server/DmReplyService');
+        const dm = Object.create(DmReplyService.prototype) as InstanceType<typeof DmReplyService>;
+        let release!: () => void;
+        const first = new Promise<void>((resolve) => (release = resolve));
+        const replyNow = vi.fn(async (_bot: string, _person: unknown, _text: string, _files: unknown[], _hooks: { joined?: boolean }) => {
+            await first;
+            return { text: 'ok', media: [] };
+        });
+        Object.assign(dm, { queues: new Map(), waiting: new Map(), replyNow });
+        const who = { matrixUserId: '@fig:test', uuid: 'owner-uuid', name: 'Fig', isGuest: false };
+        const replies = ['one', 'Ask Build Brick to check it', 'and the other page'].map((text) => dm.reply('mock', who, text));
+        release();
+        await Promise.all(replies);
+        expect(replyNow.mock.calls.map((call) => [call[2], call[4].joined])).toEqual([
+            ['one', undefined],
+            ['Ask Build Brick to check it\nand the other page', true],
+        ]);
+    });
 });
 
 describe('what a request may be made from', () => {
@@ -137,6 +170,24 @@ describe('what a request may be made from', () => {
         const reply = await (dm as any).replyNow('mock', who, text, [], { roomId: '!owner:test', eventId: '$asked', ...hooks });
         return { seen, reply, dm, conversationMemory };
     }
+
+    it('starts each turn with no request or job left from the one before', async () => {
+        const { dm, conversationMemory } = await replyNow('Hello');
+        const memory = conversationMemory.getMemory('mock', -1)!;
+        memory.workTurn = { eventId: '$old' } as never;
+        memory.pendingWork = 'job-old';
+        let left: unknown;
+        Object.assign((dm as any).aiService, {
+            generateBotResponseStream: async function* () {
+                left = [memory.workTurn, memory.pendingWork];
+                yield { content: 'Hi.', done: true };
+            },
+        });
+        const who = { matrixUserId: '@fig:test', uuid: 'owner-uuid', name: 'Fig', isGuest: false };
+        const reply = await (dm as any).replyNow('mock', who, 'Hello again', [], { roomId: '!owner:test', eventId: '$next' });
+        expect(left).toEqual([undefined, undefined]);
+        expect(reply.work).toBeUndefined();
+    });
 
     it('is the words of this message, and the reply carries the request it made', async () => {
         const { seen, reply } = await replyNow('Ask Build Brick to review the page');
@@ -250,6 +301,24 @@ describe('the chat', () => {
     it('marks the reply that made the request as its start, on the first send', async () => {
         await bridge.onEvent({ type: 'm.room.message', event_id: '$asked', room_id: ROOM, sender: ALICE, origin_server_ts: Date.now(), content: { msgtype: 'm.text', body: 'Ask Build Brick to review the page' } });
         await vi.waitFor(() => expect(contents()).toContainEqual({ msgtype: 'm.text', body: 'Asked.', 'universe.brick_work': { v: 1, id: 'job-1', at: 'start' } }));
+    });
+
+    it('puts no mark on the line that replaces a reply held back because someone else joined', async () => {
+        reply = { text: 'From your notes.', media: [], work: 'job-1', usedReviewNotes: true };
+        vi.spyOn(bridge as any, 'stillTheirs').mockReturnValue(false);
+        await bridge.onEvent({ type: 'm.room.message', event_id: '$asked', room_id: ROOM, sender: ALICE, origin_server_ts: Date.now(), content: { msgtype: 'm.text', body: 'Ask Build Brick to review the page' } });
+        const sent = () => JSON.stringify([client.sendMessage.mock.calls, client.sendText.mock.calls]);
+        await vi.waitFor(() => expect(client.sendMessage.mock.calls.length + client.sendText.mock.calls.length).toBeGreaterThan(0));
+        expect(sent()).not.toContain('From your notes.');
+        expect(sent()).not.toContain('universe.brick_work');
+    });
+
+    it('tells the work service when the person leaves, which is what Clear chat does', async () => {
+        const cleared = vi.fn();
+        bridge.onChatCleared(cleared);
+        client.getJoinedMembers = vi.fn(async () => [BOT_USER]);
+        await bridge.onEvent({ type: 'm.room.member', event_id: '$left', room_id: ROOM, sender: ALICE, state_key: ALICE, content: { membership: 'leave' } });
+        expect(cleared.mock.calls).toEqual([[BOT, ROOM]]);
     });
 
     it('marks what the worker says as the end of that request', async () => {

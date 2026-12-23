@@ -528,6 +528,9 @@ const workRefused = { error: 'That work is unavailable here. Do not say it start
 const workUnclear = {
     error: 'The owner has not plainly asked for this work right now. A question, a stop, a later time, a quote or a refusal does not start it. Do not say it started. Say so in one plain sentence and ask them to say it as a request with the whole task in it.',
 };
+const workTooLong = {
+    error: 'This message is too long to hand to another Brick. Do not say it started. Say so in one plain sentence and ask for a shorter request, with the long part attached as a file.',
+};
 
 /**
  * Starting a job spends the owner's allowance, so the code (never only the model) checks that the owner is asking for it now. The only
@@ -585,6 +588,18 @@ const LATER_LAST_WORDS = [
 const ENGLISH_ADDRESS = /^\s*(?:(?:please|kindly)\s+)?(?:((?:can|could|would|will)\s+you)\s+(?:please\s+)?)?(ask|tell|have|get)\s+/iu;
 const ARABIC_ADDRESS = /^\s*(?:من\s+فضلك\s+)?[اأ]طلب\s+من\s+/u;
 
+/**
+ * The longest message a task is read from. The patterns below take time that grows with the square of the length, and they run here in
+ * the bot server before Orbit is asked, so a longer message is refused before any of them. A long brief goes in an attached file.
+ */
+const WORK_MESSAGE_MAX = 4000;
+/** The text without the question marks that end it. A plain walk back: a pattern for this rescans every run of marks. */
+function withoutEndingMarks(text: string): string {
+    let end = text.length;
+    while (end > 0 && '?？؟'.includes(text[end - 1])) end--;
+    return text.slice(0, end);
+}
+
 /** The task the owner gave to `name`, or 'unclear' when the message is not an explicit request right now, or '' when the name is not in it. */
 function ownerTask(instruction: string, name: string): string {
     const text = instruction.trim();
@@ -593,10 +608,10 @@ function ownerTask(instruction: string, name: string): string {
     const asked = (rest: string, polite: boolean, pattern: RegExp): string => {
         const match = pattern.exec(rest);
         if (!match) return unclear;
-        const task = (polite ? match[1].replace(/[?？؟]+\s*$/u, '') : match[1]).trim();
+        const task = (polite ? withoutEndingMarks(match[1].trimEnd()) : match[1]).trim();
         return task && !endsInQuestion(task, polite) ? task : unclear;
     };
-    const endsInQuestion = (task: string, polite: boolean) => !polite && /[?？؟]\s*$/u.test(task);
+    const endsInQuestion = (task: string, polite: boolean) => !polite && /[?？؟]$/u.test(task);
     let task = unclear;
     const english = ENGLISH_ADDRESS.exec(text);
     const arabic = english ? null : ARABIC_ADDRESS.exec(text);
@@ -641,10 +656,11 @@ async function runWorkTool(name: string, args: Record<string, unknown>, context:
             return { status: reply.status };
         }
         if (!only('name', 'ask', 'file_ids') || typeof args.name !== 'string' || typeof args.ask !== 'string') return workRefused;
+        if (work.instruction.length > WORK_MESSAGE_MAX || args.ask.length > WORK_MESSAGE_MAX) return workTooLong;
         const toName = args.name.trim();
         const ask = ownerTask(work.instruction, toName);
         if (ask === 'unclear') return workUnclear;
-        if (!toName || !ask || args.ask.trim().replace(/[?？؟]+$/u, '') !== ask.replace(/[?？؟]+$/u, '') || holdsSecret(ask)) return workRefused;
+        if (!toName || !ask || withoutEndingMarks(args.ask.trim()) !== withoutEndingMarks(ask) || holdsSecret(ask)) return workRefused;
 
         // A file reference can select only among inputs the owner authorized here.
         // Reject the whole operation if even one input cannot be resolved uniquely.

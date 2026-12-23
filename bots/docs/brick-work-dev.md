@@ -27,6 +27,9 @@ The [replay](../scripts/standin-brick-work.cjs) uses PGlite in memory and local 
 - **Worker.** `createBrickWorkService` starts in `bots/server/index.ts`, polls every 10 seconds (someone is waiting) and stops with the other runners.
 - **Chat marks for the game.** `universe.brick_work: { v: 1, id, at }` is on the reply that made the request (`at: "start"`) and on the answer or end line (`at: "end"`), from the first send. The game reads the rest from Orbit as the owner.
 - **Memory.** The answer or end line is kept in the asking Brick's history of that chat once Orbit has the delivery receipt.
+- **Length.** A task is read only from a message of up to 4,000 characters. A longer brief goes in an attached file.
+- **Clearing the chat.** When the owner leaves the chat (Clear chat does this), the bot server tells Orbit, which calls off what began there and sends nothing for it. An outcome that finds its chat gone is settled the same way. Deleting a record in Orbit removes the record only: what was already said stays in the chat, as any message does.
+- **Usage.** A helper's call is counted before the next one is made. A report that fails is sent again; if it still fails the run stops, the job is tried again later, and the report goes on being sent.
 - **Order.** Orbit ships first. Without its work card routes the worker only logs that Orbit is unavailable, at most once in ten minutes.
 
 Recheck approval taps, room identity, usage and the existing bot-ignore rule in a signed-in session.

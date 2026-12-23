@@ -430,6 +430,9 @@ function workRouteOf(resolved: Extract<ResolvedProvider, { resting: false }>): W
     return account && config.providerId && config.model ? { provider: config.providerId, account, model: config.model, source } : undefined;
 }
 const OWN_KEY_PREFIX = 'key-';
+/** When a work run's usage report is sent again: at once while the run waits, then on its own after it has stopped. */
+const WORK_USAGE_AGAIN_MS = [500, 2_000];
+const WORK_USAGE_LATE_MS = [30_000, 120_000, 600_000];
 const needsBotRoute = (ref: string): boolean => ref === UNIVERSE_AI_REF || ref.startsWith(OWN_KEY_PREFIX);
 
 /** Adds a provider-reported cached-token figure to a running total; stays undefined until a provider reports one. */
@@ -4157,7 +4160,7 @@ ${toolsOffClosing()}`;
         metadata: AIUsageMetadata,
         turn: TurnCost | null,
         talker?: UsageTalker
-    ): Promise<void> {
+    ): Promise<boolean> {
         try {
             const cost: TurnCost = turn ?? {
                 basis: 'priced',
@@ -4172,7 +4175,7 @@ ${toolsOffClosing()}`;
             }
 
             // Track via Admin API
-            await this.adminApiService.trackAIUsage({
+            const counted = await this.adminApiService.trackAIUsage({
                 botId,
                 providerId,
                 tokensUsed: metadata.tokensUsed || 0,
@@ -4198,6 +4201,7 @@ ${toolsOffClosing()}`;
             if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
                 console.log(`[AIService] Usage tracked successfully for ${providerId}`);
             }
+            return counted !== false;
         } catch (error) {
             // Fire-and-forget: don't throw
             console.error('[AIService] Error tracking usage:', error);
@@ -4205,7 +4209,33 @@ ${toolsOffClosing()}`;
                 console.error('[AIService] Error message:', error.message);
                 console.error('[AIService] Error stack:', error.stack);
             }
+            return false;
         }
+    }
+
+    /**
+     * A call one Brick made for another has to be counted before it makes the next one. Orbit keeps the same report sent twice as one
+     * call, so it is sent again. False when it still could not be: the run stops there, and the report goes on being sent later.
+     */
+    private async countWorkCall(send: () => Promise<boolean>): Promise<boolean> {
+        const wait = (ms: number) =>
+            new Promise<void>((resolve) => {
+                const timer = setTimeout(resolve, ms);
+                timer.unref?.();
+            });
+        for (const ms of WORK_USAGE_AGAIN_MS) {
+            if ((await send()) !== false) return true;
+            await wait(ms);
+        }
+        if ((await send()) !== false) return true;
+        void (async () => {
+            for (const ms of WORK_USAGE_LATE_MS) {
+                await wait(ms);
+                if ((await send()) !== false) return;
+            }
+            console.error('[AIService] A call made for another Brick could not be counted');
+        })();
+        return false;
     }
 
     /**
@@ -5488,7 +5518,9 @@ ${toolsOffClosing()}`;
             }
             const errored = failed !== null || !!meta?.error;
             // The call's own row, whether it worked or not: a call that was made was paid for, and one that never started adds a zero
-            await this.trackUsage(
+            const summary = ledger.summary();
+            const latency = Date.now() - startedAt;
+            const report = () => this.trackUsage(
                 opts.botId,
                 config.providerId,
                 {
@@ -5496,12 +5528,15 @@ ${toolsOffClosing()}`;
                     promptTokens: meta?.promptTokens ?? 0,
                     completionTokens: meta?.completionTokens ?? 0,
                     ...(meta?.cacheReadTokens || meta?.cacheWriteTokens ? { cacheReadTokens: meta.cacheReadTokens ?? 0, cacheWriteTokens: meta.cacheWriteTokens ?? 0 } : {}),
-                    latency: Date.now() - startedAt,
+                    latency,
                     error: errored,
                 },
-                ledger.summary(),
+                summary,
                 { channel: 'task', runId: opts.usage.runId, eventId: `${opts.usage.attempt}.${round}`, ...(opts.usage.userId ? { userId: opts.usage.userId } : {}) }
             );
+            // Only work one Brick does for another waits on its report: a goal's or task's is sent once, as before
+            if (!opts.usage.runId.startsWith('work:')) await report();
+            else if (!(await this.countWorkCall(report))) return { ended: 'failed', error: 'The call could not be counted' };
             if (errored) {
                 return {
                     ended: 'failed', error: failed ?? meta?.errorText ?? 'The model did not answer',
