@@ -5,6 +5,7 @@ import { warningMessageStore } from "../../../Stores/ErrorStore";
 import { brickComputerJobAction, brickComputerOf, brickComputerStop, loadBrickComputer } from "./BrickComputerStore";
 import { jobsStopEnds, type BrickComputerView } from "./BrickComputer";
 import type { BrickRef } from "./BrickScreenStore";
+import { noteStopped, rememberStopJobs } from "./StoppedJobs";
 import { refusalWords } from "./ComputerJobWords";
 
 /**
@@ -21,10 +22,21 @@ const judge = (view: BrickComputerView, shown: string[]): "stopped" | "going" =>
     return jobsStopEnds(view).some((job) => ids.has(job.id)) ? "going" : "stopped";
 };
 
+/** Judges a read of the computer and keeps what was stopped, so it can be named until dismissed. */
+function judgeAndName(brickId: string, view: BrickComputerView, shown: string[]): "stopped" | "going" {
+    const live = new Set(jobsStopEnds(view).map((job) => job.id));
+    noteStopped(
+        brickId,
+        shown,
+        shown.filter((id) => !live.has(id))
+    );
+    return judge(view, shown);
+}
+
 /** Whether the jobs the person saw are still there, from a fresh read of the computer. */
 export async function checkStopped(brickId: string, shown: string[]): Promise<StopResult> {
     const view = await loadBrickComputer(brickId);
-    return view ? judge(view, shown) : "unknown";
+    return view ? judgeAndName(brickId, view, shown) : "unknown";
 }
 
 /**
@@ -44,12 +56,16 @@ export function stopJobs(brickId: string, shown: string[]): Promise<StopResult> 
     const key = stopKey(brickId, shown);
     const running = stopsOnTheWay.get(key);
     if (running) return running;
+    rememberStopJobs(brickComputerOf(brickId));
     const call = (async (): Promise<StopResult> => {
-        const { ok, read } = await brickComputerStop(brickId, shown);
-        if (ok) return "stopped";
+        const { ok, read, stopped } = await brickComputerStop(brickId, shown);
+        if (ok) {
+            noteStopped(brickId, shown, stopped ?? shown);
+            return "stopped";
+        }
         // The read that followed the refusal already says what the computer looks like: it is judged, not asked for again. Only a refusal that made no read (null)
         // or a read that failed (undefined) is read once more
-        return read ? judge(read, shown) : await checkStopped(brickId, shown);
+        return read ? judgeAndName(brickId, read, shown) : await checkStopped(brickId, shown);
     })();
     stopsOnTheWay.set(key, call);
     const forget = () => {

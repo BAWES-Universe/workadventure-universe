@@ -34,6 +34,9 @@
     import { statusDotColour } from "../Status/ChatStatus";
     import { gameManager } from "../../../Phaser/Game/GameManager";
     import { brickPicture, myBricksByChatId } from "../../Bricks/MyBricksStore";
+    import { brickComputers } from "../../Bricks/Computer/BrickComputerStore";
+    import { jobUnderName } from "../../Bricks/Computer/JobPill";
+    import { screenShared } from "../../Bricks/Computer/JobOnScreen";
     import { ownBrickInChat } from "../../Bricks/Brick";
     import { brickHello } from "../../Bricks/BrickHello";
     import { previewLine } from "./MessageActions/messageActions";
@@ -134,6 +137,8 @@
         : undefined;
     // Your own Brick's chat with nothing written yet keeps its hello under its name, as before the chat existed (#1995)
     $: ownBrick = partnerId ? $myBricksByChatId.get(partnerId) : undefined;
+    // While a job runs on its computer the row says that instead (decision 36)
+    $: job = ownBrick ? jobUnderName($LL, $brickComputers.get(ownBrick.id), $screenShared) : undefined;
     $: preview = latestMessageText
         ? latestMessageSender
             ? `${latestMessageSender}: ${latestMessageText}`
@@ -210,6 +215,11 @@
             <span class="min-w-0 grow truncate" data-testid="roomRowPreview">
                 {#if typingLine}
                     <span class="text-secondary-400">{typingLine}…</span>
+                {:else if job}
+                    <span
+                        class="font-semibold {job.needsYou ? 'text-[#f5a524]' : 'text-[#c4b5fd]'}"
+                        data-testid="roomRowJob">{job.words}</span
+                    >
                 {:else}
                     {preview}
                 {/if}

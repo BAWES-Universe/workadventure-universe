@@ -44,9 +44,11 @@ const looks = vi.hoisted(() => {
         ensure: vi.fn<() => Promise<void>>(() => Promise.resolve()),
     };
 });
-vi.mock("../../../external-modules/bots/services/BotApiService", () => ({
-    botApiService: { getDmStatus: game.getDmStatus },
-}));
+const botApi = vi.hoisted(() => ({} as { getBrickComputer?: () => Promise<unknown>; getDmStatus?: unknown }));
+vi.mock("../../../external-modules/bots/services/BotApiService", () => {
+    botApi.getDmStatus = game.getDmStatus;
+    return { botApiService: botApi };
+});
 vi.mock("../../../Enum/ComputedConst", () => ({ ABSOLUTE_PUSHER_URL: "http://pusher.test/" }));
 vi.mock("../../../external-modules/bots/stores/BotWokaCatalogStore", () => ({
     botWokaCatalogStore: looks.catalog,
@@ -95,6 +97,8 @@ import { chatSearchBarValue } from "../../Stores/ChatStore";
 import type { BrickCard } from "../Brick";
 import { openingBrickChats, unopenedBricksOf } from "../BrickChat";
 import BrickRow from "../BrickRow.svelte";
+import { loadBrickComputer } from "../Computer/BrickComputerStore";
+import { screenShared } from "../Computer/JobOnScreen";
 
 const BRICK = "0b7c1d2e-1111-4222-8333-944455556666";
 const brick = (over: Partial<BrickCard> = {}): BrickCard => ({
@@ -253,5 +257,37 @@ describe("a person's own Brick in Chats, before its chat was ever opened (#1995)
             byId("brickRow")?.click();
             expect(game.openBrickChat).toHaveBeenCalledWith("guest-brick");
         });
+    });
+});
+
+describe("your own Brick's row while a job runs on its computer (decision 36)", () => {
+    beforeAll(() => {
+        loadLocale("en-US");
+        setLocale("en-US");
+    });
+
+    it("says what it is working on, without the name while the screen is shared", async () => {
+        game.getDmStatus.mockResolvedValue(null);
+        botApi.getBrickComputer = () =>
+            Promise.resolve({
+                computer: {
+                    available: true,
+                    on: true,
+                    machine: "working",
+                    job: { id: "j1", title: "Visa form", status: "running", control: "brick" },
+                    queued: [],
+                },
+            });
+        await loadBrickComputer(BRICK);
+        const target = document.createElement("div");
+        const row = new BrickRow({ target, props: { brick: brick() } });
+        await tick();
+        const line = () => target.querySelector('[data-testid="roomRowJob"]')?.textContent;
+        expect(line()).toBe("Working on Visa form");
+        screenShared.set(true);
+        await tick();
+        expect(line()).toBe("Working");
+        screenShared.set(false);
+        row.$destroy();
     });
 });

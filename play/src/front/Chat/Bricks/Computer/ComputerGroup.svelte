@@ -18,6 +18,7 @@
     import { openBrickScreen, type BrickRef } from "./BrickScreenStore";
     import ComputerJobRows from "./ComputerJobRows.svelte";
     import { askToEnd, openComputerJobs } from "./OpenComputerJobs";
+    import { dismissStopped, stoppedJobsStore, stoppedLine } from "./StoppedJobs";
     import {
         IconDeviceDesktop,
         IconFileSpreadsheet,
@@ -80,6 +81,7 @@
         ? $LL.chat.brick.computer.stepOf({ done: active.stepDone, total: active.stepTotal })
         : active.stepLabel ?? $LL.chat.brick.computer.gettingReady();
 
+    $: stopped = stoppedLine($LL, $locale, $stoppedJobsStore.get(brick.id), view);
     $: notice = noticeToTell(view);
     $: noticeLine = !notice
         ? ""
@@ -215,6 +217,16 @@
                         >
                     </div>
                 {/if}
+                {#if stopped?.kind === "stopped"}
+                    <div class="bp-model" role="status" data-testid="brickComputerStopped">
+                        <div class="bp-mtx">
+                            <span class="bp-cn bp-ask">{stopped.line}</span>
+                        </div>
+                        <PageButton tall testId="brickComputerStoppedDismiss" on:click={() => dismissStopped(brick.id)}
+                            >{$LL.chat.brickJob.dismiss()}</PageButton
+                        >
+                    </div>
+                {/if}
                 <div class="bp-model" data-testid="brickComputerState">
                     <div class="bp-mtx">
                         <span class="bp-cap">{$LL.chat.brick.computer.machine({ name })}</span>
@@ -226,7 +238,9 @@
                                 : $LL.chat.brick.computer.resting()}</span
                         >
                         <span class="bp-cn"
-                            >{working
+                            >{stopped?.kind === "partly"
+                                ? stopped.line
+                                : working
                                 ? job?.title
                                     ? `${job.title} · ${stepLine}`
                                     : stepLine

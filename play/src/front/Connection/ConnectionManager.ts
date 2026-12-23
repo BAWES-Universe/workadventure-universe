@@ -57,6 +57,7 @@ import { watchConnectAttempt } from "./ConnectAttemptWatch";
 import { softReconnect } from "./SoftReconnect";
 import { HtmlUtils } from "./../WebRtc/HtmlUtils";
 import { hasCapability } from "./Capabilities";
+import { STOPPED_BRICK_JOBS_KEY } from "./StoppedBrickJobsKey";
 
 /** How a save of the WOKA or the companion ended: kept, refused for this place by the admin, or not saved at all. */
 export type SaveResult = "saved" | "notAllowed" | "failed";
@@ -234,6 +235,8 @@ class ConnectionManager {
         localUserStore.dropGuestTokenAside();
         // A chat a guest had with the Brick does not stay on the device for the next person
         localUserStore.dropGuestBrickChat();
+        // Nor do the names of the Brick jobs the person stopped
+        localStorage.removeItem(STOPPED_BRICK_JOBS_KEY);
         // Read before the token goes: a guest whose token was refused is not an account that signs out.
         const wasSignedIn = localUserStore.isLogged();
         //remove token in localstorage

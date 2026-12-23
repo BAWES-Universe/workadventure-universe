@@ -2,7 +2,7 @@ import { get } from "svelte/store";
 import { openModal } from "svelte-modals";
 import LL from "../../../../i18n/i18n-svelte";
 import { warningMessageStore } from "../../../Stores/ErrorStore";
-import { endQuestion, type ComputerJob } from "./BrickComputer";
+import { endQuestion, type ComputerJob, type EndWhat } from "./BrickComputer";
 import { brickComputerOf } from "./BrickComputerStore";
 import type { BrickRef } from "./BrickScreenStore";
 import { endAtOnce, stopAtOnce, stopTroubleWords } from "./EndComputerJobs";
@@ -27,7 +27,7 @@ export type EndOutcome = "ended" | "asked" | "not-ended";
  */
 export function askToEnd(
     brick: BrickRef,
-    what: { stop: true } | { cancel: string },
+    what: EndWhat,
     onEnded?: () => void,
     onNotEnded?: (why: "going" | "unknown") => void
 ): Promise<EndOutcome> {

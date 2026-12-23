@@ -69,7 +69,7 @@ export async function loadBrickComputer(brickId: string): Promise<BrickComputerV
 export type ComputerAction = "give" | "turn-off" | "stop" | "take-over" | "hand-back" | "fill-details";
 
 /** What one of the owner's calls came to: whether Orbit accepted it, and what the read that followed a refusal found (undefined: it could not be read; null: no read was made). */
-export type ActionOutcome = { ok: boolean; read: BrickComputerView | undefined | null };
+export type ActionOutcome = { ok: boolean; read: BrickComputerView | undefined | null; stopped?: string[] };
 
 async function runComputerAction(
     brickId: string,
@@ -99,7 +99,15 @@ async function runComputerAction(
         // Jobs Orbit LEFT (they began after the tap) are still running: the computer is read again so they show as they are
         const left = (answer as { left?: unknown } | null)?.left;
         if (action === "stop" && Array.isArray(left) && left.length > 0) await loadBrickComputer(brickId);
-        return { ok: true, read: null };
+        // The jobs this Stop ended, as Orbit names them: one that had finished by itself meanwhile is not among them
+        const ended = (answer as { stopped?: unknown } | null)?.stopped;
+        return {
+            ok: true,
+            read: null,
+            ...(action === "stop" && Array.isArray(ended)
+                ? { stopped: ended.filter((id): id is string => typeof id === "string") }
+                : {}),
+        };
     } catch (error) {
         console.warn(`Could not ${action} a Brick's computer`, error);
         // A refusal (nothing waits for the person any more) means the page was old: read it again
