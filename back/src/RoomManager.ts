@@ -601,6 +601,7 @@ const roomManager = {
                     .then((gameRooms) => {
                         for (const gameRoom of gameRooms) {
                             if (gameRoom.wamUrl === call.request.wamUrl) {
+                                void gameRoom.reloadWamRules();
                                 gameRoom.sendRefreshRoomMessageToUsers();
                             }
                         }

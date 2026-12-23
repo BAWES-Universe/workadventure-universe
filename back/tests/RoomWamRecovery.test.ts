@@ -15,6 +15,7 @@ import type { ITiledMap } from "@workadventure/tiled-map-type-guard";
 import axios from "axios";
 import * as EnvironmentVariable from "../src/Enum/EnvironmentVariable";
 import type { UserSocket } from "../src/Model/User";
+import { roomManager } from "../src/RoomManager";
 import { adminApi } from "../src/Services/AdminApi";
 import { socketManager, SocketManager } from "../src/Services/SocketManager";
 
@@ -50,7 +51,10 @@ vi.mock("@sentry/node", async (importOriginal) => ({
     captureMessage: vi.fn(),
 }));
 vi.mock("../src/Services/MapStorageClient", () => ({
-    getMapStorageClient: () => ({ handleUpdateMapToNewestMessage: sync }),
+    getMapStorageClient: () => ({
+        handleUpdateMapToNewestMessage: sync,
+        handleClearAfterUpload: (_request: unknown, done: (error: Error | null) => void) => done(null),
+    }),
 }));
 
 vi.mock("../src/Enum/EnvironmentVariable", async (importOriginal) => ({
@@ -182,7 +186,7 @@ describe("GameRoom after a map-storage restart", () => {
         await vi.advanceTimersByTimeAsync(120000);
         expect(await manager.getOrCreateRoom(roomId)).toBe(room);
         expect(details).toHaveBeenCalledTimes(3);
-        expect(read).toHaveBeenCalledTimes(3);
+        expect(read).toHaveBeenCalledTimes(4);
     });
 
     it("slows background retries but still rechecks a fallback once across concurrent lookups", async () => {
@@ -204,7 +208,7 @@ describe("GameRoom after a map-storage restart", () => {
         expect(second).toBe(room);
         expect(first.wamUrl).toBe(restored.wamUrl);
         expect(details).toHaveBeenCalledTimes(1);
-        expect(read).toHaveBeenCalledTimes(2);
+        expect(read).toHaveBeenCalledTimes(3);
     });
 
     it("reports a room still without its WAM at the 90-second retry", async () => {
@@ -307,7 +311,7 @@ describe("GameRoom after a map-storage restart", () => {
         await change;
         expect(room.mapUrl).toBe(newer.mapUrl);
         expect((await manager.getOrCreateRoom(roomId)).wamUrl).toBe(restored.wamUrl);
-        expect(read).toHaveBeenCalledTimes(3);
+        expect(read).toHaveBeenCalledTimes(4);
     });
 
     it("keeps an existing room usable when either recovery request fails and retries on the next lookup", async () => {
@@ -455,6 +459,54 @@ describe("GameRoom after a map-storage restart", () => {
         const policy = await room.getAreaSpacePolicyFor(player);
         expect(policy.areaSpacesUnknown).toBe(false);
         expect(policy.refusedAreaSpaces).toHaveLength(1);
+    });
+
+    it("applies rules written after recovery confirmed the file, and again on an upload notice", async () => {
+        const id = roomId + "-late-write";
+        vi.spyOn(adminApi, "fetchMapDetails").mockResolvedValueOnce(bare).mockResolvedValue(restored);
+        const meeting = { id: "call", type: "livekitRoomProperty" as const, roomName: "Office" };
+        const staff = {
+            id: "access",
+            type: "restrictedRightsPropertyData" as const,
+            readTags: ["staff"],
+            writeTags: [],
+        };
+        const open: WAMFileFormat = { ...wam, areas: [{ ...wam.areas[0], properties: [meeting] }] };
+        const closed: WAMFileFormat = { ...wam, areas: [{ ...wam.areas[0], properties: [meeting, staff] }] };
+        // The two reads recovery compares see the open area; the file is restricted right after them.
+        const read = vi
+            .spyOn(mapFetcher, "fetchWamFile")
+            .mockResolvedValueOnce(open)
+            .mockResolvedValueOnce(open)
+            .mockResolvedValue(closed);
+        const room = await socketManager.getOrCreateRoom(id);
+        const write = vi.fn<(message: ServerToClientMessage) => boolean>(() => true);
+        const visitor = await room.join(
+            { write, writable: true } as unknown as UserSocket,
+            JoinRoomMessage.fromPartial({ roomId: id, userUuid: "visitor", positionMessage: { x: 500, y: 32 } })
+        );
+        const refusedSpaces = () =>
+            write.mock.calls
+                .flatMap(([{ message }]) => (message?.$case === "batchMessage" ? message.batchMessage.payload : []))
+                .map(({ message }) =>
+                    message?.$case === "megaphoneSettingsMessage"
+                        ? message.megaphoneSettingsMessage.refusedAreaSpaces.length
+                        : undefined
+                )
+                .at(-1);
+
+        await socketManager.getOrCreateRoom(id);
+        expect(room.wamUrl).toBe(restored.wamUrl);
+        expect(refusedSpaces()).toBe(1);
+        expect((await room.getAreaSpacePolicyFor(visitor)).refusedAreaSpaces).toHaveLength(1);
+
+        read.mockResolvedValue(open);
+        roomManager.handleMapStorageUploadMapDetected({ request: { wamUrl: restored.wamUrl } } as Parameters<
+            typeof roomManager.handleMapStorageUploadMapDetected
+        >[0]);
+        await vi.waitFor(() => expect(refusedSpaces()).toBe(0));
+        expect((await room.getAreaSpacePolicyFor(visitor)).refusedAreaSpaces).toEqual([]);
+        socketManager.leaveRoom(room, visitor);
     });
 
     it("does not cache a failed initial read when the WAM address is known", async () => {

@@ -341,9 +341,15 @@ export class GameRoom implements BrothersFinder {
         this._wamSettings = wam.settings ?? {};
         this.editable = details.editable ?? false;
         this.lastGoodWam = wam;
-        this.wamPromise = Promise.resolve(wam);
-        await this.sendMegaphoneSettingsToUsers();
+        await this.reloadWamRules();
         this.sendRefreshRoomMessageToUsers();
+    }
+
+    /** The file was replaced outside this room's own edits: read its rules again. */
+    public async reloadWamRules(): Promise<void> {
+        this.wamPromise = undefined;
+        this.jitsiModeratorTagFinderPromise = undefined;
+        await Promise.all([this.sendMegaphoneSettingsToUsers(), this.refreshAreaOccupancy()]);
     }
 
     public getUsers(): Map<number, User> {
