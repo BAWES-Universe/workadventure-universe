@@ -323,8 +323,10 @@ export class NoteTurns {
             this.log(`heard a ${measured.seconds.toFixed(1)} s note with ${settings.adapter} in ${totalMs} ms (download ${downloadMs}, upload ${heard.uploadMs}, wait ${heard.waitMs})`);
             return { ok: true, text: heard.text, provider: settings.adapter, clipSeconds: measured.seconds, timings: { downloadMs, uploadMs: heard.uploadMs, waitMs: heard.waitMs, totalMs } };
         } catch (error) {
-            // Taken by the provider, or cut off by the clock: it may have been charged, so it stays counted
-            const charged = submitted ? 'yes' : error instanceof HearingError && error.status !== 504 && error.status !== undefined ? 'no' : 'unknown';
+            // Only a refusal before the provider took the note is surely free. Anything else may have been charged, so its seconds stay
+            // counted, and nothing says it was, so Orbit books nothing ('yes' is for a note the provider returned words for)
+            const refused = !submitted && error instanceof HearingError && error.status !== 504 && error.status !== undefined;
+            const charged = refused ? 'no' : 'unknown';
             await this.record(turn.id, { event: 'hearing-failed', generation: lease.generation, charged });
             await letGo();
             if (error instanceof HearingError) {

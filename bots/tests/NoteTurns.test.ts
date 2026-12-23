@@ -306,9 +306,16 @@ describe('a note for a bot', () => {
         expect(await turns().hear('bot-1', 'e-2', { bytes: new Uint8Array([1]) }, SENDER)).toMatchObject({ ok: false, reason: 'failed' });
         hearer.hear.mockRejectedValueOnce(new HearingError('slow', 504));
         await turns().hear('bot-1', 'e-3', { bytes: new Uint8Array([1]) }, SENDER);
+        // Taken by the provider and then lost: it may have been charged, and nothing says that it was
+        hearer.hear.mockImplementationOnce(async (_s, _c, hooks) => {
+            await hooks?.onSubmitted?.({ transcription: 't-4' });
+            throw new Error('connection reset');
+        });
+        await expect(turns().hear('bot-1', 'e-4', { bytes: new Uint8Array([1]) }, SENDER)).resolves.toMatchObject({ ok: false });
         expect(events.filter((event) => event.event === 'hearing-failed')).toEqual([
             { event: 'hearing-failed', generation: 1, charged: 'no' },
-            { event: 'hearing-failed', generation: 1, charged: 'yes' },
+            { event: 'hearing-failed', generation: 1, charged: 'unknown' },
+            { event: 'hearing-failed', generation: 1, charged: 'unknown' },
             { event: 'hearing-failed', generation: 1, charged: 'unknown' },
         ]);
     });
