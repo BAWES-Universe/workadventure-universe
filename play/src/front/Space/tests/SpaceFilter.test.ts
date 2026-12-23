@@ -260,7 +260,7 @@ describe("SpaceFilter", () => {
             expect(updatedUser?.availabilityStatus).toBe(updatedUserResult.availabilityStatus);
             expect(updatedUser?.roomName).toBe(updatedUserResult.roomName);
         });
-        it("tells the users list when the tags of a listed user change in place, and not for other changes", async () => {
+        it("tells the users list when the tags or the name of a listed user change in place, and not for other changes", async () => {
             const space = await Space.create(
                 "space-name",
                 FilterType.ALL_USERS,
@@ -276,11 +276,16 @@ describe("SpaceFilter", () => {
             const stop = space.usersStore.subscribe((users) => seen.push([...(users.get("bot-1")?.tags ?? [])]));
             const before = seen.length;
 
-            space.updateUserData({ spaceUserId: "bot-1", name: "Brick 2" } as never, ["name"]);
+            space.updateUserData({ spaceUserId: "bot-1", cameraState: true } as never, ["cameraState"]);
             expect(seen.length).toBe(before);
 
-            space.updateUserData({ spaceUserId: "bot-1", tags: ["visiting:Sara"] } as never, ["tags"]);
+            // People change their name while they are here, and the list shows it
+            space.updateUserData({ spaceUserId: "bot-1", name: "Brick 2" } as never, ["name"]);
+            expect(get(space.usersStore).get("bot-1")?.name).toBe("Brick 2");
             expect(seen.length).toBe(before + 1);
+
+            space.updateUserData({ spaceUserId: "bot-1", tags: ["visiting:Sara"] } as never, ["tags"]);
+            expect(seen.length).toBe(before + 2);
             expect(seen.at(-1)).toEqual(["visiting:Sara"]);
             stop();
         });

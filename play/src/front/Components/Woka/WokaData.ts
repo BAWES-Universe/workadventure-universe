@@ -1,4 +1,4 @@
-import { wokaMine } from "@workadventure/messages";
+import { CompanionTextureCollection, wokaMine } from "@workadventure/messages";
 import type { WokaMine } from "@workadventure/messages";
 import { gameManager } from "../../Phaser/Game/GameManager";
 import { localUserStore } from "../../Connection/LocalUserStore";
@@ -43,6 +43,22 @@ export function fetchWokaData({ fresh = false }: { fresh?: boolean } = {}): Prom
         }
     });
     return promise;
+}
+
+/** The companions this person may choose in the room they are in (companion/list), without empty collections. */
+export async function fetchCompanionList(): Promise<CompanionTextureCollection[]> {
+    const roomUrl = gameManager.currentMapRoom.href;
+    const response = await fetch(`${ABSOLUTE_PUSHER_URL}companion/list?roomUrl=${encodeURIComponent(roomUrl)}`, {
+        headers: {
+            Authorization: localUserStore.getAuthToken() || "",
+        },
+        credentials: "include",
+    });
+    if (!response.ok) {
+        throw new Error("Failed to load companions");
+    }
+    const collections = CompanionTextureCollection.array().parse(await response.json());
+    return collections.filter((collection) => collection.textures.length > 0);
 }
 
 /** A WOKA or companion picture: the catalogs give paths relative to the pusher. */
