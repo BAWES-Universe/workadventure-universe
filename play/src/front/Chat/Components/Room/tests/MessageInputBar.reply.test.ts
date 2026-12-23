@@ -621,4 +621,35 @@ describe("a reply picked in one chat, when another chat is opened", () => {
 
         expect(replyShown(box.target)).toContain("words of $one");
     });
+
+    it("keeps a file that did not upload, with the error line, when the others went without words", async () => {
+        const uploading = held<number[]>();
+        const room = chatA();
+        Object.assign(room, { sendFiles: () => uploading.promise });
+        const box = await openBox(room);
+        vi.stubGlobal(
+            "DataTransfer",
+            class {
+                files: File[] = [];
+                items = { add: (file: File) => this.files.push(file) };
+            }
+        );
+        const attach = async (...names: string[]) => {
+            const picked = names.map((name) => new File(["x"], name));
+            box.box.handleFiles(new CustomEvent("files", { detail: picked as unknown as FileList }));
+            await settle();
+        };
+        await attach("a.txt", "b.txt");
+        box.target.querySelector<HTMLButtonElement>('[data-testid="sendMessageButton"]')?.click();
+        await settle();
+        await attach("later.txt");
+
+        uploading.resolve([1]);
+        await settle();
+
+        expect(box.target.querySelector('[title="a.txt"]')).toBeNull();
+        expect(box.target.querySelector('[title="b.txt"]')).not.toBeNull();
+        expect(box.target.querySelector('[title="later.txt"]')).not.toBeNull();
+        expect(box.target.querySelector('[data-testid="chatUploadError"]')).not.toBeNull();
+    });
 });

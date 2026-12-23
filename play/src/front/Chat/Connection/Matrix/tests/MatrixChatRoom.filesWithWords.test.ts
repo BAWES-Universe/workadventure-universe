@@ -365,8 +365,9 @@ describe("MatrixChatRoom.sendFilesWithWords", () => {
                     : Promise.resolve({ content_uri: `mxc://matrix.test/${file.name}` })
             );
 
-            await build().sendFiles(listOf(picture("a.png"), picture("b.png"), picture("c.png")));
+            const notUploaded = await build().sendFiles(listOf(picture("a.png"), picture("b.png"), picture("c.png")));
 
+            expect(notUploaded).toEqual([1]);
             const contents = sendMessage.mock.calls.map(([, content]) => content);
             expect(contents.map((content) => content.body)).toEqual(["a.png", "c.png"]);
             expect(contents.map((content) => content["universe.send_total"])).toEqual([2, 2]);

@@ -1385,8 +1385,8 @@ export class MatrixChatRoom
     /**
      * Files sent with no words. As for files sent with words, every file is uploaded FIRST (together), and only then are the messages sent,
      * back to back and in the order the files were picked, each with the same send mark and the number of files: the other side gets the
-     * send whole and in order (a Brick answers it once, and our chat draws it as one gallery). A file that does not upload is left out, and
-     * the number is of the ones that did; one that the chat server refuses is logged, as before.
+     * send whole and in order (a Brick answers it once, and our chat draws it as one gallery). A file that does not upload is left out (the
+     * number is of the ones that did) and its place in the list is answered; one that the chat server refuses is logged, as before.
      */
     async sendFiles(files: FileList) {
         const list = Array.from(files);
@@ -1394,10 +1394,15 @@ export class MatrixChatRoom
         const replyTo = get(selectedChatMessageToReply)?.id;
         const built = await Promise.allSettled(list.map((file) => this.fileContent(file, undefined, undefined, true)));
         const contents: Record<string, unknown>[] = [];
-        for (const result of built) {
-            if (result.status === "fulfilled") contents.push(result.value);
-            else console.error(result.reason);
-        }
+        const failedToUpload: number[] = [];
+        built.forEach((result, at) => {
+            if (result.status === "fulfilled") {
+                contents.push(result.value);
+            } else {
+                console.error(result.reason);
+                failedToUpload.push(at);
+            }
+        });
         // Not one file uploaded, so nothing is in the chat: the composer is told, and keeps the files and the reply
         if (built[0]?.status === "rejected" && contents.length === 0) throw built[0].reason;
         try {
@@ -1410,6 +1415,7 @@ export class MatrixChatRoom
         } catch (error) {
             console.error(error);
         }
+        return failedToUpload;
     }
 
     /** One after the other, in the order given. A refused one is logged and the rest still go. */

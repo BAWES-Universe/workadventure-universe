@@ -151,6 +151,28 @@
         failedFiles = new Map();
     }
 
+    /**
+     * After a send: only what went leaves the box. A file attached while it was going up stays, and so does one that did
+     * not upload (given by its place in what was sent), with the error line.
+     */
+    function keepNotUploaded(sentFiles: typeof files, notUploaded: number[]) {
+        const failed = notUploaded.map((at) => sentFiles[at]).filter((one) => one !== undefined);
+        const keptIds = new Set(failed.map(({ id }) => id));
+        const sentIds = new Set(sentFiles.map(({ id }) => id).filter((id) => !keptIds.has(id)));
+        files = files.filter(({ id }) => !sentIds.has(id));
+        filesPreview = filesPreview.filter(({ id }) => !sentIds.has(id));
+        if (failed.length === 0) return;
+        const failure = new UploadFailure("other", undefined, "matrix-error");
+        showUploadError(
+            uploadFailureLine(
+                failed.map(({ file }) => file),
+                [failure]
+            ),
+            new Map(failed.map(({ id }) => [id, failure]))
+        );
+        reportUploadFailure([failure], failed.length);
+    }
+
     /** One line: what wasn't sent, then the reason the user can act on. */
     function uploadFailureLine(failedFiles: File[], failures: UploadFailure[]): string {
         const main = mainUploadFailure(failures) ?? new UploadFailure("other");
@@ -518,27 +540,11 @@
                         // The room read the picked reply as it was called: this send has it now
                         reply = takeReply();
                         const notUploaded = await sending;
-                        // Only what went leaves the box: a file attached while this one was going up stays, and so does
-                        // a later file that did not upload (the words went with the first file, so they are cleared)
-                        const failedFiles = notUploaded.map((at) => sentFiles[at]).filter((one) => one !== undefined);
-                        const keptIds = new Set(failedFiles.map(({ id }) => id));
-                        const sentIds = new Set(sentFiles.map(({ id }) => id).filter((id) => !keptIds.has(id)));
-                        files = files.filter(({ id }) => !sentIds.has(id));
-                        filesPreview = filesPreview.filter(({ id }) => !sentIds.has(id));
+                        // The words went with the first file, so they are cleared whatever else failed
+                        keepNotUploaded(sentFiles, notUploaded);
                         clearComposerIfUnchanged(submittedDraft);
                         const moment = partner ? replyMoment(partner, get(destination.room.name)) : undefined;
                         if (moment) askForNotifications(moment);
-                        if (failedFiles.length > 0) {
-                            const failure = new UploadFailure("other", undefined, "matrix-error");
-                            showUploadError(
-                                uploadFailureLine(
-                                    failedFiles.map(({ file }) => file),
-                                    [failure]
-                                ),
-                                new Map(failedFiles.map(({ id }) => [id, failure]))
-                            );
-                            reportUploadFailure([failure], failedFiles.length);
-                        }
                     } catch (error: unknown) {
                         giveReplyBack(reply ?? unshown, sentAt);
                         console.error("Error sending files with words:", error);
@@ -565,10 +571,7 @@
                 // As above: read by the room as it was called
                 const reply = takeReply();
                 sending
-                    .then(() => {
-                        files = [];
-                        filesPreview = [];
-                    })
+                    .then((notUploaded) => keepNotUploaded(sentFiles, notUploaded ?? []))
                     .catch((error) => {
                         giveReplyBack(reply ?? unshown, sentAt);
                         console.error("Error sending files:", error);
