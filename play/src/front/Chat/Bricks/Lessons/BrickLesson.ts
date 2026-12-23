@@ -29,6 +29,8 @@ export interface Lesson {
     total: number;
     /** Asked for, and waiting for its owner's usage for goals and tasks to be back. */
     waiting?: boolean;
+    /** Asked for, and waiting for the Brick's AI (its key is down, say): no test is being taken. */
+    aiWaiting?: boolean;
 }
 
 export interface Lessons {
@@ -82,6 +84,7 @@ function lessonOf(value: unknown): Lesson | undefined {
         after: count(one.after),
         total: count(one.total) || 10,
         ...(one.waiting === true ? { waiting: true } : {}),
+        ...(one.aiWaiting === true ? { aiWaiting: true } : {}),
     };
 }
 

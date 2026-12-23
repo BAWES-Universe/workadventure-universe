@@ -131,6 +131,8 @@ export class BrickLessons {
                 const permit = async () =>
                     (await this.deps.orbit<{ ok: boolean }>({ action: 'check', ...test, ...(asked++ > 0 ? { begun: true } : {}) }).catch(() => ({ ok: false }))).ok;
                 const ended = await this.deps.ai.runBrickTask({
+                    // The test is the owner's own: it runs on their key wherever the Brick stands
+                    asker: work.userId,
                     botId,
                     providerId: brick.providerId,
                     system,
@@ -142,6 +144,10 @@ export class BrickLessons {
                     final: 'answer',
                     answerInWords: true,
                     usage: { runId, attempt: round + 1, userId: work.userId },
+                }).catch((error: unknown) => {
+                    // A run that could not start (the provider answered 400 or 404, say) is a test that broke, never one to wait for
+                    console.warn('[BrickLessons] A test could not run:', error instanceof Error ? error.message : error);
+                    return { ended: 'failed' as const, said: undefined };
                 });
                 if (ended.ended === 'resting' || ended.ended === 'not_permitted') return void (await putBack(false));
                 if (ended.ended === 'failed') return void (await putBack(true));

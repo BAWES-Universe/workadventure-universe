@@ -41,10 +41,13 @@
     $: learned = groups.known.filter((lesson) => lesson.status === "kept").length;
     $: running = groups.known.some((lesson) => lesson.status === "wanted" || lesson.status === "testing");
     $: waiting = groups.known.some((lesson) => lesson.waiting);
+    $: aiWaiting = groups.known.some((lesson) => lesson.aiWaiting);
     $: brief = !lessons
         ? ""
         : waiting
         ? $LL.chat.brick.lesson.waitingUsage()
+        : aiWaiting
+        ? $LL.chat.waiting()
         : running
         ? $LL.chat.brick.lesson.testing()
         : learned > 0
@@ -101,7 +104,11 @@
                         </div>
                     {:else}
                         <p class="bkg-cn" role="status">
-                            {lesson.waiting ? $LL.chat.brick.lesson.waitingUsage() : $LL.chat.brick.lesson.testing()}
+                            {lesson.waiting
+                                ? $LL.chat.brick.lesson.waitingUsage()
+                                : lesson.aiWaiting
+                                ? $LL.chat.waiting()
+                                : $LL.chat.brick.lesson.testing()}
                         </p>
                         <div class="bks-acts">
                             <PageButton

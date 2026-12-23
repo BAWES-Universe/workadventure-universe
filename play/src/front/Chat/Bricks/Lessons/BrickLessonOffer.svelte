@@ -45,7 +45,11 @@
             </div>
         {:else}
             <p class="blo-note">
-                {lesson?.waiting ? $LL.chat.brick.lesson.waitingUsage() : $LL.chat.brick.lesson.testing()}
+                {lesson?.waiting
+                    ? $LL.chat.brick.lesson.waitingUsage()
+                    : lesson?.aiWaiting
+                    ? $LL.chat.waiting()
+                    : $LL.chat.brick.lesson.testing()}
             </p>
         {/if}
     </div>

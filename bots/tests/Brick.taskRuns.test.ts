@@ -712,6 +712,17 @@ describe('each model call of a run is on the books, one row each, under the runâ
         expect(seen[2][1].content.length).toBeLessThan(700);
     });
 
+    it('asks Orbit for the owner when the run is theirs alone, and never uses an answer meant for someone else', async () => {
+        const { ai, asked } = service([[{ content: 'Closed on Mondays.', done: false }, done(20)]]);
+        const resolve = (ai as unknown as { resolveProvider: ReturnType<typeof vi.fn> }).resolveProvider;
+        const own = { ...base, asker: 'sara-uuid', answerInWords: true, permit: async () => true, runTool: vi.fn() };
+        expect(await ai.runBrickTask(own)).toEqual({ ended: 'final', said: 'Closed on Mondays.' });
+        expect(resolve).toHaveBeenLastCalledWith('universe-ai', 'brick-1', { asker: 'sara-uuid' });
+        resolve.mockResolvedValueOnce({ resting: false, source: 'universe-ai', forOthers: true, config: { providerId: 'deepseek-flash' } });
+        expect(await ai.runBrickTask(own)).toEqual({ ended: 'resting' });
+        expect(asked).toHaveLength(1);
+    });
+
     it('goes on after a tool, ends after finish_check ran, and books each call on the task channel with its own id', async () => {
         const { ai, tracked } = service([
             [{ content: '', done: false, toolCalls: [{ id: 'c1', name: 'read_web_page', arguments: '{"url":"https://x.test"}' }] }, done(100)],

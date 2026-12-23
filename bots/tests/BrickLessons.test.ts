@@ -118,6 +118,23 @@ describe('a lesson test', () => {
         }
     });
 
+    it('asks for its owner, so the test runs on their key wherever the Brick stands', async () => {
+        const { runner, runs } = lessons();
+        await runner.tick();
+        expect(runs.map((run) => run.asker)).toEqual(Array(4).fill('owner-uuid'));
+    });
+
+    it('counts a run that could not start as a test that broke', async () => {
+        const { runner, calls } = lessons({
+            run: async () => {
+                throw new Error('Request failed with status code 400');
+            },
+        });
+        await runner.tick();
+        expect(calls.at(-1)).toMatchObject({ action: 'put_back', broke: true });
+        expect(calls.some((call) => call.action === 'answer')).toBe(false);
+    });
+
     it('says the result in the owner’s chat with what the card draws, and confirms only what was said', async () => {
         const tell = { botId: 'brick-1', lessonId: 'look_things_up', matrixUserId: '@me:x', key: 7, title: { en: 'Look things up with your computer', ar: 'x' }, school: { en: 'Universe Academy', ar: 'y' }, status: 'kept', before: 4, after: 9, total: 10 };
         const said = lessons({ work: null, tell: [tell] });

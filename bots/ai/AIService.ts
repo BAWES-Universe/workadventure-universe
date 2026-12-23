@@ -5419,9 +5419,14 @@ ${toolsOffClosing()}`;
         usage: { runId: string; attempt: number; userId?: string };
         /** The run ends with the model's own words (a lesson's practice question), given back as `said`, instead of a finishing tool. */
         answerInWords?: boolean;
+        /**
+         * The Brick's owner, for a run that is theirs alone (a lesson's test): Orbit is asked for them, so it runs on their own key
+         * wherever the Brick walks or lives. An answer meant for anyone else is never used.
+         */
+        asker?: string;
     }): Promise<{ ended: 'final' | 'no_tool' | 'steps' | 'not_permitted' | 'resting' | 'failed'; error?: string; status?: number; refusal?: string; said?: string }> {
-        const resolved = await this.resolveProvider(opts.providerId, opts.botId);
-        if (resolved.resting) return { ended: 'resting' };
+        const resolved = await this.resolveProvider(opts.providerId, opts.botId, opts.asker ? { asker: opts.asker } : undefined);
+        if (resolved.resting || (opts.asker && 'forOthers' in resolved && resolved.forOthers)) return { ended: 'resting' };
         const config = resolved.config;
         // The rounds of a run keep the room a chat reply's steps have ("Room for tool results in one reply"): older results are set aside
         // to a line and what still passes the room together is cut from the newest answer, saying so, so eight rounds of long answers never outgrow the model's context
