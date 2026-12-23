@@ -24,6 +24,7 @@
     import { botFeeling, WORK_EMOJI } from "../../Chat/Bots/BotMood";
     import { botCardInfo, type BotCardInfo } from "../../external-modules/bots/botCardInfo";
     import { visitingWith } from "../../Chat/Bricks/BrickVisit";
+    import { visitingFrom } from "../../Chat/Bricks/RoomVisit/RoomVisit";
     import BotFeelings from "../../external-modules/bots/components/BotFeelings.svelte";
     import PersonCardView from "./PersonCardView.svelte";
     import { worldUsersStore } from "./personCardContext";
@@ -91,13 +92,17 @@
     // A Brick that walks beside someone (game #2005) says whose it is and who it is with, in the place of "Online", unless
     // it is resting or not ready: that is worth more to know
     $: visiting = isBot ? visitingWith(worldUser?.tags) : undefined;
+    // A room's Brick on a visit says where it is from instead: nobody here made it
+    $: from = visiting ? visitingFrom(worldUser?.tags) : undefined;
     $: ordinaryStatus = cardStatus(isBot, $botAvailability, $statusStore, isSelf, isMyOtherSession, $LL);
     $: status =
         visiting && ordinaryStatus?.colour === botStatusColour("online")
             ? {
-                  label: `${$LL.chat.brick.madeBy({ name: visiting })} · ${$LL.chat.brick.visitingWith({
-                      name: visiting,
-                  })}`,
+                  label: from
+                      ? $LL.chat.brick.roomVisit.fromWith({ home: from, name: visiting })
+                      : `${$LL.chat.brick.madeBy({ name: visiting })} · ${$LL.chat.brick.visitingWith({
+                            name: visiting,
+                        })}`,
               }
             : ordinaryStatus;
 
@@ -236,7 +241,12 @@
                 {#if $botInfo.description}
                     <p class="bot-description">{$botInfo.description}</p>
                 {/if}
-                {#if visiting}
+                {#if from}
+                    <p class="bot-visiting" data-testid="visitingBrickLine">
+                        {$LL.chat.brick.roomVisit.copyLine()}
+                        {$LL.chat.brick.roomVisit.ordersLine()}
+                    </p>
+                {:else if visiting}
                     <p class="bot-visiting" data-testid="visitingBrickLine">
                         {$LL.chat.brick.visitingCardLine({ name: visiting })}
                     </p>

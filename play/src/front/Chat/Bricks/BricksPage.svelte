@@ -36,6 +36,8 @@
     import { myGoalsList, sayBrief } from "./BrickGoals";
     import GoalsPage from "./GoalsPage.svelte";
     import { goalsPageRequest, takeGoalsPageRequest } from "./OpenGoals";
+    import RoomVisitSection from "./RoomVisit/RoomVisitSection.svelte";
+    import { loadRoomVisits } from "./RoomVisit/RoomVisitStore";
     import { IconApps, IconChartBar, IconChevronDown, IconPlus, IconTargetArrow } from "@wa-icons";
 
     /**
@@ -191,6 +193,8 @@
         loadMyApps().catch((error) => console.error(error));
         // The Goals and tasks row's line; the row works without it
         myGoalsList.load().catch((error) => console.error(error));
+        // Room Bricks visiting: those this person manages, and for a host here who asks and who is visiting
+        loadRoomVisits().catch((error) => console.error(error));
         loadMyBricks()
             .catch((error) => console.error(error))
             .finally(() => (loading = false));
@@ -277,6 +281,7 @@
                 <p class="bk-note" data-testid="bricksNone">{$LL.chat.brick.none()}</p>
             {/if}
             <div class="bk-scroll">
+                <RoomVisitSection part="host" />
                 {#each sections as section (section.key)}
                     {#if section.bricks.length > 0}
                         <button
@@ -326,6 +331,7 @@
                         {/if}
                     {/if}
                 {/each}
+                <RoomVisitSection part="mine" />
                 {#if deletedBricks.length > 0}
                     <div class="bk-sec bk-sec-plain" data-testid="bricksDeletedTitle">
                         <span>{$LL.chat.brick.deleted()} · {deletedBricks.length}</span>
@@ -435,6 +441,9 @@
         text-transform: uppercase;
         color: rgba(244, 242, 250, 0.5);
         cursor: pointer;
+    }
+    :global([dir="rtl"]) .bk-sec {
+        letter-spacing: 0;
     }
     .bk-sec:focus-visible {
         outline: 2px solid #a78bfa;

@@ -276,7 +276,9 @@ export class BotClient {
     private visitingTag(): string[] {
         const visiting = this.fullConfig?.brick?.visiting;
         const name = visiting?.ownerName?.replace(/\s+/g, ' ').trim().slice(0, 40);
-        return name ? [`visiting:${name}`] : [];
+        // A room's Brick on a visit also says where it is from, for its card
+        const from = visiting?.roomBrick?.from.replace(/\s+/g, ' ').trim().slice(0, 60);
+        return [...(name ? [`visiting:${name}`] : []), ...(from ? [`visiting-from:${from}`] : [])];
     }
 
     /**

@@ -31,6 +31,11 @@ type Position = { x: number; y: number };
 /** Where the person stands now (the game gives it, so this file stays free of the scene): undefined without a scene yet. */
 let ownPosition: () => Position | undefined = () => undefined;
 
+/** Where the person stands now, for another Brick brought beside them (a room's Brick). */
+export function readOwnPosition(): Position | undefined {
+    return ownPosition();
+}
+
 /** The game tells where the person stands, so a Brick brought along appears beside them. */
 export function provideOwnPosition(read: () => Position | undefined): void {
     ownPosition = read;

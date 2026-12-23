@@ -63,6 +63,8 @@ const DIRECT_CHAT_TIMEOUT_MS = 5000;
 const SESSION_EXCHANGE_MS = 15_000;
 /** How long a change to one of the person's Bricks may take before it counts as failed, so no switch or button hangs. */
 const BRICK_WRITE_TIMEOUT_MS = 20_000;
+/** A draft is a model call: it gets longer than a switch does. */
+const ROOM_DRAFT_TIMEOUT_MS = 60_000;
 /**
  * The header a control of a computer job carries its own id in (GPT's sixth answer, finding 4): Orbit does that control once per id and answers a repeat with what it did the first
  * time, so a tap whose request is sent again (the sign-in was renewed in the middle of it) pauses once, cancels once and makes one note.
@@ -2290,6 +2292,68 @@ export class BotApiService {
     /** "End visit" (game #2005): the Brick goes home. Only the visit goes; nothing of the Brick changes. */
     async endBrickVisit(brickId: string): Promise<unknown> {
         return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/visit`, { method: "DELETE" });
+    }
+
+    /** The room Bricks I may take out, seen from this room, and for a host here who asks to visit and who is visiting. */
+    async listRoomVisits(roomUrl: string): Promise<unknown> {
+        return await this.brickWrite(`/api/room-bricks?roomUrl=${encodeURIComponent(roomUrl)}`, {});
+    }
+
+    /** What a room Brick may tell people in this room's universe, and the settings of its visit there. */
+    async getRoomVisitSetup(brickId: string, roomUrl: string): Promise<unknown> {
+        return await this.brickWrite(
+            `/api/room-bricks/${encodeURIComponent(brickId)}/setup?roomUrl=${encodeURIComponent(roomUrl)}`,
+            {}
+        );
+    }
+
+    async saveRoomVisitSetup(
+        brickId: string,
+        roomUrl: string,
+        setup: { text: string; homeInstructions: boolean; orders: "nobody" | "walker" }
+    ): Promise<unknown> {
+        return await this.brickWrite(`/api/room-bricks/${encodeURIComponent(brickId)}/setup`, {
+            method: "PUT",
+            body: JSON.stringify({ roomUrl, ...setup }),
+        });
+    }
+
+    /** Takes a room Brick along, or asks this world first (`state: "asked"`). Throws with `reason` when it can't. */
+    async startRoomVisit(brickId: string, roomUrl: string): Promise<unknown> {
+        return await this.brickWrite(`/api/room-bricks/${encodeURIComponent(brickId)}/visit`, {
+            method: "POST",
+            body: JSON.stringify({ roomUrl }),
+        });
+    }
+
+    async endRoomVisit(brickId: string): Promise<unknown> {
+        return await this.brickWrite(`/api/room-bricks/${encodeURIComponent(brickId)}/visit`, { method: "DELETE" });
+    }
+
+    /** A host's answer for this world: yes lets it in, no turns it down or sends it home. */
+    async answerRoomVisit(recordId: string, roomUrl: string, yes: boolean): Promise<unknown> {
+        return await this.brickWrite(`/api/room-bricks/host/${encodeURIComponent(recordId)}`, {
+            method: "POST",
+            body: JSON.stringify({ roomUrl, yes }),
+        });
+    }
+
+    /** "Ask to draft": the bot server writes a text from the Brick's home instructions, as one reply of the asker's own. */
+    async draftRoomVisitText(brickId: string): Promise<unknown> {
+        const roomId = this.roomId;
+        if (!this.botServerUrl || !roomId) throw new Error("No Brick server");
+        return await this.withDeadline(
+            "The Brick server did not answer in time",
+            ROOM_DRAFT_TIMEOUT_MS,
+            async (signal) => {
+                const response = await this.fetchBotServer("/api/bricks/visit/draft", {
+                    method: "POST",
+                    signal,
+                    body: JSON.stringify({ brickId, roomId }),
+                });
+                return (await response.json()) as unknown;
+            }
+        );
     }
 
     /**

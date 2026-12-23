@@ -50,6 +50,8 @@ const game = vi.hoisted(() => ({
     getBotVoice: vi.fn<(brickId: string) => Promise<unknown>>(),
     getMyVoiceKeys: vi.fn<() => Promise<unknown>>(),
     getBotPermissions: vi.fn<(brickId: string) => Promise<unknown>>(),
+    listRoomVisits: vi.fn<(roomUrl: string) => Promise<unknown>>(),
+    answerRoomVisit: vi.fn<(id: string, roomUrl: string, yes: boolean) => Promise<unknown>>(),
 }));
 const looks = vi.hoisted(() => {
     // A tiny store, made before the modules load: the WOKAs the game offers a bot
@@ -97,6 +99,8 @@ vi.mock("../../../external-modules/bots/services/BotApiService", () => ({
         getBotVoice: game.getBotVoice,
         getMyVoiceKeys: game.getMyVoiceKeys,
         getBotPermissions: game.getBotPermissions,
+        listRoomVisits: game.listRoomVisits,
+        answerRoomVisit: game.answerRoomVisit,
         isInitialized: () => true,
         getBrickItems: () => Promise.resolve({ items: [] }),
         getAllBrickItems: game.getAllBrickItems,
@@ -586,6 +590,51 @@ describe("the Bricks page (#1995)", () => {
         await open();
         expect(text()).toContain("You have no Brick.");
         expect(rows()).toHaveLength(0);
+    });
+
+    describe("a room's Brick visiting", () => {
+        const ROOM = "http://play.test/@/food/hall/lobby";
+        const hosted = {
+            id: "record-1",
+            name: "Hala",
+            look: "male1",
+            from: "Mishmish Bakery",
+            by: "Sara",
+            text: "We bake.",
+            settings: { homeInstructions: false, orders: "nobody" },
+        };
+        const elsewhere = {
+            id: "home-2",
+            name: "Nora",
+            look: "male1",
+            home: { universe: "Mishmish Bakery", room: "Counter" },
+            atHome: false,
+            settings: { homeInstructions: false, orders: "nobody" },
+            permit: "asked",
+            visit: null,
+        };
+
+        it("asks a host yes or no with what it brings, and shows a manager where their own stands", async () => {
+            game.getRoomId.mockReturnValue(ROOM);
+            game.listRoomVisits.mockResolvedValue({
+                place: { name: "Food Hall", takesVisits: true },
+                bricks: [elsewhere],
+                hosting: { asks: [hosted], visitors: [] },
+            });
+            game.answerRoomVisit.mockResolvedValue({ state: "yes" });
+            await open();
+            const ask = byId("roomVisitAsk")?.textContent?.replace(/\s+/g, " ");
+            expect(ask).toContain("From Mishmish Bakery");
+            expect(ask).toContain("Sara asked. Hala will walk with Sara.");
+            expect(ask).toContain("We bake.");
+            expect(ask).toContain("Nobody");
+            expect(byId("roomVisitRow")?.textContent).toContain("Asked Food Hall. Waiting for their yes.");
+            expect(byId("roomVisitBring")).toBeNull();
+
+            byId("roomVisitYes")?.click();
+            await settle();
+            expect(game.answerRoomVisit).toHaveBeenCalledWith("record-1", ROOM, true);
+        });
     });
 
     describe("more Bricks, and deleting one with Undo (#1996)", () => {
