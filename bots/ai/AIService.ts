@@ -214,7 +214,7 @@ import { brickFollowUpRules } from './brickRules';
 import { brickAbilitiesNote } from './BrickYou';
 import { FORGET_SHARED_FACT_TOOL, SUGGEST_FACT_TOOL, isSharedFactTool, runSharedFactTool, sharedFactToolDefinitions, sharedFactsNote, type SharedFacts } from './SharedFactTools';
 import { MAKE_BRICK_TOOL, SUGGEST_BRICK_TOOL, brickToolDefinitions, brickToolsNote, isBrickTool, runBrickTool, type BrickNote } from './BrickTools';
-import { CHANGE_TASK_TOOL, KEEP_WORKDAYS_TOOL, MY_TASKS_TOOL, SET_BRIEFING_TOOL, SET_GOAL_TOOL, SET_REMINDER_TOOL, SET_WATCH_TOOL, isTaskTool, runTaskTool, taskSettingsFor, taskToolDefinitions, taskToolsNote, tasksAreOn, type TaskSettings } from './BrickTasks';
+import { CHANGE_TASK_TOOL, KEEP_WORKDAYS_TOOL, MY_TASKS_TOOL, SET_BRIEFING_TOOL, SET_GOAL_TOOL, SET_REMINDER_TOOL, SET_WATCH_TOOL, THINK_OVERNIGHT_TOOL, isTaskTool, runTaskTool, taskSettingsFor, taskToolDefinitions, taskToolsNote, tasksAreOn, type TaskSettings } from './BrickTasks';
 import { linkOfStore } from '../services/ChatFiles';
 import { addTurnMedia, startTurnMedia, turnMediaNotice, type TurnMedia } from './ArtifactMedia';
 import { charsToFree, StepRoom, stepOf, stepsAsText, withStepsAsText, type ReplySteps } from './replySteps';
@@ -6616,6 +6616,7 @@ ${toolsOffClosing()}`;
                     case MY_TASKS_TOOL:
                     case CHANGE_TASK_TOOL:
                     case KEEP_WORKDAYS_TOOL:
+                    case THINK_OVERNIGHT_TOOL:
                         result = await this.runTaskToolCall(
                             toolCall.name,
                             typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : toolCall.arguments || {},

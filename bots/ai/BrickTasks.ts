@@ -19,7 +19,9 @@ export const KEEP_WORKDAYS_TOOL = 'keep_workdays';
 export const SET_BRIEFING_TOOL = 'set_briefing';
 export const SET_WATCH_TOOL = 'set_watch';
 export const SET_GOAL_TOOL = 'set_goal';
-export const TASK_TOOL_NAMES: readonly string[] = [SET_REMINDER_TOOL, SET_BRIEFING_TOOL, SET_WATCH_TOOL, SET_GOAL_TOOL, MY_TASKS_TOOL, CHANGE_TASK_TOOL, KEEP_WORKDAYS_TOOL];
+/** "Go over our chats at night" (universe-ux #135): the Brick explains it, asks, and starts it only on a yes. */
+export const THINK_OVERNIGHT_TOOL = 'think_overnight';
+export const TASK_TOOL_NAMES: readonly string[] = [SET_REMINDER_TOOL, SET_BRIEFING_TOOL, SET_WATCH_TOOL, SET_GOAL_TOOL, MY_TASKS_TOOL, CHANGE_TASK_TOOL, KEEP_WORKDAYS_TOOL, THINK_OVERNIGHT_TOOL];
 
 export const isTaskTool = (name: string): boolean => TASK_TOOL_NAMES.includes(name);
 
@@ -178,6 +180,21 @@ export function taskToolDefinitions(): ToolDefinition[] {
                 },
             },
         },
+        {
+            type: 'function',
+            function: {
+                name: THINK_OVERNIGHT_TOOL,
+                description:
+                    'Start or stop going over your chats with them at night. When they ask you to think about your chats overnight, do NOT call this yet: first tell them, in their language, that each night you have talked you will reread only your own chats with them and leave short notes on your page, ' +
+                    'that you will not message them unless you need a decision, that it uses their own AI key if they have one and otherwise the share they already have for goals and checks, and that they can say "stop" any time, then ask "Shall I start?". ' +
+                    'Call it with on true only after they answer yes to that. Call it with on false as soon as they ask you to stop.',
+                parameters: {
+                    type: 'object',
+                    properties: { on: { type: 'boolean', description: 'true to start (only after their yes), false to stop.' } },
+                    required: ['on'],
+                },
+            },
+        },
     ];
 }
 
@@ -185,7 +202,8 @@ export function taskToolDefinitions(): ToolDefinition[] {
 export function taskToolsNote(settings: TaskSettings, now: number): string {
     const lines = [
         'What you keep for this person: when they ask, you set a reminder (set_reminder: your fixed words at a time), a briefing (set_briefing: you bring them something on a schedule), a watch (set_watch: you check something and speak only when their condition is met) or a goal (set_goal: you work toward an outcome and speak only when something changed or you need them). ' +
-            'You see what you keep for them with my_tasks, and snooze, pause, resume, change or cancel one with change_task. You set nothing they did not ask for, and never set one on your own idea.',
+            'You see what you keep for them with my_tasks, and snooze, pause, resume, change or cancel one with change_task. You set nothing they did not ask for, and never set one on your own idea. ' +
+            'To go over your chats with them at night, or to stop doing that, use think_overnight: explain it and ask before you start it.',
     ];
     lines.push(
         settings.timeZone
@@ -286,7 +304,7 @@ async function askSettings(admin: Pick<AdminApiService, 'brickItemSettings' | 'i
 // --- the tools --------------------------------------------------------------------------------------------------------------------------
 
 export interface TaskToolContext {
-    admin: Pick<AdminApiService, 'brickItemSettings' | 'keepBrickWorkdays' | 'setBrickItem' | 'listBrickItems' | 'changeBrickItem' | 'isConfigured'>;
+    admin: Pick<AdminApiService, 'brickItemSettings' | 'keepBrickWorkdays' | 'setBrickItem' | 'listBrickItems' | 'changeBrickItem' | 'setOvernight' | 'isConfigured'>;
     /** The Brick that asks, and the person it belongs to (their game uuid). */
     botId: string;
     userId: string;
@@ -441,6 +459,14 @@ export async function runTaskTool(name: string, args: Record<string, unknown>, c
             }
             case CHANGE_TASK_TOOL:
                 return await changeTask(args, settings, context, now);
+            case THINK_OVERNIGHT_TOOL: {
+                if (typeof args.on !== 'boolean') return { error: 'Say whether to start (true) or stop (false).' };
+                const answer = await context.admin.setOvernight(context.botId, context.userId, args.on, settings.timeZone);
+                if (refused(answer)) return refusal(answer);
+                return answer.on
+                    ? { on: true, note: 'Started. Say so in one short line: the notes will be on your page, and "stop" turns it off.' }
+                    : { on: false, note: 'Stopped. Say so in one short line.' };
+            }
             case KEEP_WORKDAYS_TOOL: {
                 const days = Array.isArray(args.days) ? [...new Set(args.days.map((day) => DAY_NAMES.indexOf(String(day).toLowerCase().slice(0, 3))))] : [];
                 if (days.length === 0 || days.includes(-1)) return { error: 'Name the days they work, like ["sun","mon","tue","wed","thu"].' };

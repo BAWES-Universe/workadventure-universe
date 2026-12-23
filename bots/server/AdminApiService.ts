@@ -1738,6 +1738,11 @@ export class AdminApiService {
      * One call to Orbit's goals and tasks routes for the owner of a Brick (game #2002). Orbit's own refusals (not the owner, too many,
      * a time that passed, no time zone kept) come back as an answer the Brick can say plainly; anything else (Orbit down, an error) throws.
      */
+    /** Turns "Go over our chats at night" on or off for the owner who asks in their Brick's chat (universe-ux #135). */
+    async setOvernight(viaBotId: string, userId: string, on: boolean, timeZone?: string | null): Promise<ItemAnswer<{ on: boolean }>> {
+        return this.itemCall<{ on: boolean }>('post', `api/bots/${encodeURIComponent(viaBotId)}/overnight`, { userId, on, ...(timeZone ? { timeZone } : {}) });
+    }
+
     private async itemCall<T extends object>(method: 'get' | 'post' | 'put' | 'patch', path: string, body?: unknown, params?: Record<string, string>): Promise<ItemAnswer<T>> {
         try {
             const response = await this.brickCall<T>(method, path, body, params);
@@ -1839,7 +1844,15 @@ export class AdminApiService {
      * be asked: nothing is lost, the runs are handed out again.
      */
     async claimDueItems(kinds: readonly DueRun['kind'][]): Promise<{ runs: DueRun[]; held: HeldNotice[]; failed: FailedNotice[] }> {
-        const response = await this.brickCall<{ runs?: unknown; held?: unknown; failed?: unknown }>('post', 'api/bricks/items/due', { kinds });
+        const claim = (asked: readonly DueRun['kind'][]) => this.brickCall<{ runs?: unknown; held?: unknown; failed?: unknown }>('post', 'api/bricks/items/due', { kinds: asked });
+        let response;
+        try {
+            response = await claim(kinds);
+        } catch (error) {
+            // An Orbit from before nights refuses the whole ask over a kind it does not know: ask for the rest, so nothing else waits on it
+            if ((error as { response?: { status?: number } })?.response?.status !== 400 || !kinds.includes('dream')) throw error;
+            response = await claim(kinds.filter((kind) => kind !== 'dream'));
+        }
         const runs = Array.isArray(response.data?.runs) ? response.data.runs : [];
         const held = Array.isArray(response.data?.held) ? response.data.held : [];
         // An Orbit from before has no `failed`: none

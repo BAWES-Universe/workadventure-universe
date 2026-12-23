@@ -17,6 +17,7 @@
  */
 
 import type { GoalAsk, TaskResult } from './BrickTaskRun';
+import type { NightNote } from './BrickNight';
 import type { StepsField } from '../ai/ToolSteps';
 import { itemReminder } from './BrickCheckDecision';
 import { hideSecrets } from './hideSecretsInChat';
@@ -30,7 +31,8 @@ export interface DueRun {
     userId: string;
     /** The owner's Matrix user id (like @uuid:domain), the person Brick speaks to; null when they have none, and then nothing can be said. */
     matrixUserId: string | null;
-    kind: 'reminder' | 'schedule' | 'watch' | 'goal';
+    /** 'dream' is "Go over our chats at night": it says nothing and leaves notes. */
+    kind: 'reminder' | 'schedule' | 'watch' | 'goal' | 'dream';
     words: string;
     /** A watch: what it speaks for. A goal: the outcome the person named, its steps so far and its last status line. */
     condition: string | null;
@@ -52,6 +54,8 @@ export interface DueRun {
     history?: CheckHistory | null;
     /** A single extra occurrence for one or more personal reminders on this check. */
     itemReminder?: boolean;
+    /** A night: when the last one that worked began, so only what was said since is read; null for the first. */
+    since?: string | null;
 }
 
 export type RunCheck = { ok: true } | { ok: false; reason: string };
@@ -74,6 +78,8 @@ export interface RunReport {
     held?: RaisedRef[];
     /** The run looked at everything it meant to. */
     complete?: boolean;
+    /** A night over the owner's chats: the short notes it left. */
+    notes?: NightNote[];
 }
 
 /** How a run that said something was to be reported, kept with where its message went so a run handed out again after a restart reports that. */
@@ -145,7 +151,7 @@ export interface BrickTaskModel {
 }
 
 /** How a run on a model ended. `stopped` and `unsure` leave it unreported: it was changed meanwhile, or a blip says nothing (the lease hands it out again). */
-export type TaskOutcome = { kind: 'result'; result: TaskResult } | { kind: 'stopped' } | { kind: 'unsure' } | { kind: 'failed'; error: string };
+export type TaskOutcome = { kind: 'result'; result: TaskResult } | { kind: 'notes'; notes: NightNote[] } | { kind: 'stopped' } | { kind: 'unsure' } | { kind: 'failed'; error: string };
 
 /**
  * What came of saying it. `no_chat` and `not_allowed` are certain answers that will not fix themselves; `unsure` is "could not tell"
@@ -160,14 +166,14 @@ export interface BrickSpeaker {
 
 /** The kinds of run this server can run, asked of Orbit's due list so it never hands out (and burns) what nothing here will try. Without a model, only reminders. */
 export const RUNNABLE_KINDS: readonly DueRun['kind'][] = ['reminder'];
-export const MODEL_KINDS: readonly DueRun['kind'][] = ['reminder', 'schedule', 'watch', 'goal'];
+export const MODEL_KINDS: readonly DueRun['kind'][] = ['reminder', 'schedule', 'watch', 'goal', 'dream'];
 
 /** One run of Orbit's answer, kept only when it has what a run needs. */
 export function dueRunOf(raw: unknown): DueRun | null {
     if (typeof raw !== 'object' || raw === null) return null;
     const run = raw as Record<string, unknown>;
     const text = (value: unknown): value is string => typeof value === 'string' && value.length > 0;
-    const kinds = ['reminder', 'schedule', 'watch', 'goal'];
+    const kinds = ['reminder', 'schedule', 'watch', 'goal', 'dream'];
     if (!text(run.runId) || !text(run.itemId) || !text(run.brickId) || !text(run.userId) || !text(run.words) || !text(run.timeZone) || !text(run.dueAt)) return null;
     if (typeof run.kind !== 'string' || !kinds.includes(run.kind) || typeof run.attempt !== 'number') return null;
     const steps: DueRun['steps'] = [];
@@ -201,6 +207,7 @@ export function dueRunOf(raw: unknown): DueRun | null {
         ...(checkpoint ? { checkpoint } : {}),
         ...(history ? { history } : {}),
         ...(run.itemReminder === true ? { itemReminder: true } : {}),
+        ...(run.kind === 'dream' ? { since: typeof run.since === 'string' && run.since ? run.since : null } : {}),
     };
 }
 
@@ -569,6 +576,11 @@ export class BrickRunner {
         if (outcome.kind === 'stopped' || outcome.kind === 'unsure') return;
         if (outcome.kind === 'failed') {
             await this.reportFailure(run, outcome.error);
+            return;
+        }
+        // A night says nothing: its notes go with the report
+        if (outcome.kind === 'notes') {
+            await this.api.report(run.runId, { attempt: run.attempt, state: 'done', outcome: 'quiet', result: 'Went over our chats', notes: outcome.notes });
             return;
         }
         const result = outcome.result;

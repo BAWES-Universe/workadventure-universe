@@ -17,7 +17,8 @@ import { parseEmotionsFromResponse, appendStreamedChunk } from '../ai/EmotionPar
 import { cardTextsOf, wholeReplyOf, cardsForReply, shieldCards, type PendingCards, type ReplyCardsToSend } from '../ai/ReplyCards';
 import { rememberAskedNewJob, rememberComputerOffer } from '../ai/ComputerRequest';
 import { ROOM_CARD_MARK } from '../ai/AIService';
-import type { ConversationMessage, PendingMedia } from '../memory/ConversationMemory';
+import type { BotPlayerMemory, ConversationMessage, PendingMedia } from '../memory/ConversationMemory';
+import type { NightLine } from './BrickNight';
 import type { ArtifactCard } from '../ai/ArtifactTools';
 import { ReplySteps, type StepsField } from '../ai/ToolSteps';
 import type { ReplyLimitReached } from '../ai/types';
@@ -25,7 +26,7 @@ import type { KeyFailure } from '../ai/keyRefusal';
 import type { ToolSignInCard, ToolSignInDelivery } from '../mcp/ToolSignInCard';
 import type { ParsedFile } from '../services/FileParser';
 import { cutWithNote } from './BrickAppAnswer';
-import { withoutNoteIds, type ChatUpload } from '../services/ChatFiles';
+import { withoutFileNotes, withoutNoteIds, type ChatUpload } from '../services/ChatFiles';
 import { chatFileKeeper, sentMediaJob } from '../services/ChatFileKeeper';
 import type { BotConfiguration } from './AdminApiService';
 import { BrickLimitReached } from '../ai/BrickLimit';
@@ -493,6 +494,21 @@ export class DmReplyService extends BaseBehavior {
             console.warn(`[DmReplyService] Resting line failed for bot ${config.botId}:`, (error as Error)?.message ?? error);
             return '';
         }
+    }
+
+    /**
+     * What this person and their Brick said with nobody else there (a direct message, or alone on the map), for a night over it
+     * (universe-ux #135). Null when their memory could not be read just now.
+     */
+    async ownChat(botId: string, userUuid: string): Promise<NightLine[] | null> {
+        const memory = this.conversationMemory as unknown as { getMemoryByUserUuid?: (botId: string, userUuid: string) => BotPlayerMemory | null } | null;
+        if (!memory?.getMemoryByUserUuid) return null;
+        await this.ensureMemoriesLoaded(botId);
+        if (!this.loadedBots.has(botId) && !this.botManager.getBot(botId)) return null;
+        const lines = memory.getMemoryByUserUuid(botId, userUuid)?.conversationHistory ?? [];
+        return lines
+            .filter((line) => !line.heard || line.heard.with.length === 0)
+            .map((line) => ({ sender: line.sender, message: withoutFileNotes(line.message), at: line.timestamp }));
     }
 
     private async ensureMemoriesLoaded(botId: string): Promise<void> {
