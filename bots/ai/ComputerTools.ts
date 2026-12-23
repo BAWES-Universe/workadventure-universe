@@ -17,6 +17,7 @@ import { CANNOT_CONTINUE_NOTE, cannotContinue, cannotContinueSaid, NEW_JOB_OFFER
 import { quotedTitles, whichDated } from './ComputerControlWords';
 import { computerControlNote, isComputerControlTool } from './ComputerControlTools';
 import { attachedIds, fileRefs, FILES_ARG, type MessageFiles } from './ComputerFiles';
+import type { OrderCheck } from './ComputerOrderCheck';
 
 export const COMPUTER_TOOL = 'use_computer';
 
@@ -274,6 +275,8 @@ export interface ComputerToolContext {
     origin?: { kind: 'dm'; ref: string };
     /** A reply to a person's message starts at most one job (the chat sets this): further work of theirs is told to that job. */
     oneJob?: true;
+    /** Asks, apart from the reply, whether they asked for this work with these files. Given for a reply to a message of theirs; without a yes nothing is started. */
+    asked?: OrderCheck;
     /** The files attached to the message this reply answers: one goes with the job without the model naming it. */
     attached?: MessageFiles;
     /** The inbound Matrix event this reply answers: a start made for it has a key made from it (`startKeyFor`), so the same event delivered again makes no second job. Without it a start has a random key. */
@@ -372,6 +375,11 @@ export const TRY_AGAIN_HELD_SLOT = '\u0000tryagain-held';
 export const TRY_AGAIN_PENDING_SLOT = '\u0000tryagain-pending';
 /** A job was made for the message being answered (`title` in `key`): one message of theirs makes one job, however many times the model calls. */
 export const MADE_SLOT = '\u0000made';
+
+/** Said when the check does not find the order in their own words: the Brick asks, and starts on their answer. */
+export const NOT_ASKED_NOTE = 'Nothing was started or passed on: what they typed does not clearly ask for this. Ask them one short question that names the job, and the file if one goes with it, and do it only after they answer. Never say it was done.';
+/** A file they just sent that the computer cannot be given yet. */
+export const FILE_NOT_ARRIVED_NOTE = 'Nothing was started or passed on: the file they just sent is not ready for the computer. Say so in one short line and ask them to send the message with the file again.';
 /** The `try_again` of this turn that is still reading the ended jobs, as a promise that settles when it is over (none: undefined, so a call with nothing to wait for does not yield). A call that begins beside it decides only after it has settled. */
 const tryAgainSettling = (starts: Map<string, StartKeyEntry> | undefined): Promise<void> | undefined => starts?.get(TRY_AGAIN_PENDING_SLOT)?.settling;
 /**
@@ -694,8 +702,11 @@ export async function runComputerTool(args: Record<string, unknown>, context: Co
     // start (see `startKeys`), whatever its title, and is looked up by its key before anything new is sent. A start that is settled keeps its key for this turn and this title only.
     // One file goes with a start: the one the model names, else the one attached to the message being answered. Only a start from the direct chat carries one
     const sentNow = context.origin ? await attachedIds(context.attached) : [];
-    if (sentNow.length > 0 && epochOf(context.startKeys) !== turn) return { started: false, success: false, note: OVERTAKEN_NOTE };
-    const wanted = context.origin ? [...new Set([...fileRefs(args.files), ...sentNow])] : [];
+    if (context.attached?.count && epochOf(context.startKeys) !== turn) return { started: false, success: false, note: OVERTAKEN_NOTE };
+    // A job never starts without the file they just sent for it: that is how work gets done from the wrong one
+    if (context.origin && (context.attached?.count ?? 0) > sentNow.length) return { started: false, success: false, note: FILE_NOT_ARRIVED_NOTE };
+    // What they attached goes first: it is what this message is about
+    const wanted = context.origin ? [...new Set([...sentNow, ...fileRefs(args.files)])] : [];
     const asked = askedOf(job, context.origin);
     const scope = `${context.botId}|${context.userId}`;
     const now = Date.now();
@@ -743,9 +754,11 @@ export async function runComputerTool(args: Record<string, unknown>, context: Co
         while (kept.has(key)) key = startKeyFor(context.botId, context.inbound.roomId, context.inbound.eventId, context.confirmations.nextStart(), issued);
         return key;
     };
-    // One message of theirs makes one job: a second, differently named start beside it is a second spend nobody asked for separately
+    // A second, differently named start beside one of this same message is made only when they asked for it as separate work
     const made = context.startKeys?.get(MADE_SLOT);
-    if (context.oneJob && !earlier && made) return { started: false, success: false, note: `One message of theirs starts one job, and this one already started «${made.key}», so nothing more was started. If they asked for more, pass it to that job with tell_computer_job. Never say a second job was started.` };
+    const alreadyMade = context.oneJob && !earlier && made ? made.key.split('\n') : undefined;
+    const secondRefused = (): Record<string, unknown> => ({ started: false, success: false, note: `This message of theirs already started «${alreadyMade!.join('», «')}», and they did not ask for this as separate work, so nothing more was started. If it is more for that job, pass it on with tell_computer_job. Never say a second job was started.` });
+    if (alreadyMade && !context.asked) return secondRefused();
     // A start of a Matrix event with no time of its own (not the event's, not the first the inbox saw) makes no paid key: it would take the moment of this try as the person's consent
     if (!earlier && context.inbound && context.confirmations && context.inbound.ts === undefined) return { started: false, success: false, note: NO_CONSENT_TIME_NOTE };
     const entry: StartKeyEntry = earlier ?? { key: newKey(), at: now, open: true, unchecked: true, payload: current };
@@ -849,6 +862,14 @@ export async function runComputerTool(args: Record<string, unknown>, context: Co
             // A key whose words nobody holds (a record that had none) cannot be sent: whatever the person asks now is not what that key stands for. It stays open and is looked up on every ask.
             const firstWords = entry.payload;
             if (!firstWords) return { started: false, unknown: true, note: COULD_NOT_CHECK_NOTE };
+            // Before any new paid send, the model's words are held against theirs. Words already sent once were checked then. (It waits before the guards below, so they cover it)
+            if (context.asked && !priorSend) {
+                const yes = await context.asked({ job: firstWords.title, ...(firstWords.brief ? { details: firstWords.brief } : {}), files: firstWords.files ?? [], ...(alreadyMade ? { already: alreadyMade } : {}) }).catch(() => false);
+                if (!yes) {
+                    await dropKey();
+                    return alreadyMade ? secondRefused() : { started: false, success: false, note: NOT_ASKED_NOTE };
+                }
+            }
             // Right before the paid send, after the last await: a `try_again` beside this call may have asked the person (or be about to) since this call began. Nothing goes out in this turn after it
             // (no yield when nothing is pending: the check and the send below follow with no await between them)
             for (let wait = tryAgainSettling(context.startKeys); wait; wait = tryAgainSettling(context.startKeys)) await wait;
@@ -982,7 +1003,11 @@ export async function runComputerTool(args: Record<string, unknown>, context: Co
         }
         // The answer to a look-up of a start sent EARLIER is said as that earlier job's, never as this ask's, and so is the answer of a key that went out before with other words than these
         const answer = answerOf(started, context, looked !== undefined || resentEarlier);
-        if (context.oneJob && started.ok && looked === undefined && !resentEarlier) context.startKeys?.set(MADE_SLOT, { key: (entry.payload?.title ?? job).replace(/[«»]/g, ''), at: now, open: false });
+        if (context.oneJob && started.ok && looked === undefined && !resentEarlier) {
+            const before = context.startKeys?.get(MADE_SLOT)?.key;
+            const title = (entry.payload?.title ?? job).replace(/[«»\n]/g, ' ');
+            context.startKeys?.set(MADE_SLOT, { key: before ? `${before}\n${title}` : title, at: now, open: false });
+        }
         // The model is told which file the job really has, so it never says the computer has one it was not given
         if (!started.ok || looked !== undefined || resentEarlier || !context.origin) return answer;
         return { ...answer, note: `${String(answer.note ?? '')} ${filesGiven(entry.payload?.files ?? [], wanted, sentNow.length, context.attached?.count ?? 0)}` };

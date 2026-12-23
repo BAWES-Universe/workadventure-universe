@@ -17,6 +17,8 @@
  *  - No price, no count of time, no machine reaches the model or the chat.
  */
 import { attachedIds, fileRefs, FILES_ARG, type MessageFiles } from './ComputerFiles';
+import type { OrderCheck } from './ComputerOrderCheck';
+import { FILE_NOT_ARRIVED_NOTE, NOT_ASKED_NOTE } from './ComputerTools';
 import { randomUUID } from 'node:crypto';
 import { v5 as uuidv5 } from 'uuid';
 import type { ComputerControlAnswer, ComputerControlAsk, ComputerControlJob, ComputerControlView, AdminApiService } from '../server/AdminApiService';
@@ -396,6 +398,8 @@ export interface ComputerControlContext {
     inbound?: { eventId: string };
     /** The files attached to the message this reply answers: one goes into the running job without the model naming it. */
     attached?: MessageFiles;
+    /** Asks, apart from the reply, whether they asked for this file to go into this job (see `ComputerOrderCheck`). Without a yes no file is passed on. */
+    asked?: OrderCheck;
     /**
      * The jobs of this person on this Brick that ended lately, newest first, read fresh from Orbit (the Brick chat audit, 26 Nov): `computer_jobs` lists them beside the live ones, so a job that
      * finished is never read as "no job". Null when Orbit could not say; without it the list is only the live jobs, as before.
@@ -719,11 +723,13 @@ async function control(name: string, args: Record<string, unknown>, context: Com
         case TELL_JOB_TOOL: {
             const message = cleanMessage(args.message);
             if (!message) return { error: 'Say what to tell the job.' };
+            // One file goes with a message: the one attached to the message being answered, else the one the model names
+            const sentNow = await attachedIds(context.attached);
+            if ((context.attached?.count ?? 0) > sentNow.length) return { done: false, note: FILE_NOT_ARRIVED_NOTE };
+            const wanted = [...new Set([...sentNow, ...fileRefs(args.files)])];
+            const file = wanted[0];
+            if (file && context.asked && !(await context.asked({ job: job.title, details: message, files: [file] }).catch(() => false))) return { done: false, note: NOT_ASKED_NOTE };
             return once(context, noteKey(job.id, message, args), async () => {
-                // One file goes with a message: the one the model names, else the one attached to the message being answered
-                const sentNow = await attachedIds(context.attached);
-                const wanted = [...new Set([...fileRefs(args.files), ...sentNow])];
-                const file = wanted[0];
                 const answer = await acting({ action: 'note', jobId: job.id, text: message, ...(file ? { files: [{ ref: file }] } : {}) }, file ? `${message}|${file}` : message);
                 if (!answer.ok) return refused(reasonOf(answer), job, view);
                 // A note can be accepted during a hand-back transition. Only confirmed control

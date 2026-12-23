@@ -37,6 +37,7 @@ import { reportSentText } from '../ai/ReportTools';
 import { SYSTEM_NOTE_TURN } from '../ai/brickRules';
 import type { BotManager } from './BotManager';
 import { withoutForwardedMaterial } from '../matrix/Forwarded';
+import { typedByThem } from '../ai/ComputerOrderCheck';
 
 /** Label stored with direct messages in memory and analytics, where bubble messages store their space name. */
 export const DM_SPACE_NAME = 'matrix-dm';
@@ -243,6 +244,8 @@ const RESTING_PROMPT =
     "Don't answer their question, and don't mention AI, settings or anyone who runs you.";
 
 /** Chats whose last files are remembered for telling a message tried again from a new one. */
+/** How many of their latest messages the order check sees. */
+const SAID_KEPT = 6;
 const MAX_LAST_FILES = 500;
 
 export class DmReplyService extends BaseBehavior {
@@ -669,6 +672,10 @@ export class DmReplyService extends BaseBehavior {
             delete turnMemory.linksSeen;
             // A line the system wrote (a card they tapped, an App they connected) is no order of theirs: nothing on the computer starts from it
             turnMemory.dmSystemTurn = !!hooks.note;
+            // Their own typed words, kept apart for the order check: it is given no file, page or forwarded text
+            const typed = hooks.note ? '' : typedByThem(text);
+            if (typed && !alreadyKept) turnMemory.dmSaid = [...(turnMemory.dmSaid ?? []), typed].slice(-SAID_KEPT);
+            else if (typed && !turnMemory.dmSaid?.length) turnMemory.dmSaid = [typed];
             // A message tried again after a failed answer kept its files the first time: their ids are in its line
             turnMemory.dmFiles = uploads.length && !hooks.note ? { count: uploads.length, ids: filesKept ?? Promise.resolve(fileIdsInNotes(lastSaid?.message ?? '', uploads.length)) } : undefined;
             // They tapped "Start a new job" (finding 6): this turn starts that job afresh, so carrying one on is not offered in

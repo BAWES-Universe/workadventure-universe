@@ -66,6 +66,7 @@ export type InterruptionAction = 'update' | 'cancel' | 'answer' | 'queue';
  * not delay a cancel/update or the queue-overflow ack. The deadline ABORTS the
  * upstream call rather than leaving it dangling (see the call sites).
  */
+const ORDER_CHECK_TIMEOUT_MS = 20_000;
 const QUICK_LLM_TIMEOUT_MS = 3000;
 /** Suggesting a heading for every tool of a server reads a whole list, so it gets longer (#1654). */
 const TOOL_SUGGEST_TIMEOUT_MS = 30_000;
@@ -137,6 +138,8 @@ const sentrySetSpan: ((scope: any, span: any) => void) | undefined =
 import { captureAiGeneration, captureAiTrace, flushPostHog } from './PostHogClient';
 import { priceCall } from './pricing/costing';
 import { UsageLedger, priceMetadata, type TurnCost } from './pricing/ledger';
+import { ORDER_CHECK_SYSTEM, fileNamesInNotes, orderCheckPrompt, orderWasAsked, type OrderCheck } from './ComputerOrderCheck';
+import { attachedIds } from './ComputerFiles';
 import { buildRecentFilesLine, buildSystemPromptWithEnds, visitingRule } from './systemPrompt';
 import type { FileStore, MadeWith } from '../services/ChatFiles';
 import { cutOffWriteProblem, replyProblem, refusalReason } from './replyProblem';
@@ -1997,7 +2000,7 @@ export class AIService {
         // This turn's media (#1510): what the person sent with this message; its tools add theirs as they run. The turn
         // holds its own list, so a turn that a newer message replaced can't add to the newer one's
         const turnMemory = playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId) : undefined;
-        const computerTurn = computerRequest(turnMemory, message);
+        const computerTurn: ComputerRequest & { asked?: OrderCheck } = computerRequest(turnMemory, message);
         const turnMedia: TurnMedia[] = isRetry ? turnMemory?.turnMedia ?? [] : startTurnMedia(message, images);
         if (turnMemory) turnMemory.turnMedia = turnMedia;
         // Buffer for content received before tool calls are detected
@@ -2959,6 +2962,8 @@ export class AIService {
                                     parentSpan?.setAttribute('bot.write_cut_off', `${cutOffWrites.join(', ')}: ${problem}`);
                                 }
                             }
+                            // Before anything starts on their computer, or takes a chat file to it, their own words are asked (see `orderCheck`)
+                            if (botId && playerId !== undefined) computerTurn.asked = this.orderCheck({ botId, playerId, config, ledger, signal: abortSignal });
                             const toolResults = await this.executeToolCalls(pendingToolCalls, botClient, adminApiService || this.adminApiService, toolServerMap, playerUuid, spaceName, botId, playerId, abortSignal, toolTimeoutSeconds ?? botClient?.getFullConfig()?.toolTimeoutSeconds, replyCutOff, (resolved as { source?: string }).source, turnMedia, present, !!taskSettings, forOthers, options?.onlyForThem === true, reviewedApps, channel, (resolved as { vision?: ResolvedVision }).vision, reportTurn, {
                                 // A note to the Universe team says which of these steps it is about and how it ended (recorded as the round ends)
                                 apps: toolServerMap,
@@ -5225,7 +5230,42 @@ ${toolsOffClosing()}`;
     }
 
     /** Runs use_computer for the person in this direct message. Orbit starts the job and only for the Brick's owner. */
-    private async runComputerToolCall(args: Record<string, unknown>, where: { adminApiService?: AdminApiService; botId?: string; playerId?: number; apps?: string[]; reviewed?: ReadonlySet<string> }): Promise<Record<string, unknown>> {
+    /**
+     * The order check (`ComputerOrderCheck`) for this reply: a small call to the AI the reply runs on, given only their side of the chat and what is about to be done. Its cost is
+     * part of this reply's. Anything but a clear yes, a failure included, is a no.
+     */
+    private orderCheck(where: { botId: string; playerId: number; config: AIProviderConfig; ledger: UsageLedger; signal?: AbortSignal }): OrderCheck {
+        return async (order) => {
+            const memory = this.conversationMemory?.getMemory(where.botId, where.playerId);
+            const said = memory?.dmSaid ?? [];
+            if (!said.length) return false;
+            const history = memory?.conversationHistory ?? [];
+            const latest = history.map((line) => line.sender).lastIndexOf('person');
+            const before = history.slice(0, latest < 0 ? history.length : latest).filter((line) => line.sender !== 'person').at(-1)?.message;
+            const attached = await attachedIds(memory?.dmFiles);
+            const prompt = orderCheckPrompt({ said, ...(before ? { before } : {}), names: fileNamesInNotes(history.map((line) => line.message)), attached }, order);
+            const controller = new AbortController();
+            const stop = (): void => controller.abort();
+            where.signal?.addEventListener('abort', stop, { once: true });
+            const timer = setTimeout(stop, ORDER_CHECK_TIMEOUT_MS);
+            const sentAt = new Date();
+            try {
+                const provider = this.providerRegistry.getOrCreateProvider(where.config);
+                if (!provider) return false;
+                const response = await provider.generate(ORDER_CHECK_SYSTEM, prompt, where.config, undefined, controller.signal);
+                where.ledger.add(priceMetadata(where.config, { tokensUsed: response.tokensUsed, ...(response.usage ?? {}), error: response.error }, sentAt));
+                return !response.error && orderWasAsked(response.content ?? '');
+            } catch (error) {
+                console.warn('[AIService] The order check did not answer:', error instanceof Error ? error.message : error);
+                return false;
+            } finally {
+                clearTimeout(timer);
+                where.signal?.removeEventListener('abort', stop);
+            }
+        };
+    }
+
+    private async runComputerToolCall(args: Record<string, unknown>, where: { adminApiService?: AdminApiService; botId?: string; playerId?: number; apps?: string[]; reviewed?: ReadonlySet<string>; asked?: OrderCheck }): Promise<Record<string, unknown>> {
         const admin = where.adminApiService ?? this.adminApiService;
         const memory = where.botId && where.playerId !== undefined ? this.conversationMemory?.getMemory(where.botId, where.playerId) : undefined;
         const userId = memory?.userUuid;
@@ -5241,8 +5281,10 @@ ${toolsOffClosing()}`;
             ...(memory?.dmRoomId ? { origin: { kind: 'dm' as const, ref: memory.dmRoomId } } : {}),
             // A file attached to the message this reply answers goes with the job
             ...(memory?.dmFiles ? { attached: memory.dmFiles } : {}),
-            // A reply to a message of theirs starts one job, however many calls the model makes
+            // A reply to a message of theirs starts only what they asked for: each start is held against their own words, and a second job must be separate work
             ...(memory?.dmEventId ? { oneJob: true as const } : {}),
+            // A tap on “Start a new job” is their order as it stands: the card fixed which job
+            ...(memory?.dmEventId && !memory.newJobAsked ? { asked: where.asked ?? (async () => false) } : {}),
             // The inbound event this reply answers: a start made for it has a key made from it, so the same event delivered again makes no second job
             ...(memory?.dmRoomId && memory.dmEventId ? { inbound: { roomId: memory.dmRoomId, eventId: memory.dmEventId, ...(memory.dmEventTs !== undefined ? { ts: memory.dmEventTs } : {}) } } : {}),
             apps: where.apps,
@@ -5264,7 +5306,7 @@ ${toolsOffClosing()}`;
     }
 
     /** Runs one of Brick's controls of its computer jobs for the person in this direct message. Orbit checks the owner and the job, as for a start. */
-    private async runComputerControlCall(name: string, args: Record<string, unknown>, where: { adminApiService?: AdminApiService; botId?: string; playerId?: number }): Promise<Record<string, unknown>> {
+    private async runComputerControlCall(name: string, args: Record<string, unknown>, where: { adminApiService?: AdminApiService; botId?: string; playerId?: number; asked?: OrderCheck }): Promise<Record<string, unknown>> {
         const admin = where.adminApiService ?? this.adminApiService;
         const memory = where.botId && where.playerId !== undefined ? this.conversationMemory?.getMemory(where.botId, where.playerId) : undefined;
         const userId = memory?.userUuid;
@@ -5279,8 +5321,9 @@ ${toolsOffClosing()}`;
             ...(memory.computerConfirmations ? { confirmations: memory.computerConfirmations } : {}),
             // The message this control was asked in: every control of it goes to Orbit under an id made from that message, so one sent again is done once
             ...(memory.dmEventId ? { inbound: { eventId: memory.dmEventId } } : {}),
-            // A file attached to this message goes into the job it tells
+            // A file attached to this message goes into the job it tells, once their own words are found to ask for it
             ...(memory.dmFiles ? { attached: memory.dmFiles } : {}),
+            ...(memory.dmEventId ? { asked: where.asked ?? (async () => false) } : {}),
             // The jobs that ended lately, so the jobs list never reads a finished job as "no job" (the Brick chat audit, 26 Nov)
             ...(admin.computerState ? { jobsNow: async () => (await admin.computerState(where.botId!, userId)).jobs ?? null } : {}),
         });
@@ -6152,7 +6195,7 @@ ${toolsOffClosing()}`;
         reportTurn?: ReportTurn,
         /** Where this reply's tools came from (its Apps, and the tools it was offered), to record each step for a note. */
         reportSources?: StepSources,
-        computerTurn?: ComputerRequest
+        computerTurn?: ComputerRequest & { asked?: OrderCheck }
     ): Promise<Array<{ id: string; name: string; result: any; endedAt?: number; gitHubSent?: true }>> {
         // What this reply sends goes to its person alone unless other people read the reply (#1993)
         const only = present === undefined ? playerId : undefined;
@@ -6622,7 +6665,7 @@ ${toolsOffClosing()}`;
                         result = await this.runComputerToolCall(
                             acceptedTask ? acceptedOfferArgs(acceptedTask, typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : toolCall.arguments) :
                                 typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : toolCall.arguments || {},
-                            { adminApiService, botId, playerId, reviewed: reviewedApps, apps: [...new Set([...(toolServerMap?.values() ?? [])].flatMap(appsOf).filter((entry) => entry.connectionId || entry.readyMade).map((entry) => entry.serverName).filter((name): name is string => !!name))] }
+                            { adminApiService, botId, playerId, asked: computerTurn?.asked, reviewed: reviewedApps, apps: [...new Set([...(toolServerMap?.values() ?? [])].flatMap(appsOf).filter((entry) => entry.connectionId || entry.readyMade).map((entry) => entry.serverName).filter((name): name is string => !!name))] }
                         );
                         break;
 
@@ -6633,7 +6676,7 @@ ${toolsOffClosing()}`;
                     case CANCEL_JOB_TOOL:
                     case STOP_COMPUTER_TOOL:
                     case TELL_JOB_TOOL:
-                        result = await this.runComputerControlCall(toolCall.name, typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : toolCall.arguments || {}, { adminApiService, botId, playerId });
+                        result = await this.runComputerControlCall(toolCall.name, typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : toolCall.arguments || {}, { adminApiService, botId, playerId, asked: computerTurn?.asked });
                         break;
 
                     case SHOW_CARDS_TOOL:

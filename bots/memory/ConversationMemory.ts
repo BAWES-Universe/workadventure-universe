@@ -178,6 +178,8 @@ export interface BotPlayerMemory {
     dmSystemTurn?: boolean;
     /** The files attached to the message this turn answers: one goes with a computer job it starts or tells. Runtime only. */
     dmFiles?: import('../ai/ComputerFiles').MessageFiles;
+    /** What they typed lately in this direct chat, oldest first: all the order check is given of their side. Never file, page or forwarded text. */
+    dmSaid?: string[];
     /** The reply cards (`show_cards`) this turn made: they go out with the reply as its `universe.blocks` field. Runtime only. */
     pendingCards?: import('../ai/ReplyCards').PendingCards;
     /** The web addresses (by `linkKey`) this turn's own web lookups (page reading, a search) showed the Brick: a card's picture is looked for only at one of them. Runtime only. */
