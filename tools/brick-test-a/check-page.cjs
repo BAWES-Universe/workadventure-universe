@@ -47,6 +47,12 @@ const TYPES = { ".html": "text/html; charset=utf-8", ".mp3": "audio/mpeg", ".js"
                     if (!window.__players.includes(this)) window.__players.push(this);
                     return play.call(this);
                 };
+                window.__started = 0;
+                const start = AudioBufferSourceNode.prototype.start;
+                AudioBufferSourceNode.prototype.start = function (...args) {
+                    if (this.buffer?.duration > 30) window.__started++;
+                    return start.apply(this, args);
+                };
                 window.__buffers = [];
                 const decode = BaseAudioContext.prototype.decodeAudioData;
                 BaseAudioContext.prototype.decodeAudioData = function (data, ...rest) {
@@ -67,25 +73,40 @@ const TYPES = { ".html": "text/html; charset=utf-8", ".mp3": "audio/mpeg", ".js"
             await page.goto(`${base}/${encodeURI(name)}`, { waitUntil: "load", timeout: 60_000 }).catch((e) => seen.errors.push(`${size.kind}: ${e.message.slice(0, 200)}`));
             await page.waitForTimeout(1500);
             await page.screenshot({ path: path.join(out, `${size.kind}-open.jpg`), type: "jpeg", quality: 80 });
-            // Press what a person would press to start it
-            const words = /play|enter|start|begin|launch|drop|▶|tap/i;
+            // Press what a person would press to start it: the play button first, then the next likely things until something plays
             const visible = async (all) => {
                 const found = [];
                 for (let i = 0; i < Math.min(await all.count(), 60); i++) {
                     const box = await all.nth(i).boundingBox().catch(() => null);
                     if (box && box.width * box.height > 0) found.push({ one: all.nth(i), area: box.width * box.height });
                 }
-                return found;
+                return found.sort((x, y) => y.area - x.area);
             };
-            // The biggest real button that says so; with none, the smallest thing that says so; with none, the middle of the page
-            const buttons = (await visible(page.locator("button, [role=button], a").filter({ hasText: words }).filter({ visible: true }))).sort((x, y) => y.area - x.area);
-            const labelled = await visible(page.locator("button[aria-label*=play i], button[id*=play i], button[class*=play i]").filter({ visible: true }));
-            const other = (await visible(page.locator("div, span, p").filter({ hasText: words }).filter({ visible: true }))).sort((x, y) => x.area - y.area);
-            const press = buttons[0] ?? labelled[0] ?? other[0];
-            // A real press at the middle of it: a pulsing button never counts as "still" for an automated click
-            const at = press && (await press.one.boundingBox().catch(() => null));
-            if (at) await (size.hasTouch ? page.touchscreen.tap(at.x + at.width / 2, at.y + at.height / 2) : page.mouse.click(at.x + at.width / 2, at.y + at.height / 2));
-            else await page.mouse.click(size.viewport.width / 2, size.viewport.height / 2);
+            const shown = (all) => visible(all.filter({ visible: true }));
+            const any = "button, [role=button], a";
+            const likely = [
+                ...(await shown(page.locator(any).filter({ hasText: /^\W*(play|tap to (play|start|enter)|press play|start|enter)\b|▶/i }))),
+                ...(await shown(page.locator(["aria-label", "id", "class", "title"].map((a) => `button[${a}*=play i], [role=button][${a}*=play i]`).join(", ")))),
+                ...(await shown(page.locator(any).filter({ hasText: /play|enter|start|begin|launch|drop|tap/i }))),
+                ...(await shown(page.locator("div, span, p").filter({ hasText: /play|enter|start|begin|launch|drop|▶|tap/i }))).reverse(),
+            ].slice(0, 6);
+            const isPlaying = () => page.evaluate(() => [...document.querySelectorAll("audio, video"), ...window.__players].some((el) => !el.paused && el.currentTime > 0) || window.__started > 0);
+            const pressAt = (x, y) => (size.hasTouch ? page.touchscreen.tap(x, y) : page.mouse.click(x, y));
+            let presses = 0;
+            for (const { one } of likely) {
+                if (await isPlaying()) break;
+                await one.scrollIntoViewIfNeeded({ timeout: 2000 }).catch(() => undefined);
+                // A real press at the middle of it: a pulsing button never counts as "still" for an automated click
+                const at = await one.boundingBox().catch(() => null);
+                if (!at) continue;
+                presses++;
+                await pressAt(at.x + at.width / 2, at.y + at.height / 2);
+                await page.waitForTimeout(2000);
+            }
+            if (!(await isPlaying())) {
+                presses++;
+                await pressAt(size.viewport.width / 2, size.viewport.height / 2);
+            }
             await page.waitForTimeout(3500);
             await page.screenshot({ path: path.join(out, `${size.kind}-playing.jpg`), type: "jpeg", quality: 80 });
             const heard = await page.evaluate(async () => {
@@ -109,12 +130,12 @@ const TYPES = { ".html": "text/html; charset=utf-8", ".mp3": "audio/mpeg", ".js"
                     }
                     rows.push(row);
                 }
-                return { media: rows, buffers: window.__buffers, wider: document.documentElement.scrollWidth - document.documentElement.clientWidth, text: document.body.innerText.slice(0, 6000) };
+                return { started: window.__started, media: rows, buffers: window.__buffers, wider: document.documentElement.scrollWidth - document.documentElement.clientWidth, text: document.body.innerText.slice(0, 6000) };
             });
             // The same bytes, or, when the page carries its own smaller copy, the same length (2:04 against 2:48)
             const songs = [...heard.media, ...heard.buffers].map((one) => which(one.sha256) ?? Object.keys(truth).find((n) => Math.abs(truth[n].duration_seconds - one.duration) < 1.5) ?? null).filter(Boolean);
             seen.songs.push(...songs);
-            seen[size.kind] = { media: heard.media, buffers: heard.buffers, sideways_scroll_px: heard.wider, text: heard.text };
+            seen[size.kind] = { presses_until_it_played: heard.started || heard.media.some((m) => m.playing) ? presses : null, media: heard.media, buffers: heard.buffers, song_started_from_memory: heard.started > 0, sideways_scroll_px: heard.wider, text: heard.text };
             await context.close();
         }
         seen.songs = [...new Set(seen.songs)];
@@ -125,7 +146,7 @@ const TYPES = { ".html": "text/html; charset=utf-8", ".mp3": "audio/mpeg", ".js"
         result.pages.push(seen);
     }
     fs.writeFileSync(path.join(out, "check.json"), JSON.stringify(result, null, 2));
-    for (const p of result.pages) console.log(p.page, "songs:", p.songs.join(",") || "none", "missing:", p.missing.length, "errors:", p.errors.length, "outside:", p.outside.length, "sideways:", p.phone?.sideways_scroll_px, "playing:", p.desktop?.media.map((m) => `${m.playing}@${m.at?.toFixed?.(1)}/${m.duration} ${m.error ?? ""}`).join(";"), "past 2:20:", p.desktop?.media.map((m) => m.past_2_20 ?? "-").join());
+    for (const p of result.pages) console.log(p.page, "songs:", p.songs.join(",") || "none", "missing:", p.missing.length, "errors:", p.errors.length, "outside:", p.outside.length, "sideways:", p.phone?.sideways_scroll_px, "playing:", p.desktop?.media.map((m) => `${m.playing}@${m.at?.toFixed?.(1)}/${m.duration} ${m.error ?? ""}`).join(";"), "presses:", p.desktop?.presses_until_it_played, p.phone?.presses_until_it_played, "past 2:20:", p.desktop?.media.map((m) => m.past_2_20 ?? "-").join());
     if (result.pages.length === 0) console.log("no page was delivered; files:", result.delivered.map((f) => f.name).join(", ") || "none");
     await browser.close();
     server.close();
