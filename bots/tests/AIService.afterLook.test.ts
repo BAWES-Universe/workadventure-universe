@@ -385,6 +385,27 @@ describe('after a look at the computer', () => {
         for (const note of said('look and make a page of it', { read: true, before: false })) expect(note).toBeTruthy();
     });
 
+    it('knows which nearby turns nobody typed for', async () => {
+        const guard = vi.spyOn(service, 'notAfterLook');
+        const turn = async (channel: 'world' | 'dm', personSaid: boolean) => {
+            guard.mockClear();
+            afterAMarkedReply('carry on');
+            answersWith(asks(['make_artifact', { kind: 'page', content: 'x' }]), says('ok'));
+            const rest = [undefined, undefined, undefined, undefined, channel, undefined, undefined, undefined, false, personSaid] as const;
+            await drain(service.generateBotResponseStream(BOT, 42, 'carry on', 'You are a bot.', 'universe-ai', 'space-1', '', ...rest));
+            return !!(guard.mock.calls[0]?.[1] as { unspoken?: boolean } | undefined)?.unspoken;
+        };
+        expect(await turn('world', false)).toBe(true);
+        expect(await turn('world', true)).toBe(false);
+        expect(await turn('dm', false)).toBe(false);
+    });
+
+    it('makes no page and tells no job in a turn the Brick started itself', () => {
+        person.conversationHistory = history('make me a page');
+        for (const name of ['make_artifact', 'change_artifact', 'tell_computer_job'])
+            expect(service.notAfterLook({ name, arguments: { id: 'a1', content: 'x' } }, { read: false, before: true, unspoken: true }, new Map(), BOT, 42, undefined)).toBeTruthy();
+    });
+
     it('changes a page only when nobody else sees it', async () => {
         const { CHANGE_ARTIFACT_TOOL, runArtifactTool } = await import('../ai/ArtifactTools');
         const change = async (artifact: object) => {

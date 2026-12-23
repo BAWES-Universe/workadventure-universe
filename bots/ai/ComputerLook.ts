@@ -10,8 +10,9 @@
  * AIService runs nothing that sends, makes, starts or changes on the model's say alone (an App asks on its card, a job on the "Start a new job?" card, everything
  * else waits for the person's next message). The reply is marked where it is kept (ConversationMemory.addMessage), and so are the replies made while reading a marked
  * one. While such a reply is in view nothing is fetched from or sent to an address the person did not type, an App action that changes something asks on its card, a
- * server nobody checked does not run, a job starts only from its card, what is kept or passed on for later is in their own words, and a page is made only when they
- * ask for one (never changed: a page can open an outside address by itself, and a change can be live to others at once).
+ * server nobody checked does not run, a job starts only from its card and what is kept or passed on for later is in their own words. A page is made or changed only
+ * in answer to a message they typed (never in the reply that looked), and one other people can see is not changed. What keeps such a page from opening an outside
+ * address by itself is the holder page the game draws artifacts in (#2408), so that goes live before this.
  */
 import { withoutForwardedMaterial } from '../matrix/Forwarded';
 import type { GateDecision } from '../mcp/ToolGate';

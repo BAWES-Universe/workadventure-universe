@@ -92,7 +92,7 @@ export function readsData(name: string, servers: Map<string, ToolServerEntry>): 
 }
 
 /** This reply has read the computer (`read`), or an earlier one that did is still in view (`before`): what may then run is narrower (see ComputerLook). */
-export interface LookGuard { read: boolean; before: boolean; /** What this reply's tools were given and gave back, the look aside: a file a tool made here may be sent. */ shown?: Array<{ gave: unknown; got: string }> }
+export interface LookGuard { read: boolean; before: boolean; /** What this reply's tools were given and gave back, the look aside: a file a tool made here may be sent. */ shown?: Array<{ gave: unknown; got: string }>; unspoken?: boolean }
 
 /**
  * A web lookup of the Brick's own: its page reader, or a research App that Orbit marks as one (Instant's `research` kind). A tool server the owner
@@ -291,6 +291,8 @@ interface TurnFacts {
     artifactTools: boolean;
     /** A make or a change was saved in this turn. */
     artifactSaved: boolean;
+    /** Nearby, nobody typed anything to start this turn (game #2383: after a look at the computer it makes no page and tells no job). */
+    unspoken?: boolean;
     /** The makes and changes cut off at the reply's length limit in this turn that no save has made up for (a hard fact from the provider, not the reply's wording). */
     artifactOwed?: OwedWrite[];
     /** A make or a change was newly saved in this turn (one answered from what was kept is not new). */
@@ -1509,8 +1511,10 @@ export class AIService {
         const watch = others && personSaid && !isRetry && !greeting && this.conversationMemory.leavesOut(botId, playerId, others) ? new MarkerWatch() : undefined;
         const usage: SharedUsage | undefined = watch ? { ledger: new UsageLedger(), hold: false } : undefined;
         const shared: TurnOptions | undefined = others ? { shared: true, present: others.present, rules: personSaid ? [othersHereRule(name)] : [] } : undefined;
+        // Nearby, a turn the Brick starts itself (an arrival, a goodbye, a greeting) has no new message of theirs, only older ones
+        const unspoken = channel === 'world' && !personSaid;
         const attempt = (text: string, retry: boolean, facts: TurnFacts, options = shared) =>
-            this.generateTurn(botId, playerId, text, chatInstructions, providerId, spaceName, context, botClient, adminApiService, abortSignal, images, channel, toolTimeoutSeconds, homeRoomUrl, peopleInRoom, retry, facts, greeting, options);
+            this.generateTurn(botId, playerId, text, chatInstructions, providerId, spaceName, context, botClient, adminApiService, abortSignal, images, channel, toolTimeoutSeconds, homeRoomUrl, peopleInRoom, retry, Object.assign(facts, { unspoken }), greeting, options);
         // A card waits for this person in the bubble (#1658): a yes never sends, and anything else closes it
         if (personSaid && !isRetry && channel === 'world' && botClient && spaceName && playerId !== undefined && (await this.whileCardWaits(botId, playerId, message, providerId, spaceName, botClient))) {
             yield { content: '', done: true } as AIStreamChunk;
@@ -2921,7 +2925,7 @@ export class AIService {
                         // The Apps a review said the computer could do better for the rest: a use_computer that names one is Orbit's to weigh
                         const reviewedApps = new Set<string>();
                         // What may run once the computer has been looked at: in this reply, or in an earlier one still in view
-                        const look: LookGuard = { read: false, before: this.lookedBefore(botId, playerId) };
+                        const look: LookGuard = { read: false, before: this.lookedBefore(botId, playerId), unspoken: turn?.unspoken };
                         // Notes to the Universe team in this reply: the steps it ran (what they were and how they ended, never what they gave back),
                         // and the chat's message it answers, which with what a note is about is the note's reference (sent again, the same note)
                         const reportTurn: ReportTurn = newReportTurn(channel === 'dm' && botId && playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId)?.dmEventId : undefined);
@@ -6217,8 +6221,8 @@ ${toolsOffClosing()}`;
             }
             // Whether they asked for a page is the model's to judge, in any language; after a message they typed themselves. A change also has to be one only they
             // can see: checked against the page itself where it is made
-            if (name === MAKE_ARTIFACT_TOOL || name === CHANGE_ARTIFACT_TOOL) return theirNewestWords(history) ? undefined : AFTER_LOOK_PAGE_NOTE;
-            if (name === TELL_JOB_TOOL) return theirNewestWords(history) ? undefined : AFTER_LOOK_LATER_NOTE;
+            if (name === MAKE_ARTIFACT_TOOL || name === CHANGE_ARTIFACT_TOOL) return !look.unspoken && theirNewestWords(history) ? undefined : AFTER_LOOK_PAGE_NOTE;
+            if (name === TELL_JOB_TOOL) return !look.unspoken && theirNewestWords(history) ? undefined : AFTER_LOOK_LATER_NOTE;
             const reaches = isInstantTool(name) || AFTER_LOOK_REACHES.includes(name);
             if (reaches && this.namesUntyped(args(), botId, playerId, true)) return AFTER_LOOK_ADDRESS_NOTE;
             return AFTER_LOOK_KEEPS_WORDS.includes(name) && !inTheirWords(args(), history) ? AFTER_LOOK_WORDS_NOTE : undefined;
