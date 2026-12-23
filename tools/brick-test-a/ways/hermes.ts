@@ -93,45 +93,75 @@ export class HermesWay implements Way {
         const { record } = this.options;
         const { line } = running;
         record.add("turn", { input });
-        const response = await fetch(`${this.url}/v1/responses`, {
-            method: "POST",
-            headers: { "X-Agent37-Key": KEY, "content-type": "application/json" },
-            body: JSON.stringify({ input, stream: true, ...(this.session ? { session_id: this.session } : {}) }),
-            signal: AbortSignal.timeout(90 * 60_000),
-        });
+        const headers = { "X-Agent37-Key": KEY, "content-type": "application/json" };
+        const signal = AbortSignal.timeout(90 * 60_000);
+        let response = await fetch(`${this.url}/v1/responses`, { method: "POST", headers, body: JSON.stringify({ input, stream: true, ...(this.session ? { session_id: this.session } : {}) }), signal });
         if (!response.ok || !response.body) throw new Error(`Hermes turn refused: ${response.status} ${(await response.text()).slice(0, 200)}`);
-        let buffer = "";
-        let name = "";
-        try {
-            for await (const piece of response.body as unknown as AsyncIterable<Uint8Array>) {
+        let seen = 0;
+        let over = false;
+        const take = (name: string, event: Record<string, any>): void => {
+            if (name === "response.created") {
+                this.session ??= event.session_id;
+                running.id = event.id;
+            }
+            if (name === "response.output_text.delta") {
+                if (!line.text) {
+                    line.at = Date.now();
+                    this.chat.push(line);
+                }
+                line.text += event.text ?? "";
+            } else if (name !== "response.reasoning.delta") record.add("hermes_event", { name, event });
+            if (name === "response.completed" || name === "response.failed") {
+                over = true;
+                if (typeof event.output_text === "string" && !line.text) {
+                    line.text = event.output_text;
+                    this.chat.push(line);
+                }
+            }
+        };
+        const read = async (body: AsyncIterable<Uint8Array>): Promise<void> => {
+            let buffer = "";
+            let name = "";
+            let n = 0;
+            for await (const piece of body) {
                 buffer += Buffer.from(piece).toString("utf8");
                 const lines = buffer.split("\n");
                 buffer = lines.pop()!;
                 for (const raw of lines) {
                     if (raw.startsWith("event:")) name = raw.slice(6).trim();
                     if (!raw.startsWith("data:")) continue;
-                    let event: Record<string, any>;
+                    // A stream joined again starts over from the turn's first event
+                    if (++n <= seen) continue;
+                    seen = n;
                     try {
-                        event = JSON.parse(raw.slice(5));
+                        take(name, JSON.parse(raw.slice(5)));
                     } catch {
-                        continue;
-                    }
-                    if (name === "response.created") {
-                        this.session ??= event.session_id;
-                        running.id = event.id;
-                    }
-                    if (name === "response.output_text.delta") {
-                        if (!line.text) {
-                            line.at = Date.now();
-                            this.chat.push(line);
-                        }
-                        line.text += event.text ?? "";
-                    } else if (name !== "response.reasoning.delta") record.add("hermes_event", { name, event });
-                    if (name === "response.completed" && typeof event.output_text === "string" && !line.text) {
-                        line.text = event.output_text;
-                        this.chat.push(line);
+                        // not an event
                     }
                 }
+            }
+        };
+        try {
+            for (let lost = 0; ; ) {
+                const before = seen;
+                const broke = await read(response.body as unknown as AsyncIterable<Uint8Array>).then(
+                    () => null,
+                    (error: Error) => error
+                );
+                if (over) break;
+                lost = seen > before ? 1 : lost + 1;
+                record.add("stream_lost", { seen, error: broke?.message ?? "ended early" });
+                // The connection was cut, not the work (long quiet calls are cut on the way here): it is joined again, as Universe does. A turn that is gone stays gone
+                for (; lost <= 12; lost++) {
+                    await pause(3000);
+                    const again = running.id ? await fetch(`${this.url}/v1/responses/${running.id}/stream`, { headers, signal }).catch(() => null) : null;
+                    if (again?.status === 404) throw new Error("the turn is gone");
+                    if (again?.ok && again.body) {
+                        response = again;
+                        break;
+                    }
+                }
+                if (lost > 12) throw new Error("the turn could not be reached again");
             }
         } finally {
             await this.deliver();
