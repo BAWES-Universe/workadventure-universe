@@ -3,13 +3,23 @@ const JOINABLE = String.raw`[^\x00-\x7F\s\u200C\u200D\p{Script=Latin}\p{Script=G
 
 /** Characters that draw nothing, or that turn the direction of the text around them. */
 const INVISIBLE =
-    /\u034F|\u17B4|\u17B5|[\p{Cc}\u00AD\u061C\u115F\u1160\u180E\u200B\u200E\u200F\u2028-\u202E\u2060-\u206F\u3164\uFEFF\uFFA0\uFFF9-\uFFFB]/gu;
+    /\u034F|\u17B4|\u17B5|[\u180B-\u180F]|[\p{Cc}\u00AD\u061C\u115F\u1160\u200B\u200E\u200F\u2028-\u202E\u2060-\u206F\u2800\u3164\uFEFF\uFFA0\uFFF9-\uFFFB\u{1BCA0}-\u{1BCA3}\u{1D173}-\u{1D17A}]/gu;
 
 /** Zero-width joiners outside Arabic, Indic and emoji text, where they are part of the writing. */
 const STRAY_JOINER = new RegExp(`(?<!${JOINABLE})(?:\\u200C|\\u200D)|(?:\\u200C|\\u200D)(?!${JOINABLE})`, "gu");
 
+/** Between Arabic letters only the non-joiner is writing (Persian): a joiner there changes nothing that can be seen. */
+const STRAY_ARABIC_JOINER = /(?<=\p{Script=Arabic}\p{Mn}*)\u200D(?=\p{Script=Arabic})/gu;
+
 /** Variation selectors after a letter or a space, where they change nothing that can be seen. */
-const STRAY_SELECTOR = /(?<=^|[\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}\s])[\uFE00-\uFE0F]+/gu;
+const STRAY_SELECTOR =
+    /(?<=^|[\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}\p{Script=Arabic}\s])[\uFE00-\uFE0F]+/gu;
+
+/** The same after a digit or a sign typed on any keyboard, unless it makes a keycap with it. */
+const STRAY_KEYCAP_SELECTOR = /(?<=[\x21-\x7F])[\uFE00-\uFE0F]+(?![\uFE00-\uFE0F\u20E3])/gu;
+
+/** The selectors of the second set only pick between forms of a Chinese or Japanese character. */
+const STRAY_HAN_SELECTOR = /(?<!\p{Script=Han})[\u{E0100}-\u{E01EF}]/gu;
 
 /** Tag characters, except in the flags that are written with them (a black flag, tags, the end tag). */
 const FLAG_OR_STRAY_TAG = /(\u{1F3F4}[\u{E0020}-\u{E007E}]+\u{E007F})|[\u{E0000}-\u{E007F}]/gu;
@@ -19,10 +29,19 @@ const FLAG_OR_STRAY_TAG = /(\u{1F3F4}[\u{E0020}-\u{E007E}]+\u{E007F})|[\u{E0000}
  * around it, and without spaces at either end. The join of a room and a change made in it use this one rule.
  */
 export function cleanUserName(name: string): string {
-    return name
-        .replace(INVISIBLE, "")
-        .replace(FLAG_OR_STRAY_TAG, "$1")
-        .replace(STRAY_SELECTOR, "")
-        .replace(STRAY_JOINER, "")
-        .trim();
+    let cleaned = name;
+    let before: string;
+    // Again until nothing changes: taking one character out can leave the one next to it with nothing to do.
+    do {
+        before = cleaned;
+        cleaned = cleaned
+            .replace(INVISIBLE, "")
+            .replace(FLAG_OR_STRAY_TAG, "$1")
+            .replace(STRAY_JOINER, "")
+            .replace(STRAY_ARABIC_JOINER, "")
+            .replace(STRAY_SELECTOR, "")
+            .replace(STRAY_KEYCAP_SELECTOR, "")
+            .replace(STRAY_HAN_SELECTOR, "");
+    } while (cleaned !== before);
+    return cleaned.trim();
 }

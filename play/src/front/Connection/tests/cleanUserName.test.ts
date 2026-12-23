@@ -14,6 +14,16 @@ describe("a name as others see it", () => {
         ["a selector after a letter", `Sara${u(0xfe0f)}`, "Sara"],
         ["tag characters", `Sara${u(0xe0041, 0xe0042)}`, "Sara"],
         ["only invisible characters", u(0x200b, 0x3164, 0x2060), ""],
+        ["a selector of the second set", `Sara${u(0xe0100)}`, "Sara"],
+        ["a Mongolian selector", `Sara${u(0x180b)}`, "Sara"],
+        ["a blank braille cell", `Sara${u(0x2800)}`, "Sara"],
+        ["shorthand and music format characters", `Sara${u(0x1bca0, 0x1d173)}`, "Sara"],
+        ["a selector after a digit", `R2${u(0xfe0f)}`, "R2"],
+        ["a selector after an Arabic letter", `سارة${u(0xfe0f)}`, "سارة"],
+        ["a joiner between Arabic letters", `سا${u(0x200d)}رة`, "سارة"],
+        ["a joiner between Arabic letters with a vowel mark", `سَ${u(0x200d)}ارة`, "سَارة"],
+        ["a non-joiner and then a selector", `Sara${u(0x200c, 0xfe0f)}`, "Sara"],
+        ["joiners and selectors in turns", `Sara${u(0xfe0f, 0x200d, 0xfe0f)}`, "Sara"],
     ])("drops %s", (_what, typed, seen) => {
         expect(cleanUserName(typed)).toBe(seen);
     });
@@ -25,6 +35,7 @@ describe("a name as others see it", () => {
         ["a flag made of a flag and a rainbow", u(0x1f3f3, 0xfe0f, 0x200d, 0x1f308)],
         ["a flag written with tags", u(0x1f3f4, 0xe0067, 0xe0062, 0xe0073, 0xe0063, 0xe0074, 0xe007f)],
         ["a keycap", u(0x31, 0xfe0f, 0x20e3)],
+        ["a Japanese character with its chosen form", u(0x845b, 0xe0100)],
         ["accents and other scripts", "Zoë 佐藤"],
     ])("keeps %s", (_what, name) => {
         expect(cleanUserName(name)).toBe(name);
