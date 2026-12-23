@@ -1103,14 +1103,13 @@ export class MatrixChatRoom
     }
 
     sendMessage(message: string) {
-        this.matrixRoom.client
-            .sendMessage(this.matrixRoom.roomId, this.getMessageContent(message))
-            .then(() => {
-                selectedChatMessageToReply.set(null);
-            })
-            .catch((error) => {
-                console.error(error);
-            });
+        const content = this.getMessageContent(message);
+        // The reply is this message's from now on. Let go when the server answers, it would stay in the draft of a chat
+        // left meanwhile, and the answer would clear a reply picked since in another chat.
+        if (content["m.relates_to"]) selectedChatMessageToReply.set(null);
+        this.matrixRoom.client.sendMessage(this.matrixRoom.roomId, content).catch((error) => {
+            console.error(error);
+        });
     }
 
     /** The account this chat is open for: a card acts only for the account it was drawn for. */
@@ -1614,7 +1613,12 @@ export class MatrixChatRoom
      * (and draws its shape) as it does ours. Unlike `sendFiles` it fails loudly: the composer keeps the note to retry.
      */
     async sendVoiceNote(file: File, details: VoiceNoteDetails): Promise<void> {
-        await this.postFile(file, details);
+        // Taken now, before the upload: the composer's reply target is global, and may be gone or another chat's after it
+        const replyTo = get(selectedChatMessageToReply)?.id;
+        const content = await this.fileContent(file, details, undefined, true);
+        if (replyTo !== undefined)
+            Object.assign(content, { "m.relates_to": { "m.in_reply_to": { event_id: replyTo } } });
+        await this.matrixRoom.client.sendMessage(this.matrixRoom.roomId, content);
     }
 
     private async postFile(file: File, voice?: VoiceNoteDetails, plain = false) {

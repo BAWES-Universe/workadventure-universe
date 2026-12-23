@@ -358,6 +358,8 @@ export class ProximityChatRoom implements ChatRoom {
     readonly voiceWordsForComposer = new Subject<string>();
     // Expiry timers of the typing entries, by spaceUserId of the sender
     private typingExpiryTimers: Map<string, ReturnType<typeof setTimeout>> = new Map();
+    // Set only while `quoting` runs: the reply the composer took before an upload
+    private heldReply: { message: ChatMessage | undefined } | undefined;
     private spaceStreamMessageSubscription: Subscription | undefined;
     // Active stream messages by responseId — updated incrementally as tokens arrive
     private streamMessages: Map<string, ProximityChatMessage> = new Map();
@@ -683,7 +685,11 @@ export class ProximityChatRoom implements ChatRoom {
         }
 
         // A reply quotes the message picked in this chat, then the composer stops replying to it.
-        const quotedMessage = broadcast ? this.takeMessageToReplyTo() : undefined;
+        const quotedMessage = broadcast
+            ? this.heldReply
+                ? this.heldReply.message
+                : this.takeMessageToReplyTo()
+            : undefined;
 
         // Create message. Its id goes to the others too, so reactions and replies can point at it.
         const newMessage = new ProximityChatMessage(
@@ -1007,6 +1013,19 @@ export class ProximityChatRoom implements ChatRoom {
             } catch (e) {
                 console.error("Error while sending message to WorkAdventure scripting API", e);
             }
+        }
+    }
+
+    /**
+     * Sends with a reply the composer took before an upload: that one is quoted (or none), whatever is picked by now.
+     * `send` runs at once.
+     */
+    quoting(reply: ChatMessage | undefined, send: () => void): void {
+        this.heldReply = { message: reply };
+        try {
+            send();
+        } finally {
+            this.heldReply = undefined;
         }
     }
 

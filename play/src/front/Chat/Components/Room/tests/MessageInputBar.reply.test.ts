@@ -27,6 +27,10 @@ vi.mock("../../../../Phaser/Game/GameManager", () => ({
 vi.mock("../../../../Phaser/Entity/CharacterLayerManager", () => ({ CharacterLayerManager: {} }));
 vi.mock("../../../../Rules/StatusRules/statusChangerFunctions", () => ({}));
 vi.mock("../../../../Phaser/Game/UI/UIWebsiteManager", () => ({ uiWebsiteManager: {} }));
+const upload = vi.hoisted(() => ({
+    uploadToUploader: vi.fn<(file: File) => Promise<{ location: string; name: string; type: string }>>(),
+}));
+vi.mock("../UploadToUploader", () => upload);
 vi.mock("../../../../external-modules/bots/index", () => ({ openBotPage: vi.fn() }));
 vi.mock("../../../Connection/Matrix/MatrixMedia", () => ({ holdMatrixMedia: vi.fn() }));
 vi.mock("../../../Connection/Matrix/MatrixChatUser", () => ({ chatUserFactory: () => undefined }));
@@ -62,6 +66,50 @@ function chat(id: string, getMessageById: (messageId: string) => Promise<ChatMes
         getMessageById,
     });
     return room;
+}
+
+function nearbyChat(one: ChatMessage, sendMessage: (...line: unknown[]) => void = () => {}) {
+    const nearby = Object.create(ProximityChatRoom.prototype) as ProximityChatRoom;
+    Object.defineProperties(nearby, {
+        id: { value: "proximity" },
+        typingMembers: { value: writable([]) },
+        messages: { value: Object.assign([one], writable([one]), { get: () => one }) },
+        name: { value: writable("Nearby") },
+        sessions: { value: writable([]) },
+        currentSessionId: { value: undefined },
+        spaceGeneration: { value: 1 },
+        isJoiningSpace: { value: false },
+        startTyping: { value: () => Promise.resolve() },
+        stopTyping: { value: () => Promise.resolve() },
+        sendMessage: { value: sendMessage },
+    });
+    return nearby;
+}
+
+/** A promise the test settles itself. */
+function held<T>() {
+    let resolve: (value: T) => void = () => {};
+    let reject: (error: Error) => void = () => {};
+    const promise = new Promise<T>((yes, no) => {
+        resolve = yes;
+        reject = no;
+    });
+    return { promise, resolve, reject };
+}
+
+async function sendFile(box: MessageInputBar, target: HTMLElement) {
+    // The test's page has none: the composer only needs somewhere to gather the files
+    vi.stubGlobal(
+        "DataTransfer",
+        class {
+            files: File[] = [];
+            items = { add: (file: File) => this.files.push(file) };
+        }
+    );
+    box.handleFiles(new CustomEvent("files", { detail: [new File(["x"], "a.txt")] as unknown as FileList }));
+    await settle();
+    target.querySelector<HTMLButtonElement>('[data-testid="sendMessageButton"]')?.click();
+    await settle();
 }
 
 const chatA = () => chat("!a", (id) => Promise.resolve(message(id)));
@@ -104,6 +152,7 @@ describe("a reply picked in one chat, when another chat is opened", () => {
     afterEach(() => {
         [...open].forEach(closeBox);
         document.body.innerHTML = "";
+        vi.unstubAllGlobals();
     });
 
     it("opens the other chat's message box without it", async () => {
@@ -146,19 +195,8 @@ describe("a reply picked in one chat, when another chat is opened", () => {
     });
 
     it("keeps the nearby chat's reply too", async () => {
-        const nearby = Object.create(ProximityChatRoom.prototype) as ProximityChatRoom;
         const one = message("$near");
-        Object.defineProperties(nearby, {
-            id: { value: "proximity" },
-            typingMembers: { value: writable([]) },
-            messages: { value: Object.assign([one], writable([one]), { get: () => one }) },
-            name: { value: writable("Nearby") },
-            sessions: { value: writable([]) },
-            currentSessionId: { value: undefined },
-            spaceGeneration: { value: 1 },
-            startTyping: { value: () => Promise.resolve() },
-            stopTyping: { value: () => Promise.resolve() },
-        });
+        const nearby = nearbyChat(one);
         const first = await openBox(nearby);
         selectedChatMessageToReply.set(one);
         await settle();
@@ -218,5 +256,86 @@ describe("a reply picked in one chat, when another chat is opened", () => {
         const { target } = await openBox(chatA());
 
         expect(target.querySelector('[data-testid="messageInput"]')).not.toBeNull();
+    });
+
+    it("forgets a draft's reply when the message cannot be looked up", async () => {
+        vi.spyOn(console, "warn").mockImplementation(() => {});
+        drafts.set("!a-0", { id: "!a-0", message: "half a line", replyingToMessageId: "$gone" });
+
+        const box = await openBox(chat("!a", () => Promise.reject(new Error("offline"))));
+        closeBox(box.box);
+
+        expect(drafts.get("!a-0")).toMatchObject({ message: "half a line", replyingToMessageId: null });
+    });
+
+    it("keeps the reply while a second box of the same chat is on screen", async () => {
+        const room = chatA();
+        const old = await openBox(room);
+        selectedChatMessageToReply.set(message("$one"));
+        await settle();
+
+        // Crossing the phone and desktop width: the new box is there before the old one has slid away
+        const next = await openBox(room);
+        closeBox(old.box);
+        await settle();
+
+        expect(replyShown(next.target)).toContain("words of $one");
+        closeBox(next.box);
+        expect(get(selectedChatMessageToReply)).toBeNull();
+    });
+
+    it("sends a nearby file with its reply when another chat is opened during the upload", async () => {
+        const uploading = held<{ location: string; name: string; type: string }>();
+        upload.uploadToUploader.mockReturnValueOnce(uploading.promise);
+        const one = message("$near");
+        const quoted: unknown[] = [];
+        const nearby = nearbyChat(one, () => {
+            quoted.push((nearby as unknown as { heldReply?: { message?: ChatMessage } }).heldReply?.message);
+        });
+        const first = await openBox(nearby);
+        selectedChatMessageToReply.set(one);
+        await settle();
+
+        await sendFile(first.box, first.target);
+        closeBox(first.box);
+        const second = await openBox(chatB());
+        uploading.resolve({ location: "https://files.test/a.txt", name: "a.txt", type: "text/plain" });
+        await settle();
+
+        expect(quoted).toEqual([one]);
+        expect(replyShown(second.target)).toBeUndefined();
+    });
+
+    it("does not leave a sent file's reply in the draft of a chat left during the upload", async () => {
+        const uploading = held<void>();
+        const room = chatA();
+        Object.assign(room, { sendFiles: () => uploading.promise });
+        const first = await openBox(room);
+        selectedChatMessageToReply.set(message("$one"));
+        await settle();
+
+        await sendFile(first.box, first.target);
+        closeBox(first.box);
+        uploading.resolve();
+        await settle();
+
+        expect(drafts.get("!a-0")?.replyingToMessageId).toBeNull();
+    });
+
+    it("picks the reply again when the file did not go", async () => {
+        vi.spyOn(console, "error").mockImplementation(() => {});
+        const uploading = held<void>();
+        const room = chatA();
+        Object.assign(room, { sendFiles: () => uploading.promise });
+        const box = await openBox(room);
+        selectedChatMessageToReply.set(message("$one"));
+        await settle();
+
+        await sendFile(box.box, box.target);
+        expect(replyShown(box.target)).toBeUndefined();
+        uploading.reject(new Error("no"));
+        await settle();
+
+        expect(replyShown(box.target)).toContain("words of $one");
     });
 });

@@ -45,6 +45,7 @@ vi.mock("../MatrixChatRoomMember", () => ({ MatrixChatRoomMember: class {} }));
 vi.mock("../MatrixChatMessage", () => ({ MatrixChatMessage: class {} }));
 vi.mock("../MatrixChatMessageReaction", () => ({ MatrixChatMessageReaction: class {} }));
 
+import { get } from "svelte/store";
 import { MatrixChatRoom } from "../MatrixChatRoom";
 import { selectedChatMessageToReply } from "../../../Stores/ChatStore";
 
@@ -117,6 +118,39 @@ describe("MatrixChatRoom.sendVoiceNote", () => {
         await build().sendVoiceNote(note(), { duration: 1, waveform: [1] });
 
         expect(sendMessage.mock.calls[0][1]["m.relates_to"]).toEqual({ "m.in_reply_to": { event_id: "$question" } });
+    });
+
+    it("replies to the message picked when the note was sent, not to one picked while it uploads", async () => {
+        selectedChatMessageToReply.set({ id: "$question" } as never);
+        uploadContent.mockImplementationOnce(() => {
+            selectedChatMessageToReply.set({ id: "$elsewhere" } as never);
+            return Promise.resolve({ content_uri: "mxc://matrix.test/voice" });
+        });
+
+        await build().sendVoiceNote(note(), { duration: 1, waveform: [1] });
+
+        expect(sendMessage.mock.calls[0][1]["m.relates_to"]).toEqual({ "m.in_reply_to": { event_id: "$question" } });
+    });
+
+    it("lets a typed reply go as it sends, so a late answer leaves a newer pick alone", async () => {
+        let answer: () => void = () => {};
+        sendMessage.mockImplementationOnce(
+            () =>
+                new Promise((resolve) => {
+                    answer = () => resolve({ event_id: "$sent" });
+                })
+        );
+        selectedChatMessageToReply.set({ id: "$question" } as never);
+
+        build().sendMessage("yes");
+
+        expect(sendMessage.mock.calls[0][1]["m.relates_to"]).toEqual({ "m.in_reply_to": { event_id: "$question" } });
+        expect(get(selectedChatMessageToReply)).toBeNull();
+        selectedChatMessageToReply.set({ id: "$elsewhere" } as never);
+        answer();
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(get(selectedChatMessageToReply)).toEqual({ id: "$elsewhere" });
     });
 
     it("fails when the upload fails, so the recorder keeps the note to send again", async () => {

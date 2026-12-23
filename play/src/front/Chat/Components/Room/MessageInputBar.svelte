@@ -1,3 +1,9 @@
+<script context="module" lang="ts">
+    // The chats that have a message box right now, one entry per box: there are two for one chat while the layout slides
+    // between phone and desktop, and the box that goes must not take the reply from the one that stays.
+    const openBoxes: string[] = [];
+</script>
+
 <script lang="ts">
     import { onDestroy, onMount, tick } from "svelte";
     import { slide } from "svelte/transition";
@@ -176,6 +182,7 @@
     // - The proximity chat: in this tab's memory only (ComposerDraftStore), tied to the space it was written in,
     //   so clones never share it and it never shows up in a later bubble.
     const draftRoomId = room.id;
+    openBoxes.push(draftRoomId);
     const draftId = `${room.id}-${localUserStore.getChatId() ?? "0"}`;
     const hasSpaceDrafts = spaceGenerationOf(room) !== undefined;
     // The chat with the Brick for guests is kept on the device for a guest and goes with them: an unsent line is not saved
@@ -219,8 +226,8 @@
         voiceRestored = true;
     }
 
-    // The picked reply is one value for every chat. It is this chat's only while this box is here: it goes into this
-    // chat's draft when the box goes, and is then let go, so the next chat's box never starts with it.
+    // The picked reply is one value for every chat. It is this chat's only while a box of this chat is here: it goes into
+    // the chat's draft when the box goes, and is then let go, so the next chat's box never starts with it.
     let destroyed = false;
     const selectedChatChatMessageToReplyUnsubscriber = selectedChatMessageToReply.subscribe((chatMessage) => {
         replyMessageId = chatMessage?.id ?? null;
@@ -230,14 +237,21 @@
 
     /** Picks again the message this chat's draft was replying to. */
     async function restoreReply(messageId: string) {
+        if (get(selectedChatMessageToReply) !== null) return;
         // Held at once: a box left before the message is found still keeps it in the draft
         replyMessageId = messageId;
-        const found =
-            room instanceof MatrixChatRoom
-                ? await room.getMessageById(messageId)
-                : room instanceof ProximityChatRoom
-                ? room.messages.get(messageId)
-                : undefined;
+        let found: ChatMessage | undefined;
+        try {
+            found =
+                room instanceof MatrixChatRoom
+                    ? await room.getMessageById(messageId)
+                    : room instanceof ProximityChatRoom
+                    ? room.messages.get(messageId)
+                    : undefined;
+        } catch (error) {
+            // Offline, or the message is gone: the reply is dropped rather than kept where nobody sees it
+            console.warn("Could not find the message a draft was replying to:", error);
+        }
         // The box may be gone by now (another chat was opened), or another message picked
         if (destroyed || get(selectedChatMessageToReply) !== null) return;
         if (found) selectedChatMessageToReply.set(found);
@@ -299,12 +313,19 @@
             analyticsClient.chatMessageSent(room instanceof ProximityChatRoom ? "proximity" : "matrix");
         }
 
+        // Set when this send takes the reply before an upload: its text, sent further down, still carries it
+        let takenReply: { reply: ChatMessage | undefined } | undefined;
+
         // send files
         if (files && files.length > 0) {
             if (destination.room instanceof ProximityChatRoom) {
                 // Proximity chat: upload files to uploader, then send URL as message
                 const proximityRoom = destination.room;
                 const pendingFiles = files;
+                const reply = takeReply();
+                takenReply = { reply };
+                const sendWithReply = (...line: Parameters<ProximityChatRoom["sendMessage"]>) =>
+                    proximityRoom.quoting(reply, () => proximityRoom.sendMessage(...line));
                 let userToken: string | undefined;
                 try {
                     userToken = gameManager.getCurrentGameScene().connection?.userRoomToken;
@@ -370,10 +391,12 @@
                     // First file goes in the url field (backwards compatible), additional files
                     // go in galleryUrls. User's typed text becomes the message body.
                     const messageText = messageToSend.trim();
+                    // Nothing goes out: the message stays picked for the next try
+                    if (succeeded.length === 0 && !messageText) giveReplyBack(reply);
                     if (succeeded.length === 1 && messageText) {
                         // 1 file + text: merge into one message
                         const first = succeeded[0];
-                        proximityRoom.sendMessage(
+                        sendWithReply(
                             messageText,
                             "proximity",
                             true,
@@ -388,7 +411,7 @@
                     } else if (succeeded.length === 1) {
                         // 1 file, no text: send file with filename only (no duplicate caption)
                         const first = succeeded[0];
-                        proximityRoom.sendMessage(
+                        sendWithReply(
                             "",
                             "proximity",
                             true,
@@ -403,7 +426,7 @@
                         const first = succeeded[0];
                         const extraUrls = succeeded.slice(1).map((f) => f.location);
                         const allNames = succeeded.map((f) => f.name);
-                        proximityRoom.sendMessage(
+                        sendWithReply(
                             messageText,
                             "proximity",
                             true,
@@ -421,7 +444,7 @@
                         const first = succeeded[0];
                         const extraUrls = succeeded.slice(1).map((f) => f.location);
                         const allNames = succeeded.map((f) => f.name);
-                        proximityRoom.sendMessage(
+                        sendWithReply(
                             "",
                             "proximity",
                             true,
@@ -445,6 +468,7 @@
                         new Map(pendingFiles.map(({ id }) => [id, failure]))
                     );
                     reportUploadFailure(failures, pendingFiles.length);
+                    if (!messageToSend.trim()) giveReplyBack(reply);
                     // Don't return — still send text message below
                 } finally {
                     isUploading = false;
@@ -462,8 +486,12 @@
                     // Files with words in a chat room (a Brick's chat too): ONE message, the words as the first file's caption.
                     // Sent apart, the Brick would answer the file alone before it ever read the question.
                     // When it fails nothing was sent, so the words and the files stay in the box for another try.
+                    let reply: ChatMessage | undefined;
                     try {
-                        const notUploaded = await destination.room.sendFilesWithWords(fileList, messageToSend);
+                        const sending = destination.room.sendFilesWithWords(fileList, messageToSend);
+                        // The room read the picked reply as it was called: this send has it now
+                        reply = takeReply();
+                        const notUploaded = await sending;
                         // Only what went leaves the box: a file attached while this one was going up stays, and so does
                         // a later file that did not upload (the words went with the first file, so they are cleared)
                         const failedFiles = notUploaded.map((at) => sentFiles[at]).filter((one) => one !== undefined);
@@ -486,6 +514,7 @@
                             reportUploadFailure([failure], failedFiles.length);
                         }
                     } catch (error: unknown) {
+                        giveReplyBack(reply);
                         console.error("Error sending files with words:", error);
                         const failure =
                             error instanceof UploadFailure
@@ -506,13 +535,16 @@
                     // The words went with the file, or stay in the box: either way none is sent on their own below.
                     return;
                 }
-                destination.room
-                    .sendFiles(fileList)
+                const sending = destination.room.sendFiles(fileList);
+                // As above: read by the room as it was called
+                const reply = takeReply();
+                sending
                     .then(() => {
                         files = [];
                         filesPreview = [];
                     })
                     .catch((error) => {
+                        giveReplyBack(reply);
                         console.error("Error sending files:", error);
                         // The Brick for guests uploads here too: its refusal (too big, turned off) keeps its reason
                         const failure =
@@ -543,7 +575,12 @@
                     destination.room.addNotSentMessage(messageToSend.trim(), [], submittedAt);
                 }
             } else {
-                destination.room.sendMessage(messageToSend);
+                const target = destination.room;
+                if (target instanceof ProximityChatRoom && takenReply) {
+                    target.quoting(takenReply.reply, () => target.sendMessage(messageToSend));
+                } else {
+                    target.sendMessage(messageToSend);
+                }
                 const moment = partner ? replyMoment(partner, get(destination.room.name)) : undefined;
                 if (moment) askForNotifications(moment);
             }
@@ -579,6 +616,21 @@
     function unselectChatMessageToReply() {
         selectedChatMessageToReply.set(null);
         replyMessageId = null;
+    }
+
+    /**
+     * Takes the picked reply for a send that uploads first: it belongs to that send from the start, so closing this box or
+     * picking another message meanwhile neither changes it nor leaves it in the draft.
+     */
+    function takeReply(): ChatMessage | undefined {
+        const reply = get(selectedChatMessageToReply) ?? undefined;
+        if (reply) unselectChatMessageToReply();
+        return reply;
+    }
+
+    /** Nothing went: the message is picked again, unless this box has gone or another one is picked. */
+    function giveReplyBack(reply: ChatMessage | undefined) {
+        if (reply && !destroyed && get(selectedChatMessageToReply) === null) selectedChatMessageToReply.set(reply);
     }
 
     // A cleared or sent message box starts again with every preview on.
@@ -746,7 +798,8 @@
         emojiPicker = undefined;
         destroyed = true;
         selectedChatChatMessageToReplyUnsubscriber();
-        selectedChatMessageToReply.set(null);
+        openBoxes.splice(openBoxes.indexOf(draftRoomId), 1);
+        if (!openBoxes.includes(draftRoomId)) selectedChatMessageToReply.set(null);
     });
 
     // The picker is built once and then shown and hidden. Built again on each open, a new picker could find its
@@ -1040,8 +1093,11 @@
         clearUploadError();
         isUploading = true;
         sendingVoice = true;
+        let reply: ChatMessage | undefined;
         try {
             if (destination.room instanceof ProximityChatRoom) {
+                const proximityRoom = destination.room;
+                reply = takeReply();
                 const userToken = gameManager.getCurrentGameScene().connection?.userRoomToken;
                 const uploaded = await uploadToUploader(file, userToken);
                 if (!isSendDestinationOpen(destination)) {
@@ -1049,33 +1105,36 @@
                     if (stayId !== undefined) destination.room.keepUnsentVoiceNote(stayId, { file, details });
                     else destination.room.addNotSentMessage("", [file.name], new Date());
                 } else {
-                    destination.room.sendMessage(
-                        "",
-                        "proximity",
-                        true,
-                        uploaded.location,
-                        "file",
-                        uploaded.type,
-                        undefined,
-                        uploaded.name,
-                        undefined,
-                        undefined,
-                        details
+                    proximityRoom.quoting(reply, () =>
+                        proximityRoom.sendMessage(
+                            "",
+                            "proximity",
+                            true,
+                            uploaded.location,
+                            "file",
+                            uploaded.type,
+                            undefined,
+                            uploaded.name,
+                            undefined,
+                            undefined,
+                            details
+                        )
                     );
                 }
             } else if (destination.room instanceof MatrixChatRoom) {
-                await destination.room.sendVoiceNote(file, details);
+                const sending = destination.room.sendVoiceNote(file, details);
+                // The room read the picked reply as it was called: the note has it, the next message does not
+                reply = takeReply();
+                await sending;
             } else if (destination.room instanceof GuestBrickChatRoom) {
                 await destination.room.sendVoiceNote(file, details);
             } else {
                 return false;
             }
             analyticsClient.chatMessageSent(destination.room instanceof ProximityChatRoom ? "proximity" : "matrix");
-            // The note went as a reply when one was chosen: the next message does not reply again. A box that is gone
-            // by now has let its reply go already, and the one picked since belongs to another chat.
-            if (!destroyed) unselectChatMessageToReply();
             return true;
         } catch (error: unknown) {
+            giveReplyBack(reply);
             console.error("Error sending a voice note:", error);
             if (
                 destination.room instanceof ProximityChatRoom &&
