@@ -257,10 +257,12 @@ describe("Goals and tasks across all Bricks (#2002, mock t-7-all)", () => {
     it("shows a local reset and recovery actions without copying the routine into a refusal", async () => {
         await show([row({ kind: "schedule", cadence: { type: "every", minutes: 60 } })]);
         const when = new Date(2099, 11, 20, 5, 23);
-        game.tapBrickItem.mockRejectedValueOnce(Object.assign(new Error("no"), {
-            code: "no_room",
-            retryAt: when.toISOString(),
-        }));
+        game.tapBrickItem.mockRejectedValueOnce(
+            Object.assign(new Error("no"), {
+                code: "no_room",
+                retryAt: when.toISOString(),
+            })
+        );
         all("goalsPageRun")[0].click();
         await settle();
         const message = text(byId("usageRecovery"));

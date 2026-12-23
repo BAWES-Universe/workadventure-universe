@@ -40,7 +40,8 @@ export function goalRecoveryText(
     if (kind === "schedule") {
         name = words.recoveryRoutine();
         if (cadence.type === "every" && cadence.minutes === 60) name = words.recoveryHourly();
-        if (cadence.type === "daily" && (cadence.days.length === 0 || cadence.days.length === 7)) name = words.recoveryDaily();
+        if (cadence.type === "daily" && (cadence.days.length === 0 || cadence.days.length === 7))
+            name = words.recoveryDaily();
         if (cadence.type === "daily" && cadence.days.length === 1) name = words.recoveryWeekly();
     }
     if (!resumesAt) return words.recoveryUnknown({ name });

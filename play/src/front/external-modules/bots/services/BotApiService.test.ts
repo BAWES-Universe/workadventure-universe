@@ -230,7 +230,8 @@ describe("BotApiService bot chat telemetry", () => {
     });
 
     it("sends a usage request on the owner's session and requires an explicit acknowledgement", async () => {
-        const fetchMock = vi.spyOn(globalThis, "fetch")
+        const fetchMock = vi
+            .spyOn(globalThis, "fetch")
             .mockResolvedValueOnce(new Response(JSON.stringify({ sent: true })))
             .mockResolvedValueOnce(new Response(JSON.stringify({ sent: "yes" })));
         const service = serviceWithSession();
@@ -245,9 +246,9 @@ describe("BotApiService bot chat telemetry", () => {
 
     it("preserves the reset from a manual Run refusal for the usage actions", async () => {
         const until = "2027-01-19T05:23:00Z";
-        vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(new Response(
-            JSON.stringify({ error: "Paused", code: "no_room", until }), { status: 409 }
-        ));
+        vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+            new Response(JSON.stringify({ error: "Paused", code: "no_room", until }), { status: 409 })
+        );
         await expect(serviceWithSession().tapBrickItem("brick", "item", "run", "example")).rejects.toMatchObject({
             code: "no_room",
             retryAt: until,

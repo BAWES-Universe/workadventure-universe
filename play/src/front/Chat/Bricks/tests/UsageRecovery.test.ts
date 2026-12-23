@@ -59,7 +59,12 @@ describe("Private usage recovery", () => {
 
     it("sends once, disallows a second tap while pending, and confirms only after the owner request succeeds", async () => {
         let done!: (sent: boolean) => void;
-        actions.askForAppUsage.mockImplementationOnce(() => new Promise((resolve) => { done = resolve; }));
+        actions.askForAppUsage.mockImplementationOnce(
+            () =>
+                new Promise((resolve) => {
+                    done = resolve;
+                })
+        );
         show("instant");
         const ask = button("Ask for more");
         ask.click();
@@ -88,23 +93,32 @@ describe("Private usage recovery", () => {
         expect(button("Use your own App").disabled).toBe(false);
     });
 
-    it.each(["apps", "instant"] as const)("opens the %s guide first and connects only after a second tap", async (product) => {
-        show(product);
-        button(product === "apps" ? "Use your own App" : "Use your own search App").click();
-        await tick();
-        expect(target.textContent).toContain("Connect the App with your own account or key. It keeps working with no Universe fee, and never runs out here.");
-        expect(actions.openAppsPage).not.toHaveBeenCalled();
-        button("Connect my own").click();
-        await vi.waitFor(() => expect(actions.openAppsPage).toHaveBeenCalledWith(product === "apps" ? {} : { search: "search" }));
-        expect(actions.askForAppUsage).not.toHaveBeenCalled();
-    });
+    it.each(["apps", "instant"] as const)(
+        "opens the %s guide first and connects only after a second tap",
+        async (product) => {
+            show(product);
+            button(product === "apps" ? "Use your own App" : "Use your own search App").click();
+            await tick();
+            expect(target.textContent).toContain(
+                "Connect the App with your own account or key. It keeps working with no Universe fee, and never runs out here."
+            );
+            expect(actions.openAppsPage).not.toHaveBeenCalled();
+            button("Connect my own").click();
+            await vi.waitFor(() =>
+                expect(actions.openAppsPage).toHaveBeenCalledWith(product === "apps" ? {} : { search: "search" })
+            );
+            expect(actions.askForAppUsage).not.toHaveBeenCalled();
+        }
+    );
 
     it("opens the private Orbit key form only from its guide", async () => {
         const open = vi.spyOn(window, "open").mockReturnValue(null);
         show("goals");
         button("Use your own AI key").click();
         await tick();
-        expect(target.textContent).toContain("Add your own AI key and your goals and tasks never wait for Universe usage.");
+        expect(target.textContent).toContain(
+            "Add your own AI key and your goals and tasks never wait for Universe usage."
+        );
         expect(open).not.toHaveBeenCalled();
         button("Add my key").click();
         expect(open).toHaveBeenCalledWith("https://orbit.example/admin/you/ai-keys", "_blank", "noopener,noreferrer");
