@@ -356,12 +356,17 @@ export class Space implements SpaceForSpaceConnectionInterface {
             fieldMask.push("showVoiceIndicator");
             spaceUser.showVoiceIndicator = playerDetails.showVoiceIndicator;
         }
+        if (playerDetails.sharing) {
+            fieldMask.push("sharing");
+            spaceUser.sharing = playerDetails.sharing;
+        }
         if (fieldMask.length > 0) {
             const partialSpaceUser: SpaceUser = SpaceUser.fromPartial({
                 availabilityStatus: playerDetails.availabilityStatus,
                 spaceUserId: spaceUser.spaceUserId,
                 chatID: playerDetails.chatID,
                 showVoiceIndicator: playerDetails.showVoiceIndicator,
+                sharing: playerDetails.sharing,
             });
 
             return {

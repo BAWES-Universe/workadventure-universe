@@ -184,6 +184,7 @@
     {:else}
         {$LL.broadcast.live.noticeNoName()}
     {/if}
+    {#if !error}<span class="block" data-testid="broadcast-lookers-too">{$LL.broadcast.live.lookersToo()}</span>{/if}
 </p>
 
 <button

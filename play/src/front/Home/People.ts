@@ -16,7 +16,7 @@ import type { PlacePerson } from "./OrbitPlaces";
 /**
  * The people a list of the home shows, whoever told about them (this world's own list, Orbit's live view, your friends, a
  * search), and what one may do about each: friends and people who share a universe with you can be written to and invited
- * over, anyone else is asked first. Orbit holds that rule too (lib/contact.ts there); here it only picks the buttons.
+ * over, anyone else is asked first. Orbit holds that rule (lib/contact.ts there); here it only picks the buttons.
  */
 export interface HomePerson {
     uuid: string;
@@ -32,8 +32,12 @@ export interface HomePerson {
     color?: string;
     online: boolean;
     friend: boolean;
-    /** You may write to them and invite them over without asking first. */
+    /** A friend, or someone in a universe with you. Anyone else is in no list but the one of the room you are in. */
+    known: boolean;
+    /** You may write to them without asking first. */
     reachable: boolean;
+    /** You may ask them over. */
+    invitable: boolean;
     place?: { url: string; name: string; universe?: string };
 }
 
@@ -51,6 +55,8 @@ export interface HomePeopleContext {
     friends: FriendsState;
 }
 
+const allowed = (known: boolean) => ({ known, reachable: known, invitable: known });
+
 function fromFriend(friend: Friend): HomePerson {
     const session = friend.presence?.locationHidden ? undefined : friend.presence?.sessions[0];
     return {
@@ -60,7 +66,7 @@ function fromFriend(friend: Friend): HomePerson {
         woka: friend.characterTextures.map((texture) => texture.url),
         online: friend.presence?.online ?? false,
         friend: true,
-        reachable: true,
+        ...allowed(true),
         place: session
             ? { url: session.playUri, name: session.roomName || session.worldName, universe: session.universeName }
             : undefined,
@@ -82,7 +88,9 @@ function fromLive(person: LivePerson, place: LivePlace): HomePerson {
         availability: AVAILABILITY[person.status],
         online: true,
         friend: person.friend,
+        known: person.known,
         reachable: person.reachable,
+        invitable: person.invitable,
         place: { url: place.url, name: place.name, universe: place.universe?.name },
     };
 }
@@ -97,7 +105,9 @@ export function fromSearch(person: PlacePerson, online: HomePerson | undefined):
         availability: online?.availability,
         woka: person.woka,
         friend: person.friend,
+        known: person.known,
         reachable: person.reachable,
+        invitable: person.invitable,
     };
 }
 
@@ -123,7 +133,9 @@ export function peopleAround({ me, byRoom, live, friends }: HomePeopleContext): 
             availability: before.availability ?? person.availability,
             online: before.online || person.online,
             friend: before.friend || person.friend,
+            known: before.known || person.known,
             reachable: before.reachable || person.reachable,
+            invitable: before.invitable || person.invitable,
             place: before.place
                 ? { ...before.place, universe: before.place.universe ?? person.place?.universe }
                 : person.place,
@@ -134,15 +146,18 @@ export function peopleAround({ me, byRoom, live, friends }: HomePeopleContext): 
     const worldUsers = [...(byRoom?.entries() ?? [])].flatMap(([url, room]) =>
         room.users.filter((user) => !user.isBot).map((user) => ({ user, url, roomName: room.roomName }))
     );
+    const said = new Map(live.places.flatMap(({ people }) => people).map((person) => [person.uuid, person]));
     const iBelong = worldUsers.some(({ user }) => user.uuid === me && user.isMember);
     for (const { user, url, roomName } of worldUsers) {
         if (user.uuid === undefined) continue;
-        const reachable = !ruled || (iBelong && user.isMember === true);
+        const mine = !ruled || user.sharesUniverse === true || (iBelong && user.isMember === true);
         // Members who are away are listed too, in no room. Strangers among them are nobody's business.
-        if (url === undefined && !reachable) continue;
+        if (url === undefined && !mine) continue;
+        // Orbit's own word comes first: in a very big universe its members ask each other too.
+        const { known: together, reachable, invitable } = said.get(user.uuid) ?? allowed(mine);
         // Online with the chats alone, one is in no room either.
         const place = url ? { url, name: roomName ?? "" } : undefined;
-        add({ ...fromWorld(user, reachable), online: url !== undefined, place });
+        add({ ...fromWorld(user), known: together, reachable, invitable, online: url !== undefined, place });
     }
     for (const place of live.places) for (const person of place.people) add(fromLive(person, place));
     const list = friends.status === "signedOut" ? undefined : friends.list;
@@ -150,7 +165,7 @@ export function peopleAround({ me, byRoom, live, friends }: HomePeopleContext): 
     // Who you blocked is in no list of the home.
     for (const blocked of list?.blocked ?? []) known.delete(blocked.uuid);
 
-    const rank = (person: HomePerson) => (person.friend ? 0 : person.reachable ? 1 : 2);
+    const rank = (person: HomePerson) => (person.friend ? 0 : person.known ? 1 : 2);
     const all = [...known.values()].sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
     return {
         online: all.filter((person) => person.online),
@@ -158,7 +173,7 @@ export function peopleAround({ me, byRoom, live, friends }: HomePeopleContext): 
     };
 }
 
-function fromWorld(user: ChatUser, reachable: boolean): Omit<HomePerson, "online" | "place"> {
+function fromWorld(user: ChatUser): Omit<HomePerson, "online" | "place" | keyof ReturnType<typeof allowed>> {
     return {
         uuid: user.uuid ?? "",
         name: user.username ?? "",
@@ -169,7 +184,6 @@ function fromWorld(user: ChatUser, reachable: boolean): Omit<HomePerson, "online
         color: user.color,
         availability: user.availabilityStatus,
         friend: false,
-        reachable,
     };
 }
 
@@ -182,6 +196,11 @@ export const homePeopleStore: Readable<HomePeople> = derived(
             live: $live,
             friends: $friends,
         })
+);
+
+/** The people online whom one knows. A stranger is in no list: one finds them by name, or in the room they are both in. */
+export const knownOnlineStore: Readable<HomePerson[]> = derived(homePeopleStore, ({ online }) =>
+    online.filter((person) => person.known)
 );
 
 /** Who of them has a name with a word that starts so. */

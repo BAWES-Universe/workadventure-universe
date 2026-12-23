@@ -12,6 +12,8 @@
     import { LL } from "../../../i18n/i18n-svelte";
     import { gameManager } from "../../Phaser/Game/GameManager";
     import { openDirectChatRoom } from "../../Chat/Utils";
+    import { homeNavShownStore } from "../../Home/HomePanelStore";
+    import { writeToMet } from "../../Home/WriteToMet";
     import { isHttpUrl } from "../../Utils/SafeUrl";
     import { botApiService } from "../../external-modules/bots/services/BotApiService";
     import chat from "../images/chat.png";
@@ -66,7 +68,8 @@
 
     function openChat() {
         if (!selectPlayerChatID) return;
-        openDirectChatRoom(selectPlayerChatID).catch((error) => console.error(error));
+        if (get(homeNavShownStore)) writeToMet(selectPlayerChatID);
+        else openDirectChatRoom(selectPlayerChatID).catch((error) => console.error(error));
         closeCard();
     }
 

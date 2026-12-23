@@ -35,6 +35,8 @@ const chatRequests = z.object({
     asked: z.array(named.extend({ text: z.string(), at: z.string(), woka: z.array(z.string()).catch([]) })),
     /** Yours that were just accepted: your message goes out as the first of the chat. */
     accepted: z.array(named.extend({ chatId: z.string() })).catch([]),
+    /** How long the one message may be. Super admins set it. */
+    longest: z.number().catch(300),
 });
 export type ChatRequests = z.infer<typeof chatRequests>;
 const delivery = z.object({ chatId: z.string(), text: z.string() });
@@ -51,10 +53,12 @@ export interface ContactRequest {
     at: string;
 }
 
-const NONE: ChatRequests = { incoming: [], asked: [], accepted: [] };
+const NONE: ChatRequests = { incoming: [], asked: [], accepted: [], longest: 300 };
 const chats = writable<ChatRequests>(NONE);
 /** Answered on this device, and hidden at once: the server's list follows. */
 const answered = writable<ReadonlySet<string>>(new Set());
+
+export const longestQuestionStore: Readable<number> = derived(chats, ({ longest }) => longest);
 
 export interface AskedPerson {
     id: string;
@@ -76,7 +80,8 @@ export const askedToChatStore: Readable<ReadonlyMap<string, AskedPerson>> = deri
 );
 
 function stranger(from: Pick<FriendRequest, "uuid" | "name">, woka: string[]): HomePerson {
-    return { uuid: from.uuid, name: from.name, woka, online: false, friend: false, reachable: false };
+    const unknown = { online: false, friend: false, known: false, reachable: false, invitable: false };
+    return { uuid: from.uuid, name: from.name, woka, ...unknown };
 }
 
 /** Everyone who waits for an answer, the newest first. Someone who wants both has two. */
@@ -165,10 +170,12 @@ async function sendFirstMessage(id: string, chatId: string): Promise<void> {
     }
 }
 
-const REFUSALS = {
-    not_accepting_requests: "notAccepting",
-    too_many_open_requests: "tooMany",
-} as const;
+const REFUSALS = new Map<unknown, "notAccepting" | "tooMany" | "noLinks" | "tooLong">([
+    ["not_accepting_requests", "notAccepting"],
+    ["too_many_open_requests", "tooMany"],
+    ["no_links", "noLinks"],
+    ["text_too_long", "tooLong"],
+]);
 
 /** Sends the one message someone you don't know can get. Says whether it went. */
 export async function askToChat(person: HomePerson, text: string): Promise<boolean> {
@@ -184,8 +191,7 @@ export async function askToChat(person: HomePerson, text: string): Promise<boole
             if (code === "asked_you") homeSheetStore.open({ kind: "requests" });
             return code === "already_asked";
         }
-        const known =
-            code === "not_accepting_requests" || code === "too_many_open_requests" ? REFUSALS[code] : undefined;
+        const known = REFUSALS.get(code);
         homeToastStore.show(known ? words.ask[known]({ name: person.name }) : words.people.failed());
         return false;
     }

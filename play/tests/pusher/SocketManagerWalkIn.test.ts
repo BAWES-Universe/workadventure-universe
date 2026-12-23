@@ -111,7 +111,8 @@ describe("who someone looking in sees", () => {
                 userUuid: `uuid-${userId}`,
                 name: `Person ${userId}`,
                 position: { x, y: 0, moving: false, direction: PositionMessage_Direction.DOWN },
-                shareRoom,
+                // Without Orbit nobody chooses
+                sharing: shareRoom ? { shareRoom, universes: [`home-${userId}`], hiddenFrom: [] } : undefined,
             })
         );
 
@@ -179,6 +180,21 @@ describe("who someone looking in sees", () => {
         expect(sent).toHaveLength(2);
     });
 
+    it("goes by a choice they change while they are looked at", () => {
+        const { socket, sent } = viewer(true);
+        const socketManager = new SocketManager(mock<SpaceConnection>());
+        const changes = (userId: number, shareRoom: string) => {
+            sent.length = 0;
+            socketManager.onSharingChanged(person(userId, shareRoom), socket);
+            return sent.map((message) => message?.$case);
+        };
+        socketManager.onUserEnters(person(1, "everyone"), socket);
+        expect(changes(1, "everyone")).toEqual([]);
+        expect(changes(1, "members")).toEqual(["userLeftMessage"]);
+        expect(changes(1, "nobody")).toEqual([]);
+        expect(changes(1, "everyone")).toEqual(["userJoinedMessage"]);
+    });
+
     it("holds the words above people's heads until they walk in, and then shows the ones still there", () => {
         const { socket, sent } = viewer(true);
         const socketManager = new SocketManager(mock<SpaceConnection>());
@@ -227,11 +243,21 @@ describe("who someone looking in sees", () => {
     });
 
     it("shows a friend who shares their room with friends, not one who shares it with nobody", () => {
-        const looker = { lookingIn: true, userUuid: "alice", friendUuids: new Set(["uuid-3", "uuid-4"]) };
+        const looker = {
+            lookingIn: true,
+            roomId: ROOM,
+            userUuid: "alice",
+            friendUuids: new Set(["uuid-3", "uuid-4"]),
+            sharing: { shareRoom: "everyone", universes: ["home-6", "home-7"], hiddenFrom: ["uuid-7"] },
+        };
         expect(person(3, "friends").mayBeSeenBy(looker)).toBe(true);
         expect(person(4, "nobody").mayBeSeenBy(looker)).toBe(false);
         expect(person(5, "friends").mayBeSeenBy(looker)).toBe(false);
         // Until the friends are known, nobody is shown who may turn out not to be one
         expect(person(3, "friends").mayBeSeenBy({ ...looker, friendUuids: undefined })).toBe(false);
+        // Someone from a universe of theirs, not a stranger, and nobody they blocked
+        expect(person(6, "members").mayBeSeenBy(looker)).toBe(true);
+        expect(person(8, "members").mayBeSeenBy(looker)).toBe(false);
+        expect(person(7, "everyone").mayBeSeenBy(looker)).toBe(false);
     });
 });

@@ -58,12 +58,20 @@ const placeWorld = named.extend({
     peakHourUtc: numbers.shape.peakHourUtc,
     rooms: z.array(placeRoom),
 });
+/** What one may do about someone, as Orbit says it (lib/contact.ts there). */
+export const rights = {
+    /** A friend, or someone in a universe with you. */
+    known: z.boolean().catch(false),
+    /** You may write to them without asking first. */
+    reachable: z.boolean().catch(false),
+    /** You may ask them over. */
+    invitable: z.boolean().catch(false),
+};
 const placePerson = named.extend({
     uuid: z.string(),
     woka: z.array(z.string()).catch([]),
     friend: z.boolean().catch(false),
-    /** You may write to them without asking first: a friend, or someone you share a universe with. */
-    reachable: z.boolean().catch(false),
+    ...rights,
     /** Where to write to them. Orbit says it of the ones you may write to. */
     chatId: z.string().optional(),
 });

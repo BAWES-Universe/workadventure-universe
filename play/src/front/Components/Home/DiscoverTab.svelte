@@ -9,10 +9,10 @@
     import { userIsConnected } from "../../Stores/MenuStore";
     import RoomCard from "./RoomCard.svelte";
     import SheetAction from "./SheetAction.svelte";
-    import TeamShelf from "./TeamShelf.svelte";
+    import UniverseLibraries from "./UniverseLibraries.svelte";
     import { IconRobot } from "@wa-icons";
 
-    /** What others made and shared, in one page: games, apps, templates to make a Brick from, and what your teams share. */
+    /** What others made and shared, in one page: games, apps, templates to make a Brick from, and the way to your universes. */
 
     // Something in particular was asked for from elsewhere ("See it in Discover").
     let focus: { artifactId?: string; maker?: string } | undefined;
@@ -33,7 +33,7 @@
 <!-- "list": what Discover scrolls back to where it was. -->
 <div class="uh-scroll list discover-tab" data-testid="discoverTab">
     <Discover visible {focus}>
-        <div slot="first" class="teams">
+        <div slot="first" class="wide">
             {#if rooms.length > 0}
                 <section aria-label={$LL.home.discover.rooms()} data-testid="discoverRooms">
                     <div class="uh-sh">
@@ -49,7 +49,7 @@
                 </section>
             {/if}
         </div>
-        <div slot="teams" class="teams"><TeamShelf /></div>
+        <div slot="libraries" class="wide"><UniverseLibraries /></div>
     </Discover>
     <div class="more uh-box">
         {#if $userIsConnected}
@@ -73,7 +73,7 @@
         gap: 0;
         padding: 0 16px;
     }
-    .teams {
+    .wide {
         margin: 0 -16px;
     }
     .discover-tab :global(.gallery .rail),

@@ -5,6 +5,7 @@ import type {
     CharacterTextureMessage,
     CompanionTextureMessage,
     PusherToBackMessage,
+    RoomSharing,
     SayMessage,
     ServerToClientMessage,
     SetPlayerDetailsMessage,
@@ -79,8 +80,8 @@ export class User implements Movable, CustomJsonReplacerInterface {
         private sayMessage?: SayMessage,
         permissions?: string,
         private _lookingIn = false,
-        /** Who may see from outside which room they are in: "friends" or "nobody"; anything else is everyone. */
-        public readonly shareRoom = ""
+        /** Who may be told from outside which room they are in: the pusher that tells them decides by it. */
+        public sharing?: RoomSharing
     ) {
         this.permissions = permissionsFrom(permissions, tags);
         this.listenedZones = new Set<Zone>();
@@ -116,7 +117,7 @@ export class User implements Movable, CustomJsonReplacerInterface {
         sayMessage?: SayMessage,
         permissions?: string,
         lookingIn?: boolean,
-        shareRoom?: string
+        sharing?: RoomSharing
     ): Promise<User> {
         const playersVariablesRepository = await getPlayersVariablesRepository();
         const variables = new PlayerVariables(uuid, roomUrl, roomGroup, playersVariablesRepository, isLogged);
@@ -147,7 +148,7 @@ export class User implements Movable, CustomJsonReplacerInterface {
             sayMessage,
             permissions,
             lookingIn,
-            shareRoom
+            sharing
         );
     }
 
@@ -344,6 +345,7 @@ export class User implements Movable, CustomJsonReplacerInterface {
             this.outlineColor = details.outlineColor;
         }
         this.voiceIndicatorShown = details.showVoiceIndicator;
+        this.sharing = details.sharing ?? this.sharing;
 
         const availabilityStatus = details.availabilityStatus;
         if (availabilityStatus && availabilityStatus !== this.availabilityStatus) {

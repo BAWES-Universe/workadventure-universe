@@ -137,6 +137,8 @@ export class Space implements CustomJsonReplacerInterface, ICommunicationSpace {
 
             const updateValues = applyFieldMask(spaceUser, updateMask);
             merge(user, updateValues);
+            // Merging never shortens a list: someone unblocked would stay blocked.
+            if (updateMask.includes("sharing")) user.sharing = spaceUser.sharing;
 
             const newFilter = this.isListed(user);
             const newStreaming = this.filterOneUser(user);

@@ -2,9 +2,10 @@ import type { Readable } from "svelte/store";
 import { writable } from "svelte/store";
 
 /**
- * Looking in: the player sees a room live, with its chat and the people in it, without being in it. Nobody sees them,
- * no conversation starts and their camera and microphone stay off, until they press Walk in. Leave brings them back to
- * looking in.
+ * Looking in: the player sees a room live, who is in it, and hears who broadcasts, without being in it. The people in it
+ * are told that someone looks in, never who. Its chat, the talk of whoever stands near and the words over their heads come
+ * with walking in. No conversation starts and their camera and microphone stay off, until they press Walk in. Leave
+ * brings them back to looking in.
  *
  * False unless something asks for it (see HomeStart): whoever arrives the usual way is in the room at once, as ever.
  */

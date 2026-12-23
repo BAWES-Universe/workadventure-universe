@@ -36,6 +36,11 @@ describe("withRoomOnScreen", () => {
         expect(withRoomOnScreen([], here, false)).toMatchObject([{ name: "hall", count: 1, you: true }]);
     });
 
+    it("counts for someone who looks in whoever Orbit counts there, listed or not", () => {
+        const here = { roomUrl: url("hall"), roomName: "hall", here: { count: 1, people: 1, bots: 0, faces: [] } };
+        expect(withRoomOnScreen([place("hall", 3)], here, true)).toMatchObject([{ name: "hall", count: 3 }]);
+    });
+
     it("leaves out places with nobody in them", () => {
         const nowhere = { roomUrl: undefined, roomName: undefined, here: undefined };
         expect(withRoomOnScreen([place("hall", 0), place("shed", 1)], nowhere, true).map(({ name }) => name)).toEqual([

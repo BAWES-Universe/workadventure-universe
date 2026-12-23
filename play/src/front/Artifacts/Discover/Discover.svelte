@@ -246,7 +246,7 @@
                 {/each}
             </div>
         {/if}
-        {#if home(query)}<slot name="teams" />{/if}
+        {#if home(query)}<slot name="libraries" />{/if}
         {#if page.items.length}
             {#if home(query)}
                 <div class="title">

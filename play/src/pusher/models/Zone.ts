@@ -10,6 +10,7 @@ import type {
     PlayerDetailsUpdatedMessage,
     PointMessage,
     PositionMessage,
+    RoomSharing,
     SayMessage,
     SetPlayerDetailsMessage,
     UserJoinedMessage,
@@ -20,7 +21,8 @@ import type {
 } from "@workadventure/messages";
 import { AvailabilityStatus } from "@workadventure/messages";
 import type { Socket } from "../services/SocketManager";
-import { mayBeSeenBy } from "./SeenFromOutside";
+import type { Viewer } from "./SeenFromOutside";
+import { seenFromOutside } from "./SeenFromOutside";
 
 export interface ZoneEventListener {
     onUserEnters(user: UserDescriptor, listener: Socket): void;
@@ -33,6 +35,8 @@ export interface ZoneEventListener {
     onEmote(emoteMessage: EmoteEventMessage, listener: Socket): void;
     onError(errorMessage: ErrorMessage, listener: Socket): void;
     onPlayerDetailsUpdated(playerDetailsUpdatedMessage: PlayerDetailsUpdatedMessage, listener: Socket): void;
+    /** They changed who may be told where they are: they appear for this listener, or are gone. */
+    onSharingChanged(user: UserDescriptor, listener: Socket): void;
 }
 
 export class UserDescriptor {
@@ -49,7 +53,7 @@ export class UserDescriptor {
         private outlineColor?: number,
         private chatID?: string,
         private sayMessage?: SayMessage,
-        private shareRoom = ""
+        private sharing?: RoomSharing
     ) {
         if (!Number.isInteger(this.userId)) {
             throw new Error("UserDescriptor.userId is not an integer: " + this.userId);
@@ -74,12 +78,14 @@ export class UserDescriptor {
             message.hasOutline ? message.outlineColor : undefined,
             message.chatID,
             message.sayMessage,
-            message.shareRoom
+            message.sharing
         );
     }
 
-    public mayBeSeenBy(viewer: Parameters<typeof mayBeSeenBy>[1]): boolean {
-        return mayBeSeenBy({ uuid: this.userUuid, shareRoom: this.shareRoom }, viewer);
+    /** Whether this viewer, who has the room on screen, may see them in it. */
+    public mayBeSeenBy(viewer: Viewer): boolean {
+        const person = { uuid: this.userUuid, playUri: viewer.roomId, sharing: this.sharing };
+        return seenFromOutside(person, viewer) === "placed";
     }
 
     public update(userMovedMessage: UserMovedMessage): void {
@@ -91,6 +97,7 @@ export class UserDescriptor {
     }
 
     public updateDetails(playerDetails: SetPlayerDetailsMessage): void {
+        this.sharing = playerDetails.sharing ?? this.sharing;
         if (playerDetails.removeOutlineColor) {
             this.outlineColor = undefined;
         } else {
@@ -298,6 +305,14 @@ export class Zone {
         }
 
         userDescriptor.updateDetails(details);
+        if (details.sharing) {
+            for (const listener of this.listeners) {
+                if (listener.getUserData().userId !== userId) {
+                    this.socketListener.onSharingChanged(userDescriptor, listener);
+                }
+            }
+            return;
+        }
         this.notifyPlayerDetailsUpdated(message);
     }
 

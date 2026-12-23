@@ -14,7 +14,9 @@ import { applyFieldMask } from "protobuf-fieldmask";
 import { z } from "zod";
 import { Deferred } from "ts-deferred";
 import type { Socket } from "../services/SocketManager";
-import { mayBeSeenBy } from "./SeenFromOutside";
+import { WORLD_SPACE_NAME } from "../services/SpaceJoinPolicy";
+import type { SeenAs } from "./SeenFromOutside";
+import { seenFromOutside, shareAUniverse } from "./SeenFromOutside";
 import { forgetSpeakInvitation, recordSpeakInvitation } from "./MegaphoneRights";
 import type { EventProcessor } from "./EventProcessor";
 import type { SpaceUserExtended, Space, PartialSpaceUser } from "./Space";
@@ -71,7 +73,7 @@ export interface SpaceToFrontDispatcherInterface {
     notifyMe(watcher: Socket, subMessage: SubMessage): void;
     notifyMeAddUser(watcher: Socket, user: SpaceUserExtended): void;
     notifyMeInit(watcher: Socket): Promise<void>;
-    /** Someone who only looked in walked in, or their friends are known now: tells them the rooms they may see now. */
+    /** Someone who only looked in walked in, or their friends are known now: tells them of the people they may see now. */
     showPlacesNowSeen(watcher: Socket): void;
     /**
      * Notify all watchers in this space. Notification is done only to watchers.
@@ -85,6 +87,8 @@ export interface SpaceToFrontDispatcherInterface {
 
 export class SpaceToFrontDispatcher implements SpaceToFrontDispatcherInterface {
     private initDeferred = new Deferred<void>();
+    /** In the people list of the world: who each watcher is not told of, by the person's space user id. */
+    private readonly unseen = new WeakMap<Socket, Set<string>>();
 
     constructor(private readonly _space: Space, private readonly eventProcessor: EventProcessor) {}
     handleMessage(message: BackToPusherSpaceMessage): void {
@@ -242,6 +246,8 @@ export class SpaceToFrontDispatcher implements SpaceToFrontDispatcherInterface {
         const updateValues = applyFieldMask(spaceUser, updateMask);
 
         merge(user, updateValues);
+        // Merging never shortens a list: someone unblocked would stay blocked.
+        if (updateMask.includes("sharing")) user.sharing = spaceUser.sharing;
 
         if (spaceUser.name) user.lowercaseName = spaceUser.name.toLowerCase();
         debug(`${this._space.name} : user updated ${spaceUser.spaceUserId}`);
@@ -338,57 +344,114 @@ export class SpaceToFrontDispatcher implements SpaceToFrontDispatcherInterface {
     }
 
     public notifyMe(watcher: Socket, subMessage: SubMessage) {
-        watcher.getUserData().emitInBatch(this.asSeenBy(watcher, subMessage));
+        const seen = this.asSeenBy(watcher, subMessage);
+        if (seen) watcher.getUserData().emitInBatch(seen);
     }
 
-    /** What this watcher is told about the people here: without the room of anyone who does not share it with them. */
-    private asSeenBy(watcher: Socket, { message }: SubMessage): SubMessage {
+    /**
+     * What this watcher is told about the people here: without the room of anyone who does not share it with them, and in
+     * the world's own list nothing at all of people who are only a number to them. Undefined when there is nothing to tell.
+     */
+    private asSeenBy(watcher: Socket, { message }: SubMessage): SubMessage | undefined {
+        const { localName: spaceName } = this._space;
         switch (message?.$case) {
             case "initSpaceUsersMessage": {
-                const { spaceName, users } = message.initSpaceUsersMessage;
+                const { users } = message.initSpaceUsersMessage;
+                const unseen = users.filter((user) => this.seenAs(watcher, user) === "unseen");
+                this.unseen.set(watcher, new Set(unseen.map(({ spaceUserId }) => spaceUserId)));
+                const told = users
+                    .filter((user) => !unseen.includes(user))
+                    .map((user) => this.personFor(watcher, user));
                 return {
-                    message: {
-                        $case: "initSpaceUsersMessage",
-                        initSpaceUsersMessage: { spaceName, users: users.map((user) => this.personFor(watcher, user)) },
-                    },
+                    message: { $case: "initSpaceUsersMessage", initSpaceUsersMessage: { spaceName, users: told } },
                 };
             }
             case "addSpaceUserMessage": {
-                const { spaceName, user } = message.addSpaceUserMessage;
-                return {
-                    message: {
-                        $case: "addSpaceUserMessage",
-                        addSpaceUserMessage: { spaceName, user: user && this.personFor(watcher, user) },
-                    },
-                };
+                const { user } = message.addSpaceUserMessage;
+                if (!user) break;
+                if (this.seenAs(watcher, user) === "unseen") {
+                    this.unseenBy(watcher).add(user.spaceUserId);
+                    return undefined;
+                }
+                this.unseenBy(watcher).delete(user.spaceUserId);
+                return this.addedFor(watcher, user);
             }
             case "updateSpaceUserMessage": {
-                const { spaceName, user, updateMask } = message.updateSpaceUserMessage;
+                const { user, updateMask } = message.updateSpaceUserMessage;
                 const known = user && this._space.users.get(user.spaceUserId);
-                if (!user || !known || !updateMask?.some((field) => field === "playUri" || field === "roomName")) break;
+                if (!known) break;
+                const unseen = this.unseenBy(watcher);
+                if (this.seenAs(watcher, known) === "unseen") {
+                    if (unseen.has(known.spaceUserId)) return undefined;
+                    unseen.add(known.spaceUserId);
+                    return {
+                        message: {
+                            $case: "removeSpaceUserMessage",
+                            removeSpaceUserMessage: { spaceName, spaceUserId: known.spaceUserId },
+                        },
+                    };
+                }
+                if (unseen.delete(known.spaceUserId)) return this.addedFor(watcher, known);
+                // Who may be told their room changed: so may the room be, for this watcher.
+                const fields = (updateMask ?? []).flatMap((field) =>
+                    field === "sharing" ? ["playUri", "roomName"] : field
+                );
+                if (!fields.includes("playUri") && !fields.includes("roomName")) break;
                 const { playUri, roomName } = this.personFor(watcher, known);
                 return {
                     message: {
                         $case: "updateSpaceUserMessage",
-                        updateSpaceUserMessage: { spaceName, user: { ...user, playUri, roomName }, updateMask },
+                        updateSpaceUserMessage: {
+                            spaceName,
+                            user: { ...user, playUri, roomName, sharing: undefined },
+                            updateMask: fields,
+                        },
                     },
                 };
+            }
+            case "removeSpaceUserMessage": {
+                if (this.unseenBy(watcher).delete(message.removeSpaceUserMessage.spaceUserId)) return undefined;
             }
         }
         return { message };
     }
 
+    private unseenBy(watcher: Socket): Set<string> {
+        let unseen = this.unseen.get(watcher);
+        if (!unseen) {
+            unseen = new Set();
+            this.unseen.set(watcher, unseen);
+        }
+        return unseen;
+    }
+
+    /** In a conversation or in front of a stage, whoever is there is seen: only the room they are in may be left out. */
+    private seenAs(watcher: Socket, user: SpaceUser): SeenAs {
+        const seen = seenFromOutside(
+            { uuid: user.uuid, playUri: user.playUri, sharing: user.sharing },
+            watcher.getUserData()
+        );
+        return seen === "unseen" && this._space.localName !== WORLD_SPACE_NAME ? "online" : seen;
+    }
+
     private personFor(watcher: Socket, user: SpaceUser): SpaceUser {
-        if (user.shareRoom === undefined) return user;
-        const person = { ...user, shareRoom: undefined };
-        return mayBeSeenBy({ uuid: user.uuid, shareRoom: user.shareRoom }, watcher.getUserData())
-            ? person
-            : { ...person, playUri: "", roomName: undefined };
+        const place = this.seenAs(watcher, user) === "placed" ? {} : { playUri: "", roomName: undefined };
+        const sharesUniverse = shareAUniverse(user.sharing, watcher.getUserData().sharing) || undefined;
+        return { ...user, ...place, sharing: undefined, sharesUniverse };
+    }
+
+    private addedFor(watcher: Socket, user: SpaceUser): SubMessage {
+        return {
+            message: {
+                $case: "addSpaceUserMessage",
+                addSpaceUserMessage: { spaceName: this._space.localName, user: this.personFor(watcher, user) },
+            },
+        };
     }
 
     public showPlacesNowSeen(watcher: Socket) {
-        for (const { spaceUserId, uuid, shareRoom, playUri, roomName } of this._space.users.values()) {
-            if (shareRoom === undefined || !mayBeSeenBy({ uuid, shareRoom }, watcher.getUserData())) continue;
+        for (const { spaceUserId, sharing, playUri, roomName } of this._space.users.values()) {
+            if (sharing === undefined) continue;
             this.notifyMe(watcher, {
                 message: {
                     $case: "updateSpaceUserMessage",

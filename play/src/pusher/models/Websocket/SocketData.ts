@@ -10,6 +10,7 @@ import type {
     CompanionTextureMessage,
     RoleLabel,
     BatchMessage,
+    RoomSharing,
     SayMessage,
     SubMessage,
 } from "@workadventure/messages";
@@ -67,8 +68,8 @@ export type SocketData = {
     lookingIn?: boolean;
     /** Tells Orbit about the visit of a player who only looked in so far, once they walk in */
     recordVisit?: () => Promise<unknown>;
-    /** Who may see from outside which room they are in: "friends" or "nobody"; anything else is everyone */
-    shareRoom?: string;
+    /** Who may be told from outside which room they are in, and whom they know. Undefined without Orbit: everyone */
+    sharing?: RoomSharing;
     /** This player's friends, once their list is loaded (see FriendsPresence.watch) */
     friendUuids?: ReadonlySet<string>;
     /** While they look in: the people in view who chose not to be seen from outside. They appear when this player walks in. */

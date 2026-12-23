@@ -56,7 +56,7 @@
             title: words.more(),
             run: () => homeSheetStore.open({ kind: "personMore", person: now }),
         };
-        const visit: Action = now.reachable
+        const visit: Action = now.known
             ? { key: "go", icon: IconWalk, title: words.goThere(), run: () => goTo(now) }
             : { key: "go", icon: IconDoorEnter, title: words.visit(), run: () => goTo(now) };
         const accept = () => void acceptFriend(now);
@@ -71,8 +71,8 @@
                 { key: "unblock", icon: IconLockOpen, title: words.unblock(), run: () => void unblockPerson(now) },
             ];
         } else if (now.reachable) {
-            offered = [{ key: "message", icon: IconMessage, title: words.message(), run: () => writeTo(now) }];
-            if (now.online && $invitesEnabledStore) {
+            offered = [{ key: "message", icon: IconMessage, title: words.message(), run: () => void writeTo(now) }];
+            if (now.online && now.invitable && $invitesEnabledStore) {
                 offered.push({
                     key: "invite",
                     icon: IconBellRinging,
@@ -88,7 +88,7 @@
                 key: "ask",
                 icon: asked ? IconHourglass : IconMessage,
                 title: asked ? words.askedToChat() : words.askToChat(),
-                run: () => writeTo(now),
+                run: () => void writeTo(now),
             });
         }
         if (!blocked) offered.push(more);
@@ -106,8 +106,10 @@
             ? words.blockedOne()
             : now.friend
             ? words.friend()
-            : now.reachable
+            : now.known
             ? words.sharedUniverse()
+            : now.reachable
+            ? words.writing()
             : words.stranger()}
     </p>
     <div class="uh-stat">

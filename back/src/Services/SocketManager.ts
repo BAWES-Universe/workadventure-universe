@@ -426,7 +426,7 @@ export class SocketManager {
             characterTextures: user.characterTextures,
             position: ProtobufUtils.toPositionMessage(user.getPosition()),
             chatID: user.chatID,
-            shareRoom: user.shareRoom,
+            sharing: user.sharing,
         };
         if (fromZone) {
             userJoinedZoneMessage.fromZone = SocketManager.toProtoZone(fromZone);

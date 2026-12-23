@@ -29,9 +29,9 @@
         const about: LivePlace = live ?? { url: place.url, name: place.name, people: [], count: 1 };
         homeSheetStore.set({ kind: "peek", place: about });
     }
-    /** Someone you may write to is walked up to; anyone else's room is only gone into. */
+    /** Someone you know is walked up to; anyone else's room is only gone into. */
     function walkIn() {
-        if (person.reachable) goTo(person);
+        if (person.known) goTo(person);
         else if (place) goToRoom(place.url, true, place.name);
     }
 </script>

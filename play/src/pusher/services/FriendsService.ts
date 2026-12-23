@@ -92,6 +92,8 @@ export const OrbitFriendSettings = z.object({
     friendRequestsFrom: z.string(),
     findableByName: z.boolean(),
     friendsSeeLocation: z.boolean(),
+    /** Who may see which room they are in. Missing from an Orbit that does not say yet. */
+    shareRoom: z.string().optional(),
 });
 export type OrbitFriendSettings = z.infer<typeof OrbitFriendSettings>;
 
@@ -113,6 +115,8 @@ export const OrbitFriendRelationship = z.object({
     relationship: z.string(),
     // Both are members of one world. Missing from an Orbit that does not say yet.
     sharedWorld: z.boolean().optional(),
+    // They may ask each other over: friends, and members of one universe. Missing from an Orbit that does not say yet.
+    mayInvite: z.boolean().optional(),
     target: z.object({
         ringFrom: z.string(),
         friendsSeeLocation: z.boolean(),

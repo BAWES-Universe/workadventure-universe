@@ -54,7 +54,7 @@
                     type="button"
                     class="uh-ib g"
                     aria-label={$LL.home.people.about({ name: person.name })}
-                    on:click={() => homeSheetStore.open({ kind: "personMore", person })}
+                    on:click={() => homeSheetStore.open({ kind: "personMore", person, said: text })}
                 >
                     <IconDots font-size="20" />
                 </button>

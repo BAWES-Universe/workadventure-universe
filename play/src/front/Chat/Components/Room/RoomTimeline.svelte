@@ -77,6 +77,7 @@
     import Avatar from "../Avatar.svelte";
     import { MatrixChatRoom } from "../../Connection/Matrix/MatrixChatRoom";
     import { openProfileRoomIdStore } from "../../Stores/PartnerProfileStore";
+    import { invitesEnabledStore } from "../../Stores/RingStore";
     import {
         openArtifactsListStore,
         openRoomDetailsIdStore,
@@ -1643,7 +1644,7 @@
                         </svelte:element>
                     {/if}
                 </div>
-                {#if onlinePartner?.reachable}
+                {#if onlinePartner?.invitable && $invitesEnabledStore}
                     <button
                         type="button"
                         class="uh-ib"

@@ -24,6 +24,7 @@ import type {
     FriendsUpdateMessage,
     RingQuery,
     RingReplyQuery,
+    RoomSharing,
     GetMemberAnswer,
     GetMemberQuery,
     JoinRoomMessage,
@@ -58,6 +59,7 @@ import {
     ServerToClientMessage,
     SetPlayerDetailsMessage as SetPlayerDetailsMessageTsProto,
 } from "@workadventure/messages";
+import { isEqual } from "lodash";
 import * as Sentry from "@sentry/node";
 import type { WebSocket } from "uWebSockets.js";
 import { AbortError } from "@workadventure/shared-utils/src/Abort/AbortError";
@@ -146,7 +148,6 @@ export class SocketManager implements ZoneEventListener {
         socketsOf: (userUuid) => this.friendsPresence.reachableSocketsOf(userUuid),
         statusOf: (userUuid) => this.friendsPresence.reachableStatusOf(userUuid),
         getRelationship: (userUuid, targetUuid) => friendsService.getRelationship(userUuid, targetUuid),
-        getSettings: (userUuid) => friendsService.getSettings(userUuid),
         lookupPlace: (playUri) => this.friendsPresence.placeOf(playUri),
     });
     private readonly friendActionLimiter = new PerSocketRateLimiter<Socket>(20, 60_000);
@@ -318,7 +319,7 @@ export class SocketManager implements ZoneEventListener {
                 lastCommandId: socketData.lastCommandId ?? "", // TODO: turn this into an optional field
                 chatID: socketData.chatID,
                 lookingIn: socketData.lookingIn === true,
-                shareRoom: socketData.shareRoom ?? "",
+                sharing: socketData.sharing,
             };
 
             debug("Calling joinRoom '" + socketData.roomId + "'");
@@ -1047,6 +1048,34 @@ export class SocketManager implements ZoneEventListener {
         return true;
     }
 
+    onSharingChanged(user: UserDescriptor, listener: Socket): void {
+        const { hiddenPeople } = listener.getUserData();
+        if (hiddenPeople?.has(user.userId)) {
+            if (user.mayBeSeenBy(listener.getUserData())) {
+                hiddenPeople.delete(user.userId);
+                this.onUserEnters(user, listener);
+            }
+        } else if (!user.mayBeSeenBy(listener.getUserData())) {
+            this.onUserLeaves(user.userId, listener);
+            this.keptHidden(user, listener);
+        }
+    }
+
+    /** They changed who may be told where they are, or blocked someone: every room and list they are in goes by it at once. */
+    private changeSharing(userUuid: string, change: (sharing: RoomSharing) => RoomSharing): void {
+        for (const socket of this.friendsPresence.socketsOf(userUuid)) {
+            const socketData = socket.getUserData();
+            if (!socketData.sharing) continue;
+            const sharing = change(socketData.sharing);
+            if (isEqual(sharing, socketData.sharing)) continue;
+            socketData.sharing = sharing;
+            this.handleSetPlayerDetails(socket, SetPlayerDetailsMessageTsProto.fromPartial({ sharing })).catch((e) => {
+                console.error("Could not tell the rooms who may see this player", e);
+                Sentry.captureException(e);
+            });
+        }
+    }
+
     /** What people say above their heads is said to the room: someone who only looks in reads it once they walk in. */
     private keptUnheard(userId: number, words: SayMessage, listener: Socket): boolean {
         const socketData = listener.getUserData();
@@ -1702,6 +1731,12 @@ export class SocketManager implements ZoneEventListener {
             if (action === "remove" || action === "block") {
                 this.friendsPresence.unlink(userUuid, targetUuid);
             }
+            if (action === "block" || action === "unblock") {
+                this.changeSharing(userUuid, (sharing) => {
+                    const others = sharing.hiddenFrom.filter((uuid) => uuid !== targetUuid);
+                    return { ...sharing, hiddenFrom: action === "block" ? [...others, targetUuid] : others };
+                });
+            }
             if (targetUuid !== userUuid) {
                 const toTell = [
                     ...this.friendsPresence.socketsOf(targetUuid),
@@ -1761,19 +1796,25 @@ export class SocketManager implements ZoneEventListener {
         try {
             let settings: OrbitFriendSettings;
             if (query.update) {
-                const { ringFrom, friendRequestsFrom, findableByName, friendsSeeLocation } = query.update;
+                const { ringFrom, friendRequestsFrom, findableByName, friendsSeeLocation, shareRoom } = query.update;
                 // Fields left undefined are not in the JSON body, so Orbit keeps them as they are.
                 settings = await friendsService.updateSettings(userUuid, {
                     ringFrom,
                     friendRequestsFrom,
                     findableByName,
                     friendsSeeLocation,
+                    shareRoom,
                 });
-                if (friendsSeeLocation !== undefined) {
+                if (friendsSeeLocation !== undefined || shareRoom !== undefined) {
                     this.friendsPresence.setShareLocation(userUuid, settings.friendsSeeLocation);
                 }
             } else {
                 settings = await friendsService.getSettings(userUuid);
+            }
+            // Read as well as saved: it may have been changed in Orbit since they walked in.
+            const { shareRoom } = settings;
+            if (shareRoom !== undefined) {
+                this.changeSharing(userUuid, (sharing) => ({ ...sharing, shareRoom }));
             }
             return { $case: "friendSettingsAnswer", friendSettingsAnswer: { settings } };
         } catch (e) {
@@ -2092,7 +2133,7 @@ export class SocketManager implements ZoneEventListener {
         client: Socket,
         playerDetailsMessage: SetPlayerDetailsMessage
     ): SetPlayerDetailsMessage {
-        return withoutUncheckedChatId(playerDetailsMessage, client.getUserData().chatID);
+        return withoutUncheckedChatId({ ...playerDetailsMessage, sharing: undefined }, client.getUserData().chatID);
     }
 
     async handleOauthRefreshTokenQuery(

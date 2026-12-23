@@ -1,15 +1,12 @@
 <script lang="ts">
     import LL from "../../../../i18n/i18n-svelte";
     import type { HomePerson } from "../../../Home/People";
-    import { askToChat } from "../../../Home/Requests";
+    import { askToChat, longestQuestionStore } from "../../../Home/Requests";
     import Face from "../Face.svelte";
     import HomeSheet from "../HomeSheet.svelte";
 
     /** The one message someone you don't know can get. Once it is sent, WaitingPage.svelte takes over. */
     export let person: HomePerson;
-
-    /** What Orbit takes (lib/chat-requests.ts there). */
-    const LONGEST = 300;
 
     let text = "";
     let busy = false;
@@ -37,7 +34,7 @@
             <!-- svelte-ignore a11y-autofocus -->
             <textarea
                 class="uh-area"
-                maxlength={LONGEST}
+                maxlength={$longestQuestionStore}
                 placeholder={words.placeholder()}
                 aria-label={words.label()}
                 data-testid="askText"

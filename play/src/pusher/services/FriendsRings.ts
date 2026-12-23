@@ -23,8 +23,6 @@ export interface FriendsRingsDependencies<S extends RingsSocket> {
     statusOf(userUuid: string): AvailabilityStatus;
     /** How the caller stands with the target, from Orbit. May reject with a FriendsError. */
     getRelationship(userUuid: string, targetUuid: string): Promise<OrbitFriendRelationship>;
-    /** Who a signed-in player lets invite them, from Orbit. May reject with a FriendsError. */
-    getSettings(userUuid: string): Promise<{ ringFrom: string }>;
     /** Display names of a room; null when unknown. Should not reject. */
     lookupPlace(playUri: string): Promise<FriendPlace | null>;
     now?: () => number;
@@ -77,8 +75,9 @@ interface ArrivalWatch<S> {
 }
 
 /**
- * Invite someone: their tabs show a card for a while asking them to come over to the caller's room. Anyone in the same
- * world can be invited, guests too; from another world, only a signed-in friend or fellow member of a world they share.
+ * Invite someone: their tabs show a card for a while asking them to come over to the caller's room. Two people with an
+ * account can invite each other when Orbit says so: friends, and members of a universe they share. A guest has no account
+ * to ask about, so people in the same world can still invite them.
  *
  * In memory, like FriendsPresence: a single pusher sees every connected player. A user rings one friend at a
  * time and is rung by one friend at a time. A ring that ends without being accepted holds the caller back from
@@ -281,9 +280,9 @@ export class FriendsRings<S extends RingsSocket> {
     }
 
     /**
-     * Whether the caller may invite this person at all: same world, anyone (guests too); another world, only signed-in
-     * friends or members of a world they share. Then the target's own choice of who may invite them. Undefined when
-     * allowed, otherwise the refusal.
+     * Whether the caller may invite this person at all: with an account, whoever Orbit says may (friends and members of
+     * a universe they share); a guest, whoever is in the same world. Then the target's own choice of who may invite them.
+     * Undefined when allowed, otherwise the refusal.
      */
     private async refuseReach(callerSocket: S, targetUuid: string): Promise<RingAnswer | undefined> {
         const caller = callerSocket.getUserData();
@@ -294,7 +293,7 @@ export class FriendsRings<S extends RingsSocket> {
             targetSockets.length > 0 && targetSockets.every((socket) => !socket.getUserData().isLogged);
 
         let friends = false;
-        let sharedWorld = false;
+        let mayInvite = sameWorld;
         let ringFrom = "friends_and_members";
         // A guest has no account to look up: someone who just left is simply not online.
         if (targetSockets.length === 0 && !caller.isLogged) {
@@ -302,9 +301,6 @@ export class FriendsRings<S extends RingsSocket> {
         }
         if (targetIsGuest) {
             // A guest has no settings and no account: only the same world reaches them.
-            if (!sameWorld) {
-                return refusal("not_friends");
-            }
         } else if (caller.isLogged) {
             try {
                 const relationship = await this.deps.getRelationship(caller.userUuid, targetUuid);
@@ -312,7 +308,8 @@ export class FriendsRings<S extends RingsSocket> {
                     return refusal("not_friends");
                 }
                 friends = relationship.relationship === "friends";
-                sharedWorld = relationship.sharedWorld === true;
+                // An Orbit that does not say yet: the same world, or one they are both members of, is enough.
+                mayInvite = friends || (relationship.mayInvite ?? (sameWorld || relationship.sharedWorld === true));
                 ringFrom = relationship.target.ringFrom;
             } catch (e) {
                 // Not an account and not connected: nobody to invite.
@@ -323,14 +320,11 @@ export class FriendsRings<S extends RingsSocket> {
                 throw e;
             }
         } else {
-            // A guest invites a signed-in player: the same world only, and the player's own choice decides.
-            if (!sameWorld) {
-                return refusal("not_friends");
-            }
-            ringFrom = (await this.deps.getSettings(targetUuid)).ringFrom;
+            // A guest is a stranger to every account, who can only ask to write.
+            return refusal("not_friends");
         }
 
-        if (!sameWorld && !friends && !sharedWorld) {
+        if (!mayInvite) {
             return refusal("not_friends");
         }
         if (ringFrom === "nobody") {

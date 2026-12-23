@@ -3,18 +3,18 @@
     import { sameRoom } from "../../Chat/Components/Room/DirectChat/PartnerNowIn";
     import { friendsStore } from "../../Chat/Stores/FriendsStore";
     import { lookingInStore } from "../../Home/LookIn";
-    import type { HomePerson } from "../../Home/People";
     import { homePeopleStore } from "../../Home/People";
     import { actOnFriend } from "../../Home/PersonActions";
     import { whoIsHereStore } from "../../Stores/WhoIsHereStore";
     import Face from "./Face.svelte";
     import FindPeople from "./FindPeople.svelte";
+    import MeRow from "./MeRow.svelte";
     import PersonRow from "./PersonRow.svelte";
     import RoomBricks from "./RoomBricks.svelte";
 
     /**
-     * Everyone you may know about: with you in the room, in other places, online with the chats alone, and away. Then the
-     * requests you sent, and the people you blocked.
+     * You, everyone in the room with you, and the people you know: in other places, online with the chats alone, and away.
+     * Then the requests you sent, and the people you blocked.
      */
 
     /** Lines shown of the long lists before "Show more". */
@@ -30,10 +30,16 @@
     $: here = new Set(online.filter(({ place }) => sameRoom(place?.url, roomUrl)));
     $: groups = [
         { key: "here", title: words.here(), people: [...here] },
-        { key: "elsewhere", title: words.elsewhere(), people: online.filter((p) => p.place && !here.has(p)) },
-        { key: "online", title: words.online(), people: online.filter((p) => !p.place) },
+        {
+            key: "elsewhere",
+            title: words.elsewhere(),
+            people: online.filter((p) => p.known && p.place && !here.has(p)),
+        },
+        { key: "online", title: words.online(), people: online.filter((p) => p.known && !p.place) },
         { key: "offline", title: words.offline(), people: offline },
     ].filter(({ people }) => people.length > 0);
+    // You come first among the ones online, wherever that begins.
+    $: first = groups.find(({ key }) => key === (roomUrl ? "here" : "online"))?.key;
     $: list = $friendsStore.status === "signedOut" ? undefined : $friendsStore.list;
     $: sent = list?.outgoing ?? [];
     $: blocked = list?.blocked ?? [];
@@ -41,8 +47,7 @@
     async function act(uuid: string, name: string, action: "cancel" | "unblock") {
         if (busy) return;
         busy = uuid;
-        const person: HomePerson = { uuid, name, woka: [], online: false, friend: false, reachable: false };
-        await actOnFriend(person, action).finally(() => (busy = undefined));
+        await actOnFriend({ uuid, name }, action).finally(() => (busy = undefined));
     }
 </script>
 
@@ -51,8 +56,9 @@
         <section aria-label={title} data-testid="people-{key}">
             <div class="uh-sh">
                 <h3>{title}</h3>
-                <span class="uh-count q">{people.length}</span>
+                <span class="uh-count q">{people.length + (key === first ? 1 : 0)}</span>
             </div>
+            {#if key === first}<MeRow />{/if}
             {#each more.has(key) ? people : people.slice(0, FIRST) as person (person.uuid)}
                 <PersonRow {person} />
             {/each}

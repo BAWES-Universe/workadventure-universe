@@ -1,3 +1,4 @@
+import { get } from "svelte/store";
 import { gameManager } from "../../../../Phaser/Game/GameManager";
 import { analyticsClient } from "../../../../Administration/AnalyticsClient";
 import { blackListManager } from "../../../../WebRtc/BlackListManager";
@@ -5,9 +6,11 @@ import { showReportScreenStore } from "../../../../Stores/ShowReportScreenStore"
 import { canOpenOrbit, openOrbitProfile, openOrbitProfileByChatId } from "../../../../external-modules/admin-api/index";
 import { goToPersonRoom, locatePerson, walkToPerson } from "../../UserList/PersonNavigation";
 import { friendMenuAction } from "../../UserList/FriendMenuAction";
+import { invitationReaches } from "../../UserList/InvitationReach";
 import type { FriendMenuAction } from "../../UserList/FriendMenuAction";
 import { ringStore } from "../../../Stores/RingStore";
 import type { Relationship } from "../../../Stores/FriendsStore";
+import { relationshipsStore } from "../../../Stores/FriendsStore";
 import { forgetPerson } from "../../../Stores/ProfileMemory";
 import type { TranslationFunctions } from "../../../../../i18n/i18n-types";
 import type { DirectPartner } from "./DirectPartnerStore";
@@ -75,9 +78,9 @@ export function reportPartner(partner: DirectPartner, name: string): void {
 }
 
 /**
- * Invite works for anyone with an account the pusher can reach (friends, or members of a world you share, anywhere in
- * Universe), so it only shows while they're online: in Universe or on chat. Never for a bot or someone you blocked, in
- * chat or in the game (the meeting's Moderation menu).
+ * Invite works for friends and members of a universe you share, anywhere in Universe, so it only shows while they're
+ * online: in Universe or on chat. Never for a bot or someone you blocked, in chat or in the game (the meeting's
+ * Moderation menu).
  */
 export function canInvitePartner(partner: DirectPartner, invitesEnabled: boolean): boolean {
     return (
@@ -86,7 +89,8 @@ export function canInvitePartner(partner: DirectPartner, invitesEnabled: boolean
         !partner.isBlocked &&
         !partner.isGameBlocked &&
         partner.uuid !== undefined &&
-        partner.place.kind !== "offline"
+        partner.place.kind !== "offline" &&
+        (!partner.user || invitationReaches(partner.user, get(relationshipsStore)))
     );
 }
 

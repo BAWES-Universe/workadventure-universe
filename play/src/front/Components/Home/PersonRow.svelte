@@ -16,7 +16,7 @@
 
     /**
      * Someone, in every list of the home. Friends and people of your universes: write, invite over, go to them. Anyone
-     * else: add as a friend, or ask to chat.
+     * else: add as a friend, or ask to chat first.
      */
     export let person: HomePerson;
     /** The list says where they are already. */
@@ -39,7 +39,7 @@
             : person.place.name
         : person.friend
         ? words.friend()
-        : person.reachable
+        : person.known
         ? words.sharedUniverse()
         : words.online();
 </script>
@@ -64,11 +64,11 @@
             aria-label={words.messageTo({ name: person.name })}
             title={words.message()}
             data-testid="homePersonMessage"
-            on:click={() => writeTo(person)}
+            on:click={() => void writeTo(person)}
         >
             <IconMessage font-size="21" />
         </button>
-        {#if person.online && $invitesEnabledStore}
+        {#if person.online && person.invitable && $invitesEnabledStore}
             <button
                 type="button"
                 class="uh-ib"
@@ -112,7 +112,7 @@
                 class="uh-sec s"
                 aria-label={words.askToChatTo({ name: person.name })}
                 data-testid="homePersonAsk"
-                on:click={() => writeTo(person)}
+                on:click={() => void writeTo(person)}
             >
                 {words.askToChat()}
             </button>

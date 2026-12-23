@@ -57,7 +57,17 @@ function inRooms(users: ChatUser[], away: ChatUser[] = []): UsersByRoom {
 }
 
 function live(uuid: string, change: Partial<LivePerson> = {}): LivePerson {
-    return { uuid, name: uuid, woka: [], status: "online", friend: false, reachable: false, ...change } as LivePerson;
+    return {
+        uuid,
+        name: uuid,
+        woka: [],
+        status: "online",
+        friend: false,
+        known: false,
+        reachable: false,
+        invitable: false,
+        ...change,
+    } as LivePerson;
 }
 
 function liveNow(people: LivePerson[]): LiveNow {
@@ -106,6 +116,26 @@ describe("peopleAround", () => {
         expect(online.map(({ reachable }) => reachable)).toEqual([false]);
     });
 
+    it("knows who shares a universe with you, as the server says", () => {
+        const { online } = peopleAround({
+            ...nobody,
+            byRoom: inRooms([inWorld("me"), inWorld("dana", { sharesUniverse: true }), inWorld("visitor")]),
+        });
+        expect(online.map(({ uuid, known, reachable, invitable }) => [uuid, known, reachable, invitable])).toEqual([
+            ["dana", true, true, true],
+            ["visitor", false, false, false],
+        ]);
+    });
+
+    it("takes Orbit's word for who may be written to over sharing a universe", () => {
+        const { online } = peopleAround({
+            ...nobody,
+            byRoom: inRooms([inWorld("me"), inWorld("dana", { sharesUniverse: true })]),
+            live: liveNow([live("dana", { known: true })]),
+        });
+        expect(online).toMatchObject([{ uuid: "dana", known: true, reachable: false, invitable: false }]);
+    });
+
     it("lists members who are away, and no stranger who is", () => {
         const { offline } = peopleAround({
             ...nobody,
@@ -130,7 +160,7 @@ describe("peopleAround", () => {
     it("has one entry a person, with what every list knows of them, friends first", () => {
         const { online } = peopleAround({
             ...nobody,
-            live: liveNow([live("amal"), live("zain", { reachable: true })]),
+            live: liveNow([live("amal"), live("zain", { known: true, reachable: true, invitable: true })]),
             friends: friends({ friends: [friend("zain")] }),
         });
         expect(online.map(({ uuid }) => uuid)).toEqual(["zain", "amal"]);

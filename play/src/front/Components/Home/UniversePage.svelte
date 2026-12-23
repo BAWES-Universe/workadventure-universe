@@ -9,7 +9,7 @@
     import { homeUniverseStore } from "../../Home/HomeUniverse";
     import { liveNowStore } from "../../Home/LivePlaces";
     import { roleIn, roomUrlOf } from "../../Home/OrbitPlaces";
-    import { homePeopleStore } from "../../Home/People";
+    import { knownOnlineStore } from "../../Home/People";
     import { sayHour } from "../../Home/placeWords";
     import { universeOf } from "../../Home/RoomFacts";
     import { openUniverseInvite } from "../../Home/UniverseInvite";
@@ -75,7 +75,7 @@
         rooms.find((room) =>
             $liveNowStore.places.some(({ url, count }) => count > 0 && sameRoom(url, roomUrlOf(room.playPath)))
         ) ?? rooms[0];
-    $: people = $homePeopleStore.online.filter(
+    $: people = $knownOnlineStore.filter(
         ({ place }) => place && rooms.some((room) => sameRoom(place.url, roomUrlOf(room.playPath)))
     );
 

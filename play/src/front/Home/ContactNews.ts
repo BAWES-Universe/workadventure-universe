@@ -1,17 +1,15 @@
 import type { Readable, Unsubscriber } from "svelte/store";
 import { get } from "svelte/store";
-import { z } from "zod";
 import type { ChatRoom, ChatRoomMembershipManagement } from "../Chat/Connection/ChatConnection";
 import type { FriendsState } from "../Chat/Stores/FriendsStore";
 import { friendsStore } from "../Chat/Stores/FriendsStore";
 import { botApiService } from "../external-modules/bots/services/BotApiService";
 import { gameManager } from "../Phaser/Game/GameManager";
+import { readContact } from "./Contact";
 import { refreshChatRequests } from "./Requests";
 
 /** How often the requests are read again while the page is looked at: nothing tells about a new one from a stranger. */
 const READ_EVERY_MS = 60_000;
-
-const contact = z.object({ reachable: z.array(z.string()), blocked: z.array(z.string()) });
 
 type Invitation = ChatRoom & Partial<ChatRoomMembershipManagement>;
 
@@ -22,9 +20,7 @@ type Invitation = ChatRoom & Partial<ChatRoomMembershipManagement>;
 export async function answerDirectInvitations(invitations: Invitation[]): Promise<void> {
     const from = invitations.flatMap((room) => (room.directInviter ? [{ room, inviter: room.directInviter }] : []));
     if (from.length === 0) return;
-    const { reachable, blocked } = contact.parse(
-        await botApiService.whoMayWrite([...new Set(from.map(({ inviter }) => inviter))])
-    );
+    const { reachable, blocked } = await readContact([...new Set(from.map(({ inviter }) => inviter))]);
     await Promise.all(
         from.map(async ({ room, inviter }) => {
             if (reachable.includes(inviter)) await room.joinRoom?.();

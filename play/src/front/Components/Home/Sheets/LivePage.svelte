@@ -3,7 +3,7 @@
     import { homeSheetStore } from "../../../Home/HomeSheets";
     import { fullestFirst, liveNowStore } from "../../../Home/LivePlaces";
     import { chatSheetLayoutStore } from "../../../Chat/ChatSheetStore";
-    import { homePeopleStore } from "../../../Home/People";
+    import { knownOnlineStore } from "../../../Home/People";
     import { homePlaceStore } from "../../../Home/HomePlace";
     import { sameRoom } from "../../../Chat/Components/Room/DirectChat/PartnerNowIn";
     import { openOrbitPage } from "../../../external-modules/admin-api/index";
@@ -25,7 +25,7 @@
     // The last one of a universe may leave while it is open.
     $: only = view.only === "friends" || universes.some(([id]) => id === view.only) ? view.only : "all";
 
-    $: people = $homePeopleStore.online.filter(
+    $: people = $knownOnlineStore.filter(
         ({ place, friend }) =>
             place &&
             (only !== "friends" || friend) &&

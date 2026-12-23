@@ -15,12 +15,13 @@
     import { myPlacesStore } from "../../Home/OrbitPlaces";
     import { chatSheetLayoutStore } from "../../Chat/ChatSheetStore";
     import { homeSheetStore } from "../../Home/HomeSheets";
-    import { homePeopleStore } from "../../Home/People";
+    import { knownOnlineStore } from "../../Home/People";
     import { openPeople } from "../../Home/OpenPeople";
     import { exploreStore } from "../../Stores/ExploreStore";
     import { displayName } from "../Exploration/exploreText";
     import FinderButton from "./FinderButton.svelte";
     import InvitationCard from "./InvitationCard.svelte";
+    import MeRow from "./MeRow.svelte";
     import PersonRow from "./PersonRow.svelte";
     import PlaceWindows from "./PlaceWindows.svelte";
     import RoomCard from "./RoomCard.svelte";
@@ -65,7 +66,7 @@
     $: brandNew =
         places !== undefined &&
         places.recent.length + places.starred.length + places.yours.length + places.universes.length === 0;
-    $: people = $homePeopleStore.online;
+    $: people = $knownOnlineStore;
 
     // Where Orbit cannot say what is yours, the rooms of this universe are what there is to show.
     $: around = places === undefined && $myPlacesStore.status === "failed" ? $exploreStore.universe?.worlds ?? [] : [];
@@ -210,9 +211,10 @@
         <section aria-label={words.peopleOnline()} data-testid="peopleOnline">
             <div class="uh-sh">
                 <h3>{words.peopleOnline()}</h3>
-                <span class="uh-count q">{people.length}</span>
+                <span class="uh-count q">{people.length + 1}</span>
                 <button type="button" data-testid="spaceSeePeople" on:click={openPeople}>{words.seeAll()}</button>
             </div>
+            <MeRow />
             {#each people.slice(0, PEOPLE_SHOWN) as person (person.uuid)}<PersonRow {person} />{/each}
         </section>
     {/if}

@@ -163,10 +163,19 @@ export const isFetchMemberDataByUuidSuccessResponse = z.object({
     chatID: extendApi(z.string().optional(), {
         description: "ChatId of user",
     }),
-    shareRoom: extendApi(z.string().optional(), {
-        description:
-            'Who may see from outside which room this person is in: "everyone", "friends" or "nobody". Missing is everyone.',
-    }),
+    sharing: extendApi(
+        z
+            .object({
+                shareRoom: z.string(),
+                universes: z.array(z.string()),
+                hiddenFrom: z.array(z.string()),
+            })
+            .optional(),
+        {
+            description:
+                'Who may be told from outside which room this person is in. shareRoom: "everyone", "members" (friends and people in a universe with them), "friends" or "nobody". universes: the ones they belong to. hiddenFrom: uuids of the people they blocked. Missing is everyone.',
+        }
+    ),
 });
 
 export const isFetchWorldChatMembers = z.object({

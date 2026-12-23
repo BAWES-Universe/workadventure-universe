@@ -146,6 +146,8 @@ function mergeEntries(chatUserList: PartialAnyKindOfUser[]): AnyKindOfUser {
             playUri: user.playUri || acc.playUri || (user.playUri ?? acc.playUri),
             isAdmin: user.isAdmin || acc.isAdmin,
             isMember: user.isMember || acc.isMember,
+            sharesUniverse: user.sharesUniverse || acc.sharesUniverse,
+            isGuest: user.isGuest ?? acc.isGuest,
             roles: user.roles?.length ? user.roles : acc.roles,
             isBot: user.isBot || acc.isBot,
             visitCardUrl: user.visitCardUrl || acc.visitCardUrl,

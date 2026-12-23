@@ -9,6 +9,7 @@ import { ringStore } from "../Chat/Stores/RingStore";
 import { openDirectChatRoom } from "../Chat/Utils";
 import { askForNotifications } from "../Notification/Push/NotificationAsk";
 import { whoIsHereStore } from "../Stores/WhoIsHereStore";
+import { mayWriteTo } from "./Contact";
 import { goToRoom, walkInHere } from "./HomeRooms";
 import { closeHomeSheet, homeSheetStore } from "./HomeSheets";
 import { homeToastStore } from "./HomeToast";
@@ -20,17 +21,19 @@ import type { HomePerson } from "./People";
 const words = () => get(LL).home;
 
 /** The chat with someone you may write to. Anyone else is asked first. */
-export function writeTo(person: HomePerson): void {
-    if (!person.reachable) {
-        homeSheetStore.open({ kind: "ask", person });
-        return;
+export async function writeTo(person: HomePerson): Promise<void> {
+    try {
+        if (!(await mayWriteTo(person))) {
+            homeSheetStore.open({ kind: "ask", person: { ...person, reachable: false } });
+        } else if (!person.chatId) {
+            homeToastStore.show(words().people.noChat({ name: person.name }));
+        } else {
+            closeHomeSheet();
+            await openDirectChatRoom(person.chatId);
+        }
+    } catch (error) {
+        console.error("Could not open the chat", error);
     }
-    if (!person.chatId) {
-        homeToastStore.show(words().people.noChat({ name: person.name }));
-        return;
-    }
-    closeHomeSheet();
-    openDirectChatRoom(person.chatId).catch((error: unknown) => console.error("Could not open the chat", error));
 }
 
 /** Asks them over to where you are. Someone who only looks in is nowhere yet. */

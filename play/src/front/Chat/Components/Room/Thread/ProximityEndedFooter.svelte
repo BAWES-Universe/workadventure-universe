@@ -3,7 +3,7 @@
     import { derived, get, readable, type Readable } from "svelte/store";
     import LL from "../../../../../i18n/i18n-svelte";
     import { gameManager } from "../../../../Phaser/Game/GameManager";
-    import type { ChatMessage } from "../../../Connection/ChatConnection";
+    import type { AnyKindOfUser, ChatMessage } from "../../../Connection/ChatConnection";
     import type { ProximityChatRoom } from "../../../Connection/Proximity/ProximityChatRoom";
     import { CONTINUE_WITHIN_MS, type ProximitySession } from "../../../Connection/Proximity/ProximitySessions";
     import { MatrixChatRoom } from "../../../Connection/Matrix/MatrixChatRoom";
@@ -17,7 +17,10 @@
     import { invitesEnabledStore } from "../../../Stores/RingStore";
     import { runFriendAction } from "../../UserList/FriendActions";
     import RingButton from "../../UserList/RingButton.svelte";
+    import { invitationReaches } from "../../UserList/InvitationReach";
     import { localUserStore } from "../../../../Connection/LocalUserStore";
+    import { haveChatWith } from "../../../../Home/Contact";
+    import { homeNavShownStore } from "../../../../Home/HomePanelStore";
     import { blackListManager } from "../../../../WebRtc/BlackListManager";
     import { isBotUser } from "../../../UserProvider/ChatUserMapper";
     import { botIdFromChatId } from "../../../Bots/BotChatStatus";
@@ -164,16 +167,25 @@
     // are friends already or asked. How most friendships start: you met, so you add. Friends can be rung back.
     // Bots are left out, as in People and on the map card: they can't be friends or come over (Walk to stays). A bot
     // you may message gets its own row with Message instead (below).
-    $: metPeople = ((): { uuid: string; name: string }[] => {
+    interface MetPerson extends Pick<AnyKindOfUser, "isGuest" | "sharesUniverse"> {
+        uuid: string;
+        name: string;
+    }
+    $: metPeople = ((): MetPerson[] => {
         if (!$friendsEnabledStore) return [];
         const me = localUserStore.getLocalUser()?.uuid;
         const seen = new Set<string>();
-        const people: { uuid: string; name: string }[] = [];
+        const people: MetPerson[] = [];
         session.participantIds.forEach((spaceUserId, index) => {
             const user = $worldUsers?.get(spaceUserId);
             if (!user?.uuid || !user.chatID || user.uuid === me || seen.has(user.uuid) || isBotUser(user)) return;
             seen.add(user.uuid);
-            people.push({ uuid: user.uuid, name: user.name || session.participants[index] || "" });
+            people.push({
+                uuid: user.uuid,
+                name: user.name || session.participants[index] || "",
+                isGuest: !user.isLogged,
+                sharesUniverse: user.sharesUniverse,
+            });
         });
         return people;
     })();
@@ -219,6 +231,14 @@
             return undefined;
         const relationship = $relationshipsStore.get(user.uuid);
         if (relationship === "blocked_by_me" || relationship === "blocked_by_them") return undefined;
+        // With the tabs, someone you don't know is asked first, in words of their own.
+        if (
+            $homeNavShownStore &&
+            !user.sharesUniverse &&
+            relationship !== "friends" &&
+            !haveChatWith(gameManager.chatConnection, user.chatID)
+        )
+            return undefined;
         return { chatID: user.chatID, name: user.name || session.participants[0] || "" };
     })();
 
@@ -469,7 +489,7 @@
                                 : $LL.chat.friends.addFriend()}
                         </button>
                     {/if}
-                    {#if relationship !== "friends" && relationship !== "blocked_by_me" && relationship !== "blocked_by_them" && !blackListManager.isBlackListed(person.uuid) && $invitesEnabledStore}
+                    {#if relationship !== "friends" && relationship !== "blocked_by_me" && relationship !== "blocked_by_them" && !blackListManager.isBlackListed(person.uuid) && $invitesEnabledStore && invitationReaches(person, $relationshipsStore)}
                         <RingButton
                             uuid={person.uuid}
                             name={person.name}

@@ -115,6 +115,8 @@ message SetPlayerDetailsMessage {
   SayMessage sayMessage = 9;
   repeated CharacterTextureMessage characterTextures = 10;
   CompanionTextureMessage companionTexture = 11;
+  // Set by the pusher alone, when the player changed who may be told where they are. It is taken out of what a player sends.
+  optional RoomSharing sharing = 12;
 }
 
 message SayMessage {
@@ -665,6 +667,7 @@ message FriendSettings {
   string friendRequestsFrom = 2; // anyone | shared_world | nobody
   bool findableByName = 3;
   bool friendsSeeLocation = 4;
+  optional string shareRoom = 5; // everyone | members | friends | nobody; unset from an Orbit that does not say yet
 }
 
 message FriendSettingsUpdate {
@@ -672,6 +675,7 @@ message FriendSettingsUpdate {
   optional string friendRequestsFrom = 2;
   optional bool findableByName = 3;
   optional bool friendsSeeLocation = 4;
+  optional string shareRoom = 5;
 }
 
 // One open tab or device of a friend.
@@ -1765,11 +1769,23 @@ message JoinRoomMessage {
   google.protobuf.StringValue chatID = 18;
   // What this player may do in the world, as a decimal number (see permissionsFrom); empty when Orbit sent none.
   string permissions = 19;
-  // The player only looks in: they get the room, its chat and who is there, but they are not in it. Nobody sees them, they
-  // start no bubble and they do not count as someone in the room, until they send a WalkInMessage.
+  // The player only looks in: they see the room, the people in it who share it with them and what is said on its stages,
+  // but they are not in it. The others get how many look in, never who. They start no bubble, read and hear nothing else
+  // that is said there, and do not count as someone in the room, until they send a WalkInMessage.
   bool lookingIn = 20;
-  // Who may see from outside which room this player is in: "friends" or "nobody"; anything else is everyone.
-  string shareRoom = 21;
+  // Who may be told from outside which room this player is in. Unset when Orbit sent none: then it is everyone.
+  optional RoomSharing sharing = 21;
+}
+
+// Who may be told from outside a room that someone is in it (see SeenFromOutside.ts in the pusher). It goes between the
+// servers only: no player is ever sent it.
+message RoomSharing {
+  // Their own choice: "everyone", "members" (friends and people in a universe with them), "friends" or "nobody".
+  string shareRoom = 1;
+  // The universes they belong to. Two people who share one know each other.
+  repeated string universes = 2;
+  // Account uuids of the people they blocked.
+  repeated string hiddenFrom = 3;
 }
 
 message UserJoinedZoneMessage {
@@ -1787,8 +1803,8 @@ message UserJoinedZoneMessage {
   map<string, string> variables = 13;
   optional string chatID = 14;
   SayMessage sayMessage = 15;
-  // See JoinRoomMessage.shareRoom. The pusher keeps it to itself: it leaves them out for someone who only looks in.
-  string shareRoom = 16;
+  // The pusher keeps it to itself: it leaves them out for someone who only looks in and may not be told.
+  optional RoomSharing sharing = 16;
 }
 
 message UserLeftZoneMessage {
@@ -2090,8 +2106,10 @@ message SpaceUser{
   // This person is on a call with a Brick (game #2004): a passing label other people see next to their status. It is
   // never a status: Busy and Do not disturb are not changed by it.
   optional bool onACall = 22;
-  // See JoinRoomMessage.shareRoom. The pushers keep it to themselves.
-  optional string shareRoom = 23;
+  // The pushers keep it to themselves: it decides who is told which room they are in.
+  optional RoomSharing sharing = 23;
+  // Said to each reader by their own pusher: this person is in a universe with them. Friends are in the friends list.
+  optional bool sharesUniverse = 24;
 }
 
 /*message PartialSpaceUser{

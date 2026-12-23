@@ -17,7 +17,7 @@ export type HomeSheetView =
     | { kind: "new" }
     | { kind: "invite" }
     | { kind: "person"; person: HomePerson }
-    | { kind: "personMore"; person: HomePerson }
+    | { kind: "personMore"; person: HomePerson; said?: string }
     | { kind: "ask"; person: HomePerson }
     | { kind: "block"; person: HomePerson }
     | { kind: "blocked" }

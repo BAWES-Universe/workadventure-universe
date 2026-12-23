@@ -80,7 +80,7 @@
             {:else if view.kind === "person"}
                 <PersonSheet person={view.person} />
             {:else if view.kind === "personMore"}
-                <PersonMoreSheet person={view.person} />
+                <PersonMoreSheet person={view.person} said={view.said} />
             {:else if view.kind === "ask"}
                 {#if $askedToChatStore.has(view.person.uuid)}
                     <WaitingPage person={view.person} />

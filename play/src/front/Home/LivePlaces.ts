@@ -10,7 +10,7 @@ import type { HomePlace } from "./HomePlace";
 import { homePlaceStore } from "./HomePlace";
 import { lookingInStore } from "./LookIn";
 import type { PlaceRoom } from "./OrbitPlaces";
-import { myPlacesStore, roomUrlOf } from "./OrbitPlaces";
+import { myPlacesStore, rights, roomUrlOf } from "./OrbitPlaces";
 
 /**
  * The places with someone in them right now, as this person may see it: Orbit's live view, which leaves out rooms they
@@ -25,8 +25,7 @@ const livePerson = z.object({
     status: z.enum(["online", "busy", "away"]).catch("online"),
     you: z.boolean().catch(false),
     friend: z.boolean().catch(false),
-    /** You may write to them without asking first: a friend, or someone you share a universe with. */
-    reachable: z.boolean().catch(false),
+    ...rights,
     /** Where to write to them. Orbit says it of the ones you may write to. */
     chatId: z.string().optional(),
 });
@@ -150,8 +149,8 @@ export function withRoomOnScreen(
     const onScreen: LivePlace = {
         ...(known ?? { name: roomName ?? "", people: [] }),
         url: roomUrl,
-        // Everyone listed in the room, the player too once they are in. Someone who may not be listed is not counted.
-        count: here?.people ?? (known?.count ?? 0) + (you ? 1 : 0),
+        // Once in, the player sees everyone. Looking in, some are only a number, which Orbit has.
+        count: you ? here?.people ?? (known?.count ?? 0) + 1 : Math.max(here?.people ?? 0, known?.count ?? 0),
         bricks: here?.bots ?? known?.bricks,
         you,
     };

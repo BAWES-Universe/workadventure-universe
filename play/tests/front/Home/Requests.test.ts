@@ -37,14 +37,21 @@ const chat = (id: string, at: string): ChatRequests["incoming"][number] => ({
     at,
     woka: [],
 });
-const waiting = (...incoming: ChatRequests["incoming"]): ChatRequests => ({ incoming, asked: [], accepted: [] });
+const waiting = (...incoming: ChatRequests["incoming"]): ChatRequests => ({
+    incoming,
+    asked: [],
+    accepted: [],
+    longest: 300,
+});
 const maha: HomePerson = {
     uuid: "maha",
     name: "Maha",
     woka: [],
     online: true,
     friend: false,
+    known: false,
     reachable: false,
+    invitable: false,
 };
 
 describe("contactRequests", () => {

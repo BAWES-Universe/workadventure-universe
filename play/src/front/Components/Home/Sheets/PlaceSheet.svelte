@@ -7,22 +7,21 @@
     import { lookersStore, lookingInStore } from "../../../Home/LookIn";
     import { homePeopleStore, peopleIn } from "../../../Home/People";
     import { roomFacts, starsOfStore, toggleStar, universeOf } from "../../../Home/RoomFacts";
-    import { localUserStore } from "../../../Connection/LocalUserStore";
     import { sameRoom } from "../../../Chat/Components/Room/DirectChat/PartnerNowIn";
     import { openChat } from "../../../Chat/openChat";
     import { navChat } from "../../../Chat/Stores/ChatStore";
-    import { gameManager } from "../../../Phaser/Game/GameManager";
     import { enterExploreTheRoom } from "../../../Phaser/Game/MapEditor/ExploreTheRoom";
     import { inviteUserActivated } from "../../../Stores/MenuStore";
     import { whoIsHereStore } from "../../../Stores/WhoIsHereStore";
     import { openHomeTab } from "../../../Home/HomeTabs";
     import { chatSheetLayoutStore } from "../../../Chat/ChatSheetStore";
     import { findPersonalDesk, walkToPersonalDesk } from "../../ActionBar/MenuIcons/ProfileActions";
-    import WokaFromUserId from "../../Woka/WokaFromUserId.svelte";
     import HomeSheet from "../HomeSheet.svelte";
+    import MeRow from "../MeRow.svelte";
     import PersonRow from "../PersonRow.svelte";
     import RoomRow from "../RoomRow.svelte";
     import SheetAction from "../SheetAction.svelte";
+    import UnnamedPeople from "../UnnamedPeople.svelte";
     import {
         IconArmchair,
         IconEye,
@@ -57,7 +56,6 @@
     // The one you are in comes first. Looking in, it is what this sheet is about already.
     $: rooms = $lookingInStore ? others : [...all.filter(({ url }) => sameRoom(url, roomUrl)), ...others];
 
-    const me = gameManager.getPlayerName() ?? localUserStore.getName() ?? "";
     const desk = findPersonalDesk();
 
     function showMap() {
@@ -138,18 +136,11 @@
             <PersonRow {person} sayWhere={false} />
         {/each}
         {#if !$lookingInStore}
-            <div class="uh-row k" data-testid="placeYou">
-                <span class="uh-pic m">
-                    <WokaFromUserId userId={-1} placeholderSrc="" customWidth="32px" />
-                    <span class="uh-dot" />
-                </span>
-                <span class="uh-grow">
-                    <span class="uh-t1">{me}</span>
-                    <span class="uh-t2">{words.youInRoom()}</span>
-                </span>
-            </div>
+            <MeRow />
         {:else if count === 0}
             <p class="uh-row k uh-mut">{words.nobodyInside()}</p>
+        {:else}
+            <UnnamedPeople count={count - people.length} />
         {/if}
         {#if bricks > 0}
             <div class="uh-row k">

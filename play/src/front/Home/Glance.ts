@@ -8,7 +8,7 @@ const glanceShape = z.object({
     apps: z.object({ connected: z.number(), signedOut: z.number() }),
     aiKeys: z.object({ saved: z.number(), stopped: z.number() }),
     /** Who sees which room you are in. */
-    shareRoom: z.enum(["everyone", "friends", "nobody"]),
+    shareRoom: z.enum(["everyone", "members", "friends", "nobody"]),
 });
 export type Glance = z.infer<typeof glanceShape>;
 

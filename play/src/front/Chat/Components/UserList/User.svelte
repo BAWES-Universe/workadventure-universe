@@ -28,6 +28,7 @@
     import PersonActionButton from "./PersonActionButton.svelte";
     import PersonSessionRow from "./PersonSessionRow.svelte";
     import { getPersonActions, isSelf } from "./PersonActions";
+    import { invitationReaches } from "./InvitationReach";
     import { bestStatus, isMyAccount } from "./PersonSessions";
     import { statusLabelOnACall } from "./PersonStatus";
     import {
@@ -153,9 +154,10 @@
         $friendsEnabledStore && !isMe && !isMine && !user.isBot && user.uuid && user.chatId
             ? friendMenuAction(relationship, user.uuid, displayName, $LL)
             : undefined;
-    // Anyone who is here, friends and guests too, can be invited from ⋮, so Message is second in every row.
+    // Anyone here whom an invitation reaches, guests too, can be invited from ⋮, so Message is second in every row.
     $: menuInvite =
         $invitesEnabledStore &&
+        invitationReaches(user, $relationshipsStore) &&
         !isMe &&
         !isMine &&
         !user.isBot &&

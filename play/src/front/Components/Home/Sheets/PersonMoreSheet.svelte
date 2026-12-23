@@ -13,6 +13,8 @@
 
     /** The rest of what one can do about someone. */
     export let person: HomePerson;
+    /** What they wrote, when this is about their request. */
+    export let said: string | undefined = undefined;
 
     $: words = $LL.home.people;
 
@@ -22,7 +24,7 @@
     }
     function report() {
         homeSheetStore.set(undefined);
-        showReportScreenStore.set({ userUuid: person.uuid, userName: person.name });
+        showReportScreenStore.set({ userUuid: person.uuid, userName: person.name, said });
     }
     async function unfriend() {
         if (!(await actOnFriend(person, "remove"))) return;

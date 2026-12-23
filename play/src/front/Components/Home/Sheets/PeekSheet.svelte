@@ -17,6 +17,7 @@
     import PlaceNumbers from "../PlaceNumbers.svelte";
     import PlaceStar from "../PlaceStar.svelte";
     import PlaceView from "../PlaceView.svelte";
+    import UnnamedPeople from "../UnnamedPeople.svelte";
     import { IconArrowLeft, IconEye, IconRobot, IconX } from "@wa-icons";
 
     /** A closer look at a room before going there: its map, how busy it is, who is in it, and Walk in. */
@@ -96,9 +97,7 @@
         {#each people as person (person.uuid)}
             <PersonRow {person} sayWhere={false} />
         {/each}
-        {#if unnamed > 0}
-            <p class="uh-row k"><span class="uh-dot" />{words.here(now.count)}</p>
-        {/if}
+        <UnnamedPeople count={unnamed} />
         {#if now.bricks}
             <p class="uh-row k">
                 <span class="uh-pic m" aria-hidden="true"><IconRobot font-size="20" /></span>

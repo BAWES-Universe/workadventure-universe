@@ -286,7 +286,7 @@ export class GameRoom implements BrothersFinder {
             undefined,
             joinRoomMessage.permissions,
             joinRoomMessage.lookingIn,
-            joinRoomMessage.shareRoom
+            joinRoomMessage.sharing
         );
 
         this.users.set(user.id, user);

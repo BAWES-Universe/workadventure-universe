@@ -9,8 +9,9 @@
     import SettingChoice from "./SettingChoice.svelte";
 
     /**
-     * Friends, in the general settings of a signed-in player: who can invite you, who can send friend requests, being
-     * found by name, and whether friends see where you are. Saved in Orbit, so they follow you to every world and device.
+     * Friends, in the general settings of a signed-in player: who can invite you, who can send friend requests, who sees
+     * which room you are in, and being found by name. Saved in Orbit, so they follow you to every world and device, and
+     * its Sharing page shows the same choices.
      * People you blocked are listed underneath, each with Unblock.
      */
     export let open = false;
@@ -79,9 +80,10 @@
         settings = value;
     }
 
-    // The page opens one choice at a time and knows this section as one: which of its two choices is open is ours.
-    let which: "ring" | "requests" = "requests";
-    function toggle(choice: "ring" | "requests") {
+    // The page opens one choice at a time and knows this section as one: which of its choices is open is ours.
+    type Choice = "ring" | "requests" | "room";
+    let which: Choice = "requests";
+    function toggle(choice: Choice) {
         if (open && which !== choice) {
             which = choice;
             return;
@@ -93,8 +95,7 @@
     $: ringOptions = [
         {
             value: "friends_and_members",
-            label: home ? $LL.home.settings.friendsAndUniverses() : $LL.chat.friends.settings.ringFromEveryone(),
-            hint: $LL.chat.friends.settings.ringFromEveryoneHint(),
+            label: $LL.home.settings.friendsAndUniverses(),
         },
         {
             value: "friends",
@@ -108,6 +109,29 @@
         },
     ];
 
+    $: roomOptions = [
+        {
+            value: "everyone",
+            label: $LL.chat.friends.settings.requestsFromAnyone(),
+            hint: $LL.chat.friends.settings.shareRoomEveryoneHint(),
+        },
+        {
+            value: "members",
+            label: $LL.home.settings.friendsAndUniverses(),
+            hint: $LL.chat.friends.settings.shareRoomMembersHint(),
+        },
+        {
+            value: "friends",
+            label: $LL.chat.friends.settings.ringFromFriends(),
+            hint: $LL.chat.friends.settings.shareRoomFriendsHint(),
+        },
+        {
+            value: "nobody",
+            label: $LL.chat.friends.settings.ringFromNobody(),
+            hint: $LL.chat.friends.settings.shareRoomNobodyHint(),
+        },
+    ];
+
     function selectRingFrom(value: string) {
         onClose();
         save({ ringFrom: value }).catch((e) => console.error(e));
@@ -116,6 +140,11 @@
     function selectRequestsFrom(value: string) {
         onClose();
         save({ friendRequestsFrom: value }).catch((e) => console.error(e));
+    }
+
+    function selectShareRoom(value: string) {
+        onClose();
+        save({ shareRoom: value }).catch((e) => console.error(e));
     }
 </script>
 
@@ -143,19 +172,25 @@
             onToggle={() => toggle("requests")}
             onSelect={selectRequestsFrom}
         />
+        {#if settings.shareRoom}
+            <SettingChoice
+                id="share-room"
+                label={home ? $LL.home.settings.seeWhere() : $LL.chat.friends.settings.shareRoom()}
+                below
+                value={settings.shareRoom}
+                options={roomOptions}
+                open={open && which === "room"}
+                onToggle={() => toggle("room")}
+                onSelect={selectShareRoom}
+            />
+            <p class="u-set-hint m-0 px-4 pb-2">{$LL.chat.friends.settings.shareRoomAlways()}</p>
+        {/if}
         <SettingSwitch
             id="findable-by-name-toggle"
             label={home ? $LL.home.settings.findMe() : $LL.chat.friends.settings.findable()}
             hint={home ? undefined : $LL.chat.friends.settings.findableHint()}
             checked={settings.findableByName}
             onChange={() => settings && save({ findableByName: !settings.findableByName })}
-        />
-        <SettingSwitch
-            id="friends-see-location-toggle"
-            label={home ? $LL.home.settings.seeWhere() : $LL.chat.friends.settings.seeLocation()}
-            hint={$LL.chat.friends.settings.seeLocationHint()}
-            checked={settings.friendsSeeLocation}
-            onChange={() => settings && save({ friendsSeeLocation: !settings.friendsSeeLocation })}
         />
         {#if saveFailed}
             <p class="u-set-hint m-0 px-4 pb-2" role="status">{$LL.chat.friends.settings.saveFailed()}</p>
