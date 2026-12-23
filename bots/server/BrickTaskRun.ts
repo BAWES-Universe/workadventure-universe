@@ -20,19 +20,33 @@ export const FINISH_CHECK_TOOL = 'finish_check';
 export const TASK_MAX_STEPS = 8;
 const MESSAGE_MAX = 1200;
 const LINE_MAX = 300;
+/** Orbit keeps a headline to this many characters; a topic is a word or two. */
+const HEADLINE_MAX = 80;
+const TOPIC_MAX = 30;
 const STEP_MAX = 200;
 const STEPS_MAX = 30;
 
 /** What a run came back with, read and checked. */
 export type TaskResult =
     | { kind: 'nothing_new'; progress: TaskProgress; records?: CheckRecords; names?: (string | null)[] }
-    | { kind: 'tell'; message: string; needsYou: boolean; progress: TaskProgress; records?: CheckRecords; names?: (string | null)[] }
-    | { kind: 'reached'; message: string; evidence: string; progress: TaskProgress; records?: CheckRecords; names?: (string | null)[] }
-    | { kind: 'ask'; ask: GoalAsk; message: string; progress: TaskProgress; records?: CheckRecords; names?: (string | null)[] }
+    | { kind: 'tell'; message: string; headline?: string; needsYou: boolean; progress: TaskProgress; records?: CheckRecords; names?: (string | null)[] }
+    | { kind: 'reached'; message: string; headline?: string; evidence: string; progress: TaskProgress; records?: CheckRecords; names?: (string | null)[] }
+    | { kind: 'ask'; ask: GoalAsk; topic?: string; message: string; progress: TaskProgress; records?: CheckRecords; names?: (string | null)[] }
     | { kind: 'cannot'; reason: string };
 
 /** What a goal can ask its person once: it is not sure it reached the outcome, or the date it cared about has passed. */
 export type GoalAsk = 'unsure' | 'date_passed';
+/** The field on a goal's question in chat: the game draws the card under it (Close it, Keep going, Change it) from this. */
+export const GOAL_ASK_KEY = 'universe.goal_ask';
+export interface GoalAskField {
+    v: 1;
+    itemId: string;
+    ask: GoalAsk;
+    /** The goal in the person's own words. */
+    words: string;
+    /** A word or two for what the goal is about, for the card's title ("Is your visa goal done?"). */
+    topic?: string;
+}
 export const GOAL_ASKS: readonly GoalAsk[] = ['unsure', 'date_passed'];
 
 export interface TaskProgress {
@@ -65,6 +79,8 @@ export function taskToolDefinitions(): ToolDefinition[] {
                     properties: {
                         result: { type: 'string', enum: ['nothing_new', 'tell_them', 'reached', 'ask_them', 'cannot'] },
                         message: { type: 'string', description: 'What they will read, in your own voice, short and plain. For tell_them, reached and ask_them (what you found and why you ask; the three answers are added for you).' },
+                        headline: { type: 'string', description: 'tell_them and reached: what this message is, in a few words, for the list of what you did, in the same language as message ("Sent you today\'s plan"). Never a key, a code or a link.' },
+                        topic: { type: 'string', description: 'ask_them: one or two words for what the goal is about, in the same language as message ("visa"). Leave it out if no short name fits.' },
                         ask: { type: 'string', enum: ['unsure', 'date_passed'], description: 'ask_them: unsure (you cannot tell if the outcome is reached) or date_passed (the date they cared about has passed).' },
                         needs_you: { type: 'boolean', description: 'tell_them: true when you need them to do or decide something.' },
                         evidence: { type: 'string', description: 'reached: what shows the outcome is reached (the thing itself, not that something was submitted).' },
@@ -113,6 +129,12 @@ export function taskToolDefinitions(): ToolDefinition[] {
 const clean = (value: unknown, max: number): string => (typeof value === 'string' ? hideSecrets(value).replace(/\s+/g, ' ').trim().slice(0, max) : '');
 const cleanMultiline = (value: unknown, max: number): string => (typeof value === 'string' ? hideSecrets(value).trim().slice(0, max) : '');
 
+/** The few words for what a message is, when the model gave them. */
+function headlineOf(args: Record<string, unknown>): { headline?: string } {
+    const headline = clean(args.headline, HEADLINE_MAX).replace(/[.。]+$/, '');
+    return headline ? { headline } : {};
+}
+
 /** The progress a goal reported, only what is well formed. */
 function progressOf(args: Record<string, unknown>, kind: DueRun['kind']): TaskProgress {
     if (kind !== 'goal') return {};
@@ -153,19 +175,20 @@ function readResult(args: Record<string, unknown>, kind: DueRun['kind']): { ok: 
     }
     if (result === 'tell_them') {
         if (!message) return { ok: false, error: 'tell_them needs the message they will read. Call finish_check again.' };
-        return { ok: true, result: { kind: 'tell', message, needsYou: args.needs_you === true, progress: progressOf(args, kind) } };
+        return { ok: true, result: { kind: 'tell', message, ...headlineOf(args), needsYou: args.needs_you === true, progress: progressOf(args, kind) } };
     }
     if (result === 'reached') {
         if (kind !== 'goal') return { ok: false, error: 'Only a goal reaches an outcome. Use tell_them or nothing_new.' };
         const evidence = clean(args.evidence, 1000);
         if (!message || !evidence) return { ok: false, error: 'A goal that reached its outcome says so in message and shows the evidence in evidence (the thing itself: a submitted application is not an issued visa). Call finish_check again.' };
-        return { ok: true, result: { kind: 'reached', message, evidence, progress: progressOf(args, kind) } };
+        return { ok: true, result: { kind: 'reached', message, ...headlineOf(args), evidence, progress: progressOf(args, kind) } };
     }
     if (result === 'ask_them') {
         if (kind !== 'goal') return { ok: false, error: 'Only a goal asks its person this. Use tell_them or nothing_new.' };
         const ask = GOAL_ASKS.find((one) => one === args.ask);
         if (!ask || !message) return { ok: false, error: 'ask_them needs ask (unsure or date_passed) and message (what you found and why you ask). Call finish_check again.' };
-        return { ok: true, result: { kind: 'ask', ask, message, progress: progressOf(args, kind) } };
+        const topic = clean(args.topic, TOPIC_MAX);
+        return { ok: true, result: { kind: 'ask', ask, ...(topic ? { topic } : {}), message, progress: progressOf(args, kind) } };
     }
     if (result === 'cannot') {
         const reason = clean(args.reason, 300);

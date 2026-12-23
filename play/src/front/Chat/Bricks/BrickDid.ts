@@ -1,11 +1,11 @@
 import { get, writable, type Readable } from "svelte/store";
 import type { TranslationFunctions } from "../../../i18n/i18n-types";
 import { botApiService } from "../../external-modules/bots/services/BotApiService";
-import { ITEM_KINDS, sayMoment, type ItemKind } from "./BrickGoals";
+import { ITEM_KINDS, sayNext, type ItemKind } from "./BrickGoals";
 
 /**
  * "Everything Brick did" (game #2002, mock t-5-closed): every run a Brick made by itself for its owner, newest first,
- * failed runs and quiet checks included, each with its result in a line. Nothing it did on its own is hidden. Orbit
+ * failed runs and quiet checks included, with each result a tap away. Orbit
  * keeps the runs and pages them; this reads a page at a time and puts each run into words.
  */
 
@@ -15,17 +15,28 @@ export type RunOutcome = "quiet" | "spoke" | "waiting";
 export interface DidRun {
     runId: string;
     itemId: string;
-    /** What the goal or task asked for, in the person's words, so a row reads on its own. */
+    /** Only a chosen title may head a row. Older runs have no title. */
+    title: string | null;
+    /** Full instructions are only shown in the expanded row. */
     words: string;
     kind: ItemKind;
     /** When it ran: the end of the run, or when it was due while it has not ended. */
     at: number;
     state: RunState;
     outcome: RunOutcome | null;
-    /** The result in a line, or why it failed. */
+    /** The report or failure reason may span several paragraphs. */
     result: string | null;
+    /** What the run's message was, in a few words ("Sent you today's plan"), when it was kept. */
+    headline: string | null;
     /** Run now: the person asked for this run; the clock did not set it off. */
     manual: boolean;
+    /** It ran after it was due (after an outage), and when it was due. */
+    late: boolean;
+    dueAt: number | null;
+    /** The message in the Brick's chat this run sent, or the one that told the person it failed. */
+    eventId: string | null;
+    /** The person was told in their chat that it failed. */
+    told: boolean;
 }
 
 const STATES: readonly RunState[] = ["claimed", "done", "failed", "dropped"];
@@ -53,13 +64,19 @@ function readRun(value: unknown): DidRun | null {
     return {
         runId,
         itemId: text(one.itemId) ?? "",
+        title: text(one.title),
         words: text(one.words) ?? "",
         kind,
         at,
         state,
         outcome,
         result,
+        headline: text(one.headline),
         manual: one.manual === true,
+        late: one.late === true,
+        dueAt: time(one.dueAt),
+        eventId: text(one.eventId),
+        told: one.told === true,
     };
 }
 
@@ -70,18 +87,52 @@ export function parseDidPage(value: unknown): { runs: DidRun[]; next: string | n
     return { runs, next: text(page.next) };
 }
 
-/** The line under a run: when it ran, then what came of it. */
+const clockOf = (ms: number, locale?: string): string =>
+    new Date(ms).toLocaleTimeString(locale, { hour: "numeric", minute: "2-digit" });
+
+/** A reason short enough to stand in a row's line; a longer one is read in the report. */
+const SHORT_WHY = 80;
+
+/** The day a row sits under: "Today", "Yesterday", or "Tue 10 Nov". */
+export function sayRunDay(run: DidRun, now: number, ll: TranslationFunctions, locale?: string): string {
+    const g = ll.chat.brick.goals;
+    const day = (ms: number) => {
+        const date = new Date(ms);
+        return Date.UTC(date.getFullYear(), date.getMonth(), date.getDate());
+    };
+    const ago = Math.round((day(now) - day(run.at)) / 86_400_000);
+    if (ago === 0) return g.didToday();
+    if (ago === 1) return g.didYesterday();
+    const date = new Date(run.at);
+    const weekday = date.toLocaleDateString(locale, { weekday: "short" });
+    const rest = date.toLocaleDateString(locale?.toLowerCase().startsWith("en") ? "en-GB" : locale, {
+        day: "numeric",
+        month: "short",
+        ...(date.getFullYear() === new Date(now).getFullYear() ? {} : { year: "numeric" }),
+    });
+    return `${weekday} ${rest}`;
+}
+
+/** A row's line, under its day: when it ran, and how it ended. */
 export function sayRun(run: DidRun, now: number, ll: TranslationFunctions, locale?: string): string {
     const g = ll.chat.brick.goals;
     let what: string;
-    if (run.state === "failed") what = run.result ? g.runFailedWhy({ why: run.result }) : g.runFailed();
-    else if (run.state === "claimed") what = g.runRunning();
-    else if (run.state === "dropped") what = run.result ?? g.runSkipped();
-    else if (run.result) what = run.result;
-    else if (run.outcome === "spoke") what = g.runSpoke();
+    if (run.state === "failed") {
+        const why = (run.result ?? "").replace(/[.。]+$/, "");
+        what = why && why.length <= SHORT_WHY && !why.includes("\n") ? g.runFailedWhy({ why }) : g.runFailed();
+        if (run.told) what = `${what}. ${g.runTold()}`;
+    } else if (run.state === "claimed") what = g.runRunning();
+    else if (run.state === "dropped") what = g.runSkipped();
+    else if (run.outcome === "spoke") what = run.kind === "reminder" ? g.runReminded() : run.headline ?? g.runSpoke();
     else if (run.outcome === "waiting") what = g.runWaiting();
-    else what = g.runQuiet();
-    return `${sayMoment(run.at, now, ll, locale)} · ${run.manual ? `${g.runAsked()} · ` : ""}${what}`;
+    else what = run.outcome !== "quiet" && run.result ? g.done() : g.runQuiet();
+    let late = "";
+    if (run.late && run.dueAt !== null) {
+        const sameDay = new Date(run.dueAt).toDateString() === new Date(run.at).toDateString();
+        late = g.runLate({ when: sameDay ? clockOf(run.dueAt, locale) : sayNext(run.dueAt, now, ll, locale) });
+    }
+    const time = clockOf(run.at, locale);
+    return [time, late, run.manual ? g.runAsked() : "", what].filter((bit) => bit !== "").join(" · ");
 }
 
 export type DidState = "loading" | "ready" | "failed";

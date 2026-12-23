@@ -4,8 +4,16 @@
     import PanelHeader from "../../Components/MapEditor/EditMode/PanelHeader.svelte";
     import PageButton from "../../external-modules/bots/components/page/PageButton.svelte";
     import { warningMessageStore } from "../../Stores/ErrorStore";
-    import { brickDidList, sayRun, type DidRun } from "./BrickDid";
-    import { IconAlertTriangle, IconCircleCheck, IconClock, IconMessage } from "@wa-icons";
+    import { showInBrickChat } from "./BrickChat";
+    import { brickDidList, sayRun, sayRunDay, type DidRun } from "./BrickDid";
+    import {
+        IconAlertCircle,
+        IconBell,
+        IconCalendarRepeat,
+        IconChevronDown,
+        IconRadar,
+        IconTargetArrow,
+    } from "@wa-icons";
     import "./BrickGroups.css";
 
     /**
@@ -32,15 +40,19 @@
             .catch((error) => console.error(error));
     }
 
-    // A failed run says so first; a run that said something or needed the person has its own look
-    const iconOf = (run: DidRun) =>
-        run.state === "failed"
-            ? IconAlertTriangle
-            : run.state === "done" && run.outcome === "spoke"
-            ? IconMessage
-            : run.state === "done" && run.outcome !== "waiting"
-            ? IconCircleCheck
-            : IconClock;
+    // What ran, by its kind; a run that did not work says so first
+    const KIND_ICONS = { reminder: IconBell, schedule: IconCalendarRepeat, watch: IconRadar, goal: IconTargetArrow };
+    const iconOf = (run: DidRun) => (run.state === "failed" ? IconAlertCircle : KIND_ICONS[run.kind]);
+
+    function seeInChat(run: DidRun) {
+        const eventId = run.eventId;
+        if (eventId === null) return;
+        showInBrickChat(botId, eventId)
+            .then((found) => {
+                if (!found) warningMessageStore.addWarningMessage($LL.chat.brick.goals.didNotInChat());
+            })
+            .catch((error) => console.error(error));
+    }
 </script>
 
 <div class="dp flex h-full min-h-0 flex-col" data-testid="brickDidPage">
@@ -63,17 +75,51 @@
         {:else if $runs.length === 0}
             <p class="bkg-lead" data-testid="brickDidNone">{$LL.chat.brick.goals.didNone({ name })}</p>
         {:else}
-            {#each $runs as run (run.runId)}
-                <div class="bkg-tap" data-testid="brickDidRun" data-state={run.state}>
-                    <span class="bkg-ico" class:bad={run.state === "failed"}>
-                        <svelte:component this={iconOf(run)} font-size="20" />
-                    </span>
-                    <span class="bkg-mtx"
-                        ><span class="bkg-t">{run.words}</span><span class="bkg-cn"
-                            >{sayRun(run, Date.now(), $LL, $locale)}</span
-                        ></span
-                    >
-                </div>
+            <p class="bkg-lead lead" data-testid="brickDidLead">{$LL.chat.brick.goals.didLead({ name })}</p>
+            {#each $runs as run, index (run.runId)}
+                {@const day = sayRunDay(run, Date.now(), $LL, $locale)}
+                {#if index === 0 || day !== sayRunDay($runs[index - 1], Date.now(), $LL, $locale)}
+                    <div class="bkg-cap day" data-testid="brickDidDay">{day}</div>
+                {/if}
+                <details data-testid="brickDidRun" data-state={run.state}>
+                    <summary class="bkg-tap">
+                        <span class="bkg-ico" class:bad={run.state === "failed"}>
+                            <svelte:component this={iconOf(run)} font-size="20" />
+                        </span>
+                        <span class="bkg-mtx">
+                            <span class="bkg-t"
+                                ><bdi>{run.title ?? $LL.chat.brick.goals.didTitles[run.kind]()}</bdi></span
+                            >
+                            <span class="bkg-cn" class:bad={run.state === "failed"}
+                                >{sayRun(run, Date.now(), $LL, $locale)}</span
+                            >
+                        </span>
+                        <IconChevronDown font-size="18" />
+                    </summary>
+                    <div class="report select-text">
+                        {#if run.result}
+                            <div class="label">
+                                {run.state === "failed"
+                                    ? $LL.chat.brick.goals.didReason()
+                                    : $LL.chat.brick.goals.didResult()}
+                            </div>
+                            <div dir="auto">{run.result}</div>
+                        {/if}
+                        {#if run.words}
+                            <div class="label">{$LL.chat.brick.goals.didTask()}</div>
+                            <div dir="auto">{run.words}</div>
+                        {:else if !run.result}
+                            <div>{$LL.chat.brick.goals.didNoDetails()}</div>
+                        {/if}
+                        {#if run.eventId !== null}
+                            <div class="see">
+                                <PageButton testId="brickDidSeeInChat" on:click={() => seeInChat(run)}
+                                    >{$LL.chat.brick.goals.didSeeInChat()}</PageButton
+                                >
+                            </div>
+                        {/if}
+                    </div>
+                </details>
             {/each}
         {/if}
         <!-- Older runs are reached from here even when the first page held none that could be read -->
@@ -103,7 +149,65 @@
         overflow-y: auto;
         padding: 0;
     }
-    .bad {
-        color: #ff8a7a;
+    /* The list scrolls. Never shrink an entry below the height of its text to fit the column. */
+    details {
+        flex: none;
+        min-width: 0;
+        overflow-wrap: anywhere;
+        border-radius: 14px;
+    }
+    summary {
+        cursor: pointer;
+        list-style: none;
+    }
+    summary::-webkit-details-marker {
+        display: none;
+    }
+    summary:focus-visible {
+        outline: 2px solid #a78bfa;
+        outline-offset: -2px;
+    }
+    details:not([open]) .bkg-t {
+        overflow: hidden;
+        white-space: nowrap;
+        text-overflow: ellipsis;
+    }
+    details[open] {
+        background: rgba(255, 255, 255, 0.05);
+    }
+    details[open] summary > :global(svg) {
+        transform: rotate(180deg);
+    }
+    .report {
+        padding: 0 14px 14px;
+        font-size: 14px;
+        line-height: 1.45;
+    }
+    .label {
+        padding-block: 10px 4px;
+        font-size: 12.5px;
+        font-weight: 600;
+        color: #c4b5fd;
+    }
+    .report [dir="auto"] {
+        white-space: pre-wrap;
+        text-align: start;
+    }
+    .lead {
+        margin: 0;
+        padding: 0 8px;
+    }
+    .day {
+        flex: none;
+        padding-inline: 8px;
+    }
+    .bkg-ico.bad {
+        color: #fcd34d;
+    }
+    .bkg-cn.bad {
+        color: rgba(252, 211, 77, 0.9);
+    }
+    .see {
+        padding-top: 12px;
     }
 </style>

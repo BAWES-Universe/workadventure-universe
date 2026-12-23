@@ -84,7 +84,7 @@ export function decideCheck(run: DueRun, result: TaskResult, reads: CheckReads, 
     const checkpoint = run.checkpoint ?? null;
     const partial = !waiting && (reads.incomplete || args.complete === false || ((args.complete === true || !!checkpoint) && !reads.readAnything));
     const { display, crossing } = displayFor(args);
-    if (crossing && 'message' in result) result = { ...result, message: '[hidden]' };
+    if (crossing && 'message' in result) result = { ...result, message: '[hidden]', ...('headline' in result ? { headline: undefined } : {}), ...('topic' in result ? { topic: undefined } : {}) };
     const named = result.records?.raised ?? [];
     const verified = reads.verify(named);
     const heldRefs = reads.verify(result.records?.held ?? []);
@@ -173,8 +173,10 @@ export function decideCheck(run: DueRun, result: TaskResult, reads: CheckReads, 
         records.raised = carried;
         records.complete = false;
     }
+    // The few words for it go only with the model's own message: a message put together here may say something else
+    const headline = !rebuild && 'headline' in result && result.headline ? { headline: result.headline } : {};
     return {
-        kind: 'tell', progress: result.progress, needsYou: result.kind === 'tell' && result.needsYou,
+        kind: 'tell', ...headline, progress: result.progress, needsYou: result.kind === 'tell' && result.needsYou,
         message: message.slice(0, MESSAGE_MAX), ...facts, ...(carried.length ? { names: names.slice(0, carried.length) } : {}),
     };
 }
