@@ -2889,11 +2889,15 @@ describe("a page with items, in the game's window", () => {
             { id: "i2", name: "Sea salt", amount: "4.500", amountMinor: 4500, soldOut: false },
         ],
     };
-    const make = (start: () => Promise<ArtifactPay>) => {
-        const pay = vi.fn((_id: string, _chat: unknown, request: { start?: boolean; reach?: unknown }) =>
-            request.start
-                ? start()
-                : Promise.resolve((request.reach ? { saved: true } : { enabled: true, menu }) as ArtifactPay)
+    const make = (start: () => Promise<ArtifactPay>, order?: ArtifactPay) => {
+        const pay = vi.fn(
+            (_id: string, _chat: unknown, request: { start?: boolean; reach?: unknown; order?: string }) =>
+                request.start
+                    ? start()
+                    : Promise.resolve(
+                          (request.order && order) ||
+                              ((request.reach ? { saved: true } : { enabled: true, menu }) as ArtifactPay)
+                      )
         );
         const payments = pagePayments({
             artifactId: "a1",
@@ -2972,6 +2976,25 @@ describe("a page with items, in the game's window", () => {
         expect(payments.savedWords()).toEqual({ note: "Reception", contact: "maya@example.test" });
         expect(await payments.leaveContact("", "Reception")).toBe(true);
         expect(reaches().map((call) => call[2].reach)).toEqual([{ contact: "", note: "Reception" }]);
+        payments.destroy();
+    });
+
+    it("keeps what an earlier order was given when the next one is left blank, so it can still be taken back", async () => {
+        const { payments, say, reaches } = make(
+            () => Promise.resolve({ orderId: "o1", checkoutUrl: "https://checkout.examplepay.com/c1", app: "Example" }),
+            { status: "paid", testPayment: false }
+        );
+        const buy = async (request: string, note: string, contact: string) => {
+            await say({ request, items: [{ id: "i1", qty: 1 }] });
+            payments.confirmBasket(note, contact);
+            await vi.advanceTimersByTimeAsync(5_000);
+            expect(get(payments.line).paid).toBeTruthy();
+        };
+        await buy("r1", "Reception", "maya@example.test");
+        await buy("r2", "", "");
+        expect(payments.savedWords()).toEqual({ note: "Reception", contact: "maya@example.test" });
+        expect(await payments.leaveContact("", "")).toBe(true);
+        expect(reaches().map((call) => call[2].reach)).toEqual([{ contact: "", note: "" }]);
         payments.destroy();
     });
 

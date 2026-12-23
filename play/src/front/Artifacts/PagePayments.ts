@@ -687,8 +687,9 @@ export function pagePayments(options: PagePaymentsOptions): PagePayments {
         if (open.from !== opening() || open.session !== speaker) return cancelBasket();
         if (basket.picked.some((one) => basket.menu.items.find((item) => item.id === one.id)?.soldOut)) return;
         ordering = null;
-        // What goes with the order is what the contact form shows after paying
-        Object.assign(given, { contact: contact.trim(), note: note.trim() });
+        // What goes with the order is what the contact form shows after paying. A field left blank takes nothing back, so what an
+        // earlier order was given stays in the form, where it can be emptied
+        Object.assign(given, { contact: contact.trim() || given.contact, note: note.trim() || given.note });
         sessions.set(open.request, open.session);
         show({ checking: true });
         begin(open.request, open.from, { line: basket, note, contact });
