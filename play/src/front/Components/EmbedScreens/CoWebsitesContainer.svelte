@@ -550,12 +550,11 @@
         text-overflow: ellipsis;
     }
 
+    /* May say whose a page is: it goes onto more lines rather than being cut */
     .open-list-text small {
         font-size: 11px;
         opacity: 0.6;
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
+        overflow-wrap: anywhere;
     }
 
     .open-list-x {

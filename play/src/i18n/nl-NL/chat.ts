@@ -588,7 +588,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         shareFailed: "Opslaan is niet gelukt. Probeer het opnieuw.",
         codeCut: "Het eerste deel van het bestand wordt getoond.",
         loadingVersions: "De versies laden…",
-        frameTitle: "{title}, door {maker}",
+        frameTitle: "{title} · {by}",
         payChecking: "Je betaling wordt gecontroleerd…",
         payCheckingSub: "We vragen het rechtstreeks aan de betaaldienst.",
         payTakingLonger: "Dit duurt langer dan normaal…",

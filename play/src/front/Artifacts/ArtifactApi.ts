@@ -49,8 +49,11 @@ export interface OpenedArtifact {
         version: number;
         openScope: string;
         changeScope: string;
-        /** Whether the page its link opens names the owner beside the Brick; missing from an older Orbit. */
-        nameOnLink?: boolean;
+        /**
+         * Whether the page its link opens names the owner beside the Brick: null until its owner is offered the choice (no
+         * name shows), missing from an older Orbit.
+         */
+        nameOnLink?: boolean | null;
         /** The kind of chat it was made in; a copy has none. */
         chatKind: string | null;
         expiresAt: string | null;

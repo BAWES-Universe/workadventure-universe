@@ -350,7 +350,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         shareFailed: "No s'ha pogut desar. Torna-ho a provar.",
         codeCut: "Es mostra la primera part del fitxer.",
         loadingVersions: "S'estan carregant les versions…",
-        frameTitle: "{title}, de {maker}",
+        frameTitle: "{title} · {by}",
         payChecking: "S'està comprovant el pagament…",
         payCheckingSub: "Preguntem directament al servei de pagament.",
         payTakingLonger: "Està trigant més del normal…",

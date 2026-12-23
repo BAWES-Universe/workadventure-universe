@@ -433,6 +433,10 @@ describe("ArtifactsService", () => {
         );
         expect(answer.artifact.nameOnLink).toBe(false);
 
+        // Not offered to its owner yet
+        http.put.mockResolvedValue({ data: { artifact: { ...opened.artifact, nameOnLink: null } } } as never);
+        expect((await service.share(ID, { openScope: "link" }, viewer)).artifact.nameOnLink).toBeNull();
+
         http.put.mockResolvedValue({ data: { artifact: opened.artifact } } as never);
         expect((await service.share(ID, { openScope: "link" }, viewer)).artifact.nameOnLink).toBeUndefined();
     });

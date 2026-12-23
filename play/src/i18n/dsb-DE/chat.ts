@@ -496,7 +496,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         shareFailed: "Njejo se dał składowaś. Wopytaj hyšći raz.",
         codeCut: "Pokazujo se prědny źěl dataje.",
         loadingVersions: "Wersije se lodują…",
-        frameTitle: "{title}, wót {maker}",
+        frameTitle: "{title} · {by}",
         payChecking: "Twójo płaśenje se pśeglědujo…",
         payCheckingSub: "Pšašamy se direktnje pla płaśeńskeje słužby.",
         payTakingLonger: "To traje dlej ako zwětšego…",

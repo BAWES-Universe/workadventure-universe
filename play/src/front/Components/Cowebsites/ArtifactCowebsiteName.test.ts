@@ -153,6 +153,61 @@ describe("whose page it is, in the artifact window (game #1816)", () => {
         view.$destroy();
     });
 
+    it("sends the name the first time the owner shares it by link, and waits for it to be saved", async () => {
+        const { target, view } = await open({ openScope: "chat", published: null, nameOnLink: null });
+        await share(target);
+        api.shareArtifact.mockResolvedValue(artifact({ published: null, nameOnLink: true }));
+        byId(target, "artifactOpenLink")?.click();
+        await settle();
+        expect(api.shareArtifact).toHaveBeenCalledWith("d1", { openScope: "link", nameOnLink: true }, undefined);
+        expect(byId(target, "artifactNameOnLink")?.getAttribute("aria-checked")).toBe("true");
+        view.$destroy();
+    });
+
+    it("sends no name for a link that was already open, or when there is none to show", async () => {
+        const already = await open({ nameOnLink: null });
+        await share(already.target);
+        // Already open by its link: off until its owner turns it on
+        expect(byId(already.target, "artifactNameOnLink")?.getAttribute("aria-checked")).toBe("false");
+        already.view.$destroy();
+        document.body.innerHTML = "";
+
+        for (const over of [{ owner: null }, { owner: { name: "melon@example.com" } }]) {
+            const { target, view } = await open({ openScope: "chat", published: null, nameOnLink: null, ...over });
+            await share(target);
+            api.shareArtifact.mockResolvedValue(artifact({ published: null, nameOnLink: null }));
+            byId(target, "artifactOpenLink")?.click();
+            await settle();
+            expect(api.shareArtifact).toHaveBeenLastCalledWith("d1", { openScope: "link" }, undefined);
+            view.$destroy();
+            document.body.innerHTML = "";
+        }
+    });
+
+    it("lets nothing overtake the choice while it is being saved", async () => {
+        const { target, view } = await open({ published: { version: 1, at: "2026-11-20T09:12:00.000Z" } });
+        await share(target);
+        let saved: (value: unknown) => void = () => undefined;
+        api.shareArtifact.mockReturnValue(
+            new Promise((resolve) => {
+                saved = resolve;
+            })
+        );
+        const choice = byId(target, "artifactNameOnLink");
+        choice?.click();
+        await settle();
+        // Still in the tab order, so the keyboard stays where it was
+        expect(choice?.getAttribute("aria-disabled")).toBe("true");
+        expect(choice?.hasAttribute("disabled")).toBe(false);
+        expect(byId(target, "artifactOpenLink")?.hasAttribute("disabled")).toBe(true);
+        choice?.click();
+        expect(api.shareArtifact).toHaveBeenCalledOnce();
+        saved(artifact({ nameOnLink: false }));
+        await settle();
+        expect(byId(target, "artifactOpenLink")?.hasAttribute("disabled")).toBe(false);
+        view.$destroy();
+    });
+
     it("offers no such choice where it would do nothing", async () => {
         for (const over of [
             // Not open by a link

@@ -1172,7 +1172,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         shareFailed: "تعذّر الحفظ. حاول مرة أخرى.",
         codeCut: "يتم عرض الجزء الأول من الملف.",
         loadingVersions: "جارٍ تحميل الإصدارات…",
-        frameTitle: "{title}، بواسطة {maker}",
+        frameTitle: "{title} · {by}",
         payChecking: "جارٍ التحقق من دفعتك…",
         payCheckingSub: "نسأل خدمة الدفع مباشرة.",
         payTakingLonger: "يستغرق هذا وقتًا أطول من المعتاد…",

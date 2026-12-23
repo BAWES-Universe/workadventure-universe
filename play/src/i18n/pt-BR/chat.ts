@@ -809,7 +809,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         shareFailed: "Não foi possível salvar. Tente de novo.",
         codeCut: "Mostrando a primeira parte do arquivo.",
         loadingVersions: "Carregando as versões…",
-        frameTitle: "{title}, por {maker}",
+        frameTitle: "{title} · {by}",
         payChecking: "Verificando seu pagamento…",
         payCheckingSub: "Consultando diretamente o serviço de pagamento.",
         payTakingLonger: "Isso está demorando mais que o normal…",

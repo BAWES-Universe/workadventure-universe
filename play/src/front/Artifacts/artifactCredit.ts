@@ -32,3 +32,10 @@ export function personNameToShow(owner: string | null | undefined): string | und
     const name = owner?.trim();
     return name && !/\S@\S+\.\S/.test(name) ? name : undefined;
 }
+
+/**
+ * What the page a link opens reads, for the Share choice to quote: that page is in English whatever the owner's language.
+ */
+export function linkPageCredit(person: string, maker: string): string {
+    return `By ${person} with ${maker}`;
+}

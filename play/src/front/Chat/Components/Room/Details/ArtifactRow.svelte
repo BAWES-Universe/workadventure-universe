@@ -93,7 +93,7 @@
     </span>
     <span class="flex min-w-0 flex-1 flex-col">
         <span class="truncate text-sm text-white/90">{artifact.title}</span>
-        <span class="truncate text-[11px] text-white/45" data-testid="chatArtifactLine"
+        <span class="text-[11px] text-white/45 [overflow-wrap:anywhere]" data-testid="chatArtifactLine"
             >{details}{#if publishKind === "publishedChanges"}&nbsp;·&nbsp;<span
                     class="dot"
                     aria-hidden="true"

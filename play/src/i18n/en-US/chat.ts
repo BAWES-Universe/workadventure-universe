@@ -2840,7 +2840,7 @@ const chat: BaseTranslation = {
         shareFailed: "Could not save it. Try again.",
         codeCut: "Showing the first part of the file.",
         loadingVersions: "Loading the versions…",
-        frameTitle: "{title}, by {maker}",
+        frameTitle: "{title} · {by}",
         // A page that takes payments (Keys for Apps, game #2044). The wording of the approved mock M1; Orbit's public page says the same.
         payChecking: "Checking your payment…",
         payCheckingSub: "Asking the payment service directly.",

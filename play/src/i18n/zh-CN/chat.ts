@@ -330,7 +330,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         shareFailed: "无法保存。请重试。",
         codeCut: "正在显示文件的前一部分。",
         loadingVersions: "正在加载版本…",
-        frameTitle: "{title}，作者：{maker}",
+        frameTitle: "{title} · {by}",
         payChecking: "正在确认你的付款…",
         payCheckingSub: "正在直接向支付服务查询。",
         payTakingLonger: "耗时比平时更长…",

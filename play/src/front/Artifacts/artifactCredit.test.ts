@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { artifactCredit, personNameToShow, type ArtifactCreditWords } from "./artifactCredit";
+import { artifactCredit, linkPageCredit, personNameToShow, type ArtifactCreditWords } from "./artifactCredit";
 
 const words: ArtifactCreditWords = {
     by: ({ maker }) => `By ${maker}`,
@@ -28,5 +28,11 @@ describe("who a page is by", () => {
         expect(personNameToShow("AH(Melon)")).toBe("AH(Melon)");
         expect(personNameToShow("melon@example.com")).toBeUndefined();
         expect(personNameToShow(null)).toBeUndefined();
+    });
+});
+
+describe("what the page a link opens reads", () => {
+    it("is quoted in English, as that page is", () => {
+        expect(linkPageCredit("AH(Melon)", "Brick")).toBe("By AH(Melon) with Brick");
     });
 });
