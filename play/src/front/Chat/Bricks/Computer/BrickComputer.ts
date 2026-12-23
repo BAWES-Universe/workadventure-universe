@@ -86,6 +86,8 @@ export interface BrickComputerView {
     notice: ComputerNotice | null;
     /** Present when "Open browser" can be offered. */
     browser?: OwnBrowser;
+    /** Sign-ins the owner made with "Open browser" are kept until they forget them. */
+    signInsKept?: true;
 }
 
 const MACHINES: readonly string[] = ["none", "waking", "resting", "working", "cold", "broken", "restoring", "stopped"];
@@ -198,6 +200,7 @@ export function parseBrickComputer(value: unknown): BrickComputerView | undefine
         notice: parseNotice(row.notice),
         check: parseCheck(row.check),
         ...parseOwnBrowser(row.browser),
+        ...(row.signInsKept === true ? { signInsKept: true as const } : {}),
     };
 }
 

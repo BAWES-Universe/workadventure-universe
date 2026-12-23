@@ -1517,6 +1517,13 @@ export class BotApiService {
         });
     }
 
+    /** "Forget sign-ins": what the owner signed in to with "Open browser" is thrown away. Answers with the computer. */
+    async forgetBrickSignIns(brickId: string): Promise<unknown> {
+        return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/computer/browser`, {
+            method: "DELETE",
+        });
+    }
+
     /** Which site the owner's open browser is on: `{ page: { host, secure } | null }`. Only reads. */
     async getBrickBrowserPage(brickId: string): Promise<unknown> {
         return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/computer/browser`, {});

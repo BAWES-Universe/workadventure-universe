@@ -11,6 +11,7 @@ const game = vi.hoisted(() => ({
     brickComputerAction: vi.fn<(brickId: string, action: string) => Promise<unknown>>(),
     openBrickBrowser: vi.fn<(brickId: string, title: string) => Promise<unknown>>(),
     getBrickBrowserPage: vi.fn<(brickId: string) => Promise<unknown>>(),
+    forgetBrickSignIns: vi.fn<(brickId: string) => Promise<unknown>>(),
     screenTicketForBrick: vi.fn<(brickId: string, mode: string) => Promise<unknown>>(),
     screenSocketUrl: vi.fn<(ticket: string) => string | null>(),
     warn: vi.fn<(message: string) => void>(),
@@ -195,6 +196,38 @@ describe("the Brick page", () => {
     });
 });
 
+describe("kept sign-ins", () => {
+    it("says they are kept and forgets them from the Brick's page", async () => {
+        await showCard(computer({ signInsKept: true }));
+        expect(find("brickComputerSignIns")?.textContent).toContain("kept until you forget them");
+        expect(find("brickComputerSignIns")?.textContent).toContain("goals and tasks use them too");
+        game.forgetBrickSignIns.mockResolvedValue(computer());
+        await click("brickComputerForgetSignIns");
+        expect(game.forgetBrickSignIns).toHaveBeenCalledWith(BRICK);
+        expect(find("brickComputerSignIns")).toBeNull();
+    });
+
+    it("can be forgotten while the computer is turned off, and says so when it could not", async () => {
+        await showCard(computer({ on: false, signInsKept: true }));
+        game.forgetBrickSignIns.mockRejectedValue(new Error("offline"));
+        game.getBrickComputer.mockResolvedValue(computer({ on: false, signInsKept: true }));
+        await click("brickComputerForgetSignIns");
+        expect(game.warn).toHaveBeenCalledWith("Your sign-ins could not be forgotten. Try again.");
+        expect(find("brickComputerSignIns")).not.toBeNull();
+    });
+
+    it("offers nothing when none are kept, and reads in Arabic", async () => {
+        await showCard(computer());
+        expect(find("brickComputerSignIns")).toBeNull();
+        piece?.$destroy();
+        loadLocale("ar-SA");
+        setLocale("ar-SA");
+        await showCard(computer({ signInsKept: true }));
+        expect(find("brickComputerForgetSignIns")?.textContent).toContain("نسيان تسجيلات الدخول");
+        setLocale("en-US");
+    });
+});
+
 describe("the bar above the chat", () => {
     it("says it counts, and hands back instead of stopping", async () => {
         await read(inHand);
@@ -223,7 +256,9 @@ describe("the screen", () => {
         expect((find("brickScreenBrowserAddress") as HTMLInputElement).value).toBe("museum.example");
         expect(find("brickScreenBrowserLock")).not.toBeNull();
         const note = find("brickScreenBrowserNote")?.textContent ?? "";
-        expect(note).toContain("A sign-in made here can be used in any job Research Brick does.");
+        const kept = find("brickScreenBrowserKept")?.textContent ?? "";
+        expect(kept).toContain("kept until you forget them");
+        expect(kept).toContain("goals and tasks use them too");
         expect(note).toContain("counts as computer time until you hand back");
 
         await click("brickScreenBrowserBack");
@@ -235,6 +270,16 @@ describe("the screen", () => {
         viewer.key.mockClear();
         await click("brickScreenBrowserReload");
         expect(viewer.key.mock.calls).toEqual([[0xffc2, undefined]]);
+    });
+
+    it("still says sign-ins are kept while the phone's keyboard is open", async () => {
+        vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === "(pointer: coarse)" }));
+        await showScreen(inHand);
+        await click("brickScreenKeyboard");
+        expect(find("brickScreenKeyboard")?.getAttribute("aria-pressed")).toBe("true");
+        expect(find("brickScreenBrowserNote")).toBeNull();
+        expect(find("brickScreenBrowserKept")?.textContent).toContain("kept until you forget them");
+        vi.unstubAllGlobals();
     });
 
     it("types an address into the computer's browser and goes there", async () => {

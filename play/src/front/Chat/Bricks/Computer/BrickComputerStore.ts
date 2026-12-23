@@ -195,6 +195,20 @@ export async function openBrickBrowser(brickId: string, title: string): Promise<
     }
 }
 
+/** "Forget sign-ins": Orbit throws away what was signed in to with "Open browser". True when it did. */
+export async function forgetBrickSignIns(brickId: string): Promise<boolean> {
+    const sentAs = ticket(brickId);
+    try {
+        const view = parseBrickComputer(await botApiService.forgetBrickSignIns(brickId));
+        if (view) put(brickId, view, sentAs);
+        return !!view;
+    } catch (error) {
+        console.warn("Could not forget a Brick's sign-ins", error);
+        await loadBrickComputer(brickId);
+        return false;
+    }
+}
+
 /** The site the owner's open browser is on; undefined when it could not be read, null when there is none to say. */
 export async function readBrowserPage(brickId: string): Promise<BrowserPage | null | undefined> {
     try {

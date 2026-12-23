@@ -418,6 +418,12 @@
             </svelte:fragment>
         </PanelHeader>
     {/if}
+    {#if browsing}
+        <!-- Said whenever the browser's screen is, the phone's keyboard open or not -->
+        <p class="bs-kept" data-testid="brickScreenBrowserKept">
+            {$LL.chat.brick.browser.keptHere({ name: brick.name })}
+        </p>
+    {/if}
     {#if ownBrowserInHand && !restarting}
         <!-- The browser's own back and reload, and its address, for a screen too small to aim at them -->
         <div class="bs-nav" data-testid="brickScreenBrowserRow">
@@ -1052,6 +1058,14 @@
         font-size: 12.5px;
         line-height: 1.35;
         color: rgba(244, 242, 250, 0.64);
+    }
+    .bs-kept {
+        flex: none;
+        margin: 0;
+        padding: 0 4px;
+        font-size: 12px;
+        line-height: 1.3;
+        color: rgba(244, 242, 250, 0.72);
     }
     .bs-note.warn {
         color: #fbbf24;

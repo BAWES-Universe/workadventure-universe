@@ -27,6 +27,7 @@
     } from "./BrickComputer";
     import { browserRefusalWords } from "./ComputerJobWords";
     import BrickHomePreview from "./BrickHomePreview.svelte";
+    import KeptSignIns from "./KeptSignIns.svelte";
     import { openBrickScreen, type BrickRef } from "./BrickScreenStore";
     import ComputerJobRows from "./ComputerJobRows.svelte";
     import { askToEnd, openComputerJobs } from "./OpenComputerJobs";
@@ -241,6 +242,9 @@
                         ></span
                     >
                 </div>
+                {#if view.signInsKept}
+                    <KeptSignIns {brick} />
+                {/if}
                 <button
                     type="button"
                     class="vg-go"
@@ -335,6 +339,9 @@
                         </p>
                     {/if}
                 </div>
+                {#if view.signInsKept}
+                    <KeptSignIns {brick} />
+                {/if}
                 {#if view && others.length > 0}
                     <ComputerJobRows
                         {brick}

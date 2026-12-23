@@ -1728,8 +1728,13 @@ const chat: BaseTranslation = {
             address: "Address",
             addressPlaceholder: "Type an address",
             secure: "Secure page",
-            typingOn:
-                "You're typing on {name}'s computer. {name} can get to anything on it. A sign-in made here can be used in any job {name} does.",
+            typingOn: "You're typing on {name}'s computer. {name} can get to anything on it.",
+            keptHere:
+                "Sign-ins made here are kept until you forget them on {name}'s page. {name}'s jobs, goals and tasks use them too.",
+            signInsKept:
+                "Your sign-ins in {name}'s browser are kept until you forget them. {name}'s jobs, goals and tasks use them too.",
+            forget: "Forget sign-ins",
+            forgetFailed: "Your sign-ins could not be forgotten. Try again.",
             countsNow: "It counts as computer time until you hand back.",
             closed: "The browser is closed. Open it again from {name}'s page.",
             homeAbout: "{name}'s Home page",
