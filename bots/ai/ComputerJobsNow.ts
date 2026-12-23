@@ -26,8 +26,18 @@ function attemptOf(job: Record<string, unknown>): Attempt {
     };
 }
 
+/** A chat file meant for a job's computer: only `there` has arrived. */
+export interface BroughtFile {
+    name: string;
+    state: 'there' | 'copying' | 'failed';
+}
+
 export interface LiveJobNow extends Attempt {
     screenHeldByPerson?: boolean;
+    /** It has its turn and the computer is still being woken: nothing of the job has run yet. Absent from an older Orbit. */
+    starting?: boolean;
+    /** The chat files the job was given and where each is: empty when none was. Absent from an older Orbit, and nothing is then said about files. */
+    brought?: BroughtFile[];
     title: string;
     status: 'running' | 'waiting' | 'queued';
     queuedFor: string | null;
@@ -50,6 +60,9 @@ export interface EndedJobNow extends Attempt {
     /** When it ended (ms), or null when Orbit does not say. */
     endedAt: number | null;
     files: string[];
+    /** Their chat files that reached the job's computer, and those meant for it that never did. Absent from an older Orbit. */
+    brought?: string[];
+    missed?: string[];
     why: string | null;
     /** What reached a site (`done`), or was tried and is not known (`unknown`), in the order it happened: the kind and where only, never what. */
     wentOut?: WentOut[];
@@ -104,6 +117,8 @@ export function computerJobsNowOf(raw: unknown): ComputerJobsNow | null {
         live.push({
             ...attemptOf(job),
             ...(typeof job.screenHeldByPerson === 'boolean' ? { screenHeldByPerson: job.screenHeldByPerson } : {}),
+            ...(job.starting === true && job.status === 'running' ? { starting: true } : {}),
+            ...(Array.isArray(job.brought) ? { brought: broughtOf(job.brought) } : {}),
             title,
             status: job.status,
             queuedFor: text(job.queuedFor, 20),
@@ -128,13 +143,28 @@ export function computerJobsNowOf(raw: unknown): ComputerJobsNow | null {
             status: job.status,
             endedBy: text(job.endedBy, 20),
             endedAt: time(job.endedAt),
-            files: Array.isArray(job.files) ? job.files.map((name) => text(name, 80)).filter((name): name is string => !!name).slice(0, FILES_MAX) : [],
+            files: namesOf(job.files),
+            ...(Array.isArray(job.brought) ? { brought: namesOf(job.brought), missed: namesOf(job.missed) } : {}),
             why: text(job.why),
             ...wentOutOf(job.wentOut),
             outward: job.outward === true,
         });
     }
     return { live, ended };
+}
+
+/** File names as Orbit gives them, cleaned and no more than are kept. */
+function namesOf(raw: unknown): string[] {
+    return Array.isArray(raw) ? raw.map((name) => text(name, 80)).filter((name): name is string => !!name).slice(0, FILES_MAX) : [];
+}
+
+function broughtOf(raw: unknown[]): BroughtFile[] {
+    return raw.flatMap((one): BroughtFile[] => {
+        const file = (typeof one === 'object' && one !== null ? one : {}) as { name?: unknown; state?: unknown };
+        const name = text(file.name, 80);
+        // A state this server does not know is not said to have arrived
+        return name ? [{ name, state: file.state === 'there' || file.state === 'failed' ? file.state : 'copying' }] : [];
+    }).slice(0, FILES_MAX);
 }
 
 /** A title as both lists can compare it: spaces folded, and only as long as the jobs line keeps it (120). */
@@ -200,7 +230,33 @@ const ENDED_WORDS: Record<string, string> = {
     rule: 'stopped by a spending limit they set',
 };
 
+/** Which of their files a live job has, so the Brick never says its computer has one it was not sent. */
+/** What the record proves of their files and a live job: only `there` is ever said to be on its computer. */
+function broughtWords(job: LiveJobNow): string {
+    if (job.brought === undefined) return '';
+    if (job.brought.length === 0) return ' No file of theirs was given to it.';
+    const names = (state: BroughtFile['state']): string => job.brought!.filter((one) => one.state === state).map((one) => one.name).join(', ');
+    const parts = [
+        names('there') ? ` Files of theirs on its computer: ${names('there')}.` : '',
+        names('copying') ? ` Still being copied to its computer, not there yet: ${names('copying')}.` : '',
+        names('failed') ? ` Could not be copied, so its computer does not have: ${names('failed')}.` : '',
+    ];
+    return `${parts.join('')} It was given no other file of theirs.`;
+}
+
+/** The same for a job that ended: which of their files it had, and which never reached it. */
+function hadWords(job: EndedJobNow): string {
+    if (job.brought === undefined) return '';
+    const missed = job.missed ?? [];
+    if (job.brought.length === 0 && missed.length === 0) return ' No file of theirs was given to it.';
+    return `${job.brought.length ? ` Files of theirs it had: ${job.brought.join(', ')}.` : ''}${missed.length ? ` It never got: ${missed.join(', ')}.` : ''}`;
+}
+
 function liveLine(job: LiveJobNow, now: number): string {
+    return `${liveStateLine(job, now)}${broughtWords(job)}`;
+}
+
+function liveStateLine(job: LiveJobNow, now: number): string {
     const name = quotedTitle(job.title);
     if (job.status === 'queued') {
         // A job known to have run (a pause, then resume) says so; any other is only not working right now
@@ -214,6 +270,7 @@ function liveLine(job: LiveJobNow, now: number): string {
     const since = job.startedAt !== null ? ` Started ${agoWords(job.startedAt, now)}.` : '';
     const screen = job.control === 'person' && job.screenHeldByPerson === true ? ' They have the screen now.' : '';
     if (job.status === 'waiting') return `- ${name}: waiting for ${WAITING_WORDS[job.waitingFor ?? ''] ?? 'them'}.${screen}${since}`;
+    if (job.starting) return `- ${name}: starting up: the computer is still waking and nothing of this job has run yet. Say it is starting, never that it is working or running.`;
     const step = job.stepTotal ? `, step ${Math.min(job.stepDone, job.stepTotal)} of ${job.stepTotal}` : job.stepDone > 0 ? `, ${job.stepDone} steps done` : '';
     const label = job.stepLabel ? ` (${job.stepLabel.replace(/[()]/g, ' ').replace(/\s+/g, ' ').trim()})` : '';
     return `- ${name}: working now${step}${label}.${screen}${since}`;
@@ -262,7 +319,7 @@ export function endedJobWords(job: EndedJobNow, now: number): string {
     const when = job.endedAt !== null ? ` ${agoWords(job.endedAt, now)}` : '';
     const why = job.why ? ` It said: "${job.why.replace(/["“”]/g, "'")}".` : '';
     const files = job.files.length ? ` Files it left: ${job.files.join(', ')}.` : job.status === 'done' ? ' It left no files.' : '';
-    return `${name}: ${how}${when}.${why}${files}${wentOutWords(job)}`;
+    return `${name}: ${how}${when}.${why}${hadWords(job)}${files}${wentOutWords(job)}`;
 }
 
 /** The rules that come with the list: the list is the whole truth, nothing else runs, and what an ended job did not give is got by a new job at once. */

@@ -34,6 +34,8 @@ export interface StoredStartPayload {
     origin?: { kind: 'dm'; ref: string };
     /** "Try again" (piece 8): the ended job this start carries on, as Orbit named it. Part of the start's identity: sent again with it, never with another ask's. */
     continues?: string;
+    /** The short id of the chat file that goes with the job (`f12`), at most one. */
+    files?: string[];
 }
 
 /** What is kept for one ask: the key sent, when it was first sent (ms), and what it said. */
@@ -77,6 +79,10 @@ export function startPayloadOf(raw: unknown): StoredStartPayload | undefined {
     if (one.continues !== undefined) {
         if (typeof one.continues !== 'string' || !/^[A-Za-z0-9_-]{8,64}$/.test(one.continues)) return undefined;
         out.continues = one.continues;
+    }
+    if (one.files !== undefined) {
+        if (!Array.isArray(one.files) || one.files.length !== 1 || typeof one.files[0] !== 'string' || !/^f[1-9][0-9]{0,8}$/.test(one.files[0])) return undefined;
+        out.files = [one.files[0]];
     }
     return out;
 }

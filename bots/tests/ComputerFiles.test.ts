@@ -1,0 +1,121 @@
+import { describe, expect, it, vi } from 'vitest';
+import { attachedIds, fileIdsInNotes, fileRefs } from '../ai/ComputerFiles';
+import { runComputerTool, type ComputerToolContext, type StartKeyEntry } from '../ai/ComputerTools';
+import { newControlState, runComputerControlTool, TELL_JOB_TOOL, type ComputerControlContext } from '../ai/ComputerControlTools';
+import { CONTROL_REFUSALS } from '../ai/ComputerControlWords';
+import { computerJobsNote, computerJobsNowOf } from '../ai/ComputerJobsNow';
+
+const BRICK = 'brick-1';
+const origin = { kind: 'dm' as const, ref: '!dm:matrix.test' };
+const attached = (...ids: string[]) => ({ count: ids.length, ids: Promise.resolve(ids) });
+
+describe('the ids of the files they sent', () => {
+    it('keeps only well formed ids, each once', () => {
+        expect(fileRefs(['f3', 'f3', 'f10', 'f0', 'x', 7, '../f1'])).toEqual(['f3', 'f10']);
+        expect(fileRefs('f3')).toEqual(['f3']);
+        expect(fileRefs(undefined)).toEqual([]);
+    });
+    it('reads the last ids of the message’s own file notes', () => {
+        expect(fileIdsInNotes('see [file f2 · "a.mp3" · MP3] [file f9 · "b.mp3" · MP3]', 1)).toEqual(['f9']);
+    });
+    it('does not wait for ever for an id', async () => {
+        await expect(attachedIds({ count: 1, ids: new Promise(() => undefined) }, 5)).resolves.toEqual([]);
+    });
+});
+
+describe('a file goes with a start', () => {
+    const run = async (args: Record<string, unknown>, extra: Partial<ComputerToolContext> = {}) => {
+        const start = vi.fn().mockResolvedValue({ ok: true, job: { id: 'job-1', status: 'running' }, continued: false });
+        const context: ComputerToolContext = { admin: { startComputerJob: start }, botId: BRICK, userId: 'u', origin, ...extra };
+        const result = await runComputerTool(args, context);
+        return { start, result, context };
+    };
+
+    it('takes the file attached to the message without the model naming it, and says which file went', async () => {
+        const { start, result } = await run({ job: 'Rave page' }, { attached: attached('f4') });
+        expect(start.mock.calls[0][2]).toMatchObject({ files: [{ ref: 'f4' }] });
+        expect(String(result.note)).toContain('given f4');
+    });
+    it('takes a file the model names from earlier in the chat', async () => {
+        const { start } = await run({ job: 'Rave page', files: ['f2'] });
+        expect(start.mock.calls[0][2]).toMatchObject({ files: [{ ref: 'f2' }] });
+    });
+    it('says plainly when no file went, so the Brick never claims its computer has one', async () => {
+        const { start, result } = await run({ job: 'Rave page' });
+        expect(start.mock.calls[0][2]).not.toHaveProperty('files');
+        expect(String(result.note)).toContain('No file from this chat was given to this job');
+    });
+    it('names the files that did not go with the start', async () => {
+        const { result } = await run({ job: 'Rave page', files: ['f2', 'f3'] });
+        expect(String(result.note)).toContain('f3 did not go');
+    });
+    it('sends no file from outside the direct chat', async () => {
+        const { start } = await run({ job: 'Rave page', files: ['f2'] }, { origin: undefined, attached: attached('f4') });
+        expect(start.mock.calls[0][2]).not.toHaveProperty('files');
+    });
+    it('starts one job for one message, however many times the model calls', async () => {
+        const startKeys = new Map<string, StartKeyEntry>();
+        const start = vi.fn().mockResolvedValue({ ok: true, job: { id: 'job-1', status: 'running' }, continued: false });
+        const context: ComputerToolContext = { admin: { startComputerJob: start }, botId: BRICK, userId: 'u', origin, startKeys, oneJob: true };
+        await runComputerTool({ job: 'Rave page' }, context);
+        const second = await runComputerTool({ job: 'Rebuild the rave page' }, context);
+        expect(start).toHaveBeenCalledTimes(1);
+        expect(String(second.note)).toContain('tell_computer_job');
+    });
+});
+
+describe('a file goes into a job that is running', () => {
+    const job = { id: 'j1', title: 'Rave page', status: 'running', control: 'brick', waitingFor: null, queuedFor: null, stepDone: 0, stepTotal: null, stepLabel: null };
+    const tell = async (args: Record<string, unknown>, extra: Partial<ComputerControlContext> = {}, answer: unknown = { ok: true, view: { job, queued: [], on: true } }) => {
+        const control = vi.fn(async (_b: string, _u: string, ask: { action: string }) => (ask.action === 'list' ? { ok: true, view: { job, queued: [], on: true } } : answer));
+        const context = { admin: { controlComputerJobs: control }, botId: BRICK, userId: 'u', state: newControlState(), inbound: { eventId: '$e' }, ...extra } as unknown as ComputerControlContext;
+        const result = await runComputerControlTool(TELL_JOB_TOOL, args, context);
+        const asked = control.mock.calls.map((call) => call[2] as { action: string; files?: unknown }).find((ask) => ask.action === 'note');
+        return { result, asked };
+    };
+
+    it('sends the attached file with their words', async () => {
+        const { result, asked } = await tell({ message: 'use this song' }, { attached: attached('f4') });
+        expect(asked?.files).toEqual([{ ref: 'f4' }]);
+        expect(result.file_given).toBe('f4');
+    });
+    it('sends their words alone when there is no file', async () => {
+        const { asked, result } = await tell({ message: 'use 12 March' });
+        expect(asked).not.toHaveProperty('files');
+        expect(result.file_given).toBeNull();
+    });
+    it.each([
+        ['file_gone', CONTROL_REFUSALS.fileGone],
+        ['file_not_yours', CONTROL_REFUSALS.fileNotHere],
+        ['file_not_dm', CONTROL_REFUSALS.fileNotHere],
+        ['file_too_big', CONTROL_REFUSALS.fileTooBig],
+    ])('says what happened when Orbit answers %s', async (reason, words) => {
+        const { result } = await tell({ message: 'use this', files: ['f4'] }, {}, { ok: false, reason });
+        expect(JSON.stringify(result)).toContain(JSON.stringify(words).slice(1, -1));
+    });
+});
+
+describe('the Brick knows which files its job has', () => {
+    const live = (brought: unknown) => computerJobsNowOf({ live: [{ title: 'Rave page', status: 'running', control: 'brick', ...(brought === undefined ? {} : { brought }) }], ended: [] })!;
+    const ended = (extra: object) => computerJobsNowOf({ live: [], ended: [{ title: 'Rave page', status: 'done', files: ['rave.html'], ...extra }] })!;
+    it('says a file is on its computer only once it has arrived', () => {
+        const note = computerJobsNote(live([{ name: 'song.mp3', state: 'there' }, { name: 'art.png', state: 'copying' }, { name: 'big.zip', state: 'failed' }]), Date.now());
+        expect(note).toContain('Files of theirs on its computer: song.mp3.');
+        expect(note).toContain('Still being copied to its computer, not there yet: art.png.');
+        expect(note).toContain('so its computer does not have: big.zip.');
+        const early = computerJobsNote(live([{ name: 'song.mp3', state: 'something new' }]), Date.now());
+        expect(early).not.toContain('Files of theirs on its computer');
+        expect(early).toContain('not there yet: song.mp3');
+    });
+    it('says that none was given', () => {
+        expect(computerJobsNote(live([]), Date.now())).toContain('No file of theirs was given to it');
+    });
+    it('says which files an ended job had and which never reached it', () => {
+        expect(computerJobsNote(ended({ brought: ['notes.txt'], missed: ['song.mp3'] }), Date.now())).toContain('Files of theirs it had: notes.txt. It never got: song.mp3.');
+        expect(computerJobsNote(ended({ brought: [], missed: [] }), Date.now())).toContain('No file of theirs was given to it');
+    });
+    it('says nothing of files when Orbit does not', () => {
+        expect(computerJobsNote(live(undefined), Date.now())).not.toContain('file of theirs');
+        expect(computerJobsNote(ended({}), Date.now())).not.toContain('file of theirs');
+    });
+});

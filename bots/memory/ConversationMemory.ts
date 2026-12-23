@@ -173,9 +173,11 @@ export interface BotPlayerMemory {
      * Orbit refused to carry a job on in this turn and a new job is a sensible next step (GPT's sixth answer, finding 6): the reply carries a separate "Start a new job" button for
      * the job of this title. Nothing is started by it. Runtime only.
      */
-    pendingNewJob?: { title: string; running?: string; ask?: boolean };
-    /** The line that asked “Start a new job?” in this turn (the start was not made): asked once however often the model calls. Runtime only. */
-    newJobAskedLine?: string;
+    pendingNewJob?: { title: string };
+    /** This turn answers a line the system wrote (a card that was tapped, an App just connected), not a message of theirs: nothing on the computer starts from it. Runtime only. */
+    dmSystemTurn?: boolean;
+    /** The files attached to the message this turn answers: one goes with a computer job it starts or tells. Runtime only. */
+    dmFiles?: import('../ai/ComputerFiles').MessageFiles;
     /** The reply cards (`show_cards`) this turn made: they go out with the reply as its `universe.blocks` field. Runtime only. */
     pendingCards?: import('../ai/ReplyCards').PendingCards;
     /** The web addresses (by `linkKey`) this turn's own web lookups (page reading, a search) showed the Brick: a card's picture is looked for only at one of them. Runtime only. */

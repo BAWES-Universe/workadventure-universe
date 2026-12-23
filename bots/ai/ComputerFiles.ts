@@ -1,0 +1,51 @@
+/**
+ * The chat files that go to a Brick's computer (Khalid, 23 Dec): a file the person attaches goes with the job they order, or into the one already running. There is no card to
+ * tap. The game names a file by its short id (`f12`); Orbit checks it against its own record (theirs, this direct chat, at most 25 MB) and copies it onto the computer.
+ */
+
+/** The files of the message a turn answers: how many they attached, and the ids Orbit gave them (a file Orbit did not take has none). */
+export interface MessageFiles {
+    count: number;
+    ids: Promise<string[]>;
+}
+
+/** How long a start waits for Orbit to give a just-sent file its id. */
+export const MESSAGE_FILE_WAIT_MS = 15_000;
+
+const REF = /^f[1-9][0-9]{0,8}$/;
+
+/** The file ids a model named (`files` of `use_computer` and `tell_computer_job`): only well-formed ones, each once. */
+export function fileRefs(raw: unknown): string[] {
+    const list = Array.isArray(raw) ? raw : typeof raw === 'string' ? [raw] : [];
+    const refs = list.map((one) => (typeof one === 'string' ? one.trim().toLowerCase() : '')).filter((one) => REF.test(one));
+    return [...new Set(refs)];
+}
+
+/** The ids in the file notes of a history line (`[file f3 · "plan.pdf" · PDF]`). Notes are added after the person's words, so the last `count` are the message's own. */
+export function fileIdsInNotes(line: string, count: number): string[] {
+    if (count <= 0) return [];
+    return [...line.matchAll(/\[file (f[1-9][0-9]{0,8}) · /g)].map((match) => match[1]).slice(-count);
+}
+
+/** The ids of the message's files, or those there are none for yet after `waitMs`. */
+export async function attachedIds(files: MessageFiles | undefined, waitMs: number = MESSAGE_FILE_WAIT_MS): Promise<string[]> {
+    if (!files || files.count <= 0) return [];
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<string[]>((resolve) => {
+        timer = setTimeout(() => resolve([]), waitMs);
+        timer.unref?.();
+    });
+    try {
+        return await Promise.race([files.ids, late]);
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
+/** What the model is told of the `files` argument. */
+export const FILES_ARG = {
+    type: 'array',
+    items: { type: 'string' },
+    description:
+        'Ids like "f12" of files THEY sent in this chat that the job needs: always include one they attached or mentioned, and, when the job redoes or builds on earlier work (their song, their document), that file even if they sent it earlier in the chat. The computer gets a copy first, and it cannot see any file that is not named here. A file attached to their latest message goes without being named.',
+};
