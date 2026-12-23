@@ -27,6 +27,8 @@ export interface HeldAnswer {
     status?: number;
     rejected?: boolean;
     sent?: boolean;
+    /** The worker's own answer, when it answered with a refusal or a failure. */
+    http?: number;
 }
 
 /** Failures that mean the request never reached the worker. */
@@ -54,6 +56,7 @@ export async function hearAtWorker(hearUrl: string, secret: string | undefined, 
         return {
             ok: false,
             text,
+            http: response.status,
             provider: body.error === 'provider',
             ...(typeof body.status === 'number' ? { status: body.status } : {}),
             ...(body.rejected === true ? { rejected: true } : {}),

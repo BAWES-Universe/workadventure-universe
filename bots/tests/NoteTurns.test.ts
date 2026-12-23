@@ -294,6 +294,17 @@ describe('a note for a bot', () => {
         ]);
     });
 
+    it('does not blame the key, or book what was not paid, when the failure is on this side of the speech server', async () => {
+        orbit.leaseVoiceNote.mockResolvedValue({ granted: true, generation: 1, leaseUntil: 'later', hearing: OWNER });
+        hearer.hear.mockRejectedValueOnce(new HearingError('worker away', undefined, { charged: 'no', notTheKey: true }));
+        hearer.hear.mockRejectedValueOnce(new HearingError('the second piece', 500, { charged: 'yes' }));
+        await turns().hear('bot-1', 'e-1', { bytes: new Uint8Array([1]) }, SENDER);
+        expect(report).not.toHaveBeenCalled();
+        await turns().hear('bot-1', 'e-2', { bytes: new Uint8Array([1]) }, SENDER);
+        expect(report).toHaveBeenCalledWith('bot-1', 'key-1', { ok: false, status: 500 });
+        expect(events.filter((event) => event.event === 'hearing-failed').map((event) => (event as { charged: string }).charged)).toEqual(['no', 'yes']);
+    });
+
     it('reports how a maker\'s own key did, and never Universe AI\'s', async () => {
         orbit.leaseVoiceNote.mockResolvedValue({ granted: true, generation: 1, leaseUntil: 'later', hearing: OWNER });
         await turns().hear('bot-1', 'e-1', { bytes: new Uint8Array([1]) }, SENDER);

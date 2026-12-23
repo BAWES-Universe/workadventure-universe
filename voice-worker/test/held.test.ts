@@ -57,6 +57,19 @@ describe('a held clip', () => {
         expect(worker.laneCount()).toBe(0);
     });
 
+    it('is not fed at the pace of speech to an own speech server, which takes it all in one upload', async () => {
+        const seen = { samples: 0, closed: 0 };
+        const connectors = new ConnectorRegistry();
+        connectors.registerRecognition('openai-compatible', ears('a long note', seen));
+        // Paced as said, this minute of audio would take a minute
+        const worker = new VoiceWorker({ ...base, heldPace: 1, connectors });
+        workers.push(worker);
+        const port = await worker.listen();
+        const answer = await hear(`http://127.0.0.1:${port}`, { recognition: { adapter: 'openai-compatible', model: 'm' }, audio: clip(60) });
+        expect(await answer.json()).toMatchObject({ text: 'a long note' });
+        expect(seen.samples).toBe(60 * 16_000);
+    });
+
     it('needs the bearer secret', async () => {
         const seen = { samples: 0, closed: 0 };
         const { url } = await start(ears('x', seen), { secret: 's3cret' });

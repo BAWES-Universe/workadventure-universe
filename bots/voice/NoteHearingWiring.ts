@@ -8,10 +8,12 @@ import { FileParser } from '../services/FileParser';
 import { NoteHearing, type Clip, type HearingSettings, type NoteAllowance } from './NoteHearing';
 import { NoteLength } from './NoteLength';
 import { NoteTurns, needsAll, type GuestNotes, type NoteSender, type TurnHeard } from './NoteTurns';
+import { workerHearUrl } from './HeldTalk';
+import { OwnServerNotes, pieceSeconds } from './OwnServerNotes';
 import { SonioxNotes } from './SonioxNotes';
 import { ListeningBudget } from './VoiceListening';
 import { BotVoiceSettings } from './VoiceSettings';
-import { voiceOrbitSettings } from './settings';
+import { voiceOrbitSettings, voiceWorkerSettings } from './settings';
 
 /** The limits on one note. Ordinary settings; Orbit supplies them per bot later. */
 export interface NoteLimits {
@@ -67,7 +69,13 @@ export interface NoteHearingService {
 export function buildNoteHearing(admin: AdminApiService, env: NodeJS.ProcessEnv = process.env): NoteHearingService | null {
     if (!admin.isConfigured() || !env.BOT_SERVICE_TOKEN) return null;
     const limits = noteLimits(env);
-    const hearers = { soniox: new SonioxNotes() };
+    const worker = voiceWorkerSettings(env);
+    const length = new NoteLength({ maxSeconds: limits.maxSeconds, maxBytes: limits.maxBytes });
+    const hearers = {
+        soniox: new SonioxNotes(),
+        // An owner's own speech server, reached through the voice worker
+        'openai-compatible': new OwnServerNotes({ hearUrl: workerHearUrl(worker.url), secret: worker.secret, length, pieceSeconds: pieceSeconds(env) }),
+    };
     const orbit = voiceOrbitSettings(env);
     const perBot = new Map<string, { hearing: NoteHearing; settings: BotVoiceSettings }>();
     const log = (message: string) => console.warn(`[NoteHearing] ${message}`);
@@ -128,7 +136,7 @@ export function buildNoteHearing(admin: AdminApiService, env: NodeJS.ProcessEnv 
     const turns = new NoteTurns({
         orbit: admin,
         hearers,
-        length: new NoteLength({ maxSeconds: limits.maxSeconds, maxBytes: limits.maxBytes }),
+        length,
         fetchClip: async (url, maxBytes) => new Uint8Array(await FileParser.fetchBytes(url, maxBytes)),
         longestSeconds: async () => {
             if (longest && Date.now() - longest.at < orbit.limitsCacheMs) return longest.value;

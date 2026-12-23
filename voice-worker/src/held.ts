@@ -3,6 +3,7 @@
 // same recognition connector a bubble's speech does. No session, lane, room or speaker is touched, so nobody can hear any of
 // it, and nothing is kept.
 import { ConnectorRegistry, Secret, type RecognitionSettings, isRejection, statusOf } from './connectors.ts';
+import { OPENAI_COMPATIBLE_ADAPTER } from './openaiCompatible.ts';
 import type { RecognitionConfig } from './protocol.ts';
 import type { Recognizer } from './recognizer.ts';
 import { cleanTerms } from './terms.ts';
@@ -119,11 +120,12 @@ export class HeldHearing {
                     },
                     failed: (text, failure) => fail(text || latest, failure?.status),
                 });
-                // Handed over a piece at a time: a provider listening live expects the audio to arrive over time
-                const wait = (PIECE_SAMPLES / 16) / this.host.pace;
+                // Handed over a piece at a time: a provider listening live expects the audio to arrive over time. An own speech
+                // server takes it all in one upload, so there is nothing to wait for
+                const wait = request.recognition.adapter === OPENAI_COMPATIBLE_ADAPTER ? 0 : PIECE_SAMPLES / 16 / this.host.pace;
                 for (let at = 0; at < pcm.length && !settled; at += PIECE_SAMPLES) {
                     recognizer.push(pcm.subarray(at, at + PIECE_SAMPLES));
-                    await sleep(wait);
+                    if (wait) await sleep(wait);
                 }
                 if (!settled) {
                     recognizer.finish();

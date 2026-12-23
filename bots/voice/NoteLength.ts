@@ -49,7 +49,7 @@ const DEFAULT_MEMORY_BYTES = 512 * 1024 * 1024;
  * The arguments: read the clip from `input` (a file: a phone's m4a keeps its index at the end, which a pipe can't reach), write mono
  * 16 kHz Opus in Ogg to stdout, with progress lines on stderr.
  */
-export function ffmpegArgs(maxSeconds: number, input = 'pipe:0'): string[] {
+export function ffmpegArgs(maxSeconds: number, input = 'pipe:0', output = ['-c:a', 'libopus', '-b:a', '24k', '-f', 'ogg']): string[] {
     return [
         '-hide_banner',
         '-nostdin',
@@ -74,12 +74,7 @@ export function ffmpegArgs(maxSeconds: number, input = 'pipe:0'): string[] {
         '1',
         '-ar',
         '16000',
-        '-c:a',
-        'libopus',
-        '-b:a',
-        '24k',
-        '-f',
-        'ogg',
+        ...output,
         '-progress',
         'pipe:2',
         '-nostats',
@@ -104,29 +99,46 @@ export class NoteLength {
     }
 
     /** `longestSeconds`: the longest voice note now (Orbit's Limits, read live), else the one this was made with. */
+    /**
+     * The clip as 16 kHz mono G.711 mu-law, one byte a sample, decoded under the same bounds as `measure` and stopped past the
+     * longest note. Null when it can't be read.
+     */
+    async muLaw(bytes: Uint8Array): Promise<Uint8Array | null> {
+        const { maxSeconds, maxBytes } = this.options;
+        if (bytes.byteLength === 0 || bytes.byteLength > maxBytes) return null;
+        const most = (maxSeconds + MEASURE_SLACK_SECONDS + 2) * 16_000;
+        const result = await this.onFile(bytes, (file) => ffmpegArgs(maxSeconds, file, ['-c:a', 'pcm_mulaw', '-f', 'mulaw']), most);
+        return !result || result.stopped || result.code !== 0 || result.stdout.byteLength === 0 ? null : result.stdout;
+    }
+
+    /** Runs ffmpeg on the clip under its bounds. Undefined when it can't be run at all. */
+    private async onFile(bytes: Uint8Array, argsFor: (file: string) => string[], maxOutputBytes: number): Promise<RunResult | undefined> {
+        const timeoutMs = this.options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+        // The clip is written to a file of its own, readable by this process only, and removed whatever happens
+        let folder: string | undefined;
+        try {
+            folder = await mkdtemp(join(tmpdir(), 'note-'));
+            const file = join(folder, randomUUID());
+            await writeFile(file, bytes, { mode: 0o600 });
+            const args = argsFor(file);
+            const [command, full] = this.prlimit
+                ? [this.prlimit, [`--as=${this.options.memoryBytes ?? DEFAULT_MEMORY_BYTES}`, `--cpu=${Math.ceil(timeoutMs / 1000)}`, '--', this.ffmpeg, ...args]]
+                : [this.ffmpeg, args];
+            return await (this.options.run ?? runCommand)(command, full, new Uint8Array(), { timeoutMs, maxOutputBytes });
+        } catch {
+            return undefined;
+        } finally {
+            if (folder) await rm(folder, { recursive: true, force: true }).catch(() => undefined);
+        }
+    }
+
     async measure(bytes: Uint8Array, longestSeconds?: number): Promise<MeasuredNote> {
         const maxSeconds = longestSeconds ?? this.options.maxSeconds;
         const { maxBytes } = this.options;
         if (bytes.byteLength === 0) return { ok: false, reason: 'broken' };
         if (bytes.byteLength > maxBytes) return { ok: false, reason: 'too-long' };
-        const timeoutMs = this.options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-        // The clip is written to a file of its own, readable by this process only, and removed whatever happens
-        let folder: string | undefined;
-        let result: RunResult;
-        try {
-            folder = await mkdtemp(join(tmpdir(), 'note-'));
-            const file = join(folder, randomUUID());
-            await writeFile(file, bytes, { mode: 0o600 });
-            const args = ffmpegArgs(maxSeconds, file);
-            const [command, full] = this.prlimit
-                ? [this.prlimit, [`--as=${this.options.memoryBytes ?? DEFAULT_MEMORY_BYTES}`, `--cpu=${Math.ceil(timeoutMs / 1000)}`, '--', this.ffmpeg, ...args]]
-                : [this.ffmpeg, args];
-            result = await (this.options.run ?? runCommand)(command, full, new Uint8Array(), { timeoutMs, maxOutputBytes: maxBytes });
-        } catch {
-            return { ok: false, reason: 'unavailable' };
-        } finally {
-            if (folder) await rm(folder, { recursive: true, force: true }).catch(() => undefined);
-        }
+        const result = await this.onFile(bytes, (file) => ffmpegArgs(maxSeconds, file), maxBytes);
+        if (!result) return { ok: false, reason: 'unavailable' };
         if (result.stopped === 'too-big') return { ok: false, reason: 'too-long' };
         if (result.stopped === 'timeout' || result.code !== 0 || result.stdout.byteLength === 0) return { ok: false, reason: 'broken' };
         const seconds = writtenSeconds(result.stderr);
