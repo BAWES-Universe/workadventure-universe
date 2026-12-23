@@ -256,6 +256,20 @@ describe("a map file written by another writer", () => {
         expect(saved().entities).toEqual({});
     });
 
+    it("saves again when the read after a write conflict fails, with no autosave running", async () => {
+        const map = await mapsManager.getOrLoadGameMap(key);
+        const wam = map.getWam();
+        if (!wam) throw new Error("Missing WAM");
+        // As a whole-upload deletion does: change the copy in memory and save it, without an editor command.
+        wam.entities.mine = chair(1);
+        otherWriter({ entities: { peer: chair(2) } });
+        vi.spyOn(fileSystem, "readFileAsString").mockRejectedValueOnce(new Error("store unavailable"));
+        await expect(mapsManager.saveMapNow(key)).rejects.toThrow("store unavailable");
+
+        await vi.advanceTimersByTimeAsync(15_000);
+        expect(Object.keys(saved().entities).sort()).toEqual(["mine", "peer"]);
+    });
+
     it("shares one later read among the recovery checks that arrive during one", async () => {
         await mapsManager.getOrLoadGameMap(key);
         let release!: () => void;

@@ -579,7 +579,7 @@ export class UploadController {
         zip: unzipper.CentralDirectory
     ): Promise<void> {
         const wamPath = tmjKey.slice().replace(".tmj", ".wam");
-        if (!(await this.fileSystem.exist(wamPath))) {
+        if (!(await this.fileSystem.isFile(wamPath))) {
             // Get the content of the file as a string
             const buffer = await zipEntry.buffer();
             const tmjString = buffer.toString("utf-8");

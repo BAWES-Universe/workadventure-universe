@@ -412,10 +412,10 @@ class MapsManager {
             try {
                 await fileSystem.writeStringAsFile(mapKey, content, previous.version);
             } catch (error) {
-                // The next turn reads the file, merges what changed and writes again.
-                if (attempt < 3 && isWriteConflict(error)) continue;
                 // The caller may have no autosave running (a whole-upload deletion): start one to write the file again.
                 this.keepSaving(mapKey);
+                // The next turn reads the file, merges what changed and writes again.
+                if (attempt < 3 && isWriteConflict(error)) continue;
                 throw error;
             }
             this.persisted.set(gameMap, { file: hash, loaded: hash, base: content, version: previous.version });

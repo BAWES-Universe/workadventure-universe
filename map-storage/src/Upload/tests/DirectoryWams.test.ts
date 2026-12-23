@@ -7,7 +7,15 @@ import archiver from "archiver";
 import express from "express";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { S3 } from "@aws-sdk/client-s3";
-import { CopyObjectCommand, DeleteObjectCommand, DeleteObjectsCommand, ListObjectsV2Command } from "@aws-sdk/client-s3";
+import {
+    CopyObjectCommand,
+    DeleteObjectCommand,
+    DeleteObjectsCommand,
+    HeadObjectCommand,
+    ListObjectsV2Command,
+    PutObjectCommand,
+    S3ServiceException,
+} from "@aws-sdk/client-s3";
 
 vi.hoisted(() => {
     process.env.API_URL = "localhost:50051";
@@ -468,6 +476,48 @@ describe("folder changes and unsaved edits", () => {
         await mapsManager.flushLoadedMaps();
         expect(await disk.exist(omitted)).toBe(false);
         expect(await disk.readFileAsString(key)).toContain("unsaved");
+    });
+
+    it("creates the room's file from a ZIP on S3 although a recovery copy starts with its name", async () => {
+        const objects = new Set([`${key}.unsaved-${"0".repeat(64)}.bak`]);
+        const send = (command: unknown) => {
+            if (command instanceof ListObjectsV2Command) {
+                const found = [...objects].filter((name) => name.startsWith(command.input.Prefix ?? ""));
+                return Promise.resolve({ Contents: found.map((Key) => ({ Key })) });
+            }
+            if (command instanceof HeadObjectCommand && !objects.has(command.input.Key ?? "")) {
+                const missing = { name: "NotFound", $fault: "client" as const, $metadata: { httpStatusCode: 404 } };
+                return Promise.reject(new S3ServiceException(missing));
+            }
+            if (command instanceof PutObjectCommand) objects.add(command.input.Key ?? "");
+            return Promise.resolve({});
+        };
+        const app = express();
+        new UploadController(app, new S3FileSystem({ send } as unknown as S3, "bucket"), mapList);
+        const bucket = app.listen(0, "127.0.0.1");
+        await once(bucket, "listening");
+        const address = bucket.address();
+        if (!address || typeof address === "string") throw new Error("Missing server address");
+
+        const archive = archiver("zip");
+        const chunks: Buffer[] = [];
+        archive.on("data", (chunk: Buffer) => chunks.push(chunk));
+        const map = await readFile(
+            path.join(__dirname, "../../../tests/assets/maps/tests/entity_open_tab_interaction.tmj"),
+            "utf8"
+        );
+        archive.append(map.replace("../../assets/tileset1.png", "tileset1.png"), { name: "map.tmj" });
+        archive.append("tiles", { name: "tileset1.png" });
+        await archive.finalize();
+        const body = new FormData();
+        body.append("directory", "/rooms/a");
+        body.append("file", new Blob([new Uint8Array(Buffer.concat(chunks))]), "maps.zip");
+        const upload = await fetch(`http://127.0.0.1:${address.port}/upload`, { method: "POST", body });
+        bucket.close();
+        bucket.closeAllConnections();
+
+        expect(upload.status).toBe(200);
+        expect([...objects]).toContain(key);
     });
 });
 
