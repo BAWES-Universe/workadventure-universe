@@ -48,7 +48,7 @@ const intoWork = async (scene: Scene, from: number, ms: number) => {
         return quiet >= 20;
     };
     const at = await until(async () => (await scene.way.workStarted(from)) ?? ((await finished()) ? -1 : null), 8 * MIN);
-    scene.note("work_started", { at: at && at > 0 ? new Date(at).toISOString() : null });
+    scene.note("work_started", { began: at && at > 0 ? new Date(at).toISOString() : null });
     if (at === -1) return;
     await pause(Math.max(0, (at ?? Date.now()) + ms - Date.now()));
 };
