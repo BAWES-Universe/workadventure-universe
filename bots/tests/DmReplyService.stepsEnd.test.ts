@@ -230,17 +230,33 @@ describe('a line from the system after something said in a call (#2004)', () => 
         expect(t.spoken()).toBe(true);
     });
 
-    it('is spoken for lines answered together when any of them carries on something said', async () => {
+    it('answers typed system lines together, and never with one that carries on something said', async () => {
         const t = await chat({ queues: new Map(), waiting: new Map() });
-        let noteAskedAt = Date.now();
-        const person2 = (text: string, noteSpoken?: boolean) => (t.dm as any).reply(BOT, person, text, [], { roomId: '!room', note: true, ...(noteSpoken === undefined ? {} : { noteSpoken, noteAskedAt }) });
-        await Promise.all([person2('first ran', false), person2('second ran', false), person2('third ran')]);
-        expect(t.spoken()).toBe(true);
-        // Asked for after that
-        await new Promise((resolve) => setTimeout(resolve, 5));
-        noteAskedAt = Date.now();
-        await Promise.all([person2('first ran', false), person2('second ran', false), person2('third ran', false)]);
+        const note = (text: string, noteSpoken: boolean, noteAskedAt: number) => (t.dm as any).reply(BOT, person, text, [], { roomId: '!room', note: true, noteSpoken, noteAskedAt });
+        const at = Date.now();
+        const asked = () => ((t.dm as any).aiService.generateBotResponseStream as ReturnType<typeof vi.fn>).mock.calls.length;
+        await Promise.all([note('first ran', false, at), note('second ran', false, at), note('third ran', false, at)]);
+        expect(asked()).toBe(2);
         expect(t.spoken()).toBe(false);
+        await Promise.all([note('fourth ran', false, at), note('fifth ran', false, at), note('sixth ran', true, at)]);
+        expect(asked()).toBe(5);
+        expect(t.spoken()).toBe(true);
+    });
+
+    it('keeps the line for a request typed after something said apart from the line for one typed before it', async () => {
+        const t = await chat({ queues: new Map(), waiting: new Map() });
+        const note = (text: string, noteAskedAt: number) => (t.dm as any).reply(BOT, person, text, [], { roomId: '!room', note: true, noteSpoken: false, noteAskedAt });
+        const before = Date.now();
+        await t.say('pay the invoice', { outLoud: true });
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        const after = Date.now();
+        const running = note('first ran', after);
+        const older = note('the older card ran', before);
+        const newer = note('the newer card ran', after);
+        await Promise.all([running, older, newer]);
+        expect(t.spoken()).toBe(false);
+        const asked = (t.dm as any).aiService.generateBotResponseStream as ReturnType<typeof vi.fn>;
+        expect(asked).toHaveBeenCalledTimes(4);
     });
 
     it.each([

@@ -399,7 +399,8 @@ export class DmReplyService extends BaseBehavior {
         // Nor is a starter they tapped (#1995): its answer is fixed words, which would leave what they typed unanswered
         // Nor an App they just connected: each one gets its own steps line ("Connected Notion"), which one batch cannot show twice
         // Nor a "Start a new job" they tapped: its title, its event and its fresh start belong to that one reply, and words typed beside it are answered on their own
-        if (waiting && attachments.length === 0 && waiting.note === !!hooks.note && !hooks.namesFile && !waiting.starter && !hooks.starter && !hooks.makeOffered && !hooks.connectedApp && !hooks.newJobAsked) {
+        // Nor two system lines of which only one carries on something typed: one mark would cover both
+        if (waiting && attachments.length === 0 && waiting.note === !!hooks.note && this.countAlike(botId, person, waiting, hooks) && !hooks.namesFile && !waiting.starter && !hooks.starter && !hooks.makeOffered && !hooks.connectedApp && !hooks.newJobAsked) {
             waiting.texts.push(text);
             // One answer covers them all: a spoken line among them makes the whole of it one that agrees to nothing
             if (hooks.outLoud) waiting.outLoud = true;
@@ -575,6 +576,12 @@ export class DmReplyService extends BaseBehavior {
         if (held) held.dmSpoken = spoken;
         // Only words said now are stamped: a system line counted as spoken for want of a mark says nothing about what was said
         if (spoken && !hooks.note) (this.lastSpokenAt ??= new Map()).set(`${botId}|${person.matrixUserId}`, Date.now());
+    }
+
+    /** Whether a system line may be answered together with those waiting: both count as said, or both as typed. */
+    private countAlike(botId: string, person: DmPerson, waiting: { noteSpoken: boolean; noteAskedAt?: number }, hooks: DmReplyHooks): boolean {
+        if (!hooks.note) return true;
+        return this.spokenTurn(botId, person, hooks) === this.spokenTurn(botId, person, { note: true, noteSpoken: waiting.noteSpoken, noteAskedAt: waiting.noteAskedAt });
     }
 
     private spokenTurn(botId: string, person: DmPerson, hooks: DmReplyHooks): boolean {
