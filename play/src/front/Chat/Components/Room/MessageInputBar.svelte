@@ -219,12 +219,30 @@
         voiceRestored = true;
     }
 
+    // The picked reply is one value for every chat. It is this chat's only while this box is here: it goes into this
+    // chat's draft when the box goes, and is then let go, so the next chat's box never starts with it.
+    let destroyed = false;
     const selectedChatChatMessageToReplyUnsubscriber = selectedChatMessageToReply.subscribe((chatMessage) => {
-        if (chatMessage !== null) {
-            messageInput.focus();
-            replyMessageId = chatMessage.id;
-        }
+        replyMessageId = chatMessage?.id ?? null;
+        // Also called at once, before the field is drawn: there is nothing to focus yet then
+        if (chatMessage !== null) messageInput?.focus();
     });
+
+    /** Picks again the message this chat's draft was replying to. */
+    async function restoreReply(messageId: string) {
+        // Held at once: a box left before the message is found still keeps it in the draft
+        replyMessageId = messageId;
+        const found =
+            room instanceof MatrixChatRoom
+                ? await room.getMessageById(messageId)
+                : room instanceof ProximityChatRoom
+                ? room.messages.get(messageId)
+                : undefined;
+        // The box may be gone by now (another chat was opened), or another message picked
+        if (destroyed || get(selectedChatMessageToReply) !== null) return;
+        if (found) selectedChatMessageToReply.set(found);
+        else replyMessageId = null;
+    }
 
     function isEmptyMessage(value: string | undefined): boolean {
         // A message made only of line breaks and spaces is empty: the same blanks sending drops (#1139), so the Send
@@ -647,12 +665,7 @@
             const draftHoldsAKey = keysHeldHere && looksLikeAKeyPastedWords(draft.message);
             if (draftHoldsAKey) forgetSavedDraft();
             message = isEmptyMessage(draft.message) || draftHoldsAKey ? "" : draft.message;
-            if (draft.replyingToMessageId) {
-                if (room instanceof MatrixChatRoom) {
-                    let loadReplyMessage = await room.getMessageById(draft.replyingToMessageId);
-                    selectedChatMessageToReply.set(loadReplyMessage ?? null);
-                }
-            }
+            if (draft.replyingToMessageId && !destroyed) await restoreReply(draft.replyingToMessageId);
         }
         // The screen of a Brick's chat being made, shown again: what was typed and not sent when it was left comes back
         if (room instanceof PendingBrickChatRoom) {
@@ -731,7 +744,9 @@
         if (emojiPickerOpen) emoteMenuStore.closeEmoteMenu();
         emojiPicker?.destroy();
         emojiPicker = undefined;
+        destroyed = true;
         selectedChatChatMessageToReplyUnsubscriber();
+        selectedChatMessageToReply.set(null);
     });
 
     // The picker is built once and then shown and hidden. Built again on each open, a new picker could find its
@@ -1056,8 +1071,9 @@
                 return false;
             }
             analyticsClient.chatMessageSent(destination.room instanceof ProximityChatRoom ? "proximity" : "matrix");
-            // The note went as a reply when one was chosen: the next message does not reply again.
-            unselectChatMessageToReply();
+            // The note went as a reply when one was chosen: the next message does not reply again. A box that is gone
+            // by now has let its reply go already, and the one picked since belongs to another chat.
+            if (!destroyed) unselectChatMessageToReply();
             return true;
         } catch (error: unknown) {
             console.error("Error sending a voice note:", error);
