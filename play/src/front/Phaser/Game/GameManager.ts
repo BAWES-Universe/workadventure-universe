@@ -158,6 +158,7 @@ export class GameManager {
             returning: connectionManager.returningToRoom,
             hash: window.location.hash,
             roomId: this.startRoom.id,
+            openedNow: connectionManager.openedUniverseNow,
             walkedInto: walkedIntoRoom(),
         });
     }

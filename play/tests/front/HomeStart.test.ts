@@ -25,6 +25,7 @@ const member: HomeStartContext = {
     returning: true,
     hash: "",
     roomId: ROOM,
+    openedNow: false,
     walkedInto: undefined,
 };
 
@@ -44,6 +45,10 @@ describe("opensOnHome", () => {
         ["a reload by someone who walked in", { walkedInto: ROOM }],
     ])("puts %s in the room, as ever", (_, change) => {
         expect(opensOnHome({ ...member, ...change })).toBe(false);
+    });
+
+    it("opens on the chats when Universe itself is opened again in the tab that walked in", () => {
+        expect(opensOnHome({ ...member, openedNow: true, walkedInto: ROOM })).toBe(true);
     });
 
     it("looks in a room other than the one walked into", () => {

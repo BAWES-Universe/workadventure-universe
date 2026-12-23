@@ -38,6 +38,8 @@ export interface HomeStartContext {
     /** The part of the address after "#": a start point, a person or a place to walk to. */
     hash: string;
     roomId: string;
+    /** Universe's own address was opened just now, not loaded again by the browser. */
+    openedNow: boolean;
     /** The room this tab walked into, if any: a reload must not put the player out of it. */
     walkedInto: string | undefined;
 }
@@ -53,7 +55,7 @@ export function opensOnHome(context: HomeStartContext): boolean {
         !context.embedded &&
         context.returning &&
         context.hash.replace("#", "") === "" &&
-        context.walkedInto !== context.roomId
+        (context.openedNow || context.walkedInto !== context.roomId)
     );
 }
 

@@ -92,6 +92,8 @@ class ConnectionManager {
     private _currentRoom: Room | null = null;
     /** Whether this page opened on the room the player was in last (see HomeStart). */
     private _returningToRoom = false;
+    /** Whether the player asked for Universe itself just now, rather than loaded a page of it again (see HomeStart). */
+    private _openedUniverseNow = false;
 
     private serviceWorker?: _ServiceWorker;
 
@@ -432,6 +434,8 @@ class ConnectionManager {
                 this.connexionType === GameConnexionTypes.empty
                     ? lastRoomKnown
                     : openedUniverse || (pageWasReloaded() && lookedInBefore());
+            this._openedUniverseNow =
+                (homeAddress || this.connexionType === GameConnexionTypes.empty) && !pageWasReloaded();
 
             //get detail map for anonymous login and set texture in local storage
             //before set token of user we must load room and all information. For example the mandatory authentication could be require on current room
@@ -1144,6 +1148,10 @@ class ConnectionManager {
 
     get returningToRoom(): boolean {
         return this._returningToRoom;
+    }
+
+    get openedUniverseNow(): boolean {
+        return this._openedUniverseNow;
     }
 
     get currentRoom() {
