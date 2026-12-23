@@ -355,6 +355,7 @@ export class Brick {
         let told = false;
         let silent = 0;
         let lengthCuts = 0;
+        let justSent = false;
         // When the person last got something, or the model was last reminded that they wait
         let given = Date.now();
         for (let step = 1; step <= (this.options.maxSteps ?? 200); step++) {
@@ -392,12 +393,16 @@ export class Brick {
             });
             // Words written while only putting a message in its place are for the record, not for the person
             if (answer.calls.some((c) => c.name !== "mark_message" || c.arguments.includes("kept for afterwards"))) placing = false;
-            if (answer.content.trim() && !placing) {
+            // So are words that only follow a send while there is nothing to do but wait for a file
+            const echo = justSent && answer.calls.length === 0 && this.copies.size > 0;
+            if (echo) record.add("not_shown", { text: answer.content });
+            if (answer.content.trim() && !placing && !echo) {
                 told = true;
                 this.say_({ at: Date.now(), text: answer.content, files: [] });
                 record.add("sent", { text: answer.content, files: [] });
             }
             let last = false;
+            justSent = answer.calls.length > 0 && answer.calls.at(-1)!.name === "send";
             for (const call of answer.calls) {
                 // Before every tool call: newer input, Stop, Pause and Take over come first. The loop does this, not the model
                 let result: string;
@@ -440,6 +445,7 @@ export class Brick {
                 }
                 if (this.copies.size > 0 || this.news.length > 0) {
                     while (this.copies.size > 0 && this.news.length === 0 && this.inbox.length === 0 && this.control === "go") await new Promise((r) => setTimeout(r, 250));
+                    given = Date.now();
                     continue;
                 }
                 if (this.unmarked.size === 0 || reminded >= 2) return;
