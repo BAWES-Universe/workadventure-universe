@@ -4246,6 +4246,7 @@ ${toolsOffClosing()}`;
                 const estimate = estimateStoppedCall(config, sentChars, receivedChars + (soFar.pendingChars ?? 0), sentAt, soFar);
                 // An estimate nobody can price must not take away the figure the reply's finished calls already have
                 if (estimate.cost.basis !== 'unknown' || !ledger.summary()) ledger.add(estimate);
+                else ledger.leftOneOut();
             }
         }
     }
@@ -4285,7 +4286,8 @@ ${toolsOffClosing()}`;
 
             let stillTruncated = false;
             // The person already has words of this answer: a call that fails while finishing it takes nothing away from them
-            const answered = content.trim().length > 0;
+            // (An emotion block alone is not words: the chat strips it.)
+            const answered = !!parseEmotionsFromResponse(content).cleanedResponse.trim();
             try {
                 for await (const chunk of this.meteredStream(
                     ledger,

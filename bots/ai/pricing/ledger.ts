@@ -100,6 +100,7 @@ export class UsageLedger {
     private readonly calls: Array<{ cost: CallCost; usage: CallUsage }> = [];
     private last: CallOutcome | null = null;
     private answerKept = false;
+    private callLeftOut = false;
 
     add(entry: { cost: CallCost; usage: CallUsage }): void {
         this.calls.push(entry);
@@ -109,6 +110,11 @@ export class UsageLedger {
     noteOutcome(outcome: CallOutcome): void {
         this.last = outcome;
         this.answerKept = false;
+    }
+
+    /** A cut-off call that nobody could price is not in the total, which makes the total an estimate. */
+    leftOneOut(): void {
+        this.callLeftOut = true;
     }
 
     /** The latest call was only finishing an answer the person already has, and failed: the answer stands. */
@@ -142,8 +148,8 @@ export class UsageLedger {
         if (costs.some((cost) => cost.basis === 'unknown')) {
             return { basis: 'unknown', micros: null, source: firstOf(costs, 'source'), version: joined(costs), usage };
         }
-        // One estimated call makes the whole total an estimate
-        const basis: CostBasis = costs.some((cost) => cost.basis === 'estimated')
+        // One estimated call, or one left out, makes the whole total an estimate
+        const basis: CostBasis = this.callLeftOut || costs.some((cost) => cost.basis === 'estimated')
             ? 'estimated'
             : costs.every((cost) => cost.basis === costs[0].basis) ? costs[0].basis : 'priced';
         return {

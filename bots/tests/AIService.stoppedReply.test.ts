@@ -203,7 +203,8 @@ describe("AIService: a stopped or failed reply", () => {
         const rows = await reply({ controller, after: "found" }, {});
 
         expect(rows).toHaveLength(1);
-        expect(rows[0].price).toMatchObject({ costBasis: "provider", costMicros: 1000 });
+        // The known part, shown as an estimate because a call is missing from it
+        expect(rows[0].price).toMatchObject({ costBasis: "estimated", costMicros: 1000 });
     });
 
     it("prices the input the provider had already reported, cache reads apart, and counts the estimate's tokens", async () => {
