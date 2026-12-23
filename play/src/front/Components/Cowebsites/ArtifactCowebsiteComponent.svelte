@@ -17,6 +17,7 @@
         type OpenedArtifact,
     } from "../../Artifacts/ArtifactApi";
     import { artifactBadge } from "../../Artifacts/artifactBadge";
+    import { ARTIFACT_RELOADED, ARTIFACT_SANDBOX, artifactHolderDocument } from "../../Artifacts/artifactHolder";
     import { pagePayments } from "../../Artifacts/PagePayments";
     import { describePayLine, type PayAction } from "../../Artifacts/payLineView";
     import { nearbyPeopleNames } from "../../Artifacts/nearbyPeople";
@@ -295,9 +296,17 @@
             }
         );
     }
+    /** A page that reloads itself is looked after like a frame that loads again. */
+    function onHolderMessage(event: MessageEvent) {
+        if (event.data === ARTIFACT_RELOADED && event.source === frameElement?.contentWindow) redrawIfStopped();
+    }
     onMount(() => {
         window.addEventListener("message", payments.onMessage);
-        return () => window.removeEventListener("message", payments.onMessage);
+        window.addEventListener("message", onHolderMessage);
+        return () => {
+            window.removeEventListener("message", payments.onMessage);
+            window.removeEventListener("message", onHolderMessage);
+        };
     });
 
     onDestroy(() => {
@@ -1646,8 +1655,11 @@
                 {#key opening}
                     <iframe
                         title={$LL.chat.artifacts.frameTitle({ title, maker: makerName })}
-                        src={opened.version.url}
-                        sandbox="allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox"
+                        srcdoc={artifactHolderDocument(
+                            opened.version.url,
+                            $LL.chat.artifacts.frameTitle({ title, maker: makerName })
+                        )}
+                        sandbox={ARTIFACT_SANDBOX}
                         referrerpolicy="no-referrer"
                         allow=""
                         data-testid="artifactFrame"

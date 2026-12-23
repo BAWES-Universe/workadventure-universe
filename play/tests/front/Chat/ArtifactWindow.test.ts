@@ -46,6 +46,7 @@ import { ArtifactCoWebsite } from "../../../src/front/WebRtc/CoWebsite/ArtifactC
 import { chatOwnSheetHeightStore } from "../../../src/front/Chat/ChatSheetStore";
 import { windowSize } from "../../../src/front/Stores/CoWebsiteStore";
 import { openHereRoomRequestStore } from "../../../src/front/Stores/OpenHereSheetStore";
+import { heldAddress } from "./heldAddress";
 
 const ID = "0f8fad5b-d9cb-469f-a165-70867728950e";
 
@@ -123,7 +124,7 @@ describe("the artifact window", () => {
         expect(frame.getAttribute("sandbox")).toBe(
             "allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox"
         );
-        expect(frame.getAttribute("src")).toBe("https://artifacts.test/v3.html");
+        expect(heldAddress(frame)).toBe("https://artifacts.test/v3.html");
         expect(byTestId("artifactOldNote")).toBeNull();
         expect(api.fetchArtifact).toHaveBeenCalledTimes(1);
         expect(api.fetchArtifact).toHaveBeenCalledWith(ID, { kind: "nearby", ref: "bubble" }, 3);
@@ -152,12 +153,12 @@ describe("the artifact window", () => {
 
         website.version.set(1);
         await vi.waitFor(() => expect(byTestId("artifactOldNote")).not.toBeNull());
-        expect(byTestId("artifactFrame")?.getAttribute("src")).toBe("https://artifacts.test/v1.html");
+        expect(heldAddress(byTestId("artifactFrame"))).toBe("https://artifacts.test/v1.html");
         expect(api.fetchArtifact).toHaveBeenCalledTimes(2);
 
         byTestId("artifactOldNote")?.querySelector<HTMLButtonElement>("button")?.click();
         await vi.waitFor(() => expect(byTestId("artifactOldNote")).toBeNull());
-        expect(byTestId("artifactFrame")?.getAttribute("src")).toBe("https://artifacts.test/v3.html");
+        expect(heldAddress(byTestId("artifactFrame"))).toBe("https://artifacts.test/v3.html");
         expect(api.fetchArtifact).toHaveBeenCalledTimes(3);
     });
 
@@ -169,16 +170,14 @@ describe("the artifact window", () => {
         api.fetchArtifact.mockRejectedValueOnce(new api.ArtifactRequestError(404, "version_not_found"));
         website.version.set(1);
         await vi.waitFor(() => expect(byTestId("artifactSwitchFailed")).not.toBeNull());
-        expect(byTestId("artifactFrame")?.getAttribute("src")).toBe("https://artifacts.test/v3.html");
+        expect(heldAddress(byTestId("artifactFrame"))).toBe("https://artifacts.test/v3.html");
         let shown: number | undefined;
         website.version.subscribe((value) => (shown = value))();
         expect(shown).toBe(3);
 
         api.fetchArtifact.mockResolvedValueOnce(opened(1));
         website.version.set(1);
-        await vi.waitFor(() =>
-            expect(byTestId("artifactFrame")?.getAttribute("src")).toBe("https://artifacts.test/v1.html")
-        );
+        await vi.waitFor(() => expect(heldAddress(byTestId("artifactFrame"))).toBe("https://artifacts.test/v1.html"));
         expect(byTestId("artifactSwitchFailed")).toBeNull();
     });
 
@@ -205,7 +204,7 @@ describe("the artifact window", () => {
         let shown: number | undefined;
         website.version.subscribe((value) => (shown = value))();
         expect(shown).toBe(3);
-        expect(byTestId("artifactFrame")?.getAttribute("src")).toBe("https://artifacts.test/v3.html");
+        expect(heldAddress(byTestId("artifactFrame"))).toBe("https://artifacts.test/v3.html");
         expect(byTestId("artifactVersions")).not.toBeNull();
     });
 
@@ -251,9 +250,7 @@ describe("the artifact window", () => {
         await vi.waitFor(() => expect(byTestId("artifactVersionMenu")?.querySelectorAll(".menu-row")).toHaveLength(2));
         byTestId("artifactVersionMenu")?.querySelectorAll<HTMLButtonElement>(".menu-row")[1].click();
 
-        await vi.waitFor(() =>
-            expect(byTestId("artifactFrame")?.getAttribute("src")).toBe("https://artifacts.test/v1.html")
-        );
+        await vi.waitFor(() => expect(heldAddress(byTestId("artifactFrame"))).toBe("https://artifacts.test/v1.html"));
         // The owner's list stays open: Restore sits on the row that is picked
         expect(byTestId("artifactVersionMenu")).not.toBeNull();
         expect(byTestId("artifactRestoreRow")).not.toBeNull();
@@ -269,9 +266,7 @@ describe("the artifact window", () => {
         byTestId("artifactVersions")?.click();
         await vi.waitFor(() => expect(byTestId("artifactVersionMenu")?.querySelectorAll(".menu-row")).toHaveLength(2));
         byTestId("artifactVersionMenu")?.querySelectorAll<HTMLButtonElement>(".menu-row")[1].click();
-        await vi.waitFor(() =>
-            expect(byTestId("artifactFrame")?.getAttribute("src")).toBe("https://artifacts.test/v1.html")
-        );
+        await vi.waitFor(() => expect(heldAddress(byTestId("artifactFrame"))).toBe("https://artifacts.test/v1.html"));
         expect(byTestId("artifactVersionMenu")).toBeNull();
         expect(byTestId("artifactRestoreRow")).toBeNull();
     });
@@ -334,9 +329,7 @@ describe("the artifact window", () => {
         await vi.waitFor(() => expect(byTestId("artifactOldNote")).not.toBeNull());
 
         byTestId("artifactOldNote")?.querySelector<HTMLButtonElement>("button")?.click();
-        await vi.waitFor(() =>
-            expect(byTestId("artifactFrame")?.getAttribute("src")).toBe("https://artifacts.test/v3.html")
-        );
+        await vi.waitFor(() => expect(heldAddress(byTestId("artifactFrame"))).toBe("https://artifacts.test/v3.html"));
     });
 
     it("lets the owner restore an older version, which then opens as the new latest", async () => {
@@ -362,9 +355,7 @@ describe("the artifact window", () => {
         byTestId("artifactVersions")?.click();
         await vi.waitFor(() => expect(byTestId("artifactVersionMenu")?.querySelectorAll(".menu-row")).toHaveLength(2));
         restored(opened(4, 4));
-        await vi.waitFor(() =>
-            expect(byTestId("artifactFrame")?.getAttribute("src")).toBe("https://artifacts.test/v4.html")
-        );
+        await vi.waitFor(() => expect(heldAddress(byTestId("artifactFrame"))).toBe("https://artifacts.test/v4.html"));
         expect(api.restoreArtifactVersion).toHaveBeenCalledWith(ID, 1, { kind: "nearby", ref: "bubble" });
         expect(byTestId("artifactOldNote")).toBeNull();
         expect(byTestId("artifactVersionMenu")).toBeNull();
@@ -388,13 +379,11 @@ describe("the artifact window", () => {
         await vi.waitFor(() => expect(byTestId("artifactRestoreYes")).not.toBeNull());
         byTestId("artifactRestoreYes")?.click();
         website.version.set(2);
-        await vi.waitFor(() =>
-            expect(byTestId("artifactFrame")?.getAttribute("src")).toBe("https://artifacts.test/v2.html")
-        );
+        await vi.waitFor(() => expect(heldAddress(byTestId("artifactFrame"))).toBe("https://artifacts.test/v2.html"));
         restored(opened(4, 4));
         await tick();
         await tick();
-        expect(byTestId("artifactFrame")?.getAttribute("src")).toBe("https://artifacts.test/v2.html");
+        expect(heldAddress(byTestId("artifactFrame"))).toBe("https://artifacts.test/v2.html");
         expect(api.fetchArtifact).not.toHaveBeenCalledWith(ID, expect.anything(), 4);
     });
 
@@ -415,14 +404,12 @@ describe("the artifact window", () => {
         // The failure is said in the question that was asked, which stays open to try again
         await vi.waitFor(() => expect(byTestId("artifactRestoreFailed")).not.toBeNull());
         expect(byTestId("artifactRestoreConfirm")).not.toBeNull();
-        expect(byTestId("artifactFrame")?.getAttribute("src")).toBe("https://artifacts.test/v1.html");
+        expect(heldAddress(byTestId("artifactFrame"))).toBe("https://artifacts.test/v1.html");
 
         // Going back to the latest leaves the failure behind with the version it was about.
         api.fetchArtifact.mockResolvedValue(opened(3, 3));
         byTestId("artifactOldNote")?.querySelector<HTMLButtonElement>("button")?.click();
-        await vi.waitFor(() =>
-            expect(byTestId("artifactFrame")?.getAttribute("src")).toBe("https://artifacts.test/v3.html")
-        );
+        await vi.waitFor(() => expect(heldAddress(byTestId("artifactFrame"))).toBe("https://artifacts.test/v3.html"));
         expect(byTestId("artifactRestoreFailed")).toBeNull();
         expect(byTestId("artifactRestoreConfirm")).toBeNull();
     });
@@ -925,7 +912,7 @@ describe("the artifact window", () => {
             // The answer was made before Unpublish: it must not bring "Every change goes live" back
             answer({ ...live, version: { ...live.version, number: 3, url: "https://artifacts.test/v3.html" } });
             await vi.waitFor(() =>
-                expect(byTestId("artifactFrame")?.getAttribute("src")).toBe("https://artifacts.test/v3.html")
+                expect(heldAddress(byTestId("artifactFrame"))).toBe("https://artifacts.test/v3.html")
             );
             // The Share menu is still open, and says it is not published
             await vi.waitFor(() => expect(byTestId("artifactShareMenu")).not.toBeNull());
@@ -959,7 +946,7 @@ describe("the artifact window", () => {
             // The answer was made before: it must not bring the link back, nor what the link did
             answer({ ...live, version: { ...live.version, number: 3, url: "https://artifacts.test/v3.html" } });
             await vi.waitFor(() =>
-                expect(byTestId("artifactFrame")?.getAttribute("src")).toBe("https://artifacts.test/v3.html")
+                expect(heldAddress(byTestId("artifactFrame"))).toBe("https://artifacts.test/v3.html")
             );
             if (!byTestId("artifactShareMenu")) await openShareMenu();
             expect(byTestId("artifactOpenMe")?.getAttribute("aria-checked")).toBe("true");
@@ -1333,7 +1320,7 @@ describe("the artifact window", () => {
             await tick();
             answer({ ...live, version: { ...live.version, number: 3, url: "https://artifacts.test/v3.html" } });
             await vi.waitFor(() =>
-                expect(byTestId("artifactFrame")?.getAttribute("src")).toBe("https://artifacts.test/v3.html")
+                expect(heldAddress(byTestId("artifactFrame"))).toBe("https://artifacts.test/v3.html")
             );
             // Back to the link: the answer to that does not say what is published, so the window's own record is used
             if (!byTestId("artifactShareMenu")) await openShareMenu();
@@ -1570,7 +1557,7 @@ describe("the artifact window", () => {
                 api.fetchArtifact.mockResolvedValue(visitor(3));
                 mountWindow();
                 await settle();
-                expect(byTestId("artifactFrame")?.getAttribute("src")).toBe("https://artifacts.test/v3.html");
+                expect(heldAddress(byTestId("artifactFrame"))).toBe("https://artifacts.test/v3.html");
                 expect(byTestId("artifactUpdateAvailable")).toBeNull();
 
                 // Nothing changed at the next look
@@ -1581,11 +1568,11 @@ describe("the artifact window", () => {
                 await settle(20_000);
                 expect(byTestId("artifactUpdateAvailable")).not.toBeNull();
                 // The page on show stays as it was
-                expect(byTestId("artifactFrame")?.getAttribute("src")).toBe("https://artifacts.test/v3.html");
+                expect(heldAddress(byTestId("artifactFrame"))).toBe("https://artifacts.test/v3.html");
 
                 byTestId("artifactLoadUpdate")?.click();
                 await settle();
-                expect(byTestId("artifactFrame")?.getAttribute("src")).toBe("https://artifacts.test/v4.html");
+                expect(heldAddress(byTestId("artifactFrame"))).toBe("https://artifacts.test/v4.html");
                 expect(byTestId("artifactUpdateAvailable")).toBeNull();
                 expect(byTestId("artifactOnLatest")).not.toBeNull();
                 await settle(5_000);
@@ -1605,7 +1592,7 @@ describe("the artifact window", () => {
                 byTestId("artifactLoadUpdate")?.click();
                 await settle();
                 // The page on show is still the old one, and nothing claims otherwise
-                expect(byTestId("artifactFrame")?.getAttribute("src")).toBe("https://artifacts.test/v3.html");
+                expect(heldAddress(byTestId("artifactFrame"))).toBe("https://artifacts.test/v3.html");
                 expect(byTestId("artifactOnLatest")).toBeNull();
             });
 
@@ -1673,7 +1660,7 @@ describe("the artifact window", () => {
                 await settle();
                 expect(byTestId("artifactOff")).toBeNull();
                 expect(byTestId("artifactFailed")).toBeNull();
-                expect(byTestId("artifactFrame")?.getAttribute("src")).toBe("https://artifacts.test/v4.html");
+                expect(heldAddress(byTestId("artifactFrame"))).toBe("https://artifacts.test/v4.html");
             });
 
             it("ignores a late look about a page that was opened again since: it does not take back what Load update just reopened", async () => {
@@ -1697,12 +1684,12 @@ describe("the artifact window", () => {
                 api.fetchArtifact.mockResolvedValue(visitor(3));
                 byTestId("artifactLoadUpdate")?.click();
                 await settle();
-                expect(byTestId("artifactFrame")?.getAttribute("src")).toBe("https://artifacts.test/v3.html");
+                expect(heldAddress(byTestId("artifactFrame"))).toBe("https://artifacts.test/v3.html");
                 // The late answer says it was not there when that look was made
                 fail(new api.ArtifactRequestError(404, "not_found"));
                 await settle();
                 expect(byTestId("artifactOff")).toBeNull();
-                expect(byTestId("artifactFrame")?.getAttribute("src")).toBe("https://artifacts.test/v3.html");
+                expect(heldAddress(byTestId("artifactFrame"))).toBe("https://artifacts.test/v3.html");
             });
 
             it("is told at once that the page isn't published any more, when its owner took it back", async () => {
@@ -1855,7 +1842,7 @@ describe("the artifact window", () => {
                 version: { ...answer.version, url, urlLifeMs, ...(urlHasMedia ? { urlHasMedia } : {}) },
             };
         }
-        const srcOfFrame = () => byTestId("artifactFrame")?.getAttribute("src");
+        const srcOfFrame = () => heldAddress(byTestId("artifactFrame"));
 
         afterEach(() => {
             vi.useRealTimers();
