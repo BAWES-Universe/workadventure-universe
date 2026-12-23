@@ -1017,7 +1017,7 @@
                     onToggle={toggleGroup}
                     onChange={(next) => apply(next)}
                 />
-                <SayGroup bot={currentBot} open={openGroup === "say"} onToggle={toggleGroup} onChange={apply} />
+                <SayGroup bot={currentBot} open={openGroup === "say"} onToggle={toggleGroup} onChange={apply} brick />
                 <VoiceGroup bot={currentBot} open={openGroup === "voice"} onToggle={toggleGroup} brick />
                 <BehaviorGroup
                     bot={currentBot}

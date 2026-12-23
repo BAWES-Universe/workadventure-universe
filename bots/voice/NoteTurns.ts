@@ -26,6 +26,8 @@ export interface NoteSender {
     userId: string;
     isGuest?: boolean;
     source?: 'universe-ai' | 'provider' | 'own-key';
+    /** The languages the chat has shown they use, to lean the hearing by. */
+    languages?: string[];
 }
 
 /** A reply limit that stopped the note before it was heard: the caller shows the usual limit card. */
@@ -230,16 +232,16 @@ export class NoteTurns {
             return words !== null ? { ok: true, text: words, provider: 'kept', clipSeconds: measured.seconds, timings: { downloadMs, uploadMs: 0, waitMs: 0, totalMs: this.now() - started } } : { ok: false, reason: 'failed' };
         }
         if (turn.state !== 'reserved' && turn.state !== 'hearing') return { ok: false, reason: 'failed' };
-        return this.hearStage(turn.id, measured, { started, downloadMs, botId, onStart });
+        return this.hearStage(turn.id, measured, { started, downloadMs, botId, onStart, languages: sender.languages });
     }
 
     /** Takes the hearing stage of a reserved turn and hears its normalized copy; the words are kept at Orbit. */
     private async hearStage(
         turnId: string,
         measured: { seconds: number; bytes: Uint8Array; filename: string },
-        context: { started: number; downloadMs: number; botId?: string; onStart?: () => void }
+        context: { started: number; downloadMs: number; botId?: string; onStart?: () => void; languages?: string[] }
     ): Promise<HeardNote> {
-        const { started, downloadMs, botId, onStart } = context;
+        const { started, downloadMs, botId, onStart, languages } = context;
         const turn = { id: turnId };
         const lease = await this.options.orbit.leaseVoiceNote(turn.id, { stage: 'hearing', adapters: this.adapters() }, this.timeoutMs);
         if ('reason' in lease) return { ok: false, reason: lease.reason === 'held' ? 'busy' : lease.reason === 'no-hearing' ? 'none' : 'failed' };
@@ -267,6 +269,7 @@ export class NoteTurns {
             ...(hearing.provider.endpoint ? { endpoint: hearing.provider.endpoint } : {}),
             ...(hearing.provider.region ? { region: hearing.provider.region } : {}),
             ...(hearing.language ? { language: hearing.language } : {}),
+            ...(languages?.length ? { languages } : {}),
         };
         const owner = hearing.payer === 'owner';
         const providerId = hearing.provider.id;

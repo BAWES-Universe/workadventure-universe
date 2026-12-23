@@ -4229,6 +4229,21 @@ export class MatrixDmBridge implements MatrixEventHandler {
      * the bot, '' when the bot has no hearing to use (the note reaches it as the file, as before), or 'unheard' when it was meant to
      * be heard and could not be (the person is told under the note; the bot is not made to answer a file it cannot read).
      */
+    /**
+     * The languages to lean a voice note's hearing toward, from the chat itself (a short Kuwaiti Arabic note was heard as
+     * other languages). Arabic written there, by either side or as the words of an earlier note, means Arabic and English.
+     * Nothing Arabic, or a chat that can't be read, means no hint: the note is heard as before.
+     */
+    private async languagesOfChat(botUserId: string, roomId: string): Promise<string[]> {
+        try {
+            const recent = await this.client.getRecentMessages(botUserId, roomId, 30, { types: ['m.room.message'] });
+            const arabic = recent.some((message) => /\p{Script=Arabic}/u.test(String((message.content as { body?: unknown } | undefined)?.body ?? '')));
+            return arabic ? ['ar', 'en'] : [];
+        } catch {
+            return [];
+        }
+    }
+
     private async hearNote(
         botUserId: string,
         botId: string,
@@ -4265,11 +4280,12 @@ export class MatrixDmBridge implements MatrixEventHandler {
         // "Listening…" goes out the moment the note is on its way to be heard, so the person never wonders; a note refused before
         // that (a used-up allowance) never shows it
         let listening: Promise<void> | undefined;
+        const languages = await this.languagesOfChat(botUserId, roomId);
         const heard = await hearing.hear(
             botId,
             event.event_id,
             { bytes: note.data, filename: note.filename, ...(note.seconds !== undefined ? { seconds: note.seconds } : {}) },
-            sender,
+            { ...sender, ...(languages.length ? { languages } : {}) },
             () => {
                 listening ??= show('listening');
             }

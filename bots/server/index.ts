@@ -410,7 +410,8 @@ async function setupMatrix(): Promise<void> {
             brick: async (brickId) => {
                 const config = await dmReplyService.getBotConfig(brickId);
                 if (!config || !config.brick) return null;
-                return { name: config.name || 'Brick', instructions: instructionsFor(config), providerId: config.aiProviderRef ?? null, deleted: config.brick.deleted === true };
+                // Short answers are about answering a question: a check's report keeps its own length
+                return { name: config.name || 'Brick', instructions: instructionsFor({ ...config, behaviorConfig: undefined }), providerId: config.aiProviderRef ?? null, deleted: config.brick.deleted === true };
             },
             readPage: (brickId, url) => readWebPageForTool(url, aiService.readCharsFor(brickId)),
             // The owner's Apps, used as their own chat would, a step that makes, sends or deletes asking on a card first

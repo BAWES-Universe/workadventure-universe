@@ -61,6 +61,12 @@ describe("what a Brick's page saves (Slice 13)", () => {
         });
     });
 
+    it("sends how long it answers when that is picked", () => {
+        const saved = brickSavedOf(bot());
+        const now = brickSavedOf(bot({ behaviorConfig: { ...bot().behaviorConfig, answerLength: "short" } }));
+        expect(brickChangeBetween(saved, now)).toEqual({ behaviorConfig: { answerLength: "short" } });
+    });
+
     it("sends a cleared companion and a cleared line as none", () => {
         const saved = brickSavedOf(bot({ companionTextureId: "dog-2" }));
         const now = brickSavedOf(bot({ companionTextureId: null, description: "  " }));

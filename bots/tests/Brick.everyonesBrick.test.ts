@@ -179,6 +179,22 @@ describe("A Brick's own way of talking", () => {
         }
     });
 
+    it('keeps a Brick short only when its setting says so, under what its owner wrote', () => {
+        const brick = { ownerId: 'u', isDefault: false };
+        const config = { name: 'Sunny', chatInstructions: 'Write long, rich answers.', brick };
+        const short = instructionsFor({ ...config, behaviorConfig: { answerLength: 'short' } });
+
+        expect(short).toContain('one to three sentences');
+        expect(short).toContain('When your instructions above ask for longer or different answers, follow those.');
+        expect(short.indexOf('Write long, rich answers.')).toBe(0);
+        // A Brick made before the setting, or set to as long as needed, answers as it did; a room bot has no setting
+        const before = instructionsFor(config);
+        expect(instructionsFor({ ...config, behaviorConfig: { answerLength: 'full' } })).toBe(before);
+        expect(instructionsFor({ ...config, behaviorConfig: {} })).toBe(before);
+        expect(before).not.toContain('one to three sentences');
+        expect(instructionsFor({ name: 'Nora', chatInstructions: 'x', behaviorConfig: { answerLength: 'short' } })).toBe('x');
+    });
+
     it('never tells the model to say what it is, and carries no limits or legal lines', () => {
         const text = instructionsFor({ name: 'Brick', chatInstructions: undefined, brick: { ownerId: 'u', isDefault: true } });
         expect(text).not.toMatch(/\bAI\b|artificial|language model|terms|privacy|limit of|\d+ (messages|replies)/i);
