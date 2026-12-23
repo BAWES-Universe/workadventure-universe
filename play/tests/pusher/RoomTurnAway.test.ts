@@ -96,12 +96,7 @@ describe("turning people away from a room", () => {
 
     it("says so when a back does not answer, instead of answering that nobody is there", async () => {
         backError.mockReturnValue(new Error("deadline"));
-        const people = await fetch(
-            `${base}/room/people?roomUrl=${encodeURIComponent("https://play.test/@/u/w/finance")}`,
-            {
-                headers,
-            }
-        );
+        const people = await askWho(["https://play.test/@/u/w/finance"]);
         expect(people.status).toBe(503);
         const screen = { code: "MEMBERS_ONLY", title: "t", subtitle: "s", details: "d" };
         const turnAway = await fetch(`${base}/room/turn-away`, {
