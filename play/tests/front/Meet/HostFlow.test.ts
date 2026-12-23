@@ -2,7 +2,13 @@ import { get } from "svelte/store";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MeetHostView } from "@workadventure/shared-utils/src/Meet/meet";
 import { MEET_POLL_MS } from "../../../src/front/Meet/GuestFlow";
-import { createHostFlow, END_AGAIN_AFTER_MS, END_WARNING_MS, HOST_LOST_AFTER } from "../../../src/front/Meet/HostFlow";
+import {
+    createHostFlow,
+    END_AGAIN_AFTER_MS,
+    END_TIMEOUT_MS,
+    END_WARNING_MS,
+    HOST_LOST_AFTER,
+} from "../../../src/front/Meet/HostFlow";
 import { MeetApiError } from "../../../src/front/Meet/MeetApi";
 
 const SARA = { id: "g1", name: "Sara" };
@@ -126,6 +132,26 @@ describe("createHostFlow", () => {
         expect(onEnded).not.toHaveBeenCalled();
         expect(get(flow.state).endFailed).toBe(true);
         flow.destroy();
+    });
+
+    it("warns when the end never answers, keeps asking how the call stands, and takes the next tap", async () => {
+        const { flow, api, onEnded } = setup();
+        api.end.mockImplementation(() => new Promise(() => {}));
+        flow.start();
+        const first = flow.end();
+        await vi.advanceTimersByTimeAsync(END_TIMEOUT_MS);
+        await first;
+        expect(onEnded).not.toHaveBeenCalled();
+        expect(get(flow.state).endFailed).toBe(true);
+        const asked = api.hostState.mock.calls.length;
+        await vi.advanceTimersByTimeAsync(MEET_POLL_MS);
+        expect(api.hostState.mock.calls.length).toBeGreaterThan(asked);
+        await vi.advanceTimersByTimeAsync(END_AGAIN_AFTER_MS);
+        const second = flow.end();
+        await vi.advanceTimersByTimeAsync(END_TIMEOUT_MS);
+        await second;
+        expect(api.end).toHaveBeenCalledTimes(2);
+        expect(onEnded).toHaveBeenCalledTimes(1);
     });
 
     it("does not leave on the second tap of a double tap when the end fails at once", async () => {

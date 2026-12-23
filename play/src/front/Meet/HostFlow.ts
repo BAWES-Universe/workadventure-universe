@@ -31,6 +31,9 @@ export const END_WARNING_MS = 10_000;
  */
 export const END_AGAIN_AFTER_MS = 1_000;
 
+/** An end with no answer after this long counts as one that could not be done. */
+export const END_TIMEOUT_MS = 5_000;
+
 export interface HostFlowDependencies {
     api: Pick<MeetApi, "hostState" | "admit" | "decline" | "declineAll" | "remove" | "end">;
     code: string;
@@ -119,6 +122,15 @@ export function createHostFlow(deps: HostFlowDependencies) {
         poll(run).catch((error) => console.error(error));
     };
 
+    const endInTime = () =>
+        new Promise<void>((resolve, reject) => {
+            const limit = setTimeout(() => reject(new Error("The call was not ended in time")), END_TIMEOUT_MS);
+            deps.api
+                .end(deps.code)
+                .then(() => resolve(), reject)
+                .finally(() => clearTimeout(limit));
+        });
+
     async function decide(action: () => Promise<unknown>, guestId: string): Promise<void> {
         // The card goes at once: the next poll brings what the server says
         state.update((current) => ({
@@ -160,8 +172,8 @@ export function createHostFlow(deps: HostFlowDependencies) {
         },
         /**
          * The red button: the call ends for everyone and the link stops. The screen closes once the server says so; if
-         * it cannot, it says that, and another tap while it says so leaves all the same. A tap while one is still on its
-         * way does nothing.
+         * it cannot, or does not answer in time, it says that, and another tap while it says so leaves all the same. A
+         * tap while one is still on its way does nothing.
          */
         end: async (): Promise<void> => {
             if (ending || over) return;
@@ -169,7 +181,7 @@ export function createHostFlow(deps: HostFlowDependencies) {
             const leaveAnyway = warnedAt !== undefined && Date.now() - warnedAt >= END_AGAIN_AFTER_MS;
             stop();
             try {
-                await deps.api.end(deps.code).finally(() => {
+                await endInTime().finally(() => {
                     ending = false;
                 });
             } catch (error) {
