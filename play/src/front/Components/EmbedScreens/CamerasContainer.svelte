@@ -53,6 +53,7 @@
     import { chatSheetHeightStore, chatSheetLayoutStore, chatSheetSnapStore } from "../../Chat/ChatSheetStore";
     import { windowSize } from "../../Stores/CoWebsiteStore";
     import { titleBarHeightStore } from "../../TitleBar/WindowControlsOverlay";
+    import { homeNavShownStore } from "../../Home/HomePanelStore";
     import { mobileLayoutStore } from "../../Stores/MobileLayoutStore";
     import { LL } from "../../../i18n/i18n-svelte";
     import RaisedHandsPill from "../Video/RaisedHandsPill.svelte";
@@ -195,7 +196,11 @@
         if (sheetOpen) {
             // The sheet sets the height (above).
         } else if (!isOnOneLine) {
-            containerHeight = maxContainerHeight * localUserStore.getCameraContainerHeight();
+            // On a phone on its side a fifth of the height would cut the names off the smallest videos.
+            containerHeight = Math.max(
+                maxContainerHeight * localUserStore.getCameraContainerHeight(),
+                $homeNavShownStore ? (minMediaBoxWidth * 9) / 16 : 0
+            );
             if (camerasContainer) {
                 camerasContainer.style.height = `${containerHeight}px`;
             }

@@ -72,7 +72,8 @@
         gap: 3px;
         min-width: 0;
         color: rgba(255, 255, 255, 0.72);
-        font-size: 11.5px;
+        /* Longer names, such as the German one for Discover, fit five across the smallest phones. */
+        font-size: clamp(9.5px, 3vw, 11.5px);
         font-weight: 600;
         line-height: 1.35;
     }

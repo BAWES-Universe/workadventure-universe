@@ -19,10 +19,9 @@
     const ROOM_FOR_HARDWARE_PX = 240;
     const ROOM_FOR_DOOR_PX = 130;
 
-    $: free =
-        $windowSize.width -
-        ($chatOrPanelOpenStore ? $chatFloatInsetStore + $chatSidebarWidthStore : $homeRailWidthStore) -
-        2 * COMPACT_INSET_PX;
+    // The tabs, or what is open beside them.
+    $: taken = $chatOrPanelOpenStore ? $chatFloatInsetStore + $chatSidebarWidthStore : $homeRailWidthStore;
+    $: free = $windowSize.width - taken - 2 * COMPACT_INSET_PX;
     // Someone who only looks in has nothing at the bottom: the place goes there when the top has no room for both.
     $: pillBelow = $lookingInStore && free < ROOM_FOR_BOTH_PX;
 </script>
@@ -33,9 +32,9 @@
         <RoomDoor iconOnly={free < ROOM_FOR_BOTH_PX} />
     </div>
     {#if pillBelow && free >= ROOM_FOR_PILL_PX}
-        <div class="hud hud-bottom" style="max-width: {free - 56}px"><RoomPill /></div>
+        <div class="hud hud-bottom" style="max-width: {free - 56}px; --taken: {taken}px"><RoomPill /></div>
     {:else if !$lookingInStore && free >= ROOM_FOR_HARDWARE_PX}
-        <div class="hud hud-bottom"><PhoneHardware /></div>
+        <div class="hud hud-bottom" style="--taken: {taken}px"><PhoneHardware /></div>
     {/if}
 {/if}
 
@@ -51,10 +50,19 @@
         top: calc(8px + env(safe-area-inset-top, 0px));
         right: calc(8px + env(safe-area-inset-right, 0px));
     }
+    :global([dir="rtl"]) .hud-top {
+        right: auto;
+        left: calc(8px + env(safe-area-inset-left, 0px));
+    }
     /* Left of Express and the map's own buttons (MainLayout.svelte). */
     .hud-bottom {
         right: calc(74px + env(safe-area-inset-right, 0px));
         bottom: 8px;
         justify-content: flex-end;
+    }
+    /* In Arabic the tabs are on that side too, and Express is beside them. */
+    :global([dir="rtl"]) .hud-bottom {
+        right: calc(74px + var(--taken) + env(safe-area-inset-right, 0px));
+        justify-content: flex-start;
     }
 </style>
