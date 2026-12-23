@@ -483,6 +483,40 @@ const home: DeepPartial<Translation["home"]> = {
         logoutHint: "Je chats, kamers en Bricks blijven. Je Bricks werken door.",
         stay: "Blijven",
     },
+    // Something of yours that stopped
+    fix: {
+        keyStopped: "{key} werkt niet meer",
+        refusedSince: "Wordt geweigerd sinds {when}.",
+        noCreditSince: "Heeft geen tegoed meer sinds {when}.",
+        noModelSince: "Het model bestaat niet meer sinds {when}.",
+        silentSince: "Antwoordt niet meer sinds {when}.",
+        bricksWait: "Bricks die hem gebruiken kunnen pas weer antwoorden als je dit oplost.",
+        bricksUseUniverse: "Tot hij terug is, antwoorden je Bricks met Universe AI.",
+        newKey: "Nieuwe sleutel invoeren",
+        tryNow: "Nu proberen",
+        useUniverse: "Zolang Universe AI gebruiken",
+        stillSilent: "Het werkt nog steeds niet.",
+        keyBack: "{key} werkt weer.",
+        notNow: "Niet nu",
+        gotIt: "Begrepen",
+        open: "Openen",
+    },
+    // This page is older than Universe
+    newVersion: {
+        title: "Universe heeft een nieuwe versie",
+        hint: "De jouwe is te oud om binnen te lopen. De nieuwe laden duurt even en je chats blijven.",
+        load: "Nieuwe versie laden",
+    },
+    // The first steps of a new person, on You
+    steps: {
+        title: "Aan de slag",
+        youAreIn: "Je bent binnen",
+        left: "Nog {{?? kleine stap|?? kleine stappen}}",
+        room: "Maak je eerste kamer",
+        star: "Geef een ster aan een leuke kamer",
+        brick: "Zeg hoi tegen je Brick",
+        hide: "Verbergen",
+    },
     // The first visit, before the first room
     first: {
         heading: "Hoe mogen mensen je noemen?",

@@ -474,6 +474,27 @@ const chat: DeepPartial<Translation["chat"]> = {
         onlyYou: "Només tu veus aquesta targeta. {bot} és teu.",
         close: "Tancar",
     },
+    toolSignIn: {
+        titleOne: "Cal tornar a iniciar la sessió a {name}",
+        titleMany: "Cal tornar a iniciar la sessió a {count} Apps",
+        titleBackOne: "{name} torna a estar connectat",
+        titleBackMany: "Connectades de nou",
+        lineOne: "Des de {time}. {bot} respon sense {name} fins que es reconnecti.",
+        lineMany: "{bot} respon sense elles fins que es reconnectin.",
+        lineBack: "{bot} ho pot fer servir a partir de la pròxima resposta.",
+        reconnect: "Reconnecta {name}",
+        pasteKey: "Enganxa una clau nova de {name}",
+        waiting: "S'espera {name}…",
+        reconnected: "Reconnectat",
+        rowBack: "{name} reconnectat",
+        rowBackLine: "Torna a funcionar",
+        rowSince: "Des de {time}",
+        blocked:
+            "No s'ha pogut obrir la finestra d'inici de sessió. Permet les finestres emergents i torna-ho a provar.",
+        keyFormFailed: "No s'ha pogut obrir el formulari de la clau. Torna-ho a provar.",
+        onlyYou: "Només tu veus aquesta targeta. Pots gestionar {bot}.",
+        close: "Tanca",
+    },
     friends: {
         settings: {
             title: "Amics",

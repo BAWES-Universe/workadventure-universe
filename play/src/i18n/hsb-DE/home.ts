@@ -483,6 +483,40 @@ const home: DeepPartial<Translation["home"]> = {
         logoutHint: "Twoje chaty, rumy a Bricki wostanu. Twoje Bricki dale dźěłaja.",
         stay: "Wostać",
     },
+    // Something of yours that stopped
+    fix: {
+        keyStopped: "{key} hižo njefunguje",
+        refusedSince: "So wot {when} wotpokazuje.",
+        noCreditSince: "Wot {when} hižo nima kredita.",
+        noModelSince: "Jeho modela wot {when} hižo njeje.",
+        silentSince: "Wot {when} hižo njewotmołwja.",
+        bricksWait: "Bricks, kotrež jón wužiwaja, móža hakle zaso wotmołwić, hdyž to porjedźiš.",
+        bricksUseUniverse: "Doniž so njewróći, wotmołwjeja twoje Bricks z Universe AI.",
+        newKey: "Nowy kluč zapodać",
+        tryNow: "Nětko spytać",
+        useUniverse: "Tak dołho Universe AI wužiwać",
+        stillSilent: "Hišće přeco njefunguje.",
+        keyBack: "{key} zaso funguje.",
+        notNow: "Nic nětko",
+        gotIt: "Rozumju",
+        open: "Wočinić",
+    },
+    // This page is older than Universe
+    newVersion: {
+        title: "Universe ma nowu wersiju",
+        hint: "Twoja je přestara, zo by nutř šoł. Nowu začitać traje wokomik a twoje chaty wostanu.",
+        load: "Nowu wersiju začitać",
+    },
+    // The first steps of a new person, on You
+    steps: {
+        title: "Prěnje kroki",
+        youAreIn: "Sy nutřka",
+        left: "{{|Hišće ?? mały krok|Hišće ?? małej krokaj|Hišće ?? małe kroki|Hišće ?? małych krokow|Hišće ?? małych krokow}}",
+        room: "Čiń swoju prěnju rumnosć",
+        star: "Daj rumnosći hwěžku",
+        brick: "Postrow swojeho Brick",
+        hide: "Schować",
+    },
     // The first visit, before the first room
     first: {
         heading: "Kak maja ći ludźo rěkać?",

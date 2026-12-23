@@ -482,6 +482,40 @@ const home: DeepPartial<Translation["home"]> = {
         logoutHint: "Suas conversas, salas e Bricks ficam. Seus Bricks continuam trabalhando.",
         stay: "Ficar",
     },
+    // Something of yours that stopped
+    fix: {
+        keyStopped: "{key} parou de funcionar",
+        refusedSince: "Está sendo recusada desde {when}.",
+        noCreditSince: "Está sem crédito desde {when}.",
+        noModelSince: "O modelo dela não existe mais desde {when}.",
+        silentSince: "Não responde desde {when}.",
+        bricksWait: "Os Bricks que a usam não podem responder até você resolver.",
+        bricksUseUniverse: "Até ela voltar, seus Bricks respondem com o Universe AI.",
+        newKey: "Colocar uma chave nova",
+        tryNow: "Tentar agora",
+        useUniverse: "Usar o Universe AI enquanto isso",
+        stillSilent: "Ainda não funciona.",
+        keyBack: "{key} voltou a funcionar.",
+        notNow: "Agora não",
+        gotIt: "Entendi",
+        open: "Abrir",
+    },
+    // This page is older than Universe
+    newVersion: {
+        title: "O Universe tem uma versão nova",
+        hint: "A sua é antiga demais para entrar. Carregar a nova leva um instante e mantém suas conversas.",
+        load: "Carregar a versão nova",
+    },
+    // The first steps of a new person, on You
+    steps: {
+        title: "Primeiros passos",
+        youAreIn: "Você está dentro",
+        left: "{{Falta ?? pequeno passo|Faltam ?? pequenos passos}}",
+        room: "Crie sua primeira sala",
+        star: "Marque com estrela uma sala de que gostar",
+        brick: "Diga oi ao seu Brick",
+        hide: "Ocultar",
+    },
     // The first visit, before the first room
     first: {
         heading: "Como as pessoas devem chamar você?",

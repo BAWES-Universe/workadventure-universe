@@ -482,6 +482,40 @@ const home: DeepPartial<Translation["home"]> = {
         logoutHint: "채팅, 방, Brick은 그대로 남습니다. Brick은 계속 일합니다.",
         stay: "그대로 있기",
     },
+    // Something of yours that stopped
+    fix: {
+        keyStopped: "{key} 키가 작동을 멈췄어요",
+        refusedSince: "{when}부터 거부되고 있어요.",
+        noCreditSince: "{when}부터 잔액이 없어요.",
+        noModelSince: "{when}부터 모델이 없어요.",
+        silentSince: "{when}부터 응답이 없어요.",
+        bricksWait: "이 키를 쓰는 Brick은 고칠 때까지 대답할 수 없어요.",
+        bricksUseUniverse: "돌아올 때까지 내 Brick은 Universe AI로 대답해요.",
+        newKey: "새 키 넣기",
+        tryNow: "지금 시도하기",
+        useUniverse: "그동안 Universe AI 쓰기",
+        stillSilent: "아직 작동하지 않아요.",
+        keyBack: "{key} 키가 다시 작동해요.",
+        notNow: "나중에",
+        gotIt: "알겠어요",
+        open: "열기",
+    },
+    // This page is older than Universe
+    newVersion: {
+        title: "Universe 새 버전이 있어요",
+        hint: "지금 버전은 오래되어 들어갈 수 없어요. 새 버전은 금방 열리고 채팅은 그대로 있어요.",
+        load: "새 버전 불러오기",
+    },
+    // The first steps of a new person, on You
+    steps: {
+        title: "시작하기",
+        youAreIn: "들어왔어요",
+        left: "{{작은 단계 ??개 남음}}",
+        room: "첫 방 만들기",
+        star: "마음에 드는 방에 별표 달기",
+        brick: "내 Brick에게 인사하기",
+        hide: "숨기기",
+    },
     // The first visit, before the first room
     first: {
         heading: "사람들이 뭐라고 부르면 될까요?",

@@ -1,6 +1,7 @@
 import { derived, get, writable } from "svelte/store";
 import type { HomePerson } from "./People";
 import type { LivePlace } from "./LivePlaces";
+import type { Notice } from "./Notices";
 import type { OpenKind, RoleWord } from "./OrbitPlaces";
 
 /** One of several answers to a question a setting asks. */
@@ -38,6 +39,8 @@ export type HomeSheetView =
     /** Before the first walk in on this device: how they look and sound. */
     | { kind: "ready"; room: string | undefined; walkIn: () => void }
     | { kind: "background" }
+    | { kind: "notice"; notice: Notice }
+    | { kind: "newVersion"; wasInRoom: boolean }
     | { kind: "logOut" };
 
 const steps = writable<HomeSheetView[]>([]);

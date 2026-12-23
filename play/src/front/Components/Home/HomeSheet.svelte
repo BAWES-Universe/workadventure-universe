@@ -112,6 +112,14 @@
     .uh-sheet:focus {
         outline: none;
     }
+    /* A longer title takes a second line, so a narrow phone still says what it is about. */
+    .uh-hd > h2 {
+        display: -webkit-box;
+        -webkit-box-orient: vertical;
+        -webkit-line-clamp: 2;
+        white-space: normal;
+        overflow-wrap: anywhere;
+    }
     /* The content starts beside the button, not under it. */
     .bare {
         position: absolute;

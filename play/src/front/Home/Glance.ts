@@ -9,6 +9,8 @@ const glanceShape = z.object({
     aiKeys: z.object({ saved: z.number(), stopped: z.number() }),
     /** Who sees which room you are in. */
     shareRoom: z.enum(["everyone", "members", "friends", "nobody"]),
+    /** Which first steps are done. Null once they put them away, or where Orbit doesn't say. */
+    firstSteps: z.object({ room: z.boolean(), invite: z.boolean(), star: z.boolean() }).nullable().catch(null),
 });
 export type Glance = z.infer<typeof glanceShape>;
 

@@ -79,6 +79,10 @@
     text-overflow: ellipsis;
     white-space: nowrap;
 }
+/* Words as someone else wrote them, in their own direction, still on the page's side. */
+[dir="rtl"] .uh-own {
+    text-align: right;
+}
 .uh-t1 {
     font-size: 15.5px;
     font-weight: 600;

@@ -483,6 +483,40 @@ const home: DeepPartial<Translation["home"]> = {
         logoutHint: "Twóje chaty, rumy a Bricki wóstanu. Twóje Bricki dalej źěłaju.",
         stay: "Wóstaś",
     },
+    // Something of yours that stopped
+    fix: {
+        keyStopped: "{key} wěcej njefunkcioněrujo",
+        refusedSince: "Se wót {when} wótpokazujo.",
+        noCreditSince: "Wót {when} njama wěcej kredita.",
+        noModelSince: "Jogo modela wót {when} wěcej njejo.",
+        silentSince: "Wót {when} wěcej njewótegranja.",
+        bricksWait: "Bricks, kótarež jen wužywaju, mógu akle zasej wótegroniś, gaž to pórěźijoš.",
+        bricksUseUniverse: "Až buźo zasej how, wótegranjaju twóje Bricks z Universe AI.",
+        newKey: "Nowy kluc zapódaś",
+        tryNow: "Něnto wopytaś",
+        useUniverse: "Tak dłujko Universe AI wužywaś",
+        stillSilent: "Hyšći pśecej njefunkcioněrujo.",
+        keyBack: "{key} zasej funkcioněrujo.",
+        notNow: "Nic něnto",
+        gotIt: "Rozměł",
+        open: "Wócyniś",
+    },
+    // This page is older than Universe
+    newVersion: {
+        title: "Universe ma nowu wersiju",
+        hint: "Twója jo pśestara, aby nutś šeł. Nowu zacytaś trajo wokognuśe a twóje chaty wóstanu.",
+        load: "Nowu wersiju zacytaś",
+    },
+    // The first steps of a new person, on You
+    steps: {
+        title: "Prědne kšace",
+        youAreIn: "Sy nutśi",
+        left: "{{|Hyšći ?? mały kšac|Hyšći ?? małej kšaca|Hyšći ?? małe kšace|Hyšći ?? małych kšacow|Hyšći ?? małych kšacow}}",
+        room: "Cyń swój prědny rum",
+        star: "Daj rumoju gwězdku",
+        brick: "Pśiwitaj swójogo Brick",
+        hide: "Schowaś",
+    },
     // The first visit, before the first room
     first: {
         heading: "Kak maju śi luźe groniś?",

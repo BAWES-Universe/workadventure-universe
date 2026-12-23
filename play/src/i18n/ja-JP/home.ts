@@ -481,6 +481,40 @@ const home: DeepPartial<Translation["home"]> = {
         logoutHint: "チャット、ルーム、Brickは残ります。Brickは働き続けます。",
         stay: "このまま",
     },
+    // Something of yours that stopped
+    fix: {
+        keyStopped: "{key}が使えなくなりました",
+        refusedSince: "{when}から拒否されています。",
+        noCreditSince: "{when}から残高がありません。",
+        noModelSince: "{when}からモデルが提供されていません。",
+        silentSince: "{when}から応答がありません。",
+        bricksWait: "これを使うBrickは、直すまで返事ができません。",
+        bricksUseUniverse: "戻るまで、あなたのBrickはUniverse AIで返事をします。",
+        newKey: "新しいキーを入れる",
+        tryNow: "今すぐ試す",
+        useUniverse: "それまでUniverse AIを使う",
+        stillSilent: "まだ使えません。",
+        keyBack: "{key}がまた使えるようになりました。",
+        notNow: "今はしない",
+        gotIt: "わかりました",
+        open: "開く",
+    },
+    // This page is older than Universe
+    newVersion: {
+        title: "Universeの新しいバージョンがあります",
+        hint: "今のバージョンは古いため、ルームに入れません。新しいものはすぐ読み込めて、チャットもそのまま残ります。",
+        load: "新しいバージョンを読み込む",
+    },
+    // The first steps of a new person, on You
+    steps: {
+        title: "はじめに",
+        youAreIn: "準備ができました",
+        left: "{{あと??つ}}",
+        room: "最初のルームを作る",
+        star: "気に入ったルームに星をつける",
+        brick: "Brickにあいさつする",
+        hide: "隠す",
+    },
     // The first visit, before the first room
     first: {
         heading: "みんなに何と呼ばれたいですか？",

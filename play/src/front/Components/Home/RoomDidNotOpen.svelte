@@ -18,7 +18,7 @@
     export let room: ComingRoom["room"];
     export let failure: RoomFailure;
 
-    const icons = { failed: IconRefresh, members: IconLock, gone: IconDoorExit, full: IconUsers };
+    const icons = { failed: IconRefresh, members: IconLock, gone: IconDoorExit, full: IconUsers, old: IconRefresh };
 
     let picture: string | undefined;
     onMount(() => {
@@ -38,6 +38,7 @@
         },
         gone: { title: words.roomGone({ room: subject }), hint: words.roomGoneHint() },
         full: { title: words.roomFull({ room: subject }), hint: words.roomFullHint() },
+        old: { title: $LL.home.newVersion.title(), hint: $LL.home.newVersion.hint() },
     }[failure];
     $: again = failure === "failed" || failure === "full";
     // The room they were in just before this one turned them away.
@@ -62,7 +63,16 @@
             >
             <h2 class="uh-h">{said.title}</h2>
             <p>{said.hint}</p>
-            {#if again}
+            {#if failure === "old"}
+                <button
+                    type="button"
+                    class="uh-cta"
+                    data-testid="roomNewVersion"
+                    on:click={() => window.location.reload()}
+                >
+                    {$LL.home.newVersion.load()}
+                </button>
+            {:else if again}
                 <button type="button" class="uh-cta" data-testid="roomTryAgain" on:click={tryRoomAgain}>
                     {words.tryAgain()}
                 </button>
@@ -77,14 +87,16 @@
                     {words.backToRoom({ room: back.name?.trim() || words.thisRoom() })}
                 </button>
             {/if}
-            <button
-                type="button"
-                class={again || exit?.kind === "back" ? "uh-sec" : "uh-cta"}
-                data-testid="roomSeeOthers"
-                on:click={() => openHomeTab("space")}
-            >
-                {words.otherRooms()}
-            </button>
+            {#if failure !== "old"}
+                <button
+                    type="button"
+                    class={again || exit?.kind === "back" ? "uh-sec" : "uh-cta"}
+                    data-testid="roomSeeOthers"
+                    on:click={() => openHomeTab("space")}
+                >
+                    {words.otherRooms()}
+                </button>
+            {/if}
         </div>
     </div>
 </section>

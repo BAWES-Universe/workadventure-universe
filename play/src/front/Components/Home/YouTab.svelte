@@ -23,7 +23,7 @@
     import { invitationsStore, refreshInvitations } from "../../Home/Invitations";
     import { lookingInStore } from "../../Home/LookIn";
     import { moodOf } from "../../Home/Mood";
-    import { noticesStore } from "../../Home/Notices";
+    import { noticesStore, sayNotice } from "../../Home/Notices";
     import { myPlacesStore, roleIn } from "../../Home/OrbitPlaces";
     import { sayWhen } from "../../Home/placeWords";
     import { installApp } from "../../Install/InstallWiring";
@@ -61,6 +61,7 @@
     import Companion from "../Companion/Companion.svelte";
     import ExternalComponents from "../ExternalModules/ExternalComponents.svelte";
     import WokaFromUserId from "../Woka/WokaFromUserId.svelte";
+    import FirstSteps from "./FirstSteps.svelte";
     import InvitationCard from "./InvitationCard.svelte";
     import RoomPicture from "./RoomPicture.svelte";
     import UniverseRow from "./UniverseRow.svelte";
@@ -261,11 +262,12 @@
             {#if orbit && $noticesStore.length > 0}
                 <div class="uh-box">
                     {#each $noticesStore as notice (notice.id)}
+                        {@const said = sayNotice($LL, $countLocaleStore, notice)}
                         <button
                             type="button"
                             class="uh-row k"
                             data-testid="youNotice"
-                            on:click={() => openOrbitPage(notice.href ?? "/admin")}
+                            on:click={() => homeSheetStore.set({ kind: "notice", notice })}
                         >
                             <span class="uh-pic sq notice" class:key={notice.kind.startsWith("ai-key")}>
                                 {#if notice.kind.startsWith("ai-key")}
@@ -277,8 +279,8 @@
                                 {/if}
                             </span>
                             <span class="uh-grow">
-                                <span class="uh-t1">{notice.title}</span>
-                                <span class="uh-t2">{notice.body}</span>
+                                <span class="uh-t1 uh-own" dir={said.asWritten && "auto"}>{said.title}</span>
+                                <span class="uh-t2 uh-own" dir={said.asWritten && "auto"}>{said.hint}</span>
                             </span>
                             <IconChevronRight font-size="18" class="rtl:-scale-x-100" aria-hidden="true" />
                         </button>
@@ -287,6 +289,8 @@
             {/if}
         </section>
     {/if}
+
+    {#if orbit}<FirstSteps />{/if}
 
     <div class="uh-two yours">
         <button type="button" class="uh-tile" data-testid="youBricks" on:click={openBricks}>

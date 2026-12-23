@@ -480,6 +480,40 @@ const home: DeepPartial<Translation["home"]> = {
         logoutHint: "你的聊天、房间和 Brick 都会保留。你的 Brick 会继续工作。",
         stay: "留下",
     },
+    // Something of yours that stopped
+    fix: {
+        keyStopped: "{key} 已停止工作",
+        refusedSince: "自 {when} 起被拒绝。",
+        noCreditSince: "自 {when} 起余额不足。",
+        noModelSince: "自 {when} 起其模型已不存在。",
+        silentSince: "自 {when} 起没有回应。",
+        bricksWait: "在你修复之前，使用它的 Brick 无法回复。",
+        bricksUseUniverse: "恢复之前，你的 Brick 会用 Universe AI 回复。",
+        newKey: "填入新密钥",
+        tryNow: "立即重试",
+        useUniverse: "暂时使用 Universe AI",
+        stillSilent: "仍然无法使用。",
+        keyBack: "{key} 已恢复工作。",
+        notNow: "暂不",
+        gotIt: "知道了",
+        open: "打开",
+    },
+    // This page is older than Universe
+    newVersion: {
+        title: "Universe 有新版本",
+        hint: "你的版本太旧，无法走进房间。加载新版本只需片刻，聊天都会保留。",
+        load: "加载新版本",
+    },
+    // The first steps of a new person, on You
+    steps: {
+        title: "开始使用",
+        youAreIn: "你已加入",
+        left: "{{还剩 ?? 小步}}",
+        room: "创建你的第一个房间",
+        star: "给喜欢的房间加星标",
+        brick: "和你的 Brick 打个招呼",
+        hide: "隐藏",
+    },
     // The first visit, before the first room
     first: {
         heading: "大家该怎么称呼你？",

@@ -139,6 +139,7 @@ import type {
     RoomJoinedMessageInterface,
     ViewportInterface,
 } from "./ConnexionModels";
+import { NEW_VERSION_CODE } from "./NewVersionReload";
 import { localUserStore } from "./LocalUserStore";
 import { ConnectionClosedError } from "./ConnectionClosedError";
 import { PingWatchdog } from "./PingWatchdog";
@@ -720,7 +721,8 @@ export class RoomConnection implements RoomConnection {
                         ) {
                             window.location.assign(message.errorScreenMessage.urlToRedirect);
                         } else if (
-                            message.errorScreenMessage.type !== "error" ||
+                            (message.errorScreenMessage.type !== "error" &&
+                                message.errorScreenMessage.code !== NEW_VERSION_CODE) ||
                             !gameManager.tryGetCurrentGameScene()?.closeUnopened(message.errorScreenMessage.code)
                         ) {
                             errorScreenStore.setError(message.errorScreenMessage);

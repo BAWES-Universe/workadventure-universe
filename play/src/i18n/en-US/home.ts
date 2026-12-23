@@ -492,6 +492,40 @@ const home: BaseTranslation = {
         logoutHint: "Your chats, rooms and Bricks stay. Your Bricks keep working.",
         stay: "Stay",
     },
+    // Something of yours that stopped
+    fix: {
+        keyStopped: "{key:string} stopped working",
+        refusedSince: "It has been refused since {when:string}.",
+        noCreditSince: "It has been out of credit since {when:string}.",
+        noModelSince: "Its model has been gone since {when:string}.",
+        silentSince: "It has not answered since {when:string}.",
+        bricksWait: "Bricks that use it can't answer until you fix it.",
+        bricksUseUniverse: "Until it is back, your Bricks answer with Universe AI.",
+        newKey: "Put in a new key",
+        tryNow: "Try it now",
+        useUniverse: "Use Universe AI meanwhile",
+        stillSilent: "It still doesn't work.",
+        keyBack: "{key:string} works again.",
+        notNow: "Not now",
+        gotIt: "Got it",
+        open: "Open it",
+    },
+    // This page is older than Universe
+    newVersion: {
+        title: "Universe has a new version",
+        hint: "Yours is too old to walk in. Loading the new one takes a moment and keeps your chats.",
+        load: "Load the new version",
+    },
+    // The first steps of a new person, on You
+    steps: {
+        title: "Get started",
+        youAreIn: "You're in",
+        left: "{{?? small step|?? small steps}} left",
+        room: "Make your first room",
+        star: "Star a room you like",
+        brick: "Say hi to your Brick",
+        hide: "Hide",
+    },
     // The first visit, before the first room
     first: {
         heading: "What should people call you?",

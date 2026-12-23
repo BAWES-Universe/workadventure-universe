@@ -1410,6 +1410,32 @@ export class BotApiService {
         return (await (await this.fetch("/api/me/notices")).json()) as unknown;
     }
 
+    async dismissMyNotice(id: string): Promise<void> {
+        await this.fetch(`/api/me/notices/${encodeURIComponent(id)}`, { method: "DELETE" });
+    }
+
+    /** Asks the provider of this person's own AI key whether it answers now. "busy" changes nothing. */
+    async checkMyAiKey(id: string): Promise<unknown> {
+        const response = await this.fetch(`/api/me/ai-keys/${encodeURIComponent(id)}/check`, { method: "POST" });
+        return (await response.json()) as unknown;
+    }
+
+    /** While that key is down, what runs on it answers with Universe AI. */
+    async useUniverseAiWhileDown(id: string): Promise<void> {
+        await this.fetch(`/api/me/ai-keys/${encodeURIComponent(id)}`, {
+            method: "PATCH",
+            body: JSON.stringify({ ifDown: "universe-ai" }),
+        });
+    }
+
+    /** Puts a piece of guidance away for this account, on every device. */
+    async hideGuidance(id: string): Promise<void> {
+        await this.fetch("/api/me/preferences", {
+            method: "PUT",
+            body: JSON.stringify({ key: `guidance.dismissed.${id}`, value: { hidden: true } }),
+        });
+    }
+
     /** How this person's own things stand: worlds visited, Apps, AI keys, who sees where they are. */
     async getMyGlance(): Promise<unknown> {
         return (await (await this.fetch("/api/me/glance")).json()) as unknown;

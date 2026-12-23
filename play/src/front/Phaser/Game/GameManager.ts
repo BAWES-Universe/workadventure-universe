@@ -37,11 +37,12 @@ import { keepOnlyProximityHistory } from "../../Chat/Stores/ProximitySessionStor
 import { softReconnect } from "../../Connection/SoftReconnect";
 import { openChat } from "../../Chat/openChat";
 import { chatBeforeRoomStore, comingRoomStore, roomFailureOf } from "../../Home/ChatBeforeRoom";
+import { homeSheetStore } from "../../Home/HomeSheets";
 import { botApiService } from "../../external-modules/bots/services/BotApiService";
 import { getBotServerUrl } from "../../external-modules/bots/services/BotServerUrl";
 import { roomHasChatStore } from "../../Home/HomePanelStore";
 import { opensOnHome } from "../../Home/HomeStart";
-import { startLookingIn, walkedIntoRoom } from "../../Home/LookIn";
+import { lookingInStore, startLookingIn, walkedIntoRoom } from "../../Home/LookIn";
 import { forgetRoomPictures, roomIsClosed } from "../../Home/Pictures/RoomPictures";
 import { GameScene } from "./GameScene";
 /**
@@ -212,6 +213,7 @@ export class GameManager {
         this.setUpRoom(room);
         comingRoomStore.set({ room, failure });
         this.bringUpChats(room);
+        if (failure === "old") homeSheetStore.set({ kind: "newVersion", wasInRoom: !get(lookingInStore) });
         return true;
     }
 

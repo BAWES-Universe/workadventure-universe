@@ -22,6 +22,8 @@
     import LogOutSheet from "./Sheets/LogOutSheet.svelte";
     import NameSheet from "./Sheets/NameSheet.svelte";
     import NewSheet from "./Sheets/NewSheet.svelte";
+    import NewVersionSheet from "./Sheets/NewVersionSheet.svelte";
+    import NoticeSheet from "./Sheets/NoticeSheet.svelte";
     import OpenPage from "./Sheets/OpenPage.svelte";
     import PeekSheet from "./Sheets/PeekSheet.svelte";
     import PersonMoreSheet from "./Sheets/PersonMoreSheet.svelte";
@@ -116,6 +118,10 @@
                 <DevicesPage />
             {:else if view.kind === "ready"}
                 <ReadyPage room={view.room} onReady={view.walkIn} onBack={closeHomeSheet} />
+            {:else if view.kind === "notice"}
+                <NoticeSheet notice={view.notice} />
+            {:else if view.kind === "newVersion"}
+                <NewVersionSheet wasInRoom={view.wasInRoom} />
             {:else if view.kind === "background"}
                 <BackgroundSheet />
             {:else if view.kind === "universe"}

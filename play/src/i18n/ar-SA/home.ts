@@ -478,6 +478,40 @@ const home: DeepPartial<Translation["home"]> = {
         logoutHint: "تبقى دردشاتك وغرفك والـBricks، وتواصل الـBricks عملها.",
         stay: "ابقَ",
     },
+    // Something of yours that stopped
+    fix: {
+        keyStopped: "توقف {key} عن العمل",
+        refusedSince: "مرفوض منذ {when}.",
+        noCreditSince: "نفد رصيده منذ {when}.",
+        noModelSince: "نموذجه غير متاح منذ {when}.",
+        silentSince: "لا يجيب منذ {when}.",
+        bricksWait: "لا يمكن للـ Bricks التي تستخدمه الرد حتى تصلحه.",
+        bricksUseUniverse: "إلى أن يعود، ترد Bricks الخاصة بك عبر Universe AI.",
+        newKey: "ضع مفتاحًا جديدًا",
+        tryNow: "جرّبه الآن",
+        useUniverse: "استخدم Universe AI حاليًا",
+        stillSilent: "ما زال لا يعمل.",
+        keyBack: "عاد {key} للعمل.",
+        notNow: "ليس الآن",
+        gotIt: "حسنًا",
+        open: "افتحه",
+    },
+    // This page is older than Universe
+    newVersion: {
+        title: "توجد نسخة جديدة من Universe",
+        hint: "نسختك قديمة ولا تسمح بالدخول. تحميل الجديدة يأخذ لحظة ويحفظ دردشاتك.",
+        load: "حمّل النسخة الجديدة",
+    },
+    // The first steps of a new person, on You
+    steps: {
+        title: "ابدأ",
+        youAreIn: "أنت معنا الآن",
+        left: "{{|بقيت خطوة صغيرة واحدة|بقيت خطوتان صغيرتان|بقيت ?? خطوات صغيرة|بقيت ?? خطوة صغيرة|بقيت ?? خطوة صغيرة}}",
+        room: "اصنع غرفتك الأولى",
+        star: "ضع نجمة على غرفة تعجبك",
+        brick: "سلّم على Brick",
+        hide: "إخفاء",
+    },
     // The first visit, before the first room
     first: {
         heading: "بماذا يناديك الناس؟",

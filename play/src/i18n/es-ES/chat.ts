@@ -472,6 +472,27 @@ const chat: DeepPartial<Translation["chat"]> = {
         onlyYou: "Solo tú ves esta tarjeta. {bot} es tuyo.",
         close: "Cerrar",
     },
+    toolSignIn: {
+        titleOne: "Hay que volver a iniciar sesión en {name}",
+        titleMany: "Hay que volver a iniciar sesión en {count} Apps",
+        titleBackOne: "{name} vuelve a estar conectado",
+        titleBackMany: "Conectadas de nuevo",
+        lineOne: "Desde {time}. {bot} responde sin {name} hasta que se reconecte.",
+        lineMany: "{bot} responde sin ellas hasta que se reconecten.",
+        lineBack: "{bot} puede usarlo desde su próxima respuesta.",
+        reconnect: "Reconectar {name}",
+        pasteKey: "Pegar una clave nueva de {name}",
+        waiting: "Esperando a {name}…",
+        reconnected: "Reconectado",
+        rowBack: "{name} reconectado",
+        rowBackLine: "Funciona de nuevo",
+        rowSince: "Desde {time}",
+        blocked:
+            "No se pudo abrir la ventana de inicio de sesión. Permite las ventanas emergentes e inténtalo de nuevo.",
+        keyFormFailed: "No se pudo abrir el formulario de la clave. Inténtalo de nuevo.",
+        onlyYou: "Solo tú ves esta tarjeta. Puedes gestionar {bot}.",
+        close: "Cerrar",
+    },
     friends: {
         settings: {
             title: "Amigos",

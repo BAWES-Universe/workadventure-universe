@@ -481,6 +481,40 @@ const home: DeepPartial<Translation["home"]> = {
         logoutHint: "Els teus xats, sales i Bricks es queden. Els teus Bricks continuen treballant.",
         stay: "Queda't",
     },
+    // Something of yours that stopped
+    fix: {
+        keyStopped: "{key} ha deixat de funcionar",
+        refusedSince: "La rebutgen des de {when}.",
+        noCreditSince: "No té saldo des de {when}.",
+        noModelSince: "El seu model ja no existeix des de {when}.",
+        silentSince: "No respon des de {when}.",
+        bricksWait: "Els Bricks que la fan servir no poden respondre fins que ho arreglis.",
+        bricksUseUniverse: "Fins que torni, els teus Bricks responen amb Universe AI.",
+        newKey: "Posa una clau nova",
+        tryNow: "Prova-ho ara",
+        useUniverse: "Fes servir Universe AI mentrestant",
+        stillSilent: "Encara no funciona.",
+        keyBack: "{key} torna a funcionar.",
+        notNow: "Ara no",
+        gotIt: "Entesos",
+        open: "Obre",
+    },
+    // This page is older than Universe
+    newVersion: {
+        title: "Universe té una versió nova",
+        hint: "La teva és massa antiga per entrar. Carregar la nova triga un moment i conserva els teus xats.",
+        load: "Carrega la versió nova",
+    },
+    // The first steps of a new person, on You
+    steps: {
+        title: "Primers passos",
+        youAreIn: "Ja hi ets",
+        left: "{{Falta ?? petit pas|Falten ?? petits passos}}",
+        room: "Fes la teva primera sala",
+        star: "Posa una estrella a una sala que t'agradi",
+        brick: "Saluda el teu Brick",
+        hide: "Amaga",
+    },
     // The first visit, before the first room
     first: {
         heading: "Com vols que et diguin?",

@@ -3,6 +3,7 @@
     import LL from "../../../../i18n/i18n-svelte";
     import { analyticsClient } from "../../../Administration/AnalyticsClient";
     import { inviteLink } from "../../../Chat/Components/inviteLink";
+    import { linkWasSent } from "../../../Home/FirstSteps";
     import { homeToastStore } from "../../../Home/HomeToast";
     import { lookingInStore } from "../../../Home/LookIn";
     import { gameManager } from "../../../Phaser/Game/GameManager";
@@ -37,6 +38,7 @@
         if (nextToMe) analyticsClient.inviteCopyLinkWalk(link);
         try {
             await navigator.clipboard.writeText(link);
+            linkWasSent();
             homeToastStore.show($LL.home.place.inviteCopied());
         } catch (error) {
             console.error("Could not copy the invite link", error);
@@ -50,6 +52,7 @@
         analyticsClient.inviteCopyLink();
         try {
             await navigator.share({ url: link });
+            linkWasSent();
         } catch (error) {
             // Closing the share sheet is not a failure: do not copy behind the person's back.
             if (error instanceof DOMException && error.name === "AbortError") return;

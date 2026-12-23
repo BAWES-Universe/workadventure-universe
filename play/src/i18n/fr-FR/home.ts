@@ -483,6 +483,40 @@ const home: DeepPartial<Translation["home"]> = {
         logoutHint: "Vos discussions, vos salles et vos Bricks restent. Vos Bricks continuent à travailler.",
         stay: "Rester",
     },
+    // Something of yours that stopped
+    fix: {
+        keyStopped: "{key} ne fonctionne plus",
+        refusedSince: "Refusée depuis {when}.",
+        noCreditSince: "Sans crédit depuis {when}.",
+        noModelSince: "Son modèle n'existe plus depuis {when}.",
+        silentSince: "Ne répond plus depuis {when}.",
+        bricksWait: "Les Bricks qui l'utilisent ne peuvent pas répondre tant que vous ne l'avez pas réparée.",
+        bricksUseUniverse: "En attendant son retour, vos Bricks répondent avec Universe AI.",
+        newKey: "Mettre une nouvelle clé",
+        tryNow: "Essayer maintenant",
+        useUniverse: "Utiliser Universe AI en attendant",
+        stillSilent: "Cela ne fonctionne toujours pas.",
+        keyBack: "{key} fonctionne à nouveau.",
+        notNow: "Pas maintenant",
+        gotIt: "Compris",
+        open: "Ouvrir",
+    },
+    // This page is older than Universe
+    newVersion: {
+        title: "Universe a une nouvelle version",
+        hint: "La vôtre est trop ancienne pour entrer. Charger la nouvelle prend un instant et garde vos discussions.",
+        load: "Charger la nouvelle version",
+    },
+    // The first steps of a new person, on You
+    steps: {
+        title: "Premiers pas",
+        youAreIn: "Vous y êtes",
+        left: "Encore {{?? petite étape|?? petites étapes}}",
+        room: "Créez votre première salle",
+        star: "Mettez une étoile à une salle",
+        brick: "Dites bonjour à votre Brick",
+        hide: "Masquer",
+    },
     // The first visit, before the first room
     first: {
         heading: "Comment doit-on vous appeler ?",

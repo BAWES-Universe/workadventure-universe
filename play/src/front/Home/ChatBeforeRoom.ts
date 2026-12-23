@@ -1,4 +1,5 @@
 import { writable } from "svelte/store";
+import { NEW_VERSION_CODE } from "../Connection/NewVersionReload";
 import type { Room } from "../Connection/Room";
 
 /**
@@ -9,8 +10,8 @@ import type { Room } from "../Connection/Room";
  */
 export const chatBeforeRoomStore = writable(false);
 
-/** Why a room did not open: it is for its members, it is gone, it is full, or it failed to load. */
-export type RoomFailure = "members" | "gone" | "full" | "failed";
+/** Why a room did not open: it is for its members, it is gone, it is full, this page is too old for it, or it failed. */
+export type RoomFailure = "members" | "gone" | "full" | "old" | "failed";
 
 /** The room that is on its way while the chats are up. With `failure`, it did not open. */
 export interface ComingRoom {
@@ -27,9 +28,10 @@ const FAILURES: Partial<Record<string, RoomFailure>> = {
     ROOM_NOT_FOUND: "gone",
     WORLD_NOT_FOUND: "gone",
     WORLD_FULL: "full",
+    [NEW_VERSION_CODE]: "old",
 };
-/** These are about the person or the app, not about the room: they keep their own screen. */
-const NOT_ABOUT_THE_ROOM = ["BANNED", "USER_BANNED", "UNAUTHORIZED", "NEW_VERSION"];
+/** These are about the person, not about the room: they keep their own screen. */
+const NOT_ABOUT_THE_ROOM = ["BANNED", "USER_BANNED", "UNAUTHORIZED"];
 
 /** What an error's code says about the room, or undefined when it says nothing about it. */
 export function roomFailureOf(code: string | undefined): RoomFailure | undefined {
