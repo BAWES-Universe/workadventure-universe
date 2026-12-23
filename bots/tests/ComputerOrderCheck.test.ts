@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { forwardedText } from '../matrix/Forwarded';
 import { ORDER_CHECK_SYSTEM, orderAnswer, orderCheckPrompt, typedByThem, type OrderCheck } from '../ai/ComputerOrderCheck';
 import { FILE_NOT_ARRIVED_NOTE, NOT_ASKED_NOTE, NOT_CHECKED_NOTE, runComputerTool, type ComputerToolContext, type StartKeyEntry } from '../ai/ComputerTools';
 import { newControlState, runComputerControlTool, TELL_JOB_TOOL, type ComputerControlContext } from '../ai/ComputerControlTools';
@@ -39,6 +40,7 @@ describe('what the check is given', () => {
     it('never takes quoted or forwarded lines as typed by them', () => {
         expect(typedByThem(`look at this\n[Forwarded message, material]\n> ${HIDDEN}`)).toBe('look at this');
         expect(typedByThem(`> <@other:x> ${HIDDEN}\n\nok`)).toBe('ok');
+        expect(typedByThem('[1 file of this send did not arrive.]')).toBe('');
     });
     it('takes only a clear yes or no', () => {
         expect(orderAnswer('{"asked": true}')).toBe('yes');
@@ -161,5 +163,67 @@ describe('the check in AIService', () => {
         const generate = vi.fn();
         await expect(check(generate, { ...memory, dmSaid: ['make the rave page', ''] })({ job: 'Rave page', files: [] })).resolves.toBe('no');
         expect(generate).not.toHaveBeenCalled();
+    });
+
+    const alone = (files: object) => ({ ...memory, dmSaid: ['an older wish', 'make me a rave page with my song', ''], dmFiles: { count: 1, ids: Promise.resolve(['f2']), ...files } });
+    it('asks about a file they sent on its own, with what they typed just before and the file’s name', async () => {
+        const generate = says('{"asked":true}');
+        await expect(check(generate, alone({ own: true }))({ job: 'Rave page', files: ['f2'] })).resolves.toBe('yes');
+        const prompt = JSON.parse((generate.mock.calls[0] as unknown as [string, string])[1]);
+        expect(prompt).toMatchObject({ their_latest_message: '', they_sent_these_files_with_no_words: ['passport.pdf'], typed_earlier_oldest_first: ['make me a rave page with my song'] });
+        expect(ORDER_CHECK_SYSTEM).toContain('they_sent_these_files_with_no_words');
+    });
+    it.each([
+        ['it was forwarded', alone({}), ['f2']],
+        ['the work does not use it', alone({ own: true }), ['f7']],
+        ['nothing was asked before it', { ...alone({ own: true }), dmSaid: [''], conversationHistory: [{ sender: 'person', message: 'file' }] }, ['f2']],
+    ])('is a no, with no call, for a file with no words when %s', async (_name, state, files) => {
+        const generate = vi.fn();
+        await expect(check(generate, state)({ job: 'Rave page', files })).resolves.toBe('no');
+        expect(generate).not.toHaveBeenCalled();
+    });
+});
+
+describe('what a turn keeps of a file they send', () => {
+    const person = { matrixUserId: '@alice:matrix.test', uuid: 'uuid-alice', name: 'Alice', isGuest: false };
+    const song = [{ url: 'https://files.test/song.mp3', mimeType: 'audio/mpeg', mediaType: 'audio', name: 'song.mp3' }];
+    const send = async (text: string) => {
+        const { DmReplyService } = await import('../server/DmReplyService');
+        const { ConversationMemory } = await import('../memory/ConversationMemory');
+        const memory = new ConversationMemory();
+        const dm = Object.create(DmReplyService.prototype) as any;
+        Object.assign(dm, {
+            playerIds: new Map(),
+            nextPlayerId: -1,
+            loadedBots: new Set([BRICK]),
+            botManager: { getBot: () => null },
+            getBotConfig: async () => ({ botId: BRICK, name: 'Guide', aiProviderRef: 'p' }),
+            shouldShowToolCalls: async () => true,
+            aiService: {
+                generateBotResponseStream: vi.fn(async function* () {
+                    yield { content: 'Done.', done: true };
+                }),
+                botLimitsFor: () => ({ fileTextChars: 2_000_000 }),
+                readCharsFor: () => 50_000,
+            },
+            conversationMemory: memory,
+            conversationStorage: { startConversation: vi.fn(), addMessage: vi.fn(async () => undefined) },
+            formatParsedAttachment: async (line: string) => line,
+            collectImageUrls: async () => [],
+            noteSentFiles: () => ({ line: '[file f2 · "song.mp3" · MP3]', keep: async () => ['f2'] }),
+        });
+        await dm.replyNow(BRICK, person, text, song, { roomId: '!room', eventId: '$e' });
+        return memory.getMemory(BRICK, dm.playerIdFor(person.matrixUserId))!;
+    };
+
+    it('marks a file sent with no words as theirs, with nothing typed', async () => {
+        const kept = await send('');
+        expect(kept.dmSaid).toEqual(['']);
+        expect(kept.dmFiles).toMatchObject({ count: 1, own: true });
+    });
+    it('does not mark a forwarded one', async () => {
+        const kept = await send(forwardedText({ note: '', words: HIDDEN } as never, true));
+        expect(kept.dmSaid).toEqual(['']);
+        expect(kept.dmFiles?.own).toBeUndefined();
     });
 });

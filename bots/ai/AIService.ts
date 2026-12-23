@@ -5239,13 +5239,17 @@ ${toolsOffClosing()}`;
             const memory = this.conversationMemory?.getMemory(where.botId, where.playerId);
             const said = memory?.dmSaid ?? [];
             const latest = said.at(-1) ?? '';
-            // They typed nothing with this message: there is no order in it
-            if (!latest) return 'no';
             const history = memory?.conversationHistory ?? [];
             const answering = history.map((line) => line.sender).lastIndexOf('person');
             const before = history.slice(0, answering < 0 ? history.length : answering).filter((line) => line.sender !== 'person').at(-1)?.message;
             const attached = await attachedIds(memory?.dmFiles);
-            const prompt = orderCheckPrompt({ latest, earlier: said.slice(0, -1).filter(Boolean), ...(before ? { before } : {}), names: await this.orderFileNames(where, order.files), attached }, order);
+            // They typed nothing. A file they picked and sent themselves is still their act and takes up what was just asked, when the work uses it; a forward does not
+            const sentAlone = !latest && !!memory?.dmFiles?.own && order.files.some((ref) => attached.includes(ref));
+            const typed = said.slice(0, -1).filter(Boolean);
+            const earlier = sentAlone ? typed.slice(-1) : typed;
+            if (!latest && (!sentAlone || (!earlier.length && !before))) return 'no';
+            const names = await this.orderFileNames(where, sentAlone ? [...new Set([...order.files, ...attached])] : order.files);
+            const prompt = orderCheckPrompt({ latest, earlier, ...(before ? { before } : {}), ...(sentAlone ? { sentAlone } : {}), names, attached }, order);
             for (let attempt = 0; attempt < 2 && !where.signal?.aborted; attempt++) {
                 const answer = await this.askOrderCheck(prompt, where);
                 if (answer !== 'unchecked') return answer;

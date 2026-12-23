@@ -7,6 +7,8 @@
 export interface MessageFiles {
     count: number;
     ids: Promise<string[]>;
+    /** They picked and sent these themselves: not a forward. */
+    own?: boolean;
 }
 
 /** How long a start waits for Orbit to give a just-sent file its id. */

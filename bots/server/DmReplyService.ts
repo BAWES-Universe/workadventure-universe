@@ -679,7 +679,13 @@ export class DmReplyService extends BaseBehavior {
                 if (!alreadyKept || !turnMemory.dmSaid?.length) turnMemory.dmSaid = [...(turnMemory.dmSaid ?? []), typed].slice(-SAID_KEPT);
             }
             // A message tried again after a failed answer kept its files the first time: their ids are in its line
-            turnMemory.dmFiles = uploads.length && !hooks.note ? { count: uploads.length, ids: filesKept ?? Promise.resolve(fileIdsInNotes(lastSaid?.message ?? '', uploads.length)) } : undefined;
+            turnMemory.dmFiles = uploads.length && !hooks.note
+                ? {
+                      count: uploads.length,
+                      ids: filesKept ?? Promise.resolve(fileIdsInNotes(lastSaid?.message ?? '', uploads.length)),
+                      ...(withoutForwardedMaterial(text) === text ? { own: true } : {}),
+                  }
+                : undefined;
             // They tapped "Start a new job" (finding 6): this turn starts that job afresh, so carrying one on is not offered in
             // it. Written here, after the memory exists and the person's saved memory is in place, and only for this turn.
             if (hooks.newJobAsked) turnMemory.newJobAsked = { title: hooks.newJobAsked.title };
