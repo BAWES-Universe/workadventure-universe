@@ -1,11 +1,13 @@
 <script lang="ts">
-    import { onDestroy, onMount } from "svelte";
+    import { getContext, hasContext, onDestroy, onMount } from "svelte";
     import LL, { locale } from "../../../../../i18n/i18n-svelte";
     import type { ChatMessage } from "../../../Connection/ChatConnection";
     import { fetchWebPreview, type WebPreview } from "../../../LinkPreview/LinkPreviewFetcher";
     import { classifyChatLink } from "../../../LinkPreview/ChatLinkKind";
     import { isPlainClick, opensHere } from "../../../LinkPreview/EmbeddableLinks";
     import { openChatLinkHere } from "../../../LinkPreview/openChatLinkHere";
+    import { ARTIFACT_CHAT_CONTEXT, type ArtifactChatOf } from "../../../../Artifacts/artifactChatContext";
+    import { openArtifactLink } from "../../../../Artifacts/openArtifactLink";
     import { sentLabel } from "./SharedItems";
     import { sharedSender } from "./sharedSender";
     import { IconLink } from "@wa-icons";
@@ -20,6 +22,10 @@
     export let message: ChatMessage;
     /** Shared in a proximity chat (#1615). */
     export let nearby = false;
+
+    const chatOf: ArtifactChatOf | undefined = hasContext(ARTIFACT_CHAT_CONTEXT)
+        ? getContext(ARTIFACT_CHAT_CONTEXT)
+        : undefined;
 
     let preview: WebPreview | undefined;
     let row: HTMLElement;
@@ -64,9 +70,15 @@
         }
     }
 
-    // A web page the game may show opens beside the map, as its card in the chat does; anything else opens a new tab.
+    // An artifact's link opens its window, and a web page the game may show opens beside the map, as its card in the
+    // chat does; anything else opens a new tab.
     function open(event: MouseEvent) {
-        if (!isPlainClick(event) || classifyChatLink(url).kind !== "web" || !opensHere(url)) return;
+        if (!isPlainClick(event)) return;
+        if (openArtifactLink(url, "", chatOf?.())) {
+            event.preventDefault();
+            return;
+        }
+        if (classifyChatLink(url).kind !== "web" || !opensHere(url)) return;
         event.preventDefault();
         openChatLinkHere(url);
     }

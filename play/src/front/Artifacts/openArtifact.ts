@@ -33,8 +33,8 @@ export function openArtifactFromCard(card: ArtifactCard, chat: ArtifactChat | un
  * says so. The title shows until the window knows the artifact's own. When its window is already open, it comes back to
  * the front as it is.
  */
-export function openArtifactFromLink(id: string, title: string): void {
-    openArtifact(id, undefined, { title, kind: undefined, makerName: undefined }, undefined);
+export function openArtifactFromLink(id: string, title: string, chat?: ArtifactChat): void {
+    openArtifact(id, chat, { title, kind: undefined, makerName: undefined }, undefined);
 }
 
 function openArtifact(

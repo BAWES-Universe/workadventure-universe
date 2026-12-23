@@ -1,5 +1,5 @@
 <script lang="ts">
-    import { getContext, hasContext, onDestroy } from "svelte";
+    import { createEventDispatcher, getContext, hasContext, onDestroy } from "svelte";
     import { v4 as uuid } from "uuid";
     import LL from "../../../i18n/i18n-svelte";
     import Lightbox from "../Components/Room/Message/Lightbox.svelte";
@@ -28,6 +28,9 @@
 
     // Lets a video in a frame autoplay, go fullscreen and keep playing in picture-in-picture.
     const VIDEO_POLICY = "autoplay; encrypted-media; fullscreen; picture-in-picture;";
+
+    /** `artifactCard`: the message's link turned out to be an artifact this person may open, and its card shows. */
+    const dispatch = createEventDispatcher<{ artifactCard: { url: string } }>();
 
     const previewId = uuid();
     const chatOf: ArtifactChatOf | undefined = hasContext(ARTIFACT_CHAT_CONTEXT)
@@ -63,8 +66,10 @@
             linkedArtifactCard(artifactId, chatOf?.())
                 .then((card) => {
                     if (loadedFor !== url) return;
-                    if (card) artifact = card;
-                    else loadLink(url);
+                    if (card) {
+                        artifact = card;
+                        dispatch("artifactCard", { url });
+                    } else loadLink(url);
                 })
                 .catch((error) => console.error(error));
             return;

@@ -3,6 +3,8 @@
     import type { Readable } from "svelte/store";
     import type { ChatMessageContent } from "../../../Connection/ChatConnection";
     import LL from "../../../../../i18n/i18n-svelte";
+    import LinkPreview from "../../../LinkPreview/LinkPreview.svelte";
+    import { bodyShownWithCard, previewedLinkOf } from "../../../LinkPreview/ChatLinkKind";
     import MessageText from "./MessageText.svelte";
     import { IconArrowForwardUp } from "@wa-icons";
 
@@ -12,13 +14,34 @@
      */
     export let forwarded: { note: string; words: string };
     export let part: "label" | "body";
+    /** A message of words: its first link gets its card, as in a message typed here. */
+    export let linkCards = false;
+    export let mine = false;
+    export let brick = false;
 
     function textOf(body: string): Readable<ChatMessageContent> {
         return readable({ body, url: undefined, urls: undefined, filename: undefined, fileNames: undefined });
     }
 
-    $: words = textOf(forwarded.words);
-    $: note = textOf(forwarded.note);
+    // One card a message: the forwarded words' first link, or else the note's.
+    $: wordsLink = linkCards ? previewedLinkOf(forwarded.words) : undefined;
+    $: noteLink = linkCards && !wordsLink ? previewedLinkOf(forwarded.note) : undefined;
+
+    /** The link whose artifact card shows. */
+    let carded: string | undefined;
+
+    // A forwarded artifact is only its link: once its card shows, the card is the copy and the long address is not
+    // written over it. A video or app link that ends the words is left to its card, as in any message.
+    function shown(text: string, link: string | undefined, cardedLink: string | undefined): string {
+        if (!link) return text;
+        if (link === cardedLink && text.trim() === link) return "";
+        return bodyShownWithCard(text);
+    }
+
+    $: wordsShown = shown(forwarded.words, wordsLink, carded);
+    $: noteShown = shown(forwarded.note, noteLink, carded);
+    $: words = textOf(wordsShown);
+    $: note = textOf(noteShown);
 </script>
 
 {#if part === "label"}
@@ -28,10 +51,36 @@
     </div>
 {:else}
     {#if forwarded.words.trim() !== ""}
-        <div class="fwd-words" data-testid="forwardedWords"><MessageText content={words} hasDepth={false} /></div>
+        <div class="fwd-words" data-testid="forwardedWords">
+            {#if wordsShown.trim() !== ""}
+                <MessageText content={words} hasDepth={false} />
+            {/if}
+            {#if wordsLink}
+                <LinkPreview
+                    body={forwarded.words}
+                    {mine}
+                    {brick}
+                    alone={wordsShown.trim() === ""}
+                    on:artifactCard={(event) => (carded = event.detail.url)}
+                />
+            {/if}
+        </div>
     {/if}
     {#if forwarded.note.trim() !== ""}
-        <div data-testid="forwardedNote"><MessageText content={note} hasDepth={false} /></div>
+        <div data-testid="forwardedNote">
+            {#if noteShown.trim() !== ""}
+                <MessageText content={note} hasDepth={false} />
+            {/if}
+            {#if noteLink}
+                <LinkPreview
+                    body={forwarded.note}
+                    {mine}
+                    {brick}
+                    alone={noteShown.trim() === ""}
+                    on:artifactCard={(event) => (carded = event.detail.url)}
+                />
+            {/if}
+        </div>
     {/if}
 {/if}
 
@@ -51,5 +100,7 @@
         border-radius: 10px;
         background: rgba(0, 0, 0, 0.22);
         overflow-wrap: anywhere;
+        /* A card's margins stay inside the block */
+        display: flow-root;
     }
 </style>

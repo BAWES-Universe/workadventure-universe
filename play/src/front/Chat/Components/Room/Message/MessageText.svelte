@@ -9,6 +9,8 @@
     import { isPlainClick, opensHere } from "../../../LinkPreview/EmbeddableLinks";
     import { openChatLinkHere } from "../../../LinkPreview/openChatLinkHere";
     import { brickImageLink, sanitizeBrickHTML } from "../../../Bots/BrickText";
+    import { ARTIFACT_CHAT_CONTEXT, type ArtifactChatOf } from "../../../../Artifacts/artifactChatContext";
+    import { openArtifactLink } from "../../../../Artifacts/openArtifactLink";
     import { sanitizeHTML } from "./WA-HTML-Sanitizer";
     import { MESSAGE_SENDER_CONTEXT, type MessageSenderInfo } from "./messageSenderContext";
     export let content: Readable<ChatMessageContent>;
@@ -22,6 +24,9 @@
     const brick = hasContext(MESSAGE_SENDER_CONTEXT)
         ? getContext<MessageSenderInfo>(MESSAGE_SENDER_CONTEXT).brickDirect === true
         : false;
+    const chatOf: ArtifactChatOf | undefined = hasContext(ARTIFACT_CHAT_CONTEXT)
+        ? getContext(ARTIFACT_CHAT_CONTEXT)
+        : undefined;
 
     function configured(marked: Marked): Marked {
         // Custom renderer for links
@@ -120,12 +125,17 @@
 
     /**
      * A plain click on a web page link whose page the game may show opens it in the window, as its card's Open here
-     * does. Video and app links (their Open here shows an embed, not the link), other links, and other clicks keep
+     * does, and one on an artifact's share link opens the artifact's window. Video and app links (their Open here shows an embed, not the link), other links, and other clicks keep
      * opening a new tab.
      */
     function openLinkHere(event: MouseEvent) {
         const anchor = event.target instanceof Element ? event.target.closest("a") : null;
-        if (!anchor || !isPlainClick(event) || !opensHere(anchor.href)) return;
+        if (!anchor || !isPlainClick(event)) return;
+        if (openArtifactLink(anchor.href, "", chatOf?.())) {
+            event.preventDefault();
+            return;
+        }
+        if (!opensHere(anchor.href)) return;
         if (classifyChatLink(anchor.href).kind !== "web") return;
         event.preventDefault();
         openChatLinkHere(anchor.href);

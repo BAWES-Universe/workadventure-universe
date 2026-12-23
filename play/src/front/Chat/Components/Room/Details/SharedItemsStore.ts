@@ -49,7 +49,11 @@ function liveSharedItemsStore(messages: Readable<readonly ChatMessage[]>): Reada
             set(
                 sharedItemsOf(
                     $messages,
-                    (message) => get(message.content).body,
+                    (message) => {
+                        // A forwarded message's words are beside its body, not in it
+                        const { body, forwarded } = get(message.content);
+                        return forwarded ? `${forwarded.words}\n${forwarded.note}` : body;
+                    },
                     (message) => get(message.isDeleted),
                     (message) => getSaveableFiles(message.type, get(message.content))
                 )

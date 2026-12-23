@@ -432,7 +432,13 @@
                         </button>
                     {/if}
                     {#if $content?.forwarded && !isQuotedMessage && replyDepth === 0}
-                        <MessageForwarded forwarded={$content.forwarded} part="body" />
+                        <MessageForwarded
+                            forwarded={$content.forwarded}
+                            part="body"
+                            linkCards={hasLinkCard}
+                            mine={isMyMessage}
+                            brick={message.brickDirect === true}
+                        />
                     {/if}
                     {#if message.roomLink && !$isDeleted}
                         <BotRoomCard link={message.roomLink} botName={sender?.username} />
