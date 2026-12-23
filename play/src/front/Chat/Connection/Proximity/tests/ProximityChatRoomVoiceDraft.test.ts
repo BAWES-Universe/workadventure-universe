@@ -79,6 +79,7 @@ function createFakeSpace() {
         observePublicEvent: (name: string) => eventSubject(name).asObservable(),
         observePrivateEvent: (name: string) => eventSubject(name).asObservable(),
         emitPublicMessage: vi.fn(),
+        emitPrivateMessage: vi.fn(),
         getName: () => "bubble",
     };
     const emit = (name: string, event: PublicEvent) => eventSubject(name).next(event);
@@ -196,7 +197,7 @@ describe("ProximityChatRoom: what a voice bot hears this person say (#1664)", ()
         expect(sent()).toEqual([]);
         expect(drafts()[0].text).toBe("one two three");
 
-        room.sendVoiceDraft("1-1");
+        room.sendVoiceDraft("1-1", BOT_ID);
         expect(sent()).toHaveLength(1);
         expect(sent()[0]).toMatchObject({ message: "one two three", spoken: { botId: BOT_ID, turnId: "1-1" } });
         expect(drafts()).toEqual([]);
@@ -205,9 +206,51 @@ describe("ProximityChatRoom: what a voice bot hears this person say (#1664)", ()
     it("lets them discard lost words, or edit them in the message box", () => {
         emit(hears("lost", "one two", "1-1"));
         emit(hears("lost", "three four", "1-2"));
-        room.discardVoiceDraft("1-1");
+        room.discardVoiceDraft("1-1", BOT_ID);
         expect(drafts().map((draft) => draft.turnId)).toEqual(["1-2"]);
-        expect(room.editVoiceDraft("1-2")).toBe("three four");
+        expect(room.editVoiceDraft("1-2", BOT_ID)).toBe("three four");
+        expect(drafts()).toEqual([]);
+        expect(sent()).toEqual([]);
+    });
+
+    it("requests a review Send privately by id alone and only posts the confirmed line once", () => {
+        fake.space.usersStore.set(new Map([[nora.spaceUserId, nora]]));
+        const review = hears("review", "was this for me?");
+        review.botVoiceDraft.reason = "uncertain";
+        emit(review);
+        expect(drafts()[0]).toMatchObject({ state: "review", reason: "uncertain" });
+        room.sendVoiceDraft("1-1", "wrong-bot");
+        expect(fake.space.emitPrivateMessage).not.toHaveBeenCalled();
+        room.sendVoiceDraft("1-1", BOT_ID);
+        expect(fake.space.emitPrivateMessage).toHaveBeenCalledWith(
+            expect.objectContaining({
+                $case: "voiceModeChoice",
+                voiceModeChoice: expect.objectContaining({ confirmVoiceTurn: "1-1" }),
+            }),
+            nora.spaceUserId
+        );
+        expect(JSON.stringify(fake.space.emitPrivateMessage.mock.calls)).not.toContain("was this for me?");
+        expect(sent()).toHaveLength(0);
+        emit(hears("confirmed", ""));
+        emit(hears("confirmed", ""));
+        emit(hears("final", "late words"));
+        expect(sent()).toHaveLength(1);
+        expect(sent()[0]).toMatchObject({ message: "was this for me?", spoken: { botId: BOT_ID, turnId: "1-1" } });
+    });
+
+    it("revokes a pending Send on Discard and ignores a later confirmation", () => {
+        fake.space.usersStore.set(new Map([[nora.spaceUserId, nora]]));
+        const review = hears("review", "check this");
+        review.botVoiceDraft.reason = "unavailable";
+        emit(review);
+        room.sendVoiceDraft("1-1", BOT_ID);
+        room.discardVoiceDraft("1-1", BOT_ID);
+        expect(fake.space.emitPrivateMessage).toHaveBeenLastCalledWith(
+            expect.objectContaining({ voiceModeChoice: expect.objectContaining({ discardVoiceTurn: "1-1" }) }),
+            nora.spaceUserId
+        );
+        emit(hears("confirmed", ""));
+        emit(hears("final", "late words"));
         expect(drafts()).toEqual([]);
         expect(sent()).toEqual([]);
     });

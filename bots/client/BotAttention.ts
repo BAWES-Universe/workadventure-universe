@@ -10,6 +10,8 @@
  * a spoken turn is offered back to the person as their line (see `VoiceCalls.hears`).
  */
 
+import { spokenAddress } from './SpokenAddress';
+
 /** How long, after the bot answers someone, they can go on without saying its name. Seconds; the default is 30. */
 export const DEFAULT_FOLLOW_UP_SECONDS = 30;
 /** The longest a window may be, the same limit the game applies to the number it is told. */
@@ -55,8 +57,12 @@ export class BotAttention {
     private readonly name: string;
     /** Who is in each space: people only. The caller leaves out this bot and other bots (see `personJoined`). */
     private readonly people = new Map<string, Set<number>>();
-    /** When the bot last answered each person, by space. */
+    /** Delivered reply facts, with none of its words. */
+    private readonly replies = new Map<string, Map<number, { at: number; askedQuestion: boolean }>>();
+    /** Follow-up windows may start on an answer or a listen grant. */
     private readonly answeredAt = new Map<string, Map<number, number>>();
+    /** When each person last began to speak aloud near the bot, by space: another voice ends a spoken follow-up (see `attention`). */
+    private readonly spokeAt = new Map<string, Map<number, number>>();
     /** Who told the bot they are done, by space: nothing but its name (or a summon) reaches it from them until they say it. */
     private readonly closed = new Map<string, Set<number>>();
 
@@ -94,15 +100,48 @@ export class BotAttention {
 
     personLeft(spaceName: string, userId: number): void {
         this.people.get(spaceName)?.delete(userId);
+        this.replies.get(spaceName)?.delete(userId);
         this.answeredAt.get(spaceName)?.delete(userId);
+        this.spokeAt.get(spaceName)?.delete(userId);
         this.closed.get(spaceName)?.delete(userId);
     }
 
     /** The bot left the space: nobody's window carries over to the next time. */
     spaceLeft(spaceName: string): void {
         this.people.delete(spaceName);
+        this.replies.delete(spaceName);
         this.answeredAt.delete(spaceName);
+        this.spokeAt.delete(spaceName);
         this.closed.delete(spaceName);
+    }
+
+    /** Only a delivered reply counts. A grant to listen can start a window without there ever having been a reply. */
+    replied(spaceName: string, userId: number, text: string): void {
+        if (!text.trim() || !this.people.get(spaceName)?.has(userId)) return;
+        let people = this.replies.get(spaceName);
+        if (!people) this.replies.set(spaceName, (people = new Map()));
+        people.set(userId, { at: this.now(), askedQuestion: /[?؟]['"”’)\]_*]*\s*$/u.test(text) });
+    }
+
+    replyFacts(spaceName: string, userId: number): { askedQuestion: boolean; secondsSinceReply: number | null } {
+        const last = this.replies.get(spaceName)?.get(userId);
+        return {
+            askedQuestion: last?.askedQuestion ?? false,
+            secondsSinceReply: last ? Math.max(0, Math.floor((this.now() - last.at) / 1000)) : null,
+        };
+    }
+
+    /** This person began to speak aloud in the bubble. It ends everyone else's spoken follow-up: their next line may be for this person. */
+    spoke(spaceName: string, speakerId: number): void {
+        let at = this.spokeAt.get(spaceName);
+        if (!at) this.spokeAt.set(spaceName, (at = new Map()));
+        at.set(speakerId, this.now());
+    }
+
+    /** Whether someone other than the speaker began to speak after `since`. */
+    private othersSpokeAfter(spaceName: string, speakerId: number, since: number): boolean {
+        for (const [id, at] of this.spokeAt.get(spaceName) ?? []) if (id !== speakerId && at > since) return true;
+        return false;
     }
 
     /** More than the speaker is in the bubble. The speaker counts even if their join was not seen yet. */
@@ -126,16 +165,20 @@ export class BotAttention {
     }
 
     /** Decides without changing anything: asking twice about the same line gives the same answer. */
-    attention(spaceName: string, speakerId: number, text: string): Attention {
+    attention(spaceName: string, speakerId: number, text: string, spoken = false): Attention {
         if (!this.isGroup(spaceName, speakerId)) return 'alone';
-        if (this.isNamed(text)) return 'named';
+        if (this.isNamed(text) || (spoken && spokenAddress(this.name, plainWords(text), CALLING_WORDS))) return 'named';
         if (this.isSummonedBy(speakerId)) return 'summoned';
         // They told the bot they are done: not even the answer to an earlier line, or a line of theirs waiting, brings them back
         if (this.closed.get(spaceName)?.has(speakerId)) return 'ignored';
         // A follow-up sent while the bot is still answering is part of that conversation (it may change or add to the ask)
         if (this.isBusyWith(speakerId)) return 'follow-up';
         const last = this.answeredAt.get(spaceName)?.get(speakerId);
-        if (last !== undefined && this.now() - last < this.followUp * 1000) return 'follow-up';
+        if (last !== undefined && this.now() - last < this.followUp * 1000) {
+            // Said aloud, the next line may be for the person who spoke in between: only a quiet bubble keeps the window open
+            if (spoken && this.othersSpokeAfter(spaceName, speakerId, last)) return 'ignored';
+            return 'follow-up';
+        }
         return 'ignored';
     }
 
@@ -143,8 +186,8 @@ export class BotAttention {
      * Whether what this person said is for the bot. Their name from someone who had said they were done is what brings
      * them back (asking again about the same line gives the same answer: it is already back).
      */
-    hears(spaceName: string, speakerId: number, text: string): boolean {
-        const attention = this.attention(spaceName, speakerId, text);
+    hears(spaceName: string, speakerId: number, text: string, spoken = false): boolean {
+        const attention = this.attention(spaceName, speakerId, text, spoken);
         if (attention === 'named') this.closed.get(spaceName)?.delete(speakerId);
         return attention !== 'ignored';
     }

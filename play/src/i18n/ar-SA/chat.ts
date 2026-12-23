@@ -1308,6 +1308,19 @@ const chat: DeepPartial<Translation["chat"]> = {
         onlyYou: "أنت وحدك ترى هذه البطاقة. {bot} لك.",
         close: "إغلاق",
     },
+    voiceDraft: {
+        onlyYou: "أنت وحدك ترى هذا",
+        lost: "لم نسمع بعض كلماتك. لم يُرسل شيء.",
+        uncertain: "هل كنت تتحدث إلى {bot}؟ أنت وحدك ترى هذا.",
+        unavailable: "لم نتمكن من معرفة ما إذا كان كلامك موجّهًا إلى {bot}. لم يُرسل شيء.",
+        edit: "تعديل",
+        send: "إرسال",
+        discard: "تجاهل",
+        said: "قيل بصوت عالٍ",
+        stopped: "توقّف عندما تحدّثت",
+        unsaidForOthers: "لم يُقرأ بصوت عالٍ كي لا يسمعه الآخرون",
+        stoppedForOthers: "توقّف كي لا يسمعه الآخرون",
+    },
 };
 
 export default chat;

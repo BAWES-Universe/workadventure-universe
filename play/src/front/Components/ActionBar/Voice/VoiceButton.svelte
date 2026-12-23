@@ -10,6 +10,7 @@
         type VoiceBotView,
     } from "../../../Chat/Bots/VoiceBots";
     import { voiceBarMs, voiceButtonState, type VoiceBar } from "../../../Chat/Bots/VoiceMode";
+    import { voiceMicrophoneLive } from "../../../Chat/Bots/VoiceMicrophone";
     import VoiceMenu from "./VoiceMenu.svelte";
     import {
         IconAlignLeft,
@@ -69,7 +70,8 @@
 
     /** What the bot hears of you in the group, when there is anything to say and its voice is on: "" otherwise, as today. */
     $: listening = bot && bot.state === "on" ? bot.listening : "";
-    $: listenLimited = bot?.listeningReason === "limit";
+    $: listenLimited = bot?.listeningReason === "limit" || !$voiceMicrophoneLive;
+    $: missed = bot?.listeningReason === "not_addressed";
     /** The folded look: the ring while it listens, a waiting ring while a change is not confirmed, mic or mic-off on top. */
     $: ring =
         listening === "on" && !listenLimited ? "on" : listening === "pending" || listening === "stopping" ? "wait" : "";
@@ -81,7 +83,9 @@
             : "";
     $: groupLabel =
         listening === "on" && !listenLimited
-            ? $LL.say.voice.groupLabel.on({ bot: botName })
+            ? missed
+                ? $LL.say.voice.listen.rowLabel({ bot: botName, state: $LL.say.voice.listen.nameHint() })
+                : $LL.say.voice.groupLabel.on({ bot: botName })
             : listening === "pending"
             ? $LL.say.voice.groupLabel.pending({ bot: botName })
             : listening === "stopping" || listening === "checking"
@@ -98,7 +102,11 @@
     let held = false;
     let barHeight = 0;
     let buttonHeight = 0;
-    $: syncBar(bot?.bar, bot?.barSeq ?? 0, listening);
+    $: syncBar(
+        bot?.bar === "listening" && (listenLimited || missed) ? undefined : bot?.bar,
+        bot?.barSeq ?? 0,
+        listening
+    );
 
     function syncBar(bar: VoiceBar | undefined, seq: number, now: string) {
         if (seq !== seenSeq) {
@@ -176,7 +184,7 @@
     let announced = "";
     /** The listening state a bar's words were about: once listening changes without a new bar, the button's own name is said. */
     let announcedFor = "";
-    $: if (!listening) announced = "";
+    $: if (!listening || (listening === "on" && (listenLimited || missed))) announced = "";
     /** A tall bar (large text, Arabic) moves the column above it up instead of covering it. */
     $: barExtra = barShown ? Math.max(0, barHeight - buttonHeight) : 0;
 

@@ -8,7 +8,7 @@ export type VoiceMode = 'off' | 'listen_only' | 'talk' | 'type_and_listen' | 'sp
 export type VoiceStatus = 'connecting' | 'on' | 'paused';
 /**
  * Whether the bot takes a person's microphone in a group, as the bot tells them (the game draws the bar and the panel from it). In a group
- * (two or more people in the bubble or meeting) a person's talk reaches the bot only once they asked it to keep listening, for this visit.
+ * (two or more people in the bubble or meeting) the bot keeps listening for its name without a tap, and a person's own Stop ends it for them (they can ask it to keep listening again).
  *   '': nothing to choose: they are alone with the bot (it hears them hands-free), or their mode does not take the microphone.
  *   off: it does not take their microphone. pending: they asked it to keep listening and the worker has not confirmed it yet.
  *   on: it does, confirmed. stopping: they asked it to stop, not confirmed yet. checking: the stop is not confirmed after the wait,
@@ -16,10 +16,10 @@ export type VoiceStatus = 'connecting' | 'on' | 'paused';
  */
 export type ListenState = '' | 'off' | 'pending' | 'on' | 'stopping' | 'checking';
 /**
- * Why it is off, when there is something to say. others_joined: they had it hands-free until someone joined. failed: asking to keep
+ * Why it is off, when there is something to say. others_joined: no longer sent (the bot keeps listening for its name when someone joins; only a person's own Stop turns it off). failed: asking to keep
  * listening was not confirmed in time. limit: the bot's daily listening, or the person's spoken replies, are used for now.
  */
-export type ListenReason = '' | 'others_joined' | 'failed' | 'limit';
+export type ListenReason = '' | 'not_addressed' | 'others_joined' | 'failed' | 'limit';
 export interface ListenInfo { state: ListenState; reason: ListenReason }
 export type LeaveReason = 'closed' | 'failed' | 'left' | 'superseded' | 'timeout';
 
@@ -74,10 +74,10 @@ export type LostReason = 'cap' | 'gap' | 'path' | 'stopped' | 'provider';
 /** What the bot tells one person about what it is hearing them say, to be drawn above their message box. */
 export interface VoiceDraft {
     turnId: string;
-    /** `final`: every word came through, so the person's own game sends it as their line. `lost`: only offered back. */
-    state: 'live' | 'final' | 'lost' | 'cleared';
+    /** Accepted finals may post. A review needs an explicit private Send and a matching confirmation. */
+    state: 'live' | 'checking' | 'retracted' | 'final' | 'lost' | 'review' | 'confirmed' | 'cleared';
     text: string;
-    reason?: LostReason;
+    reason?: LostReason | 'uncertain' | 'unavailable';
 }
 
 export type FromWorker =
@@ -93,6 +93,7 @@ export type FromWorker =
     | { type: 'mode.ack'; sessionId: string; participantId: string; requestId: string; mode: VoiceMode; path: 'lane' | 'room' | 'none'; epoch?: number }
     | { type: 'room.state'; sessionId: string; epoch: number; state: 'connected' | 'closed' | 'failed' }
     | { type: 'user.speech_started'; sessionId: string; participantId: string; epoch: number; turnId: string }
+    | { type: 'user.retracted'; sessionId: string; participantId: string; epoch: number; turnId: string }
     | { type: 'user.partial'; sessionId: string; participantId: string; epoch: number; turnId: string; text: string }
     | { type: 'user.turn'; sessionId: string; participantId: string; epoch: number; turnId: string; outcome: 'final' | 'lost' | 'cleared'; text?: string; reason?: LostReason; audioMs: number }
     /** A provider call worked (speech: once per spoken reply). */
