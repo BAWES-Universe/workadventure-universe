@@ -1528,6 +1528,8 @@ message VoiceModeChoiceMessage {
   string listen = 2;
   // Round 8: the reply (its responseId) this person asks the bot to stop saying out loud, as if they had spoken over it. "": none. The mode is not changed by it.
   string stopSpeaking = 3;
+  // Game and browser language codes, in preference order. Used only to guide this person's recognition.
+  repeated string languages = 4;
   // Private review actions refer only to the sender's own turn. Neither action changes voice mode.
   optional string confirmVoiceTurn = 6;
   optional string discardVoiceTurn = 7;

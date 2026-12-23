@@ -76,6 +76,14 @@ const settings = (endpoint: string, changes: object = {}) => ({ adapter: 'gladia
 const transcript = (text: string, isFinal: boolean) => ({ type: 'transcript', session_id: 's1', data: { id: 'u1', is_final: isFinal, utterance: { text, language: 'ar' } } });
 
 describe('hearing with Gladia', () => {
+    it('enables code switching among supported follow languages', async () => {
+        const g = await fakeGladia();
+        const stream = new GladiaRecognition().listen(settings(g.base, { language: undefined, languages: ['en', 'ar', 'zz'] }), heard().events);
+        await waitFor('the socket', () => g.seen.sockets.length === 1);
+        expect(g.seen.sessions[0].body.language_config).toEqual({ languages: ['en', 'ar'], code_switching: true });
+        stream.close();
+    });
+
     it('asks for a session with the key, opens its socket, sends binary audio, and ends with the last words when Gladia closes', async () => {
         const g = await fakeGladia({
             onStop: (ws) => {

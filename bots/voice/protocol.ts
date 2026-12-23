@@ -52,7 +52,7 @@ export const SAY_ONLY_FOR = 'say.onlyFor';
 
 export type ToWorker =
     | { type: 'session.open'; sessionId: string; bubbleId: string; botId: string; recognition?: RecognitionConfig; speech?: SpeechConfig; expression?: VoiceExpression; turnSeconds?: number }
-    | { type: 'lane.open'; sessionId: string; participantId: string; epoch: number; mode?: VoiceMode }
+    | { type: 'lane.open'; sessionId: string; participantId: string; epoch: number; mode?: VoiceMode; languages?: string[] }
     | { type: 'lane.signal'; sessionId: string; participantId: string; epoch: number; signal: VoiceSignal }
     | { type: 'lane.close'; sessionId: string; participantId: string; epoch: number; reason?: LeaveReason }
     /** `requestId`: the worker answers with `mode.ack` once the person's audio path follows the mode (only with `participantId`). */
@@ -64,7 +64,8 @@ export type ToWorker =
     | { type: 'session.end'; sessionId: string }
     | { type: 'room.join'; sessionId: string; epoch: number; serverUrl: string; token: string }
     | { type: 'room.leave'; sessionId: string; epoch: number }
-    | { type: 'room.people'; sessionId: string; epoch: number; people: { participantId: string; mode: VoiceMode }[] }
+    | { type: 'room.people'; sessionId: string; epoch: number; people: { participantId: string; mode: VoiceMode; languages?: string[] }[] }
+    | { type: 'recognition.languages'; sessionId: string; participantId: string; epoch: number; languages: string[] }
     /** Another voice bot came or went: the names the hearing should expect from the next stretch of speech, replacing the earlier list. */
     | { type: 'recognition.terms'; sessionId: string; terms: string[] };
 
