@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { readBotLimits } from '../ai/types';
 import { readDocument } from '../services/filereading/DocumentReaders';
 import { setZipSizeLimits, zipSizeLimits } from '../services/filereading/limits';
+import { readPdf } from '../services/filereading/PdfReader';
 import { meterPdf } from '../services/filereading/PdfSize';
 import { ByteBudget } from '../services/filereading/ZipInspector';
 import type { ReadJob, ZipSizeLimits } from '../services/filereading/types';
@@ -14,7 +15,13 @@ import { makeZip } from './helpers/office';
 
 const MiB = 1024 * 1024;
 
-const job = (zip?: ZipSizeLimits): ReadJob => ({ kind: 'archive', mimeType: 'application/zip', maxChars: 50_000, timeLimitMs: 30_000, zip });
+const job = (zip?: ZipSizeLimits): ReadJob => ({
+    kind: 'archive',
+    mimeType: 'application/zip',
+    maxChars: 50_000,
+    timeLimitMs: 30_000,
+    zip,
+});
 
 type Wrap = 'flate' | 'ascii85';
 
@@ -48,13 +55,19 @@ function packedPdf(text: string, unpacked: number, options: { wrap?: Wrap; pictu
     const objects: (string | Buffer)[][] = [
         ['<< /Type /Catalog /Pages 2 0 R >>'],
         ['<< /Type /Pages /Kids [3 0 R] /Count 1 >>'],
-        ['<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>'],
+        [
+            '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>',
+        ],
         [`<< /Filter ${filter} /Length ${body.length} >>\nstream\n`, body, '\nendstream'],
         ['<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'],
     ];
     if (options.picture) {
         const pixels = deflateSync(Buffer.alloc(options.picture));
-        objects.push([`<< /Type /XObject /Subtype /Image /Width 1 /Height 1 /Filter /FlateDecode /Length ${pixels.length} >>\nstream\n`, pixels, '\nendstream']);
+        objects.push([
+            `<< /Type /XObject /Subtype /Image /Width 1 /Height 1 /Filter /FlateDecode /Length ${pixels.length} >>\nstream\n`,
+            pixels,
+            '\nendstream',
+        ]);
     }
     const parts: Buffer[] = [Buffer.from('%PDF-1.4\n', 'latin1')];
     let length = parts[0].length;
@@ -71,29 +84,39 @@ function packedPdf(text: string, unpacked: number, options: { wrap?: Wrap; pictu
         push('\nendobj\n');
     });
     const xref = length;
-    push(`xref\n0 ${objects.length + 1}\n0000000000 65535 f \n${offsets.map((o) => `${String(o).padStart(10, '0')} 00000 n \n`).join('')}trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`);
+    push(
+        `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n${offsets
+            .map((o) => `${String(o).padStart(10, '0')} 00000 n \n`)
+            .join('')}trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`
+    );
     return Buffer.concat(parts);
 }
 
-/** How much the meter charges for a PDF. */
+const readOne = (pdf: Buffer) => () =>
+    readPdf(pdf, {
+        kind: 'pdf',
+        mimeType: 'application/pdf',
+        maxChars: 50_000,
+        timeLimitMs: 30_000,
+    });
+
+/** How much the meter charges for reading a PDF. */
 async function metered(pdf: Buffer): Promise<number> {
-    let total = 0;
     const budget = new ByteBudget(1024 * MiB);
-    const charge = budget.charge.bind(budget);
-    budget.charge = (bytes: number) => {
-        total += bytes;
-        charge(bytes);
-    };
-    await meterPdf(pdf, budget, new ByteBudget(1024 * MiB), Date.now() + 30_000);
-    return total;
+    await meterPdf(budget, readOne(pdf));
+    return budget.spent;
 }
 
-const read = async (entries: Parameters<typeof makeZip>[0], zip?: ZipSizeLimits) => readDocument(job(zip), makeZip(entries));
+const read = async (entries: Parameters<typeof makeZip>[0], zip?: ZipSizeLimits) =>
+    readDocument(job(zip), makeZip(entries));
 
 describe('what a PDF unpacks to', () => {
     it('counts its packed page content, also behind ASCII85', async () => {
         expect(await metered(packedPdf('hello', 3 * MiB))).toBe(3 * MiB);
-        expect(await metered(packedPdf('hello', 3 * MiB, { wrap: 'ascii85' }))).toBe(3 * MiB);
+        // The ASCII85 layer is unpacked too, to the few kilobytes the Flate layer is
+        const wrapped = await metered(packedPdf('hello', 3 * MiB, { wrap: 'ascii85' }));
+        expect(wrapped).toBeGreaterThanOrEqual(3 * MiB);
+        expect(wrapped).toBeLessThan(3.1 * MiB);
     });
 
     it('does not count pictures, which reading text never unpacks', async () => {
@@ -101,12 +124,18 @@ describe('what a PDF unpacks to', () => {
     });
 
     it('counts nothing for a plain or damaged PDF, and does not fail on it', async () => {
-        expect(await metered(Buffer.from('%PDF-1.4\n1 0 obj\n<< /Length 2 >>\nstream\nhi\nendstream\nendobj', 'latin1'))).toBe(0);
-        expect(await metered(Buffer.from('%PDF-1.4\n1 0 obj\n<< /Filter /FlateDecode >>\nstream\n\x78\x9c\xff\xff\xff\xff', 'latin1'))).toBe(0);
+        expect(
+            await metered(Buffer.from('%PDF-1.4\n1 0 obj\n<< /Length 2 >>\nstream\nhi\nendstream\nendobj', 'latin1'))
+        ).toBe(0);
+        expect(
+            await metered(
+                Buffer.from('%PDF-1.4\n1 0 obj\n<< /Filter /FlateDecode >>\nstream\n\x78\x9c\xff\xff\xff\xff', 'latin1')
+            )
+        ).toBe(0);
     });
 });
 
-describe('a PDF inside a ZIP is under the ZIP\'s size limit', () => {
+describe("a PDF inside a ZIP is under the ZIP's size limit", () => {
     const limits = { maxTotalBytes: 4 * MiB, maxMemberBytes: 5 * MiB };
 
     it('reads a packed PDF that fits', async () => {
@@ -128,7 +157,9 @@ describe('a PDF inside a ZIP is under the ZIP\'s size limit', () => {
         expect(out.text).not.toContain('never read');
         expect(out.text).toContain('[2] huge.pdf — not read: it unpacks to more than the limit for this archive');
         expect(out.text).toContain('still read');
-        expect(out.text).toContain('Skipped because of the ZIP size limit: [2] huge.pdf. Tell the person which files were not read.');
+        expect(out.text).toContain(
+            'Skipped because of the ZIP size limit: [2] huge.pdf. Tell the person which files were not read.'
+        );
     }, 30_000);
 
     it('adds PDFs up: two that each fit are past the total together', async () => {
@@ -156,96 +187,298 @@ describe('a PDF inside a ZIP is under the ZIP\'s size limit', () => {
     }, 30_000);
 
     it('names a file over the one-file size too', async () => {
-        const out = await read([{ name: 'big.txt', data: 'x'.repeat(2 * MiB) }, { name: 'ok.txt', data: 'fine' }], { maxMemberBytes: MiB });
+        const out = await read(
+            [
+                { name: 'big.txt', data: 'x'.repeat(2 * MiB) },
+                { name: 'ok.txt', data: 'fine' },
+            ],
+            { maxMemberBytes: MiB }
+        );
         expect(out.text).toContain('not read: over the 1 MiB limit for one file inside an archive');
         expect(out.text).toContain('Skipped because of the ZIP size limit: [1] big.txt.');
     });
 });
 
-/** A PDF of the given objects (numbered from 1), with no cross-reference table: enough to measure, and pdf.js rebuilds one. */
+/** A PDF of the given objects (numbered from 1), with no cross-reference table: pdf.js rebuilds one. */
 function pdfOf(...objects: (string | [string, Buffer])[]): Buffer {
+    const trailer = Buffer.from('trailer\n<< /Root 1 0 R >>\n%%EOF\n', 'latin1');
     return Buffer.concat([
         Buffer.from('%PDF-1.5\n', 'latin1'),
-        ...objects.flatMap((object, i) =>
-            typeof object === 'string'
-                ? [Buffer.from(`${i + 1} 0 obj\n${object}\nendobj\n`, 'latin1')]
-                : [Buffer.from(`${i + 1} 0 obj\n<< ${object[0]} /Length ${object[1].length} >>\nstream\n`, 'latin1'), object[1], Buffer.from('\nendstream\nendobj\n', 'latin1')]
-        ),
+        ...objects.map((object, i) => written(i + 1, object)),
+        trailer,
     ]);
 }
 
+function written(number: number, object: string | [string, Buffer]): Buffer {
+    if (typeof object === 'string') return Buffer.from(`${number} 0 obj\n${object}\nendobj\n`, 'latin1');
+    const head = `${number} 0 obj\n<< ${object[0]} /Length ${object[1].length} >>\nstream\n`;
+    return Buffer.concat([Buffer.from(head, 'latin1'), object[1], Buffer.from('\nendstream\nendobj\n', 'latin1')]);
+}
+
+/**
+ * A PDF whose objects `inside` are kept in an object stream (with the given words in its dictionary), found through a
+ * cross-reference stream. `outer` are written as they are, under the numbers given.
+ */
+function withObjectStream(
+    outer: [number, string | [string, Buffer]][],
+    inside: [number, string][],
+    words: string
+): Buffer {
+    let offset = 0;
+    const header = inside.map(([number, body]) => {
+        const entry = `${number} ${offset}`;
+        offset += body.length + 1;
+        return entry;
+    });
+    const first = `${header.join(' ')} `;
+    const holder = Math.max(...outer.map(([n]) => n), ...inside.map(([n]) => n)) + 1;
+    const packed = deflateSync(Buffer.from(first + inside.map(([, body]) => body).join(' '), 'latin1'));
+    const all: [number, string | [string, Buffer]][] = [
+        ...outer,
+        [holder, [`${words} /N ${inside.length} /First ${first.length} /Filter /FlateDecode`, packed]],
+    ];
+
+    const size = holder + 2;
+    const table = Buffer.alloc(size * 7);
+    const entry = (number: number, type: number, second: number, third: number) => {
+        table.writeUInt8(type, number * 7);
+        table.writeUInt32BE(second, number * 7 + 1);
+        table.writeUInt16BE(third, number * 7 + 5);
+    };
+    const parts = [Buffer.from('%PDF-1.5\n', 'latin1')];
+    let at = parts[0].length;
+    for (const [number, object] of all) {
+        entry(number, 1, at, 0);
+        const bytes = written(number, object);
+        parts.push(bytes);
+        at += bytes.length;
+    }
+    inside.forEach(([number], index) => entry(number, 2, holder, index));
+    entry(holder + 1, 1, at, 0);
+    parts.push(written(holder + 1, [`/Type /XRef /Size ${size} /W [1 4 2] /Root 1 0 R`, table]));
+    parts.push(Buffer.from(`startxref\n${at}\n%%EOF`, 'latin1'));
+    return Buffer.concat(parts);
+}
+
+/** A text of `size` bytes: the given one, then spaces. */
+function padded(size: number, text: string): Buffer {
+    const data = Buffer.alloc(size, 0x20);
+    data.write(text, 0, 'latin1');
+    return data;
+}
+
+const showing = (words: string) => `BT /F1 18 Tf 20 100 Td (${words}) Tj ET`;
+
 /** Page text that unpacks to `size` bytes, packed `layers` times. */
 function pageText(size: number, layers = 1, words = 'hidden words'): Buffer {
-    let data = Buffer.alloc(size, 0x20);
-    data.write(`BT /F1 18 Tf 20 100 Td (${words}) Tj ET`, 0, 'latin1');
+    let data = padded(size, showing(words));
     for (let i = 0; i < layers; i++) data = deflateSync(data);
     return data;
 }
 
 const CATALOG = '<< /Type /Catalog /Pages 2 0 R >>';
 const PAGES = '<< /Type /Pages /Kids [3 0 R] /Count 1 >>';
-const page = (contents: string) => `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Contents ${contents} >>`;
+const FONT = '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>';
+const FONTS = `/Font << /F1 ${FONT} >>`;
+const page = (contents: string, resources = FONTS) =>
+    `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Contents ${contents} /Resources << ${resources} >> >>`;
+
+/** A page that draws object 5, `times` over, with what is given as object 5. */
+function drawing(object: [string, Buffer], times = 1): Buffer {
+    return pdfOf(
+        CATALOG,
+        PAGES,
+        page('4 0 R', `/XObject << /D 5 0 R >> ${FONTS}`),
+        ['', Buffer.from('/D Do '.repeat(times), 'latin1')],
+        object
+    );
+}
+const FORM = `/Type /XObject /BBox [0 0 300 200] /Resources << ${FONTS} >> /Filter /FlateDecode`;
 
 describe('the ways around the count', () => {
     const limits = { maxTotalBytes: 10 * MiB };
-    const both = async (pdf: Buffer) => read([{ name: 'odd.pdf', data: pdf }, { name: 'z.txt', data: 'the file after' }], limits);
+    const both = async (pdf: Buffer) =>
+        read(
+            [
+                { name: 'odd.pdf', data: pdf },
+                { name: 'z.txt', data: 'the file after' },
+            ],
+            limits
+        );
     const refused = async (pdf: Buffer) => {
         const out = await both(pdf);
         expect(out.text).toContain('[1] odd.pdf — not read: it unpacks to more than the limit for this archive');
         expect(out.text).toContain('the file after');
     };
+    const content = (dictionary: string, data: Buffer, contents = '4 0 R') =>
+        pdfOf(CATALOG, PAGES, page(contents), [dictionary, data]);
 
     it.each([
         ['labelled as a picture', '/Subtype /Image /Filter /FlateDecode', 1],
-        ['labelled only in a comment', '/Filter /FlateDecode % /Subtype /Image\n', 1],
         ['labelled as an attached file', '/Type /EmbeddedFile /Filter /FlateDecode', 1],
+        ['labelled with another object number inside', '/X (99 0 obj) /Subtype /Image /Filter /FlateDecode', 1],
         ['packed twice', '/Filter [ /FlateDecode /FlateDecode ]', 2],
-        ['packed twice and labelled', '/Subtype /Image /Filter [ /FlateDecode /FlateDecode ]', 2],
-    ])('page text %s still counts', async (_, dictionary, layers) => {
-        await refused(pdfOf(CATALOG, PAGES, page('4 0 R'), [dictionary, pageText(60 * MiB, layers)]));
+    ])(
+        'page text %s still counts',
+        async (_, dictionary, layers) => {
+            await refused(content(dictionary, pageText(30 * MiB, layers)));
+        },
+        30_000
+    );
+
+    it.each([
+        ['a comment before the reference', '%x\n4 0 R'],
+        ['a comment holding a bracket', '[ %]\n4 0 R ]'],
+        ['a name beside the reference', '[ /x 4 0 R ]'],
+    ])(
+        'counts page text listed with %s',
+        async (_, contents) => {
+            await refused(content('/Subtype /Image /Filter /FlateDecode', pageText(30 * MiB), contents));
+        },
+        30_000
+    );
+
+    it.each([
+        ['as an attached file', '/Type /EmbeddedFile /Subtype /Form'],
+        ['as a picture and then a drawing', '/Subtype /Image /Subtype /Form'],
+        ['as a picture further in', '/X << /Subtype /Image >> /Subtype /Form'],
+    ])(
+        'counts a drawing with text in it, labelled %s',
+        async (_, words) => {
+            await refused(drawing([`${words} ${FORM}`, pageText(30 * MiB)]));
+        },
+        30_000
+    );
+
+    it('counts a drawing each time it is used', async () => {
+        const once = await metered(drawing([`/Subtype /Form ${FORM}`, pageText(MiB)]));
+        const often = await metered(drawing([`/Subtype /Form ${FORM}`, pageText(MiB)], 15));
+        expect(once).toBeGreaterThanOrEqual(MiB);
+        expect(often).toBeGreaterThanOrEqual(15 * MiB);
     }, 30_000);
 
-    it('follows a page\'s contents through an array object, and through an object stream', async () => {
-        const picture: [string, Buffer] = ['/Subtype /Image /Filter /FlateDecode', pageText(60 * MiB)];
-        await refused(pdfOf(CATALOG, PAGES, page('5 0 R'), picture, '[ 4 0 R ]'));
-        const inside = [page('5 0 R'), '[4 0 R]'];
-        const header = `3 0 6 ${inside[0].length + 1} `;
-        const stored = deflateSync(Buffer.from(`${header}${inside[0]} ${inside[1]}`.replace('/Contents 5 0 R', '/Contents 6 0 R'), 'latin1'));
-        await refused(pdfOf(CATALOG, PAGES, 'null', picture, [`/Type /ObjStm /N 2 /First ${header.length} /Filter /FlateDecode`, stored]));
+    it('counts what a font carries, whatever it is labelled', async () => {
+        const font = '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /ToUnicode 5 0 R >>';
+        // (the library stops unpacking where the table ends, so the padding goes before the end)
+        const cmap = Buffer.concat([
+            padded(30 * MiB, '/CIDInit /ProcSet findresource begin 12 dict begin begincmap'),
+            Buffer.from(' 1 beginbfchar <41> <0041> endbfchar endcmap end end', 'latin1'),
+        ]);
+        await refused(
+            pdfOf(
+                CATALOG,
+                PAGES,
+                page('4 0 R', `/Font << /F1 ${font} >>`),
+                ['', Buffer.from(showing('A'), 'latin1')],
+                ['/Type /EmbeddedFile /Filter /FlateDecode', deflateSync(cmap)]
+            )
+        );
     }, 30_000);
+
+    it.each([
+        ['named an object stream', '/Type /ObjStm'],
+        ['not named one', ''],
+    ])(
+        'counts page text behind a page kept in a stream %s',
+        async (_, words) => {
+            const pdf = withObjectStream(
+                [[4, ['/Subtype /Image /Filter /FlateDecode', pageText(30 * MiB)]]],
+                [
+                    [1, CATALOG],
+                    [2, PAGES],
+                    [3, page('5 0 R')],
+                    [5, '[ 4 0 R ]'],
+                ],
+                words
+            );
+            await refused(pdf);
+        },
+        30_000
+    );
 
     it('counts a stream once for each time a page lists it', async () => {
-        const pdf = pdfOf(CATALOG, PAGES, page(`[ ${'4 0 R '.repeat(15)}]`), ['/Filter /FlateDecode', pageText(MiB)]);
+        const pdf = content('/Filter /FlateDecode', pageText(MiB), `[ ${'4 0 R '.repeat(15)}]`);
         expect(await metered(pdf)).toBe(15 * MiB);
-    });
+    }, 30_000);
 
-    it('sees through ASCIIHex, and through filter names written with escapes', async () => {
-        const hex = Buffer.from(`${pageText(2 * MiB).toString('hex')}>`, 'latin1');
-        expect(await metered(pdfOf(['/Filter [ /ASCIIHexDecode /FlateDecode ]', hex]))).toBe(2 * MiB);
-        expect(await metered(pdfOf(['/Filter [ /#41SCII85Decode /FlateDecode ]', ascii85(pageText(2 * MiB))]))).toBe(2 * MiB);
-    });
+    it.each([
+        ['plain', (hex: string) => hex],
+        ['behind a long run of spaces', (hex: string) => `${' '.repeat(80)}${hex}`],
+        ['with a stray letter in it', (hex: string) => `${hex.slice(0, 40)}z${hex.slice(40)}`],
+    ])(
+        'counts page text in ASCIIHex %s',
+        async (_, shape) => {
+            const hex = Buffer.from(shape(`${pageText(30 * MiB).toString('hex')}>`), 'latin1');
+            await refused(content('/Filter [ /ASCIIHexDecode /FlateDecode ]', hex));
+        },
+        30_000
+    );
 
-    it('does not count an attached file in the total, so a PDF that carries one is read with what follows it', async () => {
-        const pdf = pdfOf(CATALOG, PAGES, page('4 0 R'), ['/Filter /FlateDecode', pageText(100, 1, 'an invoice')], ['/Type /EmbeddedFile /Filter /FlateDecode', deflateSync(Buffer.alloc(12 * MiB))]);
+    it('reads filter names written with escapes', async () => {
+        await refused(content('/Filter [ /#41SCII85Decode /FlateDecode ]', ascii85(pageText(30 * MiB))));
+    }, 30_000);
+
+    it('counts nothing for pictures, however large and many: reading text never unpacks them', async () => {
+        const picture: [string, Buffer] = [
+            '/Type /XObject /Subtype /Image /Width 4096 /Height 5120 /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /FlateDecode',
+            deflateSync(Buffer.alloc(20 * MiB)),
+        ];
+        const names = Array.from({ length: 16 }, (_, i) => `/I${i} ${5 + i} 0 R`).join(' ');
+        const draws = Array.from({ length: 16 }, (_, i) => `/I${i} Do`).join(' ');
+        const pdf = pdfOf(
+            CATALOG,
+            PAGES,
+            page('4 0 R', `/XObject << ${names} >> ${FONTS}`),
+            ['', Buffer.from(`${draws} ${showing('a slide')}`, 'latin1')],
+            ...Array.from({ length: 16 }, () => picture)
+        );
         const out = await both(pdf);
-        expect(out.text).toContain('the file after');
+        expect(out.text).toContain('a slide');
         expect(out.text).not.toContain('Skipped because of the ZIP size limit');
         expect(await metered(pdf)).toBeLessThan(MiB);
     }, 30_000);
 
-    it('bounds pictures and attached files by a total of their own, and charges neither when one does not fit', async () => {
-        const pdf = pdfOf(['/Filter /FlateDecode', pageText(MiB)], ['/Subtype /Image /Filter /FlateDecode', deflateSync(Buffer.alloc(8 * MiB))]);
-        const total = new ByteBudget(100 * MiB);
-        const unread = new ByteBudget(4 * MiB);
-        await expect(meterPdf(pdf, total, unread, Date.now() + 30_000)).rejects.toMatchObject({ outcome: 'safety_limit' });
-        expect([total.spent, unread.spent]).toEqual([0, 0]);
-    });
+    it('does not count an attached file, so a PDF that carries one is read with what follows it', async () => {
+        const pdf = pdfOf(
+            CATALOG,
+            PAGES,
+            page('4 0 R'),
+            ['/Filter /FlateDecode', pageText(100, 1, 'an invoice')],
+            ['/Type /EmbeddedFile /Filter /FlateDecode', deflateSync(Buffer.alloc(12 * MiB))]
+        );
+        const out = await both(pdf);
+        expect(out.text).toContain('an invoice');
+        expect(out.text).toContain('the file after');
+        expect(out.text).not.toContain('Skipped because of the ZIP size limit');
+    }, 30_000);
+
+    it('counts only the page as last saved, not the old copies a PDF keeps', async () => {
+        const saves = Array.from({ length: 12 }, (_, i) =>
+            Buffer.concat([
+                written(3, page(`${5 + i} 0 R`)),
+                written(5 + i, ['/Filter /FlateDecode', pageText(MiB, 1, `save ${i}`)]),
+            ])
+        );
+        const pdf = Buffer.concat([content('/Filter /FlateDecode', pageText(MiB)), ...saves]);
+        expect(await metered(pdf)).toBe(MiB);
+        expect((await both(pdf)).text).toContain('save 11');
+    }, 30_000);
+
+    it('takes nothing from the total for a PDF that does not fit', async () => {
+        const total = new ByteBudget(4 * MiB);
+        await expect(
+            meterPdf(total, readOne(content('/Filter /FlateDecode', pageText(8 * MiB))))
+        ).rejects.toMatchObject({ outcome: 'safety_limit' });
+        expect(total.spent).toBe(0);
+    }, 30_000);
 });
 
 describe('the sizes from Orbit', () => {
     it('are taken only when Orbit sends them', () => {
         expect(readBotLimits({ replyTokens: 100 }).zipTotalBytes).toBeUndefined();
-        expect(readBotLimits({ zipTotalBytes: 100 * MiB, zipFileBytes: 'a lot' })).toMatchObject({ zipTotalBytes: 100 * MiB });
+        expect(readBotLimits({ zipTotalBytes: 100 * MiB, zipFileBytes: 'a lot' })).toMatchObject({
+            zipTotalBytes: 100 * MiB,
+        });
         expect(readBotLimits({ zipFileBytes: 'a lot' }).zipFileBytes).toBeUndefined();
     });
 
@@ -253,6 +486,9 @@ describe('the sizes from Orbit', () => {
         setZipSizeLimits({ zipTotalBytes: 100 * MiB, zipFileBytes: 10 * MiB });
         setZipSizeLimits({});
         setZipSizeLimits({ zipTotalBytes: 4096 * MiB, zipFileBytes: 0 });
-        expect(zipSizeLimits()).toEqual({ maxTotalBytes: 100 * MiB, maxMemberBytes: 10 * MiB });
+        expect(zipSizeLimits()).toEqual({
+            maxTotalBytes: 100 * MiB,
+            maxMemberBytes: 10 * MiB,
+        });
     });
 });

@@ -10,7 +10,7 @@
  * 50 MiB. The two sizes are Orbit's Limits page to change (they come with the job). Every bound is checked on the bytes really
  * unpacked, never on the sizes the archive states. A file is read only as far as the bounds allow: the first one to be reached
  * ends the reading and the text says which, and the files left out for size are named at its start. A PDF that doesn't fit is
- * the exception: it is measured before anything is taken from the total, so it is left out alone.
+ * the exception: it takes nothing from the total, so it is left out alone.
  */
 import { readPdf } from './PdfReader';
 import { meterPdf } from './PdfSize';
@@ -160,8 +160,6 @@ export async function readArchive(bytes: Uint8Array, job: ReadJob): Promise<Read
     try {
         const listing = await listEntries(zip, { maxEntries: limits.maxEntries, deadline });
         const budget = new ByteBudget(limits.maxTotalBytes);
-        // What PDFs hold that reading never unpacks (pictures, attached files): bounded apart from the archive's total
-        const unread = new ByteBudget(READ_LIMITS.office.maxTotalBytes);
         const members: Member[] = [];
         // The same name twice stays two entries: the second is told apart by its number
         const seen = new Map<string, number>();
@@ -247,8 +245,7 @@ export async function readArchive(bytes: Uint8Array, job: ReadJob): Promise<Read
                 } else {
                     // What the PDF unpacks to counts in the archive's total, as an Office file's parts do; one that doesn't fit takes
                     // nothing from the files after it
-                    await meterPdf(content, budget, unread, deadline);
-                    out = await readPdf(content, { ...sub, kind: 'pdf', mimeType: 'application/pdf', timeLimitMs: Math.max(1, deadline - Date.now()) });
+                    out = await meterPdf(budget, () => readPdf(content, { ...sub, kind: 'pdf', mimeType: 'application/pdf' }));
                 }
                 // Only what a reader says about itself (an outcome, or `noText`) tells that it failed: the words of a file are the file's own, and a
                 // text that happens to start like a diagnostic ("[Failed to connect]" as a first paragraph) is still text

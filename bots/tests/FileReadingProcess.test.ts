@@ -5,6 +5,7 @@
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { existsSync } from 'node:fs';
+import { deflateSync } from 'node:zlib';
 import { join } from 'node:path';
 import * as XLSX from 'xlsx';
 
@@ -17,6 +18,7 @@ vi.mock('dns/promises', () => ({ resolve4: mockResolve4, resolve6: mockResolve6 
 import { FileParser } from '../services/FileParser';
 import { readDocument } from '../services/filereading/DocumentReaders';
 import { inlineExecutor, ParserPool, processExecutor, type PoolConfig } from '../services/filereading/ParserPool';
+import { READ_LIMITS, setZipSizeLimits } from '../services/filereading/limits';
 import { linkPara, makeDocx, makePdf, makeZip, oleBytes, para } from './helpers/office';
 
 const DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
@@ -103,6 +105,35 @@ describe('files read in a parser process', () => {
         expect(out.text).toContain('Ada | 91');
         expect(out.text).toMatch(/Page text in the zip/);
         expect(out.metadata).toMatchObject({ entryCount: 4, entriesRead: 4 });
+    }, 30_000);
+
+    it('holds what a PDF inside a ZIP unpacks to to the ZIP size, in the parser process', async () => {
+        // A page whose packed content unpacks to 8 MiB
+        const content = Buffer.alloc(8 * 1024 * 1024, 0x20);
+        content.write('BT ET', 0, 'latin1');
+        const packed = deflateSync(content);
+        const big = Buffer.concat([
+            Buffer.from(
+                `%PDF-1.5\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Contents 4 0 R >>\nendobj\n4 0 obj\n<< /Filter /FlateDecode /Length ${packed.length} >>\nstream\n`,
+                'latin1'
+            ),
+            packed,
+            Buffer.from('\nendstream\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF', 'latin1'),
+        ]);
+        setZipSizeLimits({ zipTotalBytes: 4 * 1024 * 1024 });
+        try {
+            serve(
+                makeZip([
+                    { name: 'big.pdf', data: big },
+                    { name: 'small.pdf', data: Buffer.from(makePdf('A small page')) },
+                ])
+            );
+            const out = await FileParser.parseFile('https://cdn.example.com/f.zip', 'application/zip', 50_000);
+            expect(out.text).toContain('[1] big.pdf — not read: it unpacks to more than the limit for this archive');
+            expect(out.text).toContain('A small page');
+        } finally {
+            setZipSizeLimits({ zipTotalBytes: READ_LIMITS.zip.maxTotalBytes });
+        }
     }, 30_000);
 
     it('reads ten small files of one message, none told "busy" on an idle server', async () => {
