@@ -3361,8 +3361,16 @@ export class MatrixDmBridge implements MatrixEventHandler {
         // Two messages sent at once both carry it: the first says it, and nothing is reported until that send has worked
         let sent = this.saidChanges.get(key);
         if (!sent) {
-            sent = this.say(botId, () => this.client.sendMessage(this.botUserId(botId), roomId, { msgtype: 'm.notice', body: note.line })).then(
-                () => true,
+            // `say` sends nothing while a chat of this Brick is being cleared: that is not said either
+            let ran = false;
+            sent = this.say(botId, () => {
+                ran = true;
+                return this.client.sendMessage(this.botUserId(botId), roomId, { msgtype: 'm.notice', body: note.line });
+            }).then(
+                () => {
+                    if (!ran) this.saidChanges.delete(key);
+                    return ran;
+                },
                 (error: any) => {
                     this.saidChanges.delete(key);
                     console.warn(`[MatrixDmBridge] Could not send a line in ${roomId}:`, error?.message ?? error);
