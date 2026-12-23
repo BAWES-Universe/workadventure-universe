@@ -43,9 +43,14 @@ export interface RunnableJob {
     hasTurn: boolean;
     /** "Try again" (piece 8): the ended job this one carries on from, in the same agent conversation. Its first words say so (`continuePrompt`). Absent for every other job. */
     continuesJobId?: string;
+    /** A goal or task's check started it: what the computer answers with goes back to that check. */
+    forCheck?: boolean;
     /** The names of the chat files this job was started with (file reading, step 5): the runner copies them onto the computer before the first turn, and tells the agent where they are. */
     files?: string[];
 }
+
+/** The words a check's job ends with, for that check; nothing for any other job. */
+const answerFor = (job: RunnableJob, words: string): { answer?: string } => (job.forCheck ? { answer: words } : {});
 
 /** Whose fault a failed job is, as Orbit's finish call takes it: `ours` is given back to the person, `agent` is the person's. */
 export type FinishCause = 'ours' | 'agent';
@@ -750,9 +755,11 @@ export function createComputerRunner(deps: RunnerDeps): ComputerRunner {
             signal?: AbortSignal;
             /** What a failure as ours rests on, for Orbit to check itself: `browser_shared` = Orbit kept answering the handover with `browser_shared` until the bound (an Orbit that does not know the word ignores it). */
             basis?: 'browser_shared';
+            /** What the computer answered with: Orbit keeps it only for a job a goal or task's check started, so the check can say it. */
+            answer?: string;
         } = {}
     ): Promise<'ended' | 'stale' | 'stopped' | 'unsent'> {
-        const { cause, generation, why, turns, run, epoch, signal, basis } = options;
+        const { cause, generation, why, turns, run, epoch, signal, basis, answer } = options;
         let stale = false;
         let unsent = false;
         // Orbit judges a failure from the call rows it holds, so what the relay recorded for this job reaches it BEFORE the finish does (a moment of
@@ -773,6 +780,7 @@ export function createComputerRunner(deps: RunnerDeps): ComputerRunner {
             ...(outcome === 'failed' && turns && turns.length > 0 ? { turns: [...turns] } : {}),
             // Every finish names the run it comes from, a done one too: Orbit answers a run that another run has replaced stale, so a delayed end of an old run never ends the work of the replacement
             ...(run ? { run } : {}),
+            ...(answer ? { answer: answer.slice(0, 20_000) } : {}),
         };
         await orbit
             .action(job.botId, job.jobId, fenced(body, generation, epoch))
@@ -2006,7 +2014,7 @@ export function createComputerRunner(deps: RunnerDeps): ComputerRunner {
             // A turn that was cut off may have said its marker, but the machine's turn may still be running: no ending is taken from it
             const ending = result.failed ? ({ kind: 'none' } as const) : endingOf(result.words);
             if (ending.kind === 'done' || ending.kind === 'failed') {
-                const ended = ending.kind === 'done' ? await finish(job, 'done', { generation, signal, run, ...held() }) : await finish(job, 'failed', { signal, cause: 'agent', generation, run, ...held(), why: failureForChat(whyOf(result.words)) });
+                const ended = ending.kind === 'done' ? await finish(job, 'done', { generation, signal, run, ...answerFor(job, result.words), ...held() }) : await finish(job, 'failed', { signal, cause: 'agent', generation, run, ...answerFor(job, result.words), ...held(), why: failureForChat(whyOf(result.words)) });
                 if (ended === 'stale') {
                     await readAgain();
                     continue;

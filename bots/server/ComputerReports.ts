@@ -23,6 +23,7 @@
  */
 
 import type { StepsField } from '../ai/ToolSteps';
+import { renewalDay, type ComputerTimeOut } from '../ai/ComputerTimeCard';
 
 export type ReportKind = 'done' | 'failed' | 'needs' | 'unanswered' | 'month' | 'rule' | 'late' | 'paused' | 'carried_on' | 'can_carry_on' | 'back_in_line';
 /** Why Orbit paused a job by itself (computers plan, piece 3): the person's month of computer time is used up, or a spending limit they set was reached. */
@@ -85,6 +86,10 @@ export interface ComputerReport {
     holdReleased: boolean;
     /** Only for `paused`: why Orbit paused the job (never the person's own Pause: they just did it). Null for every other kind. */
     pausedWhy: PausedWhy | null;
+    /** On a finished job: most of this month's computer time is used, and this message is the one that says so (once a month; Orbit decides). */
+    timeWarning: boolean;
+    /** The month ran out on this job: when computer time renews. Null from an Orbit that does not say, and for every other report. */
+    renewsAt: string | null;
     /** Only for `paused`: the person held the job's screen when the limit was reached, so Brick took the screen back to pause it (decisions 23 Nov, section 7). False for every other kind. */
     heldScreen: boolean;
 }
@@ -202,6 +207,8 @@ export function computerReportOf(raw: unknown): ComputerReport | null {
         through,
         pausedWhy,
         heldScreen: kind === 'paused' && report.heldScreen === true,
+        timeWarning: (kind === 'done' || kind === 'failed') && report.timeWarning === true,
+        renewsAt: (kind === 'month' || pausedWhy === 'allowance') && typeof report.renewsAt === 'string' && Number.isFinite(Date.parse(report.renewsAt)) ? report.renewsAt : null,
     };
 }
 
@@ -298,6 +305,21 @@ const NEEDS_NEXT: Record<Waiting, string> = {
 
 /** What Brick says, in its own voice. The first sentence is the news: a locked phone shows it as the title. */
 export function reportText(report: ComputerReport): string {
+    const words = bareReportText(report);
+    // Said once a month, on a finished job, with no number
+    return report.timeWarning ? `${words} ${TIME_WARNING_TEXT}` : words;
+}
+
+export const TIME_WARNING_TEXT = "One thing to know: most of this month's computer time is used. I'll keep chatting as always, and computer jobs pause if it runs out. [See usage](#usage).";
+
+/** The card under a report of the month running out: what they can do, and whether the job starts again by itself. */
+export function computerTimeOf(report: ComputerReport): ComputerTimeOut | undefined {
+    if (!report.renewsAt) return undefined;
+    // A job that ended does not start again; a paused one does, unless the person held its screen (it asks first)
+    return { title: report.title, renewsAt: report.renewsAt, resumes: report.kind === 'paused' && !report.heldScreen };
+}
+
+function bareReportText(report: ComputerReport): string {
     const name = nameOf(report.title);
     switch (report.kind) {
         case 'done': {
@@ -327,7 +349,7 @@ export function reportText(report: ComputerReport): string {
             return `${name} stopped waiting for you. I waited at ${step} and nobody came, so my computer went to rest.${thenReceipt(receiptOf(report))} Everything is saved: tell me when you're ready and I'll pick it up from there.`;
         }
         case 'month':
-            return `My computer time for this month ran out partway through ${name}. What I'd done is saved.${thenReceipt(receiptOf(report))} To go on, tap Ask for more in Usage, then ask me to carry on.`;
+            return `My computer time for this month ran out partway through ${name}. What I'd done is saved.${thenReceipt(receiptOf(report))} To go on, tap Ask for more in Usage, then ask me to carry on.${report.renewsAt ? ` It won't start again by itself; computer time comes back on ${renewalDay(report.renewsAt)}.` : ''}`;
         case 'rule': {
             const said = report.why ? ` You said: “${report.why.replace(/[.!?]+$/, '')}”.` : '';
             return `I stopped ${name} because of a rule you set.${said}${thenReceipt(receiptOf(report))} My computer kept what I had ready.`;
@@ -338,11 +360,11 @@ export function reportText(report: ComputerReport): string {
             if (report.heldScreen) {
                 return report.pausedWhy === 'rule'
                     ? `I had to take the screen back and pause “${name}”: it reached the spending limit you set. The job and its files are kept. Raise the limit or say resume.`
-                    : `I had to take the screen back and pause “${name}”: this month's computer time is used up. The job and its files are kept. Tap Ask for more in [Usage](#usage), and I'll ask you before I carry on.`;
+                    : `I had to take the screen back and pause “${name}”: this month's computer time is used up. The job and its files are kept. Tap Ask for more in [Usage](#usage), and I'll ask you before I carry on.${report.renewsAt ? ` Computer time comes back on ${renewalDay(report.renewsAt)}.` : ''}`;
             }
             return report.pausedWhy === 'rule'
                 ? `I paused “${name}”: it reached the spending limit you set. Nothing is lost. Raise the limit or say resume.`
-                : `I paused “${name}”: this month's computer time is used up. Nothing is lost. Tap Ask for more in [Usage](#usage) and it carries on by itself.`;
+                : `I paused “${name}”: this month's computer time is used up. Nothing is lost. Tap Ask for more in [Usage](#usage) and it carries on by itself.${report.renewsAt ? ` It also starts again by itself on ${renewalDay(report.renewsAt)}.` : ''}`;
         // And once when it carries on by itself
         case 'carried_on':
             return `I'm carrying on with “${name}”.`;
@@ -432,7 +454,7 @@ export interface ComputerSpeaker {
         matrixUserId: string,
         text: string,
         transactionId: string,
-        extra?: { steps?: { field: StepsField; text: string }; files?: AttachedFile[]; room?: string }
+        extra?: { steps?: { field: StepsField; text: string }; files?: AttachedFile[]; room?: string; computerTime?: ComputerTimeOut }
     ): Promise<ComputerSpoke>;
 }
 
@@ -528,6 +550,7 @@ export class ComputerReports {
             // Back to the conversation the job began in: never a chat made or picked for it
             ...(report.origin ? { room: report.origin.ref } : {}),
             ...(report.kind === 'done' ? { steps: workedLine(report), ...(files.length > 0 ? { files } : {}) } : {}),
+            ...(computerTimeOf(report) ? { computerTime: computerTimeOf(report)! } : {}),
         });
         if ('eventId' in spoke) {
             for (const id of spoke.files?.attached ?? []) sent.add(id);

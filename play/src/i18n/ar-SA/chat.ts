@@ -637,6 +637,22 @@ const chat: DeepPartial<Translation["chat"]> = {
     },
     brick: {
         // The card that asks before a paid start (the 17 Dec mock): a job of theirs is on record, so the new one waits for a tap or a typed yes
+        suggests: "{name} يقترح",
+        goals: {
+            runDue: "موعدها {when}",
+            runWaited: "انتظرت بينما كان التحكم معك · شُغّلت {time}",
+            computerToggle: "يمكنه استخدام الحاسوب",
+            computerToggleNote: "يُحسب وقته من حصة الأهداف والمهام من وقت الحاسوب لديك",
+        },
+        computerTime: {
+            title: "انتهى وقت الحاسوب",
+            ask: "اطلب المزيد",
+            askLine: "يصل طلبك إلى فريق Universe",
+            askResumes: "يصل طلبك إلى فريق Universe. وأبدأ المهمة عند إضافته",
+            wait: "انتظر حتى {date}",
+            waitLine: "سأذكّرك صباح ذلك اليوم. لن تبدأ المهمة من تلقاء نفسها",
+            waitResumes: "سأذكّرك صباح ذلك اليوم. وتبدأ المهمة من تلقاء نفسها",
+        },
         newJobCard: {
             ask: "هل أبدأ \u00ab{title}\u00bb كمهمة جديدة؟",
             start: "ابدأ مهمة جديدة",

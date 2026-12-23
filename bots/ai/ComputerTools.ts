@@ -14,6 +14,7 @@ import type { StartKeyStore, StoredStartKey, StoredStartPayload } from '../serve
 import { jobLine, quotedTitle, type JobNote } from './JobStatusLine';
 import type { AdminApiService, CannotContinue } from '../server/AdminApiService';
 import { CANNOT_CONTINUE_NOTE, cannotContinue, cannotContinueSaid, NEW_JOB_OFFER_NOTE, newJobOfferSaid, RETIRED_NOTE, STALE_CONSENT_NOTE, START_REFUSAL_WORDS, startRefusalSaid, TRY_AGAIN_WORDS, WHICH_EARLIER_DATED_NOTE, WHICH_EARLIER_JOB_NOTE, whichEarlierDatedSaid, whichEarlierJobSaid } from './ComputerTryAgainWords';
+import { renewalDay, type ComputerTimeOut } from './ComputerTimeCard';
 import { quotedTitles, whichDated } from './ComputerControlWords';
 import { computerControlNote, isComputerControlTool } from './ComputerControlTools';
 import { OFFER_FILE_NOTE, OFFER_FILE_TOOL } from '../mcp/ComputerFileCard';
@@ -304,6 +305,8 @@ export interface ComputerToolContext {
      * job is a sensible next step. Nothing is started by it; the tap is an ordinary new start, with its own key. Without it the refusal is said and no button goes out.
      */
     offerNewJob?: (title: string) => void;
+    /** A job waits for the person's month: the card that offers to ask for more, or to wait until it renews and be reminded. Only in their direct chat. */
+    offerComputerTime?: (offer: ComputerTimeOut) => void;
 }
 
 /** The start of an ask: its key, when it was first sent, and whether its outcome is still open (`unknown`, `starting`). */
@@ -962,7 +965,8 @@ export async function runComputerTool(args: Record<string, unknown>, context: Co
         // yet. The confirmation waits for this reply to be delivered (`ConfirmationQueue`), and the record of the key goes after it. A look-up never confirms by itself either.
         if (started.ok || ['starting', 'done', 'ended'].includes(started.reason)) {
             const askedEarlier = looked !== undefined || resentEarlier;
-            confirmLater(startKey, !started.ok && started.reason === 'starting', { state: started.ok ? (started.job.status === 'queued' ? 'queued' : 'started') : stateOf(started.reason), earlier: !started.ok && askedEarlier, ...(started.ok && started.job.status === 'queued' ? { queuedFor: started.job.queuedFor } : {}), ...(started.ok && started.continued === true ? { continued: true as const } : {}), ...(entry.payload?.title ? { title: entry.payload.title } : {}) });
+            confirmLater(startKey, !started.ok && started.reason === 'starting', { state: started.ok ? (started.job.status === 'queued' ? 'queued' : 'started') : stateOf(started.reason), earlier: !started.ok && askedEarlier, ...(started.ok && started.job.status === 'queued' ? { queuedFor: started.job.queuedFor } : {}), ...(started.ok && started.continued === true ? { continued: true as const } : {}), ...(started.ok && started.job.renewsAt ? { renewsAt: started.job.renewsAt } : {}), ...(entry.payload?.title ? { title: entry.payload.title } : {}) });
+            if (started.ok && started.job.status === 'queued' && started.job.queuedFor === 'allowance' && started.job.renewsAt && entry.payload?.title) context.offerComputerTime?.({ title: entry.payload.title, renewsAt: started.job.renewsAt, resumes: true });
         }
         // The answer to a look-up of a start sent EARLIER is said as that earlier job's, never as this ask's, and so is the answer of a key that went out before with other words than these
         return answerOf(started, context, looked !== undefined || resentEarlier);
@@ -975,7 +979,7 @@ export async function runComputerTool(args: Record<string, unknown>, context: Co
 
 
 /** An answer to a start, as one shape (`reason` and `app` when it is a no, `job` and `restoredFrom` when it is a yes). */
-type StartAnswer = { ok: boolean; reason: string; queued?: true; app?: string; job: { id: string; status: string; queuedFor: string | null }; restoredFrom: string | null; earlier?: { id: string | null; status: string | null; attempt: string }; /** Orbit carried it on in the old job's conversation ("try again", piece 8). */ continued?: true; /** Orbit will not carry that job on (finding 6): why, and who or what ended it. Nothing was made. */ cannotContinue?: CannotContinue };
+type StartAnswer = { ok: boolean; reason: string; queued?: true; app?: string; job: { id: string; status: string; queuedFor: string | null; renewsAt?: string }; restoredFrom: string | null; earlier?: { id: string | null; status: string | null; attempt: string }; /** Orbit carried it on in the old job's conversation ("try again", piece 8). */ continued?: true; /** Orbit will not carry that job on (finding 6): why, and who or what ended it. Nothing was made. */ cannotContinue?: CannotContinue };
 
 /** Whether two starts said the same (title, details, writes, the way Brick weighed, the chat). */
 function samePayload(a: StoredStartPayload | undefined, b: StoredStartPayload): boolean {
@@ -1077,7 +1081,7 @@ function answerWords(started: StartAnswer, context: ComputerToolContext, earlier
             return { started: false, queued: true, paused: true, ...(earlier ? { earlier: true } : {}), note: `That job is paused, and nothing new was started. Say in one short sentence that it is paused and ask whether to resume it; if they say yes, call resume_computer_job.${laterNote}` };
         }
         if (made.queuedFor === 'allowance') {
-            return { started: false, queued: true, ...(earlier ? { earlier: true } : {}), note: `It is waiting: their computer time for this month is used up. Say so in one sentence, that the work is kept and goes on by itself when more is available, and that they can tap Ask for more in Usage. Never give a number or a price.${laterNote}` };
+            return { started: false, queued: true, ...(earlier ? { earlier: true } : {}), note: `It is waiting: their computer time for this month is used up. Say so in one sentence, that the work is kept and goes on by itself when more is available${made.renewsAt ? `, that computer time starts again on ${renewalDay(made.renewsAt)}` : ''}, and that they can tap Ask for more in Usage. Never give a number or a price.${laterNote}` };
         }
         if (made.queuedFor === 'turn') {
             return { started: false, queued: true, ...(earlier ? { earlier: true } : {}), note: `It is next in line: your computer does one job at a time. Say so in one line, e.g. "Will do, right after the current job. My computer does one job at a time, so this is next in line."${laterNote}` };

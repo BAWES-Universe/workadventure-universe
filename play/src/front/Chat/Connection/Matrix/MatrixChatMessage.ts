@@ -21,6 +21,8 @@ import {
     readBrickMade,
     readBrickOffer,
     readNewJobOffer,
+    readComputerTimeOut,
+    type ComputerTimeOut,
     readGuestChat,
     type AppOffer,
     type BrickOffer,
@@ -243,6 +245,8 @@ export class MatrixChatMessage implements ChatMessage {
     appOffer: AppOffer | undefined;
     /** The job Orbit would not carry on (finding 6): the card under the answer offers starting it afresh. */
     newJobOffer: { title: string; ask?: true; running?: string } | undefined;
+    /** This month's computer time is used up: the card offers to ask for more, or to wait and be reminded. */
+    computerTime: ComputerTimeOut | undefined;
     /** The chat someone had with the Brick for guests, brought along when they signed in (#1997). */
     guestChat: GuestChatLine[];
     /** A card a bot's notice asks one answer with (#1657): the bot server edits the same notice as the card ends. */
@@ -293,6 +297,7 @@ export class MatrixChatMessage implements ChatMessage {
         this.brickOffer = cards.brickOffer;
         this.appOffer = cards.appOffer;
         this.newJobOffer = cards.newJobOffer;
+        this.computerTime = cards.computerTime;
         this.guestChat = cards.guestChat;
         this.steps = writable(readBotSteps(event.getSender(), this.stepsContent()));
         this.transcriptOf = readNoteTranscript(event.getSender(), this.stepsContent());
@@ -628,6 +633,7 @@ export class MatrixChatMessage implements ChatMessage {
             brickOffer: readBrickOffer(sender, content),
             appOffer: readAppOffer(sender, content),
             newJobOffer: readNewJobOffer(sender, content),
+            computerTime: readComputerTimeOut(sender, content),
             guestChat: readGuestChat(sender, content),
         };
     }
@@ -677,6 +683,7 @@ export class MatrixChatMessage implements ChatMessage {
             brickOffer: this.brickOffer,
             appOffer: this.appOffer,
             newJobOffer: this.newJobOffer,
+            computerTime: this.computerTime,
             guestChat: this.guestChat,
         };
     }
@@ -758,6 +765,7 @@ export class MatrixChatMessage implements ChatMessage {
             this.brickOffer ||
             this.appOffer ||
             this.newJobOffer ||
+            this.computerTime ||
             this.guestChat.length > 0 ||
             this.transcriptNotice ||
             get(this.steps) ||

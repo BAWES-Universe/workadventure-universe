@@ -44,6 +44,12 @@ export interface DueRun {
     /** A watch or goal that was away for a while: one fresh check now, never a catch-up. */
     fresh: boolean;
     attempt: number;
+    /** Whether this run may use the computer: its owner said yes for this goal or task, or did not. Absent or null when there is no computer to use. */
+    computer?: 'allowed' | 'not_agreed' | null;
+    /** It waited for its owner to hand the computer back, so it says it ran late and why. */
+    waitedComputer?: boolean;
+    /** Until when this try holds the run. */
+    leaseUntil?: string;
     deliveredEventId: string | null;
     /** With `deliveredEventId`, how the run was to be reported when its message went out, if Orbit kept that (an older Orbit does not). */
     deliveredReport: KeptReport | null;
@@ -196,6 +202,9 @@ export function dueRunOf(raw: unknown): DueRun | null {
         late: run.late === true,
         fresh: run.fresh === true,
         attempt: run.attempt,
+        ...(run.computer === 'allowed' || run.computer === 'not_agreed' ? { computer: run.computer } : {}),
+        ...(run.waitedComputer === true ? { waitedComputer: true } : {}),
+        ...(typeof run.leaseUntil === 'string' && run.leaseUntil ? { leaseUntil: run.leaseUntil } : {}),
         deliveredEventId: typeof run.deliveredEventId === 'string' && run.deliveredEventId ? run.deliveredEventId : null,
         deliveredReport: keptReportOf(run.deliveredReport),
         ...(checkpoint ? { checkpoint } : {}),

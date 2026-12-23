@@ -30,6 +30,7 @@ import { chatFileKeeper, sentMediaJob } from '../services/ChatFileKeeper';
 import type { BotConfiguration } from './AdminApiService';
 import { BrickLimitReached } from '../ai/BrickLimit';
 import { BRICK_CHAT_LINK } from '../ai/BrickTools';
+import { REMINDER_NOT_SET_TEXT, askedSaid, reminderAt, reminderWords, waitSaid, type ComputerTimeChoice, type ComputerTimeOut } from '../ai/ComputerTimeCard';
 import { withJobLines } from '../ai/JobStatusLine';
 import type { AppOfferNote, BrickNote, BrickOfferNote, ReportSentNote } from '../ai/BrickTools';
 import { reportSentText } from '../ai/ReportTools';
@@ -161,6 +162,8 @@ export interface DmReplyHooks {
      * is an ORDINARY new one (its own key, no continuation), so "try again" is not offered to the model in this turn.
      */
     newJobAsked?: { title: string };
+    /** The person tapped "Ask for more" or "Wait until" on the used-up computer time card: fixed words, no model. */
+    computerTime?: ComputerTimeChoice;
 }
 
 export interface DmReply {
@@ -205,6 +208,8 @@ export interface DmReply {
      * the job of this title. Nothing was started; the tap is an ordinary new start.
      */
     newJob?: { title: string; running?: string; ask?: boolean };
+    /** A job waits for the person's month: the card that goes out after the text. */
+    computerTime?: ComputerTimeOut;
     /**
      * For a reply with a suggestion: asks Orbit, right before its card is sent, whether it may be shown now. The topic
      * as Orbit keeps it, or null to leave the card out. Asks once however often it is called.
@@ -364,7 +369,7 @@ export class DmReplyService extends BaseBehavior {
         // Nor is a starter they tapped (#1995): its answer is fixed words, which would leave what they typed unanswered
         // Nor an App they just connected: each one gets its own steps line ("Connected Notion"), which one batch cannot show twice
         // Nor a "Start a new job" they tapped: its title, its event and its fresh start belong to that one reply, and words typed beside it are answered on their own
-        if (waiting && attachments.length === 0 && waiting.note === !!hooks.note && !hooks.namesFile && !waiting.starter && !hooks.starter && !hooks.makeOffered && !hooks.connectedApp && !hooks.newJobAsked) {
+        if (waiting && attachments.length === 0 && waiting.note === !!hooks.note && !hooks.namesFile && !waiting.starter && !hooks.starter && !hooks.makeOffered && !hooks.connectedApp && !hooks.newJobAsked && !hooks.computerTime) {
             waiting.texts.push(text);
             // A card replied to in a message that waits is pointed at by the one answer that covers it (game #1781)
             waiting.pointed.push(...(hooks.pointedArtifactIds ?? []));
@@ -375,7 +380,7 @@ export class DmReplyService extends BaseBehavior {
             }));
         }
         const previous = this.queues.get(key);
-        const batch = { texts: [text], pointed: [...(hooks.pointedArtifactIds ?? [])], note: !!hooks.note, starter: !!hooks.starter || !!hooks.makeOffered || !!hooks.connectedApp || !!hooks.newJobAsked } as {
+        const batch = { texts: [text], pointed: [...(hooks.pointedArtifactIds ?? [])], note: !!hooks.note, starter: !!hooks.starter || !!hooks.makeOffered || !!hooks.connectedApp || !!hooks.newJobAsked || !!hooks.computerTime } as {
             texts: string[];
             pointed: string[];
             note: boolean;
@@ -569,6 +574,25 @@ export class DmReplyService extends BaseBehavior {
                 console.warn(`[DmReplyService] Bot ${botId} could not make the Brick it suggested:`, error instanceof Error ? error.message : error);
                 return { text: BRICK_NOT_MADE_TEXT, media: [], keep: keepAs(BRICK_NOT_MADE_TEXT) };
             }
+        }
+        // A tap on the used-up computer time card: the reminder is set (or the ask is acknowledged: the game sent it to Orbit before this message) with fixed words,
+        // so no model is asked and nothing is counted
+        if (config.brick && hooks.computerTime && attachments.length === 0) {
+            const choice = hooks.computerTime;
+            memory.addMessage(botId, playerId, text, 'person', DM_SPACE_NAME, false);
+            let said = false;
+            const keepAs = (words: string) => () => {
+                if (said) return;
+                said = true;
+                memory.addMessage(botId, playerId, words, 'bot', DM_SPACE_NAME);
+            };
+            const answer = (words: string): DmReply => ({ text: words, media: [], keep: keepAs(words) });
+            if (choice.choice === 'ask') return answer(askedSaid(choice));
+            const timeZone = choice.timeZone ?? 'UTC';
+            const set = await this.adminApiService
+                ?.setBrickItem(botId, { userId: person.uuid, kind: 'reminder', words: reminderWords(choice), cadence: { type: 'once', at: reminderAt(choice.renewsAt, timeZone) }, timeZone })
+                .catch(() => undefined);
+            return answer(set?.ok ? waitSaid(choice) : REMINDER_NOT_SET_TEXT);
         }
         // A direct message takes the media its tools made with its answer, so anything still here is from a turn that
         // failed, or was queued in a bubble: it is dropped, never sent with an answer it doesn't belong to. After the
@@ -938,6 +962,8 @@ export class DmReplyService extends BaseBehavior {
         const newJob = pendingJob ? { ...pendingJob, title: hideSecrets(pendingJob.title), ...(pendingJob.running ? { running: hideSecrets(pendingJob.running) } : {}) } : undefined;
         let askedLine: ConversationMessage | undefined;
         if (playerMemory) delete playerMemory.pendingNewJob;
+        const computerTime = playerMemory?.pendingComputerTime;
+        if (playerMemory) delete playerMemory.pendingComputerTime;
         // A Brick it made with no words around it (the model said nothing else): the fixed line, so the person still gets
         // its chat one tap away instead of a "couldn't answer" note
         const madeOne = bricks.find((note) => note.kind === 'made');
@@ -1007,6 +1033,7 @@ export class DmReplyService extends BaseBehavior {
             ...(artifacts.length ? { artifacts } : {}),
             ...(bricks.length ? { bricks } : {}),
             ...(newJob && replyText.trim() ? { newJob } : {}),
+            ...(computerTime && replyText.trim() ? { computerTime: { ...computerTime, title: hideSecrets(computerTime.title) } } : {}),
             ...(claimOffer ? { claimOffer } : {}),
             ...(claimApp ? { claimApp } : {}),
             ...(releaseOffer ? { releaseOffer } : {}),

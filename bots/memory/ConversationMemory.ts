@@ -174,6 +174,8 @@ export interface BotPlayerMemory {
      * the job of this title. Nothing is started by it. Runtime only.
      */
     pendingNewJob?: { title: string; running?: string; ask?: boolean };
+    /** A job waits for the person's month: the card to send after this reply. */
+    pendingComputerTime?: { title: string; renewsAt: string; resumes: boolean };
     /** The line that asked “Start a new job?” in this turn (the start was not made): asked once however often the model calls. Runtime only. */
     newJobAskedLine?: string;
     /** The reply cards (`show_cards`) this turn made: they go out with the reply as its `universe.blocks` field. Runtime only. */

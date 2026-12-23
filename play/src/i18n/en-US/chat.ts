@@ -1343,6 +1343,16 @@ const chat: BaseTranslation = {
         },
         // The one button under an answer that says a computer job cannot be carried on (GPT's sixth answer, finding 6): starting it afresh.
         // The answer's own words already say why it cannot carry on, so the card says only what the button does.
+        // This month's computer time is used up: ask for more, or wait until it renews
+        computerTime: {
+            title: "Computer time is used up",
+            ask: "Ask for more",
+            askLine: "The Universe team gets your request",
+            askResumes: "The Universe team gets your request. I start it when it's added",
+            wait: "Wait until {date}",
+            waitLine: "I'll remind you that morning. It won't start by itself",
+            waitResumes: "I'll remind you that morning. It starts by itself",
+        },
         newJobCard: {
             ask: "Start \u201c{title}\u201d as a new job?",
             start: "Start a new job",
@@ -1436,6 +1446,10 @@ const chat: BaseTranslation = {
             runNoRoom: "Your usage for goals and tasks is used up for now. Try again when it's back.",
             runsADay: "That's the most runs for today.",
             runAsked: "You asked for it",
+            runDue: "Due {when}",
+            runWaited: "Waited while you had control · ran {time}",
+            computerToggle: "May use the computer",
+            computerToggleNote: "Its time comes from the share of your computer time that goals and tasks get",
             snoozedUntil: "Snoozed until {when}",
             nextRegular: "Next regular run {when}",
             byYou: "by you",

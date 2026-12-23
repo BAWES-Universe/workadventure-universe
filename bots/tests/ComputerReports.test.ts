@@ -31,6 +31,8 @@ const base: ComputerReport = {
     through: null,
     pausedWhy: null,
     heldScreen: false,
+    timeWarning: false,
+    renewsAt: null,
 };
 const report = (over: Partial<ComputerReport>): ComputerReport => ({ ...base, ...over });
 

@@ -2368,7 +2368,7 @@ export class AdminApiService {
         viaBotId: string,
         userId: string,
         ask: { title: string; isGuest?: boolean; brief?: string; writes?: boolean; origin?: { kind: 'dm'; ref: string }; plan?: { app: string; steps?: number; appCannot?: string }; /** The one chat file the person said yes to copy onto the computer for this job (its short id, `f12`): Orbit checks it against its own record. */ files?: Array<{ ref: string }>; startKey?: string; /** "Try again" (piece 8): the ended job to carry on. */ continuesJobId?: string }
-    ): Promise<{ ok: true; job: { id: string; status: string; queuedFor: string | null }; restoredFrom: string | null; continued?: true } | ({ ok: false; reason: string; queued?: true; app?: string; earlier?: EarlierStart; cannotContinue?: CannotContinue })> {
+    ): Promise<{ ok: true; job: { id: string; status: string; queuedFor: string | null; renewsAt?: string }; restoredFrom: string | null; continued?: true } | ({ ok: false; reason: string; queued?: true; app?: string; earlier?: EarlierStart; cannotContinue?: CannotContinue })> {
         // The key of this start. A caller that asks for the same thing again (a reply written again, a tool call retried) sends the key of the first ask, so Orbit answers with
         // the job that ask made and never makes a second; a deliberate second job is a new ask and has a key of its own
         const startKey = typeof ask.startKey === 'string' && START_KEY_SHAPE.test(ask.startKey) ? ask.startKey : `t${Date.now().toString(36)}-${randomUUID().replace(/-/g, '')}`;
@@ -2410,8 +2410,8 @@ export class AdminApiService {
         userId: string,
         ask: { title: string; isGuest?: boolean; brief?: string; writes?: boolean; origin?: { kind: 'dm'; ref: string }; plan?: { app: string; steps?: number; appCannot?: string }; files?: Array<{ ref: string }>; continuesJobId?: string },
         startKey: string
-    ): Promise<{ ok: true; job: { id: string; status: string; queuedFor: string | null }; restoredFrom: string | null; continued?: true } | { ok: false; reason: string; app?: string; earlier?: EarlierStart; cannotContinue?: CannotContinue } | 'unclear'> {
-        const response = await this.brickCall<{ ok?: unknown; reason?: unknown; app?: unknown; job?: { id?: unknown; status?: unknown; queuedFor?: unknown; attempt?: unknown }; restoredFrom?: unknown; continued?: unknown }>(
+    ): Promise<{ ok: true; job: { id: string; status: string; queuedFor: string | null; renewsAt?: string }; restoredFrom: string | null; continued?: true } | { ok: false; reason: string; app?: string; earlier?: EarlierStart; cannotContinue?: CannotContinue } | 'unclear'> {
+        const response = await this.brickCall<{ ok?: unknown; reason?: unknown; app?: unknown; job?: { id?: unknown; status?: unknown; queuedFor?: unknown; attempt?: unknown }; restoredFrom?: unknown; continued?: unknown; renewsAt?: unknown }>(
             'post',
             `api/bots/${encodeURIComponent(viaBotId)}/computer-jobs`,
             {
@@ -2435,7 +2435,8 @@ export class AdminApiService {
         if (data?.ok === true && job && typeof job.id === 'string' && job.id !== '' && typeof job.status === 'string') {
             return {
                 ok: true,
-                job: { id: job.id, status: job.status, queuedFor: typeof job.queuedFor === 'string' ? job.queuedFor : null },
+                // `renewsAt`: in line for the person's month, when it renews
+                job: { id: job.id, status: job.status, queuedFor: typeof job.queuedFor === 'string' ? job.queuedFor : null, ...(typeof data.renewsAt === 'string' ? { renewsAt: data.renewsAt } : {}) },
                 restoredFrom: typeof data.restoredFrom === 'string' ? data.restoredFrom : null,
                 // Orbit carried it on in the old job's conversation ("try again"): said only when Orbit says so
                 ...(data.continued === true ? { continued: true as const } : {}),
@@ -2531,6 +2532,38 @@ export class AdminApiService {
     async reviewAppSteps(viaBotId: string, userId: string, app: string, steps: number): Promise<boolean> {
         const response = await this.brickCall<{ review?: unknown }>('post', `api/bots/${encodeURIComponent(viaBotId)}/computer-route-review`, { userId, app, steps });
         return response.data?.review === true;
+    }
+
+    /**
+     * A goal or task's check starts a job on its owner's computer. The run is the key: Orbit makes one job for it, ever, and answers with
+     * that job when the run is handed out again. It holds both rules (their yes for this one, and the share goals get); a refusal is its word.
+     */
+    async startCheckComputerJob(viaBotId: string, userId: string, ask: { title: string; brief: string; writes: boolean; runId: string }): Promise<{ ok: boolean; reason?: string; job?: { id: string; status: string; queuedFor: string | null } }> {
+        const response = await this.brickCall<{ ok?: unknown; reason?: unknown; job?: { id?: unknown; status?: unknown; queuedFor?: unknown } }>(
+            'post',
+            `api/bots/${encodeURIComponent(viaBotId)}/computer-jobs`,
+            { userId, title: ask.title, brief: ask.brief, writes: ask.writes, runId: ask.runId },
+            undefined,
+            COMPUTER_START_TIMEOUT_MS
+        );
+        const data = response.data;
+        const job = data?.job;
+        if (data?.ok === true && job && typeof job.id === 'string' && typeof job.status === 'string') return { ok: true, job: { id: job.id, status: job.status, queuedFor: typeof job.queuedFor === 'string' ? job.queuedFor : null } };
+        return { ok: false, ...(typeof data?.reason === 'string' ? { reason: data.reason } : {}) };
+    }
+
+    /** The check's own look at the job it started: how it stands, and once it is over, what it answered. Null when Orbit does not say. */
+    async lookCheckComputerJob(viaBotId: string, jobId: string): Promise<{ status: string; over: boolean; endedBy: string | null; answer: string | null } | null> {
+        const response = await this.brickCall<{ job?: { status?: unknown }; run?: { over?: unknown; endedBy?: unknown; answer?: unknown } }>(
+            'get',
+            `api/bots/${encodeURIComponent(viaBotId)}/computer-jobs/${encodeURIComponent(jobId)}`,
+            undefined,
+            { check: '1' }
+        );
+        const status = response.data?.job?.status;
+        if (typeof status !== 'string') return null;
+        const run = response.data?.run;
+        return { status, over: run?.over === true, endedBy: typeof run?.endedBy === 'string' ? run.endedBy : null, answer: typeof run?.answer === 'string' && run.answer ? run.answer : null };
     }
 
     /** The job as Orbit has it (#2000), with its control generation when Orbit gives one; null only when Orbit says it is not there (404). Any other failure throws, so the runner asks again rather than take a hiccup for a deleted job. */
@@ -2638,8 +2671,8 @@ export class AdminApiService {
      * The jobs Brick is working on now, with the words for the agent (#2000). Orbit gives them a page at a time and every page is read, so no
      * running job stays out of sight when there are many. Throws when Orbit cannot be reached.
      */
-    async computerRunningJobs(): Promise<Array<{ jobId: string; botId: string; title: string; brief: string | null; writes: boolean; hasTurn: boolean; continuesJobId?: string; files?: string[] }>> {
-        const found: Array<{ jobId: string; botId: string; title: string; brief: string | null; writes: boolean; hasTurn: boolean; continuesJobId?: string; files?: string[] }> = [];
+    async computerRunningJobs(): Promise<Array<{ jobId: string; botId: string; title: string; brief: string | null; writes: boolean; hasTurn: boolean; continuesJobId?: string; forCheck?: true; files?: string[] }>> {
+        const found: Array<{ jobId: string; botId: string; title: string; brief: string | null; writes: boolean; hasTurn: boolean; continuesJobId?: string; forCheck?: true; files?: string[] }> = [];
         const seen = new Set<string>();
         let cursor: string | null = null;
         for (let page = 0; page < RUNNING_PAGES_MAX; page++) {
@@ -2655,7 +2688,7 @@ export class AdminApiService {
                 const job = entry as Record<string, unknown>;
                 if (typeof job?.jobId === 'string' && typeof job.botId === 'string' && typeof job.title === 'string' && !seen.has(job.jobId)) {
                     seen.add(job.jobId);
-                    found.push({ jobId: job.jobId, botId: job.botId, title: job.title, brief: typeof job.brief === 'string' ? job.brief : null, writes: job.writes !== false, hasTurn: job.hasTurn === true, ...(typeof job.continuesJobId === 'string' && /^[A-Za-z0-9_-]{8,64}$/.test(job.continuesJobId) ? { continuesJobId: job.continuesJobId } : {}), ...(Array.isArray(job.files) && job.files.some((name: unknown) => typeof name === 'string') ? { files: (job.files as unknown[]).filter((name): name is string => typeof name === 'string').slice(0, 4) } : {}) });
+                    found.push({ jobId: job.jobId, botId: job.botId, title: job.title, brief: typeof job.brief === 'string' ? job.brief : null, writes: job.writes !== false, hasTurn: job.hasTurn === true, ...(job.forCheck === true ? { forCheck: true as const } : {}), ...(typeof job.continuesJobId === 'string' && /^[A-Za-z0-9_-]{8,64}$/.test(job.continuesJobId) ? { continuesJobId: job.continuesJobId } : {}), ...(Array.isArray(job.files) && job.files.some((name: unknown) => typeof name === 'string') ? { files: (job.files as unknown[]).filter((name): name is string => typeof name === 'string').slice(0, 4) } : {}) });
                 }
             }
             const next: unknown = response.data?.nextCursor;

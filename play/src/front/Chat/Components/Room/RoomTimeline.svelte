@@ -100,6 +100,11 @@
         OFFER_MAKE,
         brickAppCard,
         brickNewJobCard,
+        computerTimeCard,
+        renewalDay,
+        BRICK_COMPUTER_TIME_CARD,
+        COMPUTER_TIME_ASK,
+        COMPUTER_TIME_WAIT,
         brickHello,
         brickIdeaWords,
         brickIdeasCard,
@@ -138,6 +143,7 @@
     import {
         appCardKey,
         newJobCardKey,
+        computerTimeCardKey,
         closeBrickCard,
         closedBrickCards,
         ideasCardKey,
@@ -725,6 +731,8 @@
             ? appCardKey(newestLive.id)
             : newestLive?.newJobOffer
             ? newJobCardKey(newestLive.id)
+            : newestLive?.computerTime
+            ? computerTimeCardKey(newestLive.id)
             : undefined;
     // A Brick's suggestion (#1996) is a card only while it is the newest message: once the person wrote on, tapped
     // or closed it, its question stays in the chat as the Brick's words.
@@ -733,6 +741,9 @@
     $: shownApp = newestLive?.appOffer && brickCardKey === appCardKey(newestLive.id) ? newestLive : undefined;
     // "Start a new job", after an answer that says Orbit would not carry a job on (finding 6): the same way again
     $: shownNewJob = newestLive?.newJobOffer && brickCardKey === newJobCardKey(newestLive.id) ? newestLive : undefined;
+    // This month's computer time is used up: the same way again
+    $: shownTime =
+        newestLive?.computerTime && brickCardKey === computerTimeCardKey(newestLive.id) ? newestLive : undefined;
     $: brickCard =
         brickCardKey === undefined || !brickAnswers || shownAsk || $closedBrickCards.has(brickCardKey)
             ? undefined
@@ -748,6 +759,8 @@
             ? brickAppCard(shownApp.appOffer, $LL)
             : shownNewJob?.newJobOffer
             ? brickNewJobCard(shownNewJob.newJobOffer, $LL)
+            : shownTime?.computerTime
+            ? computerTimeCard(shownTime.computerTime, $LL, $locale)
             : brickIdeasCard($LL);
     // The App being connected from the card: the card stays, and a second tap does nothing, until it ends
     let connectingApp = false;
@@ -771,6 +784,22 @@
                 console.error(error);
                 if (bricksReadFor === messageId) bricksReadFor = undefined;
             });
+    }
+    /** "Ask for more" sends the request to the Universe team first; either choice then goes as the person's own words. */
+    async function tapComputerTimeCard(choice: string | undefined): Promise<boolean> {
+        const offer = shownTime?.computerTime;
+        const tappedKey = brickCardKey;
+        if (!offer || !tappedKey || !matrixRoom) return false;
+        if (choice !== COMPUTER_TIME_ASK && choice !== COMPUTER_TIME_WAIT) return false;
+        if (choice === COMPUTER_TIME_ASK) await botApiService.askForMoreUsage("computer");
+        const words =
+            choice === COMPUTER_TIME_ASK
+                ? $LL.chat.brick.computerTime.ask()
+                : $LL.chat.brick.computerTime.wait({ date: renewalDay(offer.renewsAt, $locale) });
+        const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+        await matrixRoom.sendComputerTimeChoice(words, { ...offer, choice, timeZone });
+        closeBrickCard(tappedKey);
+        return true;
     }
     async function tapBrickCard(card: BotAsk, tap: BotAskTap): Promise<boolean> {
         if (tap.action === "close") {
@@ -798,6 +827,7 @@
                 closeBrickCard(tappedKey);
                 return true;
             }
+            if (card.id === BRICK_COMPUTER_TIME_CARD) return await tapComputerTimeCard(tap.choices[0]);
             if (card.id === BRICK_OFFER_CARD) {
                 const offer = shownOffer?.brickOffer;
                 // The card that was tapped: a message that arrives meanwhile changes brickCardKey, not which card closes

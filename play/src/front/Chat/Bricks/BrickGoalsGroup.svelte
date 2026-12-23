@@ -4,6 +4,7 @@
     import type { TranslationFunctions } from "../../../i18n/i18n-types";
     import PageButton from "../../external-modules/bots/components/page/PageButton.svelte";
     import PageGroup from "../../external-modules/bots/components/page/PageGroup.svelte";
+    import PageSwitch from "../../external-modules/bots/components/page/PageSwitch.svelte";
     import { warningMessageStore } from "../../Stores/ErrorStore";
     import { openBrickChat } from "./BrickChat";
     import {
@@ -75,6 +76,25 @@
                     setTimeout(() => {
                         started = new Set([...started].filter((id) => id !== item.id));
                     }, STARTED_FOR_MS);
+                }
+            })
+            .catch((error) => console.error(error))
+            .finally(() => {
+                busy = new Set([...busy].filter((id) => id !== item.id));
+            });
+    }
+
+    // Counts the taps Orbit did not take, so the switch is drawn again as Orbit has it
+    let refused = 0;
+
+    /** The person's yes for one goal or task to use the computer. */
+    function allow(item: GoalItem, allowed: boolean) {
+        busy = new Set([...busy, item.id]);
+        list.allowComputer(item.id, allowed)
+            .then((taken) => {
+                if (!taken) {
+                    refused += 1;
+                    warningMessageStore.addWarningMessage($LL.chat.brick.goals.tapFailed());
                 }
             })
             .catch((error) => console.error(error))
@@ -183,6 +203,24 @@
                                 {/each}
                             </ul>
                         {/if}
+                        {#if item.computer !== undefined}
+                            <div class="may">
+                                <span class="bkg-mtx"
+                                    ><span class="bkg-t">{$LL.chat.brick.goals.computerToggle()}</span><span
+                                        class="bkg-cn">{$LL.chat.brick.goals.computerToggleNote()}</span
+                                    ></span
+                                >
+                                {#key refused}
+                                    <PageSwitch
+                                        checked={item.computer}
+                                        label={$LL.chat.brick.goals.computerToggle()}
+                                        disabled={busy.has(item.id)}
+                                        testId="goalComputer"
+                                        onChange={(allowed) => allow(item, allowed)}
+                                    />
+                                {/key}
+                            </div>
+                        {/if}
                         <div class="row">
                             {#if item.asking}
                                 <PageButton
@@ -266,6 +304,20 @@
                             </span>
                         {/if}
                     </div>
+                    {#if item.computer !== undefined && item.kind !== "goal" && item.goalId === null}
+                        <div class="may under">
+                            <span class="bkg-cn">{$LL.chat.brick.goals.computerToggle()}</span>
+                            {#key refused}
+                                <PageSwitch
+                                    checked={item.computer}
+                                    label={$LL.chat.brick.goals.computerToggle()}
+                                    disabled={busy.has(item.id)}
+                                    testId="goalComputer"
+                                    onChange={(allowed) => allow(item, allowed)}
+                                />
+                            {/key}
+                        </div>
+                    {/if}
                 {/each}
             {/if}
             {#if parts.done.length > 0}
@@ -342,6 +394,20 @@
         font-size: 13.5px;
         line-height: 1.4;
         color: #fff;
+    }
+    .may {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+    }
+    .may > span {
+        flex: 1;
+        min-width: 0;
+    }
+    /* Under a watch or a briefing's own row */
+    .may.under {
+        margin-block: -2px 2px;
+        padding-inline: 42px 8px;
     }
     ul {
         display: flex;
