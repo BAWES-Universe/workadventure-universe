@@ -812,7 +812,7 @@ const chat: BaseTranslation = {
         title: "Make this universe yours",
         intro: "Proximity chat, People and Express already work. An account adds:",
         messageAnyone: "Message anyone with an account, start groups and keep every conversation",
-        keepWoka: "Keep your woka and name on every device",
+        keepWoka: "Keep your avatar and name on every device",
         orbit: "Orbit: see what's popular, jump to where people are, save the places you love",
         build: "Build your own rooms, worlds and universes from templates, and invite your own members",
         action: "Sign in or create an account",

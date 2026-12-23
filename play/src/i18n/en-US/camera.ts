@@ -21,7 +21,7 @@ const camera: BaseTranslation = {
         testSound: "Play a test sound",
         noDevice: "No device found",
         cameraOff: "Camera is off",
-        cameraOffHint: "People see your WOKA instead.",
+        cameraOffHint: "People see your avatar instead.",
         microphoneOff: "Microphone is off. Nobody hears you until you turn it on.",
         cameraBlocked: "Your browser blocked the camera",
         microphoneBlocked: "Your browser blocked the microphone.",

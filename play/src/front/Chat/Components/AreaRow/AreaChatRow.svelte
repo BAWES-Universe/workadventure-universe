@@ -6,8 +6,10 @@
         ChatRoomModeration,
         ChatRoomNotificationControl,
     } from "../../Connection/ChatConnection";
+    import { homeNavShownStore } from "../../../Home/HomePanelStore";
     import { selectedRoomStore } from "../../Stores/SelectRoomStore";
     import EncryptionBadge from "../EncryptionBadge.svelte";
+    import PreviewWords from "../PreviewWords.svelte";
     import { previewLine } from "../Room/MessageActions/messageActions";
     import RoomMenu from "../Room/RoomMenu/RoomMenu.svelte";
     import { formatTypingLine } from "../TopRow/TopRowSummary";
@@ -71,8 +73,7 @@
         ? latestMessage.isMyMessage
             ? $LL.chat.topRow.you()
             : latestMessage.sender?.username ?? $LL.chat.topRow.someone()
-        : "";
-    $: preview = latestMessageText ? `${latestMessageSender}: ${latestMessageText}` : undefined;
+        : undefined;
 </script>
 
 <div
@@ -81,18 +82,21 @@
         : $hasUnreadMessages
         ? 'bg-contrast-200/10'
         : ''}"
+    class:lit={!$homeNavShownStore}
+    class:chat-open={isSelected}
+    class:chat-unread={$hasUnreadMessages}
     data-testid="areaChatRow"
     data-room-id={room.id}
 >
     <div class="flex items-center gap-1 pe-1" data-testid={$roomName}>
         <button
-            class="group flex min-w-0 grow items-center gap-3 min-h-[3.25rem] m-0 px-3 py-2 rounded-xl text-start hover:bg-contrast-200/10 focus-visible:bg-contrast-200/10"
+            class="area-open group flex min-w-0 grow items-center gap-3 min-h-[3.25rem] m-0 px-3 py-2 rounded-xl text-start hover:bg-contrast-200/10 focus-visible:bg-contrast-200/10"
             on:click={open}
             aria-current={isSelected ? "true" : undefined}
             data-testid="areaChatRowOpen"
         >
             <div class="relative shrink-0" aria-hidden="true">
-                <div class="h-8 w-8 rounded-lg p-[2px] bg-gradient-to-br from-secondary/80 to-primary/70">
+                <div class="area-pic h-8 w-8 rounded-lg p-[2px] bg-gradient-to-br from-secondary/80 to-primary/70">
                     <div class="h-full w-full rounded-md bg-contrast flex items-center justify-center">
                         <IconMapPin
                             font-size="16"
@@ -107,21 +111,22 @@
 
             <div class="flex min-w-0 grow flex-col">
                 <div
-                    class="truncate text-sm {$hasUnreadMessages ? 'text-white font-bold' : 'text-white/85'}"
+                    class="area-name truncate text-sm {$hasUnreadMessages ? 'text-white font-bold' : 'text-white/85'}"
                     data-testid="areaChatRowTitle"
                 >
                     {title}
                 </div>
-                <div class="flex min-w-0 items-center text-xs text-white/60">
-                    <span class="shrink-0 font-semibold text-secondary-400" data-testid="areaChatRowInThisArea"
-                        >{$LL.chat.areaRow.inThisArea()}</span
+                <div class="area-line flex min-w-0 items-center text-xs text-white/60">
+                    <span
+                        class="area-here shrink-0 font-semibold text-secondary-400"
+                        data-testid="areaChatRowInThisArea">{$LL.chat.areaRow.inThisArea()}</span
                     >
                     {#if typingLine}
                         <span class="shrink-0" aria-hidden="true">{$LL.chat.topRow.separator()}</span>
                         <span class="truncate text-secondary-400">{typingLine}…</span>
-                    {:else if preview}
+                    {:else if latestMessageText}
                         <span class="shrink-0" aria-hidden="true">{$LL.chat.topRow.separator()}</span>
-                        <span class="truncate" data-testid="areaChatRowPreview">{preview}</span>
+                        <PreviewWords who={latestMessageSender} words={latestMessageText} testId="areaChatRowPreview" />
                     {/if}
                 </div>
             </div>
@@ -130,7 +135,7 @@
                 <div class="flex shrink-0 items-center justify-center min-w-7 h-7 relative">
                     {#if $unreadCount > 0}
                         <span
-                            class="u-badge min-w-5 h-5 px-1.5 rounded-full text-white text-[11px] font-bold flex items-center justify-center"
+                            class="area-count u-badge min-w-5 h-5 px-1.5 rounded-full text-white text-[11px] font-bold flex items-center justify-center"
                             aria-hidden="true">{$unreadCount > 99 ? "99+" : $unreadCount}</span
                         >
                     {:else}
@@ -145,18 +150,20 @@
             <IconBellOff font-size="12" class="shrink-0 opacity-50" />
         {/if}
         <!-- RoomMenu reads the room's stores once: remount it for a new room instance. -->
-        {#key room}
-            <RoomMenu {room} />
-        {/key}
+        <div class="area-menu">
+            {#key room}
+                <RoomMenu {room} />
+            {/key}
+        </div>
     </div>
 </div>
 
 <style>
-    .area-row {
+    .lit {
         background-image: linear-gradient(to right, rgb(65 86 246 / 0.14), rgb(134 41 252 / 0.06) 60%, transparent);
     }
 
-    :global([dir="rtl"]) .area-row {
+    :global([dir="rtl"]) .lit {
         background-image: linear-gradient(to left, rgb(65 86 246 / 0.14), rgb(134 41 252 / 0.06) 60%, transparent);
     }
 </style>

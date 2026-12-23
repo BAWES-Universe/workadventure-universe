@@ -244,7 +244,10 @@
             <BroadcastLivePill />
             <BroadcastInbox />
             {#if $notificationPlayingStore}
-                <div class="flex flex-col absolute w-auto end-0 mobile:portrait:top-[env(safe-area-inset-top)]">
+                <div
+                    class="flex flex-col absolute w-auto end-0 mobile:portrait:top-[env(safe-area-inset-top)]"
+                    class:uh-notes={$homeNavShownStore && !desktop}
+                >
                     {#each [...$notificationPlayingStore.values()] as notification, index (`${index}-${notification.id}`)}
                         <Notification {notification} />
                     {/each}

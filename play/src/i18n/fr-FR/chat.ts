@@ -527,7 +527,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         title: "Faites de cet univers le vôtre",
         intro: "La bulle de discussion, les Personnes et Express marchent déjà. Un compte ajoute :",
         messageAnyone: "Écrire à toute personne qui a un compte, créer des groupes et garder chaque conversation",
-        keepWoka: "Retrouver votre woka et votre nom sur tous vos appareils",
+        keepWoka: "Retrouver votre avatar et votre nom sur tous vos appareils",
         orbit: "Orbit : voir ce qui est populaire, rejoindre les gens là où ils sont, garder vos lieux préférés",
         build: "Construire vos propres salles, mondes et univers à partir de modèles, et inviter vos propres membres",
         action: "Se connecter ou créer un compte",

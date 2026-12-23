@@ -545,7 +545,7 @@ test.describe("Camera and microphone screen", () => {
         await cameraSwitch.click();
         await expect(cameraSwitch).toHaveAttribute("aria-checked", "false");
         await expect(page.getByText("Camera is off")).toBeVisible();
-        await expect(page.getByText("People see your WOKA instead.")).toBeVisible();
+        await expect(page.getByText("People see your avatar instead.")).toBeVisible();
         await expect(page.locator(".device-state").first()).toHaveText("Off");
         await expect(select).toBeDisabled();
         await expect(page.locator("video.myCamVideoSetup")).toHaveCount(0);

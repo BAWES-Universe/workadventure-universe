@@ -26,6 +26,7 @@
     } from "../../Stores/ChatUserWokaStore";
     import { requestChatPerson } from "../../Stores/ChatPeopleLookup";
     import type { PersonColourOf } from "../../Stores/ChatUserWokaStore";
+    import PreviewWords from "../PreviewWords.svelte";
     import EncryptionBadge from "../EncryptionBadge.svelte";
     import { formatTypingLine } from "../TopRow/TopRowSummary";
     import { formatRowTime, formatUnreadCount, normalizeTimestamp, toPlainText } from "../OneList/OneListOrder";
@@ -150,9 +151,7 @@
     // Your own Brick's chat with nothing written yet keeps its hello under its name, as before the chat existed (#1995)
     $: ownBrick = partnerId ? $myBricksByChatId.get(partnerId) : undefined;
     $: preview = latestMessageText
-        ? latestMessageSender
-            ? `${latestMessageSender}: ${latestMessageText}`
-            : latestMessageText
+        ? latestMessageText
         : ownBrick && $messages.length === 0
         ? brickHello(ownBrick.name, $LL, gameManager.getPlayerName(), ownBrick.hello)
         : "";
@@ -235,14 +234,17 @@
             {/if}
         </div>
         <div class="chat-line flex min-w-0 items-center gap-2 text-xs text-white/60">
-            <span class="min-w-0 grow truncate" data-testid="roomRowPreview">
-                {#if typingLine}
-                    <span class="text-secondary-400">{typingLine}…</span>
-                {:else}
-                    <!-- Someone's own words keep their own direction, so a full stop stays at their end. -->
-                    <bdi>{preview}</bdi>
-                {/if}
-            </span>
+            {#if typingLine}
+                <span class="min-w-0 grow truncate" data-testid="roomRowPreview"
+                    ><span class="text-secondary-400">{typingLine}…</span></span
+                >
+            {:else}
+                <PreviewWords
+                    who={latestMessageText ? latestMessageSender : undefined}
+                    words={preview}
+                    testId="roomRowPreview"
+                />
+            {/if}
             {#if $areNotificationsMuted}
                 <IconBellOff font-size="12" class="shrink-0 opacity-50" aria-label={$LL.chat.oneList.muted()} />
             {/if}

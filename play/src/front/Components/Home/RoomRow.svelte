@@ -65,6 +65,7 @@
         border-radius: 14px;
     }
     .of {
+        unicode-bidi: isolate;
         margin-inline-start: 3px;
         color: var(--uh-mut);
         font-size: 13px;

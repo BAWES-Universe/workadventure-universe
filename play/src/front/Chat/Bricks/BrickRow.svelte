@@ -11,6 +11,7 @@
     import { minuteClock } from "../Components/OneList/MinuteClock";
     import { homeNavShownStore } from "../../Home/HomePanelStore";
     import { formatRowTime, formatUnreadCount } from "../Components/OneList/OneListOrder";
+    import PreviewWords from "../Components/PreviewWords.svelte";
     import StatusDot from "../Components/Status/StatusDot.svelte";
     import TopRowAvatar from "../Components/TopRow/TopRowAvatar.svelte";
     import { chatSearchBarValue } from "../Stores/ChatStore";
@@ -111,7 +112,7 @@
             {/if}
         </div>
         <div class="chat-line flex min-w-0 items-center gap-2 text-xs text-white/60">
-            <span class="min-w-0 grow truncate" data-testid="roomRowPreview">{preview}</span>
+            <PreviewWords words={preview} testId="roomRowPreview" />
             {#if isNew}
                 <span
                     class="chat-count shrink-0 min-w-5 h-5 px-1.5 rounded-full u-badge text-white text-[11px] font-bold flex items-center justify-center"
