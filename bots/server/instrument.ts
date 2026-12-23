@@ -1,4 +1,5 @@
 import * as Sentry from "@sentry/node";
+import { cleanSentryRequest } from "../../libs/shared-utils/src/SentryRequest";
 import { withoutConsoleBreadcrumbs } from "../utils/sentryBreadcrumbs";
 
 const SENTRY_DSN = process.env.SENTRY_DSN_BOT;
@@ -32,8 +33,14 @@ if (SENTRY_DSN) {
             beforeBreadcrumb: withoutConsoleBreadcrumbs,
             // Only capture warn/error logs to avoid spamming from debug logging
             enableLogs: true,
+            // A request goes to Sentry as its method, path and a few harmless headers; its body is never read.
+            // The AI spans are part of their transaction until after beforeSendTransaction, so it cleans them too
+            beforeSend: cleanSentryRequest,
+            beforeSendTransaction: cleanSentryRequest,
+            beforeSendLog: cleanSentryRequest,
             integrations: [
                 Sentry.consoleLoggingIntegration({ levels: ["warn", "error"] }),
+                Sentry.httpIntegration({ maxIncomingRequestBodySize: "none" }),
             ],
         };
 
