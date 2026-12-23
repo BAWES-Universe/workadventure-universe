@@ -323,7 +323,7 @@ describe('a watch, a briefing or a goal runs on a model', () => {
         await first.runner.idle();
         expect(first.reports[0].report).toMatchObject({ state: 'failed', error: "I can't check your calendar yet" });
         expect(first.say).toHaveBeenCalledWith('brick-1', '@sara:matrix.test', failedText(run(), "I can't check your calendar yet"), 'brick-run-told:run-1'.replace('brick-run-told', 'brick-told'));
-        expect(first.api.keepTold).toHaveBeenCalledWith('run-1');
+        expect(first.api.keepTold).toHaveBeenCalledWith('run-1', '$e1');
         // The tell did not go out: it is not kept, so the next failure asks again
         const second = setUp([run({ kind: 'schedule' })], result({ kind: 'failed', error: 'x' }), { tell: true, say: async () => ({ ok: false, reason: 'unsure' }) });
         await second.runner.tick();
@@ -893,7 +893,7 @@ describe('a run Orbit gave up on with no report is told once', () => {
         const { runner, say, api } = setUp([], result({ kind: 'unsure' }), { failed: [failedNotice()] });
         await runner.tick();
         expect(say).toHaveBeenCalledWith('brick-1', '@sara:matrix.test', failedText({ words: 'Call the bank', kind: 'reminder' }, 'the chat was not there'), 'brick-told:run-77');
-        expect(api.keepTold).toHaveBeenCalledWith('run-77');
+        expect(api.keepTold).toHaveBeenCalledWith('run-77', '$e1');
     });
 
     it('does not promise another try for a reminder Orbit gave up on, but does for something that comes round again', () => {

@@ -391,7 +391,7 @@ async function setupMatrix(): Promise<void> {
             checkRun: (runId, attempt) => adminApiService.checkItemRun(runId, attempt),
             keepDelivered: (runId, eventId, report) => adminApiService.keepItemDelivered(runId, eventId, report),
             report: (runId, report) => adminApiService.reportItemRun(runId, report),
-            keepTold: (runId) => adminApiService.keepItemTold(runId),
+            keepTold: (runId, eventId) => adminApiService.keepItemTold(runId, eventId),
             keepAsked: (runId) => adminApiService.keepItemAsked(runId),
             keepHeldTold: (itemId, waitId) => adminApiService.keepItemHeldTold(itemId, waitId),
         },

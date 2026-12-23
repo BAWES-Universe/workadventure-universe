@@ -134,7 +134,8 @@ export interface BrickRunnerApi {
     /** Null when Orbit did not record it. */
     report(runId: string, report: RunReport): Promise<ReportAnswer | null>;
     /** The person was told about a row of failures (the report said so). Only after it went out. */
-    keepTold(runId: string): Promise<boolean>;
+    /** `eventId` is the message that told them, so their history can say so and open it; none when it could never be said. */
+    keepTold(runId: string, eventId?: string): Promise<boolean>;
     /** The person was asked the goal's question (the report said `askPerson`). Only after it went out. */
     keepAsked?(runId: string): Promise<boolean>;
     /** The person was told their goal or task waits for usage. Only after it went out. */
@@ -702,7 +703,7 @@ export class BrickRunner {
         if (!answer?.tellPerson || !run.matrixUserId) return;
         const spoke = await this.speaker.say(run.brickId, run.matrixUserId, failedText(run, error), transactionIdOfTold(run.runId));
         // Kept as told only after it went out: a tell that did not is asked for again with the next failure
-        if ('eventId' in spoke) await this.api.keepTold(run.runId);
+        if ('eventId' in spoke) await this.api.keepTold(run.runId, spoke.eventId);
     }
 
     /**
@@ -718,7 +719,7 @@ export class BrickRunner {
         }
         const spoke = await this.speaker.say(notice.brickId, notice.matrixUserId, failedText(notice, notice.error), transactionIdOfTold(notice.runId));
         if ('eventId' in spoke) {
-            await this.api.keepTold(notice.runId);
+            await this.api.keepTold(notice.runId, spoke.eventId);
         } else if (spoke.reason !== 'unsure') {
             this.log.warn(`[BrickRunner] Run ${notice.runId} failed and its person cannot be told in chat (${spoke.reason}); kept as told`);
             await this.api.keepTold(notice.runId);
