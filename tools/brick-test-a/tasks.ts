@@ -40,8 +40,16 @@ const end = async (scene: Scene, minutes: number, quietMs?: number) => {
 };
 /** Work on the computer has started, then this long after it. */
 const intoWork = async (scene: Scene, from: number, ms: number) => {
-    const at = await until(() => scene.way.workStarted(from), 8 * MIN);
-    scene.note("work_started", { at: at ? new Date(at).toISOString() : null });
+    let quiet = 0;
+    // Someone who finished without the computer is not waited for: the next message comes a little after the answer
+    const finished = async () => {
+        const last = scene.way.chat.at(-1);
+        quiet = last && last.from === "brick" && last.at >= from && !(await scene.way.busy()) ? quiet + 1 : 0;
+        return quiet >= 20;
+    };
+    const at = await until(async () => (await scene.way.workStarted(from)) ?? ((await finished()) ? -1 : null), 8 * MIN);
+    scene.note("work_started", { at: at && at > 0 ? new Date(at).toISOString() : null });
+    if (at === -1) return;
     await pause(Math.max(0, (at ?? Date.now()) + ms - Date.now()));
 };
 
