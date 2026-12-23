@@ -60,4 +60,24 @@ describe("the warnings waiting on the card", () => {
         vi.advanceTimersByTime(100);
         expect(messages()).toEqual([]);
     });
+
+    it("waits while another card lies over the warning card, then starts its while again", () => {
+        warningMessageStore.addWarningMessage("no access");
+        vi.advanceTimersByTime(ROUTINE_WARNING_MS - 100);
+        warningMessageStore.hold(true);
+        vi.advanceTimersByTime(ROUTINE_WARNING_MS * 3);
+        expect(messages()).toEqual(["no access"]);
+        warningMessageStore.hold(false);
+        vi.advanceTimersByTime(ROUTINE_WARNING_MS - 1);
+        expect(messages()).toEqual(["no access"]);
+        vi.advanceTimersByTime(1);
+        expect(messages()).toEqual([]);
+    });
+
+    it("keeps a routine warning that is said again as one that stays", () => {
+        warningMessageStore.addWarningMessage("no access");
+        warningMessageStore.addWarningMessage("no access", { stays: true });
+        vi.advanceTimersByTime(ROUTINE_WARNING_MS * 3);
+        expect(messages()).toEqual(["no access"]);
+    });
 });

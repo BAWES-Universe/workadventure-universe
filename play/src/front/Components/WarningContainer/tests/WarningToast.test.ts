@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
-import { get } from "svelte/store";
+import { get, type Writable } from "svelte/store";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { tick } from "svelte";
 import WarningToast from "../WarningToast.svelte";
-import { warningMessageStore } from "../../../Stores/ErrorStore";
+import { ROUTINE_WARNING_MS, warningMessageStore } from "../../../Stores/ErrorStore";
 
 // The tests run Svelte's server build; the card needs the browser one.
 // eslint-disable-next-line svelte/no-svelte-internal
@@ -11,13 +11,29 @@ vi.mock("svelte", async () => await import("svelte/internal"));
 
 vi.mock("../../../../i18n/i18n-svelte", async () => (await import("../../Woka/tests/i18nStub")).i18nStub);
 
+const layout = vi.hoisted(() => ({ editing: undefined as unknown, phone: undefined as unknown }));
+vi.mock("../../../Stores/MapEditorStore", async () => {
+    const { writable } = await import("svelte/store");
+    layout.editing = writable(false);
+    return { mapEditorToolbarInUseStore: layout.editing };
+});
+vi.mock("../../../Stores/MobileLayoutStore", async () => {
+    const { writable } = await import("svelte/store");
+    layout.phone = writable(false);
+    return { mobileLayoutStore: layout.phone };
+});
+
 describe("the warning card", () => {
     let component: WarningToast | undefined;
     afterEach(() => {
         component?.$destroy();
         component = undefined;
         for (const warning of get(warningMessageStore)) warningMessageStore.close(warning.id);
+        (layout.editing as Writable<boolean>).set(false);
+        (layout.phone as Writable<boolean>).set(false);
         document.body.innerHTML = "";
+        vi.restoreAllMocks();
+        vi.useRealTimers();
     });
 
     function mount() {
@@ -48,5 +64,41 @@ describe("the warning card", () => {
         await tick();
         expect(part("warning-toast-message")?.textContent).toBe("camera off");
         expect(part("warning-toast-count")).toBeNull();
+    });
+
+    it("moves under the room editor's top bar, over its layer, while editing on a phone", async () => {
+        warningMessageStore.addWarningMessage("change not saved", { stays: true });
+        mount();
+        expect(part("warning-toast")?.classList).not.toContain("warning-toast-editing");
+
+        (layout.editing as Writable<boolean>).set(true);
+        (layout.phone as Writable<boolean>).set(true);
+        await tick();
+        expect(part("warning-toast")?.classList).toContain("warning-toast-editing");
+        expect(part("warning-toast")?.classList).toContain("warning-toast-phone");
+    });
+
+    it("keeps a routine warning while a ring lies over it, and clears it once it can be seen", () => {
+        vi.useFakeTimers();
+        const ring = document.createElement("div");
+        ring.dataset.testid = "ringOverlay";
+        ring.append(document.createElement("section"));
+        document.body.append(ring);
+        // jsdom lays nothing out: every box is in the same place, so the ring lies over the card while it is there
+        vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue({
+            left: 0,
+            top: 0,
+            right: 100,
+            bottom: 50,
+        } as DOMRect);
+        warningMessageStore.addWarningMessage("no access");
+        mount();
+
+        vi.advanceTimersByTime(ROUTINE_WARNING_MS * 3);
+        expect(get(warningMessageStore)).toHaveLength(1);
+
+        ring.remove();
+        vi.advanceTimersByTime(ROUTINE_WARNING_MS + 500);
+        expect(get(warningMessageStore)).toHaveLength(0);
     });
 });

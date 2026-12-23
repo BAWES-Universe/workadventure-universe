@@ -68,12 +68,14 @@ export const ROUTINE_WARNING_MS = 10000;
 
 /**
  * The warnings waiting to be read. One card shows the last of them (game, decision 109). A routine one clears by itself
- * after ROUTINE_WARNING_MS on the card; one marked `stays` (the person has to do something) is there until they close it.
+ * after ROUTINE_WARNING_MS in sight; one marked `stays` (the person has to do something) is there until they close it.
  */
 function createWarningMessageStore() {
     const { subscribe, update } = writable<WarningMessage[]>([]);
 
-    // The countdown runs for the warning on the card only, so none clears while another covers it
+    // The countdown runs for the warning on the card only, and only while the card can be seen, so none clears unread
+    let held = false;
+    let shown: WarningMessage | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let timedId: string | undefined;
 
@@ -82,13 +84,16 @@ function createWarningMessageStore() {
     }
 
     function change(next: (messages: WarningMessage[]) => WarningMessage[]): void {
-        let shown: WarningMessage | undefined;
         update((messages) => {
             const result = next(messages);
             shown = result[result.length - 1];
             return result;
         });
-        const id = shown && !shown.stays ? shown.id : undefined;
+        retime();
+    }
+
+    function retime(): void {
+        const id = !held && shown && !shown.stays ? shown.id : undefined;
         if (id === timedId) return;
         clearTimeout(timer);
         timedId = id;
@@ -98,6 +103,11 @@ function createWarningMessageStore() {
     return {
         subscribe,
         close,
+        /** Another card lies over the warning card: the countdown waits, and starts again once it can be seen. */
+        hold: (value: boolean): void => {
+            held = value;
+            retime();
+        },
         addWarningMessage: (
             e: string | Error,
             options?: {
@@ -112,7 +122,10 @@ function createWarningMessageStore() {
                 const id = options?.id ?? uuid();
                 const same = messages.find((other) => other.message === message || other.id === id);
                 // Said again: the same warning comes back on the card
-                if (same) return [...messages.filter((other) => other !== same), same];
+                if (same) {
+                    const stays = same.stays || options?.stays;
+                    return [...messages.filter((other) => other !== same), { ...same, stays }];
+                }
                 return [...messages, { message, closable: options?.closable ?? true, id, stays: options?.stays }];
             });
         },

@@ -1,15 +1,55 @@
 <script lang="ts">
+    import { onMount } from "svelte";
     import { fly } from "svelte/transition";
     import LL from "../../../i18n/i18n-svelte";
+    import { cameraTilesClearStore } from "../../Stores/CameraTilesClearStore";
     import { warningMessageStore } from "../../Stores/ErrorStore";
+    import { mapEditorToolbarInUseStore } from "../../Stores/MapEditorStore";
+    import { mobileLayoutStore } from "../../Stores/MobileLayoutStore";
     import { IconX } from "@wa-icons";
+
+    // What shares the top of the screen on a higher layer: rings and their lines, received broadcasts, and the Live
+    // pill where it floats over the map.
+    const OVER_THE_CARD =
+        '[data-testid="ringOverlay"] > *, [data-testid="broadcast-inbox"] > *, .fixed[data-testid="broadcast-live-pill"]';
+    const LOOK_EVERY_MS = 400;
+
+    let card: HTMLDivElement | undefined;
 
     $: shown = $warningMessageStore[$warningMessageStore.length - 1];
     $: waiting = $warningMessageStore.length - 1;
+
+    function isCovered(): boolean {
+        if (!card) return false;
+        const mine = card.getBoundingClientRect();
+        return [...document.querySelectorAll(OVER_THE_CARD)].some((element) => {
+            const other = element.getBoundingClientRect();
+            return (
+                other.left < mine.right && other.right > mine.left && other.top < mine.bottom && other.bottom > mine.top
+            );
+        });
+    }
+
+    onMount(() => {
+        const look = () => warningMessageStore.hold(isCovered());
+        const timer = setInterval(look, LOOK_EVERY_MS);
+        return () => {
+            clearInterval(timer);
+            warningMessageStore.hold(false);
+        };
+    });
 </script>
 
 {#if shown}
-    <div class="warning-toast" transition:fly={{ y: -80, duration: 300 }} data-testid="warning-toast">
+    <div
+        bind:this={card}
+        class="warning-toast"
+        class:warning-toast-phone={$mobileLayoutStore}
+        class:warning-toast-editing={$mapEditorToolbarInUseStore}
+        style="--tiles-clear: {$cameraTilesClearStore}px"
+        transition:fly={{ y: -80, duration: 300 }}
+        data-testid="warning-toast"
+    >
         <span class="warning-toast-icon" aria-hidden="true">⚠️</span>
         <div class="warning-toast-message" role="alert" data-testid="warning-toast-message">{shown.message}</div>
         {#if waiting > 0}
@@ -20,7 +60,7 @@
             class="warning-toast-close"
             aria-label={$LL.actionbar.close()}
             data-testid="warning-toast-close"
-            on:click={() => warningMessageStore.close(shown.id)}
+            on:click={() => shown && warningMessageStore.close(shown.id)}
         >
             <IconX font-size="18" aria-hidden="true" />
         </button>

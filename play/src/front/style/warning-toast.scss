@@ -1,7 +1,8 @@
-/* One warning card near the top of the screen: under the notch on a phone, under the action bar on a computer. */
+/* One warning card near the top of the game. On a computer the action bar is above the game, so this is just under it;
+   on a phone the game reaches the top of the screen. Camera tiles along the top push it down (--tiles-clear). */
 .warning-toast {
     position: absolute;
-    top: calc(12px + env(safe-area-inset-top));
+    top: calc(var(--tiles-clear, 0px) + 12px);
     inset-inline: 0;
     z-index: 20;
     margin-inline: auto;
@@ -25,10 +26,19 @@
     pointer-events: auto;
 }
 
-@screen md {
-    .warning-toast {
-        top: 88px;
-    }
+.warning-toast-phone {
+    top: calc(max(var(--tiles-clear, 0px), env(safe-area-inset-top, 0px)) + 12px);
+}
+
+/* "Editing a room" has its pill (Done, Undo, Redo) along the top, in a layer at 100: start below it, over that layer
+   and still under the action bar (301). */
+.warning-toast-editing {
+    top: calc(var(--tiles-clear, 0px) + 68px);
+    z-index: 101;
+}
+
+.warning-toast-phone.warning-toast-editing {
+    top: calc(max(var(--tiles-clear, 0px), env(safe-area-inset-top, 0px)) + 78px);
 }
 
 .warning-toast-icon {
