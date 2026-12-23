@@ -162,6 +162,15 @@ async function proposeSaid(input: Parameters<ToolApprovals['propose']>[0]) {
 }
 
 describe('the card in a bubble', () => {
+    it('asked by holding the button: how it ends is told to that person alone, never said to the bubble', async () => {
+        await proposeSaid(input({ spoken: true, cardOnly: true, alone: true }));
+        await s.approvals.handleTap('b1', SPACE, KHALID, tap('act_1', 1, { action: 'decide', option: 'decline' }));
+        await settle();
+        await settle();
+        expect(s.lines).toEqual([]);
+        expect(s.replies.map((reply) => [reply.person.playerId, reply.text])).toEqual([[7, "Khalid, I didn't send the email."]]);
+    });
+
     it('goes to the person who asked, as the same card, saved for a bubble and never as a direct message', async () => {
         const result = await proposeSaid(input());
         expect(result.kind).toBe('waiting');

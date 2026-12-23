@@ -60,6 +60,8 @@ export interface ConversationState {
     endedByPerson?: boolean;
     /** When the line being answered now reached the bot: a card shown after that was not there when it was written (#1661) */
     heardAt?: number;
+    /** The turn being answered was said by holding the bot's button: theirs to the bot alone */
+    held?: boolean;
 }
 
 /**
@@ -104,6 +106,8 @@ export interface QueuedMessage {
     classification?: string;
     /** Who heard the line when it came (#1993): what its answer's analysis finds is heard by them, however long it waited */
     heard?: ReadonlyArray<Heard | undefined>;
+    /** Said by holding the bot's button: answered on its own turn, to that person alone */
+    held?: boolean;
 }
 
 export interface BehaviorConfig {
@@ -1637,8 +1641,9 @@ export abstract class BaseBehavior {
      * @param message Chat message
      * @param senderId Sender's user ID
      * @param heardAt When the line reached the bot, before its files were read or anything was asked about it
+     * @param held Said by holding the bot's button: to the bot alone, so only that person is answered, whoever else is there
      */
-    onChatMessage(spaceName: string, message: string, senderId: number, url?: string, mediaType?: string, mimeType?: string, galleryUrls?: string[], uploads?: ChatUpload[], heardAt?: number): Promise<void> {
+    onChatMessage(spaceName: string, message: string, senderId: number, url?: string, mediaType?: string, mimeType?: string, galleryUrls?: string[], uploads?: ChatUpload[], heardAt?: number, held?: boolean): Promise<void> {
         // Default: do nothing
         return Promise.resolve();
     }
@@ -1756,6 +1761,7 @@ export abstract class BaseBehavior {
         }
         state.isGenerating = true;
         state.endedByPerson = false;
+        state.held = false;
         // Where the person is now: they may have come back in a new bubble since the conversation began
         state.spaceName = spaceName;
         state.lastMessageTime = Date.now();
@@ -2095,6 +2101,7 @@ export abstract class BaseBehavior {
 
         state.isGenerating = false;
         state.abortController = undefined;
+        this.bot?.heldTurn?.(state.spaceName, senderId, false);
 
         if (!aborted) {
             // Only an answer to the person opens their follow-up window; a greeting or arrival line (the bot speaking
@@ -2133,13 +2140,15 @@ export abstract class BaseBehavior {
         /** When the line reached the bot; a line that waited in line keeps the time it came */
         heardAt = Date.now(),
         /** Who heard the line(s) this answers, for one that waited in line. Left out, it is the line the person just said */
-        answers?: ReadonlyArray<Heard | undefined>
+        answers?: ReadonlyArray<Heard | undefined>,
+        /** Said by holding the bot's button (see onChatMessage) */
+        held = false
     ): Promise<'generated' | 'queued' | 'cancelled'> {
         this.pruneStaleConversations();
         // Taken before anything is awaited: the line was kept just now, and a later one may be kept while this one waits
         const heard = answers ?? [copyHeard(this.conversationMemory?.lastPersonLine?.(botId, senderId)?.heard)];
 
-        const action = await this.handleInterruption(senderId, originalMessage, augmentedMessage, url, mediaType, mimeType, galleryUrls, heardAt, heard);
+        const action = await this.handleInterruption(senderId, originalMessage, augmentedMessage, url, mediaType, mimeType, galleryUrls, heardAt, heard, held);
         if (action === 'queued' || action === 'cancelled') {
             if (action === 'cancelled') {
                 this.bot?.stopTyping(spaceName);
@@ -2156,7 +2165,11 @@ export abstract class BaseBehavior {
 
         this.startGeneration(senderId, spaceName, originalMessage);
         const started = this.activeConversations.get(senderId);
-        if (started) started.heardAt = heardAt;
+        if (started) {
+            started.heardAt = heardAt;
+            started.held = held;
+        }
+        this.bot?.heldTurn?.(spaceName, senderId, held);
         const capturedGen = started?.generation ?? 0;
         // The AbortController for THIS generation — passed to the stream so
         // cancel/update can actually stop the in-flight provider call.
@@ -2230,7 +2243,8 @@ export abstract class BaseBehavior {
         let queued = first;
         if (!first.url) {
             const words = [first];
-            while (state.messageQueue.length > 0 && !state.messageQueue[0].url) words.push(state.messageQueue.shift()!);
+            // A held turn is answered to its person alone, so it is never answered together with a line said to everyone
+            while (state.messageQueue.length > 0 && !state.messageQueue[0].url && !state.messageQueue[0].held === !first.held) words.push(state.messageQueue.shift()!);
             if (words.length > 1) {
                 queued = {
                     ...first,
@@ -2257,7 +2271,8 @@ export abstract class BaseBehavior {
             queued.mimeType,
             queued.galleryUrls,
             queued.timestamp,
-            queued.heard ?? [undefined]
+            queued.heard ?? [undefined],
+            queued.held === true
         );
     }
 
@@ -2274,10 +2289,14 @@ export abstract class BaseBehavior {
         mimeType?: string,
         galleryUrls?: string[],
         heardAt = Date.now(),
-        heard?: ReadonlyArray<Heard | undefined>
+        heard?: ReadonlyArray<Heard | undefined>,
+        held = false
     ): Promise<'queued' | 'cancelled' | 'proceed'> {
         const state = this.activeConversations.get(senderId);
         if (!state || !state.isGenerating) return 'proceed';
+        // While either the answer or the new line is a held turn, nothing about them is said to the bubble: no
+        // acknowledgement and no quick answer. Stopping still works
+        const quiet = held || state.held === true;
 
         // Several people around a voice bot: what a person SAYS while it answers them is kept in line, and never asked about
         // (it costs a call each) nor allowed to cancel or rewrite the answer: the answer may be the one to "stop", and
@@ -2285,7 +2304,7 @@ export abstract class BaseBehavior {
         // so a typed "stop" or "do this instead" still stops or changes the answer
         if (this.bot?.mayEndFollowUp?.(state.spaceName, senderId) && this.bot.saidOutLoud?.(state.spaceName, senderId)) {
             // A full line is dropped without a word: "I'll answer once I've finished" would be spoken to a room that was only talking
-            await this.enqueueMessage(senderId, originalMessage, augmentedMessage, url, mediaType, mimeType, galleryUrls, 'queue', true, heardAt, heard);
+            await this.enqueueMessage(senderId, originalMessage, augmentedMessage, url, mediaType, mimeType, galleryUrls, 'queue', true, heardAt, heard, held);
             return 'queued';
         }
 
@@ -2296,14 +2315,19 @@ export abstract class BaseBehavior {
         try {
             result = await this.classifyInterruption(currentTask, originalMessage, senderId);
         } catch {
-            await this.enqueueMessage(senderId, originalMessage, augmentedMessage, url, mediaType, mimeType, galleryUrls, undefined, false, heardAt, heard);
+            await this.enqueueMessage(senderId, originalMessage, augmentedMessage, url, mediaType, mimeType, galleryUrls, undefined, quiet, heardAt, heard, held);
             return 'queued';
         }
 
         // Guard against the generation advancing during the classifyInterruption await
         const currentState = this.activeConversations.get(senderId);
         if (!currentState || currentState.generation !== interruptedGen) {
-            await this.enqueueMessage(senderId, originalMessage, augmentedMessage, url, mediaType, mimeType, galleryUrls, undefined, false, heardAt, heard);
+            await this.enqueueMessage(senderId, originalMessage, augmentedMessage, url, mediaType, mimeType, galleryUrls, undefined, quiet, heardAt, heard, held);
+            return 'queued';
+        }
+        // Only a stop, or a correction of one held turn by the next, acts on an answer across the two
+        if (quiet && result.action !== 'cancel' && !(result.action === 'update' && held && currentState.held)) {
+            await this.enqueueMessage(senderId, originalMessage, augmentedMessage, url, mediaType, mimeType, galleryUrls, 'queue', true, heardAt, heard, held);
             return 'queued';
         }
 
@@ -2320,7 +2344,7 @@ export abstract class BaseBehavior {
                 currentState.messageQueue = [];
                 currentState.pendingAnswers = [];
                 currentState.pendingUpdateMessage = undefined;
-                if (result.message) {
+                if (result.message && !quiet) {
                     this.sendStatusAck(currentState.spaceName, result.message);
                 }
                 return 'cancelled';
@@ -2339,7 +2363,7 @@ export abstract class BaseBehavior {
                 // response.
                 currentState.pendingAnswers = [];
                 // Store acknowledgment to be sent before new generation starts
-                currentState.pendingUpdateMessage = result.message;
+                currentState.pendingUpdateMessage = quiet ? undefined : result.message;
                 return 'proceed';
             }
             case 'answer': {
@@ -2391,7 +2415,8 @@ export abstract class BaseBehavior {
         classification?: string,
         quiet = false,
         heardAt = Date.now(),
-        heard?: ReadonlyArray<Heard | undefined>
+        heard?: ReadonlyArray<Heard | undefined>,
+        held = false
     ): Promise<void> {
         const state = this.activeConversations.get(senderId);
         if (!state) return;
@@ -2402,7 +2427,7 @@ export abstract class BaseBehavior {
             return;
         }
 
-        state.messageQueue.push({ originalMessage, message, url, mediaType, mimeType, galleryUrls, classification, timestamp: heardAt, heard });
+        state.messageQueue.push({ originalMessage, message, url, mediaType, mimeType, galleryUrls, classification, timestamp: heardAt, heard, ...(held ? { held } : {}) });
     }
 
     /**

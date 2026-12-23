@@ -106,6 +106,7 @@ describe("eventProcessorInit", () => {
                 state: "live",
                 text: "Actually which",
                 reason: "",
+                onlyYou: false,
             },
         };
         const person = spaceUser("room_7", []);
@@ -226,7 +227,7 @@ describe("eventProcessorInit", () => {
     });
 
     describe("voiceHeld", () => {
-        const held = { $case: "voiceHeld" as const, voiceHeld: { audio: new Uint8Array([1, 2, 3]) } };
+        const held = { $case: "voiceHeld" as const, voiceHeld: { audio: new Uint8Array([1, 2, 3]), turnId: "" } };
         const person = spaceUser("room_7", []);
 
         it("goes to a bot, by its tag or its uuid", () => {

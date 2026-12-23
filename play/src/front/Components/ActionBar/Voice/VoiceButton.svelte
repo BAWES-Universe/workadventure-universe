@@ -232,6 +232,7 @@
         !!bot &&
         shown &&
         !!view?.sendHeld &&
+        !view.meeting &&
         !inCall &&
         bot.state === "on" &&
         bot.listeningReason !== "limit" &&

@@ -108,7 +108,7 @@ describe('a voice bot shows a person what it hears, to them only', () => {
                     spaceEvent: {
                         event: {
                             $case: 'botVoiceDraft',
-                            botVoiceDraft: { botId: 'voice-1', botName: 'Nora', turnId: '1-1', state: 'live', text: 'Actually which of them', reason: '' },
+                            botVoiceDraft: { botId: 'voice-1', botName: 'Nora', turnId: '1-1', state: 'live', text: 'Actually which of them', reason: '', onlyYou: false },
                         },
                     },
                 },

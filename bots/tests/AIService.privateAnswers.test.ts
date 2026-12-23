@@ -423,6 +423,16 @@ describe('AIService: private answers in a group (#1993)', () => {
         ]);
     });
 
+    it('answers a held turn as for someone alone with the bot, with others there: built from everything of theirs, sent to them only', async () => {
+        const given = model(['It is at 10.']);
+        const { say, botClient } = await scene();
+        Object.assign(botClient, { answersHeld: (playerId: number) => playerId === KHALID });
+        await say('When is my interview?');
+
+        expect(given[0].system).toContain('Zain');
+        expect(botClient.replyStarts.mock.calls).toEqual([[BUBBLE, KHALID, true]]);
+    });
+
     it('takes other people as being there when it cannot tell who is', async () => {
         const given = model(['Hello.']);
         const { say } = await scene({ unknown: true });

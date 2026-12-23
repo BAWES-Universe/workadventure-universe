@@ -39,9 +39,12 @@
     {#if !live}
         <div class="acts">
             {#if !empty}
-                <button type="button" class="b" data-testid="voiceDraftEdit" on:click={() => onEdit(draft.turnId)}>
-                    {$LL.chat.voiceDraft.edit()}
-                </button>
+                <!-- Not for words said to the bot alone: a line typed in the box goes to everyone -->
+                {#if !draft.onlyYou}
+                    <button type="button" class="b" data-testid="voiceDraftEdit" on:click={() => onEdit(draft.turnId)}>
+                        {$LL.chat.voiceDraft.edit()}
+                    </button>
+                {/if}
                 <button type="button" class="b go" data-testid="voiceDraftSend" on:click={() => onSend(draft.turnId)}>
                     {$LL.chat.voiceDraft.send()}
                 </button>

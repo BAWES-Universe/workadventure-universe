@@ -352,6 +352,8 @@ export class ProximityChatRoom implements ChatRoom {
      * words that did not come through.
      */
     readonly voiceDrafts: Writable<BotVoiceDraft[]> = writable([]);
+    /** Where each voice bot that spoke to this person is in the space, so "Send" on a held draft reaches it. */
+    private readonly voiceDraftBots = new Map<string, string>();
     /**
      * Words for the message box, as Edit puts them: what the person was still saying when they sent a typed line.
      * Never sent by themselves.
@@ -733,7 +735,8 @@ export class ProximityChatRoom implements ChatRoom {
             });
         }
 
-        if (messageType === "proximity") {
+        // Words said to a bot alone by holding its button are not handed to the room's scripts either
+        if (messageType === "proximity" && !spoken?.onlyYou) {
             // Send local message to WorkAdventure scripting API
             try {
                 iframeListener.sendUserInputChat(message, undefined);
@@ -1182,10 +1185,11 @@ export class ProximityChatRoom implements ChatRoom {
 
     /** What the person said, as their own line in the chat: with the mic mark, and the bot and turn named on it. */
     private sendSpokenLine(line: SpokenLine): void {
+        // A held turn is between this person and the bot, which already has it: the line is shown here and sent to nobody
         this.sendMessage(
             line.text,
             "proximity",
-            true,
+            !line.onlyYou,
             undefined,
             undefined,
             undefined,
@@ -1200,7 +1204,19 @@ export class ProximityChatRoom implements ChatRoom {
     sendVoiceDraft(turnId: string): void {
         const change = sendDraft(get(this.voiceDrafts), turnId);
         this.voiceDrafts.set(change.drafts);
-        if (change.send) this.sendSpokenLine(change.send);
+        if (!change.send) return;
+        if (!change.send.onlyYou) {
+            this.sendSpokenLine(change.send);
+            return;
+        }
+        // Held words go to their bot alone: it takes what it heard, and answers with the line to show
+        const bot = this.voiceDraftBots.get(change.send.botId);
+        if (bot) {
+            this._space?.emitPrivateMessage(
+                { $case: "voiceHeld", voiceHeld: { audio: new Uint8Array(), turnId } },
+                bot
+            );
+        }
     }
 
     /** Discard: the words are gone. */
@@ -1220,6 +1236,7 @@ export class ProximityChatRoom implements ChatRoom {
         this.spaceVoiceDraftSubscription?.unsubscribe();
         this.spaceVoiceDoneSubscription?.unsubscribe();
         this.voiceDrafts.set([]);
+        this.voiceDraftBots.clear();
     }
 
     /** The fixed reply limit card, in place of the bot's last one, opening the chat if it is closed. */
@@ -2069,7 +2086,9 @@ export class ProximityChatRoom implements ChatRoom {
             // A bot this person blocked shows nothing, as with its messages
             if (blackListManager.isBlackListed(event.sender.uuid)) return;
             const draft = parseBotVoiceDraft(event.botVoiceDraft, event.botVoiceDraft.botName || event.sender.name);
-            if (draft) this.onVoiceDraft(draft);
+            if (!draft) return;
+            this.voiceDraftBots.set(draft.botId, event.sender.spaceUserId);
+            this.onVoiceDraft(draft);
         });
 
         // A voice bot telling this person it stopped listening to them without its name, because they said they are

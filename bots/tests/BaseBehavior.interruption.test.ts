@@ -15,6 +15,10 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 import { BaseBehavior, BUSY_LINE } from '../behaviors/BaseBehavior';
 import type { BehaviorConfig } from '../behaviors/BaseBehavior';
+import { IdleBehavior } from '../behaviors/IdleBehavior';
+import { PatrolBehavior } from '../behaviors/PatrolBehavior';
+import { SocialBehavior } from '../behaviors/SocialBehavior';
+import { ConversationMemory } from '../memory/ConversationMemory';
 
 class TestableBehavior extends BaseBehavior {
     constructor() {
@@ -546,5 +550,96 @@ describe('BaseBehavior: when an answer is finished (#1220)', () => {
         behavior.testFinishGeneration(7, true);
         expect(finished).toEqual([]);
         expect(behavior.isBusyWith(7)).toBe(false);
+    });
+});
+
+describe('a turn said by holding the button: answered to that person alone', () => {
+    const SPACE = 'bubble';
+    function setup() {
+        const behavior = new TestableBehavior();
+        const bot = { ...createBotMock(), heldTurn: vi.fn(), mayEndFollowUp: vi.fn(() => false), saidOutLoud: vi.fn(() => false) };
+        const ai = createAiMock();
+        behavior.setBot(bot as any);
+        behavior.setServices(ai as any, {} as any);
+        const inner = behavior as any;
+        const answering: (() => void)[] = [];
+        const generate = (held: boolean, text: string) =>
+            inner.safeGenerateResponse(SPACE, 42, text, text, 'bot-1', () => new Promise<void>((done) => answering.push(done)), undefined, undefined, undefined, undefined, Date.now(), undefined, held) as Promise<string>;
+        const published = () => bot.sendStreamMessage.mock.calls.map((call: any[]) => call[4]).filter(Boolean);
+        return { behavior, bot, ai, generate, answering, published };
+    }
+    const started = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+    it('is flagged for the length of its answer', async () => {
+        const t = setup();
+        const done = t.generate(true, 'what is my code');
+        await started();
+        expect(t.bot.heldTurn.mock.calls).toEqual([[SPACE, 42, true]]);
+        t.answering[0]();
+        await done;
+        expect(t.bot.heldTurn.mock.calls.at(-1)).toEqual([SPACE, 42, false]);
+    });
+
+    it.each(['queue', 'answer', 'update'] as const)('is not spoken of in the bubble when a typed line arrives meanwhile (%s): it waits, and nothing is said about it', async (action) => {
+        const t = setup();
+        void t.generate(true, 'what is my code');
+        await started();
+        t.ai.quickClassify.mockResolvedValueOnce({ action, message: 'About your code, one moment' });
+        expect(await t.generate(false, 'and the time?')).toBe('queued');
+        expect(t.published()).toEqual([]);
+        expect(t.behavior.getState(42).pendingAnswers).toEqual([]);
+        expect(t.behavior.getState(42).messageQueue.map((q: any) => [q.originalMessage, q.held === true])).toEqual([['and the time?', false]]);
+    });
+
+    it('waits without a word when it arrives during an answer for everyone, and is answered on its own as held', async () => {
+        const t = setup();
+        void t.generate(false, 'when is the demo?');
+        await started();
+        t.ai.quickClassify.mockResolvedValueOnce({ action: 'answer', message: 'Your code is 4411' });
+        expect(await t.generate(true, 'what is my code')).toBe('queued');
+        t.ai.quickClassify.mockResolvedValueOnce({ action: 'queue', message: 'ok' });
+        await t.generate(false, 'and the time?');
+        const queue = t.behavior.getState(42).messageQueue;
+        expect(queue.map((q: any) => [q.originalMessage, q.held === true])).toEqual([['what is my code', true], ['and the time?', false]]);
+
+        const next = vi.fn(async () => 'generated');
+        (t.behavior as any).safeGenerateResponse = next;
+        t.behavior.getState(42).isGenerating = false;
+        t.behavior.testFlushMessageQueue(42);
+        const args = next.mock.calls[0] as unknown[];
+        expect([args[2], args[12]]).toEqual(['what is my code', true]);
+        expect(t.behavior.getState(42).messageQueue).toHaveLength(1);
+    });
+
+    it('can still be stopped, without a word about it', async () => {
+        const t = setup();
+        void t.generate(true, 'what is my code');
+        await started();
+        t.ai.quickClassify.mockResolvedValueOnce({ action: 'cancel', message: 'Stopping your code' });
+        expect(await t.generate(false, 'stop')).toBe('cancelled');
+        expect(t.published()).toEqual([]);
+    });
+
+    it.each([
+        ['IdleBehavior', () => new IdleBehavior({ type: 'idle' } as never)],
+        ['PatrolBehavior', () => new PatrolBehavior({ type: 'patrol', waypoints: [] } as never)],
+        ['SocialBehavior', () => new SocialBehavior({ type: 'social' } as never)],
+    ])('%s remembers its words as said with nobody else there', async (_name, make) => {
+        const behavior = make() as any;
+        const bot = { ...createBotMock(), heldTurn: vi.fn(), getPlayerInfo: vi.fn(() => ({ name: 'Khalid' })) };
+        const memory = new ConversationMemory();
+        memory.useHeard(() => ({ place: 'nearby', with: ['uuid-sara'] }));
+        behavior.bot = bot;
+        behavior.conversationMemory = memory;
+        behavior.userIdToUuid.set(42, 'uuid-khalid');
+        behavior.activeConversations.set(42, { playerId: 42, spaceName: SPACE, messageQueue: [], pendingAnswers: [], generation: 0, lastMessageTime: Date.now(), startTime: Date.now(), isGenerating: false, currentTask: '' });
+        behavior.generateAIResponseStream = vi.fn(async () => undefined);
+
+        await behavior.onChatMessage(SPACE, 'My code is 4411', 42, undefined, undefined, undefined, undefined, undefined, Date.now(), true);
+        await behavior.onChatMessage(SPACE, 'The demo is on Sunday', 42);
+
+        const lines = memory.getMemory('bot-1', 42)!.conversationHistory;
+        expect(lines.map((line) => line.heard)).toEqual([{ place: 'nearby', with: [] }, { place: 'nearby', with: ['uuid-sara'] }]);
+        expect(bot.heldTurn.mock.calls.filter((call) => call[2])).toHaveLength(1);
     });
 });

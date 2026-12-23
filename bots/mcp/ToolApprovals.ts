@@ -148,6 +148,8 @@ export interface ProposeInput {
     spoken?: boolean;
     /** When it was first asked for. Only a card asked again passes it; absent: now. */
     askedAt?: number;
+    /** In a bubble, asked by holding the Brick's button: every line about the card is for that person alone. */
+    alone?: boolean;
     /** The card is the one before making more than the bot's limit (#1662): its own words, and nothing is remembered from it. */
     batch?: BatchKind;
     /**
@@ -190,6 +192,8 @@ interface Card {
     spoken?: boolean;
     /** See Outcome.askedAt. */
     askedAt?: number;
+    /** See ProposeInput.alone. */
+    alone?: boolean;
     /** The line for how it ended has been said, so no ending is said twice. */
     said?: boolean;
     /** Says "no answer" for a card nobody answered in a bubble. */
@@ -358,6 +362,7 @@ export class ToolApprovals {
                 // Asked for again by voice: what carries on from its tap is taken as said. Never the other way round: a
                 // typed turn that asks again may be the model repeating what was said, which cannot be told apart here
                 if (input.spoken) sameCard.spoken = true;
+                if (input.alone) sameCard.alone = true;
                 // The same call asked twice can get different checks: when this one could not finish its check, the waiting card says so too
                 if (decision.workflowUnchecked && !decision.coversWorkflows && !this.dispatching.has(sameCard.facts.action.id) && sameCard.waiting && !sameCard.closing && !sameCard.facts.lines.some((line) => line.text === WORKFLOW_UNCHECKED_LINE)) {
                     sameCard.facts = { ...sameCard.facts, lines: withWorkflowLine(sameCard.facts.lines, false, true) };
@@ -416,6 +421,7 @@ export class ToolApprovals {
                 nearby,
                 ...(input.ownersCard ? { ownersCard: true } : {}),
                 ...(input.spoken !== undefined ? { spoken: input.spoken } : {}),
+                ...(input.alone ? { alone: true } : {}),
                 // A goal's card is raised by a check, not asked for in the chat: with no time, what carries on from it counts as spoken
                 ...(task ? {} : { askedAt: input.askedAt ?? Date.now() }),
                 ...(input.batch ? { batch: input.batch, lineTitle: cardTitle(toolName, input.toolTitle) } : {}),
@@ -782,6 +788,7 @@ export class ToolApprovals {
             cardOnly: true,
             ...(card.spoken !== undefined ? { spoken: card.spoken } : {}),
             askedAt: card.askedAt ?? 0,
+            ...(card.alone ? { alone: true } : {}),
             ...(card.batch ? { batch: card.batch } : {}),
             ...(taskItemOf(action.conversationKey) ? { task: { itemId: taskItemOf(action.conversationKey)! } } : {}),
             // The card it replaces could show GitHub's card to this person, so the new one can too (a card rebuilt after a restart never can)
@@ -939,9 +946,10 @@ export class ToolApprovals {
         await this.deps.cards.say(botId, roomId, text);
     }
 
-    /** One line everyone in the bubble reads and, from a voice bot, hears. Never throws. */
+    /** One line everyone in the bubble reads and, from a voice bot, hears; for a held turn's card, its person alone. Never throws. */
     private async say(card: Card, line: string): Promise<void> {
         try {
+            if (card.alone) return await this.tell(card.botId, card.roomId, card.person, line);
             await this.deps.nearby?.say(card.botId, card.roomId, line);
         } catch (error) {
             console.warn(`[ToolApprovals] Could not say a line in ${card.roomId}:`, errorText(error));

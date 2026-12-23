@@ -366,7 +366,7 @@ export class IdleBehavior extends BaseBehavior {
         super.onSpaceLeft(spaceName);
     }
 
-    async onChatMessage(spaceName: string, message: string, senderId: number, url?: string, mediaType?: string, mimeType?: string, galleryUrls?: string[], uploads?: ChatUpload[], heardAt = Date.now()): Promise<void> {
+    async onChatMessage(spaceName: string, message: string, senderId: number, url?: string, mediaType?: string, mimeType?: string, galleryUrls?: string[], uploads?: ChatUpload[], heardAt = Date.now(), held = false): Promise<void> {
         if (!this.bot) {
             return;
         }
@@ -391,6 +391,8 @@ export class IdleBehavior extends BaseBehavior {
             keepFiles = files.keep;
             arrived = files.arrived;
         }
+        // Said by holding the bot's button: nobody else heard it, so it is kept as said with nobody else there
+        if (held) arrived = { heard: { place: 'nearby', with: [] } };
 
         // Get user info from bot's player map
         const playerInfo = this.bot.getPlayerInfo(senderId);
@@ -450,7 +452,7 @@ export class IdleBehavior extends BaseBehavior {
         // Interruption-safe generation (handles queue, abort, update, generation tracking)
         await this.safeGenerateResponse(spaceName, senderId, originalUserMessage, message, botId,
             (signal, images) => this.generateAIResponseStream(spaceName, senderId, message, botId, signal, images),
-            url, mediaType, mimeType, galleryUrls, heardAt
+            url, mediaType, mimeType, galleryUrls, heardAt, undefined, held
         );
     }
 

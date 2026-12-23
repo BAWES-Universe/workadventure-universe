@@ -18,6 +18,7 @@ export interface HeldRequest {
 /**
  * `ok`: the whole clip became `text`. Otherwise `text` is what had arrived when it failed, offered back and never sent.
  * `provider`: the hearing took the clip and failed, with its `status` and whether it `rejected` the key.
+ * `sent`: the request left and no answer came (too slow, or the connection dropped), so the provider may have taken the audio.
  */
 export interface HeldAnswer {
     ok: boolean;
@@ -25,7 +26,11 @@ export interface HeldAnswer {
     provider?: boolean;
     status?: number;
     rejected?: boolean;
+    sent?: boolean;
 }
+
+/** Failures that mean the request never reached the worker. */
+const NOT_REACHED = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'EHOSTUNREACH', 'ENETUNREACH', 'UND_ERR_CONNECT_TIMEOUT']);
 
 export function workerHearUrl(bridgeUrl: string): string {
     const url = new URL('hear', bridgeUrl.endsWith('/') ? bridgeUrl : `${bridgeUrl}/`);
@@ -53,7 +58,8 @@ export async function hearAtWorker(hearUrl: string, secret: string | undefined, 
             ...(typeof body.status === 'number' ? { status: body.status } : {}),
             ...(body.rejected === true ? { rejected: true } : {}),
         };
-    } catch {
-        return { ok: false };
+    } catch (error) {
+        const code = (error as { cause?: { code?: unknown } } | undefined)?.cause?.code;
+        return typeof code === 'string' && NOT_REACHED.has(code) ? { ok: false } : { ok: false, sent: true };
     }
 }

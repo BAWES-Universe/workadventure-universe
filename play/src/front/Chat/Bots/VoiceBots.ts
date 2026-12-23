@@ -346,7 +346,7 @@ class VoiceSpaceWatcher {
     private sendHeld(botSpaceUserId: string, audio: Uint8Array): void {
         if (this.destroyed || this.space.destroyed || isCallSpaceName(this.space.getName())) return;
         if (!this.statuses.has(botSpaceUserId)) return;
-        this.space.emitPrivateMessage({ $case: "voiceHeld", voiceHeld: { audio } }, botSpaceUserId);
+        this.space.emitPrivateMessage({ $case: "voiceHeld", voiceHeld: { audio, turnId: "" } }, botSpaceUserId);
     }
 
     private publish(): void {

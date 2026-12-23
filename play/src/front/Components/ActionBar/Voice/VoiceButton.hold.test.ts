@@ -60,6 +60,7 @@ vi.mock("../../../../i18n/i18n-svelte", async () => {
     return { default: readable(walk([])), locale: readable("en-US") };
 });
 
+import { AREA_SPACE_PREFIX } from "../../../../../../libs/shared-utils/src/Space/areaSpaceName";
 import type { SpaceInterface, SpaceUserExtended } from "../../../Space/SpaceInterface";
 import { trackVoiceSpace, voiceChoiceStore } from "../../../Chat/Bots/VoiceBots";
 import VoiceButton from "./VoiceButton.svelte";
@@ -76,7 +77,7 @@ const user = (spaceUserId: string, extra: object = {}) =>
 const nora = user("b1", { uuid: "bot-1", tags: ["bot", "voice-bot"], name: "Nora" });
 const friend = user("friend");
 
-function fakeSpace() {
+function fakeSpace(name = "bubble-1") {
     const users = writable(new Map<string, SpaceUserExtended>([["me", user("me")]]));
     const statuses = new Subject<unknown>();
     const sends = {
@@ -86,7 +87,7 @@ function fakeSpace() {
         stopStreaming: vi.fn(),
     };
     const space = {
-        getName: () => "bubble-1",
+        getName: () => name,
         mySpaceUserId: "me",
         destroyed: false,
         usersStore: users,
@@ -212,6 +213,30 @@ describe("hold to talk", () => {
         document.body.innerHTML = "";
         vi.useRealTimers();
         vi.unstubAllGlobals();
+    });
+
+    it("is not offered in a meeting room, where the Brick never answers", async () => {
+        component?.$destroy();
+        stop?.();
+        document.body.innerHTML = "";
+        t = fakeSpace(`${AREA_SPACE_PREFIX}meeting`);
+        target = document.createElement("div");
+        document.body.appendChild(target);
+        stop = trackVoiceSpace(t.space);
+        component = new VoiceButton({ target });
+        t.join();
+        t.say("on");
+        await settle();
+        t.sends.emitPrivateMessage.mockClear();
+
+        expect(bar()?.textContent ?? "").not.toContain("Hold to talk");
+        pointer("pointerdown");
+        await settle(250);
+        pointer("pointerup");
+        await settle(10);
+
+        expect(getUserMedia).not.toHaveBeenCalled();
+        expect(sentHeld()).toEqual([]);
     });
 
     it("says how, then folds away like the other bars", async () => {

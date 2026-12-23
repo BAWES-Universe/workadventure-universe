@@ -185,6 +185,12 @@ export class VoiceCalls {
     private readonly heldClock = new Map<string, number>();
     /** Turns a clip someone recorded by holding the bot's button into words (see HeldTalk). Not set: holding does nothing. */
     hearClip?: (request: HeldRequest) => Promise<HeldAnswer>;
+    /** Whether this person may talk with the bot here: asked before their held clip is heard. Not set: anyone may. */
+    mayHold?: (spaceName: string, personId: string) => Promise<boolean>;
+    /** A meeting room's space: there the bot only takes part in the audio, so nothing held is heard. */
+    isMeeting?: (spaceName: string) => boolean;
+    /** The words of a held turn, for the bot to answer to that person alone. */
+    onHeldTurn?: (spaceName: string, personId: string, text: string) => void;
     /** Calls whose audio is connected both ways, and the rooms the bot is in: whether anyone can hear it now. */
     private readonly joined = new Map<string, number>();
     /** Who is speaking to the bot right now in each bubble, and when someone last started. */
@@ -368,7 +374,9 @@ export class VoiceCalls {
                 if (this.fromAPerson(event, sender)) this.personChoseMode(event.spaceName, sender!, inner.voiceModeChoice.mode, inner.voiceModeChoice.listen, inner.voiceModeChoice.stopSpeaking);
                 break;
             case 'voiceHeld':
-                if (this.fromAPerson(event, sender)) this.personHeld(event.spaceName, sender!, inner.voiceHeld.audio);
+                if (!this.fromAPerson(event, sender)) break;
+                if (inner.voiceHeld.turnId) void this.personSentHeld(event.spaceName, sender!.spaceUserId, inner.voiceHeld.turnId);
+                else this.personHeld(event.spaceName, sender!, inner.voiceHeld.audio);
                 break;
             case 'livekitInvitationMessage':
                 if (this.fromMyself(event)) this.joinRoom(event.spaceName, inner.livekitInvitationMessage.serverUrl, inner.livekitInvitationMessage.token);
@@ -426,6 +434,7 @@ export class VoiceCalls {
         const clock = Math.max((this.heldClock.get(person.uuid) ?? 0) + ms, now);
         const refused =
             clock > now + HELD_CLOCK_SLACK_MS ||
+            this.isMeeting?.(spaceName) === true ||
             this.crowded(spaceName) ||
             !modeTakesMic(this.chosenModeOf(spaceName, personId)) ||
             this.isHeldBack(spaceName, personId) ||
@@ -451,11 +460,45 @@ export class VoiceCalls {
     }
 
     private notHeard(spaceName: string, personId: string, turnId: string): void {
-        this.draft(spaceName, personId, { turnId, state: 'lost', text: '', reason: 'provider' });
+        this.draft(spaceName, personId, { turnId, state: 'lost', text: '', reason: 'provider', onlyYou: true });
+    }
+
+    /**
+     * Hands the bot the words of a held turn, once: the person is shown their line, which nobody else is sent, and the
+     * bot answers them alone.
+     */
+    private takeHeld(spaceName: string, personId: string, turnId: string): void {
+        const heard = this.spoken.get(spokenKey(spaceName, personId, turnId));
+        if (!heard?.held || heard.used) return;
+        heard.used = true;
+        this.draft(spaceName, personId, { turnId, state: 'final', text: heard.text, onlyYou: true });
+        this.onHeldTurn?.(spaceName, personId, heard.text);
+    }
+
+    /** "Send" on words a held turn offered back: they are taken as they were heard, if this person may still ask. */
+    private async personSentHeld(spaceName: string, personId: string, turnId: string): Promise<void> {
+        if (turnId.length > MAX_ID_CHARS || !this.roster.get(spaceName)?.has(personId)) {
+            this.stats.rejectedFromGame++;
+            return;
+        }
+        try {
+            if (!this.spoken.get(spokenKey(spaceName, personId, turnId))?.held || (this.mayHold && !(await this.mayHold(spaceName, personId)))) {
+                this.notHeard(spaceName, personId, turnId);
+                return;
+            }
+            this.takeHeld(spaceName, personId, turnId);
+        } catch {
+            this.notHeard(spaceName, personId, turnId);
+        }
     }
 
     private async hearHeld(spaceName: string, personId: string, turnId: string, audio: Uint8Array): Promise<void> {
         const settings = this.settings!;
+        // Before anything is heard: hearing costs money, and it is only for people who may talk with the bot
+        if (this.mayHold && !(await this.mayHold(spaceName, personId))) {
+            this.notHeard(spaceName, personId, turnId);
+            return;
+        }
         const active = await settings.active();
         const setup = 'reason' in active ? null : await settings.sessionSettings(active);
         if ('reason' in active || !setup) {
@@ -470,7 +513,7 @@ export class VoiceCalls {
         const answer = await this.hearClip!({ recognition: names.length ? { ...setup.recognition, terms: names } : setup.recognition, audio: clip });
         const { providerId, owner } = active.providers.recognition;
         // The hearing took this audio whatever came of the words: it is booked as a stretch of speech is
-        if (answer.ok || answer.provider) {
+        if (answer.ok || answer.provider || answer.sent) {
             const player = this.playerIdOf?.(personId) ?? 0;
             if (player) this.noteWho(player);
             this.meter?.add({ part: 'hearing', key: turnId, ms: clip.length / HELD_BYTES_PER_MS, who: player ? this.talkerFor(player) : null, owner });
@@ -486,7 +529,7 @@ export class VoiceCalls {
         const text = (answer.text ?? '').trim();
         if (answer.ok && !text) {
             if (this.inGroup(spaceName)) this.listening?.add(clip.length / HELD_BYTES_PER_MS);
-            this.draft(spaceName, personId, { turnId, state: 'cleared', text: '' });
+            this.draft(spaceName, personId, { turnId, state: 'cleared', text: '', onlyYou: true });
             return;
         }
         if (!text) {
@@ -495,13 +538,8 @@ export class VoiceCalls {
         }
         this.onActivity?.(spaceName);
         this.remember(spaceName, personId, turnId, text, true);
-        if (answer.ok && !capped) this.draft(spaceName, personId, { turnId, state: 'final', text });
-        else this.draft(spaceName, personId, { turnId, state: 'lost', text, reason: capped ? 'cap' : 'provider' });
-    }
-
-    /** Whether this spoken turn is one the person said by holding the bot's button: said to the bot, whoever else is there. */
-    saidByHolding(spaceName: string, personId: string, turnId: string): boolean {
-        return this.spoken.get(spokenKey(spaceName, personId, turnId))?.held === true;
+        if (answer.ok && !capped) this.takeHeld(spaceName, personId, turnId);
+        else this.draft(spaceName, personId, { turnId, state: 'lost', text, reason: capped ? 'cap' : 'provider', onlyYou: true });
     }
 
     private start(spaceName: string, person: SpaceUser): void {

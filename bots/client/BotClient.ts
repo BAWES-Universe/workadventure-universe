@@ -546,7 +546,7 @@ export class BotClient {
     }
 
     /** Orbit's answer for this person, with the owner's line said once per visit when it is a no. */
-    private async chatAllowed(gate: BotAccessGate, spaceName: string, personId: number): Promise<boolean> {
+    private async chatAllowed(gate: BotAccessGate, spaceName: string, personId: number, only?: number): Promise<boolean> {
         const verdict = await this.chatVerdict(gate, this.behavior!.getPersonForAccess(personId));
         if (verdict.kind === 'allowed') {
             this.toldNoChat.delete(personId);
@@ -557,8 +557,54 @@ export class BotClient {
             if (toldAt !== undefined && Date.now() - toldAt < BotClient.TOLD_NO_CHAT_FOR_MS) return false;
             this.toldNoChat.set(personId, Date.now());
         }
-        this.sendChatMessage(spaceName, verdict.line);
+        if (only === undefined) this.sendChatMessage(spaceName, verdict.line);
+        else this.sendChatMessage(spaceName, verdict.line, only);
         return false;
+    }
+
+    /**
+     * Whether this person may talk with the bot by holding its button: the same answer as for their chat line, asked
+     * before the clip is heard. A refusal is said to them alone, as nobody else knows they held it.
+     */
+    private async mayHold(spaceName: string, playerId: number): Promise<boolean> {
+        if (!playerId || this.isMeetingSpace(spaceName) || isCallSpaceName(spaceName)) return false;
+        if (!this.accessGate || !this.behavior) return true;
+        return this.chatAllowed(this.accessGate, spaceName, playerId, playerId);
+    }
+
+    /** What a person said by holding the bot's button, heard and allowed: theirs to the bot alone, and answered to them alone. */
+    private takeHeldTurn(spaceName: string, playerId: number, text: string): void {
+        if (!this.behavior || !playerId) return;
+        this.heldLast.add(playerId);
+        this.attention.addressed(spaceName, playerId);
+        this.noteSpoken(spaceName, playerId);
+        this.behavior.onChatMessage(spaceName, text, playerId, undefined, undefined, undefined, undefined, undefined, Date.now(), true).catch((error) => {
+            // What went wrong while answering, not its words: an error message can quote what was said (#1841)
+            console.error(`[Bot ${this.config.botId}] onChatMessage error for a held turn: ${error?.name ?? 'Error'}`);
+            Sentry.captureException(sanitizedError(error, `onChatMessage failed for a held turn (${error?.name ?? 'Error'})`));
+        });
+    }
+
+    /** People (player ids) whose last line to the bot was held: what carries on from it (a card pick) stays theirs. */
+    private readonly heldLast = new Set<number>();
+    /** People whose held turn is being answered now. */
+    private readonly heldTurns = new Set<number>();
+
+    /**
+     * Whether the turn now being answered for this person is one they held the button for: it is answered to them alone,
+     * and it counts as said out loud. Told at the start and the end of each turn.
+     */
+    heldTurn(spaceName: string, playerId: number, held: boolean): void {
+        if (!held) {
+            this.heldTurns.delete(playerId);
+            return;
+        }
+        this.heldTurns.add(playerId);
+        this.replyStarts(spaceName, playerId, true);
+    }
+
+    answersHeld(playerId: number): boolean {
+        return this.heldTurns.has(playerId);
     }
 
     /** Orbit's answer to "may this person chat with the bot?". A failed check never lets anyone through. */
@@ -2718,7 +2764,11 @@ export class BotClient {
         // The owner may have limited who can chat with the bot since the card was shown: a tap is held to it like a message
         if (this.isMeetingSpace(spaceName)) return false;
         if (this.accessGate && !(await this.chatAllowed(this.accessGate, spaceName, playerId))) return false;
-        this.behavior.onChatMessage(spaceName, text, playerId).catch((error) => {
+        // A pick on a card that followed a held turn is answered to them alone, as that turn was
+        const carryOn = this.heldLast.has(playerId)
+            ? this.behavior.onChatMessage(spaceName, text, playerId, undefined, undefined, undefined, undefined, undefined, undefined, true)
+            : this.behavior.onChatMessage(spaceName, text, playerId);
+        carryOn.catch((error) => {
             // What went wrong while answering, not its words: an error message can quote what was said (#1841)
             console.error(`[Bot ${this.config.botId}] onChatMessage error for a card answer: ${error?.name ?? 'Error'}`);
             Sentry.captureException(sanitizedError(error, `onChatMessage failed for a card answer (${error?.name ?? 'Error'})`));
@@ -3171,6 +3221,7 @@ export class BotClient {
                             state: draft.state,
                             text: draft.text,
                             reason: draft.reason ?? '',
+                            onlyYou: draft.onlyYou === true,
                         },
                     }),
                 sendStatus: (spaceName, receiverUserId, status, left, listen) =>
@@ -3246,6 +3297,9 @@ export class BotClient {
         // With others in the bubble, a spoken turn is the bot's only when it was said to the bot (#1220)
         this.voice.hears = (spaceName, personId, text) => this.attention.hears(spaceName, BotClient.playerIdOf(personId), text);
         this.voice.playerIdOf = (personId) => BotClient.playerIdOf(personId);
+        this.voice.isMeeting = (spaceName) => this.isMeetingSpace(spaceName);
+        this.voice.mayHold = (spaceName, personId) => this.mayHold(spaceName, BotClient.playerIdOf(personId));
+        this.voice.onHeldTurn = (spaceName, personId, text) => this.takeHeldTurn(spaceName, BotClient.playerIdOf(personId), text);
         this.voice.onAudience = (spaceName) => this.speech?.audience(spaceName);
         // What live calls use (the audio heard, the seconds spoken) is booked in Orbit, against the person and whoever paid (0.5.0 spend caps)
         if (adminApiService.isConfigured() && process.env.BOT_SERVICE_TOKEN) {
@@ -4156,14 +4210,10 @@ export class BotClient {
                         // A line made from what someone said to a voice bot is for that bot alone: any other bot in
                         // the bubble (text-only, or another voice bot) shows it but does not take it for a new
                         // request, and the bot it is for answers it once, however many times it arrives
-                        let held = false;
                         if (spaceMessage.spoken) {
                             if (spaceMessage.spoken.botId !== this.config.botId) break;
                             const taken = this.voice?.acceptSpoken(spaceName, senderUserId, spaceMessage.spoken.turnId, spaceMessage.message);
                             if (taken === 'duplicate') break;
-                            // Said by holding this bot's button: said to it, whoever else is in the bubble
-                            held = taken === 'new' && this.voice?.saidByHolding(spaceName, senderUserId, spaceMessage.spoken.turnId) === true;
-                            if (held) this.attention.addressed(spaceName, senderId);
                         } else {
                             // Typed: whatever was said out loud before is not what this answers (#1661)
                             this.lastSpoken.delete(`${spaceName}|${senderId}`);
@@ -4173,13 +4223,15 @@ export class BotClient {
                         // A voice note is for the bot only when it was sent to it (alone with it, or as a reply to its message): only then
                         // is its clip ever sent to a hearing provider. A follow-up window alone never is (the note is then read as before).
                         const noteForBot = await this.noteIsForMe(spaceName, senderId, spaceMessage);
-                        if (!noteForBot && !held && !this.attention.hears(spaceName, senderId, spaceMessage.message)) {
+                        if (!noteForBot && !this.attention.hears(spaceName, senderId, spaceMessage.message)) {
                             break;
                         }
                         // Before anything is done with the message (links looked up, files read, the AI asked)
                         if (!(await this.mayChat(spaceName, senderId, message, senderUserId))) {
                             break;
                         }
+                        // A line for the chat: what follows is no longer about a held turn
+                        this.heldLast.delete(senderId);
                         // Heard once, here; the people who got the note see what was heard under it
                         let lineText = spaceMessage.message;
                         if (noteForBot) {

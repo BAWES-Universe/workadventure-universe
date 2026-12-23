@@ -1546,6 +1546,7 @@ message PrivateSpaceEvent {
  */
 message VoiceHeldMessage {
   bytes audio = 1;       // 16 kHz mono, G.711 mu-law
+  string turnId = 2;     // "Send" on words that were offered back: the bot takes what it heard for this turn; no audio
 }
 
 /**
@@ -1599,6 +1600,7 @@ message BotVoiceDraftMessage {
   string state = 4;     // "live" (words so far) | "final" (finished: the person's game sends it) | "lost" (words that didn't come through) | "cleared"
   string text = 5;
   string reason = 6;    // "lost" only: "cap" | "gap" | "path" | "stopped" | "provider"
+  bool onlyYou = 7;     // said to this bot alone by holding its button: the line is shown to this person only and sent to nobody
 }
 
 /**

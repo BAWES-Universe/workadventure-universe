@@ -6,6 +6,7 @@ import type { SpaceInterface, SpaceUserExtended } from "../../../../Space/SpaceI
 import type { SpaceRegistryInterface } from "../../../../Space/SpaceRegistry/SpaceRegistryInterface";
 import type { RemotePlayersRepository } from "../../../../Phaser/Game/RemotePlayersRepository";
 import { blackListManager } from "../../../../WebRtc/BlackListManager";
+import { iframeListener } from "../../../../Api/IframeListener";
 
 // The front reads its configuration from window.env at import time.
 vi.hoisted(() => {
@@ -37,7 +38,7 @@ vi.mock("../../../../Api/IframeListener", () => {
             startListeningToStreamInBubbleStream: { subscribe: () => ({ unsubscribe: () => undefined }) },
             stopListeningToStreamInBubbleStream: { subscribe: () => ({ unsubscribe: () => undefined }) },
             sendLeaveProximityMeetingEvent: () => undefined,
-            sendUserInputChat: () => undefined,
+            sendUserInputChat: vi.fn(),
         },
     };
 });
@@ -79,6 +80,7 @@ function createFakeSpace() {
         observePublicEvent: (name: string) => eventSubject(name).asObservable(),
         observePrivateEvent: (name: string) => eventSubject(name).asObservable(),
         emitPublicMessage: vi.fn(),
+        emitPrivateMessage: vi.fn(),
         getName: () => "bubble",
     };
     const emit = (name: string, event: PublicEvent) => eventSubject(name).next(event);
@@ -210,6 +212,43 @@ describe("ProximityChatRoom: what a voice bot hears this person say (#1664)", ()
         expect(room.editVoiceDraft("1-2")).toBe("three four");
         expect(drafts()).toEqual([]);
         expect(sent()).toEqual([]);
+    });
+
+    /** An event about words said to the Brick alone, by holding its button. */
+    const held = (state: string, text: string, turnId = "held-1") => {
+        const event = hears(state, text, turnId);
+        return { ...event, botVoiceDraft: { ...event.botVoiceDraft, onlyYou: true } };
+    };
+    const toBot = () => fake.space.emitPrivateMessage.mock.calls;
+
+    const toScripts = vi.spyOn(iframeListener, "sendUserInputChat");
+
+    it("shows a held turn as their line and sends it to nobody, not even the room's scripts", () => {
+        toScripts.mockClear();
+        emit(held("final", "what is my code"));
+        expect(lines().map((line) => [get(line.content).body, line.spoken, line.isMyMessage])).toEqual([
+            ["what is my code", true, true],
+        ]);
+        expect(sent()).toEqual([]);
+        expect(fake.space.emitPublicMessage).not.toHaveBeenCalled();
+        expect(toScripts).not.toHaveBeenCalled();
+    });
+
+    it("sends held words that were offered back to the Brick alone, and cannot put them in the message box", () => {
+        emit(held("lost", "what is my"));
+        expect(room.editVoiceDraft("held-1")).toBeUndefined();
+        expect(drafts()).toHaveLength(1);
+
+        room.sendVoiceDraft("held-1");
+        expect(toBot()).toEqual([
+            [{ $case: "voiceHeld", voiceHeld: { audio: new Uint8Array(), turnId: "held-1" } }, "room_9"],
+        ]);
+        expect(fake.space.emitPublicMessage).not.toHaveBeenCalled();
+        // The line appears once the Brick says it has taken it
+        expect(lines()).toEqual([]);
+        emit(held("final", "what is my"));
+        expect(lines().map((line) => get(line.content).body)).toEqual(["what is my"]);
+        expect(fake.space.emitPublicMessage).not.toHaveBeenCalled();
     });
 
     it("clears a draft the bot says there is nothing to keep of", () => {

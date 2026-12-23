@@ -746,7 +746,7 @@ export class SocialBehavior extends BaseBehavior {
         this.botInitiatedPlayers.clear();
     }
 
-    async onChatMessage(spaceName: string, message: string, senderId: number, url?: string, mediaType?: string, mimeType?: string, galleryUrls?: string[], uploads?: ChatUpload[], heardAt = Date.now()): Promise<void> {
+    async onChatMessage(spaceName: string, message: string, senderId: number, url?: string, mediaType?: string, mimeType?: string, galleryUrls?: string[], uploads?: ChatUpload[], heardAt = Date.now(), held = false): Promise<void> {
         if (!this.bot) {
             console.warn(`[SocialBehavior] onChatMessage: bot is null`);
             return;
@@ -774,6 +774,8 @@ export class SocialBehavior extends BaseBehavior {
             keepFiles = files.keep;
             arrived = files.arrived;
         }
+        // Said by holding the bot's button: nobody else heard it, so it is kept as said with nobody else there
+        if (held) arrived = { heard: { place: 'nearby', with: [] } };
 
         let conversation = this.activeConversations.get(senderId);
         
@@ -851,7 +853,7 @@ export class SocialBehavior extends BaseBehavior {
         // Interruption-safe generation (handles queue, abort, update, generation tracking)
         await this.safeGenerateResponse(spaceName, senderId, originalUserMessage, message, botId,
             (signal, images) => this.generateAIResponseStream(spaceName, senderId, message, botId, signal, images),
-            url, mediaType, mimeType, galleryUrls, heardAt
+            url, mediaType, mimeType, galleryUrls, heardAt, undefined, held
         );
     }
 

@@ -25,6 +25,8 @@ export interface BotVoiceDraft {
     turnId: string;
     state: VoiceDraftState;
     text: string;
+    /** Said to the bot alone by holding its button: its line is this person's to see only. */
+    onlyYou?: true;
 }
 
 /** A line for the person's own game to send as theirs, with the bot and the turn it was spoken to. */
@@ -32,12 +34,13 @@ export interface SpokenLine {
     botId: string;
     turnId: string;
     text: string;
+    onlyYou?: true;
 }
 
 export type VoiceDraftEvent =
-    | { kind: "live"; botId: string; botName: string; turnId: string; text: string }
-    | { kind: "final"; botId: string; botName: string; turnId: string; text: string }
-    | { kind: "lost"; botId: string; botName: string; turnId: string; text: string }
+    | { kind: "live"; botId: string; botName: string; turnId: string; text: string; onlyYou?: true }
+    | { kind: "final"; botId: string; botName: string; turnId: string; text: string; onlyYou?: true }
+    | { kind: "lost"; botId: string; botName: string; turnId: string; text: string; onlyYou?: true }
     | { kind: "cleared"; botId: string; botName: string; turnId: string };
 
 /** Drafts shown at once: a person is never more than a stretch or two behind, so more is a bot gone wrong. */
@@ -51,14 +54,23 @@ const STATES = ["live", "final", "lost", "cleared"] as const;
 /** What a bot's event says, or undefined when any part of it is missing or not one we know. */
 export function parseBotVoiceDraft(value: unknown, botName: string): VoiceDraftEvent | undefined {
     if (!value || typeof value !== "object") return undefined;
-    const { botId, turnId, state, text } = value as Partial<Record<"botId" | "turnId" | "state" | "text", unknown>>;
+    const { botId, turnId, state, text, onlyYou } = value as Partial<
+        Record<"botId" | "turnId" | "state" | "text" | "onlyYou", unknown>
+    >;
     if (typeof botId !== "string" || botId === "" || botId.length > ID_MAX) return undefined;
     if (typeof turnId !== "string" || turnId === "" || turnId.length > ID_MAX) return undefined;
     if (!STATES.includes(state as (typeof STATES)[number])) return undefined;
     const name = botName.trim().slice(0, NAME_MAX);
     if (state === "cleared") return { kind: "cleared", botId, botName: name, turnId };
     if (typeof text !== "string" || text.length > TEXT_MAX) return undefined;
-    return { kind: state as "live" | "final" | "lost", botId, botName: name, turnId, text };
+    return {
+        kind: state as "live" | "final" | "lost",
+        botId,
+        botName: name,
+        turnId,
+        text,
+        ...(onlyYou === true ? { onlyYou } : {}),
+    };
 }
 
 export interface DraftChange {
@@ -73,10 +85,27 @@ const same = (draft: BotVoiceDraft, event: { botId: string; turnId: string }): b
     draft.botId === event.botId && draft.turnId === event.turnId;
 
 function draftOf(
-    event: { botId: string; botName: string; turnId: string; text: string },
+    event: { botId: string; botName: string; turnId: string; text: string; onlyYou?: true },
     state: VoiceDraftState
 ): BotVoiceDraft {
-    return { botId: event.botId, botName: event.botName, turnId: event.turnId, state, text: event.text };
+    return {
+        botId: event.botId,
+        botName: event.botName,
+        turnId: event.turnId,
+        state,
+        text: event.text,
+        ...(event.onlyYou ? { onlyYou: event.onlyYou } : {}),
+    };
+}
+
+/** The line a draft's words make, private when the draft is. */
+function lineOf(from: { botId: string; turnId: string; text: string; onlyYou?: true }): SpokenLine {
+    return {
+        botId: from.botId,
+        turnId: from.turnId,
+        text: from.text,
+        ...(from.onlyYou ? { onlyYou: from.onlyYou } : {}),
+    };
 }
 
 function capped(drafts: BotVoiceDraft[]): BotVoiceDraft[] {
@@ -99,10 +128,7 @@ export function applyDraftEvent(drafts: BotVoiceDraft[], event: VoiceDraftEvent)
             if (known?.state === "lost") return { drafts };
             // Nothing was heard: the draft goes, and no empty line is sent as the person's own
             if (event.text.trim() === "") return { drafts: drafts.filter((draft) => draft !== known) };
-            return {
-                drafts: drafts.filter((draft) => draft !== known),
-                send: { botId: event.botId, turnId: event.turnId, text: event.text },
-            };
+            return { drafts: drafts.filter((draft) => draft !== known), send: lineOf(event) };
         case "lost":
             if (known?.state === "held") return held(drafts, known, event.text);
             if (known)
@@ -139,10 +165,7 @@ export function cardToShow(drafts: BotVoiceDraft[]): BotVoiceDraft | undefined {
 export function sendDraft(drafts: BotVoiceDraft[], turnId: string): DraftChange {
     const draft = drafts.find((d) => d.turnId === turnId && d.state === "lost");
     if (!draft || draft.text.trim() === "") return { drafts };
-    return {
-        drafts: drafts.filter((d) => d !== draft),
-        send: { botId: draft.botId, turnId: draft.turnId, text: draft.text },
-    };
+    return { drafts: drafts.filter((d) => d !== draft), send: lineOf(draft) };
 }
 
 /** Discard: the words are gone. A stretch still being heard (live) is not discarded from here. */
@@ -152,7 +175,8 @@ export function discardDraft(drafts: BotVoiceDraft[], turnId: string): BotVoiceD
 
 /** Edit: the words go to the message box to be changed and sent as typed. Returns the words, and the drafts without them. */
 export function editDraft(drafts: BotVoiceDraft[], turnId: string): { drafts: BotVoiceDraft[]; text?: string } {
-    const draft = drafts.find((d) => d.turnId === turnId && d.state === "lost");
+    // Words said to a bot alone are not put in the message box: what is typed there goes to everyone
+    const draft = drafts.find((d) => d.turnId === turnId && d.state === "lost" && !d.onlyYou);
     if (!draft) return { drafts };
     return { drafts: drafts.filter((d) => d !== draft), text: draft.text };
 }

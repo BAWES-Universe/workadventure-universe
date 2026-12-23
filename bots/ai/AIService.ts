@@ -981,9 +981,11 @@ export class AIService {
         return `guest:${this.chatCallFor(botId, playerId, botClient, spaceName)?.person.identifier || (playerUuid && !playerUuid.startsWith('temp-') ? playerUuid : playerId)}`;
     }
 
-    /** Whether the words of this turn were said out loud in a call (game #2004): only a direct message can carry them. */
+    /** Whether the words of this turn were said out loud: in a call (game #2004, a direct message) or by holding the button. */
     private saidOutLoud(botId: string | undefined, playerId: number | undefined, botClient?: BotClient): boolean {
-        return !botClient && !!botId && playerId !== undefined && this.conversationMemory?.getMemory(botId, playerId)?.dmSpoken === true;
+        // In nearby chat: a turn said by holding the bot's button
+        if (botClient) return playerId !== undefined && botClient.answersHeld?.(playerId) === true;
+        return !!botId && playerId !== undefined && this.conversationMemory?.getMemory(botId, playerId)?.dmSpoken === true;
     }
 
     private gateCallFor(botId: string, toolName: string, entry: ToolServerEntry, person: BotAccessPerson, botClient?: BotClient, args?: unknown, spoken = false): GateCall {
@@ -1506,7 +1508,8 @@ export class AIService {
         // Who else reads this reply (#1993). With other people in the bubble or meeting room it is built again from only
         // what all of them were there for, whatever the caller passed: nothing private is put in front of the model, so
         // there is nothing in the reply to keep secret.
-        const others = hearing && channel === 'world' && playerId !== undefined ? this.othersReading(playerId, hearing.spaceName, hearing.botClient) : undefined;
+        // A held turn is answered to its person alone, so it is built as for someone alone with the bot
+        const others = hearing && channel === 'world' && playerId !== undefined && !hearing.botClient.answersHeld?.(playerId) ? this.othersReading(playerId, hearing.spaceName, hearing.botClient) : undefined;
         const context = others ? this.conversationMemory.getConversationContext(botId, playerId, others) : conversationContext;
         // The same answer decides who is sent the reply: written for someone alone with the bot, it reaches nobody who
         // walks up while it is being written
@@ -7319,6 +7322,8 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
             ownersCard: true,
             // Said out loud: always a card to tap, also where an "allow more" would have covered it
             ...(this.saidOutLoud(botId, playerId, botClient) ? { cardOnly: true, spoken: true } : { spoken: false }),
+            // Asked by holding the button: how the card ends is for that person alone
+            ...(playerId !== undefined && botClient?.answersHeld?.(playerId) ? { alone: true } : {}),
         });
         if (proposed.kind === 'run') return { kind: 'run' };
         // The line everyone in the bubble reads travels with the result: it is the bot's whole reply (see the follow-up)

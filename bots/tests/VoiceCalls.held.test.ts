@@ -49,6 +49,14 @@ const held = (bytes: number, sender: { spaceUserId?: string; tags?: string[] } =
         spaceEvent: { event: { $case: 'voiceHeld', voiceHeld: { audio: new Uint8Array(bytes).fill(1) } } },
     } as unknown as PrivateEventPusherToFront);
 
+const sendHeldTurn = (turnId: string, from = 'room_7') =>
+    ({
+        spaceName: SPACE,
+        receiverUserId: BOT,
+        sender: { spaceUserId: from, uuid: `uuid-${from}`, tags: [], name: 'p' },
+        spaceEvent: { event: { $case: 'voiceHeld', voiceHeld: { audio: new Uint8Array(), turnId } } },
+    } as unknown as PrivateEventPusherToFront);
+
 const person = (id: string) => ({ spaceUserId: id, uuid: `uuid-${id}`, tags: [], name: id } as never);
 
 function setup(options: { answer?: HeldAnswer; turnSeconds?: number; group?: boolean } = {}) {
@@ -70,11 +78,13 @@ function setup(options: { answer?: HeldAnswer; turnSeconds?: number; group?: boo
     calls.hears = vi.fn(() => false);
     const hearClip = vi.fn(async (_request: HeldRequest): Promise<HeldAnswer> => options.answer ?? { ok: true, text: 'open the door' });
     calls.hearClip = hearClip;
+    const taken = vi.fn();
+    calls.onHeldTurn = taken;
     const meter = { add: vi.fn() };
     calls.meter = meter as never;
     calls.spaceUserJoined(SPACE, person('room_7'));
     if (options.group) calls.spaceUserJoined(SPACE, person('room_8'));
-    return { calls, sent, drafts, signals, statuses, settings, hearClip, meter };
+    return { calls, sent, drafts, signals, statuses, settings, hearClip, meter, taken };
 }
 
 const settled = () => new Promise((resolve) => setTimeout(resolve, 10));
@@ -91,17 +101,68 @@ describe('a held clip', () => {
         expect(s.sent.length).toBe(before.sent);
         expect(s.signals).toEqual([]);
         expect(s.statuses.length).toBe(before.statuses);
-        expect(s.drafts).toEqual([['room_7', { turnId: expect.stringMatching(/^held-/), state: 'final', text: 'open the door' }]]);
+        expect(s.drafts).toEqual([['room_7', { turnId: expect.stringMatching(/^held-/), state: 'final', text: 'open the door', onlyYou: true }]]);
+        // The bot takes the turn itself: the words never go round as a chat line
+        expect(s.taken.mock.calls).toEqual([[SPACE, 'room_7', 'open the door']]);
         // The hold is the ask: neither the group's keep-listening gate nor the name is needed
         expect(s.calls.hears).not.toHaveBeenCalled();
         expect(s.meter.add).toHaveBeenCalledWith(expect.objectContaining({ part: 'hearing', ms: 2000, owner: true }));
         expect(s.settings.report).toHaveBeenCalledWith('ears', 'recognition', { ok: true });
-        // And it is a spoken turn like any other: taken once, only with the words the bot heard
+        // And it is used up: a chat line or a "Send" that names it again is not a second request
         const turnId = s.drafts[0][1].turnId;
-        expect(s.calls.saidByHolding(SPACE, 'room_7', turnId)).toBe(true);
-        expect(s.calls.acceptSpoken(SPACE, 'room_7', turnId, 'open the door')).toBe('new');
         expect(s.calls.acceptSpoken(SPACE, 'room_7', turnId, 'open the door')).toBe('duplicate');
-        expect(s.calls.saidByHolding(SPACE, 'room_8', turnId)).toBe(false);
+        s.calls.handlePrivateEvent(sendHeldTurn(turnId));
+        await settled();
+        expect(s.taken).toHaveBeenCalledTimes(1);
+        expect(s.drafts).toHaveLength(1);
+    });
+
+    it('is not taken by the bot when the words did not all come through, until that person sends them, and then once', async () => {
+        const s = setup({ turnSeconds: 1, group: true });
+        s.calls.handlePrivateEvent(held(3 * SECOND));
+        await settled();
+        expect(s.taken).not.toHaveBeenCalled();
+        const turnId = s.drafts[0][1].turnId;
+        // Someone else cannot send it for them
+        s.calls.handlePrivateEvent(sendHeldTurn(turnId, 'room_8'));
+        await settled();
+        expect(s.taken).not.toHaveBeenCalled();
+        s.calls.handlePrivateEvent(sendHeldTurn(turnId));
+        s.calls.handlePrivateEvent(sendHeldTurn(turnId));
+        await settled();
+        expect(s.taken.mock.calls).toEqual([[SPACE, 'room_7', 'open the door']]);
+        expect(s.drafts.filter(([to]) => to === 'room_7').map(([, d]) => [d.state, d.text, d.onlyYou])).toEqual([
+            ['lost', 'open the door', true],
+            ['final', 'open the door', true],
+        ]);
+        expect(s.hearClip).toHaveBeenCalledTimes(1);
+    });
+
+    it('is not heard, and costs nothing, from someone who may not talk with the bot', async () => {
+        const s = setup();
+        s.calls.mayHold = vi.fn(async () => false);
+        s.calls.handlePrivateEvent(held(SECOND));
+        await settled();
+        expect(s.calls.mayHold).toHaveBeenCalledWith(SPACE, 'room_7');
+        expect(s.hearClip).not.toHaveBeenCalled();
+        expect(s.meter.add).not.toHaveBeenCalled();
+        expect(s.drafts.map(([, d]) => [d.state, d.text])).toEqual([['lost', '']]);
+    });
+
+    it('is not heard in a meeting room, where the bot never answers', async () => {
+        const s = setup();
+        s.calls.isMeeting = (space) => space === SPACE;
+        s.calls.handlePrivateEvent(held(SECOND));
+        await settled();
+        expect(s.hearClip).not.toHaveBeenCalled();
+    });
+
+    it('books the hearing when the worker was given the clip and never answered, without blaming the key', async () => {
+        const s = setup({ answer: { ok: false, sent: true } });
+        s.calls.handlePrivateEvent(held(SECOND));
+        await settled();
+        expect(s.meter.add).toHaveBeenCalledWith(expect.objectContaining({ part: 'hearing', ms: 1000 }));
+        expect(s.settings.report).not.toHaveBeenCalled();
     });
 
     it.each([
@@ -193,26 +254,37 @@ describe('the worker call', () => {
         expect(JSON.parse(String(fetcher.mock.calls[0][1]?.body))).toEqual({ recognition: { adapter: 'a', model: 'm' }, audio: 'AQID' });
     });
 
-    it('never throws when the worker is away', async () => {
-        const fetcher = vi.fn(async () => {
-            throw new Error('down');
-        });
-        expect(await hearAtWorker('http://x/hear', undefined, { recognition: { adapter: 'a', model: 'm' }, audio: new Uint8Array(1) }, fetcher as never)).toEqual({ ok: false });
+    const failing = (error: unknown) =>
+        hearAtWorker('http://x/hear', undefined, { recognition: { adapter: 'a', model: 'm' }, audio: new Uint8Array(1) }, (async () => {
+            throw error;
+        }) as never);
+
+    it('never throws when the worker is away, and says the clip never got there', async () => {
+        expect(await failing(Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNREFUSED' } }))).toEqual({ ok: false });
+    });
+
+    it.each([
+        ['the wait ran out', new DOMException('timed out', 'TimeoutError')],
+        ['the connection dropped', Object.assign(new TypeError('fetch failed'), { cause: { code: 'UND_ERR_SOCKET' } })],
+    ])('says the clip was sent when %s', async (_name, error) => {
+        expect(await failing(error)).toEqual({ ok: false, sent: true });
     });
 });
 
-describe('the bot takes a held line', () => {
-    const links: unknown[] = [];
-    afterEach(() => links.splice(0));
-
+describe('the bot takes a held turn', () => {
     const joined = (id: number) => ({ $case: 'addSpaceUserMessage', addSpaceUserMessage: { spaceName: SPACE, user: { spaceUserId: `room_${id}`, name: `P${id}`, uuid: `uuid-${id}`, tags: [] } } });
-    const line = (message: string, spoken?: { botId: string; turnId: string }) => ({
-        $case: 'publicEvent',
-        publicEvent: { spaceName: SPACE, senderUserId: 'room_7', spaceEvent: { event: { $case: 'spaceMessage', spaceMessage: { name: 'P7', message, ...(spoken ? { spoken } : {}) } } } },
+    const hold = (turnId?: string) => ({
+        $case: 'privateEvent',
+        privateEvent: {
+            spaceName: SPACE,
+            receiverUserId: BOT,
+            sender: { spaceUserId: 'room_7', uuid: 'uuid-7', tags: [], name: 'P7' },
+            spaceEvent: { event: { $case: 'voiceHeld', voiceHeld: turnId ? { audio: new Uint8Array(), turnId } : { audio: new Uint8Array(SECOND) } } },
+        },
     });
 
-    it('with others in the bubble and no name said, and only that line', async () => {
-        const bot = new BotClient({
+    async function bot(gate?: { check: ReturnType<typeof vi.fn> }) {
+        const client = new BotClient({
             botId: 'abc',
             name: 'Echo',
             roomUrl: 'http://play.example.test/_/global/maps.example.test/lobby.tmj',
@@ -221,37 +293,53 @@ describe('the bot takes a held line', () => {
             viewport: { top: 0, bottom: 600, left: 0, right: 800 },
             characterTextureIds: [],
         });
-        bot.setFullConfig({ botId: 'abc', voiceEnabled: true } as never);
+        client.setFullConfig({ botId: 'abc', voiceEnabled: true } as never);
         const send = vi.fn();
-        Object.assign(bot as unknown as { send: unknown }, { send });
-        const onChatMessage = vi.fn(async () => undefined);
-        const internals = bot as unknown as {
+        Object.assign(client as unknown as { send: unknown }, { send });
+        const onChatMessage = vi.fn(async (..._args: unknown[]) => undefined);
+        const hearClip = vi.fn(async () => ({ ok: true, text: 'open the door' }));
+        const internals = client as unknown as {
             spaces: Map<string, string>;
             startVoice(): void;
             handleSubMessage(m: unknown): Promise<void>;
             behavior: unknown;
-            mayChat: () => Promise<boolean>;
-            voice: { settings: VoiceSettings; hearClip: (r: HeldRequest) => Promise<HeldAnswer> };
+            accessGate: unknown;
+            voice: { settings: VoiceSettings; hearClip: unknown };
         };
         internals.spaces.set(SPACE, BOT);
         internals.startVoice();
-        internals.behavior = { onSpaceUserJoined: vi.fn(async () => undefined), onChatMessage, getTalker: () => null };
-        internals.mayChat = async () => true;
-        Object.assign(internals.voice, { settings: settingsOf(), hearClip: async () => ({ ok: true, text: 'open the door' }) });
+        internals.behavior = { onSpaceUserJoined: vi.fn(async () => undefined), onChatMessage, getTalker: () => null, isPersonKnown: () => true, getPersonForAccess: () => ({}) };
+        internals.accessGate = gate;
+        Object.assign(internals.voice, { settings: settingsOf(), hearClip });
         await internals.handleSubMessage(joined(7));
         await internals.handleSubMessage(joined(8));
+        const events = () => send.mock.calls.map(([m]) => m.message);
+        const drafts = () => events().flatMap((m) => (m.privateEvent?.spaceEvent.event.$case === 'botVoiceDraft' ? [m.privateEvent] : []));
+        return { internals, onChatMessage, hearClip, events, drafts };
+    }
 
-        await internals.handleSubMessage({
-            $case: 'privateEvent',
-            privateEvent: { spaceName: SPACE, receiverUserId: BOT, sender: { spaceUserId: 'room_7', uuid: 'uuid-7', tags: [], name: 'P7' }, spaceEvent: { event: { $case: 'voiceHeld', voiceHeld: { audio: new Uint8Array(SECOND) } } } },
-        });
+    it('itself, for that person alone, with nothing sent to the bubble', async () => {
+        const t = await bot();
+        await t.internals.handleSubMessage(hold());
         await settled();
-        const draft = send.mock.calls.map(([m]) => m.message.privateEvent?.spaceEvent.event).find((e) => e?.$case === 'botVoiceDraft');
-        expect(draft.botVoiceDraft).toMatchObject({ state: 'final', text: 'open the door' });
+        expect(t.drafts()).toHaveLength(1);
+        expect(t.drafts()[0].receiverUserId).toBe('room_7');
+        expect(t.drafts()[0].spaceEvent.event.botVoiceDraft).toMatchObject({ state: 'final', text: 'open the door', onlyYou: true });
+        expect(t.onChatMessage).toHaveBeenCalledTimes(1);
+        const call = t.onChatMessage.mock.calls[0];
+        expect([call[0], call[1], call[2], call[9]]).toEqual([SPACE, 'open the door', 7, true]);
+        // No public event carries the words
+        expect(t.events().filter((m) => m.publicEvent)).toEqual([]);
+    });
 
-        await internals.handleSubMessage(line('something else, typed'));
-        expect(onChatMessage).not.toHaveBeenCalled();
-        await internals.handleSubMessage(line('open the door', { botId: 'abc', turnId: draft.botVoiceDraft.turnId }));
-        expect(onChatMessage).toHaveBeenCalledTimes(1);
+    it('not from someone who may not chat with it: nothing is heard, and only they are told', async () => {
+        const gate = { check: vi.fn(async () => ({ allowed: false, kind: 'refused', line: 'Members only.' })) };
+        const t = await bot(gate);
+        await t.internals.handleSubMessage(hold());
+        await settled();
+        expect(t.hearClip).not.toHaveBeenCalled();
+        expect(t.onChatMessage).not.toHaveBeenCalled();
+        const lines = t.events().flatMap((m) => (m.publicEvent?.spaceEvent.event.$case === 'spaceMessage' ? [m.publicEvent.spaceEvent.event.spaceMessage] : []));
+        expect(lines.map((line) => [line.message, line.onlyFor])).toEqual([['Members only.', 'room_7']]);
     });
 });
