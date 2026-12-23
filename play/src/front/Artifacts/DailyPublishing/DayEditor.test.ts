@@ -80,6 +80,22 @@ describe("Private publishing notes and deliberate public pins", () => {
         expect(savePin).toHaveBeenCalledWith(pin, null);
     });
 
+    it("keeps the reason being typed when another pin is removed", async () => {
+        const other = { ...pin, artifactId: "other", title: "Other" };
+        vi.mocked(savePin).mockResolvedValue({ pins: [] });
+        view = new DayEditor({ target: document.body, props: { ...props, pins: [other] } });
+        button(words.pin).click();
+        await tick();
+        const field = document.querySelector("textarea");
+        if (!field) throw new Error("Missing reason");
+        await write(field, "Half a reason");
+        button(words.unpin).click();
+        await vi.waitFor(() => expect(onPins).toHaveBeenCalledWith([]));
+        await tick();
+        expect(field.isConnected).toBe(true);
+        expect(field.value).toBe("Half a reason");
+    });
+
     it("does not move a delayed private note into another day", async () => {
         let finish!: (result: { date: string; note: string }) => void;
         vi.mocked(saveNote).mockImplementation(
