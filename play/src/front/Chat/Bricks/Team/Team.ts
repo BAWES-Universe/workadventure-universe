@@ -39,6 +39,8 @@ export interface BrickInvite {
     universe: string | null;
     /** They are in it, and the person leaving asks them to take it over. */
     handOver: boolean;
+    /** The AI key it runs on is lent somewhere, so their chats there would use it. */
+    keyLent: boolean;
 }
 
 /** A Brick the person was in and no longer is: their chat with it stays theirs to read. */
@@ -76,6 +78,8 @@ export interface BrickPeople {
     people: BrickPerson[];
     teams: { universeId: string; name: string }[];
     needsSuccessor: boolean;
+    /** The AI key it runs on is lent somewhere: there, everyone it talks to is answered on it. */
+    keyLent: boolean;
 }
 
 export interface Candidate {
@@ -149,6 +153,7 @@ export function parseTeamLists(value: unknown): TeamLists {
                 with: list(one.with).flatMap((name) => text(name, NAME_MAX) ?? []),
                 universe: text(one.universe, NAME_MAX),
                 handOver: one.handOver === true,
+                keyLent: one.keyLent === true,
             },
         ];
     });
@@ -197,6 +202,7 @@ export function parsePeople(value: unknown): BrickPeople | undefined {
             return universeId && name ? [{ universeId, name }] : [];
         }),
         needsSuccessor: answer.needsSuccessor === true,
+        keyLent: answer.keyLent === true,
     };
 }
 

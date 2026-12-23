@@ -2760,7 +2760,7 @@ export class AdminApiService {
      * or (when the owner chose "Stop replying" for a key that is down) with a resting line and no provider at all.
      * Returns null when Orbit does not know the bot or has no such route yet.
      */
-    async getBotAiCredentials(botId: string, forOthers?: { asker: string; roomUrl?: string }): Promise<BotAiCredentialsAnswer | null> {
+    async getBotAiCredentials(botId: string, forOthers?: { asker: string; roomUrl?: string; nearby?: boolean }): Promise<BotAiCredentialsAnswer | null> {
         if (!this.isConfigured()) {
             return null;
         }
@@ -2777,7 +2777,7 @@ export class AdminApiService {
                     headers: { Authorization: `Bearer ${botServiceToken}` },
                     timeout: 15000,
                     // A Brick that walks beside its owner (#2005) is asked about who is about to be answered, and where
-                    ...(forOthers ? { params: { asker: forOthers.asker, ...(forOthers.roomUrl ? { roomUrl: forOthers.roomUrl } : {}) } } : {}),
+                    ...(forOthers ? { params: { asker: forOthers.asker, ...(forOthers.roomUrl ? { roomUrl: forOthers.roomUrl } : {}), ...(forOthers.nearby ? { nearby: '1' } : {}) } } : {}),
                 }
             );
             return response.data;

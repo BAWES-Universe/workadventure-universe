@@ -127,6 +127,7 @@
         {brickId}
         {brickName}
         first={alone}
+        keyLent={view?.keyLent === true}
         onBack={() => (alone ? onBack() : (adding = false))}
         onDone={(people) => {
             view = people ?? view;

@@ -1141,6 +1141,9 @@ const chat: BaseTranslation = {
             neverYours: "It never gets your Apps or files.",
             leaveAnyTime: "You can leave any time.",
             usesYours: "Your chats here use your own Universe AI allowance, the same one your other Bricks use.",
+            usesTheirsWhereLent:
+                "Where the AI key it runs on is lent, your chats use that key. Elsewhere they use your own Universe AI allowance.",
+            onLentKey: "Where the AI key it runs on is lent, the people you add are answered on that key.",
             runnersChange: "The people who run it can change how it behaves.",
             join: "Join",
             notNow: "Not now",
@@ -1170,7 +1173,7 @@ const chat: BaseTranslation = {
             goesLine: "Its name, look and instructions.",
             staysTitle: "Stays only yours",
             staysLine:
-                "Your chats with it, what it knows about you, your files and your Apps. In your own chat, your Apps now ask before they change or send anything.",
+                "Your chats with it, what it knows about you, your files and your Apps. When someone joins, your Apps are set to ask before they change or send anything. You can change that on each App.",
             change: "Change",
             changeFor: "Change {name}'s part",
             makeRuns: "Make {name} run it?",

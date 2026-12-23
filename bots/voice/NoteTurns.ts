@@ -26,6 +26,8 @@ export interface NoteSender {
     userId: string;
     isGuest?: boolean;
     source?: 'universe-ai' | 'provider' | 'own-key';
+    /** The room a note was said in nearby; none for a direct message. Orbit judges a lent key for a shared Brick by it. */
+    roomUrl?: string;
 }
 
 /** A reply limit that stopped the note before it was heard: the caller shows the usual limit card. */
@@ -216,6 +218,7 @@ export class NoteTurns {
                 seconds: Math.max(1, Math.ceil(measured.seconds)),
                 adapters: this.adapters(),
                 source: sender.source ?? 'universe-ai',
+                ...(sender.roomUrl ? { roomUrl: sender.roomUrl } : {}),
             },
             this.timeoutMs
         );

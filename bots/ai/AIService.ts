@@ -1071,11 +1071,11 @@ export class AIService {
      * Resolve a bot's provider. Orbit is asked by bot id only for Universe AI and a person's own key; if it does not
      * know the bot (or is an older Orbit without the route) the provider is fetched by id as before.
      */
-    private async resolveProvider(providerId: string, botId?: string, forOthers?: { asker: string; roomUrl?: string }): Promise<ResolvedProvider> {
+    private async resolveProvider(providerId: string, botId?: string, forOthers?: { asker: string; roomUrl?: string; nearby?: boolean }): Promise<ResolvedProvider> {
         if (botId && needsBotRoute(providerId)) {
             // A Brick that stands in a room (#2005) is answered by who is asking, so each asker has their own answer
             // and in which room: a Brick that moved on is asked about again, never answered from the room it left
-            const cacheKey = `${botId}:${providerId}${forOthers ? `:${forOthers.asker}:${forOthers.roomUrl ?? ''}` : ''}`;
+            const cacheKey = `${botId}:${providerId}${forOthers ? `:${forOthers.asker}:${forOthers.roomUrl ?? ''}${forOthers.nearby ? ':nearby' : ''}` : ''}`;
             const cached = this.botCredentialCache.get(cacheKey);
             const versionAtAsk = this.botCredentialVersion.get(botId) ?? 0;
             if (cached && Date.now() < cached.expiresAt) {
@@ -1981,7 +1981,7 @@ export class AIService {
             // Get provider credentials. A bot on Universe AI or a person's own key is resolved by Orbit for this bot (#374).
             // Every reply of a Brick asks Orbit who it is for, whether or not this server has it on a map (a direct message, a restart,
             // a Brick that was moved): the owner's key and things never serve anyone else on what this server happens to remember
-            const resolved = await this.resolveProvider(providerId, botId, this.brickAsk(botId, talker.userId, visit?.roomUrl));
+            const resolved = await this.resolveProvider(providerId, botId, this.brickAsk(botId, talker.userId, visit?.roomUrl, talker.channel === 'nearby'));
             if (resolved.resting) {
                 // The key is down and its owner chose Stop replying: say the one fixed line, call no AI, track nothing
                 this.restingLines.add(resolved.line.trim());
@@ -4846,9 +4846,9 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
      * 'unknown' for someone who cannot be named (never taken for its owner). Undefined for a bot that is no Brick. A small call
      * with nobody named never comes here (see getProviderCredentials).
      */
-    private brickAsk(botId: string | undefined, asker: string | undefined, roomUrl?: string): { asker: string; roomUrl?: string } | undefined {
+    private brickAsk(botId: string | undefined, asker: string | undefined, roomUrl?: string, nearby?: boolean): { asker: string; roomUrl?: string; nearby?: boolean } | undefined {
         if (!botId || !(this.knownBricks.has(botId) || this.roomBricks.has(botId))) return undefined;
-        return { asker: asker ?? 'unknown', ...(roomUrl ? { roomUrl } : {}) };
+        return { asker: asker ?? 'unknown', ...(roomUrl ? { roomUrl } : {}), ...(nearby && roomUrl ? { nearby } : {}) };
     }
 
     /** The Bricks that stand in a room right now (#2005), with whose they are: set when one is put on a map, cleared when it leaves. */

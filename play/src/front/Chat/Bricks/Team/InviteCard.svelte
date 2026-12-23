@@ -58,7 +58,7 @@
         <li>{t.chatPrivate()}</li>
         <!-- Whose usage it is, and who can change what they are paying for, before they say yes -->
         {#if !invite.handOver}
-            <li>{t.usesYours()}</li>
+            <li>{invite.keyLent ? t.usesTheirsWhereLent() : t.usesYours()}</li>
             {#if invite.part !== "runs"}<li>{t.runnersChange()}</li>{/if}
         {/if}
         <!-- Neither is so for whoever holds it: they can give it Apps, and leave only by handing it on -->

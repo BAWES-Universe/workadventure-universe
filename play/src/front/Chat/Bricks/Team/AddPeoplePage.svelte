@@ -24,6 +24,8 @@
     export let brickName: string;
     /** Nobody else is in it yet: the page says so, and its button says Share. */
     export let first: boolean;
+    /** The AI key it runs on is lent somewhere: the people added are answered on it there. */
+    export let keyLent = false;
     export let onBack: () => void;
     export let onDone: (people: BrickPeople | undefined) => void;
 
@@ -168,6 +170,9 @@
                         on:click={() => (universeId = one.universeId)}>{t.addEveryone({ universe: one.name })}</button
                     >
                 {/each}
+            {/if}
+            {#if keyLent}
+                <p class="bkt-note" data-testid="brickShareKey">{t.onLentKey()}</p>
             {/if}
             <p class="bkt-cap">{t.goesTitle()}</p>
             <p class="bkt-note">{t.goesLine()}</p>

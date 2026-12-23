@@ -709,7 +709,7 @@ describe("the Bricks page (#1995)", () => {
             expect(byId("bot-page-group-mind")?.textContent).toContain("Universe AI");
             expect(byId("bot-page-group-voice")?.textContent).toContain("Off · Give Recipe Brick a voice");
             expect(byId("bot-page-group-behavior")?.textContent).toContain("Stays put · waits for people");
-            expect(byId("bot-page-group-access")?.textContent).toContain("Only you");
+            expect(byId("bot-page-group-access")?.textContent).toContain("You and your people");
             expect(byId("bot-page-group-companion")?.textContent).toContain("None yet");
             expect(byId("bot-page-group-advanced")?.textContent).toContain("Brick chat telemetry off");
             expect(target.querySelector(".bp-meta")?.textContent).toMatch(/^Made by Omar · .+ · Changed .+$/);
@@ -1035,14 +1035,14 @@ describe("the Bricks page (#1995)", () => {
                 expect(text()).not.toContain("this universe");
             });
 
-            it("says 'Only you' for Permissions, because it is on no map, and asks Orbit for no roles or rules", async () => {
+            it("says who it is for under Permissions, because it is on no map, and asks Orbit for no roles or rules", async () => {
                 await open();
                 await openPage();
                 expect(game.getBotPermissions).not.toHaveBeenCalled();
                 await openGroup("access");
-                expect(byId("brick-access")?.textContent).toContain("Only you for now");
-                expect(byId("brick-access")?.textContent).toContain("talks with you and nobody else");
-                expect(byId("brick-access")?.textContent).toContain("the place’s rules decide who can talk with");
+                expect(byId("brick-access")?.textContent).toContain("You and the people you add");
+                expect(byId("brick-access")?.textContent).toContain("talks with you and the people you share it with");
+                expect(byId("brick-access")?.textContent).toContain("the place’s rules decide who else can talk with");
                 // A visiting Brick has no rules of its own (Orbit #927): nothing promises a role editor here
                 expect(byId("brick-access")?.textContent).not.toContain("roles");
                 // No Private switch, no rows to add, no refused line: those are for people it can reach

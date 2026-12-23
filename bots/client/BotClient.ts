@@ -2943,7 +2943,7 @@ export class BotClient {
                 filename: spaceMessage.fileName ?? 'Voice message',
                 ...(spaceMessage.voiceDurationMs ? { seconds: spaceMessage.voiceDurationMs / 1000 } : {}),
             },
-            sender,
+            { ...sender, roomUrl: this.config.roomUrl },
             // "Listening…" once the note is on its way to be heard; never for a note refused before that
             () => this.sendTranscript(spaceName, note, 'listening')
         );

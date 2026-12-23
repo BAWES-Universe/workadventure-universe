@@ -1445,10 +1445,13 @@ const mapEditor: BaseTranslation = {
                     briefPrivateRules: "Private · own rules for {names:string}",
                     briefOpen: "Public",
                     // A Brick not on a map: nobody but its owner can reach it (a visiting Brick has no rules of its own, Orbit #927)
-                    brickBrief: "Only you",
-                    brickTitle: "Only you for now",
+                    brickBrief: "You and your people",
+                    brickTitle: "You and the people you add",
                     brickLine:
-                        "{name:string} talks with you and nobody else. When you bring {name:string} along, the place’s rules decide who can talk with {name:string}.",
+                        "{name:string} talks with you and the people you share it with. When you bring {name:string} along, the place’s rules decide who else can talk with {name:string}.",
+                    brickKeyLine:
+                        "Where you've lent the AI key it runs on, all of them are answered on that key, guests too.",
+                    keyLine: "It runs on a lent AI key: everyone who can use it is answered on that key, guests too.",
                     briefPrivate: "Private",
                     briefMore: "{first:string}, {second:string} and {count:number} more",
                     briefLoading: "…",

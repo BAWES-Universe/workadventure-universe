@@ -164,7 +164,7 @@ describe("a Brick's reply is asked about by who it is for, wherever this server 
         const service = openToolGate(new AIService(memory, admin, "http://admin.local"));
         service.noteRoomBrick("brick-1", { ownerUuid: OWNER, ownerName: "Khalid", roomUrl: "https://play.test/_/a/b/c.tmj" });
         await reply(service, "world");
-        expect(admin.getBotAiCredentials).toHaveBeenCalledWith("brick-1", { asker: OWNER, roomUrl: "https://play.test/_/a/b/c.tmj" });
+        expect(admin.getBotAiCredentials).toHaveBeenCalledWith("brick-1", { asker: OWNER, roomUrl: "https://play.test/_/a/b/c.tmj", nearby: true });
         expect(toolNamesSent()).not.toContain("generate_music");
     });
 
@@ -179,20 +179,20 @@ describe("a Brick's reply is asked about by who it is for, wherever this server 
         it("(1) someone who is not its owner is asked as themselves, with the room, and gets none of the owner's things", async () => {
             const { admin, memory } = build(OTHER, () => served({ forOthers: true }));
             await reply(homedService(admin, memory), "world");
-            expect(admin.getBotAiCredentials).toHaveBeenCalledWith("brick-1", { asker: OTHER, roomUrl: HOME_ROOM });
+            expect(admin.getBotAiCredentials).toHaveBeenCalledWith("brick-1", { asker: OTHER, roomUrl: HOME_ROOM, nearby: true });
             expect(toolNamesSent()).not.toContain("generate_music");
         });
 
         it("(2) its owner is asked as the owner", async () => {
             const { admin, memory } = build(OWNER, () => served());
             await reply(homedService(admin, memory), "world");
-            expect(admin.getBotAiCredentials).toHaveBeenCalledWith("brick-1", { asker: OWNER, roomUrl: HOME_ROOM });
+            expect(admin.getBotAiCredentials).toHaveBeenCalledWith("brick-1", { asker: OWNER, roomUrl: HOME_ROOM, nearby: true });
         });
 
         it("(3) a person who cannot be named is asked about as 'unknown', never as the owner", async () => {
             const { admin, memory } = build(undefined, () => served({ forOthers: true }));
             await reply(homedService(admin, memory), "world");
-            expect(admin.getBotAiCredentials).toHaveBeenCalledWith("brick-1", { asker: "unknown", roomUrl: HOME_ROOM });
+            expect(admin.getBotAiCredentials).toHaveBeenCalledWith("brick-1", { asker: "unknown", roomUrl: HOME_ROOM, nearby: true });
         });
 
         it("(4) its own business, with nobody named, is asked as its owner", async () => {
