@@ -42,11 +42,7 @@
                     <span class="uh-grow">
                         <span class="uh-t1">{person.name}</span>
                         <span class="uh-t2">
-                            {sharedWorld
-                                ? words.shared({ world: sharedWorld })
-                                : seen?.place
-                                ? $LL.home.people.in({ room: seen.place.name })
-                                : $LL.home.people.stranger()}
+                            {sharedWorld ? words.shared({ world: sharedWorld }) : $LL.home.people.stranger()}
                         </span>
                     </span>
                 </button>

@@ -166,7 +166,7 @@ const home: DeepPartial<Translation["home"]> = {
         takenBack: "메시지를 거두었습니다.",
         notAccepting: "{name}님은 지금 새 메시지를 받지 않습니다.",
         tooMany: "이미 많은 답을 기다리고 있습니다. 답이 몇 개 온 다음 다시 시도하세요.",
-        noLinks: "첫 메시지에는 링크를 넣을 수 없습니다. 링크를 빼고 다시 보내세요.",
+        noLinks: "첫 메시지에는 링크를 넣을 수 없습니다. 링크를 빼고 보내세요.",
         tooLong: "첫 메시지로는 너무 깁니다. 줄여 주세요.",
         blockTitle: "{name}님을 차단할까요?",
         blockText:

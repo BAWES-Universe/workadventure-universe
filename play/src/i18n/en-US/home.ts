@@ -171,7 +171,7 @@ const home: BaseTranslation = {
         takenBack: "Your message was taken back.",
         notAccepting: "{name:string} takes no new messages right now.",
         tooMany: "You are waiting for many answers already. Try again once some have come.",
-        noLinks: "A first message goes without links. Take the link out and send it again.",
+        noLinks: "A first message can't have a link. Take it out, then send it.",
         tooLong: "That is too long for a first message. Make it shorter.",
         blockTitle: "Block {name:string}?",
         blockText:

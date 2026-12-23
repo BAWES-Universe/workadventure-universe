@@ -16,9 +16,11 @@
     import { liveNowStore, quietPlace } from "../../../Home/LivePlaces";
     import type { FoundPlaces } from "../../../Home/OrbitPlaces";
     import { myPlacesStore, searchPlaces } from "../../../Home/OrbitPlaces";
+    import { lookingInStore } from "../../../Home/LookIn";
     import { fromSearch, homePeopleStore, peopleNamed } from "../../../Home/People";
     import type { SearchAction } from "../../../Home/SearchActions";
     import { findActions, searchActionsStore } from "../../../Home/SearchActions";
+    import { whoIsHereStore } from "../../../Stores/WhoIsHereStore";
     import HomeSheet from "../HomeSheet.svelte";
     import PersonRow from "../PersonRow.svelte";
     import RoomRow from "../RoomRow.svelte";
@@ -98,7 +100,10 @@
     });
 
     $: actions = findActions($searchActionsStore, asked);
-    $: known = asked === "" ? [] : peopleNamed($homePeopleStore, asked);
+    // Someone you don't know is found through Orbit, which asks them first, or in the room you are both in.
+    $: known = peopleNamed($homePeopleStore, asked).filter(
+        (person) => person.known || (!$lookingInStore && sameRoom(person.place?.url, $whoIsHereStore.roomUrl))
+    );
     $: people = [
         ...known,
         ...(places?.people ?? [])

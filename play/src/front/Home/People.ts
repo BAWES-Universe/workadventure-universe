@@ -9,6 +9,7 @@ import { sameRoom } from "../Chat/Components/Room/DirectChat/PartnerNowIn";
 import { localUserStore } from "../Connection/LocalUserStore";
 import type { UsersByRoom } from "../Chat/UserProviderMerger/UserProviderMerger";
 import { usersByRoomStore } from "../Stores/WhoIsHereStore";
+import { letters } from "./Letters";
 import type { LiveNow, LivePerson, LivePlace } from "./LivePlaces";
 import { liveNowStore } from "./LivePlaces";
 import type { PlacePerson } from "./OrbitPlaces";
@@ -205,9 +206,9 @@ export const knownOnlineStore: Readable<HomePerson[]> = derived(homePeopleStore,
 
 /** Who of them has a name with a word that starts so. */
 export function peopleNamed({ online, offline }: HomePeople, search: string): HomePerson[] {
-    const asked = search.trim().toLocaleLowerCase();
+    const asked = letters(search.trim());
     if (asked === "") return [];
-    return [...online, ...offline].filter(({ name }) => ` ${name.toLocaleLowerCase()}`.includes(` ${asked}`));
+    return [...online, ...offline].filter(({ name }) => ` ${letters(name)}`.includes(` ${asked}`));
 }
 
 /** Who of them is in this room. */

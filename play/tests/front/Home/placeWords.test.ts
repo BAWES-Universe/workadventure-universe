@@ -34,6 +34,13 @@ describe("words about a place", () => {
         expect(listNames(["Sara", "Dana", "Omar", "Noor"], "en-US", more)).toBe("Sara, Dana, and 2 more");
     });
 
+    it("names only who may be named, and counts the others with the rest", () => {
+        const more = (count: number) => `${count} more`;
+        expect(listNames(["Sara", "Dana"], "en-US", more, { unnamed: 1 })).toBe("Sara, Dana, and 1 more");
+        expect(listNames(["Sara", "Dana", "Omar"], "en-US", more, { unnamed: 1 })).toBe("Sara, Dana, and 2 more");
+        expect(listNames([], "en-US", more, { unnamed: 3 })).toBe("3 more");
+    });
+
     it("counts in words where a language has them", async () => {
         await loadLocaleAsync("ar-SA");
         const words = i18nObject("ar-SA").home.space;

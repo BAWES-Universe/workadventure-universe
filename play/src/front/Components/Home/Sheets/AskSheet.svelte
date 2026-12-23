@@ -1,7 +1,7 @@
 <script lang="ts">
     import LL from "../../../../i18n/i18n-svelte";
     import type { HomePerson } from "../../../Home/People";
-    import { askToChat, longestQuestionStore } from "../../../Home/Requests";
+    import { askToChat, hasLink, longestQuestionStore } from "../../../Home/Requests";
     import Face from "../Face.svelte";
     import HomeSheet from "../HomeSheet.svelte";
 
@@ -11,11 +11,12 @@
     let text = "";
     let busy = false;
     $: words = $LL.home.ask;
+    $: link = hasLink(text);
     $: where = person.place ? $LL.home.people.in({ room: person.place.name }) : "";
 
     async function send() {
         const message = text.trim();
-        if (message === "" || busy) return;
+        if (message === "" || link || busy) return;
         busy = true;
         await askToChat(person, message).finally(() => (busy = false));
     }
@@ -41,14 +42,16 @@
                 autofocus
                 bind:value={text}
             />
-            <p class="uh-hint">{words.hint({ name: person.name })}</p>
+            <p class="uh-hint" class:uh-red={link} aria-live="polite" data-testid="askHint">
+                {link ? words.noLinks() : words.hint({ name: person.name })}
+            </p>
         </div>
     </div>
     <div class="uh-foot">
         <button
             type="button"
             class="uh-cta"
-            disabled={busy || text.trim() === ""}
+            disabled={busy || link || text.trim() === ""}
             aria-busy={busy}
             data-testid="askSend"
             on:click={send}

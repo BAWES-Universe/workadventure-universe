@@ -19,9 +19,10 @@
     $: place = person.place;
     $: live = place && $liveNowStore.places.find((other) => sameRoom(other.url, place?.url));
     $: together = place && sameRoom(place.url, $whoIsHereStore.roomUrl) && !$lookingInStore;
-    $: others = peopleIn($homePeopleStore, place?.url)
-        .filter(({ uuid }) => uuid !== person.uuid)
-        .map(({ name }) => name);
+    $: others = peopleIn($homePeopleStore, place?.url).filter(({ uuid }) => uuid !== person.uuid);
+    // The names of the people you know. The others are a number, here as everywhere.
+    $: names = others.filter(({ known }) => known).map(({ name }) => name);
+    $: unnamed = Math.max(others.length, (live?.count ?? 0) - 1) - names.length;
     $: words = $LL.home.conversation;
 
     function look() {
@@ -41,11 +42,11 @@
         <button type="button" class="where" data-testid="conversationPlaceOpen" on:click={look}>
             <span class="picture"><RoomPicture roomUrl={place.url} name={place.name} view="spot" /></span>
             <span class="uh-grow"
-                >{others.length > 0
+                >{names.length + unnamed > 0
                     ? words.isInWith({
                           name: person.name,
                           room: place.name,
-                          others: listNames(others, $locale, (count) => words.more({ count })),
+                          others: listNames(names, $locale, (count) => words.more({ count }), { unnamed }),
                       })
                     : words.isIn({ name: person.name, room: place.name })}</span
             >

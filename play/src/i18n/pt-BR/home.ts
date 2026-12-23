@@ -166,7 +166,7 @@ const home: DeepPartial<Translation["home"]> = {
         takenBack: "Sua mensagem foi retirada.",
         notAccepting: "{name} não está aceitando novas mensagens agora.",
         tooMany: "Você já espera muitas respostas. Tente de novo quando algumas chegarem.",
-        noLinks: "A primeira mensagem vai sem links. Tire o link e envie de novo.",
+        noLinks: "A primeira mensagem não pode ter link. Tire o link e envie.",
         tooLong: "Está longo demais para uma primeira mensagem. Deixe mais curto.",
         blockTitle: "Bloquear {name}?",
         blockText:

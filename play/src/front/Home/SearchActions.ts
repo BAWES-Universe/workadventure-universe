@@ -20,6 +20,7 @@ import { openOrbitPage } from "../external-modules/admin-api/index";
 import { inviteUserActivated, showMenuItem, showSettingsPage, SubMenusInterface } from "../Stores/MenuStore";
 import { homeSheetStore } from "./HomeSheets";
 import { openHomeTab } from "./HomeTabs";
+import { letters } from "./Letters";
 import { orbitInReachStore } from "./OrbitReach";
 
 /** Something one can do, found by what it is called or by what people call it. */
@@ -135,8 +136,6 @@ export const searchActionsStore: Readable<SearchAction[]> = derived(
         ];
     }
 );
-
-const letters = (text: string): string => text.normalize("NFD").replace(/\p{M}/gu, "").toLocaleLowerCase();
 
 /** The actions every word of the query is found in, the ones called so first. */
 export function findActions(actions: readonly SearchAction[], query: string, most = 5): SearchAction[] {

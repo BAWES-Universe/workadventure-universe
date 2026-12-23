@@ -10,6 +10,7 @@ import {
     askedToChatStore,
     contactRequests,
     contactRequestsStore,
+    hasLink,
     ignoreRequest,
     refreshChatRequests,
 } from "../../../src/front/Home/Requests";
@@ -123,5 +124,16 @@ describe("chat requests", () => {
         ignoreRequest(get(contactRequestsStore)[0]);
         vi.advanceTimersByTime(10_000);
         expect(api.answerChatRequest).toHaveBeenCalledWith("2", "ignore");
+    });
+});
+
+describe("hasLink", () => {
+    it("sees an address while it is being typed, and leaves words alone", () => {
+        for (const text of ["look at https://bit.example", "www.example.test", "come to example.com today"]) {
+            expect([text, hasLink(text)]).toEqual([text, true]);
+        }
+        for (const text of ["hi.how are you", "at 10.30 tonight?", "write me at sara@example.com", "yes...no"]) {
+            expect([text, hasLink(text)]).toEqual([text, false]);
+        }
     });
 });

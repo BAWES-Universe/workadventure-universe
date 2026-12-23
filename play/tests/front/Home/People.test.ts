@@ -189,6 +189,13 @@ describe("peopleNamed", () => {
     it("finds a name by the start of any of its words", () => {
         expect(peopleNamed(people, " noo ").map(({ name }) => name)).toEqual(["Noora", "Sara Noor"]);
         expect(peopleNamed(people, "ara")).toEqual([]);
+        expect(peopleNamed(people, "NOÓ").map(({ name }) => name)).toEqual(["Noora", "Sara Noor"]);
         expect(peopleNamed(people, "  ")).toEqual([]);
+    });
+
+    it("finds an Arabic name however its letters are written", () => {
+        const people = peopleAround({ ...nobody, live: liveNow([live("أحمد"), live("سارة")]) });
+        expect(peopleNamed(people, "احمد").map(({ name }) => name)).toEqual(["أحمد"]);
+        expect(peopleNamed(people, "ساره").map(({ name }) => name)).toEqual(["سارة"]);
     });
 });

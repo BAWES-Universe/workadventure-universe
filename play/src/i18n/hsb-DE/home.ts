@@ -165,7 +165,7 @@ const home: DeepPartial<Translation["home"]> = {
         takenBack: "Twoja powěsć je so cofnyła.",
         notAccepting: "{name} tuchwilu žane nowe powěsće njepřiwozmje.",
         tooMany: "Hižo na wjele wotmołwow čakaš. Spytaj zaso, hdyž su někotre dóšli.",
-        noLinks: "Prěnja powěsć dźe bjez wotkazow. Wotstroń wotkaz a pósćel ju hišće raz.",
+        noLinks: "Prěnja powěsć njesmě wotkaz wobsahować. Wotstroń jón a pósćel ju potom.",
         tooLong: "To je předołho za prěnju powěsć. Skrótš ju.",
         blockTitle: "{name} blokować?",
         blockText:

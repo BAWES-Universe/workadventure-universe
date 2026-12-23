@@ -53,6 +53,11 @@ export interface ContactRequest {
     at: string;
 }
 
+/** A web address, as most people write one. Orbit holds the rule and knows more endings: this one only says it early. */
+const LINK =
+    /[a-z][a-z0-9+.-]*:\/\/|\bwww\.|(?:^|[^\w@.-])(?:[a-z0-9-]+\.)+(?:com|net|org|io|app|me|co|ai|dev|link|page|gg|ly|kw|sa|ae)(?![\w-])/i;
+export const hasLink = (text: string): boolean => LINK.test(text);
+
 const NONE: ChatRequests = { incoming: [], asked: [], accepted: [], longest: 300 };
 const chats = writable<ChatRequests>(NONE);
 /** Answered on this device, and hidden at once: the server's list follows. */

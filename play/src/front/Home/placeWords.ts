@@ -15,8 +15,15 @@ export function whoIsIn(LL: TranslationFunctions, place: Pick<LivePlace, "people
 }
 
 /** "Sara", "Sara and Dana", "Sara, Dana and 3 more". */
-export function listNames(names: string[], locale: string, more: (count: number) => string, most = 2): string {
-    const shown = names.length > most + 1 ? [...names.slice(0, most), more(names.length - most)] : names;
+export function listNames(
+    names: string[],
+    locale: string,
+    more: (count: number) => string,
+    { most = 2, unnamed = 0 } = {}
+): string {
+    const all = unnamed === 0 && names.length <= most + 1;
+    const said = all ? names : names.slice(0, most);
+    const shown = all ? said : [...said, more(names.length - said.length + unnamed)];
     if (typeof Intl.ListFormat === "undefined") return shown.join(", ");
     return new Intl.ListFormat(locale, { style: "long", type: "conjunction" }).format(shown);
 }

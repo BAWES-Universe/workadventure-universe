@@ -27,16 +27,18 @@
     $: words = $LL.home.people;
     $: here = sameRoom(person.place?.url, $whoIsHereStore.roomUrl);
     $: asked = $askedToChatStore.has(person.uuid);
+    // Where someone you don't know is, is not shown while they have your question.
+    $: place = asked && !person.known ? undefined : person.place;
     $: friendAsked = $relationshipsStore.get(person.uuid) === "request_sent";
     const nothingSet = readable(AvailabilityStatus.ONLINE);
     $: availability = person.availability ?? nothingSet;
     $: mood = moodOf($availability, $LL);
     $: where = !person.online
         ? words.offline()
-        : person.place && sayWhere
-        ? sayUniverse && person.place.universe
-            ? `${person.place.name} · ${person.place.universe}`
-            : person.place.name
+        : place && sayWhere
+        ? sayUniverse && place.universe
+            ? `${place.name} · ${place.universe}`
+            : place.name
         : person.friend
         ? words.friend()
         : person.known

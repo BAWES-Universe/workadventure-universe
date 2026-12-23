@@ -166,7 +166,7 @@ const home: DeepPartial<Translation["home"]> = {
         takenBack: "Je bericht is teruggenomen.",
         notAccepting: "{name} neemt nu geen nieuwe berichten aan.",
         tooMany: "Je wacht al op veel antwoorden. Probeer het weer als er een paar binnen zijn.",
-        noLinks: "Een eerste bericht gaat zonder links. Haal de link eruit en verstuur het opnieuw.",
+        noLinks: "Een eerste bericht mag geen link hebben. Haal hem eruit en verstuur het dan.",
         tooLong: "Dat is te lang voor een eerste bericht. Maak het korter.",
         blockTitle: "{name} blokkeren?",
         blockText:
