@@ -30,7 +30,7 @@ const sara: Personal = {
     userId: "sara",
     today: "2026-12-15",
     week: [],
-    teams: [],
+    teams: [{ id: "falcon", name: "Falcon Studio" }],
     days: [{ date: "2026-12-14", items: [quiz] }],
     pins: [],
 };
