@@ -34,8 +34,7 @@
         // Below 1024px the column sits at the very top of the screen, above this block: nothing to avoid.
         // Neither does a window that was moved below the block, or to its left.
         const movedAway =
-            tools.classList.contains("movable") &&
-            (toolsBox.top >= blockBox.bottom || toolsBox.right <= blockBox.left);
+            tools.classList.contains("movable") && (toolsBox.top >= blockBox.bottom || toolsBox.right <= blockBox.left);
         if (toolsBox.bottom <= blockBox.top || movedAway) {
             maxWidth = undefined;
             return;
