@@ -5,9 +5,13 @@ import {
     parseBrickComputer,
     parseJobActivity,
     parseJobAnswer,
+    parseBrowserPage,
+    isOwnBrowser,
+    personHasScreen,
     holdsComputer,
     inLine,
     type BrickComputerView,
+    type BrowserPage,
     type ComputerStep,
     type JobControl,
 } from "./BrickComputer";
@@ -163,6 +167,41 @@ export async function brickTakeOver(
         if (refused?.status === 409 && refused.reason === "not_secured") return "not-ready";
         if (refused?.status === 409 && refused.reason === "shared") return "shared";
         return "failed";
+    }
+}
+
+/** Why "Open browser" was refused, as Orbit names it ("rule" carries the rule's own words). */
+export type BrowserRefused = { ok: false; reason: string; words: string };
+
+/**
+ * "Open browser" (item 54). True once the screen is the person's. The computer is read again either way: opening can take a
+ * while on a resting computer, and the answer can be lost while Orbit goes on opening, so a browser that is found open counts.
+ */
+export async function openBrickBrowser(brickId: string, title: string): Promise<{ ok: true } | BrowserRefused> {
+    try {
+        const answer = await botApiService.openBrickBrowser(brickId, title);
+        const view = await loadBrickComputer(brickId);
+        return parseJobAnswer(answer) && view?.job ? { ok: true } : { ok: false, reason: "failed", words: "" };
+    } catch (error) {
+        const refused = error as { status?: number; reason?: string; message?: string } | null;
+        console.warn("Could not open a Brick's browser", error);
+        const view = await loadBrickComputer(brickId);
+        if (refused?.status === 409) {
+            return { ok: false, reason: refused.reason ?? "failed", words: refused.message ?? "" };
+        }
+        return isOwnBrowser(view?.job) && personHasScreen(view)
+            ? { ok: true }
+            : { ok: false, reason: "failed", words: "" };
+    }
+}
+
+/** The site the owner's open browser is on; undefined when it could not be read, null when there is none to say. */
+export async function readBrowserPage(brickId: string): Promise<BrowserPage | null | undefined> {
+    try {
+        return parseBrowserPage(await botApiService.getBrickBrowserPage(brickId));
+    } catch (error) {
+        console.warn("Could not read which page a Brick's browser is on", error);
+        return undefined;
     }
 }
 

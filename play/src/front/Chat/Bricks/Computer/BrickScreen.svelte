@@ -14,16 +14,34 @@
         brickTakeOver,
         followBrickComputer,
         loadBrickComputer,
+        readBrowserPage,
     } from "./BrickComputerStore";
-    import { canWatch, holdsComputer, jobsStopEnds, personHasScreen, sentenceStart } from "./BrickComputer";
+    import {
+        canWatch,
+        holdsComputer,
+        isOwnBrowser,
+        jobsStopEnds,
+        personHasScreen,
+        sentenceStart,
+        type BrowserPage,
+    } from "./BrickComputer";
     import { checkStopped, stopTroubleWords } from "./EndComputerJobs";
     import { askToEnd } from "./OpenComputerJobs";
     import type { BrickRef } from "./BrickScreenStore";
     import BrickScreenView from "./BrickScreenView.svelte";
-    import { KEY_ENTER, KEY_ESCAPE, KEY_TAB } from "./screenKeys";
+    import {
+        ADDRESS_MAX,
+        BROWSER_BACK,
+        BROWSER_RELOAD,
+        KEY_ENTER,
+        KEY_ESCAPE,
+        KEY_TAB,
+        keysForAddress,
+    } from "./screenKeys";
     import { isHandheld, seenHint, markHintSeen, type ScreenHint } from "./screenDevice";
     import {
         IconAlertTriangle,
+        IconArrowLeft,
         IconArrowsDiagonal,
         IconArrowsMaximize,
         IconArrowsMinimize,
@@ -35,6 +53,9 @@
         IconId,
         IconKeyboard,
         IconLoader2,
+        IconLock,
+        IconRefresh,
+        IconWorld,
     } from "@wa-icons";
 
     export let brick: BrickRef;
@@ -101,8 +122,59 @@
     let controlHintClosed = false;
     $: watchHint = watchHintNew && !watchHintClosed && !inControl && watching;
     $: controlHint = controlHintNew && !controlHintClosed && inControl && !keyboardOpen;
-    // In control on a phone, the top of the screen says so in its own colour, with Hand back always there
-    $: handBar = handheld && inControl && !restarting;
+    // ---------- The owner's own open browser (item 54) ----------
+
+    // Kept after the job goes, so the screen can say the browser is closed rather than that nothing is there
+    let browsing = false;
+    $: if (job) browsing = isOwnBrowser(job);
+    $: ownBrowserInHand = browsing && inControl && watching;
+
+    /** How often the address field is read again while the browser is in the person's hands. */
+    const PAGE_POLL_MS = 4000;
+    /** How soon after the person goes somewhere the field is read again. */
+    const PAGE_AFTER_MS = 1500;
+    let page: BrowserPage | null = null;
+    let address = "";
+    let editing = false;
+    $: if (!editing) address = page?.host ?? "";
+    function readPage() {
+        if (!ownBrowserInHand || document.visibilityState === "hidden") return;
+        const brickAtRead = brick.id;
+        void readBrowserPage(brickAtRead).then((read) => {
+            if (!gone && brick.id === brickAtRead && read !== undefined) page = read;
+        });
+    }
+    // Read as soon as the browser is theirs, then every few seconds
+    $: if (ownBrowserInHand) readPage();
+    let pageSoon: ReturnType<typeof setTimeout> | undefined;
+    onMount(() => {
+        const poll = setInterval(readPage, PAGE_POLL_MS);
+        return () => {
+            clearInterval(poll);
+            if (pageSoon) clearTimeout(pageSoon);
+        };
+    });
+    function readPageSoon() {
+        if (pageSoon) clearTimeout(pageSoon);
+        pageSoon = setTimeout(readPage, PAGE_AFTER_MS);
+    }
+    function browse(strokes: Parameters<BrickScreenView["pressKeys"]>[0]) {
+        screenView?.pressKeys(strokes);
+        readPageSoon();
+    }
+    let addressBox: HTMLInputElement | undefined;
+    function editAddress() {
+        editing = true;
+        addressBox?.select();
+    }
+    function goToAddress() {
+        const strokes = keysForAddress(address);
+        addressBox?.blur();
+        if (strokes.length > 0) browse(strokes);
+    }
+
+    // In control on a phone, and in the person's own browser anywhere, the top of the screen says so in its own colour, with Hand back always there
+    $: handBar = (handheld || browsing) && inControl && !restarting;
 
     // The phone's keyboard takes the lower half of the page without the page getting any shorter: the screen and the row of keys
     // are drawn in the part that is still visible, so the row rides above the keyboard
@@ -256,6 +328,8 @@
                     return;
                 }
                 if (!ok) warningMessageStore.addWarningMessage($LL.chat.brick.computer.failed());
+                // Their own browser closes when it is handed back, and the screen with it
+                else if (action === "hand-back" && browsing) onClose();
                 else if (job?.id !== jobAtTap) return;
                 else if (action === "fill-details") {
                     filledFor = jobAtTap;
@@ -280,9 +354,11 @@
             >
             <span class="bs-tx"
                 ><span class="bs-h">{$LL.chat.brick.screenTouch.inControlTitle()}</span><span class="bs-l"
-                    >{runningHeld
-                        ? $LL.chat.brick.computer.screenInControlRunning()
-                        : $LL.chat.brick.screenTouch.inControlWaits({ name: brick.name })}</span
+                    >{#if runningHeld}{$LL.chat.brick.computer.screenInControlRunning()}{:else if browsing}{#if page}<bdi
+                                dir="ltr">{page.host}</bdi
+                            >{:else}{$LL.chat.brick.browser.title()}{/if}{:else}{$LL.chat.brick.screenTouch.inControlWaits(
+                            { name: brick.name }
+                        )}{/if}</span
                 ></span
             >
             <!-- Full width, the bar is as the mock has it. Someone who had restored the screen into the chat can still fill the window -->
@@ -342,6 +418,55 @@
             </svelte:fragment>
         </PanelHeader>
     {/if}
+    {#if ownBrowserInHand && !restarting}
+        <!-- The browser's own back and reload, and its address, for a screen too small to aim at them -->
+        <div class="bs-nav" data-testid="brickScreenBrowserRow">
+            <button
+                type="button"
+                class="bs-key"
+                aria-label={$LL.chat.brick.browser.back()}
+                title={$LL.chat.brick.browser.back()}
+                data-testid="brickScreenBrowserBack"
+                on:click={() => browse(BROWSER_BACK)}
+                ><span class="bs-mirror"><IconArrowLeft font-size="18" /></span></button
+            >
+            <button
+                type="button"
+                class="bs-key"
+                aria-label={$LL.chat.brick.browser.reload()}
+                title={$LL.chat.brick.browser.reload()}
+                data-testid="brickScreenBrowserReload"
+                on:click={() => browse(BROWSER_RELOAD)}><IconRefresh font-size="18" /></button
+            >
+            <!-- An address is read left to right in every language, its lock first, as a browser has it -->
+            <form class="bs-address" dir="ltr" on:submit|preventDefault={goToAddress}>
+                {#if page?.secure && !editing}
+                    <span class="bs-lock" title={$LL.chat.brick.browser.secure()} data-testid="brickScreenBrowserLock"
+                        ><IconLock font-size="14" /></span
+                    >
+                {:else}
+                    <span class="bs-lock"><IconWorld font-size="14" /></span>
+                {/if}
+                <input
+                    bind:this={addressBox}
+                    bind:value={address}
+                    type="text"
+                    inputmode="url"
+                    enterkeyhint="go"
+                    autocapitalize="off"
+                    autocorrect="off"
+                    autocomplete="off"
+                    spellcheck="false"
+                    maxlength={ADDRESS_MAX}
+                    aria-label={$LL.chat.brick.browser.address()}
+                    placeholder={$LL.chat.brick.browser.addressPlaceholder()}
+                    data-testid="brickScreenBrowserAddress"
+                    on:focus={editAddress}
+                    on:blur={() => (editing = false)}
+                />
+            </form>
+        </div>
+    {/if}
     <div class="bs-screen" class:ctl={inControl}>
         {#if restarting}
             <div class="bs-msg" data-testid="brickScreenRestarting">
@@ -386,6 +511,10 @@
                 <span class="bs-spin"><IconLoader2 font-size="26" /></span>
                 <span>{$LL.chat.brick.computer.stopping()}</span>
             </div>
+        {:else if browsing}
+            <p class="bs-none" data-testid="brickScreenBrowserClosed">
+                {$LL.chat.brick.browser.closed({ name: brick.name })}
+            </p>
         {:else}
             <p class="bs-none" data-testid="brickScreenNone">{$LL.chat.brick.computer.screenNone()}</p>
         {/if}
@@ -541,7 +670,12 @@
         </div>
     {:else if !restarting}
         <div class="bs-actions" class:watch={!inControl}>
-            {#if inControl && !keyboardOpen}
+            {#if inControl && browsing && !keyboardOpen}
+                <p class="bs-note" data-testid="brickScreenBrowserNote">
+                    {$LL.chat.brick.browser.typingOn({ name: brick.name })}
+                    {$LL.chat.brick.browser.countsNow()}
+                </p>
+            {:else if inControl && !keyboardOpen}
                 <p class="bs-note" class:warn={runningHeld} data-testid="brickScreenControlLine">
                     {runningHeld
                         ? $LL.chat.brick.computer.screenControlRunningLine({ name: brick.name })
@@ -589,7 +723,12 @@
                     <span class="bs-tx"><span class="bs-h">{$LL.chat.brick.computer.stopping()}</span></span>
                 </div>
             {/if}
-            {#if !inControl && holdsComputer(job)}
+            {#if !inControl && browsing && holdsComputer(job)}
+                <div class="bs-now" role="status" data-testid="brickScreenBrowserOpening">
+                    <span class="bs-spin"><IconLoader2 font-size="22" /></span>
+                    <span class="bs-tx"><span class="bs-h">{$LL.chat.brick.browser.barOpening()}</span></span>
+                </div>
+            {:else if !inControl && holdsComputer(job)}
                 <div class="bs-now" data-testid="brickScreenNow">
                     <span class="bs-spin"><IconLoader2 font-size="22" /></span>
                     <span class="bs-tx"
@@ -611,7 +750,7 @@
                         on:click={() => act("hand-back")}
                         >{$LL.chat.brick.computer.handBack({ name: brick.name })}</button
                     >
-                {:else if holdsComputer(job)}
+                {:else if holdsComputer(job) && !browsing}
                     <PageButton tall disabled={busy} testId="brickScreenStop" on:click={() => act("stop")}
                         >{stopping
                             ? $LL.chat.brick.computer.stopping()
@@ -710,6 +849,56 @@
         font-size: 14px;
         font-weight: 700;
         cursor: pointer;
+    }
+    .bs-nav {
+        display: flex;
+        gap: 8px;
+    }
+    .bs-nav .bs-key {
+        min-width: 44px;
+        padding: 0;
+    }
+    :global([dir="rtl"]) .bs-mirror {
+        transform: scaleX(-1);
+    }
+    .bs-mirror {
+        display: grid;
+    }
+    .bs-address {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex: 1;
+        min-width: 0;
+        min-height: 44px;
+        margin: 0;
+        padding: 0 12px;
+        border-radius: 12px;
+        background: #0a0814;
+        box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12);
+    }
+    .bs-address:focus-within {
+        box-shadow: inset 0 0 0 1px #8629fc;
+    }
+    .bs-lock {
+        display: grid;
+        flex: none;
+        color: rgba(244, 242, 250, 0.64);
+    }
+    /* 16px: a smaller text box makes a phone zoom the whole page when it is focused */
+    .bs-address input {
+        flex: 1;
+        width: 100%;
+        min-width: 0;
+        margin: 0;
+        padding: 0;
+        border: 0;
+        outline: 0;
+        background: transparent;
+        color: #fff;
+        font: inherit;
+        font-size: 16px;
+        text-align: start;
     }
     .bs-key.wide {
         flex: 1;

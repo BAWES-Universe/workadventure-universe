@@ -37,6 +37,16 @@ export interface ComputerJob {
     pausedBefore: boolean;
     /** The names of the chat files copied onto the computer for this job ("with 1 file"). Absent or empty for every job that has none. */
     files?: string[];
+    /** Set when this is the owner's own open browser ("Open browser"), not a job of Brick's. It counts as computer time. */
+    kind?: "browser";
+}
+
+/** The owner can open the Brick's browser themselves (item 54): sent by an Orbit that offers it. */
+export interface OwnBrowser {
+    /** Minutes without a click or a key after which Orbit closes it (the Limits value); 0: it is not closed for being idle. */
+    idleMinutes: number;
+    /** The computer every Brick gets, as its Home page says it. Null when Orbit does not say. */
+    size: { cpu: number; memoryGb: number; diskGb: number } | null;
 }
 
 /** How the last job ended, when the person should hear it: nobody answered its handover, or this month's computer time ran out. */
@@ -74,6 +84,8 @@ export interface BrickComputerView {
     check: ComputerCheck | null;
     /** Told once: it is only the Brick's latest job, and a new job or Dismiss takes it away. Null when there is nothing to say. */
     notice: ComputerNotice | null;
+    /** Present when "Open browser" can be offered. */
+    browser?: OwnBrowser;
 }
 
 const MACHINES: readonly string[] = ["none", "waking", "resting", "working", "cold", "broken", "restoring", "stopped"];
@@ -114,6 +126,24 @@ export function parseComputerJob(value: unknown): ComputerJob | undefined {
         ...pausedOf(row),
         pausedBefore: row.pausedBefore === true || (typeof row.pauses === "number" && row.pauses > 0),
         ...filesOf(row.files),
+        ...(row.kind === "browser" ? { kind: "browser" as const } : {}),
+    };
+}
+
+function parseOwnBrowser(value: unknown): { browser: OwnBrowser } | Record<string, never> {
+    const row = value as Record<string, unknown> | null | undefined;
+    if (!row || typeof row !== "object") return {};
+    const count = (each: unknown): number | null =>
+        typeof each === "number" && Number.isFinite(each) && each >= 0 ? each : null;
+    const size = (row.size ?? {}) as Record<string, unknown>;
+    const cpu = count(size.cpu);
+    const memoryGb = count(size.memoryGb);
+    const diskGb = count(size.diskGb);
+    return {
+        browser: {
+            idleMinutes: Math.trunc(count(row.idleMinutes) ?? 0),
+            size: cpu && memoryGb && diskGb ? { cpu, memoryGb, diskGb } : null,
+        },
     };
 }
 
@@ -167,6 +197,7 @@ export function parseBrickComputer(value: unknown): BrickComputerView | undefine
         restoredFrom: typeof row.restoredFrom === "string" ? row.restoredFrom : null,
         notice: parseNotice(row.notice),
         check: parseCheck(row.check),
+        ...parseOwnBrowser(row.browser),
     };
 }
 
@@ -203,6 +234,21 @@ export function parseJobAnswer(value: unknown): ComputerJob | undefined {
     return root && typeof root === "object" ? parseComputerJob(root.job) : undefined;
 }
 
+/** Which site the owner's open browser is on: the host only, never a path. */
+export interface BrowserPage {
+    host: string;
+    secure: boolean;
+}
+
+export function parseBrowserPage(value: unknown): BrowserPage | null | undefined {
+    const root = value as { page?: unknown } | null;
+    if (!root || typeof root !== "object" || root.page === undefined) return undefined;
+    const row = root.page as Record<string, unknown> | null;
+    if (!row || typeof row !== "object") return null;
+    const host = text(row.host);
+    return host ? { host, secure: row.secure === true } : null;
+}
+
 export type MonthWord = "plenty" | "half" | "little" | "none" | "unlimited";
 
 /** The words under the bar: a share is never shown as a number. */
@@ -229,6 +275,9 @@ export const sentenceStart = (text: string): string =>
 export const holdsComputer = (job: ComputerJob | null | undefined): job is ComputerJob =>
     !!job && (job.status === "running" || job.status === "waiting");
 
+/** The owner's own open browser: nothing Brick works on. */
+export const isOwnBrowser = (job: ComputerJob | null | undefined): boolean => job?.kind === "browser";
+
 /** True when the computer is doing something the person can watch. */
 export const canWatch = (view: BrickComputerView | undefined): boolean =>
     !!view && view.on && view.machine === "working" && holdsComputer(view.job);
@@ -253,10 +302,11 @@ export const pausedJobs = (view: BrickComputerView | undefined): ComputerJob[] =
  * What the bar says is true now: "waking" while the machine starts, otherwise the job. "queued" when nothing holds the computer and
  * a job will start by itself; "paused" when the only jobs left are paused. Null when nothing is happening.
  */
-export type BarState = "waking" | "working" | "waiting" | "queued" | "paused";
+export type BarState = "waking" | "working" | "waiting" | "queued" | "paused" | "browsing";
 export function barState(view: BrickComputerView | undefined): BarState | null {
     if (!view || !view.on) return null;
     if (holdsComputer(view.job)) {
+        if (isOwnBrowser(view.job)) return "browsing";
         if (view.job.status === "waiting") return "waiting";
         return view.machine === "waking" || view.machine === "restoring" ? "waking" : "working";
     }
@@ -288,6 +338,8 @@ export function jobControls(view: BrickComputerView | undefined, jobId: string):
     if (!view || !view.on) return [];
     const holder = holdsComputer(view.job) ? view.job : null;
     if (holder && holder.id === jobId) {
+        // The owner's own browser is not paused or cancelled as a job: it is handed back
+        if (isOwnBrowser(holder)) return [];
         return holder.control === "brick" ? ["pause", "cancel"] : ["cancel"];
     }
     const job = view.queued.find((queued) => queued.id === jobId);
@@ -303,6 +355,7 @@ export function jobControls(view: BrickComputerView | undefined, jobId: string):
  * - paused: paused by the person, by this month's time running out, or at their own spending limit (see `pausedWhy`).
  * - comes-back: it ran, was paused to let another job go first, and carries on next, by itself.
  * - next / in-line / used-up / busy: it waits in line: next, further back, for more computer time, or for a free computer.
+ * - browsing: the owner's own open browser.
  */
 export type JobRowState =
     | "working"
@@ -313,10 +366,12 @@ export type JobRowState =
     | "next"
     | "in-line"
     | "used-up"
-    | "busy";
+    | "busy"
+    | "browsing";
 
 export function jobRowState(view: BrickComputerView, job: ComputerJob): JobRowState {
     if (job.status === "running" || job.status === "waiting") {
+        if (isOwnBrowser(job)) return "browsing";
         if (job.status === "waiting") return "waiting-you";
         return view.machine === "waking" || view.machine === "restoring" ? "waking" : "working";
     }

@@ -8,6 +8,47 @@ export const KEY_BACKSPACE = 0xff08;
 export const KEY_TAB = 0xff09;
 export const KEY_ENTER = 0xff0d;
 export const KEY_ESCAPE = 0xff1b;
+export const KEY_DELETE = 0xffff;
+export const KEY_LEFT = 0xff51;
+export const KEY_F5 = 0xffc2;
+export const KEY_CONTROL = 0xffe3;
+export const KEY_ALT = 0xffe9;
+
+/** One key message: pressed and let go when `down` is left out. */
+export interface KeyStroke {
+    key: number;
+    down?: boolean;
+}
+
+/** The longest address typed into the computer's browser (the 2,000-character length every common browser and server takes). */
+export const ADDRESS_MAX = 2000;
+
+const held = (modifier: number, key: number): KeyStroke[] => [
+    { key: modifier, down: true },
+    { key },
+    { key: modifier, down: false },
+];
+
+/** The browser's own shortcuts, as a person at the computer would press them: Alt+Left goes back, F5 reloads. */
+export const BROWSER_BACK: readonly KeyStroke[] = held(KEY_ALT, KEY_LEFT);
+export const BROWSER_RELOAD: readonly KeyStroke[] = [{ key: KEY_F5 }];
+
+/**
+ * The keys that open an address: Ctrl+L puts the cursor in the browser's own address bar with what is there selected, the
+ * address is typed over it, Delete removes what the browser suggests after the cursor, and Enter goes. Nothing for an
+ * address of only spaces; line breaks and other control characters are never typed.
+ */
+export function keysForAddress(address: string): KeyStroke[] {
+    const printable = Array.from(address).filter((character) => character >= " " && character !== "\u007f");
+    const typed = Array.from(printable.join("").trim()).slice(0, ADDRESS_MAX);
+    if (typed.length === 0) return [];
+    return [
+        ...held(KEY_CONTROL, "l".charCodeAt(0)),
+        ...typed.map((character) => ({ key: keysymOf(character) })),
+        { key: KEY_DELETE },
+        { key: KEY_ENTER },
+    ];
+}
 
 /**
  * What the hidden box holds between keys: something to delete (a Backspace in an empty box reports nothing), ending in a space so the

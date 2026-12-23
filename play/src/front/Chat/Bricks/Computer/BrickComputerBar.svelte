@@ -7,6 +7,7 @@
     import LL from "../../../../i18n/i18n-svelte";
     import { warningMessageStore } from "../../../Stores/ErrorStore";
     import {
+        brickComputerAction,
         brickComputerJobAction,
         brickComputers,
         dismissComputerNotice,
@@ -48,6 +49,10 @@
     $: line =
         restarting && job
             ? $LL.chat.brick.computer.restartingBar({ job: job.title || step })
+            : state === "browsing"
+            ? job?.control === "person"
+                ? $LL.chat.brick.browser.barUsing()
+                : $LL.chat.brick.browser.barOpening()
             : state === "waking"
             ? $LL.chat.brick.computer.wakingUp()
             : state === "waiting"
@@ -68,7 +73,7 @@
     $: fullLine =
         comesBack && (state === "working" || state === "waiting")
             ? $LL.chat.brick.computer.barNext({ line, title: comesBack.title || $LL.chat.brick.computer.untitledJob() })
-            : queued > 0 && (state === "working" || state === "waiting")
+            : queued > 0 && (state === "working" || state === "waiting" || state === "browsing")
             ? $LL.chat.brick.computer.barJobsWaiting({
                   line,
                   queued: $LL.chat.brick.computer.barQueued({ count: queued }),
@@ -108,6 +113,21 @@
         });
     }
 
+    // Their own open browser is given back rather than stopped; jobs waiting behind it then start
+    let handingBack = false;
+    function handBack() {
+        if (handingBack) return;
+        handingBack = true;
+        brickComputerAction(brick.id, "hand-back")
+            .then((ok) => {
+                if (!ok) warningMessageStore.addWarningMessage($LL.chat.brick.computer.failed());
+            })
+            .catch((error) => console.error(error))
+            .finally(() => {
+                handingBack = false;
+            });
+    }
+
     $: resuming = !!pausedJob && ($pendingJobCalls.get(brick.id)?.has(pausedJob.id) ?? false);
     function resume() {
         if (!pausedJob || resuming) return;
@@ -136,13 +156,23 @@
                 /></span
             ><span class="cb-l">{fullLine}</span></button
         >
-        <button
-            type="button"
-            class="cb-quiet"
-            disabled={busy || stopping}
-            data-testid="brickComputerBarStop"
-            on:click={stop}>{$LL.chat.brick.computer.stop()}</button
-        >
+        {#if state === "browsing"}
+            <button
+                type="button"
+                class="cb-quiet"
+                disabled={handingBack}
+                data-testid="brickComputerBarHandBack"
+                on:click={handBack}>{$LL.chat.brick.screenTouch.handBack()}</button
+            >
+        {:else}
+            <button
+                type="button"
+                class="cb-quiet"
+                disabled={busy || stopping}
+                data-testid="brickComputerBarStop"
+                on:click={stop}>{$LL.chat.brick.computer.stop()}</button
+            >
+        {/if}
         {#if state === "paused" && pausedJob}
             <button
                 type="button"
@@ -157,7 +187,11 @@
                 class="cb-go"
                 data-testid="brickComputerBarWatch"
                 on:click={() => openBrickScreen(brick)}
-                >{state === "waiting" ? $LL.chat.brick.computer.takeOver() : $LL.chat.brick.computer.watch()}</button
+                >{state === "browsing"
+                    ? $LL.chat.brick.browser.openScreen()
+                    : state === "waiting"
+                    ? $LL.chat.brick.computer.takeOver()
+                    : $LL.chat.brick.computer.watch()}</button
             >
         {/if}
     </div>

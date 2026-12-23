@@ -24,7 +24,15 @@
         zoomText,
         type ScreenViewState,
     } from "./screenView";
-    import { KEY_BOX_SEED, KEY_ENTER, KEY_BACKSPACE, KEY_ESCAPE, KEY_TAB, keysForChange } from "./screenKeys";
+    import {
+        KEY_BOX_SEED,
+        KEY_ENTER,
+        KEY_BACKSPACE,
+        KEY_ESCAPE,
+        KEY_TAB,
+        keysForChange,
+        type KeyStroke,
+    } from "./screenKeys";
     import { IconAspectRatio, IconEye, IconLoader2 } from "@wa-icons";
 
     export let brickId: string;
@@ -179,6 +187,13 @@
     export function pressKey(keysym: number): void {
         if (!inControl) return;
         session?.viewer()?.sendKey(keysym, null);
+    }
+
+    /** Several keys in order, some held down while others are pressed. Nothing while watching. */
+    export function pressKeys(strokes: readonly KeyStroke[]): void {
+        if (!inControl) return;
+        const viewer = session?.viewer();
+        for (const stroke of strokes) viewer?.sendKey(stroke.key, null, stroke.down);
     }
 
     /** Opens the phone's keyboard. Must be called inside the person's own tap, or a phone does not open it. */
