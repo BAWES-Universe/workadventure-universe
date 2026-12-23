@@ -3,9 +3,10 @@ import { tick } from "svelte";
 import TeamCopyCowebsiteComponent from "../../Components/Cowebsites/TeamCopyCowebsiteComponent.svelte";
 import { TeamCopyCoWebsite } from "../../WebRtc/CoWebsite/TeamCopyCoWebsite";
 import { libraryWords, fill } from "../../../i18n/library";
-import { addCopy, checkCopy, fetchTeams, listShelves, openItem } from "./api";
+import { addCopy, checkCopy, fetchTeams, listItems, listShelves, openItem } from "./api";
 import { defaultTeam, isNew, markSeen, roomUniverse } from "./state";
 import TeamCopyShare from "./TeamCopyShare.svelte";
+import LibraryTab from "./LibraryTab.svelte";
 
 // The game's settings are read from window.env as modules load
 vi.hoisted(() => {
@@ -24,11 +25,14 @@ vi.mock("../artifactBadge", () => ({ artifactBadge: () => ({ label: "DOC", color
 vi.mock("../artifactCard", () => ({ artifactKindOf: (kind: string) => kind }));
 vi.mock("../DailyPublishing/window", () => ({ showSharingResult: vi.fn() }));
 vi.mock("./open", () => ({ openTeamCopy: vi.fn() }));
+// The tests run Svelte's server build, where onMount does nothing: needed by the tab's action helpers
+vi.mock("./portal", () => ({ overWindow: () => ({}) }));
 vi.mock("./api", () => ({
     addCopy: vi.fn(),
     checkCopy: vi.fn(),
     codeOf: (error: { code?: string }) => error.code,
     fetchTeams: vi.fn(),
+    listItems: vi.fn(),
     listShelves: vi.fn(),
     openItem: vi.fn(),
     updateCopy: vi.fn(),
@@ -178,6 +182,48 @@ function openShare() {
         },
     });
 }
+
+describe("the Library tab, coming back to the window", () => {
+    const kite = { id: "kite", name: "Kite Lab", slug: "kite", members: 3 };
+    async function openLibrary(teams: (typeof falcon)[]) {
+        vi.mocked(fetchTeams).mockResolvedValue({ teams, left: [] });
+        vi.mocked(listShelves).mockResolvedValue({ shelves: [], you: rights });
+        vi.mocked(listItems).mockImplementation((id) =>
+            Promise.resolve({ items: id === "falcon" ? [item] : [], next: null, you: rights })
+        );
+        shown = new LibraryTab({ target: document.body, props: { visible: true, teamId: "falcon" } });
+        await settle();
+        expect(text()).toContain("Launch plan");
+    }
+    const comeBack = async () => {
+        window.dispatchEvent(new Event("focus"));
+        await settle();
+    };
+
+    it("reads its teams again, so a team they were removed from leaves with its titles", async () => {
+        await openLibrary([falcon, kite]);
+        vi.mocked(fetchTeams).mockResolvedValue({ teams: [kite], left: [] });
+        await comeBack();
+        expect(text()).not.toContain("Launch plan");
+        expect(text()).toContain("Kite Lab");
+    });
+
+    it("keeps what is shown while the answer is on its way, and takes it down if it cannot be asked", async () => {
+        await openLibrary([falcon]);
+        let fail: (reason: Error) => void = () => undefined;
+        vi.mocked(fetchTeams).mockReturnValue(
+            new Promise((_, reject) => {
+                fail = reject;
+            })
+        );
+        await comeBack();
+        expect(text()).toContain("Launch plan");
+        fail(new Error("offline"));
+        await settle();
+        expect(text()).not.toContain("Launch plan");
+        expect(text()).toContain(words.retry);
+    });
+});
 
 describe("Share's team Library box", () => {
     it("is not there for someone in no team", async () => {

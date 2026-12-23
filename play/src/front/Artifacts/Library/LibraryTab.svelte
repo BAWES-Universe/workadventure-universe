@@ -116,9 +116,15 @@
         toastTimer = setTimeout(() => (toast = ""), 4000);
     }
 
-    async function load(wanted?: string) {
+    /** Coming back to the window: a team they were removed from meanwhile must not stay on show. */
+    function recheck() {
+        // Quietly: what is shown stays until the answer comes
+        if (visible && !document.hidden) void load(undefined, true);
+    }
+
+    async function load(wanted?: string, quiet = false) {
         const request = ++turn;
-        loading = true;
+        if (!quiet) loading = true;
         failed = false;
         try {
             const answer = await fetchTeams();
@@ -126,7 +132,15 @@
             teams = answer.teams;
             const chosen = teams.find((t) => t.id === (wanted ?? asked ?? team?.id)) ?? defaultTeam(teams);
             asked = undefined;
-            if (chosen?.id !== team?.id) reset();
+            if (chosen?.id !== team?.id) {
+                // Nothing of the earlier team stays while the next one is read
+                reset();
+                rights = undefined;
+                shelves = [];
+                start = [];
+                recent = [];
+                next = null;
+            }
             team = chosen;
             if (!chosen) return;
             await read(chosen.id, request);
@@ -350,6 +364,9 @@
     const count = (n: number, one: string, many: string) => (n === 1 ? one : fill(many, { count: numbers.format(n) }));
     $: numbers = new Intl.NumberFormat($locale);
 </script>
+
+<svelte:window on:focus={recheck} />
+<svelte:document on:visibilitychange={recheck} />
 
 <section class="library ph-no-capture" bind:this={root} dir={rtl ? "rtl" : "ltr"} aria-label={words.title}>
     {#if team}
