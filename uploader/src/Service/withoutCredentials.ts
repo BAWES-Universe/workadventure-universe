@@ -58,11 +58,14 @@ function clean(value: unknown, depth: number, seen: Map<object, unknown>): unkno
             // One value that cannot be written out does not lose the rest of the report
             return "[could not be read]";
         }
-        return clean(json, depth + 1, seen);
+        // One that hands back itself is read property by property below, as it would be written out
+        if (json !== value) return clean(json, depth + 1, seen);
     }
     const copy = (Array.isArray(value) ? [] : {}) as Record<string, unknown>;
     seen.set(value, copy);
     for (const [key, inner] of Object.entries(value)) {
+        // Never carried over: it could hand the uncleaned object back when the copy is written out
+        if (key === "toJSON" && typeof inner === "function") continue;
         // The SDK's own working notes: it removes them itself and never sends them
         if (depth === 0 && key === "sdkProcessingMetadata") copy[key] = inner;
         else if (

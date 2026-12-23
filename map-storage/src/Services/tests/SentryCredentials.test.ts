@@ -98,6 +98,16 @@ describe("what Sentry is sent", () => {
         expect(clean.extra).toEqual({ broken: "[could not be read]", note: "kept" });
     });
 
+    it("keeps what is in a value that writes itself out as itself, without its credentials", () => {
+        const own: Record<string, unknown> = { note: "kept", accessToken: "OWNSECRET" };
+        own.toJSON = () => own;
+
+        const clean = withoutCredentials({ extra: { own } });
+
+        expect(JSON.parse(JSON.stringify(clean.extra.own))).toEqual({ note: "kept", accessToken: "[Filtered]" });
+        expect(own.accessToken).toBe("OWNSECRET");
+    });
+
     it("is cleaned the same way by the uploader's copy", () => {
         const code = (path: string) => {
             const source = readFileSync(resolve(__dirname, path), "utf8");
