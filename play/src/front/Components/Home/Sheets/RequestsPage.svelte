@@ -59,7 +59,7 @@
                     <IconDots font-size="20" />
                 </button>
                 {#if text !== undefined}
-                    <p class="words">{text}</p>
+                    <p class="words" dir="auto">{text}</p>
                 {:else}
                     <p class="words friend"><IconUserPlus font-size="18" />{words.wantsFriend()}</p>
                 {/if}

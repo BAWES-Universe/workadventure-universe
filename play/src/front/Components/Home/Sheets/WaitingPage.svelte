@@ -47,7 +47,7 @@
         {#if asked}
             <span class="day">{day}</span>
             <div class="sent">
-                <p>{asked.text}</p>
+                <p dir="auto">{asked.text}</p>
                 <time datetime={asked.at}>{time}</time>
             </div>
             <button type="button" class="take" disabled={busy} data-testid="askTakeBack" on:click={takeBack}>

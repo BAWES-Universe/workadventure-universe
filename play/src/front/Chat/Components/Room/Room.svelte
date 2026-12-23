@@ -239,7 +239,8 @@
                 {#if typingLine}
                     <span class="text-secondary-400">{typingLine}…</span>
                 {:else}
-                    {preview}
+                    <!-- Someone's own words keep their own direction, so a full stop stays at their end. -->
+                    <bdi>{preview}</bdi>
                 {/if}
             </span>
             {#if $areNotificationsMuted}
