@@ -64,25 +64,35 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
         },
         advancedOptions: "Rozšyrjone opcije",
         speakerMegaphone: {
-            label: "Podium",
-            description:
-                'Wužywarje na podiumje (pódij) mógu wšym wobźělnikam w pśisłušnej "Publikum"-wobceŕku powědaś.',
+            label: "Jawišćo",
+            description: 'Wužywarje na jawišću mógu wšym wobźělnikam w pśisłušnej "Publikum"-wobceŕku powědaś.',
             nameLabel: "Mě",
             namePlaceholder: "HłownePódij",
-            disabled: "Podium jo za toś ten rum znjemóžnjony ❌",
+            disabled: "Jawišćo jo za toś ten rum znjemóžnjone ❌",
+            pairingNote: "Luźe w jogo publikumje wiźe a słyše, chtož jo how.",
+            otherStage: "Toś ta kórta južo ma jawišćo: {name}.",
+            watchIt: "Maju luźe how jomu pśiglědowaś?",
+            makeAudience: "Z togo publikum cyniś",
         },
         listenerMegaphone: {
             label: "Publikum",
-            description: "Wužywarje w publikumowem wobceŕku mógu powědarja na zwězanem podiumje słyšaś.",
-            nameLabel: "Mě podiuma",
+            description: "Wužywarje w publikumowem wobceŕku mógu powědarja na zwězanem jawišću słyšaś.",
+            nameLabel: "Jawišćo",
             disabled: "Publikum jo za toś ten rum znjemóžnjony ❌",
             namePlaceholder: "Mója pśisłuchaŕska cona",
             waitingMediaLinkLabel: "Media, kótara se pokazujo, nježli žywy pśenos se zachopje",
-            waitingMediaLinkPlaceholder: "https://www… (zapódajśo URL medijow)",
+            waitingMediaLinkPlaceholder: "Zasajźćo wótkaz na YouTube abo Google Slides",
             waitingMedialLinkError:
                 "Zda se, až jo problem z wótkazom, kótaryž sy pósłał. Prošu pśekontrolěruj jen hyšći raz. 🙏",
-            waitingMedialLinkHelp: "Pšawy wótkaz by mjał byś 'https://monlienmedia.com/…'.",
+            waitingMedialLinkHelp: "Pšawy wótkaz by mjał byś 'https://www.youtube.com/watch?v=…'.",
             waitingSpeaker: "Caka se na powědarja 🎤✨",
+            pairingNote: "Luźe how wiźe a słyše, chtož jo na jawišću.",
+            waitingMediaLinkHint:
+                "YouTube a Google Slides, Docs abo Sheets se how pokazuju. Druge boki jano, gaž to dowóle.",
+            chatShared: "Jawišćo a jogo publikum maju jaden chat.",
+            noStage:
+                "Na toś tej kórśe hyšći žedne jawišćo njejo. Pśidajśo nejpjerwjej wobceŕk jawišća a wubjeŕśo jen pón how.",
+            noStageOption: "Hyšći žedne jawišćo",
         },
         chatEnabled: "Chat jo aktiwěrowany",
         start: {

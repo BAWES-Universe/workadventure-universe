@@ -73,23 +73,33 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
         speakerMegaphone: {
             label: "Podium",
             description:
-                'Gebruikers op het podium (podium) kunnen spreken tot alle deelnemers in het bijbehorende "Publiek" gebied.',
+                'Gebruikers op het podium kunnen spreken tot alle deelnemers in het bijbehorende "Publiek" gebied.',
             nameLabel: "Naam",
             namePlaceholder: "HoofdPodium",
             disabled: "Podium is uitgeschakeld voor deze kamer ❌",
+            pairingNote: "Mensen in het bijbehorende Publiek zien en horen wie hier is.",
+            otherStage: "Deze kaart heeft al een podium: {name}.",
+            watchIt: "Moeten mensen hier ernaar kijken?",
+            makeAudience: "Maak hier een Publiek van",
         },
         listenerMegaphone: {
             label: "Publiek",
             description: "Gebruikers in het publieksgebied kunnen de spreker op het gekoppelde podium horen.",
-            nameLabel: "Podiumnaam",
+            nameLabel: "Podium",
             disabled: "Publiek is uitgeschakeld voor deze kamer ❌",
             namePlaceholder: "MijnSprekerZone",
             waitingMediaLinkLabel: "Media om weer te geven voordat de livestream begint",
-            waitingMediaLinkPlaceholder: "https://www… (media-URL invoeren)",
+            waitingMediaLinkPlaceholder: "Plak een YouTube- of Google Slides-link",
             waitingMedialLinkError:
                 "Er lijkt een probleem te zijn met de link die je hebt opgegeven. Zou je hem opnieuw kunnen controleren? 🙏",
-            waitingMedialLinkHelp: "De juiste link zou 'https://monlienmedia.com/…' moeten zijn.",
+            waitingMedialLinkHelp: "De juiste link zou 'https://www.youtube.com/watch?v=…' moeten zijn.",
             waitingSpeaker: "Wachten op de spreker 🎤✨",
+            pairingNote: "Mensen hier zien en horen wie op het podium staat.",
+            waitingMediaLinkHint:
+                "YouTube en Google Presentaties, Documenten of Spreadsheets worden hier getoond. Andere sites alleen als ze dat toestaan.",
+            chatShared: "Het podium en zijn Publiek delen één chat.",
+            noStage: "Deze kaart heeft nog geen podium. Voeg eerst een podiumgebied toe en kies het dan hier.",
+            noStageOption: "Nog geen podium",
         },
 
         chatEnabled: "Koppel een speciale chatkanaal",

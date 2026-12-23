@@ -163,6 +163,7 @@ services:
       # Map editor restrictions (allow all users when OIDC is enabled by default)
       MAP_EDITOR_ALLOW_ALL_USERS: "false"
       MAX_DISPLAYED_VIDEOS: ${MAX_DISPLAYED_VIDEOS:-}
+      BROADCAST_NEARBY_VOLUME: ${BROADCAST_NEARBY_VOLUME:-}
     labels:
       - "traefik.enable=true"
 

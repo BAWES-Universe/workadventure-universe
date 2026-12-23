@@ -202,3 +202,20 @@ describe("Space: the speakers see the audience's cameras (#1623)", () => {
         expect(get(space.showsCameraToStreamersStore)).toBe(false);
     });
 });
+
+describe("Space: which sound is nearby talk (turned down while someone broadcasts)", () => {
+    const person = { spaceUserId: "sara", name: "Sara", megaphoneState: true } as unknown as SpaceUserExtended;
+
+    async function boxIn(name: string, filterType: FilterType) {
+        const space = await Space.create(name, filterType, defaultRoomConnectionMock, ["microphoneState"], signal, {
+            metadata: new Map<string, unknown>(),
+        });
+        space.addUser(person);
+        return get(space.videoStreamStore).get("sara");
+    }
+
+    it("marks a bubble or meeting room, and not a Stage or a broadcast", async () => {
+        expect((await boxIn("meeting", FilterType.ALL_USERS))?.isConversation).toBe(true);
+        expect((await boxIn("stage-2", FilterType.LIVE_STREAMING_USERS))?.isConversation).toBeUndefined();
+    });
+});
