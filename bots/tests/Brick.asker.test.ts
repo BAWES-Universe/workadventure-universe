@@ -213,7 +213,9 @@ describe("a Brick's reply is asked about by who it is for, wherever this server 
             await service.quickClassify("universe-ai", "task", "message", "brick-1", OTHER);
             // (the second call may be served from what Orbit just said for that same person)
             expect(admin.getBotAiCredentials).toHaveBeenCalled();
-            for (const call of admin.getBotAiCredentials.mock.calls) expect(call).toEqual(["brick-1", { asker: OTHER }]);
+            // The sorting of a mid-reply message is about words said nearby; with no room known, Orbit counts no lend
+            expect(admin.getBotAiCredentials.mock.calls.length).toBeLessThanOrEqual(2);
+            for (const [botId, who] of admin.getBotAiCredentials.mock.calls) expect([botId, (who as { asker?: string }).asker]).toEqual(["brick-1", OTHER]);
             expect(admin.getAIProviderCredentials).not.toHaveBeenCalled();
         });
     });
@@ -258,7 +260,13 @@ describe("a Brick's reply is asked about by who it is for, wherever this server 
         const classifier = new AIService(memory, admin, "http://admin.local");
         classifier.noteBrick("brick-1", ownersBrick);
         await classifier.quickClassify("universe-ai", "task", "message", "brick-1", OTHER);
-        expect(admin.getBotAiCredentials).toHaveBeenCalledWith("brick-1", { asker: OTHER });
+        // Said nearby, so Orbit judges a lent key by where the Brick stands
+        expect(admin.getBotAiCredentials).toHaveBeenCalledWith("brick-1", { asker: OTHER, nearby: true });
+        const homed = new AIService(memory, admin, "http://admin.local");
+        homed.noteRoomBrick("brick-1", { ownerUuid: OWNER, ownerName: "Khalid", roomUrl: "https://play.test/_/a/b/c.tmj" });
+        admin.getBotAiCredentials.mockClear();
+        await homed.quickGenerate("universe-ai", "sys", "prompt", "brick-1", undefined, OTHER, true);
+        expect(admin.getBotAiCredentials).toHaveBeenCalledWith("brick-1", { asker: OTHER, roomUrl: "https://play.test/_/a/b/c.tmj", nearby: true });
         // And when Orbit has nobody to serve, they come back empty rather than reaching another provider
         admin.getBotAiCredentials.mockResolvedValue(null);
         const fresh = new AIService(memory, admin, "http://admin.local");

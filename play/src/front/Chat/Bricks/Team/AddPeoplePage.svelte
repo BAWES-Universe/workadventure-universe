@@ -26,6 +26,8 @@
     export let first: boolean;
     /** The AI key it runs on is lent somewhere: the people added are answered on it there. */
     export let keyLent = false;
+    /** The person adding is the one who holds it: only their Apps are on it. */
+    export let holder = false;
     export let onBack: () => void;
     export let onDone: (people: BrickPeople | undefined) => void;
 
@@ -178,6 +180,9 @@
             <p class="bkt-note">{t.goesLine()}</p>
             <p class="bkt-cap">{t.staysTitle()}</p>
             <p class="bkt-note">{t.staysLine()}</p>
+            {#if holder}
+                <p class="bkt-note" data-testid="brickShareApps">{t.appsAskFirst()}</p>
+            {/if}
         {/if}
     </div>
     {#if saveFailed}

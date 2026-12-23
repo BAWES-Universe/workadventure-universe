@@ -1055,12 +1055,14 @@ export class AIService {
      * provider, and every call without a bot id, is fetched by provider id exactly as before. A bot that is resting
      * has no provider to give, so this throws for it: the quick helper paths treat that as "unavailable".
      */
-    private async getProviderCredentials(providerId: string, botId?: string, asker?: string): Promise<AIProviderConfig> {
+    private async getProviderCredentials(providerId: string, botId?: string, asker?: string, nearby?: boolean): Promise<AIProviderConfig> {
         // A small call for a named person on a Brick is answered for them, as a reply is (#2005): never on its owner's key for someone else
         // Everything that is for a person names them, and a person present but not named is asked about as 'unknown'. With nobody
         // named it is the Brick's own business (its owner's tool headings): asked as its owner, so Orbit never has to guess.
         const who = asker ?? this.ownerRefOf(botId);
-        const resolved = await this.resolveProvider(providerId, botId, who ? this.brickAsk(botId, who) : undefined);
+        // Said nearby: Orbit judges a lent key by the room the Brick stands in
+        const room = nearby && botId ? this.roomBricks.get(botId)?.roomUrl : undefined;
+        const resolved = await this.resolveProvider(providerId, botId, who ? this.brickAsk(botId, who, room, nearby) : undefined);
         if (resolved.resting) {
             throw new Error(`Bot ${botId} is resting: its AI key is down`);
         }
@@ -4848,7 +4850,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
      */
     private brickAsk(botId: string | undefined, asker: string | undefined, roomUrl?: string, nearby?: boolean): { asker: string; roomUrl?: string; nearby?: boolean } | undefined {
         if (!botId || !(this.knownBricks.has(botId) || this.roomBricks.has(botId))) return undefined;
-        return { asker: asker ?? 'unknown', ...(roomUrl ? { roomUrl } : {}), ...(nearby && roomUrl ? { nearby } : {}) };
+        return { asker: asker ?? 'unknown', ...(roomUrl ? { roomUrl } : {}), ...(nearby ? { nearby } : {}) };
     }
 
     /** The Bricks that stand in a room right now (#2005), with whose they are: set when one is put on a map, cleared when it leaves. */
@@ -6840,7 +6842,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
             if (!label) return false;
             let yes = false;
             try {
-                yes = isConfirm(await this.quickGenerate(providerId, CONFIRM_SYSTEM, message.slice(0, 300), botId, CONFIRM_TIMEOUT_MS, person.uuid));
+                yes = isConfirm(await this.quickGenerate(providerId, CONFIRM_SYSTEM, message.slice(0, 300), botId, CONFIRM_TIMEOUT_MS, person.uuid, true));
             } catch {
                 // Not knowing is not a yes: the card closes and the person asks again
             }
@@ -8373,7 +8375,9 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         call: (provider: AIProvider, config: AIProviderConfig, signal: AbortSignal) => Promise<T>,
         botId?: string,
         timeoutMs: number = QUICK_LLM_TIMEOUT_MS,
-        asker?: string
+        asker?: string,
+        /** What it is about was said nearby. */
+        nearby?: boolean
     ): Promise<T | undefined> {
         let timeoutId: ReturnType<typeof setTimeout> | undefined;
         let lookupTimeoutId: ReturnType<typeof setTimeout> | undefined;
@@ -8383,7 +8387,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
             // own deadline: the provider call below then still has its full time, instead of
             // starting already aborted after a slow lookup.
             const config = await Promise.race([
-                this.getProviderCredentials(providerId, botId, asker),
+                this.getProviderCredentials(providerId, botId, asker, nearby),
                 new Promise<never>((_resolve, reject) => {
                     lookupTimeoutId = setTimeout(() => reject(new Error("credential lookup timed out")), QUICK_LLM_TIMEOUT_MS);
                 }),
@@ -8439,7 +8443,9 @@ Return JSON: { "action": "...", "message": "what to say as a followup" }`;
             ),
             botId,
             undefined,
-            asker
+            asker,
+            // Only the map sorts a mid-reply message, and it is about what someone just said nearby
+            asker !== undefined
         );
         if (!result) return { action: 'queue', message: '' };
 
@@ -8461,7 +8467,7 @@ Return JSON: { "action": "...", "message": "what to say as a followup" }`;
      * Returns '' on failure so callers stay silent rather than fall back to
      * hardcoded text.
      */
-    async quickGenerate(providerId: string, systemPrompt: string, userPrompt: string, botId?: string, timeoutMs?: number, asker?: string): Promise<string> {
+    async quickGenerate(providerId: string, systemPrompt: string, userPrompt: string, botId?: string, timeoutMs?: number, asker?: string, nearby?: boolean): Promise<string> {
         // Same bounded-abort pattern as quickClassify: the overflow ack runs in
         // the interruption-routing path — a slow provider must not delay it for
         // the provider's own (30s+) timeout, and the call must actually be
@@ -8470,7 +8476,8 @@ Return JSON: { "action": "...", "message": "what to say as a followup" }`;
             provider.generate(systemPrompt, userPrompt, config, undefined, signal),
             botId,
             timeoutMs,
-            asker
+            asker,
+            nearby
         );
         return (result?.content || '').trim();
     }

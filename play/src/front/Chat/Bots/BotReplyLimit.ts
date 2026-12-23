@@ -16,7 +16,7 @@ export interface BotReplyLimit {
     /** When the bot answers them again (ISO time) */
     resetsAt: string;
     who: ReplyLimitAsker;
-    /** Someone in a Brick a team shares: their replies never run on the holder's key. */
+    /** Someone in a Brick a team shares, out of their own allowance: no key of the holder's is lent for them. */
     team?: boolean;
     botId: string;
     botName: string;
@@ -58,8 +58,8 @@ export function readBotReplyLimit(
 
 /**
  * The card for a reached limit. The bot's own limit has no way out but waiting. Otherwise a guest can sign in, the bot's
- * maker can run it on their AI key, and anyone else can ask the maker to. In a Brick a team shares, a teammate is never
- * served on the holder's key, so they ask for more instead.
+ * maker can run it on their AI key, and anyone else can ask the maker to. In a Brick a team shares, a teammate who is out
+ * of their own allowance asks for more instead.
  */
 export function replyLimitCardKind(limit: Pick<BotReplyLimit, "limit" | "who" | "team">): ReplyLimitCardKind {
     if (limit.limit === "bot") return "bot";
