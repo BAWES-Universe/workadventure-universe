@@ -6,6 +6,7 @@ const selectedRoomStore = { subscribe: writable(undefined).subscribe, set: vi.fn
 const openChat = vi.fn();
 const room = { id: "!dm:chat" };
 const goToRoom = vi.fn();
+const errorScreenStore = writable<object | undefined>(undefined);
 
 vi.mock("../../Components/ActionBar/AvailabilityStatus/statusChanger", () => ({ statusChanger: {} }));
 vi.mock("../../Connection/LocalUserStore", () => ({ localUserStore: {} }));
@@ -16,6 +17,7 @@ vi.mock("../../Chat/Stores/SelectRoomStore", () => ({ selectedRoomStore }));
 vi.mock("../../Stores/MyMediaStore", () => ({ proximityMeetingStore: writable(false) }));
 vi.mock("../../Chat/openChat", () => ({ openChat }));
 vi.mock("../../Stores/GameSceneStore", () => ({ gameSceneIsLoadedStore }));
+vi.mock("../../Stores/ErrorScreenStore", () => ({ errorScreenStore }));
 vi.mock("../findChatRoom", () => ({ findChatRoom: () => Promise.resolve(room) }));
 
 let workerListener: ((event: MessageEvent) => void) | undefined;
@@ -85,6 +87,7 @@ describe("a tapped notification that names a room", () => {
     beforeEach(async () => {
         vi.clearAllMocks();
         gameSceneIsLoadedStore.set(true);
+        errorScreenStore.set(undefined);
         Object.defineProperty(navigator, "serviceWorker", {
             configurable: true,
             value: {
@@ -101,6 +104,21 @@ describe("a tapped notification that names a room", () => {
         tapRoom(url);
         await settle();
         expect(goToRoom).toHaveBeenCalledWith(url);
+    });
+
+    it("opens the room as a new page when this window is stopped on an error screen", async () => {
+        const assign = vi.fn();
+        const here = window.location;
+        vi.stubGlobal("location", { origin: here.origin, href: here.href, pathname: here.pathname, assign });
+        gameSceneIsLoadedStore.set(false);
+        errorScreenStore.set({});
+        const url = `${here.origin}/@/universe/world/room`;
+        tapRoom(url);
+        await settle();
+        vi.unstubAllGlobals();
+
+        expect(assign).toHaveBeenCalledWith(url);
+        expect(goToRoom).not.toHaveBeenCalled();
     });
 
     it("stays put when already there, and never leaves this site", async () => {

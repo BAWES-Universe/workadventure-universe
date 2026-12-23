@@ -1,5 +1,6 @@
 import { z } from "zod";
 import * as Sentry from "@sentry/svelte";
+import { derived } from "svelte/store";
 import type { Subscriber, Unsubscriber, Writable } from "svelte/store";
 import { statusChanger } from "../Components/ActionBar/AvailabilityStatus/statusChanger";
 import { localUserStore } from "../Connection/LocalUserStore";
@@ -9,6 +10,7 @@ import { selectedRoomStore } from "../Chat/Stores/SelectRoomStore";
 import { proximityMeetingStore } from "../Stores/MyMediaStore";
 import { openChat } from "../Chat/openChat";
 import { gameSceneIsLoadedStore } from "../Stores/GameSceneStore";
+import { errorScreenStore } from "../Stores/ErrorScreenStore";
 import { waitForStoreValue } from "../Stores/Utils/waitForStoreValue";
 import type { NotificationWA } from "./Notification";
 import { findChatRoom } from "./findChatRoom";
@@ -110,7 +112,16 @@ class NotificationManager {
     private async goToNotificationRoom(url: string) {
         const target = new URL(url, window.location.href);
         if (target.origin !== window.location.origin) return;
-        await waitForStoreValue(gameSceneIsLoadedStore);
+        const state = await waitForStoreValue(
+            derived([gameSceneIsLoadedStore, errorScreenStore], ([loaded, error]) =>
+                loaded ? "inRoom" : error ? "errorScreen" : undefined
+            )
+        );
+        // A window stopped on an error screen never loads a room by itself: it opens the address as a new page.
+        if (state === "errorScreen") {
+            window.location.assign(target.href);
+            return;
+        }
         // Already there: going again would put the player back at the entrance.
         if (target.pathname === window.location.pathname) return;
         gameManager.tryGetCurrentGameScene()?.goToRoom(target.href);

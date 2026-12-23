@@ -2,28 +2,20 @@ import { writable } from "svelte/store";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { endLiveBroadcast, startLiveBroadcast } from "../live";
 
-const { reportPushLive, space, listed } = vi.hoisted(() => {
-    // The people the server lists as live, as Space.usersStore gives them.
-    const users = new Map<string, unknown>();
-    const listeners = new Set<(value: Map<string, unknown>) => void>();
+const { reportPushLive, space, joined } = vi.hoisted(() => {
+    // What Space.observeUserJoined gives: each person the server lists as live from now on.
+    const listeners = new Set<(user: { spaceUserId: string }) => void>();
     return {
         reportPushLive: vi.fn(() => Promise.resolve()),
-        listed: {
-            add: (id: string) => {
-                users.set(id, {});
-                listeners.forEach((listener) => listener(users));
-            },
-            clear: () => users.clear(),
-        },
+        joined: (spaceUserId: string) => listeners.forEach((listener) => listener({ spaceUserId })),
         space: {
             startStreaming: vi.fn(),
             stopStreaming: vi.fn(),
             mySpaceUserId: "me",
-            usersStore: {
-                subscribe: (listener: (value: Map<string, unknown>) => void) => {
+            observeUserJoined: {
+                subscribe: (listener: (user: { spaceUserId: string }) => void) => {
                     listeners.add(listener);
-                    listener(users);
-                    return () => listeners.delete(listener);
+                    return { unsubscribe: () => listeners.delete(listener) };
                 },
             },
         },
@@ -47,32 +39,38 @@ vi.mock("../reach", () => ({ reachName: () => "This room" }));
 describe("going live", () => {
     beforeEach(() => {
         endLiveBroadcast();
-        listed.clear();
         reportPushLive.mockClear();
     });
 
     it("tells Orbit which room, once the server lists this player as live", async () => {
         expect(startLiveBroadcast("ROOM")).toBe(true);
+        joined("someone-else");
         await vi.dynamicImportSettled();
         expect(reportPushLive).not.toHaveBeenCalled();
 
-        listed.add("me");
-        listed.add("someone-else");
+        joined("me");
+        joined("me");
         await vi.waitFor(() => expect(reportPushLive).toHaveBeenCalledWith(window.location.href));
         expect(reportPushLive).toHaveBeenCalledTimes(1);
     });
 
-    it("tells Orbit at once when the player is listed already", async () => {
-        listed.add("me");
+    it("does not take the listing of an earlier Broadcast for the new one", async () => {
         startLiveBroadcast("ROOM");
+        joined("me");
         await vi.waitFor(() => expect(reportPushLive).toHaveBeenCalledTimes(1));
+        reportPushLive.mockClear();
+
+        // Stopped and started again before the server answered: the old entry is still there, no new one arrives.
+        endLiveBroadcast();
+        startLiveBroadcast("ROOM");
+        await vi.dynamicImportSettled();
+        expect(reportPushLive).not.toHaveBeenCalled();
     });
 
-    it("says nothing when the server never lists them, or they stopped first", async () => {
+    it("says nothing when they stopped before being listed", async () => {
         startLiveBroadcast("ROOM");
-        listed.add("someone-else");
         endLiveBroadcast();
-        listed.add("me");
+        joined("me");
         await vi.dynamicImportSettled();
         expect(reportPushLive).not.toHaveBeenCalled();
     });

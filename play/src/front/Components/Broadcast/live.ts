@@ -1,5 +1,4 @@
 import { get } from "svelte/store";
-import type { Unsubscriber } from "svelte/store";
 import { analyticsClient } from "../../Administration/AnalyticsClient";
 import type { BroadcastReach } from "../../Stores/BroadcastStore";
 import { broadcastReachInfoStore } from "../../Stores/BroadcastStore";
@@ -40,23 +39,16 @@ export function startLiveBroadcast(reach: BroadcastReach): boolean {
 
 /**
  * Runs `then` once, when the server lists this player among those who are live: a Broadcast it refuses lists nobody,
- * so nobody is told. Returns a way to stop waiting.
+ * so nobody is told. Only a listing that arrives after this start counts: the entry of an earlier Broadcast may not be
+ * gone yet. Returns a way to stop waiting.
  */
 function onceListedAsLive(space: SpaceInterface, then: () => void): () => void {
-    let done = false;
-    let unsubscribe: Unsubscriber | undefined = undefined;
-    const stop = () => {
-        done = true;
-        unsubscribe?.();
-    };
-    unsubscribe = space.usersStore.subscribe((users) => {
-        if (done || !users.has(space.mySpaceUserId)) return;
-        stop();
+    const subscription = space.observeUserJoined.subscribe((user) => {
+        if (user.spaceUserId !== space.mySpaceUserId) return;
+        subscription.unsubscribe();
         then();
     });
-    // Listed already: the store answered before there was anything to unsubscribe with.
-    if (done) unsubscribe();
-    return stop;
+    return () => subscription.unsubscribe();
 }
 
 /** For "A friend goes live" (#863). Loaded when needed: the service brings far more than a broadcast needs. */
