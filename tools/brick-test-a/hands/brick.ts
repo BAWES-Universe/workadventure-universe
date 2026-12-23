@@ -408,7 +408,7 @@ export class Brick {
                 record.add("sent", { text: answer.content, files: [] });
             }
             let last = false;
-            justSent = answer.calls.length > 0 && answer.calls.at(-1)!.name === "send";
+            justSent = answer.calls.some((c) => c.name === "send") && answer.calls.every((c) => c.name === "send" || c.name === "mark_message");
             for (const call of answer.calls) {
                 // Before every tool call: newer input, Stop, Pause and Take over come first. The loop does this, not the model
                 let result: string;
