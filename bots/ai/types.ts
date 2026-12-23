@@ -161,6 +161,8 @@ export interface ReplyLimitReached {
     who: 'guest' | 'member' | 'maker';
     /** Someone in a Brick a team shares, out of their own allowance (no key of the holder's is lent for them): the card offers "Ask for more". */
     team?: boolean;
+    /** They have a Brick that answers them on an AI key of their own: the card says those still answer. */
+    ownKey?: boolean;
 }
 
 export interface AIStreamChunk {

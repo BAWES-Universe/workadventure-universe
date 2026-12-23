@@ -635,10 +635,38 @@ const chat: DeepPartial<Translation["chat"]> = {
         peopleOnline: "{count} شخصًا متصلًا في هذا العالم",
         unreadChats: "رسائل غير مقروءة",
     },
+    replyLimit: {
+        titleUniverseAi: "استخدمت ردود Universe AI المتاحة لك الآن",
+        titleGuest: "استخدمت ردود الضيف المتاحة لك الآن",
+        titleBot: "وصلت إلى حد الردود لدى {name} الآن",
+        lineMember:
+            "يرد عليك {name} مجددًا الساعة {time}. وتستمر Bricks التي تعمل بمفتاح صانعها للذكاء الاصطناعي في الرد.",
+        lineMaker: "شغّل {name} بمفتاحك للذكاء الاصطناعي فلا تُحتسب دردشاتك معه. أو انتظر حتى {time}.",
+        lineGuest: "سجّل الدخول لمتابعة الدردشة، أو عُد الساعة {time}.",
+        lineBot: "يرد عليك {name} مجددًا الساعة {time}.",
+        askMaker: "اسأل صانع {name}",
+        lineTeam: "يرد عليك {name} مجددًا الساعة {time}.",
+        teamOwnKey: "لا تزال Bricks التي تعمل بمفتاحك للذكاء الاصطناعي ترد عليك.",
+        askForMore: "اطلب المزيد",
+        askGoesTo: "يصل طلبك إلى فريق Universe.",
+        asked: "تم الطلب",
+        askFailed: "تعذّر الطلب الآن. حاول مرة أخرى.",
+        signIn: "تسجيل الدخول",
+        useMyKey: "استخدم مفتاحي للذكاء الاصطناعي",
+        onlyYou: "أنت فقط ترى هذا",
+    },
     brick: {
         // A Brick a team shares (step 1): sharing it, who is in it, and leaving
         team: {
             sharedTitle: "مشترك مع فريقك",
+            repliesUse: "الردود عليك تستخدم",
+            asUsual: "كالمعتاد",
+            asUsualOwn: "رصيدك.",
+            asUsualLent: "رصيدك، أو مفتاح {name} للذكاء الاصطناعي حيث أُعير.",
+            yourKey: "مفتاحك · {name}",
+            yourKeyLine: "لدردشاتك مع {brick} فقط. إذا توقف المفتاح عن العمل، يُطبَّق ما هو محدد في إعداداته.",
+            keyGone: "أُزيل المفتاح الذي اخترته، لذا تستخدم دردشاتك رصيدك.",
+            addKey: "أضف مفتاح الذكاء الاصطناعي الخاص بك",
             onlyYours: "خاصة بك",
             youRun: "تديره · عدد الأشخاص: {count}",
             youUse: "تستخدمه · عدد الأشخاص: {count}",
@@ -740,6 +768,20 @@ const chat: DeepPartial<Translation["chat"]> = {
             loadFailed: "تعذّر التحميل. حاول مرة أخرى.",
             onlyYouSee: "أنت فقط ترى هذه الدردشة",
             noLonger: "لم تعد في {name}. تبقى هذه الدردشة لك للقراءة.",
+        },
+        usage: {
+            sharedBricks: "Bricks المشتركة",
+            sharedNone: "لا ردود في آخر 30 يومًا",
+            sharedTotal: "{count} {{ردود|ردّ|ردّان|ردود|ردًا|ردّ}} في آخر 30 يومًا: {parts}",
+            sharedAllowance: "{count} من رصيدك",
+            sharedLent: "{count} بمفتاح مُعار",
+            sharedOwn: "{count} بمفتاحك",
+            sharedSeparator: "، و",
+            sharedAllAllowance:
+                "{count} {{ردود|ردّ|ردّان|ردود|ردًا|ردّ}} في آخر 30 يومًا، من رصيدك بالكامل",
+            sharedAllLent:
+                "{count} {{ردود|ردّ|ردّان|ردود|ردًا|ردّ}} في آخر 30 يومًا، بمفتاح مُعار بالكامل",
+            sharedAllOwn: "{count} {{ردود|ردّ|ردّان|ردود|ردًا|ردّ}} في آخر 30 يومًا، بمفتاحك بالكامل",
         },
         // The card that asks before a paid start (the 17 Dec mock): a job of theirs is on record, so the new one waits for a tap or a typed yes
         newJobCard: {

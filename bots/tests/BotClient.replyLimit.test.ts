@@ -35,7 +35,7 @@ describe('BotClient reply limit card', () => {
                 privateEvent: {
                     spaceName: SPACE,
                     receiverUserId: 'room-1_7',
-                    spaceEvent: { event: { $case: 'botReplyLimit', botReplyLimit: { ...CARD, botId: 'bot-test', team: false, botName: 'Nora' } } },
+                    spaceEvent: { event: { $case: 'botReplyLimit', botReplyLimit: { ...CARD, botId: 'bot-test', team: false, ownKey: false, botName: 'Nora' } } },
                 },
             },
         });

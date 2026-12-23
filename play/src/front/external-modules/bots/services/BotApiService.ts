@@ -1492,6 +1492,14 @@ export class BotApiService {
         );
     }
 
+    /** The AI key of the person's own that their chats with a shared Brick use; null goes back to as usual. */
+    async setMyBrickKey(brickId: string, keyId: string | null): Promise<unknown> {
+        return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/my-key`, {
+            method: "POST",
+            body: JSON.stringify({ keyId }),
+        });
+    }
+
     async removeBrickPerson(brickId: string, personUuid: string): Promise<unknown> {
         return await this.brickWrite(
             `/api/bricks/${encodeURIComponent(brickId)}/people/${encodeURIComponent(personUuid)}`,

@@ -11,10 +11,17 @@ const api = vi.hoisted(() => ({
     removeBrickUniverse: vi.fn(),
     leaveBrick: vi.fn(),
     keepBrick: vi.fn(),
+    setMyBrickKey: vi.fn(),
     reload: vi.fn(),
+    canOpenOrbit: vi.fn(() => true),
+    openOrbitPage: vi.fn(),
 }));
 vi.mock("../../../external-modules/bots/services/BotApiService", () => ({ botApiService: api }));
 vi.mock("../MyBricksStore", () => ({ reloadAfterTeamChange: api.reload }));
+vi.mock("../../../external-modules/admin-api/index", () => ({
+    canOpenOrbit: api.canOpenOrbit,
+    openOrbitPage: api.openOrbitPage,
+}));
 // The test build of Svelte leaves onMount out: the internal one runs it, as the game does
 // eslint-disable-next-line svelte/no-svelte-internal
 vi.mock("svelte", async () => await import("svelte/internal"));
@@ -210,5 +217,48 @@ describe("a Brick a team shares: its people", () => {
         await click("brickLeaveAskYes");
         expect(target.textContent).toContain("has a computer");
         expect(onLeft).not.toHaveBeenCalled();
+    });
+
+    it("lets someone it is shared with pick which AI key their own chats use", async () => {
+        const people = [person("Sara", { holder: true, part: "runs" }), person("Omar", { you: true })];
+        const keys = [{ id: "k-deep", name: "My DeepSeek" }];
+        const mine = (chosen: string | null) =>
+            view("uses", people, { keyLent: true, myKey: { chosen, gone: false, options: keys } });
+        await open(mine(null));
+        expect(target.textContent).toContain("Your replies use");
+        expect(target.textContent).toContain("Your allowance, or Sara's AI key where Sara lent it.");
+        const rows = () => all("brickMyKeyRow");
+        expect(rows().map((row) => row.getAttribute("aria-checked"))).toEqual(["true", "false"]);
+        expect(rows()[1].textContent).toContain("Your key · My DeepSeek");
+        expect(rows()[1].textContent).toContain("its own setting decides what happens");
+        // What is in use already is not sent again
+        rows()[0].click();
+        await settle();
+        expect(api.setMyBrickKey).not.toHaveBeenCalled();
+        api.setMyBrickKey.mockResolvedValue(mine("k-deep"));
+        rows()[1].click();
+        await settle();
+        expect(api.setMyBrickKey).toHaveBeenCalledWith(BRICK, "k-deep");
+        expect(rows().map((row) => row.getAttribute("aria-checked"))).toEqual(["false", "true"]);
+        expect(byId("brickMyKeyAdd")).toBeUndefined();
+    });
+
+    it("offers to add a key to someone with none, and says when the chosen one is gone", async () => {
+        const people = [person("Sara", { holder: true, part: "runs" }), person("Omar", { you: true })];
+        await open(view("uses", people, { myKey: { chosen: null, gone: false, options: [] } }));
+        expect(target.textContent).toContain("Your allowance.");
+        expect(target.textContent).not.toContain("lent");
+        await click("brickMyKeyAdd");
+        expect(api.openOrbitPage).toHaveBeenCalledWith("/admin/you/ai-keys");
+        page?.$destroy();
+        document.body.innerHTML = "";
+        await open(view("uses", people, { myKey: { chosen: "k-old", gone: true, options: [] } }));
+        expect(byId("brickMyKeyGone")).toBeDefined();
+        expect(all("brickMyKeyRow").map((row) => row.getAttribute("aria-checked"))).toEqual(["false"]);
+    });
+
+    it("shows no key choice on a Brick they hold", async () => {
+        await open(view("holder", [person("Omar", { holder: true, you: true }), person("Sara")], { myKey: null }));
+        expect(byId("brickMyKey")).toBeUndefined();
     });
 });

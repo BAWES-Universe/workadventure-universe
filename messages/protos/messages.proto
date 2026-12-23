@@ -1478,6 +1478,7 @@ message BotReplyLimitMessage {
   string botId = 4;
   string botName = 5;
   bool team = 6;        // someone in a Brick a team shares: their replies never run on the holder's key
+  bool ownKey = 7;      // they have a Brick that answers them on an AI key of their own
 }
 
 /**

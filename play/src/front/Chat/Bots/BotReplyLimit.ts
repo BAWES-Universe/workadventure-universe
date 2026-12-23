@@ -18,6 +18,8 @@ export interface BotReplyLimit {
     who: ReplyLimitAsker;
     /** Someone in a Brick a team shares, out of their own allowance: no key of the holder's is lent for them. */
     team?: boolean;
+    /** They have a Brick that answers them on an AI key of their own, so the card says those still answer. */
+    ownKey?: boolean;
     botId: string;
     botName: string;
 }
@@ -32,7 +34,7 @@ const NAME_MAX = 120;
 /** A reply limit as the bot sends it, or undefined when any part of it is missing or not one we know. */
 export function parseBotReplyLimit(value: unknown, botId: string, botName: string): BotReplyLimit | undefined {
     if (!value || typeof value !== "object" || !botId) return undefined;
-    const { limit, resetsAt, who, team } = value as Partial<Record<keyof BotReplyLimit, unknown>>;
+    const { limit, resetsAt, who, team, ownKey } = value as Partial<Record<keyof BotReplyLimit, unknown>>;
     if (!KINDS.includes(limit as ReplyLimitKind) || !ASKERS.includes(who as ReplyLimitAsker)) return undefined;
     if (typeof resetsAt !== "string" || Number.isNaN(Date.parse(resetsAt))) return undefined;
     return {
@@ -40,6 +42,7 @@ export function parseBotReplyLimit(value: unknown, botId: string, botName: strin
         resetsAt,
         who: who as ReplyLimitAsker,
         ...(team === true ? { team: true } : {}),
+        ...(ownKey === true ? { ownKey: true } : {}),
         botId,
         botName: botName.trim().slice(0, NAME_MAX),
     };

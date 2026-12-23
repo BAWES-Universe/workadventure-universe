@@ -49,6 +49,9 @@ describe("replyLimitCardKind", () => {
         const team = parseBotReplyLimit({ ...LIMIT, who: "member", team: true }, BOT_ID, "Nora")!;
         expect(replyLimitCardKind(team)).toBe("team");
         expect(replyLimitCardKind({ limit: "bot", who: "member", team: true })).toBe("bot");
+        // Own-key Bricks are only mentioned to someone who has one
+        expect(team.ownKey).toBeUndefined();
+        expect(parseBotReplyLimit({ ...LIMIT, team: true, ownKey: true }, BOT_ID, "Nora")!.ownKey).toBe(true);
     });
 
     it("offers nothing but the time at the bot's own limit, whoever reached it", () => {

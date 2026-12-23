@@ -2001,8 +2001,8 @@ export class AIService {
                     source: resolved.source,
                 });
                 if (allowance && 'limit' in allowance) {
-                    const { limit, resetsAt, who, team } = allowance;
-                    yield { content: '', done: true, replyLimit: { limit, resetsAt, who, ...(team ? { team } : {}) }, metadata: { tokensUsed: 0, latency: Date.now() - startTime } };
+                    const { limit, resetsAt, who, team, ownKey } = allowance;
+                    yield { content: '', done: true, replyLimit: { limit, resetsAt, who, ...(team ? { team } : {}), ...(ownKey ? { ownKey } : {}) }, metadata: { tokensUsed: 0, latency: Date.now() - startTime } };
                     return;
                 }
             }

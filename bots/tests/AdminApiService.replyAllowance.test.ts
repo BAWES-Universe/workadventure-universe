@@ -50,6 +50,8 @@ describe('asking Orbit for a reply allowance', () => {
     it('keeps that it was someone in a shared Brick, for the card', async () => {
         answer = { status: 200, body: JSON.stringify({ ...NO, team: true }) };
         expect(await service.checkReplyAllowance('bot-1', ASK)).toEqual({ ...NO, team: true });
+        answer = { status: 200, body: JSON.stringify({ ...NO, team: true, ownKey: true }) };
+        expect(await service.checkReplyAllowance('bot-1', ASK)).toEqual({ ...NO, team: true, ownKey: true });
     });
 
     it("passes on Orbit's no with the card's facts", async () => {

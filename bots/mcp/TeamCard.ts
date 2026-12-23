@@ -49,6 +49,8 @@ export interface TeamChangeArgs {
     takeOver?: { take: boolean; from: string };
     /** The holder keeps it after asking `name` to take it over. */
     stay?: { name: string };
+    /** The AI key of their own their chats with it use; `id` null (and no name) goes back to what they use as usual. */
+    myKey?: { id: string | null; name: string };
     settings?: {
         name?: { to: string; was: string };
         line?: { to: string; was: string };
@@ -115,7 +117,7 @@ export const instructionsSeen = (text: string): string => createHash('sha256').u
 
 /** The arguments of a saved action, or null when they are not exactly what this card is made of. Strict: nothing else is read. */
 export function teamArgsOf(value: unknown): TeamChangeArgs | null {
-    if (!isRec(value) || !only(value, ['brickId', 'brick', 'newBrick', 'add', 'everyone', 'parts', 'remove', 'stop', 'leave', 'takeOver', 'stay', 'settings'])) return null;
+    if (!isRec(value) || !only(value, ['brickId', 'brick', 'newBrick', 'add', 'everyone', 'parts', 'remove', 'stop', 'leave', 'takeOver', 'stay', 'settings', 'myKey'])) return null;
     const brick = oneLine(value.brick, NAME_MAX);
     const brickId = value.brickId === null ? null : oneLine(value.brickId, NAME_MAX);
     if (!brick || (value.brickId !== null && !brickId)) return null;
@@ -167,6 +169,16 @@ export function teamArgsOf(value: unknown): TeamChangeArgs | null {
         args.stay = { name };
     }
 
+    if (value.myKey !== undefined) {
+        const row = value.myKey;
+        if (!isRec(row) || !only(row, ['id', 'name'])) return null;
+        const id = row.id === null ? null : oneLine(row.id, NAME_MAX);
+        const name = row.id === null && row.name === '' ? '' : oneLine(row.name, NAME_MAX);
+        // Which key is theirs to choose on a Brick there is that they stay in: never beside making or leaving one
+        if (name === null || (row.id !== null && !id) || args.newBrick || args.leave) return null;
+        args.myKey = { id, name };
+    }
+
     if (value.settings !== undefined) {
         const row = value.settings;
         if (!isRec(row) || !only(row, ['name', 'line', 'instructions', 'look'])) return null;
@@ -198,7 +210,7 @@ export function teamArgsOf(value: unknown): TeamChangeArgs | null {
         if (Object.keys(settings).length === 0) return null;
         args.settings = settings;
     }
-    if (!args.newBrick && !args.add && !args.parts && !args.remove && !args.everyone && !args.stop && !args.leave && !args.takeOver && !args.stay && !args.settings) return null;
+    if (!args.newBrick && !args.add && !args.parts && !args.remove && !args.everyone && !args.stop && !args.leave && !args.takeOver && !args.stay && !args.settings && !args.myKey) return null;
     // The card holds the words with their quotes marked: a longer text than that would be saved and not all shown
     const shown = [args.newBrick?.instructions, args.settings?.instructions?.to, args.settings?.instructions?.was].filter((text): text is string => !!text);
     if (shown.some((text) => quoted(text).length > 2000)) return null;
@@ -219,8 +231,9 @@ function question(args: TeamChangeArgs): { title: string; approve: string } {
         return { title: invites ? `Make ${brick} and invite them?` : `Make ${brick}?`, approve: 'Yes, make it' };
     }
     const settings = Object.keys(args.settings ?? {}).length;
-    const count = (args.add?.length ?? 0) + (args.parts?.length ?? 0) + (args.remove?.length ?? 0) + settings + (args.everyone ? 1 : 0) + (args.stop ? 1 : 0) + (args.leave ? 1 : 0) + (args.takeOver ? 1 : 0) + (args.stay ? 1 : 0);
+    const count = (args.add?.length ?? 0) + (args.parts?.length ?? 0) + (args.remove?.length ?? 0) + settings + (args.everyone ? 1 : 0) + (args.stop ? 1 : 0) + (args.leave ? 1 : 0) + (args.takeOver ? 1 : 0) + (args.stay ? 1 : 0) + (args.myKey ? 1 : 0);
     if (count === 1) {
+        if (args.myKey) return args.myKey.id ? { title: `Use your key ${args.myKey.name} with ${brick}?`, approve: 'Yes, use it' } : { title: `Stop using your own key with ${brick}?`, approve: 'Yes, stop' };
         if (args.add) return { title: `Invite ${args.add[0].name} to ${brick}?`, approve: 'Yes, invite' };
         if (args.everyone) return { title: `Share ${brick} with everyone in ${args.everyone.name}?`, approve: 'Yes, share it' };
         if (args.parts) return { title: `Change ${args.parts[0].name}'s part in ${brick}?`, approve: 'Yes, change it' };
@@ -274,6 +287,9 @@ function lines(args: TeamChangeArgs): AskLine[] {
         }
         if (args.takeOver) out.push(line('You', args.takeOver.take ? `Run it from now. ${args.takeOver.from} leaves it, and it moves to Universe AI` : `${args.takeOver.from} keeps it`));
         if (args.stay) out.push(line(args.stay.name, 'Is no longer asked to take it over'));
+        if (args.myKey) {
+            out.push(line('Your replies use', args.myKey.id ? `Your key ${args.myKey.name}. Only your chats with ${args.brick}. If the key stops working, its own setting decides what happens` : 'As usual, not your own key'));
+        }
     }
     if (gains.length > 0) out.push(line('Running it', `${names(gains)} can then change the Brick, and add and remove people`));
     return out;

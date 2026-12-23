@@ -3,9 +3,11 @@
     import LL from "../../../../i18n/i18n-svelte";
     import PanelHeader from "../../../Components/MapEditor/EditMode/PanelHeader.svelte";
     import { botApiService } from "../../../external-modules/bots/services/BotApiService";
+    import { canOpenOrbit, openOrbitPage } from "../../../external-modules/admin-api/index";
     import { reloadAfterTeamChange } from "../MyBricksStore";
     import AddPeoplePage from "./AddPeoplePage.svelte";
     import ConfirmCard from "./ConfirmCard.svelte";
+    import MyKeyChoice from "./MyKeyChoice.svelte";
     import PersonLine from "./PersonLine.svelte";
     import { parsePeople, refusalCode, type BrickPeople, type BrickPerson } from "./Team";
     import "./team.css";
@@ -179,6 +181,19 @@
                         {/if}
                     </PersonLine>
                 {/each}
+
+                {#if view.myKey && !ask}
+                    <MyKeyChoice
+                        myKey={view.myKey}
+                        {brickName}
+                        holderName={view.people.find((person) => person.holder)?.name}
+                        keyLent={view.keyLent}
+                        {busy}
+                        canAddKey={canOpenOrbit()}
+                        onPick={(keyId) => change(() => botApiService.setMyBrickKey(brickId, keyId))}
+                        onAddKey={() => openOrbitPage("/admin/you/ai-keys")}
+                    />
+                {/if}
 
                 {#if waiting && !ask}
                     <p class="bkt-note" data-testid="brickHandOverWaiting">{t.waitingFor({ name: waiting.name })}</p>

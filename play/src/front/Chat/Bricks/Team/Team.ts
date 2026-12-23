@@ -80,6 +80,17 @@ export interface BrickPeople {
     needsSuccessor: boolean;
     /** The AI key it runs on is lent somewhere: there, everyone it talks to is answered on it. */
     keyLent: boolean;
+    /** The AI key of theirs their own chats with it use. Null on a Brick they hold, or from an older Orbit. */
+    myKey: MyKey | null;
+}
+
+export interface MyKey {
+    /** The id of the key they chose, or null for as usual. */
+    chosen: string | null;
+    /** The key they chose is no longer there. */
+    gone: boolean;
+    /** Their own AI keys. */
+    options: { id: string; name: string }[];
 }
 
 export interface Candidate {
@@ -203,6 +214,20 @@ export function parsePeople(value: unknown): BrickPeople | undefined {
         }),
         needsSuccessor: answer.needsSuccessor === true,
         keyLent: answer.keyLent === true,
+        myKey: parseMyKey(answer.myKey),
+    };
+}
+
+function parseMyKey(value: unknown): MyKey | null {
+    if (!value || typeof value !== "object") return null;
+    const answer = rec(value);
+    return {
+        chosen: text(answer.chosen, 100),
+        gone: answer.gone === true,
+        options: list(answer.options).flatMap((entry) => {
+            const named = idAndName(rec(entry));
+            return named ? [named] : [];
+        }),
     };
 }
 

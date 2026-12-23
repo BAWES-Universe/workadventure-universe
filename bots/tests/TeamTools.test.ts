@@ -163,6 +163,66 @@ describe('asking to change a shared Brick', () => {
     });
 });
 
+describe('which AI key their own chats use', () => {
+    const shared = [member('Sara', { holder: true, part: 'runs' }), member('Adam', { you: true })];
+    const keys = [{ id: 'k-work', name: 'Work key' }, { id: 'k-home', name: 'Home key' }];
+
+    /** As `orbit`, with the Brick saying which keys they have and which one their chats use. */
+    async function ask(args: Record<string, unknown>, myKey: unknown, you: 'holder' | 'uses' = 'uses') {
+        let shown: TeamChangeArgs | undefined;
+        const admin = orbit(you, shared);
+        const readTeam = vi.fn(async (...call: Parameters<typeof admin.readTeam>) => {
+            const answer = (await admin.readTeam(...call)) as { brick?: Record<string, unknown> };
+            return answer.brick ? { ...answer, brick: { ...answer.brick, myKey } } : answer;
+        });
+        const context: TeamToolContext = { admin: { readTeam }, botId: SOCIAL, userId: 'u-adam', propose: async (_tool, value) => ((shown = value), { waiting: true }) };
+        const answer = await runTeamTool(args.read ? TEAM_READ_TOOL : TEAM_CHANGE_ASK_TOOL, args, context);
+        return { answer, shown };
+    }
+
+    it('lets someone who only uses it pick a key of theirs, and go back to as usual', async () => {
+        const picked = (await ask({ my_key: 'work key' }, { chosen: null, gone: false, options: keys })).shown!;
+        expect(picked.myKey).toEqual({ id: 'k-work', name: 'Work key' });
+        expect(teamCardWords(TEAM_CHANGE_TOOL, { ...picked })).toMatchObject({
+            title: 'Use your key Work key with Social Brick?',
+            buttons: { approve: 'Yes, use it' },
+            lines: [{ label: 'Your replies use', text: "Your key Work key. Only your chats with Social Brick. If the key stops working, its own setting decides what happens" }],
+        });
+        const back = (await ask({ my_key: 'usual' }, { chosen: 'k-work', gone: false, options: keys })).shown!;
+        expect(back.myKey).toEqual({ id: null, name: '' });
+        expect(teamCardWords(TEAM_CHANGE_TOOL, { ...back })!.title).toBe('Stop using your own key with Social Brick?');
+    });
+
+    it('asks for nothing that is already so or not theirs, and says why', async () => {
+        const none = { chosen: null, gone: false, options: keys };
+        expect((await ask({ my_key: 'usual' }, none)).answer.error).toContain('as usual already');
+        expect((await ask({ my_key: 'Work key' }, { ...none, chosen: 'k-work' })).answer.error).toContain('use that key already');
+        expect((await ask({ my_key: "Sara's key" }, none)).answer.error).toContain('Theirs: Work key, Home key');
+        expect((await ask({ my_key: 'Work key' }, { ...none, options: [] })).answer.error).toContain('no AI key of their own yet');
+        expect((await ask({ my_key: 'Work key' }, null, 'holder')).answer.error).toContain('its AI key is set on its own page');
+        expect((await ask({ my_key: 'Work key', leave: true }, none)).answer.error).toContain('cannot both be done');
+        expect((await ask({ my_key: 'Work key', new_brick: { name: 'Insta Brick', line: 'Drafts posts', instructions: 'You draft posts.' } }, none)).shown).toBeUndefined();
+    });
+
+    it('says which key their replies use', async () => {
+        const read = (await ask({ read: true }, { chosen: 'k-home', gone: false, options: keys })).answer;
+        expect(read).toMatchObject({ their_replies_use: 'Home key', their_ai_keys: ['Work key', 'Home key'] });
+        expect((await ask({ read: true }, { chosen: 'k-old', gone: true, options: keys })).answer.their_replies_use).toBe('a key of theirs that was removed');
+    });
+
+    it('reads it strictly, and sends the tap as the id shown', async () => {
+        const args = { brickId: SOCIAL, brick: 'Social Brick', myKey: { id: 'k-work', name: 'Work key' } };
+        expect(teamArgsOf(args)).toEqual(args);
+        for (const bad of [{ id: 'k-work', name: '' }, { id: '', name: 'Work key' }, { id: 'k-work' }, { id: 'k-work', name: 'Work key', extra: 1 }]) expect(teamArgsOf({ ...args, myKey: bad })).toBeNull();
+        expect(teamArgsOf({ ...args, leave: { holder: false } })).toBeNull();
+        const admin = { changeTeam: vi.fn(async (_bot: string, _user: string, _body: unknown) => ({ brickId: SOCIAL, done: [{ step: 'myKey' }], failed: [] })) };
+        await expect(runTeamChange(admin, SOCIAL, 'u-adam', args)).resolves.toBe('Your chats with Social Brick use your key Work key now.');
+        expect(admin.changeTeam.mock.calls[0][2]).toEqual({ brickId: SOCIAL, myKey: { keyId: 'k-work' } });
+        admin.changeTeam.mockResolvedValueOnce({ brickId: SOCIAL, done: [], failed: [{ step: 'myKey', code: 'unknown_key' }] as never[] });
+        await expect(runTeamChange(admin, SOCIAL, 'u-adam', args)).resolves.toMatchObject({ error: 'Choosing your key was not done: that AI key is not one of yours any more.' });
+    });
+});
+
 describe('the card and its tap', () => {
     const args: TeamChangeArgs = { brickId: SOCIAL, brick: 'Social Brick', add: [{ uuid: 'u-lina', name: 'Lina', part: 'uses' }], remove: [{ uuid: 'u-omar', name: 'Omar' }] };
 

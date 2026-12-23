@@ -58,6 +58,7 @@
                     {$LL.chat.replyLimit.lineMember({ name, time })}
                 {:else if kind === "team"}
                     {$LL.chat.replyLimit.lineTeam({ name, time })}
+                    {#if replyLimit.ownKey}{$LL.chat.replyLimit.teamOwnKey()}{/if}
                 {:else if kind === "maker"}
                     {$LL.chat.replyLimit.lineMaker({ name, time })}
                 {:else if kind === "guest"}
@@ -84,6 +85,9 @@
                     : $LL.chat.replyLimit.askMaker({ name })}
             {/if}
         </button>
+        {#if kind === "team"}
+            <span class="reply-limit-goes" data-testid="botReplyLimitAskGoes">{$LL.chat.replyLimit.askGoesTo()}</span>
+        {/if}
         {#if askFailed}
             <span class="reply-limit-hint" role="status">{$LL.chat.replyLimit.askFailed()}</span>
         {/if}
@@ -153,6 +157,12 @@
         background: rgba(167, 139, 250, 0.18);
         box-shadow: none;
         color: rgba(255, 255, 255, 0.85);
+    }
+    .reply-limit-goes {
+        font-size: 12px;
+        line-height: 16px;
+        text-align: center;
+        color: rgba(255, 255, 255, 0.65);
     }
     .reply-limit-hint {
         font-size: 12px;

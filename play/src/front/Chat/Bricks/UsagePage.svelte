@@ -24,6 +24,7 @@
         type ExtraCredit,
         type Replies,
         type ReceiptLine,
+        type SharedUse,
     } from "./Usage";
     import UsageMoney from "./UsageMoney.svelte";
     import { askMyUsageForMore, loadMyUsage, myUsageFailed, myUsageSettled, myUsageStore } from "./UsageStore";
@@ -144,6 +145,22 @@
             : bot.uses[0] === "computer"
             ? text.botUsesComputer()
             : text.botUsesApps();
+
+    /** "12 replies in the last 30 days: 8 from your allowance, 3 on a lent key, 1 on your key", only the parts there are */
+    function sharedLine(one: SharedUse, text: Words): string {
+        const count = one.allowance + one.lent + one.own;
+        if (count === 0) return text.sharedNone();
+        const parts = [
+            one.allowance > 0 ? text.sharedAllowance({ count: one.allowance }) : "",
+            one.lent > 0 ? text.sharedLent({ count: one.lent }) : "",
+            one.own > 0 ? text.sharedOwn({ count: one.own }) : "",
+        ].filter(Boolean);
+        if (parts.length === 1 && count > 1) {
+            if (one.allowance > 0) return text.sharedAllAllowance({ count });
+            return one.lent > 0 ? text.sharedAllLent({ count }) : text.sharedAllOwn({ count });
+        }
+        return text.sharedTotal({ count, parts: parts.join(text.sharedSeparator()) });
+    }
 
     function paidBy(item: ActivityItem, text: Words): string {
         if (item.payer === "you") return text.paidByYou();
@@ -332,6 +349,19 @@
             {/if}
             {#if $myUsageFailed}
                 <p class="up-bad" data-testid="usageStale">{text.loadFailed()}</p>
+            {/if}
+
+            {#if usage.shared}
+                <div class="sec" data-testid="usageSecShared">{text.sharedBricks()}</div>
+                {#each usage.shared as one (one.id)}
+                    <div class="br" data-testid="usageSharedRow">
+                        <span class="face"><BrickPicture look={looks[one.id]} /></span>
+                        <div class="tx">
+                            <div class="t">{one.name}</div>
+                            <div class="m wrap">{sharedLine(one, text)}</div>
+                        </div>
+                    </div>
+                {/each}
             {/if}
 
             {#if apps}
@@ -631,6 +661,11 @@
         overflow: hidden;
         text-overflow: ellipsis;
         white-space: nowrap;
+    }
+    .m.wrap {
+        overflow: visible;
+        white-space: normal;
+        line-height: 1.35;
     }
     .receipt {
         margin: 0 8px 4px;

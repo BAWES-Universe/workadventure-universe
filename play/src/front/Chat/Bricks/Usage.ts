@@ -69,6 +69,15 @@ export interface ExtraCredit {
     fromName: string | null;
 }
 
+/** One Brick shared with other people: how many of the person's own replies, by what paid for them. */
+export interface SharedUse {
+    id: string;
+    name: string;
+    allowance: number;
+    lent: number;
+    own: number;
+}
+
 /** What one of the person's Bricks spent this month, and on what. */
 export interface BotSpend {
     id: string;
@@ -177,6 +186,8 @@ export interface MyUsage {
     /** Extra credit, only while someone has it */
     credit: ExtraCredit[];
     bots: BotSpend[];
+    /** Their replies on each Brick shared with other people, over the last 30 days; absent when they are in none */
+    shared?: SharedUse[];
     activity: ActivityItem[];
     /** What their Bricks keep, in bytes. */
     storageBytes: number | null;
@@ -425,6 +436,28 @@ function parseActivity(value: unknown): ActivityItem[] {
     return out;
 }
 
+function parseShared(value: unknown): SharedUse[] {
+    if (!Array.isArray(value)) return [];
+    const count = (number: unknown) =>
+        typeof number === "number" && Number.isFinite(number) && number > 0 ? Math.floor(number) : 0;
+    const out: SharedUse[] = [];
+    for (const entry of value) {
+        if (!isRaw(entry)) continue;
+        const { id, name, replies } = entry;
+        const called = short(name);
+        if (typeof id !== "string" || !id || !called || !isRaw(replies)) continue;
+        out.push({
+            id,
+            name: called,
+            allowance: count(replies.allowance),
+            lent: count(replies.lent),
+            own: count(replies.own),
+        });
+        if (out.length >= BOTS_MAX) break;
+    }
+    return out;
+}
+
 /** The answer of `/api/me/usage`; undefined when it is not one (the page then says it could not read it). */
 export function parseUsage(value: unknown): MyUsage | undefined {
     if (!isRaw(value)) return undefined;
@@ -459,6 +492,7 @@ export function parseUsage(value: unknown): MyUsage | undefined {
         }
     }
 
+    const shared = parseShared(value.shared);
     const bytes = (isRaw(storage) ? storage : {}).bytes;
     const stamp = value.version;
     return {
@@ -475,6 +509,7 @@ export function parseUsage(value: unknown): MyUsage | undefined {
         computer: computerUsage,
         credit: parseCredit(value.credit),
         bots: parseBots(value.bots),
+        ...(shared.length > 0 ? { shared } : {}),
         activity: parseActivity(value.activity),
         storageBytes: typeof bytes === "number" && Number.isFinite(bytes) && bytes >= 0 ? bytes : null,
         storagePaidByUniverse: isRaw(storage) && storage.payer === "universe",

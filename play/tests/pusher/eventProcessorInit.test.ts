@@ -75,6 +75,7 @@ describe("eventProcessorInit", () => {
                 botId: "b-1",
                 botName: "Nora",
                 team: false,
+                ownKey: false,
             },
         };
         const person = spaceUser("room_7", []);
