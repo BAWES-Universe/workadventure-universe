@@ -104,7 +104,7 @@
 
 {#if night?.on}
     <div class="bkg" data-testid="brickOvernight">
-        <span class="bkg-cap">{$LL.chat.brick.night.overnight()}</span>
+        <span class="bkg-cap gap">{$LL.chat.brick.night.overnight()}</span>
         <div class="bkg-tap">
             <span class="bkg-mtx"><span class="bkg-t bn-note">{$LL.chat.brick.night.thinks()}</span></span>
             <PageButton disabled={busy} testId="brickOvernightStop" on:click={stop}
