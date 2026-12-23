@@ -48,8 +48,15 @@ export default defineConfig(({ mode }) => {
                     : true,
             outDir: "./dist/public",
             rollupOptions: {
-                // external: ["@mediapipe/tasks-vision"],
-                //plugins: [inject({ Buffer: ["buffer/", "Buffer"] })],
+                output: {
+                    // Both distributions already load on entry. Match these exact files
+                    // so lazy workers and the Matrix encryption boundary stay independent.
+                    manualChunks(id: string) {
+                        if (id.endsWith("/node_modules/phaser/dist/phaser.js")) return "phaser";
+                        if (id.endsWith("/node_modules/livekit-client/dist/livekit-client.esm.mjs")) return "livekit";
+                        return undefined;
+                    },
+                },
             },
             assetsInclude: ["**/*.tflite", "**/*.wasm"],
         },

@@ -93,11 +93,11 @@ const say: DeepPartial<Translation["say"]> = {
         attention: "عندما يكون معك آخرون، استخدم اسمه حين تتحدث إليه أو تكتب له، مثل «{bot}، ما رأيك؟»",
         attentionFollowUp:
             "بعد أن يرد، لديك {seconds} ثانية لتكمل دون ذكر الاسم. انتهيت قبل ذلك؟ قل له فقط، مثل «توقف» أو «انتهينا».",
-        howYouTalk: "كيف تتحدث مع كل البوتات",
-        talk: { name: "تحدّث واستمع", hint: "تسمعك البوتات عندما يكون ميكروفونك مفتوحًا" },
-        speakAndRead: { name: "تحدّث واقرأ", hint: "تسمعك البوتات وتقرأ أنت كلامها" },
+        howYouTalk: "كيف تتحدث مع كل Bricks",
+        talk: { name: "تحدّث واستمع", hint: "تسمعك Bricks عندما يكون ميكروفونك مفتوحًا" },
+        speakAndRead: { name: "تحدّث واقرأ", hint: "تسمعك Bricks وتقرأ أنت كلامها" },
         typeAndListen: { name: "اكتب واستمع", hint: "تكتب أنت وتسمعها" },
-        textOnly: { name: "نص فقط", hint: "لا صوت للبوتات معك، والمحادثة كالمعتاد" },
+        textOnly: { name: "نص فقط", hint: "لا صوت لـ Bricks معك، والمحادثة كالمعتاد" },
         micUnchanged: "ميكروفونك مع الأشخاص لا يتغير.",
         /** ما تبقى من ردودك الصوتية، في أسفل القائمة (#1669). */
         allowanceLeft:
@@ -132,7 +132,7 @@ const say: DeepPartial<Translation["say"]> = {
             stop: "أوقف الاستماع",
             cancel: "إلغاء",
             soundBlocked: "حظر متصفحك صوته",
-            playAudio: "شغّل صوت البوت",
+            playAudio: "شغّل صوت الـ Brick",
             speaking: "يتحدث",
             speakingNow: "يتحدث",
             stopSpeaking: "أوقف الكلام",
