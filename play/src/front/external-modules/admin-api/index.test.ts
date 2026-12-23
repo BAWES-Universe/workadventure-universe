@@ -481,7 +481,11 @@ describe("Opening Orbit on one of its pages", () => {
 
         expect(mocks.modalIframeSet).toHaveBeenCalledTimes(1);
         const opened = mocks.modalIframeSet.mock.calls[0][0] as { src: string };
-        expect(new URL(opened.src).searchParams.get("redirect")).toBe(`/admin/invitations/email#t=${"t".repeat(43)}`);
+        const url = new URL(opened.src);
+        expect(url.searchParams.get("redirect")).toBe("/admin/invitations/email");
+        // The token rides after the #, which no server sees
+        expect(url.hash).toBe(`#t=${"t".repeat(43)}`);
+        expect(url.search).not.toContain("t".repeat(43));
         expect(stored.has("emailInvite")).toBe(false);
     });
 });

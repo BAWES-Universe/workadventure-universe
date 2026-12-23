@@ -46,7 +46,7 @@ import LL from "../../i18n/i18n-svelte";
 import { errorScreenStore } from "../Stores/ErrorScreenStore";
 import { refusedOnLoad } from "../Stores/WokaRefusedStore";
 import { gameTokenToJoinWith } from "../external-modules/admin-api/orbitAccessToken";
-import { captureEmailInvite, pendingEmailInvite, takeEmailInviteSignIn } from "../Url/emailInvite";
+import { pendingEmailInvite, takeEmailInviteSignIn } from "../Url/emailInvite";
 import { axiosToPusher, axiosWithRetry } from "./AxiosUtils";
 import { Room } from "./Room";
 import { LocalUser } from "./LocalUser";
@@ -214,15 +214,17 @@ class ConnectionManager {
      * in comes back to this room with the account's token, as through /login.
      */
     public goToSignIn(): void {
+        window.location.assign(this.signInUrlKeepingGuest()?.toString() ?? "/login");
+    }
+
+    /** The sign-in page for this room, leaving the guest on this device as they are. Null without a sign-in service. */
+    private signInUrlKeepingGuest(): URL | null {
         localUserStore.backupGuestName();
         // The guest's token stays in place here, but the account's token replaces it on the way back: keep it aside (#1430).
         localUserStore.keepGuestTokenAside();
-        if (!ENABLE_OPENID || !this._currentRoom) {
-            window.location.assign("/login");
-            return;
-        }
+        if (!ENABLE_OPENID || !this._currentRoom) return null;
         analyticsClient.loggedWithSso();
-        window.location.assign(this.openIdScreenUrl(this._currentRoom, true).toString());
+        return this.openIdScreenUrl(this._currentRoom, true);
     }
 
     /**
@@ -294,8 +296,6 @@ class ConnectionManager {
     > {
         this.connexionType = urlManager.getGameConnexionType();
         this._currentRoom = null;
-        // Before anything reads the address's hash (the room, its start point, its chat)
-        captureEmailInvite();
 
         let nextScene: "selectCharacterScene" | "selectCompanionScene" | "gameScene" = "gameScene";
 
@@ -519,8 +519,9 @@ class ConnectionManager {
                 }
             }
             // Opened from an invitation email without an account on this device: to the sign-in page, once
+            // The guest stays as they are, so backing out of the sign-in page finds them unchanged
             if (pendingEmailInvite() && !localUserStore.storedTokenIsAccounts() && takeEmailInviteSignIn()) {
-                const redirect = this.loadOpenIDScreen(true);
+                const redirect = this.signInUrlKeepingGuest();
                 if (redirect !== null) {
                     return redirect;
                 }

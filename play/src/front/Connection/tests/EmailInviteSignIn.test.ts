@@ -33,7 +33,9 @@ vi.mock("../Room", () => ({
 vi.mock("../ConnectAttemptWatch", () => ({ watchConnectAttempt: vi.fn() }));
 vi.mock("../../WebRtc/HtmlUtils", () => ({ HtmlUtils: { getElementByIdOrFail: () => ({ value: "" }) } }));
 
+import { captureEmailInvite } from "../../Url/emailInvite";
 import { connectionManager } from "../ConnectionManager";
+import { localUserStore } from "../LocalUserStore";
 
 const TOKEN = "q3Jr8vK1nB7yTzWm4cHs9dLp2aXe6fGu0oIiYyRrTt_";
 
@@ -44,6 +46,7 @@ describe("arriving from an invitation email", () => {
         const authToken = `header.${window.btoa(JSON.stringify({ identifier: "guest-uuid" }))}.signature`;
         mocks.anonymLogin.mockResolvedValue({ data: { userUuid: "guest-uuid", email: null, authToken } });
         window.history.replaceState(null, "", `/@/u/w/r#emailInvite=${TOKEN}`);
+        captureEmailInvite();
     });
 
     it("sends a guest to the sign-in page once, and lets them in as a guest if they come back", async () => {
@@ -52,6 +55,8 @@ describe("arriving from an invitation email", () => {
         expect((first as URL).pathname).toBe("/login-screen");
         expect((first as URL).searchParams.get("manuallyTriggered")).toBe("true");
         expect(window.location.hash).toBe("");
+        // Backing out finds the same guest: their token is still there
+        expect(localUserStore.getAuthToken()).not.toBeNull();
 
         const second = await connectionManager.initGameConnexion();
         expect(second).not.toBeInstanceOf(URL);

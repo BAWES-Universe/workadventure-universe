@@ -426,7 +426,12 @@ function messagePersonFromOrbit(chatId: string) {
 export type OrbitOpenSource = "button" | "quest" | "link" | "auto" | "resume";
 
 // Function to open the admin modal, optionally on a given Orbit page
-function openAdminModal(options: ExtensionModuleOptions, source: OrbitOpenSource, redirect?: string) {
+function openAdminModal(
+    options: ExtensionModuleOptions,
+    source: OrbitOpenSource,
+    redirect?: string,
+    fragment?: string
+) {
     // Opened by hand (or by the game for a page): whatever was waiting to reopen Orbit is no longer wanted.
     if (source !== "resume") forgetResume();
     if (adminModalOpen && redirect === undefined) return;
@@ -450,7 +455,8 @@ function openAdminModal(options: ExtensionModuleOptions, source: OrbitOpenSource
             options.roomId,
             window.location.href,
             redirect,
-            source === "resume"
+            source === "resume",
+            fragment
         );
     } catch (error) {
         console.error("Refusing insecure Admin URL:", error);
@@ -502,10 +508,13 @@ export function canOpenOrbit(): boolean {
     );
 }
 
-/** Opens Orbit on one of its pages (an /admin path), switching to it if Orbit is already open. */
-export function openOrbitPage(path: string) {
+/**
+ * Opens Orbit on one of its pages (an /admin path), switching to it if Orbit is already open. `fragment` reaches the
+ * page after a #, for what must not be written to server logs.
+ */
+export function openOrbitPage(path: string, fragment?: string) {
     if (!extensionOptions) return;
-    openAdminModal(extensionOptions, "link", path);
+    openAdminModal(extensionOptions, "link", path, fragment);
 }
 
 /**
@@ -759,7 +768,7 @@ async function openEmailInvitation(options: ExtensionModuleOptions): Promise<voi
     await whenRoomIsShown();
     if (extensionOptions !== options || !canOpenOrbit()) return;
     forgetEmailInvite();
-    openOrbitPage(`/admin/invitations/email#t=${token}`);
+    openOrbitPage("/admin/invitations/email", `t=${token}`);
 }
 
 const adminExtensionModule: ExtensionModule = {
