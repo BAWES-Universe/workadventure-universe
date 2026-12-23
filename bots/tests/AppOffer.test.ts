@@ -435,10 +435,11 @@ describe('An App offer in a Brick\'s chat', () => {
             expect(hooks.noteSpoken).toBeUndefined();
         });
 
+        // Only the newest card can be tapped: an earlier one was passed over, or answered "Not now", which never reaches the server
         it.each([
-            ['spoken, then shown again on a typed turn', [true, false], {}],
-            ['typed, then shown again on a later typed turn, keeping the first time', [false, false], { noteSpoken: false, noteAskedAt: 1234 }],
-        ])('keeps the offer as first made: %s', async (_name, said, expected) => {
+            ['said, then shown for a typed request', [true, false], { noteSpoken: false, noteAskedAt: 1235 }],
+            ['typed, then shown for a request said out loud', [false, true], {}],
+        ])('takes the mark of the message that showed the newest card: %s', async (_name, said, expected) => {
             const { bridge, deps } = makeBridge();
             for (const [i, askedOutLoud] of said.entries()) {
                 deps.reply.mockResolvedValueOnce({ text: 'Connect it once.', media: [], bricks: [offer], claimApp: vi.fn(async () => 'app google calendar'), askedOutLoud, askedAt: 1234 + i });

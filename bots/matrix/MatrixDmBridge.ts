@@ -896,7 +896,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
      */
     private connectedNotes = new WeakMap<MatrixEvent, { app: string; name: string; spoken?: false; askedAt?: number }>();
     /** Per Connect offer (chat and App): whether the request it was made for was said out loud, and when. Kept with the offer, however long the sign-in takes. */
-    private readonly appOfferSpoken = new Map<string, { spoken: boolean; askedAt?: number; connected?: true }>();
+    private readonly appOfferSpoken = new Map<string, { spoken: boolean; askedAt?: number }>();
     /** When each person's asked-for Apps were last looked up (a ready App is said at a reply, never on every one) */
     private readonly readyChecks = new ReadyAppChecks();
 
@@ -922,8 +922,6 @@ export class MatrixDmBridge implements MatrixEventHandler {
         // The line below is "from the system": the App's name in it is Orbit's own name for it, never words from the person's event (which can hold anything). Without Orbit's name it is the App's key
         const offered = `${event.room_id}|${event.sender}|${asked.app}`;
         const offer = this.appOfferSpoken.get(offered);
-        // Kept, not dropped: a retry, or another tap on the same card, still reads how it was asked for
-        if (offer) offer.connected = true;
         const connected = { app: asked.app, name: await this.trustedAppName(event, asked.app), ...(offer?.spoken === false ? { spoken: false as const, askedAt: offer.askedAt } : {}) };
         // The hook of the ORIGINAL event goes with the continuation: once the Brick has begun the paid turn that carries on, no other server is handed the event and answers it a second time
         await this.handledOnce(event.event_id, hooks, async (tracked) => {
@@ -3214,13 +3212,10 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 const content = { msgtype: 'm.text', body: ask || name, [APP_OFFER_KEY]: { topic: appTopic, app, name, connectKind, state, connectionId, ask, asked, other }, [NOTICE_TXN_KEY]: txnId };
                 // What this offer was made for stays with it, for the line that carries on once the App is connected
                 const offered = `${event.room_id}|${event.sender}|${app}`;
-                // Shown again for the same App: it stays as first asked, as a card does, and spoken once said
-                // Once its App has been connected from, the next offer starts from how it is asked for then
-                const last = this.appOfferSpoken.get(offered);
-                const held = last?.connected ? undefined : last;
+                // Only the newest card can be tapped, so the message that showed it decides: an earlier one was passed over or answered "Not now"
                 // Put back at the end, so the one just shown is the last to be dropped
                 this.appOfferSpoken.delete(offered);
-                this.appOfferSpoken.set(offered, { spoken: reply.askedOutLoud !== false || held?.spoken === true, askedAt: held ? held.askedAt : reply.askedAt });
+                this.appOfferSpoken.set(offered, { spoken: reply.askedOutLoud !== false, askedAt: reply.askedAt });
                 if (this.appOfferSpoken.size > MAX_APP_OFFERS) this.appOfferSpoken.delete(this.appOfferSpoken.keys().next().value as string);
                 await out
                     .sendMessage(botUserId, event.room_id, content, txnId)
