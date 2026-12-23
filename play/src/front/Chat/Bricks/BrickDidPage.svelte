@@ -1,25 +1,38 @@
 <script lang="ts">
-    import { onMount } from "svelte";
+    import { onDestroy, onMount, tick } from "svelte";
     import LL, { locale } from "../../../i18n/i18n-svelte";
     import PanelHeader from "../../Components/MapEditor/EditMode/PanelHeader.svelte";
     import PageButton from "../../external-modules/bots/components/page/PageButton.svelte";
     import { warningMessageStore } from "../../Stores/ErrorStore";
     import { showInBrickChat } from "./BrickChat";
-    import { brickDidList, sayRun, sayRunDay, type DidRun } from "./BrickDid";
     import {
-        IconAlertCircle,
-        IconBell,
-        IconCalendarRepeat,
-        IconChevronDown,
-        IconRadar,
-        IconTargetArrow,
+        brickDidList,
+        runMoreTask,
+        runOpens,
+        runShortLine,
+        runStatus,
+        runTitle,
+        sayRunFacts,
+        type DidRun,
+    } from "./BrickDid";
+    import DidReport from "./DidReport.svelte";
+    import {
+        IconAlertTriangle,
+        IconCheck,
+        IconChevronRight,
+        IconCircleCheck,
+        IconClock,
+        IconCopy,
+        IconLoader,
+        IconMessage,
     } from "@wa-icons";
     import "./BrickGroups.css";
 
     /**
-     * "Everything Brick did" (game #2002, mock t-5-closed): every run this Brick made by itself for its owner, newest
-     * first, failed runs and quiet checks included. Opened from the row under Done on its Goals and tasks. Only reads:
-     * nothing here changes a goal; that is on its Goals and tasks.
+     * "Everything Brick did" (game #2002; layout approved 23 Dec): every run this Brick made by itself for its owner,
+     * newest first, failed runs and quiet checks included. A row says how it ended, the task's first line, a short line
+     * of the result and when; a tap opens the full report, and Back returns to the same row. Only reads: nothing here
+     * changes a goal; that is on its Goals and tasks.
      */
     export let botId: string;
     export let name: string;
@@ -28,9 +41,16 @@
     const list = brickDidList(botId);
     const { runs, state, more, loadingMore } = list;
 
+    let openRun: DidRun | null = null;
+    let listBody: HTMLDivElement;
+    let listScroll = 0;
+    let copied = false;
+    let copiedTimer: ReturnType<typeof setTimeout> | undefined;
+
     onMount(() => {
         list.load().catch((error) => console.error(error));
     });
+    onDestroy(() => clearTimeout(copiedTimer));
 
     function showMore() {
         list.loadMore()
@@ -40,9 +60,42 @@
             .catch((error) => console.error(error));
     }
 
-    // What ran, by its kind; a run that did not work says so first
-    const KIND_ICONS = { reminder: IconBell, schedule: IconCalendarRepeat, watch: IconRadar, goal: IconTargetArrow };
-    const iconOf = (run: DidRun) => (run.state === "failed" ? IconAlertCircle : KIND_ICONS[run.kind]);
+    function open(run: DidRun) {
+        // The list is put away while a report shows, so where it was scrolled to is kept by hand
+        listScroll = listBody.scrollTop;
+        copied = false;
+        openRun = run;
+    }
+
+    async function close() {
+        const from = openRun?.runId;
+        openRun = null;
+        await tick();
+        listBody.scrollTop = listScroll;
+        const rows = Array.from(listBody.querySelectorAll<HTMLElement>("[data-run]"));
+        rows.find((row) => row.dataset.run === from)?.focus({ preventScroll: true });
+    }
+
+    async function copy(words: string) {
+        try {
+            await navigator.clipboard.writeText(words);
+            copied = true;
+            clearTimeout(copiedTimer);
+            copiedTimer = setTimeout(() => (copied = false), 2000);
+        } catch (error) {
+            console.warn("Could not copy a report", error);
+            warningMessageStore.addWarningMessage($LL.chat.brick.goals.didCopyFailed());
+        }
+    }
+
+    // A row's picture says how the run ended
+    function iconOf(run: DidRun) {
+        if (run.state === "failed") return IconAlertTriangle;
+        if (run.state === "claimed") return IconLoader;
+        if (run.outcome === "spoke") return IconMessage;
+        if (run.outcome === "waiting") return IconClock;
+        return IconCircleCheck;
+    }
 
     function seeInChat(run: DidRun) {
         const eventId = run.eventId;
@@ -58,11 +111,58 @@
 <div class="dp flex h-full min-h-0 flex-col" data-testid="brickDidPage">
     <PanelHeader
         title={$LL.chat.brick.goals.didRow({ name })}
-        {onBack}
-        backLabel={$LL.chat.brick.goals.didBack({ name })}
+        onBack={openRun ? close : onBack}
+        backLabel={openRun ? $LL.chat.brick.goals.didBackToList() : $LL.chat.brick.goals.didBack({ name })}
         canHide={false}
     />
-    <div class="body bkg">
+    {#if openRun}
+        {@const status = runStatus(openRun, $LL)}
+        {@const task = runMoreTask(openRun, $LL)}
+        <div class="body opened select-text" data-testid="brickDidReport">
+            <div class="head">
+                <div class="headline">
+                    <h2 class="title" dir="auto">{runTitle(openRun, $LL)}</h2>
+                    <div class="meta">
+                        <span class="status {status.tone}">{status.words}</span>
+                        <span> · {sayRunFacts(openRun, Date.now(), $LL, $locale, true)}</span>
+                    </div>
+                </div>
+                {#if openRun.result}
+                    <button
+                        type="button"
+                        class="copy"
+                        data-testid="brickDidCopy"
+                        on:click={() => openRun?.result && copy(openRun.result)}
+                    >
+                        {#if copied}<IconCheck font-size="16" />{:else}<IconCopy font-size="16" />{/if}
+                        <span aria-live="polite"
+                            >{copied ? $LL.chat.brick.goals.didCopied() : $LL.chat.brick.goals.didCopy()}</span
+                        >
+                    </button>
+                {/if}
+            </div>
+            {#if openRun.state === "failed" && openRun.result}
+                <div class="label">{$LL.chat.brick.goals.didReason()}</div>
+                <div class="words" dir="auto">{openRun.result}</div>
+            {:else if openRun.result}
+                {#key openRun.runId}
+                    <DidReport body={openRun.result} {name} />
+                {/key}
+            {/if}
+            {#if task}
+                <div class="label">{$LL.chat.brick.goals.didTask()}</div>
+                <div class="words" dir="auto">{task}</div>
+            {/if}
+            {#if openRun.eventId !== null}
+                <div class="see">
+                    <PageButton testId="brickDidSeeInChat" on:click={() => openRun && seeInChat(openRun)}
+                        >{$LL.chat.brick.goals.didSeeInChat()}</PageButton
+                    >
+                </div>
+            {/if}
+        </div>
+    {/if}
+    <div class="body bkg" bind:this={listBody} style:display={openRun ? "none" : null}>
         {#if $state === "failed"}
             <div class="bkg-retry">
                 <p class="bkg-lead" data-testid="brickDidFailed">{$LL.chat.brick.goals.didLoadFailed({ name })}</p>
@@ -75,51 +175,36 @@
         {:else if $runs.length === 0}
             <p class="bkg-lead" data-testid="brickDidNone">{$LL.chat.brick.goals.didNone({ name })}</p>
         {:else}
-            <p class="bkg-lead lead" data-testid="brickDidLead">{$LL.chat.brick.goals.didLead({ name })}</p>
-            {#each $runs as run, index (run.runId)}
-                {@const day = sayRunDay(run, Date.now(), $LL, $locale)}
-                {#if index === 0 || day !== sayRunDay($runs[index - 1], Date.now(), $LL, $locale)}
-                    <div class="bkg-cap day" data-testid="brickDidDay">{day}</div>
-                {/if}
-                <details data-testid="brickDidRun" data-state={run.state}>
-                    <summary class="bkg-tap">
-                        <span class="bkg-ico" class:bad={run.state === "failed"}>
-                            <svelte:component this={iconOf(run)} font-size="20" />
+            {#each $runs as run (run.runId)}
+                {@const status = runStatus(run, $LL)}
+                {@const line = runShortLine(run)}
+                {@const opens = runOpens(run, $LL)}
+                <!-- A button when it opens something, else a plain row, on which the click does nothing -->
+                <!-- svelte-ignore a11y-no-static-element-interactions -->
+                <svelte:element
+                    this={opens ? "button" : "div"}
+                    type={opens ? "button" : undefined}
+                    class="bkg-tap row"
+                    data-testid="brickDidRun"
+                    data-run={run.runId}
+                    data-state={run.state}
+                    on:click={() => opens && open(run)}
+                >
+                    <span class="bkg-ico {status.tone}">
+                        <svelte:component this={iconOf(run)} font-size="20" />
+                    </span>
+                    <span class="bkg-mtx">
+                        <span class="bkg-t clamp" dir="auto">{runTitle(run, $LL)}</span>
+                        {#if line}<span class="line clamp" dir="auto">{line}</span>{/if}
+                        <span class="bkg-cn">
+                            <span class="status {status.tone}">{status.words}</span>
+                            · {sayRunFacts(run, Date.now(), $LL, $locale)}
                         </span>
-                        <span class="bkg-mtx">
-                            <span class="bkg-t"
-                                ><bdi>{run.title ?? $LL.chat.brick.goals.didTitles[run.kind]()}</bdi></span
-                            >
-                            <span class="bkg-cn" class:bad={run.state === "failed"}
-                                >{sayRun(run, Date.now(), $LL, $locale)}</span
-                            >
-                        </span>
-                        <IconChevronDown font-size="18" />
-                    </summary>
-                    <div class="report select-text">
-                        {#if run.result}
-                            <div class="label">
-                                {run.state === "failed"
-                                    ? $LL.chat.brick.goals.didReason()
-                                    : $LL.chat.brick.goals.didResult()}
-                            </div>
-                            <div dir="auto">{run.result}</div>
-                        {/if}
-                        {#if run.words}
-                            <div class="label">{$LL.chat.brick.goals.didTask()}</div>
-                            <div dir="auto">{run.words}</div>
-                        {:else if !run.result}
-                            <div>{$LL.chat.brick.goals.didNoDetails()}</div>
-                        {/if}
-                        {#if run.eventId !== null}
-                            <div class="see">
-                                <PageButton testId="brickDidSeeInChat" on:click={() => seeInChat(run)}
-                                    >{$LL.chat.brick.goals.didSeeInChat()}</PageButton
-                                >
-                            </div>
-                        {/if}
-                    </div>
-                </details>
+                    </span>
+                    {#if opens}
+                        <span class="chevron rtl:rotate-180"><IconChevronRight font-size="18" /></span>
+                    {/if}
+                </svelte:element>
             {/each}
         {/if}
         <!-- Older runs are reached from here even when the first page held none that could be read -->
@@ -149,65 +234,113 @@
         overflow-y: auto;
         padding: 0;
     }
-    /* The list scrolls. Never shrink an entry below the height of its text to fit the column. */
-    details {
-        flex: none;
-        min-width: 0;
+    .row {
+        align-items: flex-start;
         overflow-wrap: anywhere;
-        border-radius: 14px;
+        padding-block: 10px;
     }
-    summary {
-        cursor: pointer;
-        list-style: none;
+    .row .bkg-ico {
+        margin-top: 2px;
     }
-    summary::-webkit-details-marker {
-        display: none;
-    }
-    summary:focus-visible {
-        outline: 2px solid #a78bfa;
-        outline-offset: -2px;
-    }
-    details:not([open]) .bkg-t {
+    .clamp {
+        display: -webkit-box;
+        -webkit-box-orient: vertical;
+        -webkit-line-clamp: 2;
+        line-clamp: 2;
         overflow: hidden;
-        white-space: nowrap;
-        text-overflow: ellipsis;
+        text-align: start;
     }
-    details[open] {
-        background: rgba(255, 255, 255, 0.05);
+    .line {
+        font-size: 12.5px;
+        line-height: 1.4;
+        color: rgba(244, 242, 250, 0.86);
     }
-    details[open] summary > :global(svg) {
-        transform: rotate(180deg);
+    .chevron {
+        align-self: center;
+        display: inline-flex;
+        color: rgba(244, 242, 250, 0.64);
     }
-    .report {
-        padding: 0 14px 14px;
-        font-size: 14px;
-        line-height: 1.45;
+    .status {
+        font-weight: 600;
+    }
+    .status.plain {
+        color: inherit;
+    }
+    .told {
+        color: #c4b5fd;
+    }
+    .needs {
+        color: #fcd34d;
+    }
+    .failed {
+        color: #fca5a5;
+    }
+    .bkg-ico.plain {
+        color: rgba(244, 242, 250, 0.64);
+    }
+    .opened {
+        flex: 1;
+        padding: 0 8px;
+    }
+    .head {
+        display: flex;
+        align-items: flex-start;
+        gap: 10px;
+        padding-bottom: 12px;
+        margin-bottom: 12px;
+        border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+    }
+    .headline {
+        flex: 1;
+        min-width: 0;
+    }
+    .title {
+        margin: 0 0 4px;
+        font-size: 17px;
+        font-weight: 700;
+        line-height: 1.3;
+        /* The task's own words, not a heading of ours: the game's headings are capitals */
+        text-transform: none;
+        overflow-wrap: anywhere;
+        text-align: start;
+    }
+    .meta {
+        font-size: 12.5px;
+        color: rgba(244, 242, 250, 0.64);
+    }
+    .copy {
+        display: inline-flex;
+        flex: none;
+        align-items: center;
+        gap: 6px;
+        min-height: 36px;
+        padding-inline: 12px;
+        border: 0;
+        border-radius: 10px;
+        background: rgba(255, 255, 255, 0.08);
+        color: #fff;
+        font: inherit;
+        font-size: 13px;
+        font-weight: 600;
+        cursor: pointer;
+    }
+    .copy:focus-visible {
+        outline: 2px solid #a78bfa;
     }
     .label {
-        padding-block: 10px 4px;
+        padding-block: 14px 4px;
         font-size: 12.5px;
         font-weight: 600;
         color: #c4b5fd;
     }
-    .report [dir="auto"] {
+    .words {
+        font-size: 14px;
+        line-height: 1.45;
         white-space: pre-wrap;
+        overflow-wrap: anywhere;
         text-align: start;
     }
-    .lead {
-        margin: 0;
-        padding: 0 8px;
-    }
-    .day {
-        flex: none;
-        padding-inline: 8px;
-    }
-    .bkg-ico.bad {
-        color: #fcd34d;
-    }
-    .bkg-cn.bad {
-        color: rgba(252, 211, 77, 0.9);
-    }
     .see {
-        padding-top: 12px;
+        padding-top: 16px;
     }
 </style>

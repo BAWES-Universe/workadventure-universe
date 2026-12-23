@@ -25,7 +25,9 @@ const { output } = await build({
             resolveId(id) {
                 if (id === input) return input;
                 if (
-                    /\/(BotApiService|BrickChat|BrickLookPicture|ErrorStore|MapEditorStore|MobileLayoutStore)$/.test(id)
+                    /\/(BotApiService|BrickChat|BrickLookPicture|ChatLinkKind|openChatLinkHere|ErrorStore|MapEditorStore|MobileLayoutStore)$/.test(
+                        id
+                    )
                 )
                     return shell;
             },
@@ -36,6 +38,8 @@ const { output } = await build({
                         export const mobileLayoutStore = writable(matchMedia("(pointer:coarse)").matches);
                         export const mapEditorVisibilityStore = writable(false);
                         export const warningMessageStore = {};
+                        export const openChatLinkHere = () => undefined;
+                        export const classifyChatLink = () => ({ kind: "web" });
                         export const showInBrickChat = async () => true;
                         export const brickPicture = () => writable(undefined);
                         export const botApiService = {
@@ -76,11 +80,18 @@ async function collisions(rows) {
     return rows.evaluateAll((nodes) => {
         const boxes = nodes.map((node) => {
             const range = document.createRange();
-            // A DOM range can measure text even inside a closed disclosure. Measure only what is painted.
-            range.selectNodeContents(node.open ? node : node.querySelector("summary") ?? node);
+            range.selectNodeContents(node);
             return range.getBoundingClientRect();
         });
         return boxes.filter((box, i) => i > 0 && boxes[i - 1].bottom > box.top).length;
+    });
+}
+
+// A row's two-line clamp keeps painted text inside the row; a range still measures what is cut away, so measure the boxes.
+async function overlaps(rows) {
+    return rows.evaluateAll((nodes) => {
+        const boxes = nodes.map((node) => node.getBoundingClientRect());
+        return boxes.filter((box, i) => i > 0 && boxes[i - 1].bottom > box.top + 0.5).length;
     });
 }
 
@@ -120,18 +131,19 @@ try {
             if (pageError) throw pageError;
             assert.equal(await rows.count(), 12);
             const key = `${locale} ${width}`;
-            results[key] = await collisions(rows);
-            if (!results[key]) {
-                const summary = rows.first().locator("summary");
-                await summary.click();
-                assert.ok((await rows.first().innerText()).includes("x".repeat(100)));
-                assert.ok(
-                    await rows.first().evaluate((row) => row.parentElement.scrollWidth <= row.parentElement.clientWidth)
-                );
-                assert.equal(await collisions(rows), 0);
-                await summary.press("Enter");
-                assert.ok(!(await rows.first().innerText()).includes("x".repeat(100)));
-            }
+            results[key] = await overlaps(rows);
+            const fits = (locator) => locator.evaluate((node) => node.scrollWidth <= node.clientWidth);
+            assert.ok(await fits(rows.first().locator("xpath=..")));
+            // No row's words spill out of the row
+            assert.ok(
+                await rows.evaluateAll((nodes) => nodes.every((node) => node.scrollHeight <= node.clientHeight + 1))
+            );
+            await rows.nth(1).click();
+            const report = page.getByTestId("brickDidReport");
+            assert.ok((await report.innerText()).includes("x".repeat(100)));
+            assert.ok(await fits(report));
+            await page.getByRole("button", { name: rtl ? "العودة إلى القائمة" : "Back to the list" }).click();
+            assert.ok(await rows.first().isVisible());
             await page.close();
         }
     }

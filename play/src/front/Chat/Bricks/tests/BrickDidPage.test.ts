@@ -24,6 +24,9 @@ vi.mock("../../../Stores/MapEditorStore", async () => {
     const store = await import("svelte/store");
     return { mapEditorVisibilityStore: store.writable(false) };
 });
+// What a link in a report does in the game is the chat's own, tested with the chat
+vi.mock("../../LinkPreview/openChatLinkHere", () => ({ openChatLinkHere: () => undefined }));
+vi.mock("../../LinkPreview/ChatLinkKind", () => ({ classifyChatLink: () => ({ kind: "web" }) }));
 vi.mock("../BrickChat", () => ({ showInBrickChat: game.showInBrickChat }));
 vi.mock("../../../Stores/ErrorStore", () => ({ warningMessageStore: { addWarningMessage: game.warn } }));
 
@@ -92,35 +95,47 @@ describe("Everything Brick did page (#2002, mock t-5-closed)", () => {
         await settle();
     }
 
-    it("lists each run newest first and keeps the full task and failure behind a tap", async () => {
+    const report = () => byId("brickDidReport");
+
+    it("lists each run newest first, a tap opens its report and Back returns to the list", async () => {
         await show({
             runs: [
                 run({ runId: "r2", words: "Check my visa status", state: "failed", error: "The site did not answer" }),
-                run({ runId: "r1", outcome: "spoke", result: "Sent you the briefing" }),
+                run({ runId: "r1", outcome: "spoke", result: "Sent you the **briefing**" }),
+                run({ runId: "r0" }),
             ],
             next: null,
         });
         expect(game.getBrickDid).toHaveBeenCalledWith(BOT);
         expect(text(byId("brickDidPage"))).toMatch(/^Everything Brick did/);
         const rows = all("brickDidRun");
-        expect(rows.map((one) => one.dataset.state)).toEqual(["failed", "done"]);
-        const first = rows[0].querySelector("summary");
-        expect(text(first)).toMatch(/^Scheduled check.* · Didn't work: The site did not answer$/);
-        expect(text(first)).not.toContain("Check my visa");
-        expect(text(rows[1].querySelector("summary"))).toMatch(/^Scheduled check.* · Told you$/);
-        expect(rows[0].hasAttribute("open")).toBe(false);
-        first?.click();
-        expect(rows[0].hasAttribute("open")).toBe(true);
+        expect(rows.map((one) => one.dataset.state)).toEqual(["failed", "done", "done"]);
+        expect(rows.map((one) => text(one.querySelector(".bkg-t")))).toEqual([
+            "Check my visa status",
+            "Morning briefing",
+            "Morning briefing",
+        ]);
         expect(text(rows[0])).toContain("The site did not answer");
-        expect(text(rows[0])).toContain("Check my visa status");
+        expect(text(rows[0])).toContain("Didn't work ·");
         expect(text(rows[1])).toContain("Sent you the briefing");
-        expect(rows[1].hasAttribute("open")).toBe(false);
-        first?.click();
-        expect(rows[0].hasAttribute("open")).toBe(false);
-        expect(byId("brickDidMore")).toBeNull();
+        // A quiet run with nothing more to see is not a button
+        expect(rows.map((one) => one.tagName)).toEqual(["BUTTON", "BUTTON", "DIV"]);
+        expect(report()).toBeNull();
+
+        rows[1].click();
+        await settle();
+        expect(text(report()?.querySelector("h2") ?? null)).toBe("Morning briefing");
+        expect(report()?.querySelector("strong")?.textContent).toBe("briefing");
+        expect(all("brickDidRun")).toHaveLength(3);
+
+        target.querySelector<HTMLButtonElement>('[aria-label="Back to the list"]')?.click();
+        await settle();
+        expect(report()).toBeNull();
+        expect(onBack).not.toHaveBeenCalled();
+        expect(all("brickDidRun")[1]).toBe(rows[1]);
     });
 
-    it("sits each run under its day, says it ran late and that the person was told, and opens the chat at its message", async () => {
+    it("says it ran late and that the person was told, and opens the chat at its message", async () => {
         const today = new Date();
         today.setHours(8, 20, 0, 0);
         const due = new Date(today);
@@ -128,8 +143,6 @@ describe("Everything Brick did page (#2002, mock t-5-closed)", () => {
         const yesterday = new Date(today);
         yesterday.setDate(yesterday.getDate() - 1);
         yesterday.setHours(7, 30, 0, 0);
-        const long =
-            "The calendar server closed the connection before it sent anything back, three times in a row today";
         await show({
             runs: [
                 run({
@@ -147,22 +160,18 @@ describe("Everything Brick did page (#2002, mock t-5-closed)", () => {
                     told: true,
                     eventId: "$told",
                 }),
-                run({ runId: "c", finishedAt: yesterday.toISOString(), state: "failed", error: long }),
             ],
             next: null,
         });
-        expect(text(byId("brickDidLead"))).toBe(
-            "Each time Brick worked on its own, newest first. Tap one to see it, here and in the chat."
-        );
-        expect(all("brickDidDay").map((one) => text(one))).toEqual(["Today", "Yesterday"]);
-        const lines = all("brickDidRun").map((one) => text(one.querySelector("summary .bkg-cn")));
+        const lines = all("brickDidRun").map((one) => text(one.querySelector(".bkg-cn")));
         expect(lines).toEqual([
-            "8:20 AM · Late (due 8:00 AM) · No change, nothing sent",
-            "7:30 AM · Didn't work: Your calendar didn't answer. I told you in chat",
-            "7:30 AM · Didn't work",
+            "Nothing to report · Today, 8:20 AM · Late (due 8:00 AM)",
+            "Didn't work · Yesterday, 7:30 AM · I told you in chat",
         ]);
         // Only a run that left a message can be seen in the chat
-        expect(all("brickDidSeeInChat")).toHaveLength(1);
+        all("brickDidRun")[1].click();
+        await settle();
+        expect(text(report())).toContain("What went wrong");
         game.showInBrickChat.mockResolvedValueOnce(true);
         byId("brickDidSeeInChat")?.click();
         await settle();
@@ -174,38 +183,50 @@ describe("Everything Brick did page (#2002, mock t-5-closed)", () => {
         expect(game.warn).toHaveBeenCalledWith("Couldn't find that message in the chat.");
     });
 
-    it("uses only an explicit title or a translated kind and keeps untrusted text as text", async () => {
-        const words = "Greenhouse check ".repeat(12);
-        const result = "<strong>Sample</strong>\n\n" + "notes ".repeat(24);
+    it("copies the report as written, keeps the rest of a long task, and loads nothing from outside", async () => {
+        const writeText = vi.fn<(words: string) => Promise<void>>().mockResolvedValue(undefined);
+        vi.stubGlobal("navigator", { clipboard: { writeText } });
+        try {
+            const result = "Done.\n\n![a chart](https://example.com/chart.png)\n\n<img src=https://example.com/x.gif>";
+            await show({ runs: [run({ words: "Seedlings\nWater the north bench", result })], next: null });
+            all("brickDidRun")[0].click();
+            await settle();
+            expect(report()?.querySelector("img")).toBeNull();
+            expect(report()?.querySelector('a[href="https://example.com/chart.png"]')?.textContent).toBe("a chart");
+            expect(text(report())).toContain("Water the north bench");
+            byId("brickDidCopy")?.click();
+            await settle();
+            expect(writeText).toHaveBeenCalledWith(result);
+            expect(text(byId("brickDidCopy"))).toBe("Copied");
+        } finally {
+            vi.unstubAllGlobals();
+        }
+    });
+
+    it("heads a row with a chosen title, else the task's first line, and keeps untrusted text as text", async () => {
+        const words = "<b>Greenhouse</b> check\nsecond line";
         await show({
             runs: [
-                run({ title: "  Seedlings  ", words, result }),
-                run({ runId: "r2", title: "  ", kind: "reminder", words }),
-                run({ runId: "r3", title: {}, kind: "watch", words }),
-                run({ runId: "r4", kind: "goal", words }),
+                run({ title: "  Seedlings  ", words }),
+                run({ runId: "r2", words }),
+                run({ runId: "r3", words: "" }),
             ],
         });
         const rows = all("brickDidRun");
-        expect(rows.map((one) => text(one.querySelector("summary .bkg-t")))).toEqual([
+        expect(rows.map((one) => text(one.querySelector(".bkg-t")))).toEqual([
             "Seedlings",
-            "Reminder",
-            "Watch",
-            "Goal",
+            "<b>Greenhouse</b> check",
+            "Scheduled check",
         ]);
-        expect(rows.every((one) => !text(one.querySelector("summary")).includes("Greenhouse"))).toBe(true);
-        expect(rows[0].querySelector("strong")).toBeNull();
-        expect(rows[0].textContent).toContain(result.trim());
-        expect(rows[0].textContent).toContain(words.trim());
+        expect(rows[1].querySelector("b")).toBeNull();
     });
 
-    it("shows an Arabic label and status for a run without a title", async () => {
+    it("shows Arabic status words", async () => {
         loadLocale("ar-SA");
         setLocale("ar-SA");
         try {
             await show({ runs: [run({ kind: "reminder", outcome: "waiting", words: "تجربة" })] });
-            const heading = text(all("brickDidRun")[0].querySelector("summary"));
-            expect(heading).toMatch(/^تذكير.*بانتظار ردك$/);
-            expect(heading).not.toContain("تجربة");
+            expect(text(all("brickDidRun")[0])).toMatch(/^تجربة.*بحاجة إليك/);
         } finally {
             setLocale("en-US");
         }
@@ -215,11 +236,9 @@ describe("Everything Brick did page (#2002, mock t-5-closed)", () => {
         await show({ runs: [run({ runId: "r2" })], next: "cursor-1" });
         game.getBrickDid.mockResolvedValueOnce({ runs: [run({ runId: "r1", words: "Older one" })], next: null });
         const first = all("brickDidRun")[0];
-        first.querySelector("summary")?.click();
         byId("brickDidMore")?.click();
         await settle();
         expect(all("brickDidRun")[0]).toBe(first);
-        expect(first.hasAttribute("open")).toBe(true);
         expect(game.getBrickDid).toHaveBeenLastCalledWith(BOT, "cursor-1");
         expect(all("brickDidRun")).toHaveLength(2);
         expect(byId("brickDidMore")).toBeNull();
