@@ -3322,7 +3322,7 @@ export class AIService {
                             // The steps line already shows these calls: they never ran, so they end as not done (#1545)
                             const notRun = pendingToolCalls
                                 .filter((tc) => canAnnounce(tc.name) && showsAsStep(tc.name, toolServerMap.has(tc.name)))
-                                .map((tc) => ({ id: tc.id, ok: false, note: 'Not run: the bot reached its step limit' }));
+                                .map((tc) => ({ id: tc.id, ok: false, note: 'Not run: the Brick reached its step limit' }));
                             if (notRun.length) yield {content: '', done: false, toolStepResults: notRun};
                             toolCallAccumulator.clear();
                             pendingToolCalls = [];
