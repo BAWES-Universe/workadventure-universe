@@ -246,6 +246,21 @@ describe("goals and tasks on a Brick's page (#2002)", () => {
             );
         });
 
+        it("says the hours a check keeps to, with its zone and when it comes next", () => {
+            const inbox = (over: Record<string, unknown> = {}) =>
+                item({
+                    kind: "watch",
+                    cadence: { type: "every", minutes: 240, from: "08:00", to: "23:00" },
+                    nextDueAt: new Date(2026, 10, 16, 8, 0).toISOString(),
+                    ...over,
+                });
+            const say = (one: GoalItem) => plain(sayWhen(one, NOW, ll(), "en-US", "Asia/Kuwait"));
+            expect(say(inbox())).toBe("Every 4 hours, 8:00 AM to 11:00 PM, Kuwait time · Next check tomorrow, 8:00 AM");
+            expect(say(inbox({ state: "paused", nextDueAt: null }))).toBe(
+                "Every 4 hours, 8:00 AM to 11:00 PM, Kuwait time"
+            );
+        });
+
         it("names the clock of a daily time when it is not the viewer's own", () => {
             const daily = item({
                 cadence: { type: "daily", time: "08:00", days: [0, 1, 2, 3, 4, 5, 6] },

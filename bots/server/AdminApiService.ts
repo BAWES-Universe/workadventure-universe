@@ -324,7 +324,7 @@ export interface BrickItemView {
     /** A watch: when it speaks. A goal: the outcome that counts as reached. */
     condition?: string | null;
     outcome?: string | null;
-    cadence: { type: 'once'; at: string } | { type: 'daily'; time: string; days: number[] } | { type: 'every'; minutes: number } | { type: 'none' };
+    cadence: { type: 'once'; at: string } | { type: 'daily'; time: string; days: number[] } | { type: 'every'; minutes: number; from?: string; to?: string } | { type: 'none' };
     timeZone: string;
     nextDueAt: string | null;
     /** Where the schedule itself comes next: a snooze moves one run and never this. */

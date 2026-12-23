@@ -125,6 +125,7 @@
                     {#each part.rows as item (item.id)}
                         <div
                             class="bkg-tap row"
+                            class:hours={item.cadence.type === "every" && item.cadence.from !== undefined}
                             role="button"
                             tabindex="0"
                             aria-label={$LL.chat.brick.goals.openOnPage({ words: item.words, name: nameOf(item) })}
@@ -252,6 +253,14 @@
         justify-content: flex-end;
         gap: 6px;
         max-width: 55%;
+    }
+    /* A check that keeps to hours says more, so its buttons go under its words */
+    .row.hours {
+        flex-wrap: wrap;
+    }
+    .row.hours .act {
+        flex-basis: 100%;
+        max-width: 100%;
     }
     .note {
         margin-top: 12px;
