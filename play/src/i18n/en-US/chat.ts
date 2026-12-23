@@ -1711,6 +1711,30 @@ const chat: BaseTranslation = {
         },
         // A Brick's computer (#2000): for the jobs no app can do. It says what it is for, what it is doing, how the month is
         // counted, where its files are and how to watch. Never a price, a count or the name of a provider.
+        // A Brick's screen on a phone (item 53): zoom, touch, the phone keyboard, and watching told apart from being in control
+        screenTouch: {
+            watching: "Watching",
+            fit: "Fit",
+            fitZoom: "Fit · {zoom:string}×",
+            watchNothing: "You're watching. Nothing you tap reaches {name:string}'s computer.",
+            watchZoom: "Pinch or double-tap to zoom in. Tap Fit to see it all.",
+            watchTakeOver: "To use it yourself, tap Take over. It never happens on its own.",
+            gotIt: "Got it",
+            inControlTitle: "You're in control",
+            inControlWaits: "{name:string} waits until you hand back",
+            handBack: "Hand back",
+            keyboard: "Keyboard",
+            hide: "Hide",
+            esc: "Esc",
+            tab: "Tab",
+            enter: "Enter",
+            typingNote: "What you type goes to {name:string}'s computer as you type it.",
+            hintTap: "Tap to click. Press and hold to right-click.",
+            hintScroll: "Drag one finger to scroll. Two fingers zoom and move your view.",
+            hintKeyboard: "Tap Keyboard to type. Hand back when you're done.",
+            rightClick: "Right-click",
+            typingBox: "What you type on {name:string}'s computer",
+        },
         computer: {
             title: "Computer",
             briefOff: "Off · Give {name} a computer",

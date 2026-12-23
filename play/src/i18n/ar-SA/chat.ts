@@ -636,6 +636,30 @@ const chat: DeepPartial<Translation["chat"]> = {
         unreadChats: "رسائل غير مقروءة",
     },
     brick: {
+        // شاشة Brick على الهاتف: التكبير واللمس ولوحة المفاتيح، والتفريق بين المشاهدة والتحكم
+        screenTouch: {
+            watching: "مشاهدة",
+            fit: "ملاءمة",
+            fitZoom: "ملاءمة · {zoom}×",
+            watchNothing: "أنت تشاهد. لا يصل شيء مما تلمسه إلى حاسوب {name}.",
+            watchZoom: "قرّب بإصبعين أو انقر مرتين للتكبير. اضغط «ملاءمة» لترى الشاشة كلها.",
+            watchTakeOver: "لتستخدمه بنفسك، اضغط «تولَّ التحكم». لا يحدث ذلك من تلقاء نفسه أبدًا.",
+            gotIt: "حسنًا",
+            inControlTitle: "أنت المتحكم",
+            inControlWaits: "{name} ينتظر حتى تعيد التحكم",
+            handBack: "أعد التحكم",
+            keyboard: "لوحة المفاتيح",
+            hide: "إخفاء",
+            esc: "Esc",
+            tab: "Tab",
+            enter: "Enter",
+            typingNote: "ما تكتبه يصل إلى حاسوب {name} فور كتابته.",
+            hintTap: "انقر للضغط. اضغط مطولًا للنقر بالزر الأيمن.",
+            hintScroll: "اسحب بإصبع واحد للتمرير. بإصبعين تكبّر وتحرّك ما تراه.",
+            hintKeyboard: "اضغط «لوحة المفاتيح» للكتابة. أعد التحكم عند الانتهاء.",
+            rightClick: "نقر بالزر الأيمن",
+            typingBox: "ما تكتبه على حاسوب {name}",
+        },
         apps: {
             github: {
                 repoKeyTitle: "مفتاح {repo}",
