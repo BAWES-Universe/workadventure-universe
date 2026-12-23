@@ -176,6 +176,7 @@ export { default as IconHandStop } from "~icons/tabler/hand-stop";
 export { default as IconMoodPlus } from "~icons/tabler/mood-plus";
 export { default as IconDownload } from "~icons/tabler/download";
 export { default as IconSparkles } from "~icons/tabler/sparkles";
+export { default as IconSchool } from "~icons/tabler/school";
 export { default as IconTool } from "~icons/tabler/tool";
 export { default as IconCurrentLocation } from "~icons/tabler/current-location";
 export { default as IconCircleDashed } from "~icons/tabler/circle-dashed";

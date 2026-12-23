@@ -5,6 +5,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { hasTable, lessonsNote, usedLessons, type BrickLessonText } from '../ai/BrickLessonNote';
 import { BRICK_LESSON_KEY, BrickLessons, type LessonDeps, type LessonWork } from '../server/BrickLessons';
+import { DmReplyService } from '../server/DmReplyService';
 
 const work: LessonWork = {
     botId: 'brick-1',
@@ -90,5 +91,32 @@ describe('what a Brick is told', () => {
         expect(hasTable('a | b, and --- that')).toBe(false);
         expect(usedLessons([lesson], ['web'])).toEqual([]);
         expect(usedLessons([lesson], ['table'])).toEqual([lesson]);
+    });
+});
+
+describe('what a reply says about lessons', () => {
+    const school = { en: 'Universe Academy', ar: 'x' };
+    const offer = { id: 'clear_table', title: { en: 'Make a clear table', ar: 'x' }, school };
+    const table = '| a | b |\n|---|---|\n| 1 | 2 |';
+    const lookedUp = { id: 'look_things_up', school, use: 'web', text: 'x' };
+
+    async function notes(person: { uuid: string; isGuest: boolean }, text: string, usedWeb: boolean) {
+        const lessonCall = vi.fn(async () => ({ offer }));
+        const lessonNotes = (DmReplyService.prototype as unknown as { lessonNotes: (...args: unknown[]) => Promise<unknown> }).lessonNotes;
+        const answer = await lessonNotes.call({ adminApiService: { lessonCall } }, { botId: 'b1', brick: { ownerUuid: 'me', lessons: [lookedUp] } }, person, text, usedWeb);
+        return { answer, lessonCall };
+    }
+
+    it('says so when it used a lesson, and offers only its owner one about what it did', async () => {
+        expect((await notes({ uuid: 'me', isGuest: false }, 'It opens at 9.', true)).answer).toEqual({ learned: { school } });
+        const made = await notes({ uuid: 'me', isGuest: false }, table, false);
+        expect(made.answer).toEqual({ lessonOffer: { botId: 'b1', lessonId: 'clear_table', title: offer.title, school } });
+        expect(made.lessonCall).toHaveBeenCalledWith({ action: 'offer', botId: 'b1', userId: 'me', used: ['table'] });
+        for (const person of [{ uuid: 'someone', isGuest: false }, { uuid: 'me', isGuest: true }]) {
+            const other = await notes(person, table, false);
+            expect(other.answer).toEqual({});
+            expect(other.lessonCall).not.toHaveBeenCalled();
+        }
+        expect((await notes({ uuid: 'me', isGuest: false }, 'Hello.', false)).answer).toEqual({});
     });
 });

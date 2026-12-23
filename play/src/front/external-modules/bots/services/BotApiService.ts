@@ -1463,6 +1463,27 @@ export class BotApiService {
         return response.json();
     }
 
+    /** Brick schools: what one of the person's own Bricks learned and can learn (Orbit answers only its owner). */
+    async brickLessons(brickId: string): Promise<unknown> {
+        return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/lessons`, { method: "GET" });
+    }
+
+    /** "The test" of one lesson: every question, before and after. */
+    async brickLessonTest(brickId: string, lessonId: string): Promise<unknown> {
+        return await this.brickWrite(
+            `/api/bricks/${encodeURIComponent(brickId)}/lessons?test=${encodeURIComponent(lessonId)}`,
+            { method: "GET" }
+        );
+    }
+
+    /** Learn, Forget or the by-itself setting. Answers with the lessons as they are now. */
+    async changeBrickLessons(brickId: string, change: Record<string, string>): Promise<unknown> {
+        return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/lessons`, {
+            method: "POST",
+            body: JSON.stringify(change),
+        });
+    }
+
     /** Turns one of the person's own Bricks on or off. Answers with the Brick as it is now. */
     async setBrickEnabled(brickId: string, enabled: boolean): Promise<unknown> {
         return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}`, {

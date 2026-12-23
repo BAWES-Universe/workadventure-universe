@@ -38,6 +38,7 @@
     import BrickFilesGroup from "../../../Chat/Bricks/BrickFilesGroup.svelte";
     import BrickGoalsGroup from "../../../Chat/Bricks/BrickGoalsGroup.svelte";
     import BrickMemoryGroup from "../../../Chat/Bricks/BrickMemoryGroup.svelte";
+    import BrickSkillsGroup from "../../../Chat/Bricks/Lessons/BrickSkillsGroup.svelte";
     import BrickAppsRow from "../../../Chat/Bricks/Apps/BrickAppsRow.svelte";
     import ComputerGroup from "../../../Chat/Bricks/Computer/ComputerGroup.svelte";
     import BrickMadeFrom from "../../../Chat/Bricks/Templates/BrickMadeFrom.svelte";
@@ -1057,6 +1058,10 @@
                         open={openGroup === "memory"}
                         onToggle={toggleGroup}
                     />
+                {/key}
+                <!-- What it learned in Brick schools, between Memory and Files as the mock has it -->
+                {#key currentBot.id}
+                    <BrickSkillsGroup botId={currentBot.id} open={openGroup === "skills"} onToggle={toggleGroup} />
                 {/key}
                 {#key currentBot.id}
                     <BrickFilesGroup
