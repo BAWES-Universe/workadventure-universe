@@ -955,6 +955,64 @@ describe('a Brick set to say less, and "read it all" (approved item 59)', () => 
         expect(t.said[t.said.length - 1]).toMatchObject({ text: 'Your code is in the drawer.', onlyFor: 'room_7' });
     });
 
+    it('says who the audio is for with "speaking", so the words of a private reply read again under a public one stay private', async () => {
+        const t = short();
+        const audiences: Array<[string, boolean, string | undefined]> = [];
+        t.speech.onSpeaking = (_space, responseId, on, _words, onlyFor) => audiences.push([responseId, on, onlyFor]);
+        await t.say(reply(1), 'Your code is in the drawer.', 'room_7');
+        await t.play();
+        t.speech.readItAll(SPACE, 7);
+        await t.say(reply(2), 'Here it is.');
+        await t.play();
+        expect(audiences.slice(2)).toEqual([
+            [reply(2), true, 'room_7'],
+            [reply(2), false, 'room_7'],
+        ]);
+    });
+
+    it('does not read someone a reply given to everyone before they arrived', async () => {
+        const t = short();
+        const present = [7];
+        t.voice.peopleIn = () => present;
+        await t.say(reply(1), 'The door code is in the drawer.');
+        await t.play();
+        present.push(8);
+        t.speech.readItAll(SPACE, 8);
+        await t.say(reply(2, 8), 'Here it is.');
+        expect(t.said[t.said.length - 1].text).toBe('Here it is.');
+    });
+
+    it('reads someone a reply given to everyone while they were there', async () => {
+        const t = short();
+        t.voice.peopleIn = () => [7, 8];
+        await t.say(reply(1), 'Go on Thursday.');
+        await t.play();
+        t.speech.readItAll(SPACE, 8);
+        await t.say(reply(2, 8), 'Here it is.');
+        expect(t.said[t.said.length - 1].text).toBe('Go on Thursday.');
+    });
+
+    it('forgets what was said once the bot leaves the space', async () => {
+        const t = short();
+        await t.say(reply(1), 'Go on Thursday.');
+        await t.play();
+        t.speech.spaceLeft(SPACE);
+        t.speech.readItAll(SPACE, 7);
+        await t.say(reply(2), 'Here it is.');
+        expect(t.said[t.said.length - 1].text).toBe('Here it is.');
+    });
+
+    it.each(['wait', 'text'] as const)('gives back a part told to %s, as any part that is not said', async (action) => {
+        const t = short({ limits: { maxChars: 100 } });
+        await t.say(reply(1), LONG);
+        await t.play();
+        t.speech.readItAll(SPACE, 7);
+        await t.say(reply(2), 'Here it is.');
+        t.next.decision = { action };
+        await t.play();
+        expect(t.returned).toEqual([`${reply(2)}~2`]);
+    });
+
     it('says the reply itself when there is nothing earlier to read', async () => {
         const t = short();
         t.speech.readItAll(SPACE, 7);

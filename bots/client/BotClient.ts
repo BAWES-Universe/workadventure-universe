@@ -2502,8 +2502,9 @@ export class BotClient {
     }
 
     /** Says a voice bot's reply began to be heard, or is over (round 8): the reply in everyone's chat shows Stop speaking meanwhile. */
-    private sendSpeaking(spaceName: string, responseId: string, speaking: boolean, words?: string): void {
-        const to = this.onlyForOf(spaceName, responseId);
+    private sendSpeaking(spaceName: string, responseId: string, speaking: boolean, words?: string, audioOnlyFor?: string): void {
+        // The audio's own reader comes first: "read it all" reads an earlier private reply under a new reply's id
+        const to = audioOnlyFor !== undefined ? { onlyFor: audioOnlyFor } : this.onlyForOf(spaceName, responseId);
         if (!to) return;
         this.send({
             message: {
@@ -3272,7 +3273,7 @@ export class BotClient {
         this.speech.onOver = (spaceName, personId) => this.attention.answered(spaceName, personId);
         this.voice.onCrowded =(spaceName) => this.speech?.crowded(spaceName);
         // A reply being heard shows Stop speaking in everyone's chat, and a tap on it stops it for the bubble as speaking over it would (round 8)
-        this.speech.onSpeaking = (spaceName, responseId, speaking, words) => this.sendSpeaking(spaceName, responseId, speaking, words);
+        this.speech.onSpeaking = (spaceName, responseId, speaking, words, onlyFor) => this.sendSpeaking(spaceName, responseId, speaking, words, onlyFor);
         // A reply that was to show above the bot and is not said: told as over, so a chat left closed for it opens
         this.speech.onNotSaid = (spaceName, responseId) => {
             if (this.voice?.wordsAbove?.(spaceName)) this.sendSpeaking(spaceName, responseId, false);

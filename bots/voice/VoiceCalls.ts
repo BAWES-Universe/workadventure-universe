@@ -1750,6 +1750,10 @@ export class VoiceCalls {
      * Whether a reply for this person alone would be heard by others if it were said now (#1993): the bubble's worker
      * speaks to everyone in it, and someone else is there. Such a reply is not said.
      */
+    peopleIn(spaceName: string): number[] {
+        return [...(this.roster.get(spaceName)?.keys() ?? [])].map((personId) => this.playerIdOf?.(personId) ?? 0).filter((player) => player > 0);
+    }
+
     sharedWith(spaceName: string, onlyFor: string): boolean {
         return this.bubbles.get(spaceName)?.keepsToOne === false && this.aloneWith?.(spaceName, onlyFor) !== true;
     }
