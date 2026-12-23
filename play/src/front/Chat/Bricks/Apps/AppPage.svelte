@@ -249,6 +249,8 @@
                 : undefined;
         const after = [
             ...(hadPages ? [{ text: text.pages.disconnectOpen({ app: of.name }), bold: [] }] : []),
+            // With no page known and the list unread, an open checkout is neither claimed nor ruled out
+            ...(saysKey && !hadPages ? [{ text: text.pages.disconnectOpenMaybe({ app: of.name }), bold: [] }] : []),
             ...(saysKey ? [{ text: text.pages.disconnectKey({ app: of.name }), bold: [] }] : []),
         ];
         if (count === 0) {

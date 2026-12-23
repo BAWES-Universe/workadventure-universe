@@ -508,6 +508,7 @@ const chat: DeepPartial<Translation["chat"]> = {
                 removeRepoKey: "Remover",
                 repoKeyRemoveFailed: "Não foi possível remover a chave agora. Tente de novo.",
             },
+            tryAgain: "Tentar novamente",
             lead: "Conecte um App uma única vez. Depois escolha quais dos seus Bricks podem usá-lo.",
             pages: {
                 title: "Páginas que usam",
@@ -533,6 +534,8 @@ const chat: DeepPartial<Translation["chat"]> = {
                     "{count} página(s) {{count:continua|continuam}} no ar, e tocar em Pagar lá mostra “Pagamentos indisponíveis”.",
                 disconnectOpen:
                     "Um pagamento que alguém já abriu no {app} ainda pode ser concluído. O Universe não consegue confirmar depois de desconectar, então confira no {app}.",
+                disconnectOpenMaybe:
+                    "Se alguém já abriu um pagamento no {app}, ele ainda pode ser concluído. O Universe não consegue confirmar depois de desconectar, então confira no {app}.",
                 disconnectKey: "Sua chave continua funcionando no {app}. Apague-a lá também se não precisar mais dela.",
                 disconnectFoot: "Seus Bricks e páginas param de usar na hora.",
                 namedPage: "a página {page}",

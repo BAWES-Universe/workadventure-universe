@@ -198,6 +198,7 @@ const chat: DeepPartial<Translation["chat"]> = {
                 removeRepoKey: "Wótwónoźeś",
                 repoKeyRemoveFailed: "Kluc njedajo se rowno wótwónoźeś. Wopytaj hyšći raz.",
             },
+            tryAgain: "Hyšći raz wopytaś",
             lead: "Zwězaj App jano jaden raz. Pótom wuběraj, kótare twójich Brickow smějo ju wužywaś.",
             pages: {
                 title: "Boki, kótarež ju wužywaju",
@@ -222,6 +223,8 @@ const chat: DeepPartial<Translation["chat"]> = {
                     "Boki, kótarež wóstanu online: {count}. Pótłocenje na Płaśiś tam pokazujo „Płaśenja njejsu k dispoziciji“.",
                 disconnectOpen:
                     "Płaśenje, kótarež jo něchten južo pla {app} wócynił, móžo se hyšći radźiś. Pó źělenju njamóžo Universe jo wobkšuśiś, togodla pśeglědaj pla {app}.",
+                disconnectOpenMaybe:
+                    "Jolic jo něchten južo płaśenje pla {app} wócynił, móžo se hyšći radźiś. Pó źělenju njamóžo Universe jo wobkšuśiś, togodla pśeglědaj pla {app}.",
                 disconnectKey:
                     "Twój kluc pla {app} hyšći funkcioněrujo. Wulašuj jen teke tam, jolic jen wěcej njetrjebaš.",
                 disconnectFoot: "Twóje Bricks a boki ju ned wěcej njewužywaju.",

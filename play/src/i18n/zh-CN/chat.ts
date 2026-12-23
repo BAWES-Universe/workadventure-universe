@@ -38,6 +38,7 @@ const chat: DeepPartial<Translation["chat"]> = {
                 removeRepoKey: "删除",
                 repoKeyRemoveFailed: "暂时无法删除密钥。请重试。",
             },
+            tryAgain: "重试",
             lead: "App 只需连接一次。然后选择你的哪些 Brick 可以使用它。",
             pages: {
                 title: "使用它的页面",
@@ -58,6 +59,8 @@ const chat: DeepPartial<Translation["chat"]> = {
                 disconnectStaysUnnamed: "{count} 个页面仍然在线，在那里点按支付会显示“暂时无法支付”。",
                 disconnectOpen:
                     "别人已经在 {app} 打开的结账仍可能完成。断开连接后 Universe 无法确认，请到 {app} 查看。",
+                disconnectOpenMaybe:
+                    "如果有人已经在 {app} 打开了结账，它仍可能完成。断开连接后 Universe 无法确认，请到 {app} 查看。",
                 disconnectKey: "你的密钥在 {app} 仍然有效。如果不再需要，也请在那里删除。",
                 disconnectFoot: "你的 Bricks 和页面会立即停止使用它。",
                 namedPage: "“{page}”页面",

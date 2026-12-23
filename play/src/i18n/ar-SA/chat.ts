@@ -654,6 +654,7 @@ const chat: DeepPartial<Translation["chat"]> = {
                 removeRepoKey: "حذف",
                 repoKeyRemoveFailed: "تعذّر حذف المفتاح الآن. حاول مرة أخرى.",
             },
+            tryAgain: "حاول مرة أخرى",
             lead: "اربط التطبيق (App) مرة واحدة فقط. ثم اختر أي من Bricks لديك يمكنها استخدامه.",
             pages: {
                 title: "الصفحات التي تستخدمه",
@@ -675,6 +676,8 @@ const chat: DeepPartial<Translation["chat"]> = {
                     "تبقى الصفحات ({count}) منشورة، وعند الضغط على الدفع فيها تظهر «الدفع غير متاح».",
                 disconnectOpen:
                     "قد تكتمل عملية دفع فتحها شخص لدى {app} من قبل. لا يستطيع Universe تأكيدها بعد قطع الاتصال، فتحقق منها لدى {app}.",
+                disconnectOpenMaybe:
+                    "إذا كان لدى شخص ما عملية دفع مفتوحة لدى {app}، فقد تكتمل. لا يستطيع Universe تأكيدها بعد قطع الاتصال، فتحقق منها لدى {app}.",
                 disconnectKey: "يبقى مفتاحك صالحًا لدى {app}. احذفه هناك أيضًا إن لم تعد تحتاجه.",
                 disconnectFoot: "تتوقف Bricks الخاصة بك وصفحاتك عن استخدامه فورًا.",
                 namedPage: "صفحة {page}",

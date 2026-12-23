@@ -2418,6 +2418,8 @@ const chat: BaseTranslation = {
                     "{count:number} page{{s}} {{count:number|stays|stay}} up, and tapping Pay there says “Payments unavailable”.",
                 disconnectOpen:
                     "A checkout someone already opened at {app:string} may still go through. Universe can't confirm it once you disconnect, so check in {app:string}.",
+                disconnectOpenMaybe:
+                    "If someone already has a checkout open at {app:string}, it may still go through. Universe can't confirm it once you disconnect, so check in {app:string}.",
                 disconnectKey: "Your key still works at {app:string}. Delete it there too if you no longer need it.",
                 disconnectFoot: "Your Bricks and pages stop using it at once.",
                 namedPage: "the {page:string} page",

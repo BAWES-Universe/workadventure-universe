@@ -1216,14 +1216,15 @@ describe("the Apps pages (#2001)", () => {
             expect(byId("appPageUse")).toBeNull();
         });
 
-        it("claims no open checkout for a key with no page it knows of", async () => {
+        it("neither claims nor rules out an open checkout when the pages of a key could not be read", async () => {
             game.getMyApp.mockResolvedValue(appPage({ app: { ...tap, pages: 0 } }));
             game.getAppPages.mockRejectedValue(new Error("down"));
             await open();
             await click("appDisconnect");
             const sheet = words(byId("appDisconnectSheet"));
             expect(sheet).toContain("Your key still works at Tap.");
-            expect(sheet).not.toContain("checkout");
+            expect(sheet).toContain("If someone already has a checkout open at Tap, it may still go through.");
+            expect(sheet).not.toContain("A checkout someone already opened");
         });
 
         it("waits for the newest reading before it says whether a Stop went through", async () => {

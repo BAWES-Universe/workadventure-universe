@@ -197,6 +197,7 @@ const chat: DeepPartial<Translation["chat"]> = {
                 removeRepoKey: "Wotstronić",
                 repoKeyRemoveFailed: "Kluč njeda so runje wotstronić. Spytaj hišće raz.",
             },
+            tryAgain: "Hišće raz spytać",
             lead: "Zwjazuj App jenož jedyn króć. Potom wuběraj, kotre twojich Brickow smě ju wužiwać.",
             pages: {
                 title: "Strony, kotrež ju wužiwaja",
@@ -221,6 +222,8 @@ const chat: DeepPartial<Translation["chat"]> = {
                     "Strony, kotrež online wostanu: {count}. Kliknjenje na Płaćić tam pokazuje „Płaćenja k dispoziciji njejsu“.",
                 disconnectOpen:
                     "Płaćenje, kotrež je něchtó hižo pola {app} wočinił, móže so hišće poradźić. Po dźělenju njemóže Universe je wobkrućić, tohodla přepruwuj pola {app}.",
+                disconnectOpenMaybe:
+                    "Jeli je něchtó hižo płaćenje pola {app} wočinił, móže so hišće poradźić. Po dźělenju njemóže Universe je wobkrućić, tohodla přepruwuj pola {app}.",
                 disconnectKey: "Twój kluč pola {app} hišće funguje. Zhašej jón tež tam, jeli jón wjace njetrjebaš.",
                 disconnectFoot: "Twoje Bricks a strony ju hnydom wjace njewužiwaja.",
                 namedPage: "strona {page}",

@@ -342,6 +342,7 @@ const chat: DeepPartial<Translation["chat"]> = {
                 removeRepoKey: "削除",
                 repoKeyRemoveFailed: "今はキーを削除できませんでした。もう一度お試しください。",
             },
+            tryAgain: "再試行",
             lead: "Appは一度つなぐだけです。そのあと、どのBrickに使わせるかを選びます。",
             pages: {
                 title: "これを使っているページ",
@@ -365,6 +366,8 @@ const chat: DeepPartial<Translation["chat"]> = {
                     "{count}ページは公開されたままで、「支払う」を押すと「お支払いは利用できません」と表示されます。",
                 disconnectOpen:
                     "{app}で誰かがすでに開いた決済は、完了する可能性があります。接続を解除するとUniverseでは確認できないため、{app}で確認してください。",
+                disconnectOpenMaybe:
+                    "{app}で誰かがすでに決済を開いている場合、完了する可能性があります。接続を解除するとUniverseでは確認できないため、{app}で確認してください。",
                 disconnectKey: "キーは{app}で引き続き有効です。不要な場合は{app}でも削除してください。",
                 disconnectFoot: "あなたのBricksとページは、すぐに使えなくなります。",
                 namedPage: "「{page}」ページ",
