@@ -636,6 +636,24 @@ const chat: DeepPartial<Translation["chat"]> = {
         unreadChats: "رسائل غير مقروءة",
     },
     brick: {
+        appCard: {
+            askByName: "ربط {name}؟",
+            connect: "ربط {name}",
+            connectLine: "يفتح صفحة تسجيل الدخول الخاصة بـ {name}",
+            connectOwnLine: "بدون رسوم من Universe. قد يفرض {name} رسومًا عليك. يتصل بـ {address}",
+            connectUnsafeLine:
+                "⚠ هذا العنوان غير آمن. بدون رسوم من Universe. قد يفرض {name} رسومًا عليك. يتصل بـ {address}",
+            letUse: "السماح له باستخدام {name}",
+            letUseLine: "ربطته من قبل",
+            notNow: "ليس الآن",
+            notNowOffered: "سأساعدك بطريقة أخرى ولن أسأل مجددًا",
+            notNowAsked: "لم يُربط شيء",
+            signInStopped: "لم يتم ربط {name}. حاول مرة أخرى متى شئت.",
+            signInUnchecked: "اكتمل تسجيل الدخول إلى {name}، لكن تعذر التحقق منه الآن. افتح Apps بعد قليل لتراه.",
+            signInBlocked: "لم تفتح نافذة تسجيل الدخول. اسمح بالنوافذ المنبثقة لهذه الصفحة ثم حاول مرة أخرى.",
+            couldNotLet: "تم ربط {name}، لكن تعذر السماح لهذا Brick باستخدامه. اختره من Apps.",
+            couldNotResume: "تم ربط {name} ويمكن لهذا Brick استخدامه. اطلب منه مرة أخرى ليكمل.",
+        },
         // The card that asks before a paid start (the 17 Dec mock): a job of theirs is on record, so the new one waits for a tap or a typed yes
         newJobCard: {
             ask: "هل أبدأ \u00ab{title}\u00bb كمهمة جديدة؟",
@@ -666,6 +684,7 @@ const chat: DeepPartial<Translation["chat"]> = {
                 whatIsMcp: "ما هو MCP؟",
                 notSecure: "هذا العنوان غير آمن. قد يقرأ آخرون ما يُرسل إليه، بما في ذلك تسجيلات الدخول.",
                 useAnyway: "استخدمه على أي حال",
+                signInNotSecure: "عنوان تسجيل الدخول غير آمن. قد يقرأ آخرون بيانات دخولك.",
                 warning: "لا يتحقق Universe من Apps المخصصة. أضف فقط ما تثق به.",
                 name: "الاسم",
                 nameHint: "مأخوذ من App. يمكنك تغييره في أي وقت.",

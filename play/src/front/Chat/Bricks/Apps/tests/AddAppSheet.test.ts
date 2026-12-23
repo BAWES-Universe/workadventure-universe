@@ -200,6 +200,22 @@ describe("Add your own app (#2001, mock Part 13)", () => {
         expect(game.discoverMcpOAuthEndpoints).toHaveBeenCalledTimes(2);
     });
 
+    it("holds the sign-in when the link is secure but the sign-in it names is not", async () => {
+        game.discoverMcpOAuthEndpoints.mockResolvedValue({ ...found, tokenUrl: "http://zapier.com/token" });
+        await open();
+        await paste(ZAPIER);
+        expect(words(byId("addAppSignInNotSecure"))).toContain("The sign-in address isn't secure.");
+        expect((byId("addAppSignIn") as HTMLButtonElement).disabled).toBe(true);
+        await click("addAppSignIn");
+        expect(game.addMyApp).not.toHaveBeenCalled();
+
+        await click("addAppUseSignInAnyway");
+        expect(byId("addAppUseSignInAnyway")).toBeNull();
+        expect((byId("addAppSignIn") as HTMLButtonElement).disabled).toBe(false);
+        await click("addAppSignIn");
+        expect(game.addMyApp).toHaveBeenCalledTimes(1);
+    });
+
     it("checks a pasted link at once and, when the app says how it signs in, offers one button", async () => {
         await open();
         await paste(ZAPIER);

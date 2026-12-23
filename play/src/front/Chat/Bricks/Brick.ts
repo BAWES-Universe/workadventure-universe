@@ -478,11 +478,14 @@ export interface AppOffer {
     asked: boolean;
     /** A second choice when the kind of App has others: "Another calendar". Opens the Apps page searching for it. */
     other: { label: string; line: string; search: string } | null;
+    /** Only when connecting goes to the App's own sign-in: the address it goes to, and whether that is https. */
+    ownSignIn?: { host: string; secure: boolean };
 }
 
 const APP_ASK_MAX = 200;
 const APP_NAME_MAX = 60;
 const APP_OTHER_MAX = 80;
+const APP_HOST_MAX = 120;
 
 /** The App offer a bot's message carries; undefined for anyone else's message or one that lacks a part. */
 export function readAppOffer(
@@ -492,7 +495,10 @@ export function readAppOffer(
     const offer = content[APP_OFFER_KEY];
     if (botIdFromChatId(sender) === undefined || content.msgtype !== "m.text") return undefined;
     if (!offer || typeof offer !== "object") return undefined;
-    const { topic, app, name, connectKind, state, connectionId, ask, asked, other } = offer as Record<string, unknown>;
+    const { topic, app, name, connectKind, state, connectionId, ask, asked, other, ownSignIn } = offer as Record<
+        string,
+        unknown
+    >;
     const read: AppOffer = {
         topic: text(topic, TOPIC_MAX),
         app: text(app, 80),
@@ -512,6 +518,11 @@ export function readAppOffer(
             search: text(search, APP_OTHER_MAX),
         };
         if (second.label && second.search) read.other = second;
+    }
+    if (ownSignIn && typeof ownSignIn === "object") {
+        const { host, secure } = ownSignIn as Record<string, unknown>;
+        const address = text(host, APP_HOST_MAX);
+        if (address) read.ownSignIn = { host: address, secure: secure === true };
     }
     // A card that "lets it use" an App it does not name a connection for cannot do that: it signs in instead
     if (read.state === "connected" && !read.connectionId) read.state = "new";

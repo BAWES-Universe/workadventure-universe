@@ -87,7 +87,12 @@ export function brickAppCard(offer: AppOffer, ll: TranslationFunctions): BotAsk 
             : {
                   id: APP_CONNECT,
                   label: text.connect({ name: offer.name }),
-                  line: text.connectLine({ name: offer.name }),
+                  line: offer.ownSignIn
+                      ? text[offer.ownSignIn.secure ? "connectOwnLine" : "connectUnsafeLine"]({
+                            name: offer.name,
+                            address: offer.ownSignIn.host,
+                        })
+                      : text.connectLine({ name: offer.name }),
               },
     ];
     if (offer.other && !offer.asked) {

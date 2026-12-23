@@ -539,6 +539,13 @@ const asShort = (value: unknown, max: number): string | undefined => {
     return text && text.length <= max ? text : undefined;
 };
 
+/** Orbit's word on an App's own sign-in; an address it did not call secure is treated as not secure. */
+function ownSignInOf(value: unknown): Pick<OfferableApp, 'ownSignIn'> {
+    const own = value as { host?: unknown; secure?: unknown } | null | undefined;
+    if (!own || typeof own.host !== 'string' || !own.host) return {};
+    return { ownSignIn: { host: own.host, secure: own.secure === true } };
+}
+
 /** One App on Orbit's list as a Brick may offer it (game #2001): what a person sees of it, and where they stand with it. */
 export interface OfferableApp {
     key: string;
@@ -555,6 +562,8 @@ export interface OfferableApp {
     connected: boolean;
     /** This Brick already has it. */
     usable: boolean;
+    /** Connecting it now goes to the App's own sign-in: where to, and whether that is https. Only then does Orbit send it. */
+    ownSignIn?: { host: string; secure: boolean };
 }
 
 /** A person's Brick as Orbit lists it (#1996): what the game needs to show it, nothing that steers it. */
@@ -1667,6 +1676,7 @@ export class AdminApiService {
                 connectionId: typeof app.connectionId === 'string' && app.connectionId ? app.connectionId : null,
                 connected: app.connected === true,
                 usable: app.usable === true,
+                ...ownSignInOf(app.ownSignIn),
             });
         }
         return out;

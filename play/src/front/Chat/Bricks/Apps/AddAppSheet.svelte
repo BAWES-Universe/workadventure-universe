@@ -114,6 +114,13 @@
     let usedAnyway = "";
     $: notSecure = linkOk && isNotSecure(link);
     $: askFirst = notSecure && usedAnyway !== link.trim();
+    // An https link can still name a sign-in that is not: asked about too, for those exact addresses, unless the link itself already was
+    let usedSignInAnyway = "";
+    $: signInNotSecure =
+        (phase === "found" || (phase === "pick" && signIn === "oauth")) &&
+        (isNotSecure(oauth.authorizeUrl) || isNotSecure(oauth.tokenUrl));
+    $: signInAddresses = `${oauth.authorizeUrl.trim()} ${oauth.tokenUrl.trim()}`;
+    $: askSignInFirst = signInNotSecure && !(notSecure && !askFirst) && usedSignInAnyway !== signInAddresses;
     $: who = discovery.signsInWith ?? discovery.name ?? name;
     $: oauthDone = oauthFieldsDone(oauth, discovery.registration);
     $: canAdd = signIn === "key" ? key.trim() !== "" : signIn === "none";
@@ -405,7 +412,7 @@
 
     /** Opens the app's own sign-in page. Called straight from the tap, so the browser lets the window open. */
     async function startSignIn() {
-        if (busy || !headersFine()) return;
+        if (busy || askSignInFirst || !headersFine()) return;
         busy = true;
         trouble = "";
         const creating = theApp();
@@ -781,6 +788,20 @@
         {/if}
     {/if}
 
+    {#if signInNotSecure && !notSecure}
+        <div class="warn unsafe" data-testid="addAppSignInNotSecure">
+            <span>⚠ {text.signInNotSecure()}</span>
+            {#if askSignInFirst}
+                <button
+                    type="button"
+                    class="lnk"
+                    data-testid="addAppUseSignInAnyway"
+                    on:click={() => (usedSignInAnyway = signInAddresses)}>{text.useAnyway()}</button
+                >
+            {/if}
+        </div>
+    {/if}
+
     {#if trouble === "failed"}
         <p class="bad" data-testid="addAppFailed">{orbitWords || text.failed()}</p>
     {:else if trouble === "unsure"}
@@ -800,7 +821,12 @@
             <PageButton tall testId="addAppCancel" on:click={close}>{text.cancel()}</PageButton>
         {/if}
         {#if phase === "found"}
-            <PageButton tall go disabled={busy} testId="addAppSignIn" on:click={() => void startSignIn()}
+            <PageButton
+                tall
+                go
+                disabled={busy || askSignInFirst}
+                testId="addAppSignIn"
+                on:click={() => void startSignIn()}
                 >{busy ? text.waiting() : text.signsInWithButton({ who })}</PageButton
             >
         {:else if phase === "connected"}
@@ -809,7 +835,7 @@
             <PageButton
                 tall
                 go
-                disabled={busy || !oauthDone}
+                disabled={busy || !oauthDone || askSignInFirst}
                 testId="addAppSaveSignIn"
                 on:click={() => void startSignIn()}>{busy ? text.waiting() : text.next()}</PageButton
             >

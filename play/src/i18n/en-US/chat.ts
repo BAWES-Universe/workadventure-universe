@@ -1324,6 +1324,10 @@ const chat: BaseTranslation = {
             askByName: "Connect {name}?",
             connect: "Connect {name}",
             connectLine: "Opens {name}'s own sign-in page",
+            // When the App signs people in on its own: said before the tap
+            connectOwnLine: "No Universe fee. {name} may charge you. Connects to {address}",
+            connectUnsafeLine:
+                "⚠ This address isn't secure. No Universe fee. {name} may charge you. Connects to {address}",
             letUse: "Let it use {name}",
             letUseLine: "You connected it already",
             notNow: "Not now",
@@ -2548,6 +2552,7 @@ const chat: BaseTranslation = {
                 whatIsMcp: "What is MCP?",
                 notSecure: "This address isn't secure. Others could read what is sent to it, including sign-ins.",
                 useAnyway: "Use it anyway",
+                signInNotSecure: "The sign-in address isn't secure. Others could read your sign-in.",
                 warning: "Custom Apps aren't checked by Universe. Only add ones you trust.",
                 name: "Name",
                 nameHint: "From the App. Change it any time.",
