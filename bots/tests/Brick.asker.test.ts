@@ -182,6 +182,12 @@ describe("a Brick's reply is asked about by who it is for, wherever this server 
         await drain(service.generateBotResponseStream("brick-1", 42, "hello", "You are a bot.", "universe-ai", "!dm:matrix.test", "HISTORY-OF-20", undefined, undefined, undefined, undefined, "dm"));
         expect(JSON.stringify(mockGenerateStream.mock.calls[0])).toContain("HISTORY-OF-200");
 
+        // The early question failing reads no more than the Brick's own, whatever was last served for them
+        const own = service.readCharsFor("brick-1");
+        chat.replyLimits = { readChars: own + 1000 };
+        admin.getBotAiCredentials.mockRejectedValueOnce(new Error("Orbit is away"));
+        await expect(service.readyReplyLimits("brick-1", 42, "universe-ai", "dm", OTHER)).resolves.toMatchObject({ readChars: own });
+
         // With no chat remembered yet the limits are still asked for, about the person named, and given to the reader
         memory.getMemory.mockImplementation(() => null);
         admin.getBotAiCredentials.mockClear();
@@ -199,6 +205,12 @@ describe("a Brick's reply is asked about by who it is for, wherever this server 
         await drain(service.generateBotResponseStream("brick-1", 42, "hello", "You are a bot.", "universe-ai", "!dm:matrix.test", "HISTORY-OF-200", undefined, undefined, undefined, undefined, "dm"));
         expect(JSON.stringify(mockGenerateStream.mock.calls[0])).not.toContain("HISTORY-OF-200");
         expect(chat.replyLimits).toBeUndefined();
+
+        // The same reply asked again is handed the words the first try was built from
+        chat.hadReplyLimits = true;
+        mockGenerateStream.mockClear();
+        await drain(service.generateBotResponseStream("brick-1", 42, "hello", "You are a bot.", "universe-ai", "!dm:matrix.test", "HISTORY-OF-200", undefined, undefined, undefined, undefined, "dm", undefined, undefined, undefined, true));
+        expect(JSON.stringify(mockGenerateStream.mock.calls[0])).not.toContain("HISTORY-OF-200");
     });
 
     it("a person this server cannot name is asked about as 'unknown', and is never taken for the owner", async () => {

@@ -1187,7 +1187,9 @@ export class AIService {
     /** What was served to someone a Brick is shared with goes on their own chat with it; anyone else's chat holds none. */
     private keepTheirLimits(botId: string, playerId: number, resolved: ResolvedProvider): void {
         const chat = this.conversationMemory?.getMemory?.(botId, playerId);
-        if (chat && !resolved.resting) chat.replyLimits = (resolved as { member?: TeamMember }).member ? resolved.config.limits : undefined;
+        if (!chat || resolved.resting) return;
+        chat.replyLimits = (resolved as { member?: TeamMember }).member ? resolved.config.limits : undefined;
+        if (chat.replyLimits) chat.hadReplyLimits = true;
     }
 
     /**
@@ -1205,7 +1207,9 @@ export class AIService {
             return !resolved.resting && (resolved as { member?: TeamMember }).member ? resolved.config.limits : undefined;
         } catch (error) {
             console.warn(`[AIService] Bot ${botId}: limits not known before reading:`, error instanceof Error ? error.message : error);
-            return undefined;
+            // Not known just now: no more is read than both what was last served for them and the Brick's own allow
+            const last = this.conversationMemory?.getMemory?.(botId, playerId)?.replyLimits;
+            return last && last.readChars > this.limitsFor(botId).readChars ? this.limitsFor(botId) : undefined;
         }
     }
 
@@ -2043,14 +2047,14 @@ export class AIService {
             // A teammate's reply reads on the limits served for them, and someone since removed reads on the Brick's again.
             // Words handed in that were built on other limits (a first reply, one asked again, another key or none since) are built again
             const chatNow = playerId !== undefined ? this.conversationMemory?.getMemory?.(botId, playerId) : undefined;
-            if (playerId !== undefined && chatNow && ((resolved as { member?: TeamMember }).member || chatNow.replyLimits)) {
+            if (playerId !== undefined && chatNow && ((resolved as { member?: TeamMember }).member || chatNow.replyLimits || (isRetry && chatNow.hadReplyLimits))) {
                 const view = options?.shared ? { present: options.present ?? [SOMEONE_UNKNOWN] } : undefined;
                 const read = () => this.conversationMemory?.getConversationContext?.(botId, playerId, view);
                 const asItStood = read();
                 chatNow.replyLimits = undefined;
                 const onTheBrick = read();
                 this.keepTheirLimits(botId, playerId, resolved);
-                if (conversationContext === asItStood || conversationContext === onTheBrick) conversationContext = read() ?? conversationContext;
+                if (isRetry || conversationContext === asItStood || conversationContext === onTheBrick) conversationContext = read() ?? conversationContext;
             }
 
             let config = resolved.config;

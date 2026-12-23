@@ -218,6 +218,8 @@ export interface BotPlayerMemory {
     instantTurn?: import('../ai/InstantTools').InstantTurn;
     /** The limits this person's replies read, where they are someone the Brick is shared with: set by each reply. Runtime only. */
     replyLimits?: import('../ai/types').BotLimits;
+    /** They have had limits of their own here, so a reply asked again builds its history afresh. Runtime only. */
+    hadReplyLimits?: boolean;
     /** The songs, images and videos of the turn being answered, by their short names ("m1"), that an artifact may carry
      * (#1510). Started fresh with each turn from its message, added to by its tools. Runtime only: nothing here is saved. */
     turnMedia?: Array<{ ref: string; url: string; kind: 'audio' | 'image' | 'video' | 'file'; by: 'person' | 'tool' }>;
