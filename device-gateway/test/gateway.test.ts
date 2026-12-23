@@ -384,9 +384,8 @@ describe("connections and limits", () => {
 
     it("answers /health and nothing else over http", async () => {
         const base = url.replace("ws:", "http:").replace("/v1", "");
-        expect(await (await fetch(`${base}/health`)).json()).toMatchObject({
-            ok: true,
-        });
+        await linked();
+        expect(await (await fetch(`${base}/health`)).json()).toEqual({ ok: true });
         expect((await fetch(`${base}/stats`)).status).toBe(404);
     });
 });
@@ -454,6 +453,55 @@ describe("what goes out and what is written down", () => {
         expect(addressOf("198.51.100.7, 203.0.113.9", "10.0.0.1", 1)).toBe("203.0.113.9");
         expect(addressOf("198.51.100.7, 203.0.113.9", "10.0.0.1", 2)).toBe("198.51.100.7");
         expect(addressOf(undefined, "10.0.0.1", 1)).toBe("10.0.0.1");
+    });
+
+    it("counts an IPv6 address by its /64, straight or behind a proxy", () => {
+        const home = "2001:db8:12:3400::/64";
+        expect(addressOf(undefined, "2001:db8:12:3400::1", 0)).toBe(home);
+        expect(addressOf(undefined, "2001:0DB8:0012:3400:ffff:ffff:ffff:ffff", 0)).toBe(home);
+        expect(addressOf("2001:db8:12:3400:abcd::7", "10.0.0.1", 1)).toBe(home);
+        expect(addressOf(undefined, "2001:db8:12:3401::1", 0)).toBe("2001:db8:12:3401::/64");
+        expect(addressOf(undefined, "fe80::1%eth0", 0)).toBe("fe80:0:0:0::/64");
+        expect(addressOf(undefined, "64:ff9b::192.0.2.1", 0)).toBe("64:ff9b:0:0::/64");
+        expect(addressOf(undefined, "::ffff:192.0.2.1", 0)).toBe("192.0.2.1");
+        expect(addressOf("not an address", "10.0.0.1", 1)).toBe("not an address");
+    });
+
+    it("fifty addresses of one home are one address", async () => {
+        await startGateway({ maxUnlinkedPerAddress: 3, trustedProxies: 1 });
+        const from = (address: string) => ({ headers: { "x-forwarded-for": address } });
+        const made = Array.from({ length: 50 }, (_, i) => device(from(`2001:db8:12:3400::${(i + 1).toString(16)}`)));
+        const opened = await Promise.allSettled(made.map((who) => who.opened));
+        expect(opened.filter((result) => result.status === "fulfilled")).toHaveLength(3);
+        // Another home still gets in
+        await device(from("2001:db8:99:1::1")).opened;
+    });
+
+    it("says how many of 50 long names were left out, on the question, on linked and on bricks", async () => {
+        const many = (name: string) =>
+            Array.from({ length: 50 }, (_, i) => ({
+                seat: `seat-${i}`.padEnd(43, "x"),
+                name: `${i} ${name.repeat(40)}`,
+                look: "brick-orange",
+            }));
+        const whole = (message: Record<string, unknown>, key: "bricks" | "seats") => {
+            const shown = (message[key] as unknown[]).length;
+            expect(shown).toBeGreaterThan(0);
+            expect(shown).toBeLessThan(50);
+            expect(shown + (message.more as number)).toBe(50);
+            expect(Buffer.byteLength(JSON.stringify(message))).toBeLessThanOrEqual(4096);
+        };
+        orbit.seats = many("ع");
+        const who = await pairing();
+        orbit.pairing = "confirm";
+        whole(await who.next("confirm"), "bricks");
+        who.answer();
+        whole(await who.next("linked"), "seats");
+        orbit.seats = many("ب");
+        whole(await who.next("bricks"), "seats");
+        // All of them fit: nothing to say
+        orbit.seats = many("ع").slice(0, 2);
+        expect(await who.next("bricks")).not.toHaveProperty("more");
     });
 
     it("reads exactly the messages of the brief", () => {

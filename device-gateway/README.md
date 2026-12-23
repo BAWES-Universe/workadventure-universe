@@ -19,6 +19,43 @@ address only, Orbit's device routes. What Orbit does and what a device signs is 
 
 Devices connect to `wss://<address>/v1`; TLS is the proxy's job. `GET /health` answers when it is up.
 
+## Setting up a test address on the dev server
+
+Nothing here is deployed by itself. In this order:
+
+1. **Orbit first.** Merge Orbit pull request 1260 into `develop` and redeploy the dev Orbit. It runs the database
+   migration as it starts; check that it did.
+2. **Two settings on the dev Orbit**, then restart it:
+   - `BRICK_DEVICE_GATEWAY_TOKEN`: a new long random value (`openssl rand -hex 32`). It must differ from every other
+     token Orbit has.
+   - `BRICK_DEVICE_TEST_ACCOUNTS`: the email of the test account. Nobody else can link a device.
+3. **The game.** Merge game pull request 2422 (the scanned square opens Orbit), then this gateway, into
+   `universe-develop`. The push builds the image `ghcr.io/bawes-universe/device-gateway-universe:universe-develop`.
+   The package is new, so check that the server may pull it.
+4. **A new app for the gateway** in Coolify, from that image: port 8840, a new address of your choosing with TLS
+   (for example under `dev.bawes.net`, with its DNS record), and three settings:
+   - `ADMIN_API_URL`: `https://orbit.dev.bawes.net`
+   - `BRICK_DEVICE_GATEWAY_TOKEN`: the same value as on Orbit
+   - `DEVICE_GATEWAY_TRUSTED_PROXIES`: `1`
+
+   The dev server switch does not update this app: redeploy it by hand after a change.
+5. **The board** is built with the gateway's address, `wss://<address>/v1`.
+
+### Check it without a board
+
+- `https://<address>/health` answers `{"ok":true}`.
+- In this folder:
+
+      npm ci
+      GATEWAY_URL=wss://<address>/v1 node scripts/device-through-gateway.mjs
+
+- Open the address it prints while signed in as the test account, type the six digits, pick a Brick and approve. The
+  script presses Link and prints `Linked as ...` twice (the second time is its sign-in after a dropped connection).
+  If Orbit asks you to sign in again and keeps asking after you have, stop there: the sign-in service is not saying
+  when you signed in.
+- Change the Bricks on the device in Orbit: the script prints the new list within half a minute.
+- Disconnect the device in Orbit: within about half a minute the script prints `{"t":"unlinked"}` and stops.
+
 ## Messages
 
 Text frames of JSON, at most 4 KB, `t` naming the type. One connection per device.
@@ -37,7 +74,10 @@ Text frames of JSON, at most 4 KB, `t` naming the type. One connection per devic
 `refused` and `unlinked` are the only messages that make a device forget its link, and they are sent only for Orbit's
 own refusal. A `challenge` may come at any time and replaces the one before it.
 
-A list of Bricks too long for one frame loses its last entries.
+A list of Bricks too long for one frame loses its last entries, and `confirm`, `linked` and `bricks` then carry `more`,
+the number left out. The device shows it, above all on "Link to ...?".
+
+Limits count an IPv6 device by its /64 network.
 
 ## Tests
 

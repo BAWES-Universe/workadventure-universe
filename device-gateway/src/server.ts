@@ -1,6 +1,6 @@
 // The gateway's door: one WebSocket path for devices, and /health.
 import http from "node:http";
-import type { AddressInfo } from "node:net";
+import { type AddressInfo, isIPv6 } from "node:net";
 import type { Duplex } from "node:stream";
 import { WebSocketServer } from "ws";
 import { Connection, DEFAULT_TIMINGS, type Host, type Timings } from "./connection.ts";
@@ -28,7 +28,26 @@ export interface GatewayOptions {
 const PING_MS = 30_000;
 const REPORT_MS = 60_000;
 
-/** The address a device is counted under. Behind our proxies it is the one the outermost of them saw. */
+/** An IPv6 address as its /64, which is what one home or one server is given; an IPv4 address as it is. */
+function network(address: string): string {
+    const plain = address.replace(/%.*$/, "").replace(/^::ffff:(?=\d+\.)/i, "");
+    if (!isIPv6(plain)) return plain;
+    // A dotted ending stands for the last two groups
+    const written = plain.replace(/\d+\.\d+\.\d+\.\d+$/, "0:0");
+    const [head = "", tail] = written.split("::");
+    const before = head ? head.split(":") : [];
+    const after = tail ? tail.split(":") : [];
+    const groups =
+        tail === undefined
+            ? before
+            : [...before, ...Array<string>(8 - before.length - after.length).fill("0"), ...after];
+    return `${groups
+        .slice(0, 4)
+        .map((group) => parseInt(group, 16).toString(16))
+        .join(":")}::/64`;
+}
+
+/** What a device is counted under. Behind our proxies it is the address the outermost of them saw. */
 export function addressOf(
     forwarded: string | string[] | undefined,
     own: string | undefined,
@@ -39,7 +58,7 @@ export function addressOf(
         .map((part) => part.trim())
         .filter(Boolean);
     const given = trustedProxies > 0 ? chain[chain.length - trustedProxies] ?? own : own;
-    return given ? given.replace(/^::ffff:/, "").slice(0, 64) : null;
+    return given ? network(given).slice(0, 64) : null;
 }
 
 export class DeviceGateway implements Host {
@@ -115,7 +134,7 @@ export class DeviceGateway implements Host {
     private onHttp(req: http.IncomingMessage, res: http.ServerResponse): void {
         if (req.method === "GET" && req.url === "/health") {
             res.writeHead(200, { "Content-Type": "application/json" });
-            res.end(JSON.stringify({ ok: true, connections: this.connections.size }));
+            res.end(JSON.stringify({ ok: true }));
             return;
         }
         res.writeHead(404).end();

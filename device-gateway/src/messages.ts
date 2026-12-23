@@ -101,15 +101,20 @@ export const cleanBricks = (value: unknown): { name: string; look: string | null
         look: cleanLook(entry.look),
     }));
 
-/** The frame for a message. A list too long for one frame loses its last entries: the device keeps the first ones. */
+/**
+ * The frame for a message. A list too long for one frame loses its last entries, and `more` says how many: the device
+ * shows it, so that nobody agrees to a Brick without being told of it.
+ */
 export function frame(message: Record<string, unknown>): string {
     let text = JSON.stringify(message);
     const key = Array.isArray(message.seats) ? "seats" : Array.isArray(message.bricks) ? "bricks" : null;
     if (!key) return text;
     const entries = [...(message[key] as unknown[])];
+    let more = 0;
     while (Buffer.byteLength(text) > MAX_FRAME_BYTES && entries.length > 0) {
         entries.pop();
-        text = JSON.stringify({ ...message, [key]: entries });
+        more++;
+        text = JSON.stringify({ ...message, [key]: entries, more });
     }
     return text;
 }
