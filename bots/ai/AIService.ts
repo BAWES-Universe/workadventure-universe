@@ -15,7 +15,7 @@ import type { AdminApiService, AIProviderCredentials, BotAccessPerson, BotAiCred
 import { KEY_NOT_LENT_LINE, reachFor } from '../server/AdminApiService';
 import { BotAccessGate } from '../server/BotAccessGate';
 import { BotClient } from '../client/BotClient';
-import type { AIProviderConfig, AIResponse, AIStreamChunk, AIUsageMetadata, BotLimits, ToolCall } from './types';
+import type { AIProviderConfig, AIResponse, AIStreamChunk, AIUsageMetadata, BotLimits, ToolCall, UsageSoFar } from './types';
 import { BOT_LIMIT_DEFAULTS, readBotLimits } from './types';
 import type { AIProvider } from './AIProvider';
 import { decryptApiKey } from './encryption';
@@ -4002,9 +4002,9 @@ ${toolsOffClosing()}`;
                 usageRecorded = true;
                 // With an earlier answer to the same message, its figures are added: one message, one row (#1993)
                 const before = options?.usage?.held;
-                // Count nothing when the fault is ours: a reply that broke, or ended on a call that failed, is not one of the
+                // Count nothing when the fault is ours: a reply that broke, or that a failed call left unanswered, is not one of the
                 // person's replies. One they stopped themselves is, whatever the stop did to the call.
-                const ourFault = abortSignal?.aborted !== true && (replyThrew || ledger.lastOutcome()?.failed === true);
+                const ourFault = abortSignal?.aborted !== true && (replyThrew || ledger.leftUnanswered());
                 const figures = {
                     providerId: usageProviderId,
                     latency,
@@ -4156,13 +4156,18 @@ ${toolsOffClosing()}`;
                 console.log(`[AIService] trackUsage called: botId=${botId}, providerId=${providerId}, tokensUsed=${metadata.tokensUsed}, cost=${cost.micros} micro-dollars (${cost.basis})`);
             }
 
+            // A stopped call has no token counts of its own, so an estimated row's counts take the estimate: a cost never stands beside no tokens
+            const estimate = cost.basis === 'estimated' ? cost.usage : null;
+            const promptTokens = Math.max(metadata.promptTokens || 0, estimate ? estimate.inputTokens + estimate.cachedTokens + estimate.cacheWriteTokens : 0);
+            const completionTokens = Math.max(metadata.completionTokens || 0, estimate ? estimate.outputTokens + estimate.reasoningTokens : 0);
+
             // Track via Admin API
             await this.adminApiService.trackAIUsage({
                 botId,
                 providerId,
-                tokensUsed: metadata.tokensUsed || 0,
-                promptTokens: metadata.promptTokens || 0,
-                completionTokens: metadata.completionTokens || 0,
+                tokensUsed: Math.max(metadata.tokensUsed || 0, estimate ? promptTokens + completionTokens : 0),
+                promptTokens,
+                completionTokens,
                 ...(metadata.cacheReadTokens ? { cacheReadTokens: metadata.cacheReadTokens } : {}),
                 ...(metadata.cacheWriteTokens ? { cacheWriteTokens: metadata.cacheWriteTokens } : {}),
                 apiCalls: 1,
@@ -4215,8 +4220,11 @@ ${toolsOffClosing()}`;
         const sent = !signal?.aborted;
         let added = false;
         let receivedChars = 0;
+        const soFar: UsageSoFar = {};
+        // Only a call that can be stopped needs telling what it has used before it ends
+        const watched: AIProviderConfig = signal ? { ...config, onUsageSoFar: (now) => Object.assign(soFar, now) } : config;
         try {
-            for await (const chunk of this.providerRegistry.generateStream(providerId, systemPrompt, userMessage, config, tools, signal, images, steps)) {
+            for await (const chunk of this.providerRegistry.generateStream(providerId, systemPrompt, userMessage, watched, tools, signal, images, steps)) {
                 receivedChars += chunk.content?.length ?? 0;
                 for (const call of chunk.toolCalls ?? []) receivedChars += (call.name?.length ?? 0) + (call.arguments?.length ?? 0);
                 // A call that was stopped before it said what it used has no figure here: it is estimated below
@@ -4235,7 +4243,9 @@ ${toolsOffClosing()}`;
             // Also reached when the reader of this stream walks away from it, which is how most stops arrive
             if (sent && !added && signal?.aborted) {
                 const sentChars = systemPrompt.length + userMessage.length + (tools ? JSON.stringify(tools).length : 0) + (steps ? JSON.stringify(steps).length : 0);
-                ledger.add(estimateStoppedCall(config, sentChars, receivedChars, sentAt));
+                const estimate = estimateStoppedCall(config, sentChars, receivedChars + (soFar.pendingChars ?? 0), sentAt, soFar);
+                // An estimate nobody can price must not take away the figure the reply's finished calls already have
+                if (estimate.cost.basis !== 'unknown' || !ledger.summary()) ledger.add(estimate);
             }
         }
     }
@@ -4274,6 +4284,8 @@ ${toolsOffClosing()}`;
                 `apologize, or add a closing line — just continue the response from the last sentence.`;
 
             let stillTruncated = false;
+            // The person already has words of this answer: a call that fails while finishing it takes nothing away from them
+            const answered = content.trim().length > 0;
             try {
                 for await (const chunk of this.meteredStream(
                     ledger,
@@ -4296,9 +4308,11 @@ ${toolsOffClosing()}`;
                     tokenSink.cached = addCachedTokens(tokenSink.cached, chunk.metadata?.cachedPromptTokens);
                     if (chunk.done) {
                         stillTruncated = !!chunk.metadata?.truncated;
+                        if (answered && chunk.metadata?.error) ledger.keepAnswer();
                     }
                 }
             } catch (continuationError) {
+                if (answered) ledger.keepAnswer();
                 // Continuation is best-effort: a provider failure mid-continuation
                 // must NOT propagate to the outer turn handler — that would yield
                 // an error done chunk after real content was already streamed,

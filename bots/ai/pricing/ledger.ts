@@ -66,14 +66,12 @@ export function hasFigure(metadata: CallMetadata | undefined): boolean {
 /**
  * A call that was stopped before the provider said what it used (the person stopped the reply). It was still paid for, so it
  * is priced from the length of what was sent and of what had come back, and marked `estimated`. A price nobody knows stays
- * unknown and a model on someone's own computer stays a real zero. Pictures are not in the figure.
+ * unknown and a model on someone's own computer stays a real zero. Where the provider had already said what the input was
+ * (and how much of it came from the cache), that is used in place of the length. Pictures are not in a figure worked out here.
  */
-export function estimateStoppedCall(config: PricedConfig, sentChars: number, receivedChars: number, at: Date): { cost: CallCost; usage: CallUsage } {
-    const usage = {
-        ...emptyUsage(),
-        inputTokens: Math.ceil(sentChars / CHARS_PER_TOKEN),
-        outputTokens: Math.ceil(receivedChars / CHARS_PER_TOKEN),
-    };
+export function estimateStoppedCall(config: PricedConfig, sentChars: number, receivedChars: number, at: Date, soFar?: CallMetadata): { cost: CallCost; usage: CallUsage } {
+    const input = usageFromMetadata(soFar) ?? { ...emptyUsage(), inputTokens: Math.ceil(sentChars / CHARS_PER_TOKEN) };
+    const usage = { ...input, outputTokens: Math.ceil(receivedChars / CHARS_PER_TOKEN) };
     const cost = priceCall({ config, usage, at });
     return { cost: cost.basis === 'priced' || cost.basis === 'override' ? { ...cost, basis: 'estimated' } : cost, usage };
 }
@@ -101,6 +99,7 @@ export interface CallOutcome {
 export class UsageLedger {
     private readonly calls: Array<{ cost: CallCost; usage: CallUsage }> = [];
     private last: CallOutcome | null = null;
+    private answerKept = false;
 
     add(entry: { cost: CallCost; usage: CallUsage }): void {
         this.calls.push(entry);
@@ -109,6 +108,17 @@ export class UsageLedger {
     /** Every call of the reply passes through the ledger, so it also keeps how the latest one ended. */
     noteOutcome(outcome: CallOutcome): void {
         this.last = outcome;
+        this.answerKept = false;
+    }
+
+    /** The latest call was only finishing an answer the person already has, and failed: the answer stands. */
+    keepAnswer(): void {
+        this.answerKept = true;
+    }
+
+    /** Whether the latest call failed and left the person without an answer. */
+    leftUnanswered(): boolean {
+        return this.last?.failed === true && !this.answerKept;
     }
 
     /** Null when no call has ended yet. */

@@ -265,6 +265,29 @@ describe("AnthropicProvider", () => {
             expect(chunks[chunks.length - 1].metadata).toMatchObject({ error: false, completionTokens: 20 });
         });
 
+        it("says what the call has used while it runs, for a reply that is stopped before the end", async () => {
+            vi.stubGlobal(
+                "fetch",
+                vi.fn().mockResolvedValue(
+                    events([
+                        { type: "message_start", message: { usage: { input_tokens: 20, cache_read_input_tokens: 5, output_tokens: 1 } } },
+                        { type: "content_block_start", index: 0, content_block: { type: "tool_use", id: "toolu_1", name: "go_to", input: {} } },
+                        { type: "content_block_delta", index: 0, delta: { type: "input_json_delta", partial_json: '{"pla' } },
+                        { type: "content_block_stop", index: 0 },
+                        { type: "message_stop" },
+                    ])
+                )
+            );
+            const onUsageSoFar = vi.fn();
+            await drain(new AnthropicProvider().generateStream("s", "hi", { ...config(), onUsageSoFar }, [{ type: "function", function: { name: "go_to" } }]));
+
+            expect(onUsageSoFar.mock.calls.map((call) => call[0])).toEqual([
+                { promptTokens: 25, cachedPromptTokens: 5, cacheWriteTokens: 0 },
+                { pendingChars: 5 },
+                { pendingChars: 0 },
+            ]);
+        });
+
         it("sends tool names Claude accepts and hands the calls back under the names the tool servers know", async () => {
             const long = "x".repeat(80);
             fetchMock.mockImplementationOnce(async () =>

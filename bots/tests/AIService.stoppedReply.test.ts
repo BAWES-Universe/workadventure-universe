@@ -49,13 +49,13 @@ const done = (extra: object = {}) => ({
 const cancelled = { content: "", done: true, metadata: { tokensUsed: 0, latency: 1, error: false, cancelled: true } };
 const callsTool = { content: "", done: false, toolCalls: [{ id: "c1", name: "lookup", arguments: "{}" }] };
 
-function adminApiMock() {
+function adminApiMock(settings: object = { costPerToken: 0.000002 }) {
     return {
         adminApiToken: "service-token",
         getAIProviderCredentials: vi.fn().mockResolvedValue({
             providerId: "test-provider", name: "TestBot", type: "openai", enabled: true, endpoint: "https://api.example.test/v1",
             apiKeyEncrypted: "x", model: "unlisted-model", temperature: 0.7, maxTokens: 512, supportsStreaming: true,
-            settings: { costPerToken: 0.000002 },
+            settings,
         }),
         trackAIUsage: vi.fn().mockResolvedValue(undefined),
         getRoomMetadata: vi.fn().mockResolvedValue(null),
@@ -65,9 +65,9 @@ function adminApiMock() {
     } as any;
 }
 
-async function reply(stop?: { controller: AbortController; after: string }) {
+async function reply(stop?: { controller: AbortController; after: string }, settings?: object) {
     const { AIService } = await import("../ai/AIService");
-    const adminApi = adminApiMock();
+    const adminApi = adminApiMock(settings);
     const memory: any = { getMemory: vi.fn(() => null), getPendingMediaNotice: vi.fn(() => "") };
     const service = new AIService(memory, adminApi, "http://admin.local");
     const stream = service.generateBotResponseStream("bot-1", 42, "hi", "You are a bot.", "test-provider", "space-1", "", undefined, undefined, stop?.controller.signal);
@@ -166,5 +166,56 @@ describe("AIService: a stopped or failed reply", () => {
 
         expect(rows.length).toBeGreaterThan(0);
         expect(rows.filter((row: any) => !row.error)).toHaveLength(0);
+    });
+
+    it("still counts a reply whose answer was given, when only the call to finish it failed", async () => {
+        let call = 0;
+        hoisted.generateStream.mockImplementation(async function* () {
+            call += 1;
+            if (call === 1) {
+                yield { content: "A long answer that hit the length limit", done: false };
+                yield done({ truncated: true });
+                return;
+            }
+            yield done({ tokensUsed: 0, promptTokens: 0, completionTokens: 0, error: true, errorStatus: 500 });
+        });
+        const rows = await reply();
+
+        expect(hoisted.generateStream).toHaveBeenCalledTimes(2);
+        expect(rows).toHaveLength(1);
+        expect(rows[0].error).toBe(false);
+        expect(rows[0].price.costMicros).toBe(2200);
+    });
+
+    it("keeps what the finished calls cost when the cut-off one has no price to estimate with", async () => {
+        const controller = new AbortController();
+        let call = 0;
+        hoisted.generateStream.mockImplementation(async function* () {
+            call += 1;
+            if (call === 1) {
+                yield callsTool;
+                yield done({ costUsd: 0.001 });
+                return;
+            }
+            yield { content: "Here is what I found", done: false };
+            yield cancelled;
+        });
+        const rows = await reply({ controller, after: "found" }, {});
+
+        expect(rows).toHaveLength(1);
+        expect(rows[0].price).toMatchObject({ costBasis: "provider", costMicros: 1000 });
+    });
+
+    it("prices the input the provider had already reported, cache reads apart, and counts the estimate's tokens", async () => {
+        hoisted.generateStream.mockImplementation(async function* (_id: string, _system: string, _message: string, config: any) {
+            config.onUsageSoFar({ promptTokens: 5000, cachedPromptTokens: 4000, cacheWriteTokens: 0 });
+            config.onUsageSoFar({ pendingChars: 400 });
+            yield { content: "Writing", done: false };
+            yield cancelled;
+        });
+        const rows = await reply({ controller: new AbortController(), after: "Writing" });
+
+        expect(rows[0].price).toMatchObject({ costBasis: "estimated", inputTokens: 1000, cachedTokens: 4000, outputTokens: 102 });
+        expect(rows[0].tokensUsed).toBe(5102);
     });
 });

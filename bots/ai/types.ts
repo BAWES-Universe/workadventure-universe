@@ -4,6 +4,15 @@
 
 import type { ToolStep, ToolStepResult } from './ToolSteps';
 
+/** What a call has used so far, as far as its provider has said. */
+export interface UsageSoFar {
+    promptTokens?: number;
+    cachedPromptTokens?: number;
+    cacheWriteTokens?: number;
+    /** Tool arguments written but not yet handed on as a call. */
+    pendingChars?: number;
+}
+
 /**
  * Provider configuration from Admin API
  */
@@ -36,6 +45,8 @@ export interface AIProviderConfig {
     promptCacheEnds?: number[];
     /** Called with the cache reads and writes of each finished call (only when there were any), so the caller can total a turn. */
     onCacheTokens?: (read: number, write: number) => void;
+    /** Told what a streaming call has used while it runs, by a provider that knows before the end: kept for a call that is stopped. */
+    onUsageSoFar?: (soFar: UsageSoFar) => void;
     /** The bot's limits (Orbit #666), when Orbit served them with the bot's credentials. */
     limits?: BotLimits;
 }
@@ -208,7 +219,7 @@ export interface AIStreamChunk {
         latency?: number;
         durationSeconds?: number; // For voice AI
         error?: boolean;
-        /** The call was stopped from outside (a stop or a correction) before it said what it used; it cannot be priced and is left out of the reply's cost. */
+        /** The call was stopped from outside (a stop or a correction) before it said what it used; its cost is estimated. */
         cancelled?: boolean;
         /** Why the provider refused, in fixed words only (refusalReason), read from the WHOLE error before the log line's 200-character cut. */
         refusal?: string;
