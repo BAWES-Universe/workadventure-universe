@@ -5317,15 +5317,16 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         let user = opts.user;
         let nudged = false;
         // The last round is for ending the run: a run that used every round on reading would otherwise end with nothing to show for any
-        // of it. Only the ending tool is offered then and nothing else is run. One round more, once, when the ending was not accepted: every tool
-        // is offered again there, because a refusal can ask to look something up first.
+        // of it. Only the ending tool is offered then and nothing else is run. When that ending was not accepted there are two rounds more, once:
+        // every tool is offered again in the first, because a refusal can ask to look something up, and only the ending in the second, so the
+        // model has seen what it looked up before it says what it found.
         const finishing = opts.tools.filter((tool) => tool?.function?.name === opts.final);
         let limit = opts.maxSteps;
         for (let round = 1; round <= limit; round++) {
-            const last = round === opts.maxSteps;
+            const last = round === opts.maxSteps || round === opts.maxSteps + 2;
             let asked = user;
             if (last) asked = `${user}\n\nThis is the last step of this check, so end it now by calling ${opts.final}. Say what you found and what you could not get to.`;
-            if (round > opts.maxSteps) asked = `${user}\n\nYour ending was not accepted. Do what it asked, reading again only if it asked for that, and call ${opts.final} in this same step.`;
+            if (round === opts.maxSteps + 1) asked = `${user}\n\nYour ending was not accepted. Do what it asked. If it asked you to read again, read now: you get one more step to call ${opts.final} after you have seen the answer. Otherwise call ${opts.final} now.`;
             if (opts.signal?.aborted) return { ended: 'failed', error: 'stopped' };
             if (!(await opts.permit())) return { ended: 'not_permitted' };
             // One ledger for each call: each is a usage row of its own
@@ -5393,7 +5394,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
             }
             const results: { id: string; name: string; text: string }[] = [];
             let finished = false;
-            for (const call of pending) {
+            for (const [at, call] of pending.entries()) {
                 if (!(await opts.permit())) return { ended: 'not_permitted' };
                 const args = this.safeParseToolArgs(call.arguments || '{}');
                 let text: string;
@@ -5402,6 +5403,10 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                     if (last && call.name !== opts.final) {
                         opts.skipped?.();
                         text = JSON.stringify({ error: `This check is out of steps: call ${opts.final}.` });
+                    } else if (!last && call.name === opts.final && results.some((result) => result.name !== opts.final)) {
+                        // The calls of a step are all written before any of them is answered: an ending after a read in the same step was
+                        // written without what it found, so it waits for the next one
+                        text = JSON.stringify({ error: `You have not seen the answers to your other calls yet. Look at them, then call ${opts.final} in the next step.` });
                     } else text = await opts.runTool(call.name, args);
                 } catch (error) {
                     text = JSON.stringify({ error: 'That did not work just now.' });
@@ -5411,12 +5416,14 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                 // The first finish that was accepted ends it: nothing after it in the same round runs or changes what it said
                 if (call.name === opts.final && !text.includes('"error"')) {
                     finished = true;
+                    // What was asked for after the ending is never read
+                    if (pending.slice(at + 1).some((later) => later.name !== opts.final)) opts.skipped?.();
                     break;
                 }
             }
             if (finished) return { ended: 'final' };
             // The ending was refused (it needs fixing) with no round left to fix it in
-            if (last && results.some((result) => result.name === opts.final)) limit++;
+            if (round === opts.maxSteps && results.some((result) => result.name === opts.final)) limit += 2;
             room.add(stepOf(round, content, pending, results, reasoning));
         }
         return { ended: 'steps' };

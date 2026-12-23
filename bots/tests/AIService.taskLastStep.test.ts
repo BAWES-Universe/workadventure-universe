@@ -140,7 +140,7 @@ describe("AIService – the last step of a goal or task", () => {
         expect(skipped).toHaveBeenCalledTimes(1);
     });
 
-    it("gives one more step, once, when the ending was not accepted", async () => {
+    it("gives two more steps, once, when the ending was not accepted", async () => {
         let asked = 0;
         const { ended } = await run([call("read_web_page", "a"), call("finish_check", "b"), call("finish_check", "c")], async (name) =>
             name === "finish_check" && asked++ === 0 ? JSON.stringify({ error: "message is missing" }) : ok(), 2);
@@ -148,22 +148,56 @@ describe("AIService – the last step of a goal or task", () => {
         expect(sent()).toHaveLength(3);
 
         mockGenerateStream.mockReset();
-        const refused = await run([call("finish_check", "a"), call("finish_check", "b"), call("finish_check", "c")], async () => JSON.stringify({ error: "no" }), 1);
+        const refused = await run([1, 2, 3, 4].map((n) => call("finish_check", `${n}`)), async () => JSON.stringify({ error: "no" }), 1);
         expect(refused.ended).toEqual({ ended: "steps" });
-        expect(sent()).toHaveLength(2);
+        expect(sent()).toHaveLength(3);
     });
 
     it("offers every tool again on the extra step, so a refusal that asks to look something up can be met", async () => {
         let asked = 0;
-        const { ended, ran } = await run([call("finish_check", "a"), call("read_web_page", "b")], async (name) =>
+        const { ended, ran } = await run([call("finish_check", "a"), call("read_web_page", "b"), call("finish_check", "c")], async (name) =>
             name === "finish_check" && asked++ === 0 ? JSON.stringify({ error: "look again" }) : ok(), 1);
         expect(offered(0)).toEqual(["finish_check"]);
         expect(offered(1)).toEqual(["read_web_page", "finish_check"]);
         expect(sent()[1]).toContain("Your ending was not accepted");
         expect(sent()[1]).not.toContain("This is the last step");
-        expect(ran.mock.calls.map(([name]) => name)).toEqual(["finish_check", "read_web_page"]);
-        // Only one extra step, ended or not
-        expect(ended).toEqual({ ended: "steps" });
+        expect(offered(2)).toEqual(["finish_check"]);
+        expect(ran.mock.calls.map(([name]) => name)).toEqual(["finish_check", "read_web_page", "finish_check"]);
+        expect(ended).toEqual({ ended: "final" });
+    });
+
+    const calls = (...names: string[]) =>
+        async function* () {
+            yield { content: "", done: false, toolCalls: names.map((name, at) => ({ id: `${name}-${at}`, name, arguments: "{}" })) };
+            yield done;
+        };
+
+    it("takes no ending written after a read it has not seen", async () => {
+        let asked = 0;
+        const { ended, ran } = await run([call("finish_check", "a"), calls("read_web_page", "finish_check"), call("finish_check", "c")], async (name) =>
+            name === "finish_check" && asked++ === 0 ? JSON.stringify({ error: "look again" }) : ok(), 1);
+        // The ending of the middle step is not run: the model ends it after it has the answer
+        expect(ran.mock.calls.map(([name]) => name)).toEqual(["finish_check", "read_web_page", "finish_check"]);
+        expect(sent()).toHaveLength(3);
+        expect(ended).toEqual({ ended: "final" });
+    });
+
+    it("does the same on an ordinary step", async () => {
+        const { ended, ran } = await run([calls("read_web_page", "finish_check"), call("finish_check", "b")], ok);
+        expect(ran.mock.calls.map(([name]) => name)).toEqual(["read_web_page", "finish_check"]);
+        expect(sent()).toHaveLength(2);
+        expect(ended).toEqual({ ended: "final" });
+    });
+
+    it.each([
+        ["on the last step", 1],
+        ["on an earlier step", 3],
+    ])("notes a read that never happened when the ending comes before it, %s", async (_when, maxSteps) => {
+        const skipped = vi.fn();
+        const { ended, ran } = await run([calls("finish_check", "read_web_page")], ok, maxSteps, skipped);
+        expect(ended).toEqual({ ended: "final" });
+        expect(ran.mock.calls.map(([name]) => name)).toEqual(["finish_check"]);
+        expect(skipped).toHaveBeenCalledTimes(1);
     });
 
     it("still asks once for a tool call when the model answered in words before the last step", async () => {
