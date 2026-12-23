@@ -469,7 +469,7 @@ export class BotAPI {
         });
 
         // Debug endpoint to check environment variables
-        this.app.get('/api/debug/env', (req, res) => {
+        this.app.get('/api/debug/env', requireOperator, (req, res) => {
             res.json({
                 ENABLE_MOVEMENT_LOGGING: process.env.ENABLE_MOVEMENT_LOGGING,
                 NODE_ENV: process.env.NODE_ENV,
@@ -2166,11 +2166,12 @@ export class BotAPI {
 
         // ========================================
         // ON-DEMAND TEST API (DEVELOPMENT ONLY)
-        // These endpoints allow the AI assistant to run tests directly
+        // These endpoints allow the AI assistant to run tests directly. They run chats that cost money, so they ask for the
+        // operator's token in every mode, not only in production
         // ========================================
 
         // Run specific test cases on demand
-        this.app.post('/api/test/run', async (req: BotAPIRequest, res: Response) => {
+        this.app.post('/api/test/run', requireOperator, async (req: BotAPIRequest, res: Response) => {
             // Block in production
             if (process.env.NODE_ENV === 'production') {
                 res.status(403).json({ error: 'Test endpoints disabled in production' });
@@ -2226,7 +2227,7 @@ export class BotAPI {
         });
 
         // Simulate a full conversation (multi-turn)
-        this.app.post('/api/test/conversation', async (req: BotAPIRequest, res: Response) => {
+        this.app.post('/api/test/conversation', requireOperator, async (req: BotAPIRequest, res: Response) => {
             // Block in production
             if (process.env.NODE_ENV === 'production') {
                 res.status(403).json({ error: 'Test endpoints disabled in production' });
@@ -2310,7 +2311,7 @@ export class BotAPI {
         });
 
         // Get test runner status and capabilities
-        this.app.get('/api/test/status', async (req: BotAPIRequest, res: Response) => {
+        this.app.get('/api/test/status', requireOperator, async (req: BotAPIRequest, res: Response) => {
             // Block in production
             if (process.env.NODE_ENV === 'production') {
                 res.status(403).json({ error: 'Test endpoints disabled in production' });

@@ -2,6 +2,8 @@
 
 **⚠️ CRITICAL: This is the ONLY way to test and self-improve. Do NOT create new scripts or use programmatic access.**
 
+> These routes need the operator token: add `-H "x-bot-service-token: $BOT_SERVICE_TOKEN"` to each call below.
+
 ## Testing Conversations
 
 ### Standard Pattern (USE THIS)

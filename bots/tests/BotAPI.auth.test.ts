@@ -290,6 +290,10 @@ describe('bot server control routes', () => {
         ['DELETE', '/api/bots/conversations/cleanup', undefined],
         ['POST', '/api/bots/improve/cycle', {}],
         ['POST', '/api/bots/metrics', { metrics: [] }],
+        ['POST', '/api/test/run', { botId: 'b1' }],
+        ['POST', '/api/test/conversation', { botId: 'b1', messages: ['hi'] }],
+        ['GET', '/api/test/status', undefined],
+        ['GET', '/api/debug/env', undefined],
     ])('keeps operator tool %s %s from people, even bot managers', async (method, path, body) => {
         process.env.BOT_SERVICE_TOKEN = 'service-secret';
         expect((await call(method, path, body)).status).toBe(403);

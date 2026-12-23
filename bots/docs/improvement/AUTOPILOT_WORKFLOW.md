@@ -13,6 +13,8 @@ The AI assistant calls test endpoints directly:
 - `POST /api/test/conversation` - Simulate multi-turn conversations
 - `GET /api/test/status` - Check test runner availability
 
+> These routes need the operator token: add `-H "x-bot-service-token: $BOT_SERVICE_TOKEN"` to each call below.
+
 **No automatic intervals** - all testing is triggered on-demand by the AI assistant.
 
 ### 2. Test Execution & Analysis
