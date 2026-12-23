@@ -289,7 +289,7 @@ describe("saving loaded maps", () => {
         expect(fileSystem.writeStringAsFile).not.toHaveBeenCalled();
         // The edit is not in the new file, so it is kept beside it.
         expect(fileSystem.writeStringAsFileIfAbsent).toHaveBeenCalledWith(
-            expect.stringMatching(/map\.wam\.unsaved-[0-9a-f]{12}\.bak$/),
+            expect.stringMatching(/map\.wam\.unsaved-[0-9a-f]{64}\.bak$/),
             expect.stringContaining('"chair"')
         );
     });

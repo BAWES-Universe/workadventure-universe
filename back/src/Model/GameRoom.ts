@@ -337,10 +337,14 @@ export class GameRoom implements BrothersFinder {
         const publishing = this.reloadWamRules(wam);
         const published = this.wamPromise;
         await publishing;
+        const settingsVersion = this.wamSettingsVersion;
         // A write that landed before the room had its WAM address sent it no upload notice.
         try {
             const latest = await this.fetchConfirmedWam(wamUrl);
-            if (this.wamPromise === published && !isDeepStrictEqual(latest, wam)) await this.reloadWamRules(latest);
+            // Settings changed during that read, so it can be older than the room: read again.
+            if (settingsVersion !== this.wamSettingsVersion) await this.reloadWamRules();
+            else if (this.wamPromise === published && !isDeepStrictEqual(latest, wam))
+                await this.reloadWamRules(latest);
         } catch (e) {
             console.warn(`Could not look for later changes to the WAM of ${this._roomUrl}`, e);
         }

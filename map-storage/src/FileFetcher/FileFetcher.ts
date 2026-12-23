@@ -12,7 +12,7 @@ const staticFileExtensions = ["png", "css", "js", "jpg", "jpeg", "ico", "svg", "
 export const SVG_NO_CODE_POLICY = "script-src 'none'; object-src 'none'";
 
 // The names MapsManager gives the copies it keeps beside a room's file.
-const RECOVERY_COPY = /\.wam\.(replaced|unsaved)-[0-9a-f]{12}\.bak$/i;
+const RECOVERY_COPY = /\.wam\.(replaced|unsaved)-[0-9a-f]{12,64}\.bak$/i;
 
 export function checkWam(fileSystem: FileSystemInterface) {
     return (req: Request, res: Response, next: NextFunction) => {

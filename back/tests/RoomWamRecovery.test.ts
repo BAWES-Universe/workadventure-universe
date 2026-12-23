@@ -602,6 +602,57 @@ describe("GameRoom after a map-storage restart", () => {
         socketManager.leaveRoom(room, user);
     });
 
+    it("keeps a broadcast setting changed while recovery looks for a later write", async () => {
+        const id = roomId + "-megaphone-recovery";
+        vi.spyOn(adminApi, "fetchMapDetails").mockResolvedValueOnce(bare).mockResolvedValue(restored);
+        const mine = { megaphone: { enabled: true, title: "mine" } };
+        // Another writer's file, read just before the room's own edit reached it.
+        const before: WAMFileFormat = { ...structuredClone(wam), areas: [] };
+        let answer!: (file: WAMFileFormat) => void;
+        // A copy for each read, as from a real fetch: the room writes a settings edit into the one it holds.
+        const read = vi
+            .spyOn(mapFetcher, "fetchWamFile")
+            .mockResolvedValueOnce(structuredClone(wam))
+            .mockResolvedValueOnce(structuredClone(wam))
+            .mockReturnValueOnce(
+                new Promise((resolve) => {
+                    answer = resolve;
+                })
+            )
+            .mockResolvedValue({ ...before, settings: mine });
+        const room = await socketManager.getOrCreateRoom(id);
+        const user = await room.join(
+            { write: vi.fn(), writable: true } as unknown as UserSocket,
+            JoinRoomMessage.fromPartial({ roomId: id, userUuid: "resident", positionMessage: { x: 32, y: 32 } })
+        );
+        const recovery = room.recoverWamIfMissing();
+        await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(3));
+
+        edit.mockImplementationOnce((_request, done) =>
+            done(null, {
+                id: "mine",
+                editMapMessage: {
+                    message: {
+                        $case: "updateWAMSettingsMessage",
+                        updateWAMSettingsMessage: {
+                            message: {
+                                $case: "updateMegaphoneSettingMessage",
+                                updateMegaphoneSettingMessage: mine.megaphone,
+                            },
+                        },
+                    },
+                },
+            })
+        );
+        room.forwardEditMapCommandMessage(user, { id: "mine", editMapMessage: undefined });
+        await vi.waitFor(() => expect(room.wamSettings?.megaphone?.title).toBe("mine"));
+        answer(before);
+        await recovery;
+
+        expect(room.wamSettings?.megaphone?.title).toBe("mine");
+        socketManager.leaveRoom(room, user);
+    });
+
     it("does not cache a failed initial read when the WAM address is known", async () => {
         const manager = new SocketManager();
         vi.spyOn(adminApi, "fetchMapDetails").mockResolvedValue(restored);

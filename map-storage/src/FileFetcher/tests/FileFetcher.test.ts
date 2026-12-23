@@ -155,6 +155,8 @@ it.each([
     "/world/room/map.wam.replaced-0123456789ab.bak",
     "/world/room/map.wam.replaced-0123456789ab%2Ebak",
     "/world/room/map.wam.unsaved-0123456789ab.bak/.",
+    `/world/room/map.wam.unsaved-${"0123456789abcdef".repeat(4)}.bak`,
+    `/world/room/map.wam.replaced-${"0123456789abcdef".repeat(4)}.bak`,
 ])("does not serve a copy kept for manual recovery: %s", (path) => {
     const served: string[] = [];
     const status = vi.fn().mockReturnValue({ end: vi.fn() });

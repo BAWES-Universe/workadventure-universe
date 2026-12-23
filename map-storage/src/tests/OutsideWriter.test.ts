@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mapsManager } from "../MapsManager";
 import { FileNotFoundError } from "../Upload/FileNotFoundError";
@@ -117,7 +118,11 @@ describe("a map file written by another writer", () => {
         const theirs = stored;
         await mapsManager.flushLoadedMaps();
         expect(saved().entities.desk).toEqual(chair(10));
-        expect([...copies]).toEqual([[expect.stringMatching(/map\.wam\.replaced-[0-9a-f]{12}\.bak$/), theirs]]);
+        expect([...copies]).toEqual([[expect.stringMatching(/map\.wam\.replaced-[0-9a-f]{64}\.bak$/), theirs]]);
+        const plain = createHash("sha256")
+            .update(theirs ?? "")
+            .digest("hex");
+        expect([...copies.keys()][0]).not.toContain(plain.slice(0, 12));
     });
 
     it("keeps a copy of our version when an older file is written back", async () => {
@@ -130,7 +135,7 @@ describe("a map file written by another writer", () => {
         expect(Object.keys(saved().entities)).toEqual(["after"]);
         const kept = [...copies.values()].map((copy) => (JSON.parse(copy) as { entities: object }).entities);
         expect(kept).toContainEqual(expect.objectContaining({ NEW: chair(10) }));
-        expect([...copies.keys()]).toEqual([expect.stringMatching(/map\.wam\.replaced-[0-9a-f]{12}\.bak$/)]);
+        expect([...copies.keys()]).toEqual([expect.stringMatching(/map\.wam\.replaced-[0-9a-f]{64}\.bak$/)]);
     });
 
     it("does not bring back a removed file, and keeps the unsaved copy beside it", async () => {
@@ -139,7 +144,7 @@ describe("a map file written by another writer", () => {
         await vi.advanceTimersByTimeAsync(30_000);
         expect(stored).toBeUndefined();
         expect(mapsManager.getGameMap(key)).toBeUndefined();
-        expect([...copies.keys()]).toEqual([expect.stringMatching(/\.unsaved-[0-9a-f]{12}\.bak$/)]);
+        expect([...copies.keys()]).toEqual([expect.stringMatching(/\.unsaved-[0-9a-f]{64}\.bak$/)]);
     });
 
     it("shows another writer's save to readers of a map that was not edited", async () => {
@@ -177,7 +182,7 @@ describe("a map file written by another writer", () => {
         await vi.advanceTimersByTimeAsync(30_000);
         expect(stored).toBeUndefined();
         expect(mapsManager.getGameMap(key)).toBeUndefined();
-        expect([...copies.keys()]).toEqual([expect.stringMatching(/\.unsaved-[0-9a-f]{12}\.bak$/)]);
+        expect([...copies.keys()]).toEqual([expect.stringMatching(/\.unsaved-[0-9a-f]{64}\.bak$/)]);
     });
 
     it("confirms the copy in memory against the file without waiting for the next check", async () => {
@@ -202,6 +207,53 @@ describe("a map file written by another writer", () => {
 
         read.mockRejectedValue(new Error("store unavailable"));
         await expect(mapsManager.confirmWithStore(key)).rejects.toThrow("store unavailable");
+    });
+
+    /** A local disk, or a bucket without conditional writes: no ETag, every write replaces the file. */
+    function withoutConditionalWrites() {
+        const store: FileSystemInterface = fileSystem;
+        vi.spyOn(store, "readFileAsString").mockImplementation(() => Promise.resolve(stored ?? ""));
+        return vi.spyOn(store, "writeStringAsFile").mockImplementation((_path, content) => {
+            stored = content;
+            return Promise.resolve();
+        });
+    }
+
+    it("leaves a half written file for the next save to repair, on a store without conditional writes", async () => {
+        withoutConditionalWrites().mockImplementationOnce((_path, content) => {
+            stored = content.slice(0, content.length / 2);
+            return Promise.reject(new Error("disk full"));
+        });
+        await place("first");
+        await vi.advanceTimersByTimeAsync(15_000);
+
+        await expect(mapsManager.confirmWithStore(key)).rejects.toThrow("Save unconfirmed");
+        expect(Object.keys(inMemory() ?? {})).toEqual(["first"]);
+
+        await vi.advanceTimersByTimeAsync(15_000);
+        expect(Object.keys(saved().entities)).toEqual(["first"]);
+        await mapsManager.confirmWithStore(key);
+        expect(copies.size).toBe(0);
+    });
+
+    it("does not take its own unconfirmed save for another writer's, without conditional writes", async () => {
+        withoutConditionalWrites()
+            .mockImplementationOnce((_path, content) => {
+                stored = content;
+                return Promise.reject(new Error("reply lost"));
+            })
+            .mockImplementationOnce(() => Promise.reject(new Error("store unavailable")));
+        await place("first");
+        await vi.advanceTimersByTimeAsync(15_000);
+        const map = await mapsManager.getOrLoadGameMap(key);
+        delete map.getWam()?.entities.first;
+        await vi.advanceTimersByTimeAsync(15_000);
+
+        await expect(mapsManager.confirmWithStore(key)).rejects.toThrow("Save unconfirmed");
+        expect(inMemory()).toEqual({});
+
+        await vi.advanceTimersByTimeAsync(15_000);
+        expect(saved().entities).toEqual({});
     });
 
     it("shares one later read among the recovery checks that arrive during one", async () => {

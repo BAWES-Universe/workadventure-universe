@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, createHmac, randomBytes } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
 import type { Command } from "@workadventure/map-editor";
@@ -10,12 +10,15 @@ import * as Sentry from "@sentry/node";
 import { fileSystem } from "./fileSystem";
 import { MapListService } from "./Services/MapListService";
 import { WebHookService } from "./Services/WebHookService";
-import { WEB_HOOK_URL } from "./Enum/EnvironmentVariable";
+import { SECRET_KEY, WEB_HOOK_URL } from "./Enum/EnvironmentVariable";
 import { editionLocks } from "./Services/EditionLocks";
 import { FileNotFoundError } from "./Upload/FileNotFoundError";
 import type { FileVersion } from "./Upload/FileSystemInterface";
 import { mergeWam } from "./Services/WamMerge";
 import { uploadDetector } from "./Services/UploadDetector";
+
+// The same content gets the same copy name, so repeats do not pile up.
+const COPY_NAME_KEY = SECRET_KEY || randomBytes(32);
 
 function fingerprint(content: string): string {
     return createHash("sha256").update(content).digest("hex");
@@ -247,7 +250,8 @@ class MapsManager {
 
     /** Keeps a version that will not be in the room's file, so it can be recovered by hand. */
     private async keepCopy(key: string, reason: "replaced" | "unsaved", content: string): Promise<void> {
-        const copy = `${key}.${reason}-${fingerprint(content).slice(0, 12)}.bak`;
+        const name = createHmac("sha256", COPY_NAME_KEY).update(content).digest("hex");
+        const copy = `${key}.${reason}-${name}.bak`;
         await fileSystem.writeStringAsFileIfAbsent(copy, content);
         console.error(`[${new Date().toISOString()}] Kept a copy of ${key} at ${copy}`);
         Sentry.captureMessage("Kept a copy of a map version", { level: "warning", extra: { key, copy } });
@@ -306,7 +310,12 @@ class MapsManager {
         const seen = fingerprint(await fileSystem.readFileAsString(key));
         if (seen === source.file && !this.pendingPatches.has(map)) return;
         await editionLocks.waitForLock(key, async () => {
-            if (!this.getGameMap(key)) return;
+            const live = this.getGameMap(key);
+            if (!live) return;
+            // Without an ETag, a failed save leaves no way to tell our own write, whole or partial, from another
+            // writer's. Leave the file to the next save.
+            const from = this.persisted.get(live);
+            if (from?.pending && !("etag" in from.version)) throw new Error("Save unconfirmed: " + key);
             const version: FileVersion = {};
             const stored = await fileSystem.readFileAsString(key, version);
             await this.syncWithStore(key, stored, version);
