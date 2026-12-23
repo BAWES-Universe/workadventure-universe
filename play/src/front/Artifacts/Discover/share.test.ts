@@ -103,7 +103,7 @@ describe("Discover in Share", () => {
             await flush();
             expect(client.setDiscover).toHaveBeenCalledTimes(1);
             expect(client.setDiscover).toHaveBeenCalledWith("summer", { on: true });
-            expect(success).toHaveBeenCalledWith("summer", false, undefined);
+            expect(success).toHaveBeenCalledWith("summer", false);
             expect(target.textContent).toContain(en.checking);
             client.setDiscover.mockResolvedValueOnce({ discover: off });
             toggle().click();
@@ -248,20 +248,13 @@ describe("Discover in Share", () => {
         await unlocked.controller.save({ shelf: "games" });
         expect(unlocked.client.setDiscover).toHaveBeenCalledWith("summer", { shelf: "games" });
     });
-    it("only claims departure for listed work and credits a day on the server's explicit answer", () => {
+    it("only claims departure for listed work and shows a result only once switched on", () => {
         expect(publishWarning(listed, en)).toBe(
             "It leaves Discover now and comes back once the automatic check passes."
         );
         expect(publishWarning(off, en)).toBe("");
         expect(publishWarning(undefined, en)).toBe("");
-        expect(acknowledged({ discover: listed, localDate: "today", dayEarned: false })).toEqual({
-            listed: true,
-            date: undefined,
-        });
-        expect(acknowledged({ discover: listed, localDate: "today", dayEarned: true })).toEqual({
-            listed: true,
-            date: "today",
-        });
+        expect(acknowledged({ discover: listed })).toEqual({ listed: true });
         expect(acknowledged({ discover: { ...checking, state: "needs_changes" } })).toBeUndefined();
     });
 });
