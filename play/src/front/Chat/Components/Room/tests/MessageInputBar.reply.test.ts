@@ -474,6 +474,21 @@ describe("a reply picked in one chat, when another chat is opened", () => {
         expect(get(selectedChatMessageToReply)).toBeNull();
     });
 
+    it("does not save back an unshown reply that the other box of the chat sent without", async () => {
+        vi.spyOn(console, "warn").mockImplementation(() => {});
+        drafts.set("!a-0", { id: "!a-0", message: "half a line", replyingToMessageId: "$one" });
+        const room = chat("!a", () => Promise.reject(new Error("offline")));
+        Object.assign(room, { sendMessage: () => {} });
+        const departing = await openBox(room);
+        const staying = await openBox(room);
+
+        staying.target.querySelector<HTMLButtonElement>('[data-testid="sendMessageButton"]')?.click();
+        await settle();
+        closeBox(departing.box);
+
+        expect(drafts.get("!a-0")?.replyingToMessageId).toBeNull();
+    });
+
     it("does not bring back a draft's reply that was looked up only after a send", async () => {
         const looking = held<ChatMessage>();
         drafts.set("!a-0", { id: "!a-0", message: "half a line", replyingToMessageId: "$one" });

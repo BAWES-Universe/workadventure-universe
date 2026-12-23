@@ -265,30 +265,27 @@ describe("MatrixChatRoom.sendFilesWithWords", () => {
         await expect(build().sendFilesWithWords(listOf(picture()), "look")).resolves.toEqual([]);
 
         expect(sendMessage).toHaveBeenCalledOnce();
-        expect(get(selectedChatMessageToReply)).toBeNull();
     });
 
-    it("replies once, to the message the box was replying to, and the next message does not reply again", async () => {
+    it("replies to the message the box was replying to", async () => {
         selectedChatMessageToReply.set({ id: "$question" } as never);
 
         await build().sendFilesWithWords(listOf(picture()), "this one?");
 
         expect(sendMessage.mock.calls[0][1]["m.relates_to"]).toEqual({ "m.in_reply_to": { event_id: "$question" } });
-        expect(get(selectedChatMessageToReply)).toBeNull();
     });
 
-    it("clears the reply the message carried, and only that one", async () => {
+    it("leaves the selection to the box, which took the reply as it called: the same message picked again stays", async () => {
         selectedChatMessageToReply.set({ id: "$question" } as never);
-        sendMessage.mockImplementationOnce(() => {
-            // picked for the next message while this one is being sent
-            selectedChatMessageToReply.set({ id: "$other" } as never);
-            return Promise.resolve({ event_id: "$sent" });
-        });
+        const sending = build().sendFilesWithWords(listOf(picture()), "this one?");
+        // What the box does right after the call, then the person picks that message again while the file goes up
+        selectedChatMessageToReply.set(null);
+        selectedChatMessageToReply.set({ id: "$question" } as never);
 
-        await build().sendFilesWithWords(listOf(picture()), "this one?");
+        await sending;
 
         expect(sendMessage.mock.calls[0][1]["m.relates_to"]).toEqual({ "m.in_reply_to": { event_id: "$question" } });
-        expect(get(selectedChatMessageToReply)).toEqual({ id: "$other" });
+        expect(get(selectedChatMessageToReply)).toEqual({ id: "$question" });
     });
 
     it("replies to the message chosen when the send began, not to one chosen in another chat while a file uploads", async () => {

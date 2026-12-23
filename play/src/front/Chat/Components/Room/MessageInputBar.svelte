@@ -181,6 +181,8 @@
     }
 
     let replyMessageId: string | null = null;
+    // The chat's touch count when a draft's reply was taken up to be looked for
+    let heldAt: number | undefined;
     // Drafts are kept per conversation.
     // - Saved rooms and DMs: in IndexedDB, as always, so they survive a reload.
     // - The proximity chat: in this tab's memory only (ComposerDraftStore), tied to the space it was written in,
@@ -251,6 +253,7 @@
         // Held at once: a box left before the message is found still keeps it in the draft
         replyMessageId = messageId;
         const asked = replyTouches.get(draftRoomId);
+        heldAt = asked;
         let found: ChatMessage | undefined;
         try {
             found =
@@ -816,6 +819,10 @@
         ) {
             keepVoiceNoteIn(room, voiceSessionId);
         }
+        // A reply still unshown is saved only if nothing has touched it since: one sent without it is over, also when the
+        // other box of this chat did the sending
+        const untouched = get(selectedChatMessageToReply) !== null || replyTouches.get(draftRoomId) === heldAt;
+        const savedReply = untouched ? replyMessageId : null;
         // A key held in the box is never kept as a draft, on screen or on this device (game #2044)
         const draftText = keyHeld ? "" : message;
         if (
@@ -830,7 +837,7 @@
             // under that space's "Now" line.
             composerDraftStore.save(draftRoomId, {
                 message: draftText,
-                replyingToMessageId: replyMessageId ?? null,
+                replyingToMessageId: savedReply,
                 spaceGeneration: spaceGenerationOf(room),
                 savedBy: boxId,
             });
@@ -840,7 +847,7 @@
                 roomId: room.id,
                 userId: localUserStore.getChatId(),
                 message: draftText,
-                replyingToMessageId: replyMessageId ?? null,
+                replyingToMessageId: savedReply,
                 savedBy: boxId,
             });
         }

@@ -1478,10 +1478,6 @@ export class MatrixChatRoom
         // One after the other, in the order picked. A refused send is the chat's own message once uploaded, with its retry like any message
         // that was refused: it stays in the chat, so the composer must not also keep it
         await this.sendInOrder(contents);
-        // The reply the first message carried is used up: the next one does not reply again (as for typed words). A reply
-        // picked meanwhile, for the next message, stays.
-        if (replyTo !== undefined && get(selectedChatMessageToReply)?.id === replyTo)
-            selectedChatMessageToReply.set(null);
         return failedToUpload;
     }
 
