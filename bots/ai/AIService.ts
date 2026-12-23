@@ -68,7 +68,7 @@ export type InterruptionAction = 'update' | 'cancel' | 'answer' | 'queue';
  */
 const ORDER_CHECK_TIMEOUT_MS = 20_000;
 /**
- * Room for the order check's answer, whatever length the Brick's own replies are set to: a thinking model counts its thinking in it (up to 909 tokens seen on DeepSeek V4.1 Flash,
+ * Room for the order check's answer, whatever length the Brick's own replies are set to: a thinking model counts its thinking in it (up to 1,782 tokens seen on DeepSeek V4.1 Flash,
  * 23 Dec 2026), and one that runs out answers nothing. Only what is used is paid for, and the time above still bounds it.
  */
 const ORDER_CHECK_MAX_TOKENS = 4_000;
