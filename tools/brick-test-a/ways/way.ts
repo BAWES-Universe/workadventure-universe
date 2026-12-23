@@ -16,6 +16,8 @@ export interface ChatLine {
     files: ChatFile[];
     /** The same message, written further (a streamed or edited one): the last line with this id is what stays on the screen. */
     id?: string;
+    /** Only a line saying what step it is on, not words to the person. */
+    step?: boolean;
     /** What the person pressed, when it was a button and not words. */
     tap?: string;
 }

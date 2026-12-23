@@ -32,6 +32,9 @@ print('home had', run("find /home/node -xdev -type f | wc -l")['stdout'].strip()
 run("pkill -KILL -u node -f 'chromium|universe-|hermes|agent37-gateway' ; sleep 1; find /home/node -mindepth 1 -maxdepth 1 -exec rm -rf {} + ; rm -rf /var/lib/universe/marks /tmp/* 2>/dev/null; true", 'root')
 restart()
 print('first start:', run('universe-up')['stdout'].strip().split('\n')[-1])
+# The test websites live on this computer's own loopback (it cannot be given another address), which its agent refuses as private.
+# Real sites are public, so the agent's own setting lets them through: the same in every way
+print('test sites allowed:', run("cd ~/.hermes && printf 'security:\n  allow_private_urls: true\n' >> config.yaml && grep -c allow_private_urls config.yaml")['stdout'].strip())
 restart()
 up = run('universe-up')['stdout'].strip().split('\n')[-1]
 print('second start:', up)

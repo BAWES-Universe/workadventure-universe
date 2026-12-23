@@ -34,7 +34,7 @@ export class TodayWay implements Way {
         const id = event.content["m.relates_to"]?.rel_type === "m.replace" ? event.content["m.relates_to"].event_id : event.id;
         const parts = Object.fromEntries(Object.entries(content).filter(([key]) => key.startsWith("universe.")));
         record.add("heard", { id, type: event.type, msgtype: content.msgtype, body: content.body, parts });
-        const line: ChatLine = { at: Date.now(), from: "brick", text: String(content.body ?? ""), files: [], id };
+        const line: ChatLine = { at: Date.now(), from: "brick", text: String(content.body ?? ""), files: [], id, ...(content.msgtype === "m.notice" ? { step: true } : {}) };
         if (event.type === "m.room.message") this.chat.push(line);
         if (content.url) {
             const bytes: Buffer = await this.person.download(content.url);

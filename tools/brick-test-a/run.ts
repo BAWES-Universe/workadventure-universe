@@ -75,7 +75,7 @@ async function main(which: string, tasks: string, songs: string, out: string) {
             },
         });
         const chat = way.chat.slice(from);
-        const first = chat.find((line) => line.from === "brick");
+        const first = chat.find((line) => line.from === "brick" && !line.step && line.text.trim() !== "");
         const last = chat.findLast((line) => line.from === "brick");
         record.add("task_done", { id, first_word_s: first ? (first.at - started) / 1000 : null, last_word_s: last ? (last.at - started) / 1000 : null, taps: chat.filter((l) => l.tap && l.from === "person").length, ...(await money()) });
         keep(join(out, `task-${id}`), chat);
