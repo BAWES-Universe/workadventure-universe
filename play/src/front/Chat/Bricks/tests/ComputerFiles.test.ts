@@ -163,7 +163,9 @@ describe("The files on a Brick's computer (item 55)", () => {
         expect(game.warn).not.toHaveBeenCalled();
     });
 
-    it("takes a download's frame away once its ticket has run out", async () => {
+    it("keeps a download's frame for as long as Orbit may still answer, then takes it away", async () => {
+        // The ticket's five minutes, then the ten Orbit may wait for the saved copy
+        expect(FRAME_LIFE_MS).toBe(15 * 60_000);
         vi.useFakeTimers();
         game.getBrickComputerFileTicket.mockResolvedValue({ state: "ready", ticket: "t" });
         await downloadComputerFiles(BOT, "file", "notes.md", () => undefined);

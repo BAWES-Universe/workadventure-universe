@@ -115,8 +115,11 @@ export const ASK_AGAIN_MS = 3000;
 const ASK_TIMES = 200;
 
 const FRAME = "brick-computer-download";
-/** How long a download's frame stays: as long as Orbit's ticket can be used (five minutes). A download already started goes on without it. */
-export const FRAME_LIFE_MS = 5 * 60_000;
+/**
+ * How long a download's frame stays: taking it away before Orbit answers cancels the download. So it outlasts the ticket's life (five minutes) and
+ * then the longest Orbit waits for the saved copy before it answers (ten). A file already arriving goes on without it.
+ */
+export const FRAME_LIFE_MS = (5 + 10) * 60_000;
 let frames = 0;
 
 /** Whether a page came into the frame: Orbit's words for no, or the browser's for no answer. A file to save never comes into it. */
