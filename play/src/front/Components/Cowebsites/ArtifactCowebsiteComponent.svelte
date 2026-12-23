@@ -25,6 +25,7 @@
     import { changesSince, publishStateOf, publishWhen } from "../../Artifacts/publishState";
     import { mayOfferSendTo } from "../../Artifacts/sendTo";
     import { openSendTo } from "../../Artifacts/sendToStore";
+    import { rememberSeenPage } from "../../Artifacts/seenPages";
     import { codeKindOfArtifact, codeLinesOf, coloredCodeBlocks } from "../../FileViewer/codeHighlight";
     import { renderMarkdown } from "../../FileViewer/textFiles";
     import { versionMenuRoom, VERSION_MENU_MIN_ROOM } from "../../Artifacts/versionMenuRoom";
@@ -159,7 +160,6 @@
     /** Its owner took the page back while a visitor had it open. */
     let offByOwner = false;
     /** The name the page's owner goes by, kept for the screen that says it is gone. */
-    let lastOwnerName = "";
     let copied: "no" | "yes" | "failed" = "no";
     let copiedTimer: ReturnType<typeof setTimeout> | undefined;
     /** Counts the copies asked for and the times what they said was dropped: only the answer to the last copy still wanted is told. */
@@ -418,7 +418,6 @@
         return `${by} · ${state}`;
     })();
     $: ownerName = opened?.artifact.owner?.name ?? makerName;
-    $: if (ownerName) lastOwnerName = ownerName;
     // The row under the page's name says who made it and when: when its owner last edited it (a visitor: when it was published).
     $: visitorView = !!opened && !opened.you.owner && !opened.you.inChat;
     $: everPublished = unpublishedHere || (versions ?? []).some((version) => !!version.publishedAt);
@@ -574,6 +573,7 @@
         try {
             const answer = await fetchArtifact(id, actualCowebsite.chat, version);
             if (destroyed || mine !== request) return false;
+            rememberSeenPage(id, answer.seen);
             opened = withNewerChoices(answer, choicesBefore);
             shownNumber = answer.version.number;
             // What this opening shows is newer than any renewal of a version that was on show before it: that one is not used,
@@ -628,6 +628,8 @@
                 lookAfterRenewal();
                 return false;
             }
+            // A fresh opening, by someone who was shown it before: Orbit says so only to them
+            offByOwner = failure === "gone" && saysUnpublished(error);
             phase = "failed";
             return false;
         }
@@ -1617,7 +1619,7 @@
             <div class="state" role="alert" data-testid="artifactOff">
                 <IconEyeOff font-size="34" />
                 <b>{$LL.chat.artifacts.offTitle()}</b>
-                <span>{$LL.chat.artifacts.offBody({ owner: lastOwnerName })}</span>
+                <span>{$LL.chat.artifacts.offBody()}</span>
             </div>
         {:else if phase === "failed"}
             <div class="state" role="alert" data-testid="artifactFailed" data-failure={failure}>

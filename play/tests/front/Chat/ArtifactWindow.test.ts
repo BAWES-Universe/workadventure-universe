@@ -1718,6 +1718,21 @@ describe("the artifact window", () => {
                 expect(byTestId("artifactFailed")).toBeNull();
             });
 
+            it("is told the page was taken back when opening it again, having been shown it before", async () => {
+                api.fetchArtifact.mockRejectedValue(new api.ArtifactRequestError(404, "unpublished"));
+                mountWindow();
+                await settle();
+                expect(byTestId("artifactOff")).not.toBeNull();
+                expect(byTestId("artifactFailed")).toBeNull();
+            });
+
+            it("keeps the proof an opening by link answers with", async () => {
+                api.fetchArtifact.mockResolvedValue({ ...visitor(3), seen: "proof-of-a-visit" });
+                mountWindow();
+                await settle();
+                expect(localStorage.getItem("universe.seenPages")).toContain("proof-of-a-visit");
+            });
+
             it("takes a page that is not found away without saying its owner did it", async () => {
                 api.fetchArtifact.mockResolvedValue(visitor(3));
                 mountWindow();

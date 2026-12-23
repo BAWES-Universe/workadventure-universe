@@ -49,6 +49,17 @@ describe("ArtifactsService", () => {
         expect(http.post).not.toHaveBeenCalled();
     });
 
+    it("passes the proof of an earlier visit both ways, and sends none when there is none", async () => {
+        const http = { put: vi.fn(), post: vi.fn(() => Promise.resolve({ data: { ...opened, seen: "proof" } })) };
+        const service = new ArtifactsService("http://orbit", "token", http);
+        expect((await service.open(ID, viewer)).seen).toBe("proof");
+        await service.open(ID, viewer, undefined, "proof");
+        const sent = (http.post.mock.calls as unknown as [string, object][]).map(([, body]) =>
+            JSON.parse(JSON.stringify(body))
+        );
+        expect(sent).toEqual([{ viewer }, { viewer, seen: "proof" }]);
+    });
+
     it("asks for a page's checkout and an order's state as the viewer, and keeps only what the window may know (game #2044)", async () => {
         const answer = {
             orderId: "o1",

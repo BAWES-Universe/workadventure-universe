@@ -556,7 +556,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         previewChanges: "Jouw wijzigingen",
         previewOpenFirst: "Er is een nieuwere versie. Ga naar ‘Jouw wijzigingen’ om hem te bekijken en publiceer dan.",
         offTitle: "Deze pagina is niet meer gepubliceerd",
-        offBody: "Vraag het aan {owner} als je hem nog nodig hebt.",
+        offBody: "Vraag het aan degene die hem stuurde als je hem nog nodig hebt.",
         restoreFailed: "Herstellen is niet gelukt. Probeer het opnieuw.",
         share: "Delen",
         whoCanOpen: "Wie kan het openen",

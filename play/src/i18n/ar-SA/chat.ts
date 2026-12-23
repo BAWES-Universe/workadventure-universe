@@ -1155,7 +1155,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         loadUpdate: "تحميل التحديث",
         onLatest: "أنت على الأحدث.",
         offTitle: "هذه الصفحة لم تعد منشورة",
-        offBody: "اسأل {owner} إن كنت ما زلت تحتاجها.",
+        offBody: "اسأل من أرسلها إليك إن كنت ما زلت تحتاجها.",
         copyLink: "نسخ الرابط",
         linkCopied: "تم نسخ الرابط",
         copyFailed: "تعذّر النسخ. انسخ الرابط من هنا:",

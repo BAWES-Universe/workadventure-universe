@@ -1,6 +1,7 @@
 import { ABSOLUTE_PUSHER_URL } from "../Enum/ComputedConst";
 import { localUserStore } from "../Connection/LocalUserStore";
 import { ADMIN_URL } from "../Enum/EnvironmentVariable";
+import { seenProofOf } from "./seenPages";
 
 /** The chat a card was seen in: the bubble's space (as the bots name it) or the Matrix room of a direct chat. */
 export interface ArtifactChat {
@@ -64,6 +65,8 @@ export interface OpenedArtifact {
     version: ArtifactVersionInfo;
     /** `inChat`: in the chat it was made in right now, as the game's server vouched. */
     you: { owner: boolean; change: boolean; manage: boolean; copy: boolean; inChat?: boolean };
+    /** For someone who opened it by its link: proof to keep and send next time (see seenPages). */
+    seen?: string;
 }
 
 /** One artifact made in a chat, as its Artifacts group and list show it (game #1474). */
@@ -131,7 +134,7 @@ async function post<T>(path: string, body: Record<string, unknown>, signal?: Abo
 
 /** The artifact, the version to show (the latest unless one is asked for) and what this person may do with it. */
 export function fetchArtifact(id: string, chat: ArtifactChat | undefined, version?: number): Promise<OpenedArtifact> {
-    return post<OpenedArtifact>(`${encodeURIComponent(id)}/open`, { chat, version });
+    return post<OpenedArtifact>(`${encodeURIComponent(id)}/open`, { chat, version, seen: seenProofOf(id) });
 }
 
 /**

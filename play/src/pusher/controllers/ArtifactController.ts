@@ -27,6 +27,7 @@ const Chat = z.object({ kind: z.enum(["nearby", "dm"]), ref: z.string().min(1).m
 const OpenBody = z.object({
     chat: Chat.optional(),
     version: z.number().int().min(1).optional(),
+    seen: z.string().max(100).optional(),
 });
 const ViewerBody = z.object({ chat: Chat.optional() });
 const InChatBody = z.object({
@@ -225,7 +226,7 @@ export class ArtifactController extends BaseHttpController {
             await this.answer(req, res, "open", async (viewer, id) => {
                 const body = OpenBody.safeParse(req.body ?? {});
                 if (!body.success) throw new ArtifactsError("invalid_request", 400);
-                return artifactsService.open(id, viewer(body.data.chat), body.data.version);
+                return artifactsService.open(id, viewer(body.data.chat), body.data.version, body.data.seen);
             });
         });
 

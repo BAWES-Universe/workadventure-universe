@@ -2827,7 +2827,7 @@ const chat: BaseTranslation = {
         loadUpdate: "Load update",
         onLatest: "You're on the latest.",
         offTitle: "This page isn't published any more",
-        offBody: "Ask {owner} if you still need it.",
+        offBody: "Ask whoever sent it if you still need it.",
         openChatNote: "They can open it from its card while they are in this chat.",
         copyLink: "Copy link",
         linkCopied: "Link copied",

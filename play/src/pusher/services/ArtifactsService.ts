@@ -86,7 +86,8 @@ const Rights = z.object({
     inChat: z.boolean().optional(),
 });
 
-const Opened = z.object({ artifact: ArtifactView, version: VersionView, you: Rights });
+// `seen`: proof for someone who opened it by its link, so a page taken back since can say so
+const Opened = z.object({ artifact: ArtifactView, version: VersionView, you: Rights, seen: z.string().optional() });
 const OpenedAnswer = Opened.extend({ version: OpenedVersionAnswer });
 
 /** What the browser is told about the address of the version on show, when that address stops (a "Just you" one). */
@@ -232,10 +233,10 @@ export class ArtifactsService {
     }
 
     /** What the box opens on (the latest version unless one is asked for) and what this person may do with it. */
-    async open(id: string, viewer: ArtifactViewer, version?: number): Promise<OpenedArtifact> {
+    async open(id: string, viewer: ArtifactViewer, version?: number, seen?: string): Promise<OpenedArtifact> {
         const answer = await this.call(
             `/api/artifacts/${encodeURIComponent(id)}/open`,
-            { viewer, version },
+            { viewer, version, seen },
             OpenedAnswer
         );
         const { urlExpiresAt, media, ...shown } = answer.version;
