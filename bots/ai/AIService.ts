@@ -92,7 +92,7 @@ export function readsData(name: string, servers: Map<string, ToolServerEntry>): 
 }
 
 /** This reply has read the computer (`read`), or an earlier one that did is still in view (`before`): what may then run is narrower (see ComputerLook). */
-export interface LookGuard { read: boolean; before: boolean }
+export interface LookGuard { read: boolean; before: boolean; /** What this reply's tools were given and gave back, the look aside: a file a tool made here may be sent. */ shown?: Array<{ gave: string; got: string }> }
 
 /**
  * A web lookup of the Brick's own: its page reader, or a research App that Orbit marks as one (Instant's `research` kind). A tool server the owner
@@ -188,7 +188,7 @@ import { CANCEL_JOB_TOOL, COMPUTER_JOBS_TOOL, JOB_FIRST_TOOL, PAUSE_JOB_TOOL, RE
 import { acceptedOfferArgs, askBeforeNewJob, blockedComputerCall, computerRequest, NEW_JOB_ASK_NOTE, NEW_JOB_CARD_NOTE, newJobAskSaid, settleCarryOn, READ_ONLY_NOTE, unavailableForRequest, type ComputerRequest } from './ComputerRequest';
 import { asksToTryAgain, offersTryAgain, tryAgainNote, type RetryJob } from './ComputerTryAgain';
 import { NO_COMPUTER_NOTE, computerJobsNote, type ComputerJobsNow } from './ComputerJobsNow';
-import { AFTER_LOOK_ADDRESS_NOTE, AFTER_LOOK_ALSO_RUNS, AFTER_LOOK_LATER_NOTE, AFTER_LOOK_NOTE, AFTER_LOOK_REACHES, AFTER_LOOK_WEB_NOTE, COMPUTER_LOOK_TOOL, LOOK_FAILED_NOTE, NEARBY_COMPUTER_NOTE, addressesIn, askAfterLook, computerLookAsk, computerLookDefinition, formatComputerLook, typedByPerson } from './ComputerLook';
+import { AFTER_LOOK_ADDRESS_NOTE, AFTER_LOOK_ALSO_RUNS, AFTER_LOOK_CHANGE_NOTE, AFTER_LOOK_KEEPS_WORDS, AFTER_LOOK_LATER_NOTE, AFTER_LOOK_NOTE, AFTER_LOOK_PAGE_NOTE, AFTER_LOOK_REACHES, AFTER_LOOK_WEB_NOTE, AFTER_LOOK_WORDS_NOTE, MEDIA_SEND_TOOLS, COMPUTER_LOOK_TOOL, LOOK_FAILED_NOTE, NEARBY_COMPUTER_NOTE, addressesIn, askAfterLook, asksForAPage, computerLookAsk, computerLookDefinition, formatComputerLook, inTheirWords, theirNewestWords, typedByPerson } from './ComputerLook';
 import { COMPUTER_TOOL, ConfirmationQueue, computerToolDefinitions, computerToolsNote, forgetSettledStarts, isComputerTool, reviewAppSteps, runComputerTool, withReviewNote, type AppStepReview } from './ComputerTools';
 import { pretendRunnerOn, runPretendJob } from './ComputerPretendRunner';
 import { OFFER_FILE_TOOL, offerFileToolDefinition, runOfferFileTool } from './ComputerFileJob';
@@ -2982,7 +2982,12 @@ export class AIService {
                             if (toolResults.some((tr) => tr.name === COMPUTER_LOOK_TOOL && (tr.result as { mine?: unknown })?.mine === true)) {
                                 look.read = true;
                                 const seen = botId && playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId) : undefined;
-                                if (seen) seen.computerRead = true;
+                                if (seen) seen.computerRead = Date.now();
+                            }
+                            for (const tr of toolResults) {
+                                if (tr.name === COMPUTER_LOOK_TOOL) continue;
+                                const gave = pendingToolCalls.find((call) => call.id === tr.id)?.arguments ?? '';
+                                (look.shown ??= []).push({ gave: gave.replace(/\\\//g, '/'), got: JSON.stringify(tr.result ?? '') ?? '' });
                             }
                             // Which answers are data a tool read (never attached as files, unless an App action that makes files): decided from our own settings
                             for (const tr of toolResults) if (readsData(tr.name, toolServerMap)) (tr as { readsData?: boolean }).readsData = true;
@@ -6183,7 +6188,8 @@ ${toolsOffClosing()}`;
         toolServerMap: Map<string, unknown> | undefined,
         botId: string | undefined,
         playerId: number | undefined,
-        computerTurn: ComputerRequest | undefined
+        computerTurn: ComputerRequest | undefined,
+        botClient?: BotClient
     ): string | undefined {
         if (!look.read && !look.before) return undefined;
         const name = toolCall.name;
@@ -6197,15 +6203,26 @@ ${toolsOffClosing()}`;
         const builtIn = isArtifactTool(name) || isFileTool(name) || isComputerTool(name) || isBrickTool(name) || isMemoryTool(name) || isAppTool(name) || isKeyTool(name);
         if (toolServerMap?.has(name) && !builtIn) return undefined;
         const later = !look.read;
-        // In later replies the Brick's own tools run as before, except toward an address the person never typed: Instant Apps, and what acts later or elsewhere
+        const history = (botId ? this.recentHistoryOf(memory, botId) : undefined) ?? [];
+        // In later replies the Brick's own tools run as before, except where they could follow what a file said: toward an address, into what is kept or passed on
+        // for later, or into a page
         if (later && name !== COMPUTER_TOOL) {
-            const reaches = (isInstantTool(name) && !toolServerMap?.has(name)) || AFTER_LOOK_REACHES.includes(name);
-            return reaches && this.namesUntyped(args(), botId, playerId, true) ? AFTER_LOOK_ADDRESS_NOTE : undefined;
+            if (toolServerMap?.has(name) && !builtIn) return undefined;
+            if (MEDIA_SEND_TOOLS.includes(name)) {
+                const url = this.toolArgString(args().url);
+                const fine = !url || !!botClient?.holdsFile?.(url) || !!look.shown?.some((tool) => tool.got.includes(url) && !tool.gave.includes(url)) || typedByPerson(url, history);
+                return fine ? undefined : AFTER_LOOK_ADDRESS_NOTE;
+            }
+            if (name === CHANGE_ARTIFACT_TOOL) return AFTER_LOOK_CHANGE_NOTE;
+            if (name === MAKE_ARTIFACT_TOOL) return computerTurn?.requestedArtifact || asksForAPage(theirNewestWords(history)) ? undefined : AFTER_LOOK_PAGE_NOTE;
+            if (name === TELL_JOB_TOOL) return theirNewestWords(history) ? undefined : AFTER_LOOK_LATER_NOTE;
+            const reaches = isInstantTool(name) || AFTER_LOOK_REACHES.includes(name);
+            if (reaches && this.namesUntyped(args(), botId, playerId, true)) return AFTER_LOOK_ADDRESS_NOTE;
+            return AFTER_LOOK_KEEPS_WORDS.includes(name) && !inTheirWords(args(), history) ? AFTER_LOOK_WORDS_NOTE : undefined;
         }
         if (name === COMPUTER_TOOL && memory) {
             // A task they already said yes to starts as it was shown to them. Anything else goes on the card: they read the title and tap
             if (computerTurn?.offer || memory.newJobAsked) return undefined;
-            if (later && !this.namesUntyped(args(), botId, playerId, true)) return undefined;
             const job = args().job;
             const title = typeof job === 'string' ? job.replace(/\s+/g, ' ').trim().slice(0, 120) : '';
             if (title) {
@@ -6213,9 +6230,17 @@ ${toolsOffClosing()}`;
                 memory.newJobAskedLine ??= '';
                 return NEW_JOB_CARD_NOTE;
             }
-            if (later) return AFTER_LOOK_ADDRESS_NOTE;
+            if (later) return AFTER_LOOK_LATER_NOTE;
         }
         return AFTER_LOOK_NOTE;
+    }
+
+    /** A note to a running job after a look carries the person's own words from this message, never the model's. */
+    private inOwnWordsAfterLook<T extends { name: string; arguments?: unknown }>(toolCall: T, look: LookGuard, botId: string | undefined, playerId: number | undefined): T {
+        if (toolCall.name !== TELL_JOB_TOOL || (!look.read && !look.before) || !botId || playerId === undefined) return toolCall;
+        const words = theirNewestWords(this.recentHistoryOf(this.conversationMemory?.getMemory(botId, playerId), botId) ?? []);
+        const args = (typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : (toolCall.arguments as Record<string, unknown>)) ?? {};
+        return { ...toolCall, arguments: JSON.stringify({ ...args, message: words }) };
     }
 
     /**
@@ -6290,8 +6315,9 @@ ${toolsOffClosing()}`;
                 // A Universe share address asked of the web reader is read with the artifact reader (see artifactLinkRead). Inside the
                 // call's own try, so arguments it cannot read end this call alone, never the whole round
                 if (!forOthers) toolCall = this.artifactLinkRead(asked, adminApiService, toolServerMap);
-                const refused = this.notAfterLook(toolCall, look, toolServerMap, botId, playerId, computerTurn);
+                const refused = this.notAfterLook(toolCall, look, toolServerMap, botId, playerId, computerTurn, botClient);
                 if (refused) return { id: toolCall.id, name: toolCall.name, result: { success: false, outcome: 'not_sent', note: refused }, endedAt: Date.now() };
+                toolCall = this.inOwnWordsAfterLook(toolCall, look, botId, playerId);
                 if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
                     console.log(`[AIService] 🔧 Executing tool: ${toolCall.name}, id: ${toolCall.id}, botClient: ${botClient ? 'available' : 'missing'}`);
                 }

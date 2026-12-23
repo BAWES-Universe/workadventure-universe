@@ -20,6 +20,8 @@ import { copyHeard, heardAlso, heardByBoth, mayUse, nothingSaid, type Heard, typ
 /** Recent messages a reply reads until Orbit serves the bot's own number: the recommended "Messages it remembers". */
 const DEFAULT_HISTORY_WINDOW = 20;
 
+const COMPUTER_MARK_PASSES_ON_MS = 24 * 60 * 60 * 1000;
+
 export interface ConversationMessage {
     message: string;
     sender: 'bot' | 'person';
@@ -37,8 +39,8 @@ export interface ConversationMessage {
     fromReview?: boolean;
     /** A line the system wrote in the person's turn (a note about a card they tapped): not words they typed. */
     notTyped?: boolean;
-    /** A reply of the bot that looked at its computer (1), or one made while that reply was still in view (2). */
-    fromComputer?: 1 | 2;
+    /** A reply of the bot that looked at its computer, or one made while such a reply was in view: when the look was (see ai/ComputerLook). */
+    fromComputer?: number;
 }
 
 export interface EmotionalWound {
@@ -178,8 +180,8 @@ export interface BotPlayerMemory {
      * the job of this title. Nothing is started by it. Runtime only.
      */
     pendingNewJob?: { title: string; running?: string; ask?: boolean };
-    /** A reply read the Brick's computer and its words are not kept yet: the next kept reply takes the mark (markComputerReply). Not saved. */
-    computerRead?: boolean;
+    /** When a reply read the Brick's computer, while its words are not kept yet: the next kept reply takes the mark. Not saved. */
+    computerRead?: number;
     /** The line that asked “Start a new job?” in this turn (the start was not made): asked once however often the model calls. Runtime only. */
     newJobAskedLine?: string;
     /** The reply cards (`show_cards`) this turn made: they go out with the reply as its `universe.blocks` field. Runtime only. */
@@ -443,16 +445,13 @@ export class ConversationMemory {
     }
 
     /**
-     * Marks the reply just kept when it looked at the computer, or was made while such a reply was still in view. The mark is on the line itself, so it lasts exactly
-     * as long as the line is read, and after a restart.
+     * The mark a reply being kept takes: it looked at the computer, or it was made while a marked reply was still in view. The mark is on the line itself, so it
+     * lasts as long as the line is read, also after a restart. It stops being passed on a day after the look, so one look does not narrow a chat for ever.
      */
-    markComputerReply(botId: string, playerId: number): void {
-        const memory = this.getMemory(botId, playerId);
-        const line = memory?.conversationHistory.at(-1);
-        if (!memory || line?.sender !== 'bot') return;
-        if (memory.computerRead) line.fromComputer = 1;
-        else if (memory.conversationHistory.slice(0, -1).slice(-this.windowFor(botId)).some((earlier) => earlier.fromComputer === 1)) line.fromComputer = 2;
+    private computerMark(botId: string, memory: BotPlayerMemory, now: number): number | undefined {
+        const at = memory.computerRead ?? Math.max(0, ...memory.conversationHistory.slice(-this.windowFor(botId)).map((line) => line.fromComputer ?? 0));
         delete memory.computerRead;
+        return at && now - at < COMPUTER_MARK_PASSES_ON_MS ? at : undefined;
     }
 
     /** Whether a reply of the bot made from a file review's notes is still in the history this person's next reply reads (it leaves the history with the line itself). */
@@ -489,6 +488,8 @@ export class ConversationMemory {
         // Where it is said and who else is there (#1993): kept with the line, and with what is learned from it
         const heard = arrived ? copyHeard(arrived.heard) : this.heardIn(botId, playerId, spaceName, sender);
 
+        const fromComputer = sender === 'bot' ? this.computerMark(botId, memory, now) : undefined;
+
         // Add message to history
         memory.conversationHistory.push({
             message: cleanedMessage,
@@ -497,6 +498,7 @@ export class ConversationMemory {
             spaceName,
             ...(heard ? { heard } : {}),
             ...(fromReview ? { fromReview: true } : {}),
+            ...(fromComputer ? { fromComputer } : {}),
         });
 
         // Trim history if too long: never below what this bot's replies read

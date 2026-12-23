@@ -1794,6 +1794,16 @@ export class BotClient {
         throw err;
     }
 
+    private ourFile(url: string, uploaderUrl: string): string | null {
+        return ourFileAddress(url, [uploaderUrl, ...this.uploaderBases], (one) => this.storedLinks.has(one) || this.uploadedFrom.has(one)) || null;
+    }
+
+    /** Whether this link is to a file already in our own storage: sending it fetches nothing from outside. */
+    holdsFile(url: string): boolean {
+        const uploaderUrl = this.config.uploaderUrl || process.env.UPLOADER_URL;
+        return !!uploaderUrl && !!this.ourFile(url, uploaderUrl);
+    }
+
     private async uploadMedia(url: string, mimeType?: string): Promise<{ location: string; mediaType: string; mimeType: string }> {
         const uploaderUrl = this.config.uploaderUrl || process.env.UPLOADER_URL;
         if (!uploaderUrl) {
@@ -1804,7 +1814,7 @@ export class BotClient {
         // port, path inside its path), or one we stored or were given back ourselves, counts: never part of the text.
         // Anything else is fetched and copied, so no app loads it from an outside site.
         // The address sent is the one that was checked, as the parser wrote it, never the raw text.
-        const ours = ourFileAddress(url, [uploaderUrl, ...this.uploaderBases], (one) => this.storedLinks.has(one) || this.uploadedFrom.has(one));
+        const ours = this.ourFile(url, uploaderUrl);
         if (ours) {
             // Infer media type from URL or mimeType
             const mediaType = this.inferMediaTypeFromUrl(ours, mimeType);
