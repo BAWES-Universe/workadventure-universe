@@ -6,7 +6,7 @@
     import { localUserStore } from "../../Connection/LocalUserStore";
     import { yourArtifactsList } from "../chatArtifactsList";
     import { loadPersonal, type Personal, type Pin } from "./api";
-    import { byDate, dayDone, label, monthGrid, moveMonth, openProject, receipt, type ShareResult } from "./calendar";
+    import { byDate, label, openProject, receipt, type ShareResult } from "./calendar";
     import DayEditor from "./DayEditor.svelte";
     import TeamActivity from "./TeamActivity.svelte";
     import ProfilePinsPage from "./ProfilePinsPage.svelte";
@@ -23,11 +23,10 @@
     let chatError = false;
     let ideas = false;
     let dayKey = "";
-    let month = "";
     let profile = false;
     let request = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    let share: { result: ShareResult; earned: boolean } | undefined;
+    let share: ShareResult | undefined;
     let signedIn = localUserStore.isLogged();
     // A note or a pin reason still being written. Only functions read it, so typing never reloads the view.
     let draft = false;
@@ -39,10 +38,6 @@
     $: last = $list.artifacts[0];
     $: days = byDate(me?.days ?? []);
     $: selected = days.get(dayKey);
-    $: done = me && dayDone(me);
-    $: current = month || me?.today.slice(0, 7) || "";
-    $: dates = current ? monthGrid(current) : [];
-    $: first = me?.days[0]?.date.slice(0, 7);
     $: weekly = me?.week.filter((key) => days.has(key)) ?? [];
     $: if (visible) void refresh();
     else clear();
@@ -71,10 +66,7 @@
         const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
         timer = setTimeout(() => {
             clear();
-            if (!draft) {
-                month = "";
-                dayKey = "";
-            }
+            if (!draft) dayKey = "";
             void refresh();
         }, midnight.getTime() - now.getTime());
         try {
@@ -100,12 +92,11 @@
     onDestroy(clear);
 
     // Library and Discover own their destination and focusing the selected card.
-    // Only a publish response for the current local day may announce completion.
-    export async function shared(result: ShareResult, creditedDate?: string) {
+    export async function shared(result: ShareResult) {
         const task = refresh();
         const turn = request;
         await task;
-        if (turn === request && me) share = { result, earned: creditedDate === me.today && dayDone(me) };
+        if (turn === request && me) share = result;
     }
 
     async function continueWithBrick() {
@@ -145,11 +136,6 @@
     function updatePins(pins: Pin[]) {
         if (me) me.pins = pins;
     }
-    function showDay(key: string) {
-        if (!days.has(key)) return;
-        dayKey = key;
-        profile = false;
-    }
 </script>
 
 <div
@@ -174,10 +160,10 @@
         {/each}
     </nav>
     {#if share}
-        {@const line = receipt(share.result, share.earned, words)}
+        {@const line = receipt(share, words)}
         <div role="status" class="receipt">
             {line.line}
-            {#if line.action}<button type="button" on:click={share.result.open}>{line.action}</button>{/if}
+            {#if line.action}<button type="button" on:click={share.open}>{line.action}</button>{/if}
         </div>
     {/if}
     {#if error && tab !== "discover"}
@@ -208,9 +194,8 @@
         <ProfilePinsPage {words} userId={me.userId} onOpen={openProject} />
     {:else}
         <slot name="saved" />
-        <section class="quest">
+        <section class="start">
             <div class="intro">
-                <strong class:earned={done} role="status">{done ? "✓ " + words.done : words.today}</strong>
                 {#if last}
                     <h3 dir="auto">{last.title}</h3>
                     <p>{words.change}</p>
@@ -229,58 +214,21 @@
             {#if me}
                 <div class="recap">
                     <span>{words.recap}<b>{weekly.length.toLocaleString($locale)} {words.days}</b></span>
-                    <span>{words.streak}<b>{me.streak.toLocaleString($locale)}</b></span>
-                    {#if me.points !== null}<span>{words.points}<b>{me.points.toLocaleString($locale)}</b></span>{/if}
                 </div>
             {/if}
         </section>
-        {#if me && current}
-            <details class="calendar" open={done}>
-                <summary>{words.private}</summary>
-                <div class="bar">
-                    <button
-                        type="button"
-                        disabled={!first || current <= first}
-                        aria-label={words.previous}
-                        on:click={() => (month = moveMonth(current, -1))}>‹</button
-                    >
-                    <b>{label(current + "-01", $locale, { month: "long", year: "numeric" })}</b>
-                    <button
-                        type="button"
-                        disabled={current >= me.today.slice(0, 7)}
-                        aria-label={words.next}
-                        on:click={() => (month = moveMonth(current, 1))}>›</button
-                    >
-                </div>
-                <div class="grid">
-                    {#each me.week as weekDay (weekDay)}
-                        <span>{label(weekDay, $locale, { weekday: "narrow" })}</span>
+        {#if me}
+            {#if me.days.length}
+                <details class="history">
+                    <summary>{words.days}</summary>
+                    {#each [...me.days].reverse() as day (day.date)}
+                        <button type="button" on:click={() => (dayKey = day.date)}>
+                            {label(day.date, $locale, { dateStyle: "medium" })}
+                            {#if day.items[0]} · <bdi>{day.items[0].title}</bdi>{/if}
+                        </button>
                     {/each}
-                    {#each dates as key, index (key || index)}
-                        {@const day = days.get(key)}
-                        {@const item = day?.items[0]}
-                        {#if key}
-                            <button
-                                type="button"
-                                class:published={!!day}
-                                class:today={key === me.today}
-                                class:page={item?.kind === "page"}
-                                class:document={item?.kind === "markdown"}
-                                class:picture={item?.kind === "svg"}
-                                aria-current={key === me.today ? "date" : undefined}
-                                aria-label={label(key, $locale, { dateStyle: "long" }) +
-                                    (item ? " · " + item.title : "")}
-                                disabled={!day}
-                                on:click={() => showDay(key)}
-                            >
-                                {#if item}<b aria-hidden="true" dir="auto">{Array.from(item.title.trim())[0] ?? "✓"}</b
-                                    >{/if}
-                                <small>{Number(key.slice(-2)).toLocaleString($locale)}</small>
-                            </button>
-                        {:else}<span />{/if}
-                    {/each}
-                </div>
-            </details>
+                </details>
+            {/if}
             {#if me.userId && me.pins.length}
                 <button class="profile" type="button" on:click={() => (profile = true)}>{words.profile}</button>
             {/if}
@@ -299,8 +247,8 @@
         font-size: 14px;
         overflow-wrap: anywhere;
     }
-    .daily.saved > .quest,
-    .daily.saved > .calendar,
+    .daily.saved > .start,
+    .daily.saved > .history,
     .daily.saved > .profile,
     .daily.exclusive ~ :global(*) {
         display: none;
@@ -349,7 +297,7 @@
         color: #fff;
         box-shadow: inset 0 0 0 1px #ac8aff80;
     }
-    .quest {
+    .start {
         border: 1px solid #a78bfa40;
         padding: 16px;
         background: radial-gradient(ellipse at top right, #6436be42, transparent 70%), #171427;
@@ -366,16 +314,10 @@
         color: #c6c0d9;
         font-size: 13px;
     }
-    strong {
-        color: #cdbaff;
-        font-size: 13px;
-    }
-    strong.earned,
     .receipt {
         color: #88edc9;
     }
     .actions,
-    .bar,
     .receipt {
         display: flex;
         align-items: center;
@@ -415,79 +357,17 @@
         padding: 12px 0;
         font-weight: 600;
     }
-    .calendar {
+    .history {
         padding-inline: 12px;
         border: 1px solid #ffffff1a;
         border-radius: 16px;
         background: #ffffff08;
     }
-    .bar button {
-        font-size: 23px;
-        line-height: 1;
-    }
-    .grid {
-        display: grid;
-        grid-template-columns: repeat(7, minmax(0, 1fr));
-        gap: 4px;
-        text-align: center;
-        font-size: 12px;
-        margin: 8px 0 12px;
-        color: #dad5ea;
-    }
-    .grid button {
-        min-height: 32px;
-        aspect-ratio: 1;
+    .history button {
+        display: block;
         width: 100%;
-        max-height: 54px;
-        padding: 0;
-        border-radius: 8px;
-        position: relative;
-    }
-    .grid button:disabled {
-        opacity: 1;
-        color: #978fa9;
-    }
-    .grid button.published {
-        color: white;
-        background: linear-gradient(145deg, #8e58ec, #4920a5);
-    }
-    .grid button.page {
-        background: linear-gradient(145deg, #357df4, #2044a2);
-    }
-    .grid button.document {
-        background: linear-gradient(145deg, #119580, #07574c);
-    }
-    .grid button.picture {
-        background: linear-gradient(145deg, #dc497c, #882453);
-    }
-    .grid button.today {
-        box-shadow: inset 0 0 0 2px #c8b4ff;
-    }
-    .grid b {
-        position: absolute;
-        inset-inline-start: 14%;
-        top: 4%;
-        font-size: 15px;
-    }
-    .grid b + small {
-        position: absolute;
-        inset-inline-end: 12%;
-        bottom: 4%;
-    }
-    @media (prefers-reduced-motion: no-preference) {
-        .grid button.today.published {
-            animation: arrive 0.32s ease-out;
-        }
-    }
-    @keyframes arrive {
-        from {
-            opacity: 0;
-            transform: translateY(-18px) scale(1.15);
-        }
-        to {
-            opacity: 1;
-            transform: none;
-        }
+        text-align: start;
+        margin-bottom: 6px;
     }
     .back,
     .profile {

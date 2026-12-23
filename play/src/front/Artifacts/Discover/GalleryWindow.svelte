@@ -31,8 +31,8 @@
     let shell: DailyPublishing;
     let tab: "yours" | "discover" | "library" = "yours";
     let focus: { artifactId?: string; maker?: string } | undefined;
-    export function shared(result: ShareResult, date?: string) {
-        return shell.shared(result, date);
+    export function shared(result: ShareResult) {
+        return shell.shared(result);
     }
     $: if (visible && $destination) {
         focus = $destination;
