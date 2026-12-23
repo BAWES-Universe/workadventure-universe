@@ -2,7 +2,7 @@ import { get } from "svelte/store";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MeetHostView } from "@workadventure/shared-utils/src/Meet/meet";
 import { MEET_POLL_MS } from "../../../src/front/Meet/GuestFlow";
-import { createHostFlow, HOST_LOST_AFTER } from "../../../src/front/Meet/HostFlow";
+import { createHostFlow, END_AGAIN_AFTER_MS, END_WARNING_MS, HOST_LOST_AFTER } from "../../../src/front/Meet/HostFlow";
 import { MeetApiError } from "../../../src/front/Meet/MeetApi";
 
 const SARA = { id: "g1", name: "Sara" };
@@ -103,7 +103,53 @@ describe("createHostFlow", () => {
         await flow.end();
         expect(onEnded).not.toHaveBeenCalled();
         expect(get(flow.state).endFailed).toBe(true);
+        await vi.advanceTimersByTimeAsync(END_AGAIN_AFTER_MS);
         await flow.end();
         expect(onEnded).toHaveBeenCalledTimes(1);
+    });
+
+    it("takes a double tap as one, while the end is still on its way", async () => {
+        const { flow, api, onEnded } = setup();
+        let refuse: (error: Error) => void = () => {};
+        api.end.mockImplementationOnce(
+            () =>
+                new Promise((_resolve, reject) => {
+                    refuse = reject;
+                })
+        );
+        flow.start();
+        const first = flow.end();
+        await flow.end();
+        expect(api.end).toHaveBeenCalledTimes(1);
+        refuse(new MeetApiError(500, undefined));
+        await first;
+        expect(onEnded).not.toHaveBeenCalled();
+        expect(get(flow.state).endFailed).toBe(true);
+        flow.destroy();
+    });
+
+    it("does not leave on the second tap of a double tap when the end fails at once", async () => {
+        const { flow, api, onEnded } = setup();
+        api.end.mockRejectedValue(new Error("offline"));
+        flow.start();
+        await flow.end();
+        await vi.advanceTimersByTimeAsync(END_AGAIN_AFTER_MS / 4);
+        await flow.end();
+        expect(onEnded).not.toHaveBeenCalled();
+        expect(get(flow.state).endFailed).toBe(true);
+        flow.destroy();
+    });
+
+    it("takes the warning down after a while, and then warns again before it would leave", async () => {
+        const { flow, api, onEnded } = setup();
+        api.end.mockRejectedValue(new MeetApiError(500, undefined));
+        flow.start();
+        await flow.end();
+        await vi.advanceTimersByTimeAsync(END_WARNING_MS);
+        expect(get(flow.state).endFailed).toBe(false);
+        await flow.end();
+        expect(onEnded).not.toHaveBeenCalled();
+        expect(get(flow.state).endFailed).toBe(true);
+        flow.destroy();
     });
 });

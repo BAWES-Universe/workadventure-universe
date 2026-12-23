@@ -22,6 +22,15 @@ export interface HostCallState {
  */
 export const HOST_LOST_AFTER = 5;
 
+/** How long "Couldn't end the call" stays up: a second tap on the red button leaves only while it is there. */
+export const END_WARNING_MS = 10_000;
+
+/**
+ * A tap this soon after the warning is still the double tap that brought it (an end with no network fails at once),
+ * not an answer to it: twice the usual double-click time.
+ */
+export const END_AGAIN_AFTER_MS = 1_000;
+
 export interface HostFlowDependencies {
     api: Pick<MeetApi, "hostState" | "admit" | "decline" | "declineAll" | "remove" | "end">;
     code: string;
@@ -38,7 +47,23 @@ export function createHostFlow(deps: HostFlowDependencies) {
     let run = 0;
     let over = false;
     let notFound = 0;
-    let endFailed = false;
+    let ending = false;
+    let warnedAt: number | undefined;
+    let warningTimer: ReturnType<typeof setTimeout> | undefined;
+
+    const dropWarning = () => {
+        if (warningTimer !== undefined) clearTimeout(warningTimer);
+        warningTimer = undefined;
+        warnedAt = undefined;
+        state.update((current) => ({ ...current, endFailed: false }));
+    };
+
+    const warnNotEnded = () => {
+        if (over || warnedAt !== undefined) return;
+        warnedAt = Date.now();
+        state.update((current) => ({ ...current, endFailed: true }));
+        warningTimer = setTimeout(dropWarning, END_WARNING_MS);
+    };
 
     const stop = () => {
         if (timer !== undefined) clearTimeout(timer);
@@ -50,6 +75,7 @@ export function createHostFlow(deps: HostFlowDependencies) {
         if (over) return;
         over = true;
         stop();
+        dropWarning();
         deps.onEnded();
     };
 
@@ -134,24 +160,33 @@ export function createHostFlow(deps: HostFlowDependencies) {
         },
         /**
          * The red button: the call ends for everyone and the link stops. The screen closes once the server says so; if
-         * it cannot, it says that, and a second tap leaves all the same.
+         * it cannot, it says that, and another tap while it says so leaves all the same. A tap while one is still on its
+         * way does nothing.
          */
         end: async (): Promise<void> => {
+            if (ending || over) return;
+            ending = true;
+            const leaveAnyway = warnedAt !== undefined && Date.now() - warnedAt >= END_AGAIN_AFTER_MS;
             stop();
             try {
-                await deps.api.end(deps.code);
+                await deps.api.end(deps.code).finally(() => {
+                    ending = false;
+                });
             } catch (error) {
                 console.warn("Could not end the call", error);
-                if (!endFailed) {
-                    endFailed = true;
-                    state.update((current) => ({ ...current, endFailed: true }));
+                if (!leaveAnyway) {
+                    warnNotEnded();
                     checkNow();
                     return;
                 }
             }
             finish();
         },
-        destroy: stop,
+        destroy: () => {
+            stop();
+            dropWarning();
+            over = true;
+        },
     };
 }
 
