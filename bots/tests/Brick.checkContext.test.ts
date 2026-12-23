@@ -128,27 +128,21 @@ it('requires an actual second read of that invoice from that App before announci
     expect(await model.run(run(), async () => true)).toMatchObject({ result: { kind: 'tell', records: { raised: [bill] } } });
 });
 
-it.each(['overdue', 'past_due', 'outstanding', 'payment_declined'])('asks for the same second read and takes the same later receipt for a bill marked %s', async (state) => {
-    const bill = { ...news, state };
-    const finish = { ...proposed, raised: [bill] };
-    const app = { definitions: [], waiting: () => false, has: () => true, call: async (_name: string, args: { first?: boolean }, source: (id: string) => void) => {
-        source(old.source);
-        return args.first ? answer : '{"items":[]}';
-    } };
-    const model = new ModelTaskRunner({
-        ai: { runBrickTask: async ({ runTool }) => {
-            await runTool('inbox', { first: true });
-            expect(await runTool('finish_check', finish)).toContain('Look again');
-            await runTool('inbox', { search: 'receipt ' + bill.ref });
-            expect(await runTool('finish_check', finish)).toContain('"ok"');
-            return { ended: 'final' };
-        } }, brick: async () => brick, apps: { open: async () => app }, readPage: async () => ({}),
-    });
-    expect(await model.run(run(), async () => true)).toMatchObject({ result: { kind: 'tell' } });
-    const receipt = { invoice_id: old.ref, status: 'paid', date: dueAt };
-    const owed = { invoice_id: old.ref, status: state, date: at };
-    const check = run({ checkpoint: checkpoint({ ...prior, state: 'failed', toldState: 'failed' }) });
-    expect(decide({ ...proposed, raised: [{ ...old, state }], message: 'This bill is unpaid.' }, check, [JSON.stringify([receipt, owed])])).toMatchObject({ records: { raised: [{ ...old, state: 'paid' }] } });
+it.each([
+    ['unpaid', 'due'],
+    ['overdue', 'failed'],
+    ['bill', 'unpaid'],
+])('keeps what the model said about a bill when the App only has another word for owed: %s, %s', (said, app) => {
+    const row = { invoice_id: news.ref, status: app, date: at };
+    const result = decide({ ...proposed, raised: [{ ...news, state: said }], message: 'Zain, 40 KWD. Pay by Thursday.' }, run(), [JSON.stringify([row])]);
+    expect(result).toMatchObject({ kind: 'tell', message: 'Zain, 40 KWD. Pay by Thursday.', records: { raised: [{ ...news, state: said }] } });
+});
+
+it.each(['overdue', 'declined', 'past_due', 'outstanding', 'new'])('takes a later receipt over the model’s word, whatever it is: %s', (said) => {
+    const receipt = { invoice_id: news.ref, status: 'paid', date: dueAt };
+    const result = decide({ ...proposed, raised: [{ ...news, state: said }], message: 'This bill is not paid.' }, run(), [JSON.stringify([receipt])]);
+    expect(result).toMatchObject({ records: { raised: [{ ...news, state: 'paid' }] } });
+    expect(result).not.toMatchObject({ message: 'This bill is not paid.' });
 });
 
 it('does not take a partial empty receipt search for a lookup that found no later receipt', async () => {

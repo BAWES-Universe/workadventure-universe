@@ -4,11 +4,8 @@ import { onlySeen, refOf, type RaisedRef } from './BrickCheckRecords';
 /** Same scratch-space bound as the original tell-once guard. An overflow makes the read partial. */
 const SEEN_MAX = 600_000;
 type Payment = { at: number; state: string };
-/** The words for money still owed or a payment that did not go through: the model picks the word, and an App may use any of them. */
-const OWED = ['bill', 'unpaid', 'due', 'payment_failed', 'failed', 'overdue', 'past_due', 'past-due', 'pastdue', 'outstanding', 'payment_due', 'payment_overdue', 'payment_declined'];
-/** What a later payment or reversal turns one of those into. */
-const CLOSED = ['paid', 'settled', 'reversed'];
-const PAYMENT_STATES = [...OWED, ...CLOSED];
+/** Whether a state says the money is not owed any more. */
+const isDone = (state: string) => state === 'paid' || state === 'settled';
 type Read = { source?: string; ids: Set<string>; payments: Map<string, Payment>; lookup: string; complete: boolean };
 const ID_FIELD = /^(?:id|ids|ref|uid|(?:invoice|payment|transaction|thread|message|resource|order|alert|event|record|item|issue|task|ticket|external)_?(?:id|ids|ref|number))$/i;
 
@@ -46,7 +43,7 @@ function inspect(text: string, { ids, payments }: Read): 'ok' | 'partial' | 'fai
         const ref = row.invoiceId ?? row.invoice_id ?? row.paymentId ?? row.payment_id ?? row.id;
         const date = row.timestamp ?? row.created_at ?? row.date ?? row.at;
         const state = row.payment_status ?? row.status ?? row.state;
-        if (typeof ref !== 'string' || typeof date !== 'string' || typeof state !== 'string' || !PAYMENT_STATES.includes(state)) continue;
+        if (typeof ref !== 'string' || typeof date !== 'string' || typeof state !== 'string' || !['paid', 'settled', 'reversed', 'failed', 'unpaid', 'due'].includes(state)) continue;
         const at = Date.parse(date);
         if (Number.isFinite(at) && at > (payments.get(ref)?.at ?? -Infinity)) payments.set(ref, { at, state });
     }
@@ -92,7 +89,9 @@ export class CheckReads {
                 const payment = read.payments.get(actual.ref);
                 if (payment && (!latest || payment.at > latest.at)) latest = payment;
             }
-            if (latest && actual.state && PAYMENT_STATES.includes(actual.state)) actual.state = latest.state;
+            // The App's own record decides whether money is still owed, whatever word the model used for it. Two words for the same side are
+            // no change: the model's is kept, and with it what it wrote about the thing
+            if (latest && actual.state && (isDone(latest.state) !== isDone(actual.state) || latest.state === 'reversed')) actual.state = latest.state;
             return [{ original, actual }];
         });
     }
@@ -103,7 +102,7 @@ export class CheckReads {
      */
     needsReceiptLookup(refs: RaisedRef[]): boolean {
         return this.verify(refs).some(({ actual }) => {
-            if (!actual.state || !OWED.includes(actual.state)) return false;
+            if (!actual.state || !['bill', 'unpaid', 'due', 'payment_failed', 'failed'].includes(actual.state)) return false;
             const same = this.reads.filter((read) => read.source === actual.source);
             const first = same.findIndex((read) => read.ids.has(actual.ref));
             return first >= 0 && !same.slice(first + 1).some((read) => read.ids.has(actual.ref) || (read.complete && onlySeen([actual], read.lookup).length > 0));
