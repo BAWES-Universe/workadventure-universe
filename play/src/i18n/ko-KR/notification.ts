@@ -9,6 +9,8 @@ const notification: DeepPartial<Translation["notification"]> = {
     askToMuteCamera: "카메라를 음소거할까요?",
     microphoneMuted: "운영자가 마이크를 음소거했습니다",
     cameraMuted: "운영자가 카메라를 음소거했습니다",
+    visitSeen: "이 유니버스 운영자는 회원님의 방문(이름, 아바타, 방문 시간)을 볼 수 있습니다.",
+    visitSeenOk: "확인",
     announcement: "공지사항",
     open: "열기",
     help: {

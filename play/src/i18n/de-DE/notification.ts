@@ -22,6 +22,9 @@ const notification: DeepPartial<Translation["notification"]> = {
         },
     },
     addNewTag: "neuen Tag hinzufügen: '{tag}'",
+    visitSeen:
+        "Die Betreiber dieses Universums können deinen Besuch sehen: deinen Namen, deinen Avatar und wann du da warst.",
+    visitSeenOk: "Verstanden",
 };
 
 export default notification;

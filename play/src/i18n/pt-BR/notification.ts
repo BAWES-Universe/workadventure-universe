@@ -8,6 +8,8 @@ const notification: BaseTranslation = {
     askToMuteCamera: "Posso silenciar sua câmera?",
     microphoneMuted: "Seu microfone foi silenciado por um moderador",
     cameraMuted: "Sua câmera foi silenciada por um moderador",
+    visitSeen: "Quem administra este universo pode ver sua visita: seu nome, seu avatar e quando você veio.",
+    visitSeenOk: "Entendi",
     announcement: "Anúncio",
     open: "Abrir",
     help: {

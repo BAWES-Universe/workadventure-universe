@@ -10,6 +10,8 @@ const notification: BaseTranslation = {
     cameraMuted: "Your camera was muted by a moderator",
     notificationSentToMuteMicrophone: "A notification was sent to {name} to mute their microphone",
     notificationSentToMuteCamera: "A notification was sent to {name} to mute their camera",
+    visitSeen: "The people who run this universe can see your visit: your name, avatar and when you came.",
+    visitSeenOk: "Got it",
     announcement: "Announcement",
     open: "Open",
     help: {

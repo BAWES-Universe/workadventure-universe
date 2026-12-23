@@ -16,6 +16,8 @@ const notification: DeepPartial<Translation["notification"]> = {
         continue: "通知なしで続行",
     },
     addNewTag: '新しいタグを追加する : "{tag}"',
+    visitSeen: "このユニバースの運営者は、あなたの訪問（名前、アバター、訪問日時）を確認できます。",
+    visitSeenOk: "OK",
 };
 
 export default notification;
