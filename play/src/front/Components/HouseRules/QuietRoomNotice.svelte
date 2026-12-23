@@ -8,8 +8,8 @@
     import { IconBell, IconShield, IconUsers, IconVolumeOff, IconX } from "@wa-icons";
 
     /**
-     * Walking into a quiet room: one line at the top says invites won't reach you here; tapping it shows the house
-     * rules of this place.
+     * Walking into a place with house rules: one line at the top says which applies (in a quiet room, that invites
+     * won't reach you); tapping it shows all the rules here.
      */
     let seen: HouseRules | undefined;
     let dismissed = false;
@@ -23,10 +23,12 @@
         dismissed = false;
         open = false;
     }
-    $: rules = $houseRulesStore?.rings === "off" && !dismissed ? $houseRulesStore : undefined;
+    $: rules = !dismissed ? $houseRulesStore : undefined;
+    // The line says the first rule the card lists: invites come before friend requests and privacy.
+    $: rows = rules ? houseRulesRows(rules) : [];
 
-    function rowText(row: HouseRulesRow): string {
-        const words = $LL.chat.houseRules;
+    function rowText(row: HouseRulesRow, translations: typeof $LL): string {
+        const words = translations.chat.houseRules;
         switch (row.kind) {
             case "ringsOff":
                 return words.ringsOff();
@@ -59,7 +61,7 @@
 
 <svelte:window on:click|capture={onOutside} on:keydown={onKey} />
 
-{#if rules}
+{#if rules && rows.length}
     <div
         bind:this={pill}
         class="quiet-surface pointer-events-auto flex h-12 w-full max-w-[366px] items-center rounded-full pe-0.5 text-white"
@@ -74,8 +76,14 @@
             data-testid="quietRoomRules"
             on:click={() => (open = !open)}
         >
-            <IconVolumeOff font-size="18" class="shrink-0 text-[#fbbf24]" />
-            <span class="min-w-0 truncate">{$LL.chat.houseRules.notice()}</span>
+            {#if rows[0].kind === "ringsOff" || rows[0].kind === "ringsMembers"}
+                <IconVolumeOff font-size="18" class="shrink-0 text-[#fbbf24]" />
+            {:else}
+                <IconShield font-size="18" class="shrink-0 text-[#fbbf24]" />
+            {/if}
+            <span class="min-w-0 truncate">
+                {rows[0].kind === "ringsOff" ? $LL.chat.houseRules.notice() : rowText(rows[0], $LL)}
+            </span>
         </button>
         <button
             type="button"
@@ -115,7 +123,7 @@
                 </div>
             </div>
             <ul class="m-0 list-none p-0">
-                {#each houseRulesRows(rules) as row (row.kind)}
+                {#each rows as row (row.kind)}
                     <li class="flex min-h-[40px] items-center gap-3 py-1.5 text-sm font-medium">
                         {#if row.kind === "ringsOff" || row.kind === "ringsMembers"}
                             <IconVolumeOff font-size="18" class="shrink-0 text-[#fbbf24]" />
@@ -124,7 +132,7 @@
                         {:else}
                             <IconUsers font-size="18" class="shrink-0 text-white/65" />
                         {/if}
-                        <span class="min-w-0">{rowText(row)}</span>
+                        <span class="min-w-0">{rowText(row, $LL)}</span>
                     </li>
                 {/each}
             </ul>

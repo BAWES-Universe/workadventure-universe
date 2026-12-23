@@ -32,6 +32,12 @@ describe("houseRulesRows", () => {
             houseRulesRows({ ...rules, rings: "", friendRequests: "off", hideRoomName: true, elsewhere: "" })
         ).toEqual([{ kind: "requestsOff" }, { kind: "hideRoomName" }]);
     });
+
+    it("puts the invite rule first, which the line at the top says", () => {
+        expect(
+            houseRulesRows({ ...rules, rings: "members", ringsMembersOf: "Nebula", findByNameOff: true })[0]
+        ).toEqual({ kind: "ringsMembers", name: "Nebula" });
+    });
 });
 
 describe("house rules store", () => {
