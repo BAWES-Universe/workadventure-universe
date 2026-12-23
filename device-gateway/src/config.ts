@@ -1,0 +1,24 @@
+// Settings come from the environment. The gateway knows Orbit's address and its own token, and nothing else.
+import type { GatewayOptions } from "./server.ts";
+
+const int = (value: string | undefined, fallback: number): number => {
+    const parsed = Number.parseInt(value ?? "", 10);
+    return Number.isFinite(parsed) && parsed >= 0 ? parsed : fallback;
+};
+
+export function optionsFromEnv(env: NodeJS.ProcessEnv = process.env): GatewayOptions {
+    return {
+        port: int(env.DEVICE_GATEWAY_PORT, 8840),
+        host: env.DEVICE_GATEWAY_HOST || "127.0.0.1",
+        orbitUrl: (env.ADMIN_API_URL ?? "").trim().replace(/\/+$/, ""),
+        token: (env.BRICK_DEVICE_GATEWAY_TOKEN ?? "").trim(),
+        trustedProxies: int(env.DEVICE_GATEWAY_TRUSTED_PROXIES, 0),
+    };
+}
+
+/** Why the gateway must not start, or null. */
+export function startupProblem(options: GatewayOptions): string | null {
+    if (!options.token) return "BRICK_DEVICE_GATEWAY_TOKEN is not set.";
+    if (!/^https?:\/\/[^/]+/.test(options.orbitUrl)) return "ADMIN_API_URL (Orbit's address) is not set.";
+    return null;
+}
