@@ -693,7 +693,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
     /** When each kind of note last went to a chat, keyed `room|state`; and the resting bot's own line, keyed by room. */
     private lastNote = new Map<string, number>();
     /** The changed-instructions lines this process has said, so one is never said twice at once. */
-    private saidChanges = new Set<string>();
+    private saidChanges = new Map<string, Promise<boolean>>();
     private lastRestingLine = new Map<string, number>();
     /** Messages waiting for a resting bot when there is no shared store: bot, then room, then the message. */
     private localWaiting = new Map<string, Map<string, { message: string; at: number }>>();
@@ -3358,19 +3358,22 @@ export class MatrixDmBridge implements MatrixEventHandler {
     /** Says the line about changed instructions and tells Orbit it was said; one that could not be sent comes with the next message. */
     private async sayChanged(botId: string, roomId: string, userUuid: string, note: { line: string; at: string }): Promise<void> {
         const key = `${botId}|${userUuid}|${note.at}`;
-        // Two messages sent at once both carry it: it is said by the first
-        if (!this.saidChanges.has(key)) {
-            this.saidChanges.add(key);
+        // Two messages sent at once both carry it: the first says it, and nothing is reported until that send has worked
+        let sent = this.saidChanges.get(key);
+        if (!sent) {
+            sent = this.say(botId, () => this.client.sendMessage(this.botUserId(botId), roomId, { msgtype: 'm.notice', body: note.line })).then(
+                () => true,
+                (error: any) => {
+                    this.saidChanges.delete(key);
+                    console.warn(`[MatrixDmBridge] Could not send a line in ${roomId}:`, error?.message ?? error);
+                    return false;
+                }
+            );
+            this.saidChanges.set(key, sent);
             // Only the newest are needed: Orbit stops giving a line once it has heard it was said
-            if (this.saidChanges.size > 1000) this.saidChanges.delete(this.saidChanges.values().next().value as string);
-            try {
-                await this.say(botId, () => this.client.sendMessage(this.botUserId(botId), roomId, { msgtype: 'm.notice', body: note.line }));
-            } catch (error: any) {
-                this.saidChanges.delete(key);
-                console.warn(`[MatrixDmBridge] Could not send a line in ${roomId}:`, error?.message ?? error);
-                return;
-            }
+            if (this.saidChanges.size > 1000) this.saidChanges.delete(this.saidChanges.keys().next().value as string);
         }
+        if (!(await sent)) return;
         // Still being given means Orbit has not heard: a report that failed is made again with the next message
         await this.deps.noteSaid?.(botId, userUuid, note.at);
     }

@@ -134,6 +134,21 @@ describe('a teammate and changed instructions', () => {
         expect(deps.noteSaid).toHaveBeenCalledWith(BOT, 'uuid-alice', note.at);
     });
 
+    it('keeps a line that could not be sent for the next message', async () => {
+        const client = makeClient();
+        const deps = makeDeps();
+        deps.checkAccess = vi.fn(async () => member(note));
+        deps.noteSaid = vi.fn(async () => undefined);
+        client.sendMessage.mockRejectedValueOnce(new Error('homeserver away'));
+        const bridge = new MatrixDmBridge(config, client as never, deps);
+        await bridge.onEvent(invite());
+        await bridge.onEvent(message('hi'));
+        expect(deps.noteSaid).not.toHaveBeenCalled();
+        await bridge.onEvent(message('again'));
+        expect(linesSent(client)).toHaveLength(2);
+        expect(deps.noteSaid).toHaveBeenCalledTimes(1);
+    });
+
     it('says nothing when nothing changed', async () => {
         const client = makeClient();
         const deps = makeDeps();
