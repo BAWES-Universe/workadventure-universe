@@ -59,6 +59,7 @@ const savedGallery: typeof en = {
     optInVisitNote:
         "Het voegt ook de naam van je makerpagina en je vastgezette item toe aan je visitekaartje in het spel, dat iedereen kan openen, ook gasten.",
     changed: "Iets hier is veranderd sinds je het bewaarde. Verwijder het en voeg het opnieuw toe.",
+    reviewAgain: "Dit is veranderd nadat je het bekeek. Bekijk het opnieuw.",
     full: "Deze verzameling is vol.",
     tooMany: "Je hebt al het maximale aantal verzamelingen.",
     versions: "Versie {saved} is bewaard. Versie {newer} is nieuwer.",

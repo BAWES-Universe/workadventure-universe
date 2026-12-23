@@ -59,6 +59,7 @@ const savedGallery: typeof en = {
     optInVisitNote:
         "게임 속 방문 카드에도 제작자 페이지 이름과 고정 항목이 추가되며, 게스트를 포함해 누구나 열 수 있습니다.",
     changed: "저장한 이후 항목이 변경되었습니다. 제거한 뒤 다시 추가하세요.",
+    reviewAgain: "검토한 후에 변경되었습니다. 다시 검토하세요.",
     full: "컬렉션이 가득 찼습니다.",
     tooMany: "만들 수 있는 컬렉션 수를 모두 사용했습니다.",
     versions: "버전 {saved}이(가) 저장되어 있습니다. 버전 {newer}이(가) 더 최신입니다.",

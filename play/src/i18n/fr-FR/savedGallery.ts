@@ -59,6 +59,7 @@ const savedGallery: typeof en = {
     optInVisitNote:
         "Cela ajoute aussi le nom de votre page de créateur et votre épingle à votre carte de visite dans le jeu, que tout le monde peut ouvrir, invités compris.",
     changed: "Un élément a changé depuis que vous l’avez enregistré. Retirez-le puis ajoutez-le à nouveau.",
+    reviewAgain: "Cet élément a changé après votre vérification. Vérifiez-le à nouveau.",
     full: "Cette collection est pleine.",
     tooMany: "Vous avez déjà le nombre maximal de collections.",
     versions: "La version {saved} est enregistrée. La version {newer} est plus récente.",
