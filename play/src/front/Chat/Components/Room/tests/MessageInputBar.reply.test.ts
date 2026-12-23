@@ -615,6 +615,26 @@ describe("a reply picked in one chat, when another chat is opened", () => {
         expect(drafts.get("!a-0")?.replyingToMessageId).toBeNull();
     });
 
+    it("keeps the reply of failed files with a new line left in the box", async () => {
+        const uploading = held<number[]>();
+        const room = chatA();
+        Object.assign(room, { sendFiles: () => uploading.promise });
+        const { box, target } = await openBox(room);
+        selectedChatMessageToReply.set(message("$one"));
+        await settle();
+        await attachAndSend(box, target);
+        uploading.resolve([1]);
+        await settle();
+        const field = target.querySelector<HTMLElement>('[data-testid="messageInput"]')!;
+        field.innerHTML = "a new line";
+        field.dispatchEvent(new Event("input"));
+        await settle();
+
+        closeBox(box);
+
+        expect(drafts.get("!a-0")).toMatchObject({ message: "a new line", replyingToMessageId: "$one" });
+    });
+
     it("still ends the reply with the files after a retry of them fails altogether", async () => {
         vi.spyOn(console, "error").mockImplementation(() => {});
         const room = chatA();
@@ -649,6 +669,24 @@ describe("a reply picked in one chat, when another chat is opened", () => {
         closeBox(box);
 
         expect(drafts.get("!a-0")?.message).toBe("new words");
+    });
+
+    it("keeps what was typed in the nearby chat before the uploader answered", async () => {
+        const nearby = nearbyChat(message("$near"));
+        closeBox((await openBox(nearby)).box);
+        const config = held<unknown>();
+        vi.stubGlobal("fetch", () => config.promise);
+        const { box, target } = await openBox(nearby);
+        const field = target.querySelector<HTMLElement>('[data-testid="messageInput"]')!;
+        field.innerHTML = "new words";
+        field.dispatchEvent(new Event("input"));
+        await settle();
+
+        config.resolve({ ok: true, json: () => Promise.resolve({ cdnConfigured: true }) });
+        await settle();
+        closeBox(box);
+
+        expect(composerDraftStore.load("proximity", 1)?.message).toBe("new words");
     });
 
     it("does not restore from a draft read that began before the sending box closed", async () => {

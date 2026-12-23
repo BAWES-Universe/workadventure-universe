@@ -806,11 +806,12 @@
         // A request made before this box existed: the subscription ran before the input did.
         focusOnRequest(get(chatComposerFocusRequestStore));
         checkedTextOnly = textOnly;
+        // Taken before anything is waited for: the field takes typing from the start
+        const typedBeforeRead = message;
         await checkUploads(textOnly);
         // The reply a draft names is over if something was sent since it was written: before this read, or during it
         const sentBeforeRead = sentSinceSaved.has(draftRoomId);
         const sendsBeforeRead = sends.get(draftRoomId);
-        const typedBeforeRead = message;
         const draft = !keepsDraft
             ? undefined
             : hasSpaceDrafts
@@ -821,7 +822,7 @@
             // A key is never kept as a draft: one saved by an earlier version is written over at once, not when the chat closes
             const draftHoldsAKey = keysHeldHere && looksLikeAKeyPastedWords(draft.message);
             if (draftHoldsAKey) forgetSavedDraft();
-            // Never over something typed while the draft was being read
+            // Never over something typed while the box was getting ready
             if (message === typedBeforeRead) {
                 message = isEmptyMessage(draft.message) || draftHoldsAKey ? "" : draft.message;
             }
@@ -879,13 +880,15 @@
         }
         // A reply still unshown is over once something was sent without it, also from the other box of this chat
         const stillHeld = get(selectedChatMessageToReply) !== null || sends.get(draftRoomId) === heldAtSends;
-        // A reply picked again for files left to send goes with them, and they go with this box
-        const goesWithFiles =
-            keptFilesReply?.touches === touches.get(draftRoomId) && files.some(({ id }) => keptFilesReply?.ids.has(id));
-        const savedReply = stillHeld && !goesWithFiles ? replyMessageId : null;
-        sentSinceSaved.delete(draftRoomId);
         // A key held in the box is never kept as a draft, on screen or on this device (game #2044)
         const draftText = keyHeld ? "" : message;
+        // A reply picked again for files left to send goes with them, and they go with this box, unless a line stays
+        const goesWithFiles =
+            isEmptyMessage(draftText) &&
+            keptFilesReply?.touches === touches.get(draftRoomId) &&
+            files.some(({ id }) => keptFilesReply?.ids.has(id));
+        const savedReply = stillHeld && !goesWithFiles ? replyMessageId : null;
+        sentSinceSaved.delete(draftRoomId);
         if (
             room instanceof ProximityChatRoom &&
             mountSessionId !== undefined &&
