@@ -2083,6 +2083,23 @@ export class BotApiService {
         return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/items`, {});
     }
 
+    /** What a visiting Brick's card adds: `{ description, tryFirst, work }`, while it visits a place you may see. */
+    async getBrickCard(brickId: string): Promise<unknown> {
+        return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/card`, {});
+    }
+
+    /** The owner's page "On its card": `{ tryFirst, work, pieces }`. */
+    async getBrickCardChoices(brickId: string): Promise<unknown> {
+        return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/card?edit=1`, {});
+    }
+
+    async saveBrickCard(brickId: string, card: { tryFirst: string | null; work: string[] }): Promise<unknown> {
+        return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/card`, {
+            method: "PUT",
+            body: JSON.stringify(card),
+        });
+    }
+
     /** Everything the person gave any of their Bricks (game #2002): `{ items }`, each with its `brickId` and `brickName`. */
     async getAllBrickItems(): Promise<unknown> {
         return await this.brickWrite("/api/bricks/items", {});

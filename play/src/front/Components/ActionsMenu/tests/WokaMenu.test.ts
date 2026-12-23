@@ -25,6 +25,15 @@ vi.mock("../../../Chat/Stores/FriendsStore", () => ({
 vi.mock("../../../Chat/Bots/BotStatusStore", () => ({ botStatusCache: { store: () => readable(undefined) } }));
 const botInfo = writable<{ loading: boolean; description?: string; emotions?: null }>({ loading: true });
 vi.mock("../../../external-modules/bots/botCardInfo", () => ({ botCardInfo: () => botInfo }));
+// A visiting Brick's card: what Orbit answers for it, and where its taps go
+const getBrickCard = vi.hoisted(() => vi.fn(() => Promise.resolve<unknown>(undefined)));
+const openDirectChatRoom = vi.hoisted(() => vi.fn(() => Promise.resolve({ id: "!dm:test" })));
+const openArtifactFromLink = vi.hoisted(() => vi.fn());
+const askComposerToType = vi.hoisted(() => vi.fn());
+vi.mock("../../../external-modules/bots/services/BotApiService", () => ({ botApiService: { getBrickCard } }));
+vi.mock("../../../Chat/Utils", () => ({ openDirectChatRoom }));
+vi.mock("../../../Artifacts/openArtifact", () => ({ openArtifactFromLink }));
+vi.mock("../../../Chat/Stores/ComposerWordsStore", () => ({ askComposerToType }));
 
 import { wokaMenuStore } from "../../../Stores/WokaMenuStore";
 import WokaMenu from "../WokaMenu.svelte";
@@ -229,5 +238,62 @@ describe("WokaMenu: a Brick that walks beside someone (#2005)", () => {
         expect(target.textContent).not.toContain("chat.brick.visitingWith");
         expect(target.querySelector('[data-testid="visitingBrickLine"]')).toBeNull();
         expect(target.textContent).toContain("chat.botStatus.online");
+    });
+});
+
+describe("WokaMenu: a visiting Brick's card", () => {
+    let target: HTMLElement;
+    let component: WokaMenu | undefined;
+
+    const byId = (testId: string) => target.querySelector<HTMLElement>(`[data-testid="${testId}"]`);
+
+    beforeEach(() => {
+        getBrickCard.mockReset();
+        openDirectChatRoom.mockClear();
+        openArtifactFromLink.mockClear();
+        askComposerToType.mockClear();
+        botInfo.set({ loading: false });
+        worldUsers.set(
+            new Map([
+                ["bot-brick", { uuid: "bot-brick", spaceUserId: "s1", tags: ["visiting:Omar"], reactiveUser: {} }],
+            ])
+        );
+        target = document.createElement("div");
+        document.body.appendChild(target);
+        component = new WokaMenu({ target });
+    });
+
+    afterEach(() => {
+        component?.$destroy();
+        wokaMenuStore.clear();
+        worldUsers.set(new Map());
+        target.remove();
+    });
+
+    const open = async () => {
+        wokaMenuStore.initialize("Nora", 7, "bot-brick", undefined);
+        await settle();
+    };
+
+    it("shows as before when nothing was picked", async () => {
+        getBrickCard.mockResolvedValue({ description: null, tryFirst: null, work: [] });
+        await open();
+        expect(byId("visitingBrickLine")).not.toBeNull();
+        expect(byId("cardTry")).toBeNull();
+        expect(byId("cardWork")).toBeNull();
+    });
+
+    it("shows its best work, and a tap opens it", async () => {
+        getBrickCard.mockResolvedValue({
+            description: "Makes music",
+            tryFirst: "Make a loop",
+            work: [{ id: "a1", title: "Night loop", kind: "app" }],
+        });
+        await open();
+        expect(target.textContent).toContain("Makes music");
+        // No Message button, so there is no chat to put the words in
+        expect(byId("cardTry")).toBeNull();
+        byId("cardWork")?.click();
+        expect(openArtifactFromLink).toHaveBeenCalledWith("a1", "Night loop");
     });
 });
