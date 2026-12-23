@@ -156,11 +156,11 @@ test.describe("Map editor interacting with object @oidc @nomobile", () => {
     const fileUrlA = (await areaFileResponse).url();
 
     // Check if the PDF file of the entity is accessible
-    const uploadFileE1 = request.post(fileUrlE);
+    const uploadFileE1 = request.get(fileUrlE);
     expect((await uploadFileE1).ok()).toBeTruthy();
 
     // Check if the PDF file of the area is accessible
-    const uploadFileA1 = request.post(fileUrlA);
+    const uploadFileA1 = request.get(fileUrlA);
     expect((await uploadFileA1).ok()).toBeTruthy();
 
     // The file's window floats over the right of the map, where the area's panel is: close it, as a person would, to
@@ -171,7 +171,7 @@ test.describe("Map editor interacting with object @oidc @nomobile", () => {
     await AreaEditor.deleteFile(page);
 
     // Check if the PDF file of the area is still accessible
-    const uploadedFileA2 = request.post(fileUrlA);
+    const uploadedFileA2 = request.get(fileUrlA);
     expect((await uploadedFileA2).ok()).toBeFalsy();
 
     await Menu.closeMapEditor(page);
@@ -185,7 +185,7 @@ test.describe("Map editor interacting with object @oidc @nomobile", () => {
     await page.keyboard.press("Delete");
 
     // The deletion travels through the pusher and the back to map-storage; the file is gone a moment later.
-    await expect.poll(async () => (await request.post(fileUrlE)).ok()).toBeFalsy();
+    await expect.poll(async () => (await request.get(fileUrlE)).ok()).toBeFalsy();
 
 
     await page.context().close();
