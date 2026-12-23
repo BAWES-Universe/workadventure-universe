@@ -1547,7 +1547,7 @@ export class VoiceCalls {
         if (charge) {
             if (this.groupGate) {
                 this.onGroupDrop?.('not_addressed');
-                if (this.likelyMissed(spaceName, personId, message.text)) {
+                if (this.likelyMissed(spaceName, personId, message.text ?? '')) {
                     this.listenReasons.set(callKey(spaceName, personId), 'not_addressed');
                     this.retell(spaceName, personId);
                 }
