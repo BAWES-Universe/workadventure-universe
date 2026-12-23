@@ -138,6 +138,7 @@ import { captureAiGeneration, captureAiTrace, flushPostHog } from './PostHogClie
 import { priceCall } from './pricing/costing';
 import { UsageLedger, priceMetadata, type TurnCost } from './pricing/ledger';
 import { buildRecentFilesLine, buildSystemPromptWithEnds, visitingRule } from './systemPrompt';
+import { answersShort } from './answerLength';
 import type { FileStore, MadeWith } from '../services/ChatFiles';
 import { cutOffWriteProblem, replyProblem, refusalReason } from './replyProblem';
 import { KeyFailureRuns } from './keyFailureRuns';
@@ -2321,6 +2322,8 @@ export class AIService {
                 // A direct message with a bot that lives in no room, a Brick (#1995)
                 noRoom: channel === 'dm' && !roomUrl,
                 brick: brickChat,
+                // The Brick's "Answer length": on the map what its running client holds, in a direct message what was last read for it
+                shortAnswers: botClient?.getFullConfig?.() ? answersShort(botClient.getFullConfig()?.behaviorConfig) : !!botId && this.shortAnswerBots.has(botId),
                 recentFiles: await recentFiles,
                 // A voice bot with others in the bubble tells, by its own judgement, when this person is done talking with it (#1670)
                 endFollowUp: channel === 'world' && !!spaceName && playerId !== undefined && !!botClient?.mayEndFollowUp?.(spaceName, playerId),
@@ -4973,6 +4976,14 @@ ${toolsOffClosing()}`;
      * another Brick and suggest one. Told by whoever reads the bot's settings before a reply (DmReplyService).
      */
     private helperBricks = new Set<string>();
+
+    /** The Bricks whose "Answer length" is Short, as last read with their settings before a direct message. */
+    private shortAnswerBots = new Set<string>();
+
+    noteAnswerLength(botId: string, behaviorConfig: unknown): void {
+        if (answersShort(behaviorConfig)) this.shortAnswerBots.add(botId);
+        else this.shortAnswerBots.delete(botId);
+    }
 
     noteBrick(botId: string, brick: { isDefault: boolean; deleted?: boolean; ownerId?: string; ownerUuid?: string } | undefined, name?: string): void {
         // Its name, for the words of what it may not do with an App ("Delete for good is off for Sam in Gmail.")

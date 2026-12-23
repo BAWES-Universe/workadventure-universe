@@ -266,6 +266,8 @@ export interface ChatMessage {
     brickMade?: MadeBrick[];
     /** The notes a Brick sent to the Universe team with this answer (mock "Brick reports inbox"): "Sent to the Universe team" under it. */
     brickReports?: BrickReport[];
+    /** A Brick tried to send a note to the Universe team and never heard back: the line under its answer says so. */
+    brickReportUnconfirmed?: boolean;
     /**
      * Set on the one message a Brick leaves when someone signs in with a chat they had with the Brick for guests
      * (#1997): the lines of that chat, which the chat draws as they were said, then the Brick's welcome.

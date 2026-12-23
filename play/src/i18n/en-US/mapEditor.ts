@@ -982,6 +982,12 @@ const mapEditor: BaseTranslation = {
                 say: {
                     title: "Personality",
                     none: "None yet",
+                    answerLength: "Answer length",
+                    answerShort: "Short",
+                    answerAny: "Any length",
+                    answerShortHint:
+                        "Answers in one to three short sentences, more when asked. Warnings and costs are never cut, and your words above win.",
+                    answerAnyHint: "As long as a chat message needs to be.",
                 },
                 voice: {
                     title: "Voice",

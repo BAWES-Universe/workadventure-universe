@@ -3262,6 +3262,27 @@ describe('MatrixDmBridge', () => {
             expect(deps.reply).not.toHaveBeenCalled();
         });
 
+        it('tells the hearing which languages they write in, and asks for an unclear note again without acting on it', async () => {
+            deps.noteLanguages = vi.fn(async () => ['ar']);
+            deps.noteHearing.hear.mockImplementation(async (_bot: string, _id: string, _clip: unknown, _sender: unknown, onStart?: () => void) => {
+                onStart?.();
+                return { ok: false, reason: 'unclear', language: 'cy' };
+            });
+            await bridge.onEvent(note);
+            expect(deps.noteLanguages).toHaveBeenCalledWith(BOT, expect.objectContaining({ uuid: 'uuid-alice', isGuest: false }));
+            expect(deps.noteHearing.hear.mock.calls[0][2]).toMatchObject({ expect: ['ar'] });
+            expect(transcripts().at(-1)['m.new_content']['universe.transcript']).toEqual({ v: 1, for: '$note1', state: 'failed', why: 'unclear' });
+            expect(client.sendMessage.mock.calls.map((call: any[]) => call[2]?.body)).toContain('ما سمعت المقطع زين. ممكن تعيده أو تكتبه؟');
+            expect(deps.reply).not.toHaveBeenCalled();
+        });
+
+        it('asks again for a note with no words in it, in English for someone who never typed Arabic', async () => {
+            deps.noteHearing.hear.mockResolvedValue({ ok: true, text: '  ', provider: 'soniox', timings: {} });
+            await bridge.onEvent(note);
+            expect(client.sendMessage.mock.calls.map((call: any[]) => call[2]?.body)).toContain("I didn't hear it well. Can you say it again or type it?");
+            expect(deps.reply).not.toHaveBeenCalled();
+        });
+
         it('shows no row for a note refused before it was heard, and says so under it', async () => {
             deps.noteHearing.hear.mockResolvedValue({ ok: false, reason: 'busy' });
             await bridge.onEvent(note);

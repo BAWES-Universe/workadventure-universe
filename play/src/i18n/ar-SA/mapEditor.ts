@@ -461,6 +461,14 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
         },
         bots: {
             page: {
+                say: {
+                    answerLength: "طول الإجابة",
+                    answerShort: "قصيرة",
+                    answerAny: "بأي طول",
+                    answerShortHint:
+                        "يجاوب بجملة إلى ثلاث جمل قصيرة، ويزيد إذا طلبوا. ما يحذف التحذيرات ولا التكاليف، وكلامك فوق هو الأول.",
+                    answerAnyHint: "بطول رسالة الدردشة المعتادة.",
+                },
                 voice: {
                     title: "الصوت",
                     offDoor: "متوقف · امنح {bot} صوتًا",

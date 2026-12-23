@@ -33,6 +33,7 @@ import { artifactIdOfCard } from '../ai/ArtifactReferences';
 import { audioFileNameFor } from '../utils/audioFileName';
 import { STEPS_KEY, type StepsField } from '../ai/ToolSteps';
 import { tidyTranscript } from '../voice/NoteHearing';
+import { askAgainLine } from '../voice/NoteWords';
 import type { NoteHearingService } from '../voice/NoteHearingWiring';
 import { ANSWER_EVENT, parseTap, type ParsedTap } from '../mcp/ApprovalCard';
 import { toolSignInContent } from '../mcp/ToolSignInCard';
@@ -123,6 +124,8 @@ export function newJobOfferOf(value: unknown): { title: string } | null {
  * Universe team" under the answer, with what was sent and Take it back. Each carries the key that takes it back, so anyone in the chat can.
  */
 export const BRICK_REPORTS_KEY = 'universe.brick_reports';
+/** On the words of a Brick's answer: a note it tried to send may not have gone. The game says so under the answer; never "Sent". */
+export const BRICK_REPORT_UNCONFIRMED_KEY = 'universe.brick_report_unconfirmed';
 export const APP_OFFER_KEY = 'universe.app_offer';
 /**
  * The event the game sends once the person connected an App from that card and the Brick may use it: `{ app, name }`. The
@@ -283,6 +286,8 @@ export interface MatrixDmBridgeDeps {
     uploadAttachment?(data: Buffer, mimeType: string, filename: string): Promise<string | null>;
     /** Hearing for voice notes (#1979 follow-up): without it a note reaches the bot as the audio file it always was. */
     noteHearing?: Pick<NoteHearingService, 'hear' | 'canHear' | 'limits'>;
+    /** The languages this person writes to this bot in, for hearing their voice notes. Without it a note is heard among all languages. */
+    noteLanguages?(botId: string, person: { matrixUserId: string; uuid: string; isGuest: boolean }): Promise<string[]>;
     /** One short in-character "not now" from a resting bot, or '' to leave only the plain note. */
     restingLine?(config: BotConfiguration, text: string, asker?: string): Promise<string>;
     /** The bot's Woka as a PNG for its chat picture, or null when it has none. Without it bots keep no picture. */
@@ -2835,7 +2840,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
         }
         if (read.note && this.deps.noteHearing) {
             // A voice note is heard once, here: the bot answers the words, and the note shows what was heard (or that it could not be)
-            const heard = await this.hearNote(botUserId, botId, event, read.note, { userId: user.uuid, isGuest: user.isGuest });
+            const expect = await this.deps.noteLanguages?.(botId, { matrixUserId: event.sender, uuid: user.uuid, isGuest: user.isGuest }).catch(() => undefined);
+            const heard = await this.hearNote(botUserId, botId, event, { ...read.note, ...(expect?.length ? { expect } : {}) }, { userId: user.uuid, isGuest: user.isGuest });
             if (heard === 'unheard') return;
             // Words heard in a note are screened like typed ones: never shown, remembered or given to the model
             if (heard === HEARD_A_KEY) {
@@ -3071,7 +3077,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
             // person's draft words. Then the notes go without them and are not confirmed, so Orbit withdraws them. The pictures event that follows
             // carries only picture references, never a word or a note field
             const reportsHere = reports.length > 0 && this.stillTheirs(event.room_id, botUserId, person.matrixUserId) ? reports : [];
-            const reportField = reportsHere.length > 0 ? { [BRICK_REPORTS_KEY]: reportsHere } : {};
+            const unconfirmed = !!reply.bricks?.some((note) => note.kind === 'report_unconfirmed');
+            const reportField = { ...(reportsHere.length > 0 ? { [BRICK_REPORTS_KEY]: reportsHere } : {}), ...(unconfirmed ? { [BRICK_REPORT_UNCONFIRMED_KEY]: true } : {}) };
             if (reply.roomLink && reply.text) {
                 // A reply that names the bot's room carries it, so the game shows a card to go there.
                 wordsEvent = await out.sendMessage(botUserId, event.room_id, {
@@ -3088,7 +3095,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 // The Bricks this reply made: the game shows a line for each, one tap from its chat (#1996)
                 const made = reply.bricks.flatMap((note) => (note.kind === 'made' ? [{ id: note.id, name: note.name, line: note.line, look: note.look, made: note.made }] : []));
                 wordsEvent = await out.sendMessage(botUserId, event.room_id, { msgtype: 'm.text', body: reply.text, [BRICK_MADE_KEY]: made, ...cardsField, ...reportField });
-            } else if (reply.text && (reportsHere.length > 0 || cardsField[REPLY_BLOCKS_FIELD])) {
+            } else if (reply.text && (reportsHere.length > 0 || unconfirmed || cardsField[REPLY_BLOCKS_FIELD])) {
                 wordsEvent = await out.sendMessage(botUserId, event.room_id, { msgtype: 'm.text', body: reply.text, ...cardsField, ...reportField });
             } else if (reply.text) {
                 wordsEvent = await out.sendText(botUserId, event.room_id, reply.text);
@@ -4232,7 +4239,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
         botUserId: string,
         botId: string,
         event: MatrixEvent,
-        note: { data: Buffer; filename: string; seconds?: number },
+        note: { data: Buffer; filename: string; seconds?: number; expect?: string[] },
         sender: { userId?: string; isGuest?: boolean }
     ): Promise<string> {
         const hearing = this.deps.noteHearing;
@@ -4240,9 +4247,10 @@ export class MatrixDmBridge implements MatrixEventHandler {
         if (!hearing || !(await hearing.canHear(botId))) return '';
         const roomId = event.room_id;
         let shownId: string | undefined;
-        const show = async (state: 'listening' | 'heard' | 'failed', words?: string): Promise<void> => {
-            const field = { v: 1, for: event.event_id, state, ...(words ? { text: words } : {}) };
-            const content = { msgtype: 'm.notice', body: words || (state === 'failed' ? 'Could not listen to this voice note.' : 'Listening…'), [TRANSCRIPT_KEY]: field };
+        const show = async (state: 'listening' | 'heard' | 'failed', words?: string, why?: 'unclear'): Promise<void> => {
+            const field = { v: 1, for: event.event_id, state, ...(words ? { text: words } : {}), ...(why ? { why } : {}) };
+            const said = why ? 'Not heard well.' : state === 'failed' ? 'Could not listen to this voice note.' : 'Listening…';
+            const content = { msgtype: 'm.notice', body: words || said, [TRANSCRIPT_KEY]: field };
             try {
                 if (!shownId) {
                     shownId = await this.say(botId, () => this.client.sendMessage(botUserId, roomId, content));
@@ -4267,22 +4275,31 @@ export class MatrixDmBridge implements MatrixEventHandler {
         const heard = await hearing.hear(
             botId,
             event.event_id,
-            { bytes: note.data, filename: note.filename, ...(note.seconds !== undefined ? { seconds: note.seconds } : {}) },
+            { bytes: note.data, filename: note.filename, ...(note.seconds !== undefined ? { seconds: note.seconds } : {}), ...(note.expect ? { expect: note.expect } : {}) },
             sender,
             () => {
                 listening ??= show('listening');
             }
         );
         await listening;
+        // Not heard well: said under the note, and the bot asks for it again. Nothing is done with a guess, and no model is asked
+        const askAgain = async (heardAs?: string): Promise<'unheard'> => {
+            await show('failed', undefined, 'unclear');
+            try {
+                await this.say(botId, () => this.client.sendMessage(botUserId, roomId, { msgtype: 'm.text', body: askAgainLine(note.expect ?? [], heardAs) }));
+            } catch (error: any) {
+                console.warn(`[MatrixDmBridge] Could not ask for a voice note again in ${roomId}:`, error?.message ?? error);
+            }
+            return 'unheard';
+        };
+        if ('reason' in heard && heard.reason === 'unclear') return askAgain(heard.language);
         // The person's replies are used up: nothing was heard, and the reply path shows the usual limit card for the note
         // Not the same as reason 'allowance' (the person's listening minutes, or the hearing provider's own limit, were used up): that one means the note could not be heard, so it shows as a failed transcript below, on purpose.
         if ('reason' in heard && heard.reason === 'reply-limit') return '';
         if (heard.ok) {
             const words = tidyTranscript(heard.text, hearing.limits.maxChars);
-            if (!words) {
-                await show('failed');
-                return 'unheard';
-            }
+            // Heard, with no words in it
+            if (!words) return askAgain();
             // A key read out loud is held back like a typed one: the transcript row is not shown with it, and the bot never gets it.
             // The whole transcript is read, before it is cut to fit: a key past the cut (or across it) must not slip by.
             if (holdsAKey(heard.text)) {

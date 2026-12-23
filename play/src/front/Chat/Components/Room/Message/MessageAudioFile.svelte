@@ -275,6 +275,10 @@
                     <span class="transcript-dots" aria-hidden="true"><i /><i /><i /></span>
                     {$LL.chat.voiceNote.listening()}
                 </div>
+            {:else if transcript.state === "failed" && transcript.unclear}
+                <div class="transcript-text" dir="auto" data-testid="voiceTranscriptUnclear">
+                    {$LL.chat.voiceNote.notClear()}
+                </div>
             {:else if transcript.state === "failed"}
                 <div class="transcript-status" data-testid="voiceTranscriptFailed">
                     <IconAlertTriangle font-size="14" />

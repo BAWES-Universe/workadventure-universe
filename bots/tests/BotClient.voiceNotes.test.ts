@@ -192,6 +192,23 @@ describe('BotClient: a voice note in nearby chat', () => {
         ]);
     });
 
+    it('asks for a note it did not hear well again, in the language they write in, and does nothing with it', async () => {
+        const t = setup();
+        (t.memory as Record<string, unknown>).getMemory = vi.fn(() => ({ conversationHistory: [{ sender: 'person', message: 'ذكرني بالمطعم باچر' }] }));
+        hearing.hear.mockImplementation(async (_bot: string, _id: string, _clip: unknown, _sender: unknown, onStart?: () => void) => {
+            onStart?.();
+            return { ok: false, reason: 'unclear', language: 'cy' };
+        });
+        await t.receive(joined(KHALID));
+        await t.receive(noteFrom(KHALID));
+
+        expect(hearing.hear.mock.calls[0][2]).toMatchObject({ expect: ['ar'] });
+        expect(t.transcripts().at(-1)).toMatchObject({ state: 'failed', text: 'unclear' });
+        expect(t.said.mock.calls.map((call) => call[1])).toEqual(['ما سمعت المقطع زين. ممكن تعيده أو تكتبه؟']);
+        expect(t.onChatMessage).not.toHaveBeenCalled();
+        expect(t.ai.generateBotResponseStream).not.toHaveBeenCalled();
+    });
+
     it('is never fetched in a group when nothing says it is for the bot, even inside the follow-up window', async () => {
         const t = setup();
         await t.receive(joined(KHALID));

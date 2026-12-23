@@ -12,6 +12,7 @@
 import { hideSecrets } from './hideSecretsInChat';
 import type { GitHubAccessCard } from '../mcp/GitHubAccessCard';
 import { BaseBehavior } from '../behaviors/BaseBehavior';
+import { typedLanguages } from '../voice/NoteWords';
 import { BotClient } from '../client/BotClient';
 import { parseEmotionsFromResponse, appendStreamedChunk } from '../ai/EmotionParser';
 import { cardTextsOf, wholeReplyOf, cardsForReply, shieldCards, type PendingCards, type ReplyCardsToSend } from '../ai/ReplyCards';
@@ -401,6 +402,17 @@ export class DmReplyService extends BaseBehavior {
     }
 
     /** A stable negative player id per Matrix user. Map players have positive ids and tests use 999999. */
+    /** The languages a person writes to this bot in, from what it remembers of their chat: what their voice notes are expected in. */
+    async typedLanguagesFor(botId: string, person: { matrixUserId: string; uuid: string; isGuest: boolean }): Promise<string[]> {
+        const memory = this.conversationMemory;
+        if (!memory) return [];
+        await this.ensureMemoriesLoaded(botId);
+        const playerId = this.playerIdFor(person.matrixUserId);
+        const withUuid = memory as unknown as { setUserUuid?: (b: string, p: number, u: string, l: boolean) => void };
+        withUuid.setUserUuid?.(botId, playerId, person.uuid, !person.isGuest);
+        return typedLanguages(memory.getMemory(botId, playerId)?.conversationHistory ?? []);
+    }
+
     playerIdFor(matrixUserId: string): number {
         let id = this.playerIds.get(matrixUserId);
         if (id === undefined) id = this.nextPlayerId--;
@@ -516,6 +528,7 @@ export class DmReplyService extends BaseBehavior {
         if (config.brick?.deleted) return null;
         // A person's own first Brick can make Bricks and suggest one (#1996)
         this.aiService.noteBrick?.(botId, config.brick, config.name);
+        this.aiService.noteAnswerLength?.(botId, config.behaviorConfig);
         const chatInstructions = instructionsFor(config);
         const playerId = this.playerIdFor(person.matrixUserId);
         const memory = this.conversationMemory;

@@ -533,7 +533,8 @@ describe('The send_to_universe_team tool', () => {
         const result = await runReportTool(args, lost);
         expect(result).toMatchObject({ sent: false, uncertain: true });
         expect(String(result.note)).toContain('never say it was sent');
-        expect(lost.notes).toEqual([]);
+        // No "Sent" line and no number; the line under the answer says it could not be confirmed, once
+        expect(lost.notes).toEqual([{ kind: 'report_unconfirmed' }]);
     });
 
     it('sends one note per problem and at most two in a reply', async () => {

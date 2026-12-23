@@ -4,7 +4,7 @@
  * before; with an Orbit that can't be asked or has only some of the parts, nothing is heard. Never broader than Orbit says.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { buildNoteHearing } from '../voice/NoteHearingWiring';
+import { buildNoteHearing, noteLimits } from '../voice/NoteHearingWiring';
 
 // The length of a clip is measured with ffmpeg, which is not what is tested here: a clip always measures as three seconds
 vi.mock('../voice/NoteLength', () => ({
@@ -80,5 +80,13 @@ describe('every bot hears voice notes', () => {
         expect(source).toHaveBeenCalledWith('bot-1');
         expect(admin.reserveVoiceNote).toHaveBeenCalledTimes(1);
         expect(admin.reserveVoiceNote.mock.calls[0][0]).toMatchObject({ scope: 'bot', botId: 'bot-1', userId: 'u', isGuest: true, seconds: 3, source: 'own-key' });
+    });
+});
+
+describe('the unclear threshold, a server setting', () => {
+    it('starts at the cited default, takes any value below zero, and ignores the rest', () => {
+        expect(noteLimits({} as NodeJS.ProcessEnv).unclearBelow).toBe(-1);
+        expect(noteLimits({ VOICE_NOTE_UNCLEAR_LOGPROB: '-0.6' } as NodeJS.ProcessEnv).unclearBelow).toBe(-0.6);
+        for (const value of ['0', '2', 'none', '']) expect(noteLimits({ VOICE_NOTE_UNCLEAR_LOGPROB: value } as NodeJS.ProcessEnv).unclearBelow).toBe(-1);
     });
 });

@@ -262,6 +262,23 @@ describe('a note for a bot', () => {
         expect(hearer.hear).not.toHaveBeenCalled();
     });
 
+    it('never keeps words it was too unsure of as heard: the hearing is closed, counted, and let go', async () => {
+        const order: string[] = [];
+        orbit.recordVoiceNote.mockImplementation(async (_id: string, event: TurnEvent) => void (events.push(event), order.push(event.event)));
+        orbit.addVoiceNoteCleanup.mockImplementation(async (job: { kind: string }) => void order.push(`cleanup ${job.kind}`));
+        hearer.hear.mockImplementationOnce(async (_settings, clip, hooks) => {
+            expect((clip as { expect?: string[] }).expect).toEqual(['ar']);
+            await hooks?.onSubmitted?.({ file: 'f-3', transcription: 't-3' });
+            await hooks?.cleanup?.({ file: 'f-3', transcription: 't-3' });
+            return { text: 'bore da', seconds: 3, uploadMs: 1, waitMs: 1, logProbability: -2.5, language: 'cy' };
+        });
+        const heard = await turns({ unclearBelow: -1 }).hear('bot-1', 'event-u', { bytes: new Uint8Array([1]), expect: ['ar'] }, SENDER);
+        expect(heard).toEqual({ ok: false, reason: 'unclear', language: 'cy' });
+        expect(order).toEqual(['submitted', 'hearing-failed', 'cleanup transcription', 'cleanup file']);
+        expect(events.at(-1)).toMatchObject({ event: 'hearing-failed', charged: 'yes' });
+        expect(JSON.stringify(events)).not.toContain('bore da');
+    });
+
     it('looks a lost hearing up by its provider ids instead of sending the note again', async () => {
         orbit.leaseVoiceNote.mockResolvedValue({ granted: true, generation: 2, leaseUntil: 'later', hearing: UNIVERSE_AI, reconcile: { transcription: 't-9' } });
         expect(await turns().hear('bot-1', 'e-1', { bytes: new Uint8Array([1]) }, SENDER)).toMatchObject({ ok: true, text: 'found again' });

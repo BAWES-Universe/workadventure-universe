@@ -388,7 +388,11 @@ async function sendNew(report: BrickReportSend, context: ReportToolContext): Pro
             console.warn('[ReportTools] Could not send a note to the Universe team:', error instanceof Error ? error.message : error);
         }
     }
-    if (!outcome) return { sent: false, uncertain: true, note: NOT_CONFIRMED };
+    if (!outcome) {
+        // Universe's own line under the answer, whatever the model writes: one however many notes of this reply were not confirmed
+        if (!context.notes?.some((note) => note.kind === 'report_unconfirmed')) context.notes?.push({ kind: 'report_unconfirmed' });
+        return { sent: false, uncertain: true, note: NOT_CONFIRMED };
+    }
     if (outcome.sent === false) {
         if (outcome.reason === 'limit') return { sent: false, note: 'You sent enough notes today. Do not say it was sent; carry on helping.' };
         if (outcome.reason === 'refused') return { sent: false, note: 'The note could not be sent. Do not send it again in this reply and do not say it was sent; carry on helping.' };
