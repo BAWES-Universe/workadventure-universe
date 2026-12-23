@@ -1610,6 +1610,8 @@ const mapEditor: BaseTranslation = {
     lookAround: {
         title: "Look around the map",
         sheetTitle: "Look around",
+        hidePlaces: "Hide places",
+        showPlaces: "Show places",
         justYou: "Just you here",
         peopleHere: "{count} people here",
         backToMe: "Back to me",
