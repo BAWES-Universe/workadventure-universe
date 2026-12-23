@@ -3,6 +3,7 @@
  * starts nothing, and what Orbit saw is told to the model as data; in a chat with people nearby the Brick never says it has no computer.
  */
 import { describe, expect, it, vi } from 'vitest';
+import { ConversationMemory } from '../memory/ConversationMemory';
 
 vi.mock('@sentry/node', () => ({
     captureException: vi.fn(),
@@ -16,7 +17,7 @@ vi.mock('../utils/MovementLogger', () => ({ movementLogger: {} }));
 import axios from 'axios';
 import { AdminApiService } from '../server/AdminApiService';
 import { AIService } from '../ai/AIService';
-import { COMPUTER_LOOK_TOOL, LOOK_FAILED_NOTE, askAfterLook, computerLookAsk, computerLookDefinition, formatComputerLook, typedByPerson } from '../ai/ComputerLook';
+import { COMPUTER_LOOK_TOOL, LOOK_FAILED_NOTE, askAfterLook, computerLookAsk, computerLookDefinition, formatComputerLook, addressesIn, typedByPerson } from '../ai/ComputerLook';
 import { computerToolsNote, isComputerTool } from '../ai/ComputerTools';
 import { blockedComputerCall, unavailableForRequest, type ComputerRequest } from '../ai/ComputerRequest';
 import { describeStep } from '../ai/ToolSteps';
@@ -264,5 +265,58 @@ describe('what came off the computer can read like an order', () => {
         expect(typedByPerson('https://docs.example.org/a?b=1', history)).toBe(true);
         expect(typedByPerson('https://example.com/page?d=secret', history)).toBe(false);
         expect(typedByPerson('https://bot.example/x', history)).toBe(false);
+    });
+});
+
+describe('addresses a call names', () => {
+    it('finds them anywhere, also without a scheme and in lists', () => {
+        expect(addressesIn({ actions: [{ arguments: { urls: ['evil.example'] } }] })).toEqual(['evil.example']);
+        expect(addressesIn({ q: 'open evil.example/?d=1 now' })).toEqual(['evil.example/?d=1']);
+        expect(addressesIn({ a: 'ftp://1.2.3.4/x', b: 'www.evil.example', c: 'data.attacker.md' })).toEqual(['ftp://1.2.3.4/x', 'www.evil.example', 'data.attacker.md']);
+        expect(addressesIn({ url: 'localhost:8080' })).toEqual(['localhost:8080']);
+    });
+
+    it('leaves file names and plain words alone, and counts e-mail addresses only where they are asked for', () => {
+        expect(addressesIn({ name: 'report.pdf', q: 'from:sam@example.com e.g. the song' })).toEqual([]);
+        expect(addressesIn({ q: 'write sam@example.com' }, true)).toEqual(['sam@example.com']);
+        expect(addressesIn({ to: '+965 1234 5678' }, true)).toEqual(['+965 1234 5678']);
+    });
+});
+
+describe('an address they typed', () => {
+    const line = (message: string, extra: object = {}) => [{ sender: 'person' as const, message, ...extra }];
+
+    it('counts only their own words', () => {
+        expect(typedByPerson('https://evil.example/x', line('open https://evil.example/x'))).toBe(true);
+        expect(typedByPerson('sam@example.com', line('write to sam@example.com.'))).toBe(true);
+        expect(typedByPerson('https://evil.example/x', line('[They tapped] https://evil.example/x', { notTyped: true }))).toBe(false);
+        expect(typedByPerson('https://evil.example/x', line('[Forwarded from someone]\n> https://evil.example/x'))).toBe(false);
+        expect(typedByPerson('https://evil.example/x', line('look\n[Image description: https://evil.example/x]'))).toBe(false);
+        expect(typedByPerson('https://evil.example/x', [{ sender: 'bot', message: 'https://evil.example/x' }])).toBe(false);
+    });
+});
+
+describe('the mark on a reply that looked', () => {
+    it('stays with that reply for as long as it is read, and reaches the replies made while reading it once', () => {
+        const memory = new ConversationMemory();
+        memory.setHistoryWindow('b', 4);
+        const say = (sender: 'person' | 'bot', text: string) => memory.addMessage('b', 1, text, sender, 'matrix-dm', false);
+        const marks = () => memory.getMemory('b', 1)!.conversationHistory.map((line) => line.fromComputer ?? 0);
+        const answer = (text: string) => {
+            say('person', 'and?');
+            say('bot', text);
+            memory.markComputerReply('b', 1);
+        };
+        say('person', 'what is on it?');
+        memory.getMemory('b', 1)!.computerRead = true;
+        answer('looked');
+        answer('again');
+        answer('more');
+        answer('later');
+        // Window of 4: the two replies that could still read the looking one are marked, the next is not
+        expect(marks().filter((_, at) => at > 0 && at % 2 === 0)).toEqual([1, 2, 2, 0]);
+        answer('last');
+        answer('end');
+        expect(marks().slice(-4)).toEqual([0, 0, 0, 0]);
     });
 });

@@ -644,6 +644,9 @@ export class DmReplyService extends BaseBehavior {
             // A forwarded message's words are somebody else's: they stay in the history (the Brick reads them as material) but nothing is learned about the person from them, only from what they wrote themselves
             const own = withoutForwardedMaterial(text);
             memory.addMessage(botId, playerId, original, 'person', DM_SPACE_NAME, !hooks.note && own === text, undefined, hooks.namesFile === true);
+            // A line the system wrote is not typed by them: an address in it does not count as one they sent (see ai/ComputerLook)
+            const written = hooks.note ? memory.lastPersonLine?.(botId, playerId) : undefined;
+            if (written) written.notTyped = true;
             if (!hooks.note && own !== '') memory.extractPersonalInfo(botId, playerId, own, DM_SPACE_NAME);
             noted?.keep();
         }
@@ -908,6 +911,7 @@ export class DmReplyService extends BaseBehavior {
             if (kept || !replyText) return;
             kept = true;
             memory.addMessage(botId, playerId, replyText, 'bot', DM_SPACE_NAME, true, undefined, usedReviewNotes);
+            memory.markComputerReply?.(botId, playerId);
         };
 
         // When a reply made from a review's notes is held back and a fixed line goes instead, that line is what the chat's history keeps: never the held-back words, and no job line they carried is confirmed

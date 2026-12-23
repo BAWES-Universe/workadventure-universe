@@ -188,7 +188,7 @@ import { CANCEL_JOB_TOOL, COMPUTER_JOBS_TOOL, JOB_FIRST_TOOL, PAUSE_JOB_TOOL, RE
 import { acceptedOfferArgs, askBeforeNewJob, blockedComputerCall, computerRequest, NEW_JOB_ASK_NOTE, NEW_JOB_CARD_NOTE, newJobAskSaid, settleCarryOn, READ_ONLY_NOTE, unavailableForRequest, type ComputerRequest } from './ComputerRequest';
 import { asksToTryAgain, offersTryAgain, tryAgainNote, type RetryJob } from './ComputerTryAgain';
 import { NO_COMPUTER_NOTE, computerJobsNote, type ComputerJobsNow } from './ComputerJobsNow';
-import { AFTER_LOOK_ALSO_RUNS, AFTER_LOOK_NOTE, AFTER_LOOK_WEB_NOTE, COMPUTER_LOOK_TOOL, LOOK_FAILED_NOTE, NEARBY_COMPUTER_NOTE, askAfterLook, computerLookAsk, computerLookDefinition, formatComputerLook, typedByPerson } from './ComputerLook';
+import { AFTER_LOOK_ADDRESS_NOTE, AFTER_LOOK_ALSO_RUNS, AFTER_LOOK_LATER_NOTE, AFTER_LOOK_NOTE, AFTER_LOOK_REACHES, AFTER_LOOK_WEB_NOTE, COMPUTER_LOOK_TOOL, LOOK_FAILED_NOTE, NEARBY_COMPUTER_NOTE, addressesIn, askAfterLook, computerLookAsk, computerLookDefinition, formatComputerLook, typedByPerson } from './ComputerLook';
 import { COMPUTER_TOOL, ConfirmationQueue, computerToolDefinitions, computerToolsNote, forgetSettledStarts, isComputerTool, reviewAppSteps, runComputerTool, withReviewNote, type AppStepReview } from './ComputerTools';
 import { pretendRunnerOn, runPretendJob } from './ComputerPretendRunner';
 import { OFFER_FILE_TOOL, offerFileToolDefinition, runOfferFileTool } from './ComputerFileJob';
@@ -2921,7 +2921,7 @@ export class AIService {
                         // The Apps a review said the computer could do better for the rest: a use_computer that names one is Orbit's to weigh
                         const reviewedApps = new Set<string>();
                         // What may run once the computer has been looked at: in this reply, or in an earlier one still in view
-                        const look: LookGuard = { read: false, before: this.lookedBefore(botId, playerId, channel) };
+                        const look: LookGuard = { read: false, before: this.lookedBefore(botId, playerId) };
                         // Notes to the Universe team in this reply: the steps it ran (what they were and how they ended, never what they gave back),
                         // and the chat's message it answers, which with what a note is about is the note's reference (sent again, the same note)
                         const reportTurn: ReportTurn = newReportTurn(channel === 'dm' && botId && playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId)?.dmEventId : undefined);
@@ -2982,7 +2982,7 @@ export class AIService {
                             if (toolResults.some((tr) => tr.name === COMPUTER_LOOK_TOOL && (tr.result as { mine?: unknown })?.mine === true)) {
                                 look.read = true;
                                 const seen = botId && playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId) : undefined;
-                                if (seen) seen.computerLookAt = Date.now();
+                                if (seen) seen.computerRead = true;
                             }
                             // Which answers are data a tool read (never attached as files, unless an App action that makes files): decided from our own settings
                             for (const tr of toolResults) if (readsData(tr.name, toolServerMap)) (tr as { readsData?: boolean }).readsData = true;
@@ -6159,12 +6159,18 @@ ${toolsOffClosing()}`;
         return true;
     }
 
-    /** Whether an earlier reply that looked at the computer is still among the messages this reply reads. */
-    private lookedBefore(botId: string | undefined, playerId: number | undefined, channel: 'world' | 'dm'): boolean {
-        if (channel !== 'dm' || !botId || playerId === undefined) return false;
+    /** Whether a reply that looked at the computer is still among the messages this reply reads, or looked and has not been kept yet. */
+    private lookedBefore(botId: string | undefined, playerId: number | undefined): boolean {
+        if (!botId || playerId === undefined) return false;
         const memory = this.conversationMemory?.getMemory(botId, playerId);
-        const at = memory?.computerLookAt;
-        return !!at && (this.recentHistoryOf(memory, botId) ?? []).some((line) => line.timestamp <= at);
+        return !!memory?.computerRead || (this.recentHistoryOf(memory, botId) ?? []).some((line) => !!line.fromComputer);
+    }
+
+    /** Whether a call names a web address (with `recipients`, also an e-mail address or a recipient) the person did not type in a message still in view. */
+    private namesUntyped(args: unknown, botId: string | undefined, playerId: number | undefined, recipients: boolean): boolean {
+        const memory = botId && playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId) : undefined;
+        const typed = (botId ? this.recentHistoryOf(memory, botId) : undefined) ?? [];
+        return addressesIn(args, recipients).some((address) => !typedByPerson(address, typed));
     }
 
     /**
@@ -6180,19 +6186,26 @@ ${toolsOffClosing()}`;
         computerTurn: ComputerRequest | undefined
     ): string | undefined {
         if (!look.read && !look.before) return undefined;
+        const name = toolCall.name;
         const memory = botId && playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId) : undefined;
         const args = (): Record<string, unknown> => (typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : (toolCall.arguments as Record<string, unknown>)) ?? {};
-        if (toolCall.name === READ_WEB_PAGE_TOOL) {
+        if (name === READ_WEB_PAGE_TOOL) {
             const url = this.toolArgString(args().url);
             return url && botId && !typedByPerson(url, this.recentHistoryOf(memory, botId) ?? []) ? AFTER_LOOK_WEB_NOTE : undefined;
         }
-        if (!look.read || toolCall.name === COMPUTER_LOOK_TOOL || AFTER_LOOK_ALSO_RUNS.includes(toolCall.name)) return undefined;
-        const name = toolCall.name;
+        if (name === COMPUTER_LOOK_TOOL || AFTER_LOOK_ALSO_RUNS.includes(name)) return undefined;
         const builtIn = isArtifactTool(name) || isFileTool(name) || isComputerTool(name) || isBrickTool(name) || isMemoryTool(name) || isAppTool(name) || isKeyTool(name);
         if (toolServerMap?.has(name) && !builtIn) return undefined;
-        if (toolCall.name === COMPUTER_TOOL && memory) {
+        const later = !look.read;
+        // In later replies the Brick's own tools run as before, except toward an address the person never typed: Instant Apps, and what acts later or elsewhere
+        if (later && name !== COMPUTER_TOOL) {
+            const reaches = (isInstantTool(name) && !toolServerMap?.has(name)) || AFTER_LOOK_REACHES.includes(name);
+            return reaches && this.namesUntyped(args(), botId, playerId, true) ? AFTER_LOOK_ADDRESS_NOTE : undefined;
+        }
+        if (name === COMPUTER_TOOL && memory) {
             // A task they already said yes to starts as it was shown to them. Anything else goes on the card: they read the title and tap
             if (computerTurn?.offer || memory.newJobAsked) return undefined;
+            if (later && !this.namesUntyped(args(), botId, playerId, true)) return undefined;
             const job = args().job;
             const title = typeof job === 'string' ? job.replace(/\s+/g, ' ').trim().slice(0, 120) : '';
             if (title) {
@@ -6200,6 +6213,7 @@ ${toolsOffClosing()}`;
                 memory.newJobAskedLine ??= '';
                 return NEW_JOB_CARD_NOTE;
             }
+            if (later) return AFTER_LOOK_ADDRESS_NOTE;
         }
         return AFTER_LOOK_NOTE;
     }
@@ -6795,6 +6809,10 @@ ${toolsOffClosing()}`;
                             : toolCall.arguments || {};
                         // A search or a schemas request on a Brick with several Apps is asked of every App that allows it, and the answers are one
                         // (each App's link only knows its own actions: Calendar's are never found by asking Gmail's link)
+                        if ((look.read || look.before) && shareable && this.namesUntyped(parsedArgs, botId, playerId, false) && isJoinedLookup(toolCall.name)) {
+                            result = { success: false, outcome: 'not_sent', note: AFTER_LOOK_ADDRESS_NOTE };
+                            break;
+                        }
                         if (shareable && botId && !forOthers && shareable.otherApps?.length && isJoinedLookup(toolCall.name)) {
                             result = await this.runJoinedLookup({ botId, callId: toolCall.id, toolName: toolCall.name, entry: shareable, args: parsedArgs, playerId, playerUuid, botClient, spaceName, abortSignal, toolTimeoutSeconds });
                             break;
@@ -6813,7 +6831,10 @@ ${toolsOffClosing()}`;
                                 if (split.kind === 'parts' && (look.read || look.before)) {
                                     split = {
                                         kind: 'parts',
-                                        parts: split.parts.map((part) => ({ ...part, decision: askAfterLook(part.decision) ?? { kind: 'refuse' as const, why: 'off' as const, line: AFTER_LOOK_NOTE } })),
+                                        parts: split.parts.map((part) => ({
+                                            ...part,
+                                            decision: askAfterLook(part.decision, this.namesUntyped(part.args, botId, playerId, false)) ?? { kind: 'refuse' as const, why: 'off' as const, line: look.read ? AFTER_LOOK_NOTE : AFTER_LOOK_LATER_NOTE },
+                                        })),
                                     };
                                 }
                                 if (split.kind === 'refuse') {
@@ -6840,16 +6861,15 @@ ${toolsOffClosing()}`;
                             let verdict = botId
                                 ? await this.toolGate.decide({ ...this.gateCallFor(botId, toolCall.name, mcpServerConfig, asker, botClient, parsedArgs), ...(runsAs ? { runsAs } : {}) })
                                 : ({ kind: 'refuse', why: 'cannot_check', line: CANNOT_CHECK_TOOL_LINE } as GateDecision);
-                            // After a look, what changes, makes or sends asks on its card. A server nobody checked has no card: not in the reply that looked
-                            let forced = false;
+                            // After a look, what changes, makes or sends asks on its card, and so does a call that names an address they did not type. A server nobody
+                            // checked has no card, so it does not run
                             if ((look.read || look.before) && !forOthers) {
-                                const narrowed = askAfterLook(verdict);
-                                if (narrowed === undefined && look.read) {
-                                    result = { success: false, outcome: 'not_sent', note: AFTER_LOOK_NOTE };
+                                const narrowed = askAfterLook(verdict, this.namesUntyped(parsedArgs, botId, playerId, false));
+                                if (narrowed === undefined) {
+                                    result = { success: false, outcome: 'not_sent', note: look.read ? AFTER_LOOK_NOTE : AFTER_LOOK_LATER_NOTE };
                                     break;
                                 }
-                                forced = !!narrowed && narrowed !== verdict;
-                                verdict = narrowed ?? verdict;
+                                verdict = narrowed;
                             }
                             if (verdict.kind === 'refuse') {
                                 result = this.toolNotRun(verdict);
@@ -6863,7 +6883,7 @@ ${toolsOffClosing()}`;
                             }
                             if (verdict.kind === 'ask' && !forOthers) {
                                 // A card in a direct message asks for the OK; the call waits there, not here (#1657)
-                                const asked = await this.askForOk(botId!, toolCall.name, mcpServerConfig, parsedArgs, verdict, playerId, botClient, spaceName, undefined, forced);
+                                const asked = await this.askForOk(botId!, toolCall.name, mcpServerConfig, parsedArgs, verdict, playerId, botClient, spaceName, undefined, look.read || look.before);
                                 if (asked.kind === 'result') {
                                     result = asked.result;
                                     break;

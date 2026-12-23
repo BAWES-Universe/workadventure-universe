@@ -35,6 +35,10 @@ export interface ConversationMessage {
     heard?: Heard;
     /** A reply of the bot made from a file review's notes (the person's own file material): a later reply that reads this line is made from them too, and is held back from a room someone joined. */
     fromReview?: boolean;
+    /** A line the system wrote in the person's turn (a note about a card they tapped): not words they typed. */
+    notTyped?: boolean;
+    /** A reply of the bot that looked at its computer (1), or one made while that reply was still in view (2). */
+    fromComputer?: 1 | 2;
 }
 
 export interface EmotionalWound {
@@ -174,8 +178,8 @@ export interface BotPlayerMemory {
      * the job of this title. Nothing is started by it. Runtime only.
      */
     pendingNewJob?: { title: string; running?: string; ask?: boolean };
-    /** When a reply last read the Brick's computer (look_at_computer): while that reply is in view, what may run is narrower. */
-    computerLookAt?: number;
+    /** A reply read the Brick's computer and its words are not kept yet: the next kept reply takes the mark (markComputerReply). Not saved. */
+    computerRead?: boolean;
     /** The line that asked “Start a new job?” in this turn (the start was not made): asked once however often the model calls. Runtime only. */
     newJobAskedLine?: string;
     /** The reply cards (`show_cards`) this turn made: they go out with the reply as its `universe.blocks` field. Runtime only. */
@@ -436,6 +440,19 @@ export class ConversationMemory {
             if (history![i].sender === 'person') return history![i];
         }
         return undefined;
+    }
+
+    /**
+     * Marks the reply just kept when it looked at the computer, or was made while such a reply was still in view. The mark is on the line itself, so it lasts exactly
+     * as long as the line is read, and after a restart.
+     */
+    markComputerReply(botId: string, playerId: number): void {
+        const memory = this.getMemory(botId, playerId);
+        const line = memory?.conversationHistory.at(-1);
+        if (!memory || line?.sender !== 'bot') return;
+        if (memory.computerRead) line.fromComputer = 1;
+        else if (memory.conversationHistory.slice(0, -1).slice(-this.windowFor(botId)).some((earlier) => earlier.fromComputer === 1)) line.fromComputer = 2;
+        delete memory.computerRead;
     }
 
     /** Whether a reply of the bot made from a file review's notes is still in the history this person's next reply reads (it leaves the history with the line itself). */
