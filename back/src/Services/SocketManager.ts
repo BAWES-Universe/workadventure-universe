@@ -220,17 +220,21 @@ export class SocketManager {
             });
         }
 
-        const objectSounds = await room.getObjectSounds();
-
         // Read last, and again if everyone was told newer rules meanwhile: this user got those already, and the
         // reply must not put earlier ones back over them. Nothing may be awaited between this and the write.
+        // After 5 reads that were each overtaken, the reply refuses and everyone is told again once it is sent.
         let areaPolicyVersion: number;
         let areaPolicy: Awaited<ReturnType<GameRoom["getAreaSpacePolicyFor"]>>;
+        let objectSounds: Awaited<ReturnType<GameRoom["getObjectSounds"]>>;
+        let reads = 0;
         do {
             areaPolicyVersion = room.areaPolicyVersion;
             // eslint-disable-next-line no-await-in-loop -- each read must follow the one it replaces
             areaPolicy = await room.getAreaSpacePolicyFor(user);
-        } while (areaPolicyVersion !== room.areaPolicyVersion);
+            // eslint-disable-next-line no-await-in-loop -- read after the rules, so that both are current
+            objectSounds = await room.getObjectSounds();
+        } while (areaPolicyVersion !== room.areaPolicyVersion && ++reads < 5);
+        const outdated = areaPolicyVersion !== room.areaPolicyVersion;
 
         const roomJoinedMessage: Partial<RoomJoinedMessage> = {
             tag: joinRoomMessage.tag,
@@ -249,6 +253,7 @@ export class SocketManager {
             megaphoneSettings: {
                 ...room.getMegaphoneSettingsFor(user.tags, user.permissions),
                 ...areaPolicy,
+                ...(outdated ? { areaSpacesUnknown: true } : {}),
             },
             areaPropertyVariable: room.getAreaPropertyVariables(),
             objectSounds,
@@ -258,6 +263,9 @@ export class SocketManager {
             $case: "roomJoinedMessage",
             roomJoinedMessage: RoomJoinedMessage.fromPartial(roomJoinedMessage),
         });
+        if (outdated) {
+            void room.sendMegaphoneSettingsToUsers();
+        }
 
         return {
             room,

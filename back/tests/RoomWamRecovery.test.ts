@@ -209,6 +209,71 @@ describe("GameRoom after a map-storage restart", () => {
         }
     );
 
+    const joinAs = async (id: string) => {
+        const write = vi.fn<(message: ServerToClientMessage) => boolean>(() => true);
+        const { room, user } = await socketManager.handleJoinRoom(
+            { write, writable: true } as unknown as UserSocket,
+            JoinRoomMessage.fromPartial({ roomId: id, userUuid: "resident", positionMessage: { x: 32, y: 32 } })
+        );
+        return { room, user, write };
+    };
+
+    it("gives a joiner the object sounds as they are after the area rules are read", async () => {
+        const id = roomId + "-join-sounds";
+        vi.spyOn(adminApi, "fetchMapDetails").mockResolvedValue(restored);
+        vi.spyOn(mapFetcher, "fetchWamFile").mockResolvedValue(wam);
+        const room = await socketManager.getOrCreateRoom(id);
+        const sound = { entityId: "radio", propertyId: "sound" };
+        let playing: Awaited<ReturnType<typeof room.getObjectSounds>> = [];
+        vi.spyOn(room, "getObjectSounds").mockImplementation(() => Promise.resolve(playing));
+        const read = room.getAreaSpacePolicyFor.bind(room);
+        // Somebody starts a sound while the joiner's area rules are being read
+        vi.spyOn(room, "getAreaSpacePolicyFor").mockImplementationOnce((who) => {
+            playing = [sound as (typeof playing)[number]];
+            return read(who);
+        });
+
+        const { user, write } = await joinAs(id);
+
+        expect(write.mock.calls[0][0]).toMatchObject({
+            message: { roomJoinedMessage: { objectSounds: [sound] } },
+        });
+        socketManager.leaveRoom(room, user);
+    });
+
+    it("stops reading for a join when the area rules keep changing, refusing until a broadcast says", async () => {
+        const id = roomId + "-join-busy";
+        vi.spyOn(adminApi, "fetchMapDetails").mockResolvedValue(restored);
+        vi.spyOn(mapFetcher, "fetchWamFile").mockResolvedValue(wam);
+        const room = await socketManager.getOrCreateRoom(id);
+        let version = 0;
+        vi.spyOn(room, "areaPolicyVersion", "get").mockImplementation(() => version);
+        const read = room.getAreaSpacePolicyFor.bind(room);
+        const reads = vi.spyOn(room, "getAreaSpacePolicyFor").mockImplementation((who) => {
+            // Bounded, so that a join with no limit of its own fails here instead of hanging
+            if (version < 20) version++;
+            return read(who);
+        });
+
+        const { user, write } = await joinAs(id);
+
+        expect(write.mock.calls[0][0]).toMatchObject({
+            message: { roomJoinedMessage: { megaphoneSettings: { areaSpacesUnknown: true } } },
+        });
+        await vi.waitFor(() =>
+            expect(write.mock.calls.at(-1)?.[0]).toMatchObject({
+                message: {
+                    batchMessage: {
+                        payload: [{ message: { megaphoneSettingsMessage: { areaSpacesUnknown: false } } }],
+                    },
+                },
+            })
+        );
+        // Five for the join, one for the broadcast
+        expect(reads).toHaveBeenCalledTimes(6);
+        socketManager.leaveRoom(room, user);
+    });
+
     it("keeps the resident and restores the saved areas, map and settings without waiting for another join", async () => {
         vi.useFakeTimers();
         vi.spyOn(console, "warn").mockImplementation(() => undefined);

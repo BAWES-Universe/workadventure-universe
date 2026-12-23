@@ -1744,7 +1744,7 @@ export class GameRoom implements BrothersFinder {
      * to and which they may go live on, and which meeting rooms they may not join (the pusher does not know the
      * room's group, settings or areas, so the back tells them).
      */
-    private async sendMegaphoneSettingsToUsers(): Promise<void> {
+    public async sendMegaphoneSettingsToUsers(): Promise<void> {
         // Two refreshes can overlap (two area edits in a row). Only the newest one tells the users, so an older read
         // that finishes late never puts an earlier rule back.
         const version = ++this._areaPolicyVersion;
