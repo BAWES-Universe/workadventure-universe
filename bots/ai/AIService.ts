@@ -177,6 +177,7 @@ import { FINISH_REVIEW_TOOL, KEEP_NOTE_TOOL, READ_REVIEW_TOOL, START_REVIEW_TOOL
 import { FIND_FILES_TOOL, OPEN_FILE_TOOL, SEND_AGAIN_TOOL, fileToolDefinitions, formatFileResult, isFileTool, runFileTool } from './FileTools';
 import { MAKE_FILE_CUT_OFF_MESSAGE, MAKE_FILE_TOOL, formatMakeFileResult, isMakeFileTool, makeFileToolDefinition, runMakeFile, type BuiltFile } from './MakeFileTool';
 import { uploadAttachmentWithLink } from '../matrix/uploadAttachment';
+import { noteOwnUpload } from '../services/OurUploads';
 import { appActionMakesFiles, appFileLinksOf, fileLinksOf } from './ToolFileLinks';
 import { FORGET_MEMORY_TOOL, WHAT_I_REMEMBER_TOOL, isMemoryTool, memoryToolDefinitions, memoryToolsNote, runMemoryTool } from './MemoryTools';
 import type { StartKeyStore } from '../server/ComputerStartKeys';
@@ -5724,7 +5725,11 @@ ${toolsOffClosing()}`;
         // Marked as a replay: the same file asked for again is not a new one, so it never makes up for a file that was cut off earlier in the turn
         if (earlier) return { ...(await earlier), replayed: true };
         const making = runMakeFile(args, {
-            upload: async (file) => (await uploadAttachmentWithLink(file.bytes, file.mimeType, file.name))?.location ?? null,
+            upload: async (file) => {
+                const location = (await uploadAttachmentWithLink(file.bytes, file.mimeType, file.name))?.location ?? null;
+                if (location) noteOwnUpload(location);
+                return location;
+            },
             send: async (file, url) => {
                 if (this.someoneCameSince(botClient, spaceName, playerId, present)) return SOMEONE_CAME;
                 return this.sendMadeFile(file, url, {
@@ -8325,6 +8330,8 @@ ${toolsOffClosing()}`;
                     processed.push(item);
                     continue;
                 }
+
+                noteOwnUpload(cdnUrl);
 
                 // Deduplicate: if multiple content items resolved to the same CDN
                 // URL, only emit one text reference so the AI isn't flooded with

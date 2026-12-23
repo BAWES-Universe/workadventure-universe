@@ -1,4 +1,5 @@
 import { createHash } from 'crypto';
+import { noteOwnUpload } from '../services/OurUploads';
 import { isOurFileAddress, ourFetch } from '../services/OurAddresses';
 import axios from 'axios';
 import * as Sentry from '@sentry/node';
@@ -4544,7 +4545,9 @@ export class MatrixDmBridge implements MatrixEventHandler {
         // Already on our uploader only by its parsed address (same scheme, host and port, path inside), never a text prefix
         if (item.again || !this.deps.uploadAttachment || isOurFileAddress(item.url, [uploaderUrl])) return null;
         try {
-            return await this.deps.uploadAttachment(data, mimeType, filename);
+            const copy = await this.deps.uploadAttachment(data, mimeType, filename);
+            if (copy) noteOwnUpload(copy);
+            return copy;
         } catch (error) {
             console.warn('[MatrixDmBridge] Could not copy a sent file to the uploader:', (error as Error)?.message ?? error);
             return null;

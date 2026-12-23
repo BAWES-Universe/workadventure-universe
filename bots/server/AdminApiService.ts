@@ -238,6 +238,8 @@ export interface BotFileAdd {
      * keeps them with the person: a reply other people read uses the file only when all of them were there.
      */
     others?: string[];
+    /** The stored file is known to be theirs (ChatFileKeeper): only then may Orbit have it removed with the row. */
+    uploadProven?: boolean;
 }
 
 /** A file in the bot's list as Orbit answers it. */
@@ -3546,7 +3548,15 @@ export class AdminApiService {
      * who was there (game #1993) refuses the body: the file is then added without them, and so stays with its person.
      */
     async addBotFile(call: ArtifactCall, file: BotFileAdd, timeoutMs = BOT_FILE_TIMEOUT_MS): Promise<{ file: BotFileSummary; hidden: boolean }> {
-        const { others, ...rest } = file;
+        const { others, uploadProven, ...rest } = file;
+        const withOthers = others?.length ? { ...rest, others } : rest;
+        if (uploadProven) {
+            try {
+                return await this.botFileCall('api/bot-files', { ...plainCall(call), ...withOthers, uploadProven }, timeoutMs);
+            } catch (error) {
+                if (!isUnknownField(error)) throw error;
+            }
+        }
         if (!others || others.length === 0) return this.botFileCall('api/bot-files', { ...plainCall(call), ...rest }, timeoutMs);
         try {
             return await this.botFileCall('api/bot-files', { ...plainCall(call), ...rest, others }, timeoutMs);

@@ -1568,6 +1568,8 @@ message SpaceMessage {
   optional uint32 voiceDurationMs = 13; // A voice note's length, measured by its sender
   repeated uint32 voiceWaveform = 14;   // A voice note's shape, 0 to 1024 per point (as Matrix writes it)
   optional string onlyFor = 15;         // What a bot sends in a reply to someone who was alone with it (#1993): the space user id of that person. The pusher delivers it to nobody else. Not set: everyone in the space, as before
+  repeated string uploadReceipts = 16;  // From the sender's own app to the pusher only: the uploader's receipts for this message's files. The pusher takes them out, since they name their uploader
+  repeated string provenFileIds = 17;   // Set by the pusher, whatever a client put there: the uploader's ids of the files those receipts show the sender uploaded
 }
 
 /**

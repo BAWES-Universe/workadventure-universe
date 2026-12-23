@@ -633,7 +633,9 @@ export class ProximityChatRoom implements ChatRoom {
         fileName?: string,
         fileNames?: string[],
         spoken?: SpokenLine,
-        voice?: VoiceNoteDetails
+        voice?: VoiceNoteDetails,
+        /** The uploader's receipts for the files in this message: for the server alone, which takes them out. */
+        uploadReceipts?: (string | undefined)[]
     ): void {
         // A line the person sends while a voice bot is still hearing them wins: what they were saying stays a draft
         if (broadcast && !spoken) this.voiceDrafts.update(afterTypedSend);
@@ -726,6 +728,10 @@ export class ProximityChatRoom implements ChatRoom {
                     spoken: spoken ? { botId: spoken.botId, turnId: spoken.turnId } : undefined,
                     voiceDurationMs: voiceOnWire?.voiceDurationMs,
                     voiceWaveform: voiceOnWire?.voiceWaveform ?? [],
+                    uploadReceipts: (uploadReceipts ?? []).filter(
+                        (receipt): receipt is string => receipt !== undefined
+                    ),
+                    provenFileIds: [],
                 },
             });
         }
@@ -1743,6 +1749,8 @@ export class ProximityChatRoom implements ChatRoom {
                     galleryUrls: [],
                     fileNames: [],
                     voiceWaveform: [],
+                    uploadReceipts: [],
+                    provenFileIds: [],
                 },
             });
         }
