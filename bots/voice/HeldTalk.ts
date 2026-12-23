@@ -1,0 +1,59 @@
+/**
+ * Hold to talk: what a person said while holding the bot's voice button arrives as one clip, for this bot alone, and is turned
+ * into words by the voice worker's /hear with the hearing the bot speaks with. Nothing of it is played to anyone or kept.
+ */
+import type { RecognitionConfig } from './protocol';
+
+/** The clip is 16 kHz mono, one byte a sample (G.711 mu-law): this many bytes a millisecond. */
+export const HELD_BYTES_PER_MS = 16;
+/** How long past the clip's own length the worker may take to answer. */
+const HEAR_WAIT_MS = 30_000;
+
+export interface HeldRequest {
+    /** The hearing settings, with the key: it goes to the worker and nowhere else. */
+    recognition: RecognitionConfig;
+    audio: Uint8Array;
+}
+
+/**
+ * `ok`: the whole clip became `text`. Otherwise `text` is what had arrived when it failed, offered back and never sent.
+ * `provider`: the hearing took the clip and failed, with its `status` and whether it `rejected` the key.
+ */
+export interface HeldAnswer {
+    ok: boolean;
+    text?: string;
+    provider?: boolean;
+    status?: number;
+    rejected?: boolean;
+}
+
+export function workerHearUrl(bridgeUrl: string): string {
+    const url = new URL('hear', bridgeUrl.endsWith('/') ? bridgeUrl : `${bridgeUrl}/`);
+    url.protocol = url.protocol === 'wss:' ? 'https:' : 'http:';
+    url.search = '';
+    return url.toString();
+}
+
+/** Never throws: a worker that can't be reached is a clip that was not heard. */
+export async function hearAtWorker(hearUrl: string, secret: string | undefined, request: HeldRequest, fetcher: typeof fetch = fetch): Promise<HeldAnswer> {
+    try {
+        const response = await fetcher(hearUrl, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', ...(secret ? { authorization: `Bearer ${secret}` } : {}) },
+            body: JSON.stringify({ recognition: request.recognition, audio: Buffer.from(request.audio).toString('base64') }),
+            signal: AbortSignal.timeout(Math.ceil(request.audio.length / HELD_BYTES_PER_MS) + HEAR_WAIT_MS),
+        });
+        const body = (await response.json()) as { text?: unknown; error?: unknown; status?: unknown; rejected?: unknown };
+        const text = typeof body.text === 'string' ? body.text : '';
+        if (response.ok) return { ok: true, text };
+        return {
+            ok: false,
+            text,
+            provider: body.error === 'provider',
+            ...(typeof body.status === 'number' ? { status: body.status } : {}),
+            ...(body.rejected === true ? { rejected: true } : {}),
+        };
+    } catch {
+        return { ok: false };
+    }
+}

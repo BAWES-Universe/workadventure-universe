@@ -42,6 +42,7 @@ import { ourFileAddress, pinnedFetch, RefusedAddressError, uploaderBaseOf } from
 import * as Sentry from '@sentry/node';
 import { sanitizedError } from '../utils/sanitizedError';
 import { VoiceCalls } from '../voice/VoiceCalls';
+import { hearAtWorker, workerHearUrl } from '../voice/HeldTalk';
 import { WorkerLink } from '../voice/VoiceLink';
 import { VOICE_BOT_TAG } from '../voice/VoiceBotTag';
 import { MeetingPresence, type MeetingArea } from '../voice/MeetingAreas';
@@ -3198,6 +3199,8 @@ export class BotClient {
         );
         // People call the bot by this name, so the hearing is told to expect it (#1864)
         this.voice.botName = this.config.name;
+        // Hold to talk: the one clip a person recorded for this bot is turned into words by the worker, outside any call
+        this.voice.hearClip = (request) => hearAtWorker(workerHearUrl(settings.url), settings.secret, request);
         // In a group, the bot takes someone's microphone only after they ask it to keep listening (round 8); the confirmed ask counts as its name
         this.voice.groupGate = true;
         this.voice.onListenGranted = (spaceName, personId) => this.attention.listenGranted(spaceName, BotClient.playerIdOf(personId));
@@ -4125,9 +4128,14 @@ export class BotClient {
                         // A line made from what someone said to a voice bot is for that bot alone: any other bot in
                         // the bubble (text-only, or another voice bot) shows it but does not take it for a new
                         // request, and the bot it is for answers it once, however many times it arrives
+                        let held = false;
                         if (spaceMessage.spoken) {
                             if (spaceMessage.spoken.botId !== this.config.botId) break;
-                            if (this.voice?.acceptSpoken(spaceName, senderUserId, spaceMessage.spoken.turnId, spaceMessage.message) === 'duplicate') break;
+                            const taken = this.voice?.acceptSpoken(spaceName, senderUserId, spaceMessage.spoken.turnId, spaceMessage.message);
+                            if (taken === 'duplicate') break;
+                            // Said by holding this bot's button: said to it, whoever else is in the bubble
+                            held = taken === 'new' && this.voice?.saidByHolding(spaceName, senderUserId, spaceMessage.spoken.turnId) === true;
+                            if (held) this.attention.addressed(spaceName, senderId);
                         } else {
                             // Typed: whatever was said out loud before is not what this answers (#1661)
                             this.lastSpoken.delete(`${spaceName}|${senderId}`);
@@ -4137,7 +4145,7 @@ export class BotClient {
                         // A voice note is for the bot only when it was sent to it (alone with it, or as a reply to its message): only then
                         // is its clip ever sent to a hearing provider. A follow-up window alone never is (the note is then read as before).
                         const noteForBot = await this.noteIsForMe(spaceName, senderId, spaceMessage);
-                        if (!noteForBot && !this.attention.hears(spaceName, senderId, spaceMessage.message)) {
+                        if (!noteForBot && !held && !this.attention.hears(spaceName, senderId, spaceMessage.message)) {
                             break;
                         }
                         // Before anything is done with the message (links looked up, files read, the AI asked)

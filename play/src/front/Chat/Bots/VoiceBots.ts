@@ -99,6 +99,8 @@ export interface VoiceSpaceView {
     askToListen: (botSpaceUserId: string, listen: "keep" | "stop") => void;
     /** Asks a bot here to stop saying the reply it is saying, for everyone, as speaking over it would (round 8). */
     stopSpeaking: (botSpaceUserId: string) => void;
+    /** Sends a bot here what was said while holding its button (see HoldToTalk): to it and to nobody else. */
+    sendHeld?: (botSpaceUserId: string, audio: Uint8Array) => void;
 }
 
 type ViewUser = Pick<SpaceUserExtended, "spaceUserId" | "uuid" | "tags" | "name" | "pictureStore">;
@@ -114,7 +116,8 @@ export function computeVoiceView(
     bars: VoiceBars = new Map(),
     askToListen: VoiceSpaceView["askToListen"] = () => undefined,
     speaking: ReadonlyMap<string, string> = new Map(),
-    stopSpeaking: VoiceSpaceView["stopSpeaking"] = () => undefined
+    stopSpeaking: VoiceSpaceView["stopSpeaking"] = () => undefined,
+    sendHeld: VoiceSpaceView["sendHeld"] = undefined
 ): VoiceSpaceView {
     const bots: VoiceBotView[] = [];
     const botSpaceUserIds: string[] = [];
@@ -154,7 +157,7 @@ export function computeVoiceView(
         });
     }
     if (!meIncluded) people++;
-    return { meeting, bot: bots[0], botSpaceUserIds, people, othersPresent, askToListen, stopSpeaking };
+    return { meeting, bot: bots[0], botSpaceUserIds, people, othersPresent, askToListen, stopSpeaking, sendHeld };
 }
 
 const views = writable<ReadonlyMap<SpaceInterface, VoiceSpaceView>>(new Map());
@@ -328,6 +331,16 @@ class VoiceSpaceWatcher {
         this.sendChoice(botSpaceUserId, listen);
     }
 
+    /**
+     * What we said while holding a bot's button, to that bot alone: a private message, never a public one and never the
+     * call. A bot that left, or a space we left, gets nothing.
+     */
+    private sendHeld(botSpaceUserId: string, audio: Uint8Array): void {
+        if (this.destroyed || this.space.destroyed || isCallSpaceName(this.space.getName())) return;
+        if (!this.statuses.has(botSpaceUserId)) return;
+        this.space.emitPrivateMessage({ $case: "voiceHeld", voiceHeld: { audio } }, botSpaceUserId);
+    }
+
     private publish(): void {
         if (this.destroyed) return;
         const view = computeVoiceView(
@@ -339,7 +352,8 @@ class VoiceSpaceWatcher {
             this.bars,
             (botSpaceUserId, listen) => this.askToListen(botSpaceUserId, listen),
             this.speaking,
-            (botSpaceUserId) => this.stopSpeaking(botSpaceUserId)
+            (botSpaceUserId) => this.stopSpeaking(botSpaceUserId),
+            (botSpaceUserId, audio) => this.sendHeld(botSpaceUserId, audio)
         );
         if (isCallSpaceName(this.space.getName())) view.call = true;
         views.update((all) => new Map(all).set(this.space, view));
