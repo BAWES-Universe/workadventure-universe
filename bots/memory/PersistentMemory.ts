@@ -756,6 +756,7 @@ export class PersistentMemory extends ConversationMemory {
             // Someone a Brick is shared with keeps their own limits from chat to chat, so no line their replies read is cut here
             const theirs = base.replyLimits ?? [...others, snapshot].find((one) => one?.replyLimits)?.replyLimits;
             if (theirs) loadedMemory.replyLimits = theirs;
+            if (theirs || [...others, snapshot].some((one) => one?.hadReplyLimits)) loadedMemory.hadReplyLimits = true;
             const keep = Math.max(this.historyLimit(botId, playerId), theirs?.messages ?? 0);
             // Lines from every chat of this person (and the snapshot), so none is lost when they have several
             for (const source of [snapshot, ...others]) {
@@ -880,6 +881,7 @@ export class PersistentMemory extends ConversationMemory {
                         loadedMemory.conversationHistory ?? [],
                         Math.max(this.historyLimit(botId, playerId), existingOrNew.maxHistorySize || 0, loadedMemory.replyLimits?.messages ?? 0)
                     );
+                    if (loadedMemory.hadReplyLimits) existingOrNew.hadReplyLimits = true;
                 }
             } else {
                 // Create new memory with loaded data

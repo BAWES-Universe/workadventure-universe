@@ -121,6 +121,7 @@ describe('PersistentMemory: memory follows the person across the map and direct 
 
         expect(history(memory, DM_PLAYER)).toHaveLength(80);
         expect(memory.windowFor(BOT, DM_PLAYER)).toBe(200);
+        expect(memory.getMemory(BOT, DM_PLAYER)!.hadReplyLimits).toBe(true);
         expect(memory.windowFor(BOT)).toBe(20);
     });
 
