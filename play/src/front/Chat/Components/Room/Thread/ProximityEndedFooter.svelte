@@ -265,7 +265,7 @@
                     if (!(direct instanceof MatrixChatRoom)) throw new Error("Not a Matrix room");
                     await direct.sendVoiceNote(note.file, note.details);
                 },
-                $LL.chat.voiceNote.notSent()
+                { notSentLine: $LL.chat.voiceNote.notSent() }
             );
             if (sent) analyticsClient.chatMessageSent("matrix");
         } finally {

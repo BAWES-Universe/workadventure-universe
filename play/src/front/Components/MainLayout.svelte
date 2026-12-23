@@ -190,7 +190,7 @@
 <!-- Components ordered by z-index -->
 <div
     id="main-layout"
-    class="@container/main-layout absolute h-full w-full pointer-events-none {inFrontOfChat ? 'z-[2001]' : 'z-10'} {[
+    class="@container/main-layout absolute w-full pointer-events-none {inFrontOfChat ? 'z-[2001]' : 'z-10'} {[
         ...$coWebsites.values(),
     ].length === 0
         ? 'not-cowebsite'
@@ -234,7 +234,7 @@
                 <Modal />
             {/if}
 
-            {#if $menuVisiblilityStore}
+            {#if $menuVisiblilityStore && !$homeNavShownStore}
                 <Menu />
             {/if}
 
@@ -413,7 +413,9 @@
         }
     }
 
+    /* On an upright phone everything around the map ends above the floating bar of tabs (HomeNav.svelte). */
     #main-layout {
+        height: calc(100% - var(--u-home-bar-space, 0px));
         container-type: size;
     }
 

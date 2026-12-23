@@ -46,7 +46,9 @@ import LL from "../../i18n/i18n-svelte";
 import { errorScreenStore } from "../Stores/ErrorScreenStore";
 import { refusedOnLoad } from "../Stores/WokaRefusedStore";
 import { gameTokenToJoinWith } from "../external-modules/admin-api/orbitAccessToken";
-import { HOME_PARAMETER, roomIdOfUrl } from "../Home/HomeStart";
+import { chatBeforeRoomStore, roomFailureOf } from "../Home/ChatBeforeRoom";
+import { HOME_PARAMETER, pageWasReloaded } from "../Home/HomeStart";
+import { lookedInBefore } from "../Home/LookIn";
 import { axiosToPusher, axiosWithRetry } from "./AxiosUtils";
 import { Room } from "./Room";
 import { LocalUser } from "./LocalUser";
@@ -287,6 +289,8 @@ class ConnectionManager {
         | {
               room: Room;
               nextScene: "selectCharacterScene" | "selectCompanionScene" | "gameScene";
+              /** The room that was asked for, when it is closed to this person: `room` is then the start room. */
+              refused?: { room: Room; code: string };
           }
         | {
               nextScene: "errorScene";
@@ -298,6 +302,7 @@ class ConnectionManager {
         this._currentRoom = null;
 
         let nextScene: "selectCharacterScene" | "selectCompanionScene" | "gameScene" = "gameScene";
+        let refused: { room: Room; code: string } | undefined;
 
         const urlParams = new URLSearchParams(window.location.search);
         let token = urlParams.get("token");
@@ -425,8 +430,7 @@ class ConnectionManager {
             this._returningToRoom =
                 this.connexionType === GameConnexionTypes.empty
                     ? lastRoomKnown
-                    : openedUniverse ||
-                      (lastRoomKnown && roomIdOfUrl(localUserStore.getLastRoomUrl()) === roomIdOfUrl(roomPathUrl.href));
+                    : openedUniverse || (pageWasReloaded() && lookedInBefore());
 
             //get detail map for anonymous login and set texture in local storage
             //before set token of user we must load room and all information. For example the mandatory authentication could be require on current room
@@ -462,7 +466,18 @@ class ConnectionManager {
                 }
             } else {
                 try {
-                    const response = await this.checkAuthUserConnexion(this.authToken);
+                    let response = await this.checkAuthUserConnexion(this.authToken);
+                    if (
+                        response.status === "error" &&
+                        response.type === "error" &&
+                        this.keepsHomeWithout(response.code)
+                    ) {
+                        // The room is closed to them, their account is not: the start room says who they are and what
+                        // they have, and the home says it about the room (GameManager.roomDidNotOpen).
+                        refused = { room: this._currentRoom, code: response.code };
+                        this._currentRoom = await Room.createRoom(new URL("/", window.location.href));
+                        response = await this.checkAuthUserConnexion(this.authToken);
+                    }
                     if (response.status === "error") {
                         /*if (response.type === "retry") {
                             console.warn("Token expired, trying to login anonymously");
@@ -558,7 +573,16 @@ class ConnectionManager {
         return Promise.resolve({
             room: this._currentRoom,
             nextScene,
+            refused,
         });
+    }
+
+    /** A signed-in person keeps their chats and places when a room is closed to them or gone, but not inside another page. */
+    private keepsHomeWithout(code: string): boolean {
+        const failure = roomFailureOf(code);
+        const closed = failure === "members" || failure === "gone";
+        // Refused, their token is not taken in yet (LocalUserStore.isLogged): the start room is asked about it next.
+        return closed && localUserStore.storedTokenIsAccounts() && window.self === window.top;
     }
 
     /**
@@ -799,7 +823,9 @@ class ConnectionManager {
 
             // Keep any screen already shown: the "Reconnecting" one, or a real error the server sent (e.g. a ban). Nor
             // while the room is kept on screen with its pill (#958): it says so, and brings the full screen if it lasts.
-            if (!get(errorScreenStore) && !softReconnect.isWaiting() && !options.cancelled?.()) {
+            // The chats that are up before the room say it in the room's place too (RoomOnItsWay.svelte).
+            const saidAlready = get(errorScreenStore) || softReconnect.isWaiting() || get(chatBeforeRoomStore);
+            if (!saidAlready && !options.cancelled?.()) {
                 errorScreenStore.setError(
                     ErrorScreenMessage.fromPartial({
                         type: "reconnecting",

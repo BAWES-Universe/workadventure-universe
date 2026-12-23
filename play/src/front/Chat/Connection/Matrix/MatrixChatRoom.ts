@@ -1790,6 +1790,11 @@ export class MatrixChatRoom
         return timestamp !== undefined && Number.isFinite(timestamp) && timestamp > 0 ? timestamp : undefined;
     }
 
+    public get directInviter(): string | undefined {
+        const invite = this.getMyInviteEvent();
+        return invite?.getContent().is_direct === true ? invite.getSender() : undefined;
+    }
+
     public get inviterName(): string | undefined {
         const sender = this.getMyInviteEvent()?.getSender();
         if (!sender) return undefined;

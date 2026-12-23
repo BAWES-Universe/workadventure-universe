@@ -1,5 +1,4 @@
 import { get, writable } from "svelte/store";
-import { homeBarHeightStore } from "../Home/HomeNavSize";
 
 /**
  * The installed app's own title bar (#1019).
@@ -35,9 +34,9 @@ export const titleBarGeometryStore = writable<TitleBarGeometry | undefined>(unde
 /** How tall the strip is: 0 without one. The game and every window are laid out in what is left below it. */
 export const titleBarHeightStore = writable(0);
 
-/** The height of the page's usable area: the window's, minus the strip and the phone's bar of tabs. */
+/** The height of the page's usable area: the window's, minus the strip. */
 export function appViewportHeight(win: Pick<Window, "innerHeight"> = window): number {
-    return Math.max(0, win.innerHeight - get(titleBarHeightStore) - get(homeBarHeightStore));
+    return Math.max(0, win.innerHeight - get(titleBarHeightStore));
 }
 
 /**

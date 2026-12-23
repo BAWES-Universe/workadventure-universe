@@ -16,6 +16,8 @@
     export let open = false;
     export let onToggle: () => void;
     export let onClose: () => void;
+    /** As the Privacy page of the new home, which lists the people you blocked in a sheet of its own. */
+    export let home = false;
 
     let settings: FriendSettings | undefined;
     let failed = false;
@@ -117,11 +119,12 @@
     }
 </script>
 
-<SettingSection title={$LL.chat.friends.settings.title()}>
+<SettingSection title={home ? $LL.home.settings.whoCan() : $LL.chat.friends.settings.title()}>
     {#if settings}
         <SettingChoice
             id="friend-ring-from"
-            label={$LL.chat.friends.settings.ringFrom()}
+            label={home ? $LL.home.settings.inviteOver() : $LL.chat.friends.settings.ringFrom()}
+            below
             value={settings.ringFrom === "nobody" || settings.ringFrom === "friends"
                 ? settings.ringFrom
                 : "friends_and_members"}
@@ -132,7 +135,8 @@
         />
         <SettingChoice
             id="friend-requests-from"
-            label={$LL.chat.friends.settings.requestsFrom()}
+            label={home ? $LL.home.settings.askFriends() : $LL.chat.friends.settings.requestsFrom()}
+            below
             value={settings.friendRequestsFrom}
             options={requestOptions}
             open={open && which === "requests"}
@@ -141,14 +145,14 @@
         />
         <SettingSwitch
             id="findable-by-name-toggle"
-            label={$LL.chat.friends.settings.findable()}
-            hint={$LL.chat.friends.settings.findableHint()}
+            label={home ? $LL.home.settings.findMe() : $LL.chat.friends.settings.findable()}
+            hint={home ? undefined : $LL.chat.friends.settings.findableHint()}
             checked={settings.findableByName}
             onChange={() => settings && save({ findableByName: !settings.findableByName })}
         />
         <SettingSwitch
             id="friends-see-location-toggle"
-            label={$LL.chat.friends.settings.seeLocation()}
+            label={home ? $LL.home.settings.seeWhere() : $LL.chat.friends.settings.seeLocation()}
             hint={$LL.chat.friends.settings.seeLocationHint()}
             checked={settings.friendsSeeLocation}
             onChange={() => settings && save({ friendsSeeLocation: !settings.friendsSeeLocation })}
@@ -159,7 +163,7 @@
     {:else if failed}
         <p class="u-set-hint m-0 px-4 py-2">{$LL.chat.friends.settings.loadFailed()}</p>
     {/if}
-    {#if blocked.length > 0}
+    {#if blocked.length > 0 && !home}
         <div class="flex flex-col px-4 pt-2 pb-1" data-testid="blockedPeople">
             <span class="u-set-label pb-1">{$LL.chat.friends.blockedPeople()}</span>
             {#each blocked as person (person.uuid)}

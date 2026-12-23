@@ -107,7 +107,9 @@ export class CameraManager extends Phaser.Events.EventEmitter {
     private explorerFocusOn: { x: number; y: number } = { x: 0, y: 0 };
     // If set, the camera will move toward this target.
     // With inFreeSpace, the target lands in the space the panels and cards leave free instead of the screen's middle.
-    private explorerFocusOnTarget: { x: number; y: number; zoom: number; inFreeSpace?: boolean } | undefined;
+    private explorerFocusOnTarget:
+        | { x: number; y: number; zoom: number; inFreeSpace?: boolean; onMap?: boolean }
+        | undefined;
     // True while a drag on the map, while editing, holds the camera off the player.
     private freedByDrag = false;
     // The player-moved listener that drag set, so that following resumes once and the listener can be dropped.
@@ -659,8 +661,8 @@ export class CameraManager extends Phaser.Events.EventEmitter {
         this.mapBounds = undefined;
         this.applyMapBounds();
     }
-    private readonly applyMapBounds = (): void => {
-        if (!this.mapBoundsActive || !this.camera) return;
+    /** Where the view may go without leaving the map, at the zoom it has now. */
+    private viewOnMap() {
         const zoom = this.camera.zoom || 1;
         const viewWidth = Number.isFinite(this.camera.width / zoom) ? this.camera.width / zoom : 0;
         const viewHeight = Number.isFinite(this.camera.height / zoom) ? this.camera.height / zoom : 0;
@@ -674,6 +676,12 @@ export class CameraManager extends Phaser.Events.EventEmitter {
         const height = Math.max(this.mapSize.height, freeHeight) + covered;
         const x = fitsWidth ? (this.mapSize.width - width) / 2 : 0;
         const y = Math.min((this.mapSize.height - freeHeight) / 2, 0);
+        return { x, y, width, height, viewWidth, viewHeight };
+    }
+
+    private readonly applyMapBounds = (): void => {
+        if (!this.mapBoundsActive || !this.camera) return;
+        const { x, y, width, height } = this.viewOnMap();
         const last = this.mapBounds;
         if (
             last &&
@@ -786,6 +794,13 @@ export class CameraManager extends Phaser.Events.EventEmitter {
         }
 
         this.startAnimation();
+    }
+
+    /** Moves the view to a spot, no further than the map goes, and leaves it there: the player can move it on. */
+    public showSpot(position: { x: number; y: number }): void {
+        this.setExplorationMode();
+        this.centerCameraOn(position, undefined, true);
+        if (this.explorerFocusOnTarget) this.explorerFocusOnTarget.onMap = true;
     }
 
     /**
@@ -953,8 +968,13 @@ export class CameraManager extends Phaser.Events.EventEmitter {
 
             // Measured each frame: a card opening meanwhile is taken into account as it slides in.
             const offset = this.explorerFocusOnTarget.inFreeSpace ? this.freeSpaceOffset() : { x: 0, y: 0 };
-            const targetX = this.explorerFocusOnTarget.x - offset.x;
-            const targetY = this.explorerFocusOnTarget.y - offset.y;
+            let targetX = this.explorerFocusOnTarget.x - offset.x;
+            let targetY = this.explorerFocusOnTarget.y - offset.y;
+            if (this.explorerFocusOnTarget.onMap) {
+                const { x, y, width, height, viewWidth, viewHeight } = this.viewOnMap();
+                targetX = Phaser.Math.Clamp(targetX, x + viewWidth / 2, x + width - viewWidth / 2);
+                targetY = Phaser.Math.Clamp(targetY, y + viewHeight / 2, y + height - viewHeight / 2);
+            }
 
             let x =
                 this.explorerFocusOn.x + (((targetX - this.explorerFocusOn.x) * delta) / 100) * this.focusTargetSpeed;

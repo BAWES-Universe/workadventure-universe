@@ -17,7 +17,7 @@ import OrbitMenuItem from "../Components/ActionBar/MenuIcons/OrbitMenuItem.svelt
 import ExploreMenuItem from "../Components/ActionBar/MenuIcons/ExploreMenuItem.svelte";
 import CustomActionBarButton from "../Components/ActionBar/MenuIcons/CustomActionBarButton.svelte";
 import { analyticsClient } from "../Administration/AnalyticsClient";
-import { homePanelStore } from "../Home/HomePanelStore";
+import { homeNavShownStore, homePanelStore } from "../Home/HomePanelStore";
 import { userCanSendMessagesStore } from "./GameStore";
 import { megaphoneCanBeUsedStore } from "./MegaphoneStore";
 import { chatVisibilityStore, isMatrixChatEnabledStore } from "./ChatStore";
@@ -537,18 +537,24 @@ export function showMenuItem(key: MenuKeys | string) {
     activeSubMenuStore.activateByMenuItem(menuItem);
     menuVisiblilityStore.set(true);
 
-    chatVisibilityStore.set(false);
-    homePanelStore.set(undefined);
+    // With the tabs, the settings open over whatever is on screen, and closing them comes back to it.
+    if (!get(homeNavShownStore)) {
+        chatVisibilityStore.set(false);
+        homePanelStore.set(undefined);
+    }
     modalVisibilityStore.set(false);
     modalIframeStore.set(null);
     broadcastPanelOpenStore.set(false);
 }
 
+/** The pages of the settings. Privacy is one of its own in the new home, and in General without it. */
+export type SettingsSection = "general" | "sound" | "notifications" | "privacy";
+
 /** The settings page the next opening of Settings shows, set by a row that opens one (Notifications in the menu). */
-export const requestedSettingsPageStore = writable<"general" | "sound" | "notifications" | undefined>(undefined);
+export const requestedSettingsPageStore = writable<SettingsSection | undefined>(undefined);
 
 /** Opens the settings window on one of its pages. */
-export function showSettingsPage(page: "general" | "sound" | "notifications") {
+export function showSettingsPage(page: SettingsSection) {
     requestedSettingsPageStore.set(page);
     if (get(menuVisiblilityStore)) menuVisiblilityStore.set(false);
     showMenuItem(SubMenusInterface.settings);

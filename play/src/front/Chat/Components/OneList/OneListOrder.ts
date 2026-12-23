@@ -1,3 +1,5 @@
+import { withAppDigits } from "../../../Utils/appDigits";
+
 /**
  * Pure logic behind the one chat list: DMs, rooms, invitations and folders together, newest first.
  * No stores, no Matrix and no translations in here, so every rule can be unit tested.
@@ -226,6 +228,8 @@ export interface RowTimeLabels {
     justNow: string;
     minutes: (count: number) => string;
     yesterday: string;
+    /** Always the time on the clock today, and the day's whole name this week. */
+    clock?: boolean;
 }
 
 function isSameDay(a: Date, b: Date): boolean {
@@ -236,12 +240,13 @@ function isSameDay(a: Date, b: Date): boolean {
  * A short row timestamp: "now", "2m", today's time, "Yesterday", a weekday within the week, else a short date.
  * Empty when there is no message.
  */
-export function formatRowTime(timestamp: number, now: number, locale: string, labels: RowTimeLabels): string {
+export function formatRowTime(timestamp: number, now: number, language: string, labels: RowTimeLabels): string {
     const time = normalizeTimestamp(timestamp);
     if (time === 0) return "";
+    const locale = labels.clock ? withAppDigits(language) : language;
     const elapsed = now - time;
-    if (elapsed < 60_000) return labels.justNow;
-    if (elapsed < 3_600_000) return labels.minutes(Math.floor(elapsed / 60_000));
+    if (elapsed < 60_000 && !labels.clock) return labels.justNow;
+    if (elapsed < 3_600_000 && !labels.clock) return labels.minutes(Math.floor(elapsed / 60_000));
 
     const date = new Date(time);
     const today = new Date(now);
@@ -252,7 +257,7 @@ export function formatRowTime(timestamp: number, now: number, locale: string, la
         const yesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1);
         if (isSameDay(date, yesterday)) return labels.yesterday;
         if (elapsed < 6 * 24 * 3_600_000) {
-            return new Intl.DateTimeFormat(locale, { weekday: "short" }).format(date);
+            return new Intl.DateTimeFormat(locale, { weekday: labels.clock ? "long" : "short" }).format(date);
         }
         if (date.getFullYear() === today.getFullYear()) {
             return new Intl.DateTimeFormat(locale, { day: "numeric", month: "short" }).format(date);

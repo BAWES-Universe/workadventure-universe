@@ -7,7 +7,7 @@ import { Queue } from "queue-typescript";
 import type { ComponentType } from "svelte";
 import type { Readable, Unsubscriber } from "svelte/store";
 import { derived, get } from "svelte/store";
-import { throttle } from "throttle-debounce";
+import { debounce, throttle } from "throttle-debounce";
 import { ForwardableStore, MapStore } from "@workadventure/store-utils";
 import { MathUtils } from "@workadventure/math-utils";
 import CancelablePromise from "cancelable-promise";
@@ -130,7 +130,7 @@ import { followUsersColorStore, followUsersStore } from "../../Stores/FollowStor
 import { axiosWithRetry, hideConnectionIssueMessage } from "../../Connection/AxiosUtils";
 import { RESUME_NETWORK_WAIT_MS, showReconnectingScreen, waitForNetwork } from "../../Connection/ReconnectScreen";
 import { reconnectWatchdog } from "../../Connection/AppReconnectWatchdog";
-import type { RoomPicture } from "../../Connection/SoftReconnect";
+import type { OwnRejoin, RoomPicture } from "../../Connection/SoftReconnect";
 import { softReconnect, softReconnectGeneration, stillCopy } from "../../Connection/SoftReconnect";
 import { BackgroundLeave, markLeftInBackground, waitToComeBack } from "../../Connection/BackgroundLeave";
 import { privacyShutdownStore } from "../../Stores/PrivacyShutdownStore";
@@ -222,7 +222,11 @@ import { DarkenOutsideAreaEffect } from "../Components/DarkenOutsideArea/DarkenO
 import { installRoomJoinedStore } from "../../Install/InstallRoomJoined";
 import { chatBeforeRoomStore } from "../../Home/ChatBeforeRoom";
 import { roomHasChatStore } from "../../Home/HomePanelStore";
+import { roomIdOfUrl } from "../../Home/HomeStart";
+import { roomInViewStore } from "../../Home/HomePhone";
+import { whereMostStand } from "../../Home/LookAtPeople";
 import { lookingInStore, startLookingIn, stopLookingIn } from "../../Home/LookIn";
+import { modalVisibilityStore } from "../../Stores/ModalStore";
 import { roomPictureChanged } from "../../Home/Pictures/RoomPictures";
 import { startObjectSounds } from "./objectSoundsForScene";
 import type { ObjectSounds } from "./ObjectSounds";
@@ -300,6 +304,9 @@ interface GroupUsersUpdatedEventInterface {
 
 const WORLD_SPACE_NAME = "allWorldUser";
 const debug = Debug("GameScene");
+/** Looking in, the people of the room are there within this long of one another. */
+const LOOK_AT_PEOPLE_AFTER_MS = 400;
+const WALK_IN_GLIDE_MS = 800;
 
 export class GameScene extends DirtyScene {
     Terrains: Array<Phaser.Tilemaps.Tileset>;
@@ -404,6 +411,8 @@ export class GameScene extends DirtyScene {
     private showVoiceIndicatorChangeMessageSent = false;
     private cleanupDone = false;
     private _lookingIn = false;
+    /** Looking in, the view went to where the people are. */
+    private lookedAtPeople = false;
     /** The layer that holds the name pill of every player. */
     public usernameDomLayer!: UsernameDomLayer;
     private areaLiveState: AreaLiveState | undefined;
@@ -810,6 +819,7 @@ export class GameScene extends DirtyScene {
         }
 
         this.loader.removeLoader();
+        if (this.closeUnopened(errorCode)) return;
         errorScreenStore.setError(
             ErrorScreenMessage.fromPartial({
                 type: "error",
@@ -823,6 +833,18 @@ export class GameScene extends DirtyScene {
         this.cleanupClosingScene();
         this.scene.stop(this.scene.key);
         this.scene.remove(this.scene.key);
+    }
+
+    /**
+     * The room can't be shown, or closed on this person: with the home up, it says so in the room's place and this scene
+     * goes. Returns false when the error needs a screen of its own.
+     */
+    public closeUnopened(code: string | undefined): boolean {
+        if (!gameManager.roomDidNotOpen(this._room, code)) return false;
+        this.cleanupClosingScene();
+        this.scene.stop(this.scene.key);
+        this.scene.remove(this.scene.key);
+        return true;
     }
 
     public getCustomEntityCollectionUrl() {
@@ -1258,6 +1280,8 @@ export class GameScene extends DirtyScene {
             .catch((e: unknown) => {
                 console.error("Initialization failed", e);
                 Sentry.captureException(e);
+                // Closed meanwhile, it has nothing more to say.
+                if (this.cleanupDone || this.closeUnopened("INITIALIZATION_FAILED")) return;
                 errorScreenStore.setException(e);
             });
 
@@ -1343,6 +1367,7 @@ export class GameScene extends DirtyScene {
                 // The policy of room can to be updated during a session and not load before
                 await this.loadNextGameFromExitUrl(targetRoom.key);
             }
+            gameManager.roomIsComing(targetRoom);
             this.cleanupClosingScene();
 
             this.scene.stop();
@@ -1824,10 +1849,12 @@ export class GameScene extends DirtyScene {
     }
 
     public createSuccessorGameScene(autostart: boolean, reconnecting: boolean) {
-        // The chats that came up before the room read this scene, which is going: they come back with the next one.
-        chatBeforeRoomStore.set(false);
         const gameSceneKey = "somekey" + Math.round(Math.random() * 10000);
         const game = new GameScene(this._room, gameSceneKey);
+        // The chats that came up before the room read this scene, which is going: they go on with the next one, unless
+        // something else takes the screen first.
+        if (autostart && get(chatBeforeRoomStore)) gameManager.roomIsComing(this._room, gameSceneKey);
+        else chatBeforeRoomStore.set(false);
         this.scene.add(gameSceneKey, game, autostart, {
             initPosition: {
                 x: this.CurrentPlayer.x,
@@ -2432,6 +2459,8 @@ export class GameScene extends DirtyScene {
                     // Dropped again while still getting back in: the room kept from the first drop stays, its waits
                     // running on. This scene is not on screen yet, so a picture of it would be blank.
                     const keptAlready = softReconnect.isWaiting();
+                    // With the home up the pill stays for as long as it lasts: the chats and the places go on.
+                    const fullScreen = gameManager.homeStaysUp ? undefined : () => showReconnectingScreen();
                     const takingPicture =
                         keptAlready || !this.scene.isVisible() ? Promise.resolve(undefined) : this.takeRoomPicture();
                     takingPicture
@@ -2439,7 +2468,7 @@ export class GameScene extends DirtyScene {
                             // Left the room meanwhile (a map exit, leaving the game): that took over.
                             if (keptAlready || this.cleanupDone) return;
                             if (picture && !get(errorScreenStore)) {
-                                softReconnect.start(picture, () => showReconnectingScreen());
+                                softReconnect.start(picture, fullScreen);
                                 // The chat stays open: it reaches this scene until the next one is created.
                                 gameManager.keepReplacedGameScene(this);
                             } else {
@@ -2712,6 +2741,11 @@ export class GameScene extends DirtyScene {
                 if (this._lookingIn && !get(lookingInStore)) {
                     this.walkIn();
                 }
+                this.unsubscribers.push(
+                    roomInViewStore.subscribe((inView) => {
+                        if (this._lookingIn) this.connection?.emitWatchRoom(inView);
+                    })
+                );
             })
             .catch((e) => console.error(e));
     }
@@ -2735,6 +2769,18 @@ export class GameScene extends DirtyScene {
         releaseSpawnSilence();
     }
 
+    /**
+     * Whoever looks in came to see who is here: the view goes to where most of them stand, once. The people come in one
+     * after the other, so it waits for the last of them. From there on it is the player's to move.
+     */
+    private readonly lookAtPeople = debounce(LOOK_AT_PEOPLE_AFTER_MS, () => {
+        if (!this._lookingIn || this.lookedAtPeople || this.cleanupDone) return;
+        const spot = whereMostStand([...this.MapPlayersByKey.values()].map(({ x, y }) => ({ x, y })));
+        if (!spot) return;
+        this.lookedAtPeople = true;
+        this.cameraManager.showSpot(spot);
+    });
+
     /** Whether the player only looks in this room (see LookIn.ts): their avatar is not in it. */
     public get isLookingIn(): boolean {
         return this._lookingIn;
@@ -2756,6 +2802,7 @@ export class GameScene extends DirtyScene {
         this._lookingIn = false;
         this.CurrentPlayer.setShown(true);
         this.userInputManager.restoreControls("lookingIn");
+        if (this.lookedAtPeople) this.cameraManager.startFollowPlayer(this.CurrentPlayer, WALK_IN_GLIDE_MS);
         if (this.connection.lookingIn) {
             // The others must learn that this player is silent before they appear next to them.
             seedSpawnSilence(this.gameMapFrontWrapper, this.CurrentPlayer);
@@ -2771,22 +2818,27 @@ export class GameScene extends DirtyScene {
         this.markDirty();
     }
 
-    /**
-     * The player leaves the room and only looks in from now on. The room is joined again that way, behind a picture of it,
-     * as after a dropped connection (#958): whatever being in it had started ends with the old connection.
-     */
-    public async leaveToLookIn(): Promise<void> {
+    /** The player leaves the room and only looks in from now on. */
+    public leaveToLookIn(): Promise<void> {
         if (this._lookingIn || this.cleanupDone) {
-            return;
+            return Promise.resolve();
         }
         startLookingIn();
+        return this.joinAgain("leaving");
+    }
+
+    /**
+     * Joins the room again, where the player stands: how they are in it changed, and is only sent on joining. It happens
+     * behind a picture of the room, as after a lost connection, so everything around it stays as it was.
+     */
+    public async joinAgain(why: OwnRejoin): Promise<void> {
         const picture = await this.takeRoomPicture().catch((e) => {
             console.error("Could not keep the room on screen", e);
             return undefined;
         });
         if (this.cleanupDone) return;
         if (picture && !get(errorScreenStore)) {
-            softReconnect.start(picture, () => showReconnectingScreen(), true);
+            softReconnect.start(picture, undefined, why);
             gameManager.keepReplacedGameScene(this);
         }
         this.cleanupClosingScene(true);
@@ -3447,6 +3499,10 @@ export class GameScene extends DirtyScene {
 
         this.iframeSubscriptionList.push(
             iframeListener.loadPageStream.subscribe((url: string) => {
+                // From a window over the room (Orbit's Visit, Go, an invitation accepted) the player asked to go: they
+                // walk in there. A map's own script moves whoever only looks in too, and they go on looking in.
+                const roomId = get(modalVisibilityStore) ? roomIdOfUrl(url) : undefined;
+                if (get(lookingInStore) && roomId !== undefined) stopLookingIn(roomId.replace(/^\//, ""));
                 this.goToRoom(url);
             })
         );
@@ -4381,6 +4437,7 @@ export class GameScene extends DirtyScene {
         }
         this.MapPlayersByKey.set(player.userId, player);
         player.updatePosition(addPlayerData.position);
+        if (this._lookingIn) this.lookAtPeople();
 
         player.on(Phaser.Input.Events.POINTER_OVER, () => {
             this.activatablesManager.handlePointerOverActivatableObject(player);
@@ -4566,6 +4623,7 @@ export class GameScene extends DirtyScene {
 
     //todo: put this into an 'orchestrator' scene (EntryScene?)
     private showWorldFullError(message: string | null): void {
+        if (this.closeUnopened(message == undefined ? "WORLD_FULL" : "CONNECTION_REJECTED")) return;
         this.cleanupClosingScene();
 
         this.scene.stop(ReconnectingSceneName);

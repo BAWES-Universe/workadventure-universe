@@ -2,38 +2,44 @@
 
 // If you modify this breakpoints don't forget to change it also in TS utils.
 $grid-breakpoints: (
-  xs: 0,
-  sm: 576px,
-  md: 768px,
-  lg: 992px,
-  xl: 1200px,
-  xxl: 1400px
+    xs: 0,
+    sm: 576px,
+    md: 768px,
+    lg: 992px,
+    xl: 1200px,
+    xxl: 1400px,
 );
 
 @function get-upper-breakpoint($breakpoint) {
-    @return map.get((
-        xs: map.get($grid-breakpoints, "sm"),
-        sm: map.get($grid-breakpoints, "md"),
-        md: map.get($grid-breakpoints, "lg"),
-        lg: map.get($grid-breakpoints, "xl"),
-        xl: map.get($grid-breakpoints, "xxl"),
-        xxl: null,
-    ), $breakpoint);
+    @return map.get(
+        (
+            xs: map.get($grid-breakpoints, "sm"),
+            sm: map.get($grid-breakpoints, "md"),
+            md: map.get($grid-breakpoints, "lg"),
+            lg: map.get($grid-breakpoints, "xl"),
+            xl: map.get($grid-breakpoints, "xxl"),
+            xxl: null,
+        ),
+        $breakpoint
+    );
 }
 
 @function get-under-breakpoint($breakpoint) {
-    @return map.get((
-        xs: null,
-        sm: map.get($grid-breakpoints, "xs"),
-        md: map.get($grid-breakpoints, "sm"),
-        lg: map.get($grid-breakpoints, "md"),
-        xl: map.get($grid-breakpoints, "lg"),
-        xxl: map.get($grid-breakpoints, "xl"),
-    ), $breakpoint);
+    @return map.get(
+        (
+            xs: null,
+            sm: map.get($grid-breakpoints, "xs"),
+            md: map.get($grid-breakpoints, "sm"),
+            lg: map.get($grid-breakpoints, "md"),
+            xl: map.get($grid-breakpoints, "lg"),
+            xxl: map.get($grid-breakpoints, "xl"),
+        ),
+        $breakpoint
+    );
 }
 
 @mixin media-breakpoint-up($upTo) {
-    @if $upTo == 'xxl' {
+    @if $upTo == "xxl" {
         @media only screen {
             @content;
         }
@@ -50,7 +56,7 @@ $grid-breakpoints: (
 }
 
 @mixin media-breakpoint-down($downFrom) {
-    @if $downFrom == 'xs' {
+    @if $downFrom == "xs" {
         @media only screen {
             @content;
         }
@@ -70,7 +76,6 @@ $grid-breakpoints: (
     $minValue: map.get($grid-breakpoints, $only);
 
     @if $minValue == null {
-
     } @else if $maxValue != null {
         $maxValue: $maxValue - 1px;
         @media only screen and (min-width: $minValue) and (max-width: $maxValue) {
@@ -88,7 +93,6 @@ $grid-breakpoints: (
     $minValue: map.get($grid-breakpoints, $start);
 
     @if $minValue == null {
-
     } @else if $maxValue != null {
         $maxValue: $maxValue - 1px;
         @media only screen and (min-width: $minValue) and (max-width: $maxValue) {

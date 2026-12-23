@@ -8,7 +8,10 @@ const mocks = vi.hoisted(() => ({
         return vi.fn();
     }),
     adminDashboardActivatedSet: vi.fn(),
-    adminDashboardPendingSet: vi.fn(),
+    adminDashboardPending: false,
+    adminDashboardPendingSet: vi.fn((pending: boolean): void => {
+        mocks.adminDashboardPending = pending;
+    }),
     modalIframeSet: vi.fn(),
     modalIframeWindowSet: vi.fn(),
     modalVisibilitySet: vi.fn(),
@@ -161,7 +164,13 @@ vi.mock("../../Connection/LocalUserUtils", () => ({
 vi.mock("../../Stores/MenuStore", () => ({
     userIsConnected: { subscribe: mocks.userIsConnectedSubscribe },
     adminDashboardActivatedStore: { set: mocks.adminDashboardActivatedSet },
-    adminDashboardPendingStore: { set: mocks.adminDashboardPendingSet },
+    adminDashboardPendingStore: {
+        set: mocks.adminDashboardPendingSet,
+        subscribe: (subscriber: (pending: boolean) => void) => {
+            subscriber(mocks.adminDashboardPending);
+            return () => undefined;
+        },
+    },
 }));
 
 vi.mock("../../Phaser/Game/GameManager", () => ({
@@ -260,6 +269,7 @@ describe("Admin integration lifecycle", () => {
         vi.useFakeTimers();
         vi.clearAllMocks();
         mocks.isLogged.mockReturnValue(true);
+        mocks.adminDashboardPending = false;
         mocks.fullScreen.reset();
         vi.stubGlobal("history", makeHistory());
         vi.stubGlobal("window", {
@@ -408,6 +418,7 @@ describe("Opening Orbit on one of its pages", () => {
         vi.useFakeTimers();
         vi.clearAllMocks();
         mocks.isLogged.mockReturnValue(true);
+        mocks.adminDashboardPending = false;
         mocks.fullScreen.reset();
         vi.stubGlobal("history", makeHistory());
         vi.stubGlobal("window", {
@@ -467,6 +478,35 @@ describe("Opening Orbit on one of its pages", () => {
         // Counted as the game asking Orbit for a page.
         expect(mocks.orbitOpened).toHaveBeenLastCalledWith({ source: "link" });
     });
+
+    it("opens the page asked for while the room was being joined again, once Orbit is back", async () => {
+        const index = await freshIndex();
+        index.default.init({}, makeOptions());
+        vi.advanceTimersByTime(3000);
+        index.default.destroy();
+
+        index.openOrbitPage("/admin/profile");
+        expect(mocks.modalIframeSet).not.toHaveBeenCalledWith(expect.objectContaining({ src: expect.any(String) }));
+
+        index.default.init({}, makeOptions());
+        vi.advanceTimersByTime(3000);
+        const opened = mocks.modalIframeSet.mock.calls.at(-1)?.[0] as { src: string };
+        expect(new URL(opened.src).searchParams.get("redirect")).toBe("/admin/profile");
+    });
+
+    it("forgets that page when Orbit does not come back", async () => {
+        const index = await freshIndex();
+        index.default.init({}, makeOptions());
+        vi.advanceTimersByTime(3000);
+        index.default.destroy();
+        index.openOrbitPage("/admin/profile");
+        vi.advanceTimersByTime(10_000);
+        mocks.modalIframeSet.mockClear();
+
+        index.default.init({}, makeOptions());
+        vi.advanceTimersByTime(3000);
+        expect(mocks.modalIframeSet).not.toHaveBeenCalled();
+    });
 });
 
 describe("The Orbit bridge", () => {
@@ -479,6 +519,7 @@ describe("The Orbit bridge", () => {
         vi.useFakeTimers();
         vi.clearAllMocks();
         mocks.isLogged.mockReturnValue(true);
+        mocks.adminDashboardPending = false;
         frame = { postMessage: vi.fn() };
         mocks.frame = frame;
         listeners = [];
@@ -995,6 +1036,7 @@ describe("Orbit and the Back button (1C)", () => {
         vi.useFakeTimers();
         vi.clearAllMocks();
         mocks.isLogged.mockReturnValue(true);
+        mocks.adminDashboardPending = false;
         frame = { postMessage: vi.fn() };
         mocks.frame = frame;
         listeners = [];
@@ -1315,6 +1357,7 @@ describe("Signing Orbit in when the OIDC access token has run out", () => {
         vi.clearAllMocks();
         mocks.pusherGet.mockReset();
         mocks.isLogged.mockReturnValue(true);
+        mocks.adminDashboardPending = false;
         mocks.getAuthToken.mockReturnValue("game-token");
         frame = { postMessage: vi.fn() };
         mocks.frame = frame;
@@ -1893,6 +1936,7 @@ describe("Orbit opens again after a reconnect", () => {
         vi.useFakeTimers();
         vi.clearAllMocks();
         mocks.isLogged.mockReturnValue(true);
+        mocks.adminDashboardPending = false;
         mocks.fullScreen.reset();
         mocks.gameLoaded.reset();
         mocks.canvasWidth = 1280;

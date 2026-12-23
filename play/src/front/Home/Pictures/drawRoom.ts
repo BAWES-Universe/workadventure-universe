@@ -13,6 +13,8 @@ import axios from "axios";
 import { axiosToPusher } from "../../Connection/AxiosUtils";
 import { PUBLIC_MAP_STORAGE_PREFIX } from "../../Enum/EnvironmentVariable";
 import { localUserStore } from "../../Connection/LocalUserStore";
+import type { PictureFraming } from "./PictureFraming";
+import { framingOf } from "./PictureFraming";
 import type { DrawnLayer, MapBox, PlacedTile } from "./RoomMapView";
 import { drawnLayers, entranceOf, mapSizeOf, tileSizeOf, tilesetOf, tilesIn, viewAround } from "./RoomMapView";
 
@@ -23,6 +25,7 @@ import { drawnLayers, entranceOf, mapSizeOf, tileSizeOf, tilesetOf, tilesIn, vie
 
 /** 26 of the usual 32px squares: enough of the room to know it, and an avatar-sized thing in it can still be made out. */
 const VIEW_WIDTH = 832;
+const VIEW_SHAPE = 16 / 9;
 /** Objects start at their top left corner: one this far away can still reach into the picture. */
 const LARGEST_OBJECT = 640;
 
@@ -259,7 +262,25 @@ function canvasOf(width: number, height: number): { canvas: HTMLCanvasElement; c
     return { canvas, context };
 }
 
-export async function drawRoom(roomUrl: string, width: number, height: number): Promise<Blob> {
+export interface DrawnRoom {
+    blob: Blob;
+    framing: PictureFraming;
+}
+
+async function save(canvas: HTMLCanvasElement): Promise<Blob> {
+    const as = (type: string, quality: number) =>
+        new Promise<Blob | null>((resolve) => {
+            canvas.toBlob(resolve, type, quality);
+        });
+    const webp = await as("image/webp", 0.9);
+    // A browser that cannot save WebP answers with a PNG, several times larger than a JPEG.
+    const blob = webp?.type === "image/webp" ? webp : await as("image/jpeg", 0.92);
+    if (!blob) throw new Error("The picture could not be saved");
+    return blob;
+}
+
+/** The part of the room around its entrance, at the size the game shows it, in the shape of a wide screen. */
+export async function drawRoom(roomUrl: string): Promise<DrawnRoom> {
     const files = await filesOf(roomUrl);
     const { map, mapUrl, wam } = files;
     const size = mapSizeOf(map);
@@ -267,33 +288,25 @@ export async function drawRoom(roomUrl: string, width: number, height: number): 
     if (size.width === 0 || size.height === 0 || below.length + above.length === 0) {
         throw new Error("The room's map is empty");
     }
-    const view = viewAround(entranceOf(map, wam?.areas ?? []), size, VIEW_WIDTH, width / height);
+    const view = viewAround(entranceOf(map, wam?.areas ?? []), size, VIEW_WIDTH, VIEW_SHAPE);
     const tilesets = await tilesetsOf(map, mapUrl);
     const load = imageLoader();
 
-    const full = canvasOf(view.width, view.height);
-    full.context.imageSmoothingEnabled = false;
-    full.context.fillStyle = map.backgroundcolor ?? "#000000";
-    full.context.fillRect(0, 0, view.width, view.height);
-    full.context.translate(-view.x, -view.y);
+    const { canvas, context } = canvasOf(view.width, view.height);
+    context.imageSmoothingEnabled = false;
+    context.fillStyle = map.backgroundcolor ?? "#000000";
+    context.fillRect(0, 0, view.width, view.height);
+    context.translate(-view.x, -view.y);
     for (const layer of below) {
         // eslint-disable-next-line no-await-in-loop
-        await drawLayer(full.context, layer, map, tilesets, view, load);
+        await drawLayer(context, layer, map, tilesets, view, load);
     }
-    await drawObjects(full.context, files, view, load);
+    await drawObjects(context, files, view, load);
     for (const layer of above) {
         // eslint-disable-next-line no-await-in-loop
-        await drawLayer(full.context, layer, map, tilesets, view, load);
+        await drawLayer(context, layer, map, tilesets, view, load);
     }
 
-    const small = canvasOf(width, height);
-    small.context.imageSmoothingQuality = "high";
-    small.context.drawImage(full.canvas, 0, 0, width, height);
-    return new Promise((resolve, reject) => {
-        small.canvas.toBlob(
-            (blob) => (blob ? resolve(blob) : reject(new Error("The picture could not be saved"))),
-            "image/jpeg",
-            0.85
-        );
-    });
+    const pixels = context.getImageData(0, 0, view.width, view.height).data;
+    return { blob: await save(canvas), framing: framingOf(pixels, view.width, view.height) };
 }

@@ -29,9 +29,6 @@
     export let actionBarWidth: number;
     /** The microphone and camera in the middle of the screen. With the tabs, everything sits at the end of the bar instead. */
     export let centred = true;
-    /** How far up the bar sits, in px: with the tabs on a phone, it rides on top of the sheet that is open. */
-    export let lift = 0;
-    export let barHeight = 0;
     let centerDivWidth: number;
     let leftDivWidth: number;
     let leftToCenterWidth: number;
@@ -128,8 +125,6 @@
     $highlightFullScreen
         ? 'hidden'
         : ''}"
-    style={lift > 0 ? `transform: translateY(-${lift}px);` : undefined}
-    bind:offsetHeight={barHeight}
 >
     <div class="gap-1 @md/actions:gap-2 @xl/actions:gap-4 p-1 @md/actions:p-2 @xl/actions:p-4 screen-blocker">
         <!-- relative: what the overlay slot holds is placed against the whole bar, not one of its parts. -->

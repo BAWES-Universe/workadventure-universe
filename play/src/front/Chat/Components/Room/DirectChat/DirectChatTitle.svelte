@@ -21,6 +21,8 @@
     import StatusDot from "../../Status/StatusDot.svelte";
     import { statusDotColour, statusWords } from "../../Status/ChatStatus";
     import type { ChatStatusFacts } from "../../Status/ChatStatus";
+    import type { HomePerson } from "../../../../Home/People";
+    import { moodOf } from "../../../../Home/Mood";
     import type { DirectPartner } from "./DirectPartnerStore";
     import { IconLock } from "@wa-icons";
 
@@ -35,6 +37,9 @@
     export let botState: BotAvailability | undefined = undefined;
     /** The bot's state for the dot. It differs from the words only where the header stays quiet (someone with no access). */
     export let botDotState: BotAvailability | undefined = botState;
+
+    /** With the home's tabs: what the home knows about them while they are online, wherever they are. */
+    export let known: HomePerson | undefined = undefined;
 
     const dispatch = createEventDispatcher<{ openProfile: void }>();
     const roomName = room.name;
@@ -62,8 +67,10 @@
     $: facts = (
         bot ? { kind: "bot", state: botDotState } : { kind: "person", place: partner.place, lastSeenAt }
     ) as ChatStatusFacts;
-    $: dot = statusDotColour(facts, $LL);
-    $: statusLine = bot ? undefined : statusWords(facts, $LL, $locale, Date.now());
+    $: availability = known?.availability ?? readable(undefined);
+    $: mood = known && !bot ? moodOf($availability, $LL) : undefined;
+    $: dot = mood?.color ?? statusDotColour(facts, $LL);
+    $: statusLine = bot ? undefined : mood?.word ?? statusWords(facts, $LL, $locale, Date.now());
     // On a call with a Brick: a label after the status words, never a status (game #2004)
     $: partnerOnACall = partner.user?.onACall ?? readable(false);
     $: words =

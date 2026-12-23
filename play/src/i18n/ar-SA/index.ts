@@ -3,6 +3,7 @@ import en_US from "../en-US";
 import audio from "./audio";
 import camera from "./camera";
 import chat from "./chat";
+import home from "./home";
 import companion from "./companion";
 import woka from "./woka";
 import error from "./error";
@@ -40,6 +41,7 @@ const ar_SA = merge(en_US, {
     audio,
     camera,
     chat,
+    home,
     companion,
     woka,
     error,

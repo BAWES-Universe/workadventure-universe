@@ -1,7 +1,13 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { get } from "svelte/store";
-import { opensOnHome, roomIdOfUrl, type HomeStartContext } from "../../src/front/Home/HomeStart";
-import { lookingInStore, startLookingIn, stopLookingIn, walkedIntoRoom } from "../../src/front/Home/LookIn";
+import { opensOnHome, pageWasReloaded, roomIdOfUrl, type HomeStartContext } from "../../src/front/Home/HomeStart";
+import {
+    lookedInBefore,
+    lookingInStore,
+    startLookingIn,
+    stopLookingIn,
+    walkedIntoRoom,
+} from "../../src/front/Home/LookIn";
 
 const ROOM = "/@/team/world/room";
 
@@ -25,7 +31,7 @@ describe("opensOnHome", () => {
         ["a guest", { signedIn: false }],
         ["a room without chat", { chatEnabled: false }],
         ["a game inside another page", { embedded: true }],
-        ["a first visit, or a link to another room", { returning: false }],
+        ["a first visit, or a link to a room", { returning: false }],
         ["a link to a place in the room", { hash: "#desk" }],
         ["a link to a person", { hash: "#moveToUser=abc" }],
         ["a reload by someone who walked in", { walkedInto: ROOM }],
@@ -46,14 +52,34 @@ describe("roomIdOfUrl", () => {
     });
 });
 
+describe("pageWasReloaded", () => {
+    afterEach(() => vi.restoreAllMocks());
+
+    it.each([
+        ["navigate", false],
+        ["reload", true],
+        ["back_forward", true],
+    ])("tells a link (%s) from a page loaded again", (type, reloaded) => {
+        vi.spyOn(performance, "getEntriesByType").mockReturnValue([{ type } as unknown as PerformanceEntry]);
+        expect(pageWasReloaded()).toBe(reloaded);
+    });
+
+    it("takes a browser that does not say for a link", () => {
+        vi.spyOn(performance, "getEntriesByType").mockReturnValue([]);
+        expect(pageWasReloaded()).toBe(false);
+    });
+});
+
 describe("looking in", () => {
     beforeEach(() => stopLookingIn(ROOM));
 
     it("remembers the room this tab walked into until the player leaves it", () => {
         expect(get(lookingInStore)).toBe(false);
         expect(walkedIntoRoom()).toBe(ROOM);
+        expect(lookedInBefore()).toBe(false);
         startLookingIn();
         expect(get(lookingInStore)).toBe(true);
         expect(walkedIntoRoom()).toBeUndefined();
+        expect(lookedInBefore()).toBe(true);
     });
 });

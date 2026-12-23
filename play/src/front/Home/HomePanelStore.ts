@@ -1,4 +1,4 @@
-import { derived, writable } from "svelte/store";
+import { derived, get, writable } from "svelte/store";
 import { chatVisibilityStore } from "../Stores/ChatStore";
 
 /** The five places of the app, in the order they are shown (HomeNav.svelte). */
@@ -34,3 +34,18 @@ export const homeTabStore = derived(
     [chatVisibilityStore, homePanelStore],
     ([$chatVisible, $panel]): HomeTab => ($chatVisible ? "chats" : $panel ?? "map")
 );
+
+// The tab that was open until now. It follows once the page has been drawn again, so that while it is, both are known.
+let openUntilNow: HomeTab = "map";
+// eslint-disable-next-line svelte/no-ignored-unsubscribe
+homeTabStore.subscribe((tab) => {
+    setTimeout(() => (openUntilNow = tab));
+});
+
+/**
+ * How long a page takes to slide in or out, for a transition that starts now. From one tab to another nothing slides: the
+ * new page is there at once, in the same place. Only the first one slides in, and the last one out.
+ */
+export function pageSlideMs(): number {
+    return openUntilNow !== "map" && get(homeTabStore) !== "map" ? 0 : 200;
+}

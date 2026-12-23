@@ -11,6 +11,7 @@
     import { formatRowTime, formatUnreadCount, toPlainText } from "../OneList/OneListOrder";
     import { previewLine } from "../Room/MessageActions/messageActions";
     import { minuteClock } from "../OneList/MinuteClock";
+    import { homeNavShownStore } from "../../../Home/HomePanelStore";
     import { gameManager } from "../../../Phaser/Game/GameManager";
     import { createPersonColourOf, PERSON_COLOUR_CONTEXT, type PersonColourOf } from "../../Stores/ChatUserWokaStore";
     import TopRowAvatar from "./TopRowAvatar.svelte";
@@ -162,6 +163,7 @@
               justNow: $LL.chat.oneList.justNow(),
               minutes: (count) => $LL.chat.oneList.minutesShort({ count }),
               yesterday: $LL.chat.oneList.yesterday(),
+              clock: $homeNavShownStore,
           })
         : "";
     $: hasUnread = unreadCount > 0;
@@ -169,12 +171,13 @@
 
 <button
     type="button"
-    class="group relative m-0 flex w-full items-center gap-3 min-h-14 ps-2 pe-3 py-2 rounded-xl text-start bg-transparent hover:bg-white/10 focus:outline-none focus-visible:bg-white/10"
+    class="chat-row group relative m-0 flex w-full items-center gap-3 min-h-14 ps-2 pe-3 py-2 rounded-xl text-start bg-transparent hover:bg-white/10 focus:outline-none focus-visible:bg-white/10"
+    class:chat-unread={hasUnread}
     data-testid="proximitySessionRow"
     data-session-id={session.id}
     on:click={onOpen}
 >
-    <div class="relative h-10 w-10 shrink-0" aria-hidden="true">
+    <div class="chat-pic relative h-10 w-10 shrink-0" aria-hidden="true">
         {#if isRoomMessages}
             <div class="flex h-10 w-10 items-center justify-center rounded-full bg-white/10 text-white/70">
                 <IconScript font-size="20" />
@@ -213,14 +216,14 @@
     <div class="flex min-w-0 grow flex-col">
         <div class="flex min-w-0 items-baseline gap-2">
             <span
-                class="min-w-0 grow truncate {hasUnread ? 'text-white font-bold' : 'text-white/90'}"
+                class="chat-name min-w-0 grow truncate {hasUnread ? 'text-white font-bold' : 'text-white/90'}"
                 data-testid="proximitySessionRowTitle">{title}</span
             >
             {#if timeLabel}
-                <span class="shrink-0 text-xs tabular-nums text-white/50">{timeLabel}</span>
+                <span class="chat-time shrink-0 text-xs tabular-nums text-white/50">{timeLabel}</span>
             {/if}
         </div>
-        <div class="flex min-w-0 items-center gap-2">
+        <div class="chat-line flex min-w-0 items-center gap-2">
             <span
                 class="min-w-0 grow truncate text-sm {hasUnread ? 'text-white/85' : 'text-white/60'}"
                 data-testid="proximitySessionRowPreview">{preview}</span
@@ -229,7 +232,7 @@
             <span class="session-tag shrink-0" data-testid="proximitySessionRowKind">{kind}</span>
             {#if hasUnread}
                 <span
-                    class="u-badge flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full px-1.5 text-[11px] font-bold"
+                    class="chat-count u-badge flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full px-1.5 text-[11px] font-bold"
                     data-testid="proximitySessionRowUnread">{formatUnreadCount(unreadCount)}</span
                 >
             {/if}

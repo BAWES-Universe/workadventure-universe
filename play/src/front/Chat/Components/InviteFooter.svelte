@@ -21,6 +21,7 @@
     import ChatHeaderNewMenu from "./Header/ChatHeaderNewMenu.svelte";
     import { focusChatSearchRequest, getNewChatOptions } from "./Header/ChatHeaderNewMenu";
     import { isChatSearchOpen } from "./Header/ChatSearchOpen";
+    import { inviteLink } from "./inviteLink";
     import { IconCheck, IconCopy, IconLink, IconSearch, IconShare, IconUserPlus, IconX } from "@wa-icons";
 
     /**
@@ -59,18 +60,8 @@
     let linkText: HTMLElement | undefined;
     let trigger: HTMLButtonElement | undefined;
 
-    function playerPosition(): { x: number; y: number } | undefined {
-        const player = gameManager.tryGetCurrentGameScene()?.CurrentPlayer;
-        return player ? { x: Math.floor(player.x), y: Math.floor(player.y) } : undefined;
-    }
-
     function buildLink(): string {
-        const base = `${location.origin}${location.pathname}`;
-        const hash: string[] = [];
-        if (entryPoint && startPositions.length > 1) hash.push(entryPoint);
-        const position = arriveNextToMe ? playerPosition() : undefined;
-        if (position) hash.push(`moveTo=${position.x},${position.y}`);
-        return hash.length > 0 ? `${base}#${hash.join("&")}` : base;
+        return inviteLink({ entryPoint: startPositions.length > 1 ? entryPoint : "", nextToMe: arriveNextToMe });
     }
 
     // Search covers the open tab's own list; People reaches the world's members too. Chats has none while offline.

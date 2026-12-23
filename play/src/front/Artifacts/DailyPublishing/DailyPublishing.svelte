@@ -17,6 +17,8 @@
     const tabs = ["discover", "library", "yours"] as const;
     export let tab: (typeof tabs)[number] = "yours";
     export let savedExpanded = false;
+    /** Discover and the Library have a place of their own elsewhere. */
+    export let onlyYours = false;
     let me: Personal | undefined;
     // Library is for a team's members only. Until the server has said so for this opening it is not offered at all (a visitor, a
     // person with no team, an answer that failed or has not come yet), and it is gone once the server says they are in none.
@@ -48,7 +50,7 @@
     $: if (visible) void refresh();
     else clear();
     $: shown = tabs.filter(
-        (name) => (name !== "discover" || $$slots.discover) && (name !== "library" || access === "member")
+        (name) => name === "yours" || (!onlyYours && (name === "discover" ? $$slots.discover : access === "member"))
     );
     $: if (access === "none" && tab === "library") leaveLibrary();
 
@@ -180,7 +182,7 @@
     class:exclusive={tab !== "yours" || !!selected || profile || savedExpanded}
     dir={$locale.startsWith("ar") ? "rtl" : "ltr"}
 >
-    <nav aria-label={words.activity}>
+    <nav aria-label={words.activity} hidden={shown.length === 1}>
         {#each shown as name (name)}
             <button
                 type="button"

@@ -16,26 +16,43 @@ export const chatSheetLayoutStore = derived(
 
 /** Where the sheet was left is kept on this device, so it opens there after a reload too. */
 const CHAT_SHEET_REST_KEY = "chatSheetRest";
+/** With the tabs (HomeNav.svelte) a page takes all but a strip of the map until a person drags it lower. */
+const HOME_SHEET_REST_KEY = "homeSheetRest";
+let restKey = CHAT_SHEET_REST_KEY;
+/** Where a sheet rests until a person put it somewhere. */
+let restAtFirst: ChatSheetRest = "half";
 
 /**
  * Where the sheet rests: a snap, or the share of the screen a person dragged it to. Kept while the chat is closed, so
  * it opens where it was left.
  */
-export const chatSheetSnapStore = writable<ChatSheetRest>(readKeptRest() ?? "half");
+export const chatSheetSnapStore = writable<ChatSheetRest>(readKeptRest() ?? restAtFirst);
 
 function readKeptRest(): ChatSheetRest | undefined {
     try {
-        return parseChatSheetRest(localStorage.getItem(CHAT_SHEET_REST_KEY));
+        return parseChatSheetRest(localStorage.getItem(restKey));
     } catch {
         return undefined;
     }
+}
+
+/** The tabs came or went: their pages and the chat's own sheet each remember where they were left. */
+export function restSheetsAs(kind: "chat" | "home"): void {
+    restKey = kind === "home" ? HOME_SHEET_REST_KEY : CHAT_SHEET_REST_KEY;
+    restAtFirst = kind === "home" ? "full" : "half";
+    chatSheetSnapStore.set(readKeptRest() ?? restAtFirst);
+}
+
+/** The sheet opens again on purpose after it was lowered for something else ("Show everyone", a file): readable. */
+export function raiseLoweredSheet(): void {
+    if (get(chatSheetSnapStore) === "peek") chatSheetSnapStore.set(restAtFirst);
 }
 
 /** A person put the sheet somewhere (drag or tap on its handle): it rests there, and opens there after a reload. */
 export function keepChatSheetRest(rest: ChatSheetRest): void {
     chatSheetSnapStore.set(rest);
     try {
-        localStorage.setItem(CHAT_SHEET_REST_KEY, String(rest));
+        localStorage.setItem(restKey, String(rest));
     } catch {
         // Storage blocked (private mode): it is still kept until the page reloads.
     }

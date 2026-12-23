@@ -36,12 +36,15 @@
                 {/each}
             </div>
         {/if}
-    {:catch}
-        <div class="between">
-            <small>{w.failed}</small><button type="button" class="text-action" on:click={() => attempt++}
-                >{w.retry}</button
-            >
-        </div>
+    {:catch failure}
+        <!-- Not found: this Orbit has no collections yet, so there is nothing to try again. -->
+        {#if failure?.status !== 404}
+            <div class="between">
+                <small>{w.failed}</small><button type="button" class="text-action" on:click={() => attempt++}
+                    >{w.retry}</button
+                >
+            </div>
+        {/if}
     {/await}
 {/key}
 

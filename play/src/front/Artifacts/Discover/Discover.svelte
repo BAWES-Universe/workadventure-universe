@@ -233,6 +233,7 @@
         </div>
     {/if}
     <SavedTabs {visible} {focus} home={home(query) && !error} onOpen={open} bind:expanded>
+        {#if home(query)}<slot name="first" />{/if}
         {#if home(query) && picks.length}
             <div class="title">
                 <h3>{words.picks}</h3>
@@ -245,6 +246,7 @@
                 {/each}
             </div>
         {/if}
+        {#if home(query)}<slot name="teams" />{/if}
         {#if page.items.length}
             {#if home(query)}
                 <div class="title">

@@ -2,10 +2,8 @@
     import { fly } from "svelte/transition";
     import { clickOutside } from "svelte-outside";
     import { createEventDispatcher, onDestroy, onMount, tick } from "svelte";
-    import { EnableCameraScene, EnableCameraSceneName } from "../../Phaser/Login/EnableCameraScene";
     import {
         cameraListStore,
-        enableCameraSceneVisibilityStore,
         localStreamStore,
         microphoneListStore,
         requestedCameraDeviceIdStore,
@@ -22,10 +20,10 @@
     import { analyticsClient } from "../../Administration/AnalyticsClient";
     import { StringUtils } from "../../Utils/StringUtils";
     import { localUserStore } from "../../Connection/LocalUserStore";
-    import { gameManager } from "../../Phaser/Game/GameManager";
     import { LL } from "../../../i18n/i18n-svelte";
     import { backgroundProcessingEnabledStore } from "../../Stores/BackgroundTransformStore";
     import { newDeviceTagsStore } from "../../Stores/NewDeviceStore";
+    import { editCameraAndMicrophone } from "./MenuIcons/ProfileActions";
     import BackgroundPanel from "./BackgroundPanel.svelte";
     import NoiseFilterChoice from "./NoiseFilterChoice.svelte";
     import { IconCamera, IconMicrophoneOn, IconHeadphones, IconCheck } from "@wa-icons";
@@ -109,8 +107,8 @@
     }
 
     function openEnableCameraScene() {
-        enableCameraSceneVisibilityStore.showEnableCameraScene();
-        gameManager.leaveGame(EnableCameraSceneName, new EnableCameraScene());
+        mediaSettingsDisplayed = false;
+        editCameraAndMicrophone();
     }
 
     function microphoneClick(): void {

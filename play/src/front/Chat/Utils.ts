@@ -147,13 +147,13 @@ export const openDirectChatRoom = async (
 };
 
 /**
- * Sends something to this person's direct chat, then opens it there. Says whether it went; when it did not, a line
- * says so (`notSentLine` when the sending itself failed).
+ * Sends something to this person's direct chat, then opens it there (unless `show` is false). Says whether it went; when
+ * it did not, a line says so (`notSentLine` when the sending itself failed).
  */
 export const sendToDirectChat = async (
     chatID: string,
     send: (room: ChatRoom) => Promise<void>,
-    notSentLine?: string
+    { notSentLine, show = true }: { notSentLine?: string; show?: boolean } = {}
 ): Promise<boolean> => {
     if (!get(userIsConnected) || chatID === localUserStore.getChatId()) return false;
     let room: ChatRoom;
@@ -165,7 +165,7 @@ export const sendToDirectChat = async (
     }
     try {
         // A reply picked in another chat would point at a message this one does not have.
-        selectedChatMessageToReply.set(null);
+        if (show) selectedChatMessageToReply.set(null);
         await send(room);
     } catch (error) {
         if (!notSentLine) {
@@ -177,7 +177,7 @@ export const sendToDirectChat = async (
         Sentry.captureException(error);
         return false;
     }
-    showRoom(room);
+    if (show) showRoom(room);
     return true;
 };
 

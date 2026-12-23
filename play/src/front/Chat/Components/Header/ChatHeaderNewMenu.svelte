@@ -1,13 +1,10 @@
 <script lang="ts">
     import { onMount, tick } from "svelte";
     import type { ComponentType } from "svelte";
-    import { openModal } from "svelte-modals";
     import LL from "../../../../i18n/i18n-svelte";
-    import { findGroupOpenStore, navChat, peopleViewStore } from "../../Stores/ChatStore";
-    import CreateRoomModal from "../Room/CreateRoomModal.svelte";
-    import CreateFolderModal from "../Room/CreateFolderModal.svelte";
     import type { NewChatOption } from "./ChatHeaderNewMenu";
-    import { focusChatSearchRequest, nextMenuIndex } from "./ChatHeaderNewMenu";
+    import { nextMenuIndex } from "./ChatHeaderNewMenu";
+    import { startNewChat } from "./startNewChat";
     import { IconFolder, IconPlus, IconSearch, IconSend, IconUsersGroup } from "@wa-icons";
 
     /** Which choices to show; the parent hides the whole "+" when this is empty. */
@@ -122,24 +119,7 @@
 
     function choose(option: NewChatOption) {
         closeMenu(false);
-        switch (option) {
-            case "newMessage":
-                // Pick a person on the People tab; its "Send message" opens the existing direct chat flow.
-                // The search covers everyone, not only the friends a chip was left on.
-                peopleViewStore.set("everyone");
-                focusChatSearchRequest.set(true);
-                navChat.switchToUserList();
-                break;
-            case "newGroup":
-                openModal(CreateRoomModal, { parentID: undefined });
-                break;
-            case "findGroup":
-                findGroupOpenStore.set(true);
-                break;
-            case "newFolder":
-                openModal(CreateFolderModal, { parentID: undefined });
-                break;
-        }
+        startNewChat(option);
     }
 
     // Close on a click anywhere else.

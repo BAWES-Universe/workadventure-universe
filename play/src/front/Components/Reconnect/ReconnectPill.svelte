@@ -2,10 +2,17 @@
     import { fly } from "svelte/transition";
     import LL from "../../../i18n/i18n-svelte";
     import { softReconnect } from "../../Connection/SoftReconnect";
+    import { homeNavShownStore } from "../../Home/HomePanelStore";
     import { IconCheck, IconLoader2, IconWifiOff } from "@wa-icons";
 
-    $: pill = $softReconnect?.pill;
+    /** Something else waits for the connection. */
+    export let waiting = false;
+
+    let online = navigator.onLine;
+    $: pill = $softReconnect?.pill ?? (waiting ? (online ? "reconnecting" : "offline") : undefined);
 </script>
+
+<svelte:window on:online={() => (online = true)} on:offline={() => (online = false)} />
 
 {#if pill}
     <!-- Top centre, where the game's other top pills sit: under the status bar on a phone, under the bar on a desktop.
@@ -23,12 +30,27 @@
             data-testid="reconnect-pill"
             data-state={pill}
         >
-            {#if pill === "reconnecting"}
+            {#if $homeNavShownStore && (pill === "reconnecting" || pill === "offline")}
+                {#if pill === "offline"}
+                    <IconWifiOff class="text-[#c4b5fd]" font-size="20" aria-hidden="true" />
+                {:else}
+                    <IconLoader2 class="reconnect-pill-spin text-[#c4b5fd]" font-size="20" aria-hidden="true" />
+                {/if}
+                <span class="px-1 leading-snug">
+                    <span class="block">{$LL.home.place.gettingBackIn()}</span>
+                    <span class="block text-xs font-normal text-white/70">
+                        {pill === "offline" ? $LL.home.place.noInternet() : $LL.home.place.dropped()}
+                    </span>
+                </span>
+            {:else if pill === "reconnecting"}
                 <IconLoader2 class="reconnect-pill-spin text-[#c4b5fd]" font-size="17" aria-hidden="true" />
                 {$LL.warning.reconnectingTitle()}
             {:else if pill === "leaving"}
                 <IconLoader2 class="reconnect-pill-spin text-[#c4b5fd]" font-size="17" aria-hidden="true" />
                 {$LL.home.place.leaving()}
+            {:else if pill === "changing"}
+                <IconLoader2 class="reconnect-pill-spin text-[#c4b5fd]" font-size="17" aria-hidden="true" />
+                {$LL.home.looks.changing()}
             {:else if pill === "offline"}
                 <IconWifiOff class="text-[#c4b5fd]" font-size="17" aria-hidden="true" />
                 {$LL.warning.offlineTitle()}

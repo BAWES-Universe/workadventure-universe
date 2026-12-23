@@ -334,6 +334,8 @@ export interface OrbitBridgeEnv {
     post(message: OrbitBridgeOutgoing): void;
     setTimeout(callback: () => void, ms: number): unknown;
     clearTimeout(timer: unknown): void;
+    /** The game's own tabs are up around Orbit, which then leaves its own menu out. */
+    hasTabs?(): boolean;
 }
 
 type PendingRequest =
@@ -375,6 +377,7 @@ export class OrbitBridge {
                 "history",
                 "open-artifact",
                 "open-artifacts-list",
+                ...(this.env.hasTabs?.() ? ["tabs"] : []),
             ],
             view: this.view,
             ...(this.maxNameLength ? { maxNameLength: this.maxNameLength } : {}),

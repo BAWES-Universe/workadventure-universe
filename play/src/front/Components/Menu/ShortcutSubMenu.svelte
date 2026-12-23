@@ -50,18 +50,20 @@
 
 <!-- Keyboard: one plain row per action, its keys on the right as small ink keys. -->
 <div class="u-set-section" data-testid="settings-keyboard">
-    {#each groupedShortcuts as shortcut, i (i)}
-        <div class="u-set-row" style="cursor: default">
-            <span class="u-set-text"><span class="u-set-label">{shortcut.description}</span></span>
-            <span class="u-set-keys" aria-label={$LL.menu.shortcuts.keys()}>
-                {#each shortcut.keys as key, j (j)}
-                    {#if j % 2 === 1}
-                        <span>{key}</span>
-                    {:else}
-                        <kbd>{key}</kbd>
-                    {/if}
-                {/each}
-            </span>
-        </div>
-    {/each}
+    <div class="u-set-rows">
+        {#each groupedShortcuts as shortcut, i (i)}
+            <div class="u-set-row" style="cursor: default">
+                <span class="u-set-text"><span class="u-set-label">{shortcut.description}</span></span>
+                <span class="u-set-keys" aria-label={$LL.menu.shortcuts.keys()}>
+                    {#each shortcut.keys as key, j (j)}
+                        {#if j % 2 === 1}
+                            <span>{key}</span>
+                        {:else}
+                            <kbd>{key}</kbd>
+                        {/if}
+                    {/each}
+                </span>
+            </div>
+        {/each}
+    </div>
 </div>

@@ -1,210 +1,149 @@
 <script lang="ts">
-    import { onDestroy, onMount } from "svelte";
+    import { onMount } from "svelte";
     import LL from "../../../i18n/i18n-svelte";
-    import { yourArtifactsList } from "../../Artifacts/chatArtifactsList";
-    import { openYourArtifacts } from "../../Artifacts/openYourArtifacts";
-    import BrickPicture from "../../Chat/Bricks/BrickPicture.svelte";
-    import { openTemplateList, openTemplateSheet } from "../../Chat/Bricks/Templates/OpenTemplates";
-    import type { TemplateCard, TemplateLists } from "../../Chat/Bricks/Templates/Template";
-    import { readTemplateLists, templateStarChanges } from "../../Chat/Bricks/Templates/Templates";
-    import ArtifactRow from "../../Chat/Components/Room/Details/ArtifactRow.svelte";
-    import { canOpenOrbit, openOrbitPage } from "../../external-modules/admin-api/index";
-    import { adminDashboardActivatedStore } from "../../Stores/MenuStore";
-    import HomeRow from "./HomeRow.svelte";
-    import HomeSection from "./HomeSection.svelte";
-    import { IconTelescope } from "@wa-icons";
+    import Discover from "../../Artifacts/Discover/Discover.svelte";
+    import { destination } from "../../Artifacts/Discover/open";
+    import { openTemplateList } from "../../Chat/Bricks/Templates/OpenTemplates";
+    import { homeSheetStore } from "../../Home/HomeSheets";
+    import { myPlacesStore } from "../../Home/OrbitPlaces";
+    import { userIsConnected } from "../../Stores/MenuStore";
+    import RoomCard from "./RoomCard.svelte";
+    import SheetAction from "./SheetAction.svelte";
+    import TeamShelf from "./TeamShelf.svelte";
+    import { IconRobot } from "@wa-icons";
 
-    /** What there is to use and to make: the pages and apps your Bricks made, Bricks to start from, and rooms to visit. */
+    /** What others made and shared, in one page: games, apps, templates to make a Brick from, and what your teams share. */
 
-    const ARTIFACTS_SHOWN = 4;
-
-    const artifacts = yourArtifactsList();
-    $: t = $LL.chat.brick.templates;
-
-    let lists: TemplateLists = { starred: [], picks: [], met: [] };
-    let phase: "loading" | "ready" | "failed" = "loading";
-    let gone = false;
-    let reads = 0;
-    onDestroy(() => (gone = true));
-
-    async function readTemplates() {
-        const mine = ++reads;
-        const read = await readTemplateLists();
-        if (gone || mine !== reads) return;
-        if (read.ok) {
-            lists = read.value;
-            phase = "ready";
-        } else if (phase !== "ready") {
-            phase = "failed";
-        }
+    // Something in particular was asked for from elsewhere ("See it in Discover").
+    let focus: { artifactId?: string; maker?: string } | undefined;
+    $: if ($destination) {
+        focus = $destination;
+        destination.set(undefined);
     }
 
+    $: rooms = $myPlacesStore.places?.popular ?? [];
     onMount(() => {
-        artifacts.refresh().catch((error: unknown) => console.error(error));
-        // Read at once, and again when a star is given or taken back.
-        return templateStarChanges.subscribe(() => {
-            readTemplates().catch((error: unknown) => console.error(error));
-        });
+        if (!$myPlacesStore.places) myPlacesStore.refresh().catch((error: unknown) => console.error(error));
     });
-
-    $: shelves = [
-        { key: "picks", title: t.picks(), cards: lists.picks },
-        { key: "starred", title: t.starredList(), cards: lists.starred },
-        { key: "met", title: t.met(), cards: lists.met },
-    ].filter((shelf) => shelf.cards.length > 0);
-
-    function by(card: TemplateCard): string {
-        if (card.mine) return t.byYou();
-        return card.makerName ? t.by({ maker: card.makerName }) : "";
-    }
-
-    $: orbit = $adminDashboardActivatedStore && canOpenOrbit();
 </script>
 
-<div data-testid="discoverTab">
-    <h2 class="home-panel-title">{$LL.home.tabs.discover()}</h2>
-
-    {#if orbit}
-        <HomeRow
-            title={$LL.home.discover.rooms()}
-            line={$LL.home.discover.roomsHint()}
-            testId="discoverRooms"
-            on:click={() => openOrbitPage("/admin/discover/rooms")}
-        >
-            <IconTelescope slot="picture" font-size="22" />
-        </HomeRow>
-    {/if}
-
-    {#each shelves as shelf (shelf.key)}
-        <HomeSection title={shelf.title} testId="discoverShelf">
-            <div class="shelf">
-                {#each shelf.cards as card (card.id)}
-                    <button
-                        type="button"
-                        class="template"
-                        data-testid="discoverTemplate"
-                        on:click={() => openTemplateSheet(card.id)}
-                    >
-                        <span class="template-look"><BrickPicture look={card.look} size={64} /></span>
-                        <span class="template-name">{card.name}</span>
-                        <span class="template-line">{by(card)}</span>
-                    </button>
-                {/each}
-            </div>
-        </HomeSection>
-    {/each}
-
-    {#if phase === "failed" || (phase === "ready" && shelves.length === 0)}
-        <HomeSection title={$LL.home.discover.templates()}>
-            {#if phase === "failed"}
-                <HomeRow title={$LL.chat.brick.tryAgain()} line={t.listFailed()} on:click={openTemplateList}>
-                    <BrickPicture slot="picture" look={null} size={32} />
-                </HomeRow>
-            {:else}
-                <p class="note">{$LL.home.discover.noTemplates()}</p>
+<div class="uh-hd">
+    <h2 class="uh-h uh-grow">{$LL.home.tabs.discover()}</h2>
+</div>
+<!-- "list": what Discover scrolls back to where it was. -->
+<div class="uh-scroll list discover-tab" data-testid="discoverTab">
+    <Discover visible {focus}>
+        <div slot="first" class="teams">
+            {#if rooms.length > 0}
+                <section aria-label={$LL.home.discover.rooms()} data-testid="discoverRooms">
+                    <div class="uh-sh">
+                        <h3>{$LL.home.discover.rooms()}</h3>
+                        <span class="uh-t2 about">{$LL.home.space.openToEveryone()}</span>
+                        <button type="button" on:click={() => homeSheetStore.set({ kind: "open", tab: "rooms" })}
+                            >{$LL.home.discover.seeAll()}</button
+                        >
+                    </div>
+                    <div class="uh-shelf">
+                        {#each rooms as room (room.id)}<RoomCard {room} />{/each}
+                    </div>
+                </section>
             {/if}
-        </HomeSection>
-    {/if}
-
-    <HomeSection
-        title={$LL.home.discover.latest()}
-        action={$artifacts.artifacts.length > 0 ? $LL.home.discover.openAll() : undefined}
-        onAction={openYourArtifacts}
-        testId="discoverYours"
-    >
-        {#if $artifacts.artifacts.length > 0}
-            <div class="shared-group yours">
-                {#each $artifacts.artifacts.slice(0, ARTIFACTS_SHOWN) as artifact (artifact.id)}
-                    <ArtifactRow {artifact} showMaker />
-                {/each}
-            </div>
-        {:else if $artifacts.loaded || $artifacts.failed}
-            <p class="note">{$LL.home.discover.latestHint()}</p>
+        </div>
+        <div slot="teams" class="teams"><TeamShelf /></div>
+    </Discover>
+    <div class="more uh-box">
+        {#if $userIsConnected}
+            <SheetAction
+                icon={IconRobot}
+                color="#f59e0b"
+                title={$LL.home.discover.bricks()}
+                testId="discoverTemplates"
+                on:click={openTemplateList}
+            />
         {/if}
-    </HomeSection>
+    </div>
 </div>
 
 <style>
-    .home-panel-title {
-        margin: 0;
-        padding: 6px 16px 8px;
-        font-family: inherit;
-        font-size: 22px;
-        font-weight: 700;
-        line-height: 28px;
-        text-transform: none;
-        letter-spacing: -0.01em;
-        color: #fff;
+    .more {
+        margin-top: 22px;
     }
-    .shelf {
-        display: flex;
-        gap: 10px;
-        overflow-x: auto;
-        padding: 6px 16px 4px;
-        scroll-snap-type: x proximity;
+    /* Its shelves run to the edges of the page, as every other shelf of the home does. */
+    .discover-tab :global(.gallery) {
+        gap: 0;
+        padding: 0 16px;
+    }
+    .teams {
+        margin: 0 -16px;
+    }
+    .discover-tab :global(.gallery .rail),
+    .discover-tab :global(.gallery .chips) {
+        margin: 0 -16px;
+        padding: 2px 16px 4px;
         scroll-padding: 16px;
         scrollbar-width: none;
     }
-    .shelf::-webkit-scrollbar {
-        display: none;
+    .discover-tab :global(.gallery .chips) {
+        gap: 8px;
+        padding-block: 10px 4px;
     }
-    .template {
-        display: flex;
-        flex: none;
-        flex-direction: column;
-        gap: 2px;
-        width: 140px;
-        margin: 0;
-        padding: 0;
-        border-radius: 16px;
-        background: transparent;
-        color: #fff;
-        text-align: start;
-        cursor: pointer;
-        scroll-snap-align: start;
-    }
-    .template-look {
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        height: 100px;
-        margin-bottom: 6px;
-        border-radius: 16px;
+    .discover-tab :global(.gallery form) {
+        height: 44px;
+        border-color: rgba(255, 255, 255, 0.1);
         background: rgba(255, 255, 255, 0.07);
+        color: var(--uh-mut);
     }
-    .template-name,
-    .template-line {
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
+    .discover-tab :global(.gallery form button) {
+        width: 44px;
+        height: 42px;
     }
-    .template-name {
-        font-size: 14px;
-        font-weight: 600;
-        line-height: 18px;
+    /* Under 16px an iPhone zooms the page in when the keyboard opens. */
+    .discover-tab :global(.gallery input) {
+        height: 100%;
+        font-size: 16px;
     }
-    .template-line {
-        font-size: 12.5px;
-        line-height: 16px;
-        color: rgba(255, 255, 255, 0.62);
+    .discover-tab :global(.gallery input::placeholder) {
+        color: var(--uh-mut);
+        font-size: 15px;
     }
-    .template:focus-visible {
-        outline: none;
-        box-shadow: 0 0 0 2px #fff;
-    }
-    @media (hover: hover) {
-        .template:hover .template-look {
-            background: rgba(255, 255, 255, 0.12);
-        }
-    }
-    .yours {
-        margin: 4px 12px 0;
-    }
-    .note {
-        margin: 0;
-        padding: 4px 16px;
+    .discover-tab :global(.gallery .chips button) {
+        position: relative;
+        min-height: 36px;
+        padding: 0 13px;
+        border: 1px solid rgba(255, 255, 255, 0.1);
+        border-radius: 18px;
+        background: rgba(255, 255, 255, 0.05);
         font-size: 13.5px;
-        line-height: 19px;
-        color: rgba(255, 255, 255, 0.62);
+        font-weight: 600;
+    }
+    .discover-tab :global(.gallery .chips button::before) {
+        content: "";
+        position: absolute;
+        inset: -4px -2px;
+    }
+    .discover-tab :global(.gallery .chips button[aria-pressed="true"]) {
+        border-color: transparent;
+        background: var(--uh-grad);
+        color: #fff;
+    }
+    .discover-tab :global(.gallery h3) {
+        margin: 0;
+        font-weight: 600;
+    }
+    .discover-tab :global(.gallery .title) {
+        margin: 20px 0 8px;
+    }
+    .discover-tab :global(.gallery .title button) {
+        min-height: 32px;
+        color: #c4b5fd;
+    }
+    .discover-tab :global(.gallery .rail) {
+        gap: 12px;
+    }
+    .discover-tab :global(.gallery .rail article) {
+        flex: 0 0 156px;
+    }
+    .discover-tab :global(.gallery .cover) {
+        border-radius: 14px;
     }
 </style>

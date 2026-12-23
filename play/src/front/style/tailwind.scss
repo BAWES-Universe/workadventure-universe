@@ -12,11 +12,11 @@
 @layer components {
     /* Menus - Main one uses theses classes */
     .menu-container {
-        &.right{
-            @apply w-1/3 top-0 left-auto right-0 h-full
+        &.right {
+            @apply w-1/3 top-0 left-auto right-0 h-full;
         }
-        &.left{
-            @apply w-1/3 top-0 left-0 right-auto h-full
+        &.left {
+            @apply w-1/3 top-0 left-0 right-auto h-full;
         }
 
         .menu-submenu-container {
@@ -134,7 +134,7 @@
 
         &.close-window {
             @apply bg-pop-red text-white ring-1 ring-dark-blue absolute right-6 px-0 py-0 h-5 w-5 justify-center outline-none;
-            &#cowebsite-close{
+            &#cowebsite-close {
                 position: initial;
                 @apply text-3xl;
             }

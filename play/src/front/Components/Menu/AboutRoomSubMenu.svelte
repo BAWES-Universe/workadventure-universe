@@ -81,40 +81,42 @@
 
 <!-- Map credits: what the map file says about itself, then its three credits as rows that open underneath. -->
 <div class="u-set-section" data-testid="settings-map-credits">
-    {#if mapName || mapDescription}
-        <div class="u-set-row" style="cursor: default">
-            <span class="u-set-text">
-                {#if mapName}<span class="u-set-label">{mapName}</span>{/if}
-                {#if mapDescription}<span class="u-set-hint whitespace-pre-line">{mapDescription}</span>{/if}
-            </span>
-        </div>
-    {/if}
-    {#if mapLink}
-        <a href={mapLink} class="u-set-row u-set-link no-underline" target="_blank" rel="noopener noreferrer">
-            <span class="u-set-text"><span class="u-set-label">{$LL.menu.about.mapLink()}</span></span>
-            <IconExternalLink class="u-set-chevron" font-size="16" />
-        </a>
-    {/if}
-
-    {#each credits as credit (credit.id)}
-        <button
-            type="button"
-            class="u-set-row u-set-choice-head"
-            aria-expanded={openCredit === credit.id}
-            data-testid="map-credit-{credit.id}"
-            on:click={() => (openCredit = openCredit === credit.id ? undefined : credit.id)}
-        >
-            <span class="u-set-text"><span class="u-set-label">{credit.title}</span></span>
-            <IconChevronDown class="u-set-chevron {openCredit === credit.id ? 'is-open' : ''}" font-size="16" />
-        </button>
-        {#if openCredit === credit.id}
-            <div class="u-set-credit" transition:slide={{ duration: 150 }}>
-                {#each credit.texts as text (text)}
-                    <p class="whitespace-pre-line">{text}</p>
-                {:else}
-                    <p>{credit.empty}</p>
-                {/each}
+    <div class="u-set-rows">
+        {#if mapName || mapDescription}
+            <div class="u-set-row" style="cursor: default">
+                <span class="u-set-text">
+                    {#if mapName}<span class="u-set-label">{mapName}</span>{/if}
+                    {#if mapDescription}<span class="u-set-hint whitespace-pre-line">{mapDescription}</span>{/if}
+                </span>
             </div>
         {/if}
-    {/each}
+        {#if mapLink}
+            <a href={mapLink} class="u-set-row u-set-link no-underline" target="_blank" rel="noopener noreferrer">
+                <span class="u-set-text"><span class="u-set-label">{$LL.menu.about.mapLink()}</span></span>
+                <IconExternalLink class="u-set-chevron" font-size="16" />
+            </a>
+        {/if}
+
+        {#each credits as credit (credit.id)}
+            <button
+                type="button"
+                class="u-set-row u-set-choice-head"
+                aria-expanded={openCredit === credit.id}
+                data-testid="map-credit-{credit.id}"
+                on:click={() => (openCredit = openCredit === credit.id ? undefined : credit.id)}
+            >
+                <span class="u-set-text"><span class="u-set-label">{credit.title}</span></span>
+                <IconChevronDown class="u-set-chevron {openCredit === credit.id ? 'is-open' : ''}" font-size="16" />
+            </button>
+            {#if openCredit === credit.id}
+                <div class="u-set-credit" transition:slide={{ duration: 150 }}>
+                    {#each credit.texts as text (text)}
+                        <p class="whitespace-pre-line">{text}</p>
+                    {:else}
+                        <p>{credit.empty}</p>
+                    {/each}
+                </div>
+            {/if}
+        {/each}
+    </div>
 </div>

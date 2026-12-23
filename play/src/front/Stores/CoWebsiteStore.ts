@@ -1,7 +1,6 @@
 import { derived, get, readable, writable } from "svelte/store";
 import type { CoWebsite } from "../WebRtc/CoWebsite/CoWebsite";
 import { appViewportHeight, titleBarHeightStore } from "../TitleBar/WindowControlsOverlay";
-import { homeBarHeightStore } from "../Home/HomeNavSize";
 import { mobileLayoutStore } from "./MobileLayoutStore";
 import { bringOpenHereInFront, sideWindowInFrontStore, windowBehindCardStore } from "./SideWindowInFrontStore";
 import { clampOpenHereRatio, OPEN_HERE_START_RATIO } from "./OpenHereWidth";
@@ -124,19 +123,13 @@ const browserWindowSize = readable({ width: window.innerWidth, height: window.in
     };
 });
 
-/**
- * What the game and its windows are laid out in: the browser window, less the installed app's title bar and the phone's
- * bar of tabs (if any).
- */
-export const windowSize = derived(
-    [browserWindowSize, titleBarHeightStore, homeBarHeightStore],
-    ([$size, $titleBarHeight, $homeBarHeight]) => ({
-        width: $size.width,
-        height: Math.max(0, $size.height - $titleBarHeight - $homeBarHeight),
-        // Portrait or landscape is judged on the whole browser window, like the CSS orientation queries, not on the page under the strip.
-        portrait: $size.width <= $size.height,
-    })
-);
+/** What the game and its windows are laid out in: the browser window, less the installed app's title bar (if any). */
+export const windowSize = derived([browserWindowSize, titleBarHeightStore], ([$size, $titleBarHeight]) => ({
+    width: $size.width,
+    height: Math.max(0, $size.height - $titleBarHeight),
+    // Portrait or landscape is judged on the whole browser window, like the CSS orientation queries, not on the page under the strip.
+    portrait: $size.width <= $size.height,
+}));
 
 export const coWebsiteRatio = writable(0.5);
 

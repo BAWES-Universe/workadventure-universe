@@ -8,6 +8,7 @@
     import LeftNote from "../Library/LeftNote.svelte";
     import { openTeamCopy } from "../Library/open";
     import { libraryDestination } from "../Library/state";
+    import { homeNavShownStore } from "../../Home/HomePanelStore";
     import { destination, inDiscover } from "./open";
     import type { DiscoverCard } from "./api";
     import { openCard } from "./target";
@@ -39,7 +40,7 @@
     export function shared(result: ShareResult, date?: string) {
         return shell.shared(result, date);
     }
-    $: if (visible && $destination) {
+    $: if (visible && $destination && !$homeNavShownStore) {
         focus = $destination;
         tab = "discover";
         destination.set(undefined);
@@ -55,7 +56,15 @@
     onDestroy(() => inDiscover.set(false));
 </script>
 
-<DailyPublishing bind:this={shell} {visible} bind:tab savedExpanded={expanded && tab === "yours"} {openTeamCopy}>
+<!-- With the tabs, Discover is one of them and a team's Library is on its universe's page: here is only what is yours. -->
+<DailyPublishing
+    bind:this={shell}
+    {visible}
+    bind:tab
+    onlyYours={$homeNavShownStore}
+    savedExpanded={expanded && tab === "yours"}
+    {openTeamCopy}
+>
     <svelte:fragment slot="saved">
         <LeftNote visible={visible && tab === "yours"} />
         {#if failure}<p role="alert">{discoverWords($locale)[failure]}</p>{/if}

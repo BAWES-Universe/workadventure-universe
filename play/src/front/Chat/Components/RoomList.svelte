@@ -22,6 +22,9 @@
     import { loadMyBricks, myBricksByChatId, myBricksSettled, refreshMyChatId } from "../Bricks/MyBricksStore";
     import { guestBrickEntries } from "../Bricks/GuestBrickStore";
     import BricksPage from "../Bricks/BricksPage.svelte";
+    import ChatsList from "../../Components/Home/ChatsList.svelte";
+    import { homeCardsStore, LIST_CARD_PX } from "../../Home/HomeCards";
+    import { homeNavShownStore } from "../../Home/HomePanelStore";
     import RoomTimeline from "./Room/RoomTimeline.svelte";
     import ChatLoader from "./ChatLoader.svelte";
     import ChatError from "./ChatError.svelte";
@@ -186,16 +189,17 @@
 </script>
 
 <div
-    class="overflow-y-auto overflow-x-hidden h-full grid grid-rows-[1fr_auto] {displayTwoColumnLayout &&
+    class="chat-columns overflow-y-auto overflow-x-hidden h-full grid grid-rows-[1fr_auto] {displayTwoColumnLayout &&
     $navChat.key === 'chat'
         ? 'grid-cols-[auto_1fr]'
         : 'grid-cols-[1fr]'}"
 >
     {#if layout.showList}
         <div
+            data-chat-layer="list"
             class="w-full flex flex-col border border-solid border-y-0 border-l-0 border-white/10 relative overflow-y-auto overflow-x-none"
             style={displayTwoColumnLayout
-                ? `width:335px ;flex : 0 0 auto; margin-top: ${listTopInset}px`
+                ? `width:${$homeCardsStore ? LIST_CARD_PX : 335}px ;flex : 0 0 auto; margin-top: ${listTopInset}px`
                 : peekList
                 ? `grid-area: 1 / 1; margin-top: ${listTopInset}px`
                 : ``}
@@ -204,6 +208,13 @@
                 <FindGroup />
             {:else if $bricksPageOpenStore && $userIsConnected}
                 <BricksPage />
+            {:else if $homeNavShownStore}
+                <ChatsList
+                    {proximityChatRoom}
+                    {extraEntries}
+                    onOpenLive={openLiveProximityChat}
+                    onOpenSession={openSession}
+                />
             {:else}
                 {#if $shouldRetrySendingEvents}
                     <RefreshChat />
@@ -338,7 +349,7 @@
             style={peekList ? "grid-area: 1 / 1; position: relative; z-index: 41;" : undefined}
         >
             {#key $selectedRoomStore.id}
-                <RoomTimeline room={$selectedRoomStore} />
+                <RoomTimeline room={$selectedRoomStore} besideList={displayTwoColumnLayout} />
             {/key}
         </div>
     {:else if $selectedRoomStore === undefined && sideBarWidth >= CHAT_LAYOUT_LIMIT}

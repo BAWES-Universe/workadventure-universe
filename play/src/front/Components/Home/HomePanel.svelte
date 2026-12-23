@@ -10,9 +10,10 @@
         homeSheetHeightStore,
         keepChatSheetRest,
     } from "../../Chat/ChatSheetStore";
-    import { CHAT_SHEET_CLOSE_DISTANCE, CHAT_SHEET_SIZES, chatSheetRestingHeight } from "../../Chat/ChatSheetSizes";
+    import { CHAT_SHEET_CLOSE_DISTANCE, chatSheetRestingHeight } from "../../Chat/ChatSheetSizes";
     import type { HomePanelTab } from "../../Home/HomePanelStore";
-    import { homePanelStore } from "../../Home/HomePanelStore";
+    import { homePanelStore, pageSlideMs } from "../../Home/HomePanelStore";
+    import { homeSheetSizesStore, phonePageStore } from "../../Home/HomePhone";
     import { openHomeTab } from "../../Home/HomeTabs";
     import { broadcastPanelOpenStore } from "../../Stores/BroadcastStore";
     import { windowSize } from "../../Stores/CoWebsiteStore";
@@ -23,12 +24,11 @@
     import SpaceTab from "./SpaceTab.svelte";
     import DiscoverTab from "./DiscoverTab.svelte";
     import YouTab from "./YouTab.svelte";
-    import { IconX } from "@wa-icons";
 
     /**
      * What the Space, Discover and You tabs open: the same frame as the chat, in the same place and of the same size, so
-     * nothing jumps from one tab to the next. A sheet from the bottom on an upright phone, a panel beside the rail
-     * everywhere else.
+     * nothing jumps from one tab to the next. A page on an upright phone (HomePhone.ts), a card beside the rail everywhere
+     * else.
      */
 
     const contents = { space: SpaceTab, discover: DiscoverTab, you: YouTab };
@@ -38,9 +38,15 @@
     $: if ($homePanelStore) shown = $homePanelStore;
 
     $: sheet = $chatSheetLayoutStore;
+    // Looking in there is no map of your own above the page: it stays where it is, without a handle.
+    $: held = $phonePageStore.fixed;
     let dragHeight: number | undefined;
-    $: snapHeights = getSnapHeights($windowSize.height, CHAT_SHEET_SIZES);
-    $: sheetHeight = dragHeight ?? chatSheetRestingHeight($chatSheetSnapStore, $windowSize.height);
+    $: snapHeights = getSnapHeights($windowSize.height, $homeSheetSizesStore);
+    $: sheetHeight =
+        dragHeight ??
+        (held
+            ? snapHeights.full
+            : chatSheetRestingHeight($chatSheetSnapStore, $windowSize.height, $homeSheetSizesStore));
     $: homeSheetHeightStore.set(sheet && $homePanelStore ? sheetHeight : 0);
     onDestroy(() => homeSheetHeightStore.set(0));
 
@@ -51,7 +57,7 @@
     $: if (sheet && ($mapEditorToolbarInUseStore || $broadcastPanelOpenStore)) homePanelStore.set(undefined);
 
     function onDrag(height: number) {
-        dragHeight = clampHeight(height, $windowSize.height, CHAT_SHEET_SIZES, 0);
+        dragHeight = clampHeight(height, $windowSize.height, $homeSheetSizesStore, 0);
     }
 
     function onRelease(height: number) {
@@ -60,11 +66,11 @@
             return;
         }
         dragHeight = undefined;
-        keepChatSheetRest(clampHeight(height, $windowSize.height, CHAT_SHEET_SIZES) / $windowSize.height);
+        keepChatSheetRest(clampHeight(height, $windowSize.height, $homeSheetSizesStore) / $windowSize.height);
     }
 
     function onTap() {
-        keepChatSheetRest(nextSnap(nearestSnap(sheetHeight, $windowSize.height, CHAT_SHEET_SIZES)));
+        keepChatSheetRest(nextSnap(nearestSnap(sheetHeight, $windowSize.height, $homeSheetSizesStore)));
     }
 
     function close() {
@@ -73,7 +79,7 @@
 
     // Escape closes it, unless something over it takes the key first.
     function onKeydown(event: KeyboardEvent) {
-        if (event.key !== "Escape" || event.defaultPrevented || !$homePanelStore) return;
+        if (event.key !== "Escape" || event.defaultPrevented || !$homePanelStore || sheet) return;
         if (event.target instanceof HTMLInputElement && event.target.value !== "") return;
         event.preventDefault();
         close();
@@ -85,6 +91,7 @@
     }
 
     $: isRTL = $locale.startsWith("ar") || document.documentElement.dir === "rtl";
+    $: slideFrom = ($chatSidebarWidthStore + $chatFloatInsetStore) * (isRTL ? 1 : -1);
 </script>
 
 <svelte:window on:keydown={onKeydown} />
@@ -92,24 +99,28 @@
 {#if $homePanelStore && sheet}
     <!-- svelte-ignore a11y-no-static-element-interactions -->
     <section
-        class="chatWindow home-panel home-sheet u-surface-flat screen-blocker"
+        class="chatWindow home-panel home-sheet uh u-surface-flat screen-blocker"
         class:dragging={dragHeight !== undefined}
+        class:page={held && sheetHeight >= $windowSize.height}
         aria-label={$LL.home.tabs[shown ?? "space"]()}
         data-testid="homePanel"
         style={sheetFrameStyle(sheetHeight, $windowSize.height)}
         on:pointerdown|capture={() => windowInFrontStore.set("chat")}
-        transition:fly={{ duration: 200, y: sheetHeight }}
+        in:fly={{ duration: pageSlideMs(), y: sheetHeight }}
+        out:fly={{ duration: pageSlideMs(), y: sheetHeight }}
         on:introend={reposition}
         on:outroend={reposition}
     >
-        <SheetHandle
-            {sheetHeight}
-            {onDrag}
-            {onRelease}
-            {onTap}
-            label={$LL.home.sheetHandle()}
-            testId="homeSheetHandle"
-        />
+        {#if !held}
+            <SheetHandle
+                {sheetHeight}
+                {onDrag}
+                {onRelease}
+                {onTap}
+                label={$LL.home.sheetHandle()}
+                testId="homeSheetHandle"
+            />
+        {/if}
         <div class="home-panel-content">
             {#key shown}
                 <svelte:component this={contents[shown ?? "space"]} />
@@ -119,33 +130,21 @@
 {:else if $homePanelStore}
     <!-- svelte-ignore a11y-no-static-element-interactions -->
     <section
-        class="chatWindow home-panel u-surface-flat screen-blocker"
+        class="chatWindow home-panel uh u-surface-flat screen-blocker"
         aria-label={$LL.home.tabs[shown ?? "space"]()}
         data-testid="homePanel"
         style="width: {$chatSidebarWidthStore}px; max-width: {$chatSidebarWidthStore}px;"
         on:pointerdown|capture={() => windowInFrontStore.set("chat")}
-        transition:fly={{
-            duration: 200,
-            x: ($chatSidebarWidthStore + $chatFloatInsetStore) * (isRTL ? 1 : -1),
-        }}
+        in:fly={{ duration: pageSlideMs(), x: slideFrom }}
+        out:fly={{ duration: pageSlideMs(), x: slideFrom }}
         on:introend={reposition}
         on:outroend={reposition}
     >
-        <div class="home-panel-content side">
+        <div class="home-panel-content">
             {#key shown}
                 <svelte:component this={contents[shown ?? "space"]} />
             {/key}
         </div>
-        <button
-            type="button"
-            class="u-close home-panel-close"
-            aria-label={$LL.home.close()}
-            title={$LL.home.close()}
-            data-testid="closeHomePanel"
-            on:click={close}
-        >
-            <IconX font-size="20" />
-        </button>
     </section>
 {/if}
 
@@ -153,36 +152,23 @@
     @use "../../style/bottom-sheet.scss" as *;
 
     .home-panel {
+        display: flex;
+        flex-direction: column;
         padding: 0;
         overflow: hidden;
     }
     .home-sheet {
         @include bottom-sheet;
     }
+    .home-sheet.page {
+        border-radius: 0;
+    }
+    /* Each tab lays out its own top and what scrolls under it (uh-scroll). */
     .home-panel-content {
         position: relative;
+        display: flex;
         flex: 1 1 auto;
+        flex-direction: column;
         min-height: 0;
-        height: 100%;
-        overflow-y: auto;
-        overscroll-behavior: contain;
-        -webkit-overflow-scrolling: touch;
-        padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px));
-        box-sizing: border-box;
-    }
-    .home-panel-content.side {
-        /* What a tab puts on its first line stops before the close button. */
-        --home-panel-close-room: 58px;
-        padding-top: 14px;
-    }
-    .home-panel-close {
-        position: absolute;
-        top: calc(12px + env(safe-area-inset-top, 0px));
-        inset-inline-end: 10px;
-    }
-    @media (min-width: 1024px) {
-        .home-panel-close {
-            top: 12px;
-        }
     }
 </style>

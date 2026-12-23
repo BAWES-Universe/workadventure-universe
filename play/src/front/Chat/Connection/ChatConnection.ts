@@ -140,6 +140,8 @@ export interface ChatRoom {
     readonly inviteTimestamp?: number;
     /** For a pending invitation: the display name of whoever sent it, if known. */
     readonly inviterName?: string;
+    /** For a pending invitation to a chat between two: the chat address of the other one. */
+    readonly directInviter?: string;
 }
 
 /** Accepting an invitation failed because it no longer exists (the room was left or the invite withdrawn). */

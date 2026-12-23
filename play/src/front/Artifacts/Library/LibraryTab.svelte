@@ -29,14 +29,17 @@
     import { defaultTeam, isNew, libraryChanges, libraryHeader, markSeen, rememberTeam } from "./state";
     import { whenWords } from "./when";
     import { overWindow } from "./portal";
+    import LibraryCard from "./LibraryCard.svelte";
     import LibraryCover from "./LibraryCover.svelte";
     import TeamBadge from "./TeamBadge.svelte";
     import Sheet from "./Sheet.svelte";
-    import { IconCheck, IconChevronDown, IconDots, IconSearch, IconX } from "@wa-icons";
+    import { IconCheck, IconChevronDown, IconDots, IconLock, IconPlus, IconSearch, IconX } from "@wa-icons";
 
     export let visible: boolean;
     /** A team asked for from elsewhere ("See it there"). */
     export let teamId: string | undefined = undefined;
+    /** On a universe's own page: that team and no other. */
+    export let onlyThisTeam = false;
 
     /** How many of a shelf and of the collections the first screen shows. */
     const HOME_SHELF = 12;
@@ -130,7 +133,9 @@
             const answer = await fetchTeams();
             if (request !== turn) return;
             teams = answer.teams;
-            const chosen = teams.find((t) => t.id === (wanted ?? asked ?? team?.id)) ?? defaultTeam(teams);
+            const chosen =
+                teams.find((t) => t.id === (wanted ?? asked ?? team?.id)) ??
+                (onlyThisTeam ? undefined : defaultTeam(teams));
             asked = undefined;
             if (chosen?.id !== team?.id) {
                 // Nothing of the earlier team stays while the next one is read
@@ -368,21 +373,29 @@
 <svelte:window on:focus={recheck} />
 <svelte:document on:visibilitychange={recheck} />
 
-<section class="library ph-no-capture" bind:this={root} dir={rtl ? "rtl" : "ltr"} aria-label={words.title}>
+<section
+    class="library ph-no-capture"
+    class:on-universe={onlyThisTeam}
+    bind:this={root}
+    dir={rtl ? "rtl" : "ltr"}
+    aria-label={words.title}
+>
     {#if team}
         <div class="bar">
-            <button
-                type="button"
-                class="team"
-                class:open={switching}
-                aria-expanded={switching}
-                data-testid="libraryTeam"
-                on:click={() => (switching = !switching)}
-            >
-                <TeamBadge name={team.name} />
-                <bdi>{team.name}</bdi>
-                <IconChevronDown font-size="14" />
-            </button>
+            {#if !onlyThisTeam}
+                <button
+                    type="button"
+                    class="team"
+                    class:open={switching}
+                    aria-expanded={switching}
+                    data-testid="libraryTeam"
+                    on:click={() => (switching = !switching)}
+                >
+                    <TeamBadge name={team.name} />
+                    <bdi>{team.name}</bdi>
+                    <IconChevronDown font-size="14" />
+                </button>
+            {/if}
             <form role="search" on:submit|preventDefault={search}>
                 <button type="submit" aria-label={fill(words.search, { team: team.name })}
                     ><IconSearch font-size="16" /></button
@@ -404,7 +417,20 @@
                         }}><IconX font-size="14" /></button
                     >{/if}
             </form>
+            {#if onlyThisTeam}
+                <button
+                    type="button"
+                    class="add"
+                    aria-label={$LL.home.space.addToLibrary()}
+                    title={$LL.home.space.addToLibrary()}
+                    data-testid="libraryAdd"
+                    on:click={() => dispatch("yours")}><IconPlus font-size="20" /></button
+                >
+            {/if}
         </div>
+        {#if onlyThisTeam && !empty}
+            <p class="members-only"><IconLock font-size="14" aria-hidden="true" />{$LL.home.space.onlyMembersOpen()}</p>
+        {/if}
         {#if switching}
             <div class="pop teams">
                 <p class="head">{words.yourTeams}</p>
@@ -472,25 +498,14 @@
                 </div>
                 <div class="rail">
                     {#each start.slice(0, HOME_SHELF) as item, index (item.id)}
-                        <article class="lib-card">
-                            <button type="button" class="face" data-testid="libraryCard" on:click={() => open(item)}>
-                                <LibraryCover title={item.title} kind={item.kind} />
-                                <span class="name" dir="auto">{item.title}</span>
-                                <span class="by">
-                                    <TeamBadge name={item.addedByName} round size={18} />
-                                    <bdi>{item.addedByName}</bdi>
-                                    {#if seenTick >= 0 && isNew(item)}<span class="dot" title={words.newForYou} />{/if}
-                                </span>
-                            </button>
-                            <span class="num" aria-hidden="true">{numbers.format(index + 1)}</span>
-                            <button
-                                type="button"
-                                class="dots"
-                                data-testid="libraryMore"
-                                aria-label="{words.more}: {item.title}"
-                                on:click={(event) => openMenu(item, event)}><IconDots font-size="16" /></button
-                            >
-                        </article>
+                        <LibraryCard
+                            {item}
+                            place={numbers.format(index + 1)}
+                            {words}
+                            {seenTick}
+                            on:open={() => open(item)}
+                            on:menu={({ detail }) => openMenu(item, detail)}
+                        />
                     {/each}
                 </div>
             {/if}
@@ -535,7 +550,19 @@
             {#if view.kind === "home" && !query && rows.length}
                 <div class="title"><h3>{words.recent}</h3></div>
             {/if}
-            {#if rows.length}
+            {#if rows.length && onlyThisTeam && view.kind !== "removed"}
+                <div class="grid">
+                    {#each rows as item (item.id)}
+                        <LibraryCard
+                            {item}
+                            {words}
+                            {seenTick}
+                            on:open={() => open(item)}
+                            on:menu={({ detail }) => openMenu(item, detail)}
+                        />
+                    {/each}
+                </div>
+            {:else if rows.length}
                 <ul class="rows">
                     {#each rows as item (item.id)}
                         {@const badge = artifactBadge(artifactKindOf(item.kind), $LL)}
@@ -983,31 +1010,8 @@
         scrollbar-width: thin;
         scrollbar-color: #665a88 transparent;
     }
-    .lib-card {
-        position: relative;
+    .rail > :global(.lib-card) {
         flex: 0 0 clamp(132px, 42%, 168px);
-        min-width: 0;
-    }
-    .face {
-        display: flex;
-        flex-direction: column;
-        gap: 3px;
-        width: 100%;
-    }
-    .name {
-        margin-top: 4px;
-        font-size: 13.5px;
-        font-weight: 600;
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
-    }
-    .by {
-        display: flex;
-        align-items: center;
-        gap: 5px;
-        font-size: 12px;
-        color: #ffffffa6;
     }
     .dot {
         width: 8px;
@@ -1016,20 +1020,6 @@
         border-radius: 50%;
         background: #a78bfa;
         margin-inline-start: auto;
-    }
-    .num {
-        position: absolute;
-        top: -6px;
-        inset-inline-start: -6px;
-        width: 20px;
-        height: 20px;
-        display: grid;
-        place-items: center;
-        border-radius: 50%;
-        background: #fff;
-        color: #1d1a24;
-        font-weight: 800;
-        font-size: 11px;
     }
     .dots {
         display: grid;
@@ -1040,11 +1030,6 @@
         border-radius: 50%;
         background: #0a0814bf;
         border: 1px solid #ffffff33;
-    }
-    .lib-card .dots {
-        position: absolute;
-        top: 6px;
-        inset-inline-end: 6px;
     }
     .dots.plain {
         background: none;
@@ -1253,6 +1238,118 @@
         text-align: center;
         border-radius: 10px;
         background: #ffffff14;
+    }
+    .grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+        gap: 16px 12px;
+    }
+    .members-only {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        margin-top: -4px;
+        padding: 0 2px;
+    }
+    /* On its universe's own page: the look of every other page of the home, its shelves running to the edges. */
+    .on-universe {
+        gap: 12px;
+        padding: 0 16px 20px;
+        font-size: 15px;
+    }
+    .on-universe .bar form {
+        height: 44px;
+        box-sizing: border-box;
+        padding: 0 14px;
+        background: #ffffff12;
+        color: var(--uh-mut);
+    }
+    /* Under 16px an iPhone zooms the page in when the keyboard opens. */
+    .on-universe .bar input {
+        height: 100%;
+        font-size: 16px;
+    }
+    .on-universe .bar input::placeholder {
+        color: var(--uh-mut);
+        font-size: 15px;
+        opacity: 1;
+    }
+    .on-universe .add {
+        display: grid;
+        flex: none;
+        place-items: center;
+        width: 44px;
+        height: 44px;
+        border-radius: 22px;
+        background: #ffffff14;
+    }
+    .on-universe .members-only {
+        color: var(--uh-mut);
+    }
+    .on-universe .title {
+        margin: 10px 0 -2px;
+    }
+    .library.on-universe h3 {
+        margin: 0;
+        font-size: 16px;
+        font-weight: 600;
+    }
+    .on-universe .title .link {
+        min-height: 32px;
+        font-size: 13.5px;
+    }
+    .on-universe .rail {
+        gap: 12px;
+        margin: 0 -16px;
+        padding: 0 16px 4px;
+        scroll-padding: 16px;
+        scrollbar-width: none;
+    }
+    .on-universe .rail > :global(.lib-card) {
+        flex-basis: 152px;
+    }
+    .on-universe :global(.lib-card .name) {
+        margin-top: 6px;
+        font-size: 14.5px;
+    }
+    .on-universe :global(.lib-card .by) {
+        font-size: 13px;
+    }
+    .on-universe :global(.lib-card .dots) {
+        width: 34px;
+        height: 34px;
+        border: 0;
+        background: #14121ed1;
+    }
+    .on-universe :global(.lib-card .dots::before) {
+        content: "";
+        position: absolute;
+        inset: -5px;
+    }
+    .on-universe :global(.lib-card .num) {
+        top: 8px;
+        inset-inline-start: 8px;
+        width: 26px;
+        height: 26px;
+        background: #14121ed9;
+        color: #fff;
+        font-size: 13px;
+    }
+    /* The place in the shelf is told where the kind is told elsewhere. */
+    .on-universe :global(.lib-card:has(.num) .kind) {
+        display: none;
+    }
+    .on-universe .tile {
+        min-height: 60px;
+        padding: 10px 12px;
+        border-radius: 18px;
+    }
+    .on-universe .tile b {
+        font-size: 14.5px;
+    }
+    .on-universe .tile small {
+        font-size: 12.5px;
+        color: var(--uh-mut);
     }
     .check-row input {
         width: 18px;

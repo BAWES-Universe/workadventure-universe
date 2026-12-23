@@ -1,4 +1,5 @@
-import { writable } from "svelte/store";
+import { get, writable } from "svelte/store";
+import { homeNavShownStore } from "../../Home/HomePanelStore";
 import { localUserStore } from "../../Connection/LocalUserStore";
 import type { LibraryTeam } from "../../../common/Library";
 
@@ -11,6 +12,13 @@ export const libraryChanges = writable(0);
 export const libraryChanged = () => libraryChanges.update((n) => n + 1);
 
 export function showLibrary(teamId?: string): void {
+    if (teamId !== undefined && get(homeNavShownStore)) {
+        // With the tabs, a team's Library is on its universe's own page (UniversePage.svelte).
+        void import("../../Home/HomeUniverse").then(({ homeUniverseStore }) =>
+            homeUniverseStore.open({ id: teamId, name: "" }, "library")
+        );
+        return;
+    }
     void import("../openYourArtifacts").then(({ openYourArtifacts }) => {
         openYourArtifacts();
         libraryDestination.set({ teamId });

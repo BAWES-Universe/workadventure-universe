@@ -12,9 +12,20 @@
     /** "lg" is the 40px avatar of the chat list rows; "sm" is the historical default. */
     export let size: "sm" | "lg" = "sm";
     export let round = false;
+    /** One letter of the name, or the first ones of its first two words. */
+    export let letters: 1 | 2 = 1;
 
     $: shapeClass = round ? "rounded-full" : size === "lg" ? "rounded-lg" : "rounded-sm";
     $: loading = pictureStore?.loading ?? readable(false);
+    $: initials =
+        letters === 1
+            ? fallbackName.charAt(0)
+            : fallbackName
+                  .trim()
+                  .split(/\s+/)
+                  .slice(0, 2)
+                  .map((word) => [...word][0] ?? "")
+                  .join("");
 </script>
 
 {#if $pictureStore}
@@ -35,7 +46,7 @@
         style:background-color={`${color ? color : getColorByString(fallbackName)}`}
     >
         {#if !$loading}
-            {fallbackName.charAt(0)}
+            {initials}
         {/if}
     </div>
 {/if}

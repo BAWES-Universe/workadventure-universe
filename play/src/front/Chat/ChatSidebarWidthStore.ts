@@ -1,11 +1,13 @@
-import { derived, writable } from "svelte/store";
+import { derived, get, writable } from "svelte/store";
 import { windowSize } from "../Stores/CoWebsiteStore";
 import { localUserStore } from "../Connection/LocalUserStore";
 import { mapEditorToolbarInUseStore } from "../Stores/MapEditorStore";
 import { DESKTOP_LAYOUT_MIN_WIDTH } from "../Stores/BarInViewStore";
 import { openHereSheetUpStore } from "../Stores/OpenHereSheetStore";
-import { homeRailWidthStore } from "../Home/HomeNavSize";
+import { homeNavPlaceStore } from "../Home/HomeNavPlace";
+import { COMPACT_INSET_PX, homeRailWidthStore } from "../Home/HomeNavSize";
 import { chatOrPanelOpenStore, homeNavShownStore } from "../Home/HomePanelStore";
+import { homeCardsStore } from "../Home/HomeCards";
 import { chatSheetLayoutStore } from "./ChatSheetStore";
 
 export const chatSidebarWidthStore = writable(localUserStore.getChatSideBarWidth());
@@ -13,7 +15,8 @@ export const chatSidebarWidthStore = writable(localUserStore.getChatSideBarWidth
 // Not unsubscribing is ok, this is a singleton.
 //eslint-disable-next-line svelte/no-ignored-unsubscribe
 chatSidebarWidthStore.subscribe((value) => {
-    localUserStore.setChatSideBarWidth(value);
+    // The cards of the tabs have their own width (HomeCards.ts): the one a person gave the chat waits for it.
+    if (!get(homeCardsStore)) localUserStore.setChatSideBarWidth(value);
 });
 
 /** On a desktop (1024px and wider) the chat floats this far off the screen's edges (chat.scss). */
@@ -21,9 +24,14 @@ export const CHAT_FLOAT_INSET = 16;
 
 /** How far the chat sits from the start edge, the rail of tabs included: what sits beside it adds this to its width. */
 export const chatFloatInsetStore = derived(
-    [windowSize, homeRailWidthStore],
-    ([$windowSize, $homeRailWidth]) =>
-        $homeRailWidth + ($windowSize.width >= DESKTOP_LAYOUT_MIN_WIDTH ? CHAT_FLOAT_INSET : 0)
+    [windowSize, homeRailWidthStore, homeNavShownStore, homeNavPlaceStore],
+    ([$windowSize, $homeRailWidth, $tabs, $place]) =>
+        $homeRailWidth +
+        ($windowSize.width >= DESKTOP_LAYOUT_MIN_WIDTH
+            ? CHAT_FLOAT_INSET
+            : $tabs && $place === "compact"
+            ? COMPACT_INSET_PX
+            : 0)
 );
 
 /** Below this much room beside the chat, the bar and the zoom column are hidden. */

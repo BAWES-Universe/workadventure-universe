@@ -127,7 +127,7 @@ import {
 import { requestedScreenSharingState } from "../Stores/ScreenSharingStore";
 import { showWokaRefused } from "../Stores/WokaRefusedStore";
 import type { RefusedKind } from "../Stores/WokaRefusedStore";
-import { lookingInStore } from "../Home/LookIn";
+import { lookersStore, lookingInStore } from "../Home/LookIn";
 import { adminMessagesService } from "./AdminMessagesService";
 import { connectionManager } from "./ConnectionManager";
 import type {
@@ -469,6 +469,10 @@ export class RoomConnection implements RoomConnection {
                                         );
                                         break;
                                     }
+                                    case "lookersMessage": {
+                                        lookersStore.set(subMessage.lookersMessage.count);
+                                        break;
+                                    }
                                     case "objectSoundMessage": {
                                         this._objectSoundMessageStream.next(subMessage.objectSoundMessage);
                                         break;
@@ -556,6 +560,8 @@ export class RoomConnection implements RoomConnection {
                             });
                             RoomConnection.connectionLostAt = undefined;
                         }
+
+                        lookersStore.set(roomJoinedMessage.lookers);
 
                         const items: { [itemId: number]: unknown } = {};
                         for (const item of roomJoinedMessage.item) {
@@ -713,7 +719,10 @@ export class RoomConnection implements RoomConnection {
                             message.errorScreenMessage.urlToRedirect
                         ) {
                             window.location.assign(message.errorScreenMessage.urlToRedirect);
-                        } else {
+                        } else if (
+                            message.errorScreenMessage.type !== "error" ||
+                            !gameManager.tryGetCurrentGameScene()?.closeUnopened(message.errorScreenMessage.code)
+                        ) {
                             errorScreenStore.setError(message.errorScreenMessage);
                         }
                         break;
@@ -1001,6 +1010,11 @@ export class RoomConnection implements RoomConnection {
                 walkInMessage: { position: this.toPositionMessage(position.x, position.y, direction, false) },
             },
         });
+    }
+
+    /** The player only looks in: whether the room is on their screen, for the number that people in it see. */
+    public emitWatchRoom(watching: boolean): void {
+        this.send({ message: { $case: "watchRoomMessage", watchRoomMessage: { watching } } });
     }
 
     public setViewport(viewport: ViewportInterface): void {

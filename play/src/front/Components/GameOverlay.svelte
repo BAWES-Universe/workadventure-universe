@@ -16,9 +16,10 @@
     import { isActivatedStore as todoListIsActivatedStore, isTodoListVisibleStore } from "../Stores/TodoListStore";
     import { draggingFile } from "../Stores/FileUploadStore";
     import ChatSidebar from "../Chat/ChatSidebar.svelte";
+    import { CONNECTION_ISSUE } from "../Connection/AxiosUtils";
     import { isBanScreen } from "../Connection/BanApi";
     import { softReconnect, softReconnectGeneration } from "../Connection/SoftReconnect";
-    import { chatBeforeRoomStore } from "../Home/ChatBeforeRoom";
+    import { chatBeforeRoomStore, comingRoomStore } from "../Home/ChatBeforeRoom";
     import { roomHasChatStore } from "../Home/HomePanelStore";
     import { userIsConnected } from "../Stores/MenuStore";
     import LoginScene from "./Login/LoginScene.svelte";
@@ -41,7 +42,11 @@
     import ReconnectPill from "./Reconnect/ReconnectPill.svelte";
     import HomeNav from "./Home/HomeNav.svelte";
     import HomePanel from "./Home/HomePanel.svelte";
+    import HomeSheets from "./Home/HomeSheets.svelte";
+    import HomeToast from "./Home/HomeToast.svelte";
+    import PlacesAboveChats from "./Home/PlacesAboveChats.svelte";
     import RoomOnItsWay from "./Home/RoomOnItsWay.svelte";
+    import RoomDidNotOpen from "./Home/RoomDidNotOpen.svelte";
 
     export let game: Game;
 
@@ -58,15 +63,25 @@
     // The tabs are for people signed in, where there is a chat. Guests, and a room shown inside another page, keep the bar.
     const embedded = window.self !== window.top;
     $: tabs = $userIsConnected && $roomHasChatStore && !embedded;
-    // On the home screen the chats and the tabs are up first, over a picture of the room, which takes its place in the
-    // middle of them once it is loaded: the chat goes on as it was.
-    $: if ($gameSceneIsLoadedStore) chatBeforeRoomStore.set(false);
+    // The chats and the tabs are up before a room, over a picture of it, which takes its place in the middle of them once
+    // it is loaded: the chat goes on as it was. One that does not open says so there (RoomDidNotOpen.svelte).
+    $: if ($gameSceneIsLoadedStore) roomIsHere();
+    function roomIsHere() {
+        chatBeforeRoomStore.set(false);
+        comingRoomStore.set(undefined);
+    }
     $: chatFirst = tabs && $chatBeforeRoomStore;
+
+    // While the room is kept on screen, its pill says what is going on: a dialog waits until the game is back. With the
+    // tabs up, a request that finds no connection is no reason to take everything away: it is tried again, and a pill or
+    // the room's own place says so.
+    $: noConnection = $errorStore.some(({ id }) => id === CONNECTION_ISSUE);
+    $: errorPage = !keepingRoom && $errorStore.some(({ id }) => !(tabs && id === CONNECTION_ISSUE));
 
     // The tabs stay up from one room to the next, and step aside for a screen of its own (an error, choosing an avatar).
     $: screenOfItsOwn =
         $errorScreenStore !== undefined ||
-        ($errorStore.length > 0 && !keepingRoom) ||
+        errorPage ||
         $loginSceneVisibleStore ||
         $wokaRefusedStore !== undefined ||
         $selectCharacterSceneVisibleStore ||
@@ -89,8 +104,7 @@
             <ErrorScreen />
         {/if}
     </div>
-{:else if $errorStore.length > 0 && !keepingRoom}
-    <!-- (While the room is kept on screen, its pill says what is going on: a dialog waits until the game is back.) -->
+{:else if errorPage}
     <div class="bg-contrast">
         <ErrorDialog />
     </div>
@@ -143,12 +157,21 @@
 {/if}
 {#if tabs && !screenOfItsOwn && ($gameSceneIsLoadedStore || keepingRoom || chatFirst)}
     {#if !$gameSceneIsLoadedStore && chatFirst}
-        <RoomOnItsWay />
+        {#key $comingRoomStore?.room.href}
+            {#if $comingRoomStore?.failure}
+                <RoomDidNotOpen room={$comingRoomStore.room} failure={$comingRoomStore.failure} />
+            {:else if $comingRoomStore}
+                <RoomOnItsWay room={$comingRoomStore.room} />
+            {/if}
+        {/key}
     {/if}
+    <PlacesAboveChats />
     <HomePanel />
     <HomeNav />
+    <HomeSheets />
+    <HomeToast />
 {/if}
-<ReconnectPill />
+<ReconnectPill waiting={tabs && noConnection && !screenOfItsOwn && !chatFirst} />
 
 <FloatingUiPopupList />
 <!-- </div> -->

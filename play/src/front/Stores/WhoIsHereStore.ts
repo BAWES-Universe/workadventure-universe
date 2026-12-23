@@ -5,11 +5,14 @@ import { countPeopleAndBots } from "../Chat/UserProvider/WorldUserProvider";
 import { gameManager } from "../Phaser/Game/GameManager";
 import { gameSceneIsLoadedStore } from "./GameSceneStore";
 
+/** The People tab's own list: who is in each room of this world. Who belongs to it and is away is in no room. */
+export type UsersByRoom = Map<string | undefined, { roomName?: string; users: ChatUser[] }>;
+
 interface WorldUsers {
     roomName: string | undefined;
     roomUrl: string | undefined;
-    /** The People tab's own list. Undefined until it is known, and in a room that does not list people. */
-    byRoom: Map<string | undefined, { roomName?: string; users: ChatUser[] }> | undefined;
+    /** Undefined until it is known, and in a room that does not list people. */
+    byRoom: UsersByRoom | undefined;
 }
 
 const NOBODY: WorldUsers = { roomName: undefined, roomUrl: undefined, byRoom: undefined };
@@ -44,8 +47,11 @@ const worldUsersStore = readable<WorldUsers>(NOBODY, (set) => {
     };
 });
 
+export const usersByRoomStore = derived(worldUsersStore, ({ byRoom }) => byRoom);
+
 export interface WhoIsHere {
     roomName: string | undefined;
+    roomUrl: string | undefined;
     /** Undefined until it is known, and in a room that does not list people. */
     here: { count: number; people: number; bots: number; faces: ChatUser[] } | undefined;
 }
@@ -55,10 +61,11 @@ export interface WhoIsHere {
  * always agree.
  */
 export const whoIsHereStore = derived(worldUsersStore, ({ roomName, roomUrl, byRoom }): WhoIsHere => {
-    if (!byRoom) return { roomName, here: undefined };
+    if (!byRoom) return { roomName, roomUrl, here: undefined };
     const users = byRoom.get(roomUrl)?.users ?? [];
     return {
         roomName,
+        roomUrl,
         here: { count: users.length, ...countPeopleAndBots(users), faces: users.filter((user) => !user.isBot) },
     };
 });

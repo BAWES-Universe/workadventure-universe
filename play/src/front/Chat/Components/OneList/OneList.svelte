@@ -57,6 +57,14 @@
     export let isEmpty = false;
     /** Opens a proximity chat you had. */
     export let onOpenSession: (session: ProximitySession<ChatMessage>) => void = () => undefined;
+    /** Narrows the list to some of its rows. */
+    export let only: ((entry: OneListEntry) => boolean) | undefined = undefined;
+    /** What an empty list says, when it is not the usual line. */
+    export let emptyText: string | undefined = undefined;
+    /** What the list is searched by. */
+    export let search: Readable<string> = chatSearchBarValue;
+    /** No row shows, whether something is searched for or not. */
+    export let hasNone = false;
 
     const chat = gameManager.chatConnection;
     // Area chat rooms have their own row, and the chat of a Brick its owner deleted waits out of sight for Undo (#1996)
@@ -73,7 +81,7 @@
         folders: chat.folders,
         // Area chat rooms have their own row under the top row and never show here, even while joining or leaving.
         hiddenRoomIds,
-        search: chatSearchBarValue,
+        search,
         extraEntries,
     });
 
@@ -159,10 +167,12 @@
     }
 
     $: duration = reducedMotion ? 0 : 220;
-    $: visibleEntries = showAll ? $displayed : $displayed.slice(0, PAGE_SIZE);
-    $: hiddenCount = Math.max(0, $displayed.length - PAGE_SIZE);
-    $: isSearching = $chatSearchBarValue.trim() !== "";
-    $: isEmpty = $displayed.length === 0 && !isSearching;
+    $: rows = only ? $displayed.filter(only) : $displayed;
+    $: visibleEntries = showAll ? rows : rows.slice(0, PAGE_SIZE);
+    $: hiddenCount = Math.max(0, rows.length - PAGE_SIZE);
+    $: isSearching = $search.trim() !== "";
+    $: hasNone = rows.length === 0;
+    $: isEmpty = rows.length === 0 && !isSearching;
 </script>
 
 <!-- svelte-ignore a11y-no-noninteractive-element-interactions -->
@@ -220,9 +230,9 @@
     </div>
 {/if}
 
-{#if showEmpty && $displayed.length === 0}
+{#if showEmpty && rows.length === 0}
     <p class="m-0 px-4 py-6 text-center text-sm text-white/50" data-testid="oneChatListEmpty">
-        {isSearching ? $LL.chat.oneList.noResults() : $LL.chat.oneList.empty()}
+        {emptyText ?? (isSearching ? $LL.chat.oneList.noResults() : $LL.chat.oneList.empty())}
     </p>
 {/if}
 

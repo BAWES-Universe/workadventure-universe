@@ -3,8 +3,9 @@
     import type { ComponentType } from "svelte";
     import { onDestroy, onMount, tick } from "svelte";
     import type { TransitionConfig } from "svelte/transition";
+    import { fade } from "svelte/transition";
     import { cubicOut } from "svelte/easing";
-    import type { MenuItem } from "../../Stores/MenuStore";
+    import type { MenuItem, SettingsSection } from "../../Stores/MenuStore";
     import {
         activeSubMenuStore,
         customMenuIframe,
@@ -13,10 +14,12 @@
         SubMenusInterface,
         subMenusStore,
     } from "../../Stores/MenuStore";
+    import { homeSheetStore } from "../../Home/HomeSheets";
     import { menuInputFocusStore } from "../../Stores/MenuInputFocusStore";
     import { sendMenuClickedEvent } from "../../Api/Iframe/Ui/MenuItem";
     import { LL } from "../../../i18n/i18n-svelte";
     import { analyticsClient } from "../../Administration/AnalyticsClient";
+    import HomeSheet from "../Home/HomeSheet.svelte";
     import SettingsSubMenu from "./SettingsSubMenu.svelte";
     import ProfileSubMenu from "./ProfileSubMenu.svelte";
     import AboutRoomSubMenu from "./AboutRoomSubMenu.svelte";
@@ -30,6 +33,7 @@
         IconApps,
         IconArrowLeft,
         IconBell,
+        IconEye,
         IconKeyboard,
         IconMessageCircle,
         IconUnMute,
@@ -46,10 +50,13 @@
      *
      * On a phone the pages are tabs with the gradient pill under the open one, like Chats and People. From 1024px they
      * are a side list on the left, with the same gradient for the open page.
+     *
+     * In the new home they are one of its pages: a whole screen on a phone, a window in the middle on a computer, its
+     * pages as chips, and Privacy one of them.
      */
+    export let home = false;
 
-    type SettingsSection = "general" | "sound" | "notifications";
-    const SETTINGS_SECTIONS: string[] = ["general", "sound", "notifications"];
+    const SETTINGS_SECTIONS: string[] = ["general", "sound", "notifications", "privacy"];
     const isSettingsSection = (id: string): id is SettingsSection => SETTINGS_SECTIONS.includes(id);
 
     type Page = {
@@ -130,6 +137,16 @@
                   icon: IconBell,
                   item: settingsItem,
               },
+              ...(home
+                  ? [
+                        {
+                            id: "privacy",
+                            label: $LL.home.settings.privacy(),
+                            icon: IconEye,
+                            item: settingsItem,
+                        },
+                    ]
+                  : []),
           ]
         : [];
     // Keyboard is for computers; on a touch screen it only shows when a script opens it.
@@ -316,7 +333,8 @@
     }
 
     function onKeyDown(e: KeyboardEvent) {
-        if (e.key === "Escape") {
+        // What was opened over this page closes first, on its own.
+        if (e.key === "Escape" && !$homeSheetStore) {
             closeMenu();
         }
     }
@@ -367,31 +385,53 @@
 
 <svelte:window on:keydown={onKeyDown} />
 
-<div class="u-settings-layer font-main">
-    <section
-        class="u-settings u-surface"
-        aria-labelledby="settings-title"
-        data-testid="settings-window"
-        transition:unfold
+{#if home}
+    <!-- svelte-ignore a11y-click-events-have-key-events a11y-no-static-element-interactions -->
+    <div class="uh-scrim" transition:fade={{ duration: 150 }} on:click={closeMenu} />
+    <HomeSheet
+        label={$LL.home.settings.title()}
+        title={rowPage === undefined ? $LL.home.settings.title() : rowPageLabel ?? ""}
+        page
+        onBack={rowPage === undefined ? closeMenu : back}
     >
-        <nav class="u-settings-nav" aria-label={$LL.menu.sub.settings()}>
-            <h2 class="u-settings-title">{$LL.menu.sub.settings()}</h2>
-            {#each pages as page (page.id)}
-                <button
-                    type="button"
-                    class="u-settings-navrow"
-                    class:is-active={current === page.id}
-                    aria-current={current === page.id ? "page" : undefined}
-                    data-testid="settings-nav-{page.id}"
-                    on:click={() => selectPage(page)}
-                >
-                    <svelte:component this={page.icon} />
-                    <span>{page.label}</span>
-                </button>
-            {/each}
-            {#if otherPages.length > 0}
-                <div class="u-settings-navdivider" role="separator" />
-                {#each otherPages as page (page.id)}
+        {#if rowPage === undefined}
+            <div class="uh-chips wrap" role="tablist" aria-label={$LL.home.settings.title()}>
+                {#each allPages as page (page.id)}
+                    <button
+                        type="button"
+                        role="tab"
+                        class="uh-chip"
+                        aria-selected={current === page.id}
+                        data-testid="settings-tab-{page.id}"
+                        on:click={() => selectPage(page)}>{page.label}</button
+                    >
+                {/each}
+            </div>
+        {/if}
+        <div class="uh-scroll u-set-home" class:is-frame={isFrame} id="submenu">
+            {#if activeComponent === SettingsSubMenu}
+                <SettingsSubMenu
+                    {home}
+                    section={isSettingsSection(current) ? current : "general"}
+                    pages={rowPages}
+                    onOpenPage={openRow}
+                />
+            {:else if activeComponent}
+                <svelte:component this={activeComponent} {...props} />
+            {/if}
+        </div>
+    </HomeSheet>
+{:else}
+    <div class="u-settings-layer font-main">
+        <section
+            class="u-settings u-surface"
+            aria-labelledby="settings-title"
+            data-testid="settings-window"
+            transition:unfold
+        >
+            <nav class="u-settings-nav" aria-label={$LL.menu.sub.settings()}>
+                <h2 class="u-settings-title">{$LL.menu.sub.settings()}</h2>
+                {#each pages as page (page.id)}
                     <button
                         type="button"
                         class="u-settings-navrow"
@@ -404,70 +444,86 @@
                         <span>{page.label}</span>
                     </button>
                 {/each}
-            {/if}
-        </nav>
+                {#if otherPages.length > 0}
+                    <div class="u-settings-navdivider" role="separator" />
+                    {#each otherPages as page (page.id)}
+                        <button
+                            type="button"
+                            class="u-settings-navrow"
+                            class:is-active={current === page.id}
+                            aria-current={current === page.id ? "page" : undefined}
+                            data-testid="settings-nav-{page.id}"
+                            on:click={() => selectPage(page)}
+                        >
+                            <svelte:component this={page.icon} />
+                            <span>{page.label}</span>
+                        </button>
+                    {/each}
+                {/if}
+            </nav>
 
-        <div class="u-settings-main">
-            <header class="u-settings-head">
-                {#if rowPage !== undefined}
+            <div class="u-settings-main">
+                <header class="u-settings-head">
+                    {#if rowPage !== undefined}
+                        <button
+                            type="button"
+                            class="u-close u-settings-round"
+                            aria-label={$LL.menu.settings.back()}
+                            data-testid="settings-back"
+                            on:click={back}
+                        >
+                            <IconArrowLeft font-size="20" />
+                        </button>
+                        <h2 id="settings-title" class="u-settings-title">{rowPageLabel ?? ""}</h2>
+                    {:else}
+                        <h2 id="settings-title" class="u-settings-title">
+                            <span class="u-settings-title-phone">{$LL.menu.sub.settings()}</span>
+                            <span class="u-settings-title-wide">{currentPage?.label ?? $LL.menu.sub.settings()}</span>
+                        </h2>
+                    {/if}
                     <button
                         type="button"
                         class="u-close u-settings-round"
-                        aria-label={$LL.menu.settings.back()}
-                        data-testid="settings-back"
-                        on:click={back}
+                        id="closeMenu"
+                        data-testid="closeMenuBtn"
+                        aria-label={$LL.menu.settings.close()}
+                        on:click={closeMenu}
                     >
-                        <IconArrowLeft font-size="20" />
+                        <IconX font-size="20" />
                     </button>
-                    <h2 id="settings-title" class="u-settings-title">{rowPageLabel ?? ""}</h2>
-                {:else}
-                    <h2 id="settings-title" class="u-settings-title">
-                        <span class="u-settings-title-phone">{$LL.menu.sub.settings()}</span>
-                        <span class="u-settings-title-wide">{currentPage?.label ?? $LL.menu.sub.settings()}</span>
-                    </h2>
-                {/if}
-                <button
-                    type="button"
-                    class="u-close u-settings-round"
-                    id="closeMenu"
-                    data-testid="closeMenuBtn"
-                    aria-label={$LL.menu.settings.close()}
-                    on:click={closeMenu}
-                >
-                    <IconX font-size="20" />
-                </button>
-            </header>
+                </header>
 
-            {#if rowPage === undefined && allPages.length > 1}
-                <div class="u-settings-tabs u-glass" role="tablist" bind:this={tabsElement}>
-                    <span class="u-settings-pill" style={pillStyle} aria-hidden="true" />
-                    {#each allPages as page (page.id)}
-                        <button
-                            type="button"
-                            role="tab"
-                            class="u-settings-tab"
-                            class:is-active={current === page.id}
-                            aria-selected={current === page.id}
-                            data-testid="settings-tab-{page.id}"
-                            on:click={() => selectPage(page)}
-                        >
-                            {page.tabLabel ?? page.label}
-                        </button>
-                    {/each}
+                {#if rowPage === undefined && allPages.length > 1}
+                    <div class="u-settings-tabs u-glass" role="tablist" bind:this={tabsElement}>
+                        <span class="u-settings-pill" style={pillStyle} aria-hidden="true" />
+                        {#each allPages as page (page.id)}
+                            <button
+                                type="button"
+                                role="tab"
+                                class="u-settings-tab"
+                                class:is-active={current === page.id}
+                                aria-selected={current === page.id}
+                                data-testid="settings-tab-{page.id}"
+                                on:click={() => selectPage(page)}
+                            >
+                                {page.tabLabel ?? page.label}
+                            </button>
+                        {/each}
+                    </div>
+                {/if}
+
+                <div class="u-settings-body" class:is-frame={isFrame} id="submenu">
+                    {#if activeComponent === SettingsSubMenu}
+                        <SettingsSubMenu
+                            section={isSettingsSection(current) ? current : "general"}
+                            pages={rowPages}
+                            onOpenPage={openRow}
+                        />
+                    {:else if activeComponent}
+                        <svelte:component this={activeComponent} {...props} />
+                    {/if}
                 </div>
-            {/if}
-
-            <div class="u-settings-body" class:is-frame={isFrame} id="submenu">
-                {#if activeComponent === SettingsSubMenu}
-                    <SettingsSubMenu
-                        section={isSettingsSection(current) ? current : "general"}
-                        pages={rowPages}
-                        onOpenPage={openRow}
-                    />
-                {:else if activeComponent}
-                    <svelte:component this={activeComponent} {...props} />
-                {/if}
             </div>
-        </div>
-    </section>
-</div>
+        </section>
+    </div>
+{/if}
