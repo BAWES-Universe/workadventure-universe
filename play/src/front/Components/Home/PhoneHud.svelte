@@ -177,4 +177,8 @@
         justify-content: center;
         pointer-events: none;
     }
+    /* With what a conversation adds it would reach under the round button in the corner: it keeps to what is left. */
+    .hud-bottom :global(.hud-hardware.long) {
+        margin-right: 74px;
+    }
 </style>

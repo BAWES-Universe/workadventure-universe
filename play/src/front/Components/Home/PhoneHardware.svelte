@@ -14,7 +14,7 @@
     $: talking = ($bottomActionBarVisibilityStore && !$inLivekitStore) || $followStateStore !== "off";
 </script>
 
-<div class="uh-hw uh-surf hud-hardware" data-testid="phoneHardware">
+<div class="uh-hw uh-surf hud-hardware" class:long={talking} data-testid="phoneHardware">
     {#if talking}
         <FollowMenuItem />
         {#if $bottomActionBarVisibilityStore && !$inLivekitStore}<LockDiscussionMenuItem />{/if}

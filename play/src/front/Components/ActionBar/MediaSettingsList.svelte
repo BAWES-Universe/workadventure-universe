@@ -127,7 +127,6 @@
      purple for the device in use, and gradient buttons to turn the camera or microphone back on. -->
 <div
     class="device-list absolute top-20 bottom-auto mobile:top-auto mobile:bottom-20 start-1/2 transform -translate-x-1/2 text-white rounded-2xl w-64 overflow-hidden flex flex-col after:content-[''] after:absolute after:z-0 after:w-full after:bg-transparent after:h-full after:-top-4 after:-start-0 transition-all"
-    style="max-height: calc(100vh - 160px);"
     in:fly={{ y: 40, duration: 150 }}
     use:clickOutside={() => dispatch("close")}
     bind:this={deviceList}
@@ -327,6 +326,7 @@
 
 <style>
     .device-list {
+        max-height: calc(100vh - 160px);
         background: var(--u-surface-bg);
         box-shadow: var(--u-surface-shadow);
         backdrop-filter: blur(18px) saturate(140%);
@@ -334,6 +334,18 @@
     }
     .device-list button {
         font-family: inherit;
+    }
+    /* Over the pill of the home on a phone, which stands higher than the bar did: its tabs stay on the screen. */
+    @media (max-height: 960px) and (max-width: 480px) and (pointer: coarse) {
+        :global(.uh-hw) .device-list {
+            max-height: calc(100dvh - 190px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+        }
+    }
+    /* On a phone held sideways it may use the height there is. */
+    @media (max-height: 480px) and (max-width: 960px) and (pointer: coarse) {
+        :global(.uh-hw) .device-list {
+            max-height: calc(100dvh - 104px - env(safe-area-inset-bottom, 0px));
+        }
     }
     .tabs {
         display: grid;
