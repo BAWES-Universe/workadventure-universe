@@ -79,6 +79,10 @@ describe('An App that signs people in on its own', () => {
         });
         const apps = await new AdminApiService('http://orbit.test', 'admin-token').appsOfferableFor(BRICK, 'uuid-alice');
         expect(apps.map((app) => app.ownSignIn)).toEqual([{ host: 'mcp.notion.example', secure: true }, { host: 'mcp.cal.example', secure: false }, undefined]);
+
+        // An App that takes their own key is carried through, so the card asks for it
+        request.mockResolvedValue({ status: 200, data: { apps: [{ ...NOTION, needsKey: true }, { ...CALENDAR, needsKey: 'yes' }] } });
+        expect((await new AdminApiService('http://orbit.test', 'admin-token').appsOfferableFor(BRICK, 'uuid-alice')).map((app) => app.needsKey)).toEqual([true, undefined]);
     });
 });
 

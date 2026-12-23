@@ -42,6 +42,7 @@ export function appToolDefinitions(): ToolDefinition[] {
                     'Offer to connect one of the person\'s Apps, on a small card under your answer. Use it in two cases. (1) They ask for something that needs an App they have not connected ' +
                     '("what\'s on my calendar tomorrow?" with no calendar connected): say in one short sentence that you can\'t see it yet and that connecting takes one sign-in, then call this with asked false. ' +
                     '(2) They ask you to connect an App by name ("connect my Notion"): say in one short sentence that it takes one sign-in on the App\'s own page, then call this with asked true. ' +
+                    'An App listed "with their own key" has no sign-in page: say instead that it takes their key for that App, which they type on the card, never in this chat. ' +
                     'The App must be one of the Apps listed in your "Apps" note: use its key exactly. Never offer an App that is not listed, never offer one you may already use, and at most one in a reply. Offer it straight away, in the same reply: do not first try another way round or ask whether they would like it. ' +
                     'Never mention the card in your words, the card says it. If they said no to an App before, do not offer it again on your own, and help another way; if they later ask for it by name, offer it with asked true.',
                 parameters: {
@@ -150,6 +151,7 @@ export async function runAppTool(args: Record<string, unknown>, context: AppTool
         name: app.name,
         connectKind: app.kind,
         ...(app.ownSignIn ? { ownSignIn: app.ownSignIn } : {}),
+        ...(app.needsKey ? { needsKey: true as const } : {}),
         // Connected and working, only not used by this Brick yet: "Let it use", never a second sign-in
         state: app.connectionId && app.connected ? 'connected' : 'new',
         connectionId: app.connectionId,

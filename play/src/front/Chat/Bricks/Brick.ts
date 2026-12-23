@@ -480,6 +480,8 @@ export interface AppOffer {
     other: { label: string; line: string; search: string } | null;
     /** Only when connecting goes to the App's own sign-in: the address it goes to, and whether that is https. */
     ownSignIn?: { host: string; secure: boolean };
+    /** It takes the person's own key: a sheet asks for it instead of a sign-in window. */
+    needsKey?: true;
 }
 
 const APP_ASK_MAX = 200;
@@ -496,10 +498,8 @@ export function readAppOffer(
     const offer = content[APP_OFFER_KEY];
     if (botIdFromChatId(sender) === undefined || content.msgtype !== "m.text") return undefined;
     if (!offer || typeof offer !== "object") return undefined;
-    const { topic, app, name, connectKind, state, connectionId, ask, asked, other, ownSignIn } = offer as Record<
-        string,
-        unknown
-    >;
+    const { topic, app, name, connectKind, state, connectionId, ask, asked, other, ownSignIn, needsKey } =
+        offer as Record<string, unknown>;
     const read: AppOffer = {
         topic: text(topic, TOPIC_MAX),
         app: text(app, 80),
@@ -510,6 +510,7 @@ export function readAppOffer(
         ask: text(ask, APP_ASK_MAX),
         asked: asked === true,
         other: null,
+        ...(needsKey === true ? { needsKey: true as const } : {}),
     };
     if (other && typeof other === "object") {
         const { label, line, search } = other as Record<string, unknown>;

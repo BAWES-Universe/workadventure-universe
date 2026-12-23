@@ -2138,6 +2138,7 @@ const chat: BaseTranslation = {
             // One of the person's own apps
             addedByYouCard: "Added by you",
             signedInAsYou: "Signed in as you",
+            nothingToConnect: "Nothing to connect",
             since: "Since {day:string}",
             bricksThatCanUse: "Bricks that can use it",
             letUse: "Let it use {app:string}",
@@ -2501,6 +2502,10 @@ const chat: BaseTranslation = {
                 // Key sheet
                 keySheetTitle: "Connect {app:string}",
                 keySheetSub: "{app:string} uses a key instead of a sign-in page.",
+                apiKey: "API key",
+                listedKeySafe:
+                    "Kept locked on your account and used only to reach {app:string}. No Brick, chat or page ever sees it.",
+                paidFrom: "from {price:string} a use, from your Instant Apps credit",
                 keyWhere: "Where to find it",
                 keyGuide: "{app:string}'s own guide",
                 keySafe:

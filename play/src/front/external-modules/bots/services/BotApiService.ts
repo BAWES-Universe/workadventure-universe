@@ -1784,10 +1784,11 @@ export class BotApiService {
      * "Connect" on an app of the list a super admin keeps (by its key): makes the person's connection to it, or answers
      * the one they already have. Nothing signs in yet and no Brick uses it yet. Answers its id.
      */
-    async connectListedApp(key: string): Promise<string> {
+    async connectListedApp(key: string, secret?: string): Promise<string> {
         const answer = (await this.appsCall("/api/me/apps", {
             method: "POST",
-            body: JSON.stringify({ catalogKey: key }),
+            // Each person's own key goes with it, for an App that takes one; it is never read back
+            body: JSON.stringify({ catalogKey: key, ...(secret ? { key: secret } : {}) }),
         })) as { id?: unknown } | undefined;
         if (typeof answer?.id !== "string" || !answer.id) throw new Error("The app was not connected");
         return answer.id;

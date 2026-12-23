@@ -24,6 +24,11 @@
     export let onConnected: (appId: string, abandoned: boolean) => void;
     /** Orbit says the App needs its one-time setup first: the page reads the App again, which then asks for the setup */
     export let onSetupNeeded: () => void;
+    /** Sends what was typed and answers the connection's id; an App of the directory unless said otherwise */
+    export let connectWith: (body: Record<string, string>) => Promise<string> = (body) =>
+        botApiService.connectAppWithKey(appKey, body);
+    /** What is said about where the key goes, when it is not the directory's own way */
+    export let safeLine: string | undefined = undefined;
 
     $: text = $LL.chat.brick.apps.directory;
     let values: Record<string, string> = {};
@@ -66,7 +71,7 @@
         problem = undefined;
         const body = fieldsBody(fields, values);
         try {
-            const id = await botApiService.connectAppWithKey(appKey, body);
+            const id = await connectWith(body);
             // What was typed leaves this window the moment it is sent
             // eslint-disable-next-line require-atomic-updates
             values = {};
@@ -128,7 +133,7 @@
             </p>
         {/if}
     {/if}
-    <p class="kc-help" data-testid="keyConnectSafe">{text.keySafe({ app: appName })}</p>
+    <p class="kc-help" data-testid="keyConnectSafe">{safeLine ?? text.keySafe({ app: appName })}</p>
     <svelte:fragment slot="buttons">
         <PageButton tall testId="keyConnectCancel" on:click={onClose}>{$LL.chat.brick.apps.cancel()}</PageButton>
         {#if problem === "setup"}

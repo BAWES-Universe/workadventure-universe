@@ -564,6 +564,8 @@ export interface OfferableApp {
     usable: boolean;
     /** Connecting it now goes to the App's own sign-in: where to, and whether that is https. Only then does Orbit send it. */
     ownSignIn?: { host: string; secure: boolean };
+    /** It takes the person's own key, which the card asks for on a sheet instead of opening a sign-in */
+    needsKey?: true;
 }
 
 /** A person's Brick as Orbit lists it (#1996): what the game needs to show it, nothing that steers it. */
@@ -1677,6 +1679,7 @@ export class AdminApiService {
                 connected: app.connected === true,
                 usable: app.usable === true,
                 ...ownSignInOf(app.ownSignIn),
+                ...(app.needsKey === true ? { needsKey: true as const } : {}),
             });
         }
         return out;

@@ -769,7 +769,7 @@ export class AIService {
                     toolTimeoutMs(toolTimeoutSeconds),
                     // A ready-made App is reached only through Orbit, which holds the key its link needs
                     entry.readyMade && entry.orbitUrl && use
-                        ? { orbitUrl: entry.orbitUrl, botId: use.botId, serverId: entry.serverId, callId: use.callId, ...(use.requesterKey ? { requesterKey: use.requesterKey } : {}), ...(use.forOwner ? { forOwner: true } : {}) }
+                        ? { orbitUrl: entry.orbitUrl, botId: use.botId, serverId: entry.serverId, callId: use.callId, ...(entry.takesWait ? { takesWait: true } : {}), ...(use.requesterKey ? { requesterKey: use.requesterKey } : {}), ...(use.forOwner ? { forOwner: true } : {}) }
                         : undefined
                 );
                 // The tool server turned the sign-in away: Orbit is told, and the bot stops calling it (#1819)

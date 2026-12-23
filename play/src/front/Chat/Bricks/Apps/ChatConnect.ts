@@ -44,6 +44,8 @@ export interface ChatConnectSteps {
      * ends, with the connection once Orbit confirms the sign-in (the same steps as "Connect" on the Apps page).
      */
     connectReadyMade: (app: { key: string; name: string }) => Promise<ConnectResult>;
+    /** A listed App that takes the person's own key: asks for it on a sheet and ends with the connection, or without one. */
+    connectWithKey: (app: { key: string; name: string }) => Promise<ConnectResult>;
     /** Whether the person's connection works without a window (an App that needs no sign-in). */
     isConnected: (appId: string) => Promise<boolean>;
     /** Lets one of the person's Bricks use their App. */
@@ -62,6 +64,11 @@ export async function connectFromCard(
     let appId: string;
     if (offer.state === "connected" && offer.connectionId) {
         appId = offer.connectionId;
+    } else if (offer.needsKey) {
+        const made = await steps.connectWithKey({ key: offer.app, name: offer.name });
+        // The sheet was closed: nothing was connected, and the card stays to be tapped again
+        if (made.status !== "connected") return "stopped";
+        appId = made.appId;
     } else if (offer.connectKind === "readyMade") {
         // The window opens in this same tap: nothing is awaited before it
         const made = await steps.connectReadyMade({ key: offer.app, name: offer.name });

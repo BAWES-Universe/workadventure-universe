@@ -61,6 +61,8 @@ export interface McpServerConfig {
     readyMade?: boolean;
     /** Where Orbit is, set when `readyMade`. Never sent anywhere else. */
     orbitUrl?: string;
+    /** Orbit says so for an App that may take minutes to answer: a call says how long it will be waited for, and waits that long. */
+    takesWait?: boolean;
     /**
      * Set by Orbit on a ready-made App when this Brick also has the person's own copy of the same App, switched on (their own link or
      * key): the id of that own grant. The person's own copy is the one used, so this ready-made App is not offered at all (own Apps first).
@@ -150,6 +152,8 @@ export interface ToolServerEntry {
     /** A ready-made App: its messages go through Orbit's link route, never to the stored link (#2001). */
     readyMade?: boolean;
     orbitUrl?: string;
+    /** A call to this App waits as long as the bot's Patience, and tells Orbit so. */
+    takesWait?: boolean;
     /** An App with a key (#2044): the operation and the version of its definition. Every call goes through Orbit, which holds the key; there is no address here. */
     keyApp?: { definitionHash: string; operation: string };
     /** Set when its owner shared this tool as a job other people may ask for (#2006): the inputs people may fill in. Nobody but its owner is offered a tool without it. */
@@ -426,6 +430,8 @@ export interface OrbitLink {
     forOwner?: boolean;
     /** This call's id; needed for tools/call, counted once for each id. */
     callId?: string;
+    /** The App may take minutes: a call waits the bot's Patience (the default every other tool has when unset) and says so to Orbit. */
+    takesWait?: boolean;
 }
 
 /** Orbit's own wait is a little longer than the link's, so the answer comes back. */
@@ -446,18 +452,23 @@ const LINK_SESSION_IDLE_CHECK_MS = 15_000;
 async function sendViaOrbit(link: OrbitLink, method: string, params: Record<string, any> | undefined, signal?: AbortSignal, timeoutMs?: number): Promise<JsonRpcOutcome> {
     const serviceToken = process.env.BOT_SERVICE_TOKEN;
     if (!serviceToken) return NOT_SENT;
-    const deadline = timeoutMs !== undefined ? Date.now() + timeoutMs : undefined;
+    // An App that takes minutes is waited for like any other tool; everything else through here stays inside Orbit's own minute
+    const waits = link.takesWait === true && method === 'tools/call';
+    const patience = waits ? timeoutMs ?? REQUEST_TIMEOUT : timeoutMs;
+    const deadline = patience !== undefined ? Date.now() + patience : undefined;
     const remaining = () => (deadline !== undefined ? Math.max(0, deadline - Date.now()) : LINK_TIMEOUT_MS);
     const key = `orbit-link|${link.botId}|${link.serverId}|${link.requesterKey || (link.forOwner ? 'owner' : '')}`;
     const who = { ...(link.requesterKey ? { requesterKey: link.requesterKey } : {}), ...(link.forOwner ? { forOwner: true } : {}) };
     const send = async (message: Record<string, unknown>, sessionId: string | undefined, callId?: string) => {
+        // Only the call itself may be waited for that long, and Orbit is told how long, so it gives up (and charges nothing) first
+        const wait = waits && callId ? Math.min(MAX_TOOL_TIMEOUT_SECONDS * 1000, Math.max(1_000, Math.round(remaining()))) : undefined;
         const response = await axios.post(
             `${link.orbitUrl}/api/ready-made/link`,
-            { botId: link.botId, serverId: link.serverId, ...who, message, ...(sessionId ? { sessionId } : {}), ...(callId ? { callId } : {}) },
+            { botId: link.botId, serverId: link.serverId, ...who, message, ...(sessionId ? { sessionId } : {}), ...(callId ? { callId } : {}), ...(wait ? { waitMs: wait } : {}) },
             {
                 headers: { Authorization: `Bearer ${serviceToken}`, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
                 signal,
-                timeout: Math.min(LINK_TIMEOUT_MS, Math.max(1, remaining())),
+                timeout: wait ?? Math.min(LINK_TIMEOUT_MS, Math.max(1, remaining())),
                 maxRedirects: 0,
             }
         );
@@ -1000,6 +1011,7 @@ export class MCPConnector {
                 serverName: server.name,
                 ...(server.connectionId ? { connectionId: server.connectionId } : {}),
                 ...(server.readyMade === true && server.orbitUrl ? { readyMade: true, orbitUrl: server.orbitUrl } : {}),
+                ...(server.takesWait === true ? { takesWait: true } : {}),
                 ...(server.readyMade === true && ownCopyApps.length > 0 ? { ownCopyApps } : {}),
                 ...(raw ? { fingerprint: fingerprintTool(raw, server) } : {}),
                 ...(raw?.inputSchema !== undefined ? { inputSchema: raw.inputSchema } : {}),

@@ -30,6 +30,7 @@
     import { loadMyApps, myAppsFailed, myAppsSettled, myAppsStore } from "./AppsStore";
     import { connectApp } from "./ConnectApp";
     import {
+        dollars,
         isConnectedApp,
         listedTwinOf,
         matchesSearch,
@@ -351,6 +352,12 @@
         }
     }
 
+    /** The line under an App to connect: what it is for, who makes it and, when a use costs, from how much */
+    function connectHint(app: Connectable): string | undefined {
+        const price = app.paidFromMicros === undefined ? "" : words.paidFrom({ price: dollars(app.paidFromMicros) });
+        return [app.blurb, app.company ?? "", price].filter(Boolean).join(" · ") || undefined;
+    }
+
     async function connect(app: Connectable) {
         if (connectingKey) return;
         connectingKey = keyOfConnectable(app);
@@ -654,7 +661,7 @@
                 />
             {/if}
             {#each shownAnother as app (keyOfConnectable(app))}
-                <AppRow title={app.name} hint={app.blurb || undefined} icon={appIcon(app.name)} testId="appsConnectRow">
+                <AppRow title={app.name} hint={connectHint(app)} icon={appIcon(app.name)} testId="appsConnectRow">
                     <PageButton
                         disabled={connectingKey !== undefined}
                         testId="appsConnect"

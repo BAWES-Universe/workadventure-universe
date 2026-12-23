@@ -665,6 +665,7 @@ const chat: DeepPartial<Translation["chat"]> = {
             notNowLine: "لن يبدأ شيء جديد",
         },
         apps: {
+            nothingToConnect: "لا يوجد ما تربطه",
             github: {
                 repoKeyTitle: "مفتاح {repo}",
                 repoKeyLine: "يُستخدم لهذا المستودع فقط، باسم {login}. محفوظ مقفلًا.",
@@ -845,6 +846,10 @@ const chat: DeepPartial<Translation["chat"]> = {
                 asked: "تم الطلب",
                 keySheetTitle: "ربط {app}",
                 keySheetSub: "{app} يستخدم مفتاحًا بدلًا من صفحة تسجيل دخول.",
+                apiKey: "مفتاح API",
+                listedKeySafe:
+                    "يُحفظ مقفلًا في حسابك ولا يُستخدم إلا للوصول إلى {app}. لا يراه أي Brick أو محادثة أو صفحة.",
+                paidFrom: "من {price} للاستخدام الواحد، من رصيد Instant Apps لديك",
                 keyWhere: "أين تجده",
                 keyGuide: "دليل {app} الخاص",
                 keySafe:

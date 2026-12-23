@@ -21,6 +21,12 @@ export interface Connectable {
     connectionId: string | null;
     /** The App needs no sign-in: connecting it opens no window, so a blocked pop-up can never stop it */
     noSignIn?: boolean;
+    /** It takes the person's own key, asked on a sheet (Orbit's list) */
+    needsKey?: boolean;
+    /** Who makes it, when Orbit's list says */
+    company?: string;
+    /** Universe's key is used and a use is paid from their Instant Apps credit: the least a paid use costs, in millionths of a dollar */
+    paidFromMicros?: number;
 }
 
 type Raw = Record<string, unknown>;
@@ -37,9 +43,27 @@ function readList(value: unknown, kind: ConnectKind): Connectable[] | undefined 
         const name = text(item.name);
         // One row that cannot be read makes the whole answer unreadable: a half list would hide an app that can be connected
         if (!key || !name) return undefined;
-        out.push({ kind, key, name, blurb: text(item.blurb) ?? "", connectionId: text(item.connectionId) ?? null });
+        const company = text(item.company);
+        const from = isRaw(item.paid) ? item.paid.fromMicros : undefined;
+        out.push({
+            kind,
+            key,
+            name,
+            blurb: text(item.blurb) ?? "",
+            connectionId: text(item.connectionId) ?? null,
+            ...(item.noSignIn === true ? { noSignIn: true } : {}),
+            ...(item.needsKey === true ? { needsKey: true } : {}),
+            ...(company ? { company } : {}),
+            ...(typeof from === "number" && from > 0 ? { paidFromMicros: from } : {}),
+        });
     }
     return out;
+}
+
+/** "$0.40", "$0.007", "$12": a price as Orbit holds it, in millionths of a dollar. */
+export function dollars(micros: number): string {
+    const [whole, cents = ""] = (micros / 1_000_000).toFixed(6).replace(/0+$/, "").split(".");
+    return `$${whole}${cents ? `.${cents.padEnd(2, "0")}` : ""}`;
 }
 
 /** `/api/me/apps/catalog`: undefined when it is not that. */
