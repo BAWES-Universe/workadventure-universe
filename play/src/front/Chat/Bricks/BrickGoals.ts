@@ -20,7 +20,7 @@ export type GoalAsk = "unsure" | "date_passed";
 export type ItemCadence =
     | { type: "once"; at: number }
     | { type: "daily"; time: string; days: number[] }
-    | { type: "every"; minutes: number }
+    | { type: "every"; minutes: number; from?: string; to?: string }
     | { type: "none" };
 
 export interface GoalItem {
@@ -103,7 +103,12 @@ function parseCadence(value: unknown): ItemCadence {
         if (days.length > 0) return { type: "daily", time: one.time, days: days.sort((a, b) => a - b) };
     }
     if (one.type === "every" && typeof one.minutes === "number" && one.minutes > 0) {
-        return { type: "every", minutes: one.minutes };
+        const hour = (value: unknown): value is string => typeof value === "string" && /^\d{2}:\d{2}$/.test(value);
+        return {
+            type: "every",
+            minutes: one.minutes,
+            ...(hour(one.from) && hour(one.to) ? { from: one.from, to: one.to } : {}),
+        };
     }
     return { type: "none" };
 }
@@ -313,10 +318,26 @@ function whenWords(
                 item.timeZone !== null && !sameClock(item.timeZone, viewerZone) ? ` ${zoneName(item.timeZone)}` : "";
             return `${sayDays(c.days, ll, locale)}, ${clock(h, m, locale)}${zone}`;
         }
-        case "every":
-            return c.minutes % 60 === 0
-                ? ll.chat.brick.goals.everyHours({ count: c.minutes / 60 })
-                : ll.chat.brick.goals.everyMinutes({ count: Math.round(c.minutes) });
+        case "every": {
+            const every =
+                c.minutes % 60 === 0
+                    ? ll.chat.brick.goals.everyHours({ count: c.minutes / 60 })
+                    : ll.chat.brick.goals.everyMinutes({ count: Math.round(c.minutes) });
+            if (c.from === undefined || c.to === undefined) return every;
+            const [from, to] = [c.from, c.to].map((time) => {
+                const [h, m] = time.split(":").map(Number);
+                return clock(h, m, locale);
+            });
+            // Its hours are read on the clock it was set in, so the zone is always named with them
+            const hours = ll.chat.brick.goals.everyInHours({
+                every,
+                from,
+                to,
+                zone: zoneName(item.timeZone ?? viewerZone),
+            });
+            if (item.state !== "on" || item.snoozedUntil !== null || item.nextDueAt === null) return hours;
+            return `${hours} · ${ll.chat.brick.goals.nextCheck({ when: sayNext(item.nextDueAt, now, ll, locale) })}`;
+        }
         default:
             return item.nextDueAt !== null ? sayNext(item.nextDueAt, now, ll, locale) : "";
     }
@@ -376,6 +397,11 @@ export function sayStatus(
     if (item.statusLine) return item.statusLine;
     if (item.waitingFor) return g.statusWaiting({ what: item.waitingFor });
     return g.statusOnTrack();
+}
+
+/** A check that keeps to hours says more, and has its own "Change": the hours are changed by saying so in chat. */
+export function keepsHours(item: GoalItem): boolean {
+    return item.cadence.type === "every" && item.cadence.from !== undefined;
 }
 
 /** What a goal asked in the chat, with the question its buttons answer. */

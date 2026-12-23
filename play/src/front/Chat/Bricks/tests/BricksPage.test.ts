@@ -700,7 +700,7 @@ describe("the Bricks page (#1995)", () => {
                 "Keeps the family recipes"
             );
             expect(target.querySelector<HTMLElement>('[data-testid="bot-switch"]')).not.toBeNull();
-            // The parts a Brick has so far, in the mock's order (Vision right after Mind; Memory and Files after Behavior). The rest come with their own issues.
+            // The parts a Brick has so far, in the mock's order (Vision right after Mind; Memory, Files and On its card after Behavior). The rest come with their own issues.
             const groups = [...target.querySelectorAll<HTMLElement>('[data-testid^="bot-page-group-"]')].map(
                 (group) => group.dataset.testid
             );
@@ -714,6 +714,7 @@ describe("the Bricks page (#1995)", () => {
                 "bot-page-group-goals",
                 "bot-page-group-memory",
                 "bot-page-group-files",
+                "bot-page-group-card",
                 "bot-page-group-access",
                 "bot-page-group-companion",
                 "bot-page-group-template",
@@ -1981,6 +1982,23 @@ describe("the Bricks page (#1995)", () => {
             await tap(byId("goalDetailBrick"));
             expect(byId("brickPage")).not.toBeNull();
             expect(byId("goalsPage")).not.toBeNull();
+        });
+
+        it("gives a check that keeps to hours its Change button and line beside the list, as on the Brick's page", async () => {
+            const check = {
+                ...goal,
+                id: "s1",
+                kind: "watch",
+                words: "the gate sensor",
+                cadence: { type: "every", minutes: 60, from: "08:00", to: "18:00" },
+                steps: [],
+            };
+            game.getAllBrickItems.mockResolvedValue({ items: [check] });
+            await openWide();
+            await tap(byId("bricksGoalsRow")?.querySelector<HTMLElement>("button"));
+            await tap(byId("goalsPageRow"));
+            expect(byId("goalDetailChange")).not.toBeNull();
+            expect(words(byId("goalDetailHours"))).not.toBe("");
         });
 
         it("closes an open Brick page when a row under the list is tapped", async () => {

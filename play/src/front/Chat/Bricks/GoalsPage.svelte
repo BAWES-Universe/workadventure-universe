@@ -18,6 +18,7 @@
         sayWhen,
         type GoalItem,
         type GoalTap,
+        keepsHours,
     } from "./BrickGoals";
     import BrickPicture from "./BrickPicture.svelte";
     import { IconChevronRight } from "@wa-icons";
@@ -128,6 +129,7 @@
                     {#each part.rows as item (item.id)}
                         <div
                             class="bkg-tap row"
+                            class:hours={keepsHours(item)}
                             class:chosen={item.id === chosenId}
                             aria-current={item.id === chosenId ? "true" : undefined}
                             role="button"
@@ -265,6 +267,14 @@
         justify-content: flex-end;
         gap: 6px;
         max-width: 55%;
+    }
+    /* A check that keeps to hours says more, so its buttons go under its words */
+    .row.hours {
+        flex-wrap: wrap;
+    }
+    .row.hours .act {
+        flex-basis: 100%;
+        max-width: 100%;
     }
     .note {
         margin-top: 12px;

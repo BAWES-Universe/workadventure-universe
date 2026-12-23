@@ -8,6 +8,7 @@
     import {
         isHeld,
         isPausedWithGoal,
+        keepsHours,
         myGoalsList,
         nextCheckAt,
         sayAsked,
@@ -147,7 +148,7 @@
 
     {#if nextAt !== null}
         <div class="cap">
-            {item.group === "progress" ? $LL.chat.brick.goals.nextCheck() : $LL.chat.brick.goals.nextTime()}
+            {item.group === "progress" ? $LL.chat.brick.goals.nextCheckTitle() : $LL.chat.brick.goals.nextTime()}
         </div>
         <p class="next" data-testid="goalDetailNext">{sayMoment(nextAt, Date.now(), $LL, $locale)}</p>
     {/if}
@@ -184,6 +185,11 @@
         <!-- Paused with its goal: only the goal's own Resume brings it back, so no button of its own -->
         {#if !isPausedWithGoal(item, items)}
             <div class="acts">
+                {#if keepsHours(item)}
+                    <PageButton tall testId="goalDetailChange" on:click={change}
+                        >{$LL.chat.brick.goals.change()}</PageButton
+                    >
+                {/if}
                 <PageButton tall disabled={busy || started} testId="goalDetailRun" on:click={() => tap("run")}
                     >{started ? $LL.chat.brick.goals.runStarted() : $LL.chat.brick.goals.runNow()}</PageButton
                 >
@@ -201,6 +207,9 @@
                     >
                 {/if}
             </div>
+        {/if}
+        {#if keepsHours(item)}
+            <p class="note" data-testid="goalDetailHours">{$LL.chat.brick.goals.changeHours({ name })}</p>
         {/if}
     {:else}
         <div class="acts">
@@ -337,6 +346,11 @@
         background: rgb(134 41 252 / 0.16);
         font-size: 14px;
         line-height: 1.4;
+    }
+    .note {
+        margin: 12px 0 0;
+        font-size: 13px;
+        color: rgba(244, 242, 250, 0.64);
     }
     .acts {
         display: flex;

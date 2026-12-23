@@ -11,6 +11,7 @@
         groupGoalItems,
         isHeld,
         isPausedWithGoal,
+        keepsHours,
         sayAsked,
         sayBrief,
         sayDone,
@@ -231,7 +232,7 @@
             {#if parts.scheduled.length > 0}
                 <div class="bkg-cap gap">{$LL.chat.brick.goals.scheduled()}</div>
                 {#each parts.scheduled as item (item.id)}
-                    <div class="bkg-tap" data-testid="goalScheduled">
+                    <div class="bkg-tap" class:hours={keepsHours(item)} data-testid="goalScheduled">
                         <span class="bkg-ico">
                             {#if item.kind === "reminder"}<IconBell font-size="20" />
                             {:else if item.kind === "watch"}<IconRadar font-size="20" />
@@ -246,6 +247,11 @@
                             <!-- Paused with its goal: only the goal's own Resume brings it back, so no button of its own -->
                         {:else}
                             <span class="bkg-acts">
+                                {#if keepsHours(item)}
+                                    <PageButton testId="goalChange" on:click={() => change(item)}
+                                        >{$LL.chat.brick.goals.change()}</PageButton
+                                    >
+                                {/if}
                                 <PageButton
                                     disabled={busy.has(item.id) || started.has(item.id)}
                                     testId="goalRun"
@@ -277,6 +283,9 @@
                         {/if}
                     </div>
                 {/each}
+                {#if parts.scheduled.some(keepsHours)}
+                    <p class="bkg-note" data-testid="goalsChangeHours">{$LL.chat.brick.goals.changeHours({ name })}</p>
+                {/if}
             {/if}
             {#if parts.done.length > 0}
                 <div class="bkg-cap gap">{$LL.chat.brick.goals.done()}</div>
@@ -327,6 +336,15 @@
 </PageGroup>
 
 <style>
+    .hours {
+        flex-wrap: wrap;
+    }
+    .hours > .bkg-acts {
+        flex-basis: 100%;
+        max-width: 100%;
+        margin-top: 0;
+        padding-inline-start: 44px;
+    }
     .goal {
         display: flex;
         flex-direction: column;
