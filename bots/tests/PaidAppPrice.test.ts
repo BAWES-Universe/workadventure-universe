@@ -1,0 +1,77 @@
+import axios from 'axios';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { AIService } from '../ai/AIService';
+import { MCPConnector } from '../mcp/MCPConnector';
+
+vi.mock('axios');
+
+/** An App Universe pays for per use: the price a card showed goes with the call, so Orbit never charges more than it. */
+describe('the price of a paid App', () => {
+    afterEach(() => {
+        vi.unstubAllEnvs();
+        vi.restoreAllMocks();
+        vi.mocked(axios.get).mockReset();
+        vi.mocked(axios.post).mockReset();
+        vi.mocked(axios.put).mockReset();
+    });
+
+    const dollars = (micros: number) => `$${(micros / 1_000_000).toFixed(2)}`;
+
+    /** Orbit: its list of the bot's Apps, and each App's own list, priced as `orbit.price` says now. */
+    function fakeOrbit(serverId: string) {
+        vi.stubEnv('BOT_SERVICE_TOKEN', 'service-token');
+        const orbit = { price: 400_000, policyRevision: 1, listReads: 0, calls: [] as Array<Record<string, unknown>> };
+        vi.mocked(axios.get).mockImplementation((async (url: string) =>
+            url.endsWith('/tools')
+                ? { data: { tools: [] } }
+                : { data: [{ id: serverId, name: 'Music maker', serverUrl: 'https://never.invalid/mcp', authType: 'none', enabled: true, readyMade: true, takesWait: true, connectionId: 'conn-1', policyRevision: orbit.policyRevision }] }) as never);
+        vi.mocked(axios.put).mockResolvedValue({ data: {} } as never);
+        vi.mocked(axios.post).mockImplementation((async (url: string, payload: { message?: { method?: string; id?: string } }) => {
+            if (!url.endsWith('/api/ready-made/link')) return { data: {} };
+            const { method, id } = payload.message!;
+            if (method === 'tools/list') orbit.listReads++;
+            if (method === 'tools/call') orbit.calls.push(payload as Record<string, unknown>);
+            const result =
+                method === 'initialize'
+                    ? { protocolVersion: '2025-03-26', capabilities: {}, serverInfo: { name: 'music', version: '1' } }
+                    : method === 'tools/list'
+                      ? { tools: [{ name: 'maker_make_song', title: `Make a song · ${dollars(orbit.price)} a use`, inputSchema: { type: 'object' }, _meta: { priceMicros: orbit.price } }] }
+                      : { content: [{ type: 'text', text: 'ok' }] };
+            return { data: { status: method === 'notifications/initialized' ? 202 : 200, contentType: 'application/json', sessionId: null, body: JSON.stringify({ jsonrpc: '2.0', id, result }) } };
+        }) as never);
+        return orbit;
+    }
+
+    const entryOf = async (botId: string) => (await MCPConnector.discoverToolsWithMapping(botId, 'http://orbit.test', 'admin', 'service-token')).toolServerMap.get('maker_make_song')!;
+
+    it('is on the tool as listed, and a change of Orbit’s policy reads the list again', async () => {
+        const orbit = fakeOrbit('paid-1');
+        const first = await entryOf('bot-price-1');
+        expect(first).toMatchObject({ takesWait: true, priceMicros: 400_000 });
+        const reads = orbit.listReads;
+
+        // The kept list stands while the policy does
+        orbit.price = 900_000;
+        expect(await entryOf('bot-price-1')).toMatchObject({ priceMicros: 400_000, fingerprint: first.fingerprint });
+        expect(orbit.listReads).toBe(reads);
+
+        orbit.policyRevision = 2;
+        const raised = await entryOf('bot-price-1');
+        expect(orbit.listReads).toBe(reads + 1);
+        expect(raised).toMatchObject({ priceMicros: 900_000, title: 'Make a song · $0.90 a use' });
+        // A card saved at the old price no longer matches the tool
+        expect(raised.fingerprint).not.toBe(first.fingerprint);
+    });
+
+    it('goes with an approved call, with the task it was asked in', async () => {
+        const orbit = fakeOrbit('paid-2');
+        const entry = await entryOf('bot-price-2');
+        const service = new AIService('http://orbit.test');
+        service.useAppUse(async () => ({ allowed: true }));
+        // The price moved after the card was made: what was on the card is still what is sent, and Orbit refuses it
+        orbit.price = 900_000;
+        await service.runApprovedTool('bot-price-2', entry, 'maker_make_song', {}, 'u-sara', 120, { heading: 'makesNew', callId: 'attempt-1', taskKey: 'instant-turn-1' });
+        expect(orbit.calls).toHaveLength(1);
+        expect(orbit.calls[0]).toMatchObject({ callId: 'attempt-1', priceMicros: 400_000, taskKey: 'instant-turn-1' });
+    });
+});

@@ -657,8 +657,8 @@ export class AIService {
         args: Record<string, unknown>,
         playerUuid: string,
         toolTimeoutSeconds?: number | null,
-        /** The saved action's heading and this attempt's id, for the check on an App on a connection (#2001). */
-        use?: Pick<AppUseRequest, 'heading' | 'callId'>
+        /** The saved action's heading and this attempt's id, for the check on an App on a connection (#2001), and the task the card was asked in. */
+        use?: Pick<AppUseRequest, 'heading' | 'callId'> & { taskKey?: string }
     ): Promise<unknown> {
         // One action of a ready-made App runs as its App's batch of one, as the link expects
         const call = entry.appAction && toolName === entry.appAction.slug ? { name: entry.appAction.batchTool, args: { tools: [{ tool_slug: toolName, arguments: args }] } } : { name: toolName, args };
@@ -678,7 +678,7 @@ export class AIService {
         playerUuid: string | undefined,
         abortSignal: AbortSignal | undefined,
         toolTimeoutSeconds: number | null | undefined,
-        use: (AppUseRequest & { botId: string; forOthers?: boolean }) | undefined
+        use: (AppUseRequest & { botId: string; forOthers?: boolean; taskKey?: string }) | undefined
     ): Promise<any> {
         const answer = await this.callMcpTool(entry, toolName, args, playerUuid, abortSignal, toolTimeoutSeconds, use);
         const bare = use ? retryWithoutSession(entry, toolName, args, answer) : undefined;
@@ -695,7 +695,7 @@ export class AIService {
         abortSignal?: AbortSignal,
         toolTimeoutSeconds?: number | null,
         /** Who is asking, which call this is and what heading the tool is under: needed when the App sits on a connection (#2001). */
-        use?: AppUseRequest & { botId: string; forOthers?: boolean }
+        use?: AppUseRequest & { botId: string; forOthers?: boolean; taskKey?: string }
     ): Promise<any> {
         // Set when someone else is asking for a job its owner shared (#2006); an error then reaches them in the bot's words only
         let shared: { returns: string[] | null } | undefined;
@@ -769,7 +769,7 @@ export class AIService {
                     toolTimeoutMs(toolTimeoutSeconds),
                     // A ready-made App is reached only through Orbit, which holds the key its link needs
                     entry.readyMade && entry.orbitUrl && use
-                        ? { orbitUrl: entry.orbitUrl, botId: use.botId, serverId: entry.serverId, callId: use.callId, ...(entry.takesWait ? { takesWait: true } : {}), ...(use.requesterKey ? { requesterKey: use.requesterKey } : {}), ...(use.forOwner ? { forOwner: true } : {}) }
+                        ? { orbitUrl: entry.orbitUrl, botId: use.botId, serverId: entry.serverId, callId: use.callId, ...(entry.takesWait ? { takesWait: true, ...(entry.priceMicros !== undefined ? { priceMicros: entry.priceMicros } : {}), ...(use.taskKey ? { taskKey: use.taskKey } : {}) } : {}), ...(use.requesterKey ? { requesterKey: use.requesterKey } : {}), ...(use.forOwner ? { forOwner: true } : {}) }
                         : undefined
                 );
                 // The tool server turned the sign-in away: Orbit is told, and the bot stops calling it (#1819)
@@ -5144,8 +5144,7 @@ ${toolsOffClosing()}`;
             if (!tool) return { success: false, outcome: 'not_sent', error: 'That Instant App is not available right now.', note: 'Nothing ran. Say so in one plain sentence and carry on another way. Do not try it again in this reply.' };
             // One task for this turn: its receipt is opened before its first run, and its key goes with every run. A task whose receipt was
             // closed is not used again (a reply written again runs under a task of its own)
-            let task = turn.tasks[turn.tasks.length - 1];
-            if (!task || task.closed) turn.tasks.push((task = newInstantTask()));
+            const task = AIService.openTaskOf(turn);
             // A run in flight holds its task open: the receipt is not closed (and so not made final) until the run has landed and is counted
             const mine = task;
             mine.running = (mine.running ?? 0) + 1;
@@ -5189,6 +5188,23 @@ ${toolsOffClosing()}`;
         })();
         if (memory) (memory.instantCalls ??= new Map()).set(repeatKey, run);
         return run;
+    }
+
+    /** The task a turn's paid steps go under now: the last one still open, or a new one. */
+    private static openTaskOf(turn: InstantTurn): InstantTask {
+        let task = turn.tasks[turn.tasks.length - 1];
+        if (!task || task.closed) turn.tasks.push((task = newInstantTask()));
+        return task;
+    }
+
+    /**
+     * The key of the turn's task for a paid App (one Universe pays for): the same one its Instant runs go under, so a rule about
+     * one task counts them together. None for any other App, or with no chat to take it from.
+     */
+    private paidTaskKey(entry: Pick<ToolServerEntry, 'takesWait'>, botId: string | undefined, playerId: number | undefined): string | undefined {
+        if (!entry.takesWait || !botId || playerId === undefined) return undefined;
+        const memory = this.conversationMemory?.getMemory(botId, playerId);
+        return memory ? AIService.openTaskOf((memory.instantTurn ??= { tasks: [] })).key : undefined;
     }
 
     /**
@@ -6806,9 +6822,11 @@ ${toolsOffClosing()}`;
                                 break;
                             }
                             if (asksGitHub(toolCall.name, parsedArgs)) sentGitHub.add(toolCall.id);
+                            const taskKey = this.paidTaskKey(mcpServerConfig, botId, playerId);
                             const running = this.callWithSessionFallback(mcpServerConfig, toolCall.name, parsedArgs, playerUuid, abortSignal, toolTimeoutSeconds, {
                                 botId: botId!,
                                 callId: toolCall.id,
+                                ...(taskKey ? { taskKey } : {}),
                                 ...(verdict.heading ? { heading: verdict.heading } : {}),
                                 ...(forOthers ? { forOthers: true } : {}),
                                 ...(runsAs ? { requesterKey: runsAs } : {}),
@@ -7374,6 +7392,7 @@ ${toolsOffClosing()}`;
             args,
             decision,
             ...(batch ? { batch } : {}),
+            ...(entry.takesWait ? { taskKey: this.paidTaskKey(entry, botId, playerId) } : {}),
             // A card is only ever asked for a call made for the Brick's own people (never forOthers): a GitHub card from the approved call
             // goes to them as it would from a direct call
             ownersCard: true,
