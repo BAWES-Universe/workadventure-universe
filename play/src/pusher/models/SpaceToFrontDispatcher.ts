@@ -239,6 +239,10 @@ export class SpaceToFrontDispatcher implements SpaceToFrontDispatcherInterface {
         const updateValues = applyFieldMask(spaceUser, updateMask);
 
         merge(user, updateValues);
+        // Lodash `merge` combines arrays by position, which would leave layers of the old avatar in place.
+        if (updateMask.includes("characterTextures")) {
+            user.characterTextures = spaceUser.characterTextures ?? [];
+        }
 
         if (spaceUser.name) user.lowercaseName = spaceUser.name.toLowerCase();
         debug(`${this._space.name} : user updated ${spaceUser.spaceUserId}`);

@@ -49,6 +49,8 @@ import type {
     UpdateSpaceUserMessage,
     UserMovesMessage,
     ViewportMessage,
+    ChangeAppearanceQuery,
+    ChangeAppearanceAnswer,
 } from "@workadventure/messages";
 import {
     FilterType as FilterTypeValue,
@@ -72,6 +74,7 @@ import {
     ENFORCE_AREA_SPACE_RIGHTS,
     GRPC_MAX_MESSAGE_SIZE,
     SECRET_KEY,
+    FRONT_ENVIRONMENT_VARIABLES,
 } from "../enums/EnvironmentVariable";
 import type { SpaceInterface } from "../models/Space";
 import { Space } from "../models/Space";
@@ -91,6 +94,10 @@ import { adminService } from "./AdminService";
 import { chatIdVerifier, verifyChatId, withoutChatIdUpdate, withoutUncheckedChatId } from "./ChatIdVerifier";
 import type { ShortMapDescription } from "./ShortMapDescription";
 import { matrixProvider } from "./MatrixProvider";
+import { resolveAppearance, withoutAppearance } from "./AppearanceChange";
+import type { AppearanceSources } from "./AppearanceChange";
+import { WokaService } from "./WokaService";
+import { CompanionService } from "./CompanionService";
 import { MatrixAreaMembership } from "./MatrixAreaMembership";
 import { checkCallSpaceRoom, checkSpaceJoin, otherCallAccounts } from "./SpaceJoinPolicy";
 import { toGlobalSpaceName } from "./SpaceNames";
@@ -114,6 +121,15 @@ const debug = Debug("socket");
 export type AdminSocket = WebSocket<AdminSocketData>;
 export type Socket = WebSocket<SocketData>;
 export type SocketUpgradeFailed = WebSocket<UpgradeFailedData>;
+
+/** The lists a live change of avatar or companion is checked against: the same ones the pickers show. */
+const appearanceSources: AppearanceSources = {
+    wokaList: async (roomUrl, identifier) =>
+        WokaService.get(await adminService.getCapabilities()).getWokaList(roomUrl, identifier),
+    wokaMine: (identifier, roomUrl) => adminService.getWokaMine(identifier, roomUrl),
+    companionList: async (roomUrl, identifier) =>
+        CompanionService.get(await adminService.getCapabilities()).getCompanionList(roomUrl, identifier),
+};
 
 export class SocketManager implements ZoneEventListener {
     private rooms: Map<string, PusherRoom> = new Map<string, PusherRoom>();
@@ -1977,7 +1993,57 @@ export class SocketManager implements ZoneEventListener {
         client: Socket,
         playerDetailsMessage: SetPlayerDetailsMessage
     ): SetPlayerDetailsMessage {
-        return withoutUncheckedChatId(playerDetailsMessage, client.getUserData().chatID);
+        return withoutAppearance(withoutUncheckedChatId(playerDetailsMessage, client.getUserData().chatID));
+    }
+
+    /**
+     * A player changes their name, avatar or companion without leaving the room. The changes of one socket are applied
+     * in the order they were sent.
+     */
+    handleChangeAppearanceQuery(client: Socket, query: ChangeAppearanceQuery): Promise<ChangeAppearanceAnswer> {
+        const socketData = client.getUserData();
+        const answer = (socketData.appearanceChange ?? Promise.resolve())
+            .catch(() => {})
+            .then(() => this.changeAppearance(client, query));
+        socketData.appearanceChange = answer;
+        return answer;
+    }
+
+    private async changeAppearance(client: Socket, query: ChangeAppearanceQuery): Promise<ChangeAppearanceAnswer> {
+        const socketData = client.getUserData();
+        const appearance = await resolveAppearance(
+            query,
+            {
+                roomUrl: socketData.roomId,
+                identifier: socketData.userIdentifier ?? socketData.userUuid,
+                isLogged: socketData.isLogged,
+            },
+            appearanceSources,
+            FRONT_ENVIRONMENT_VARIABLES.MAX_USERNAME_LENGTH
+        );
+        if (socketData.disconnecting) {
+            throw new Error("The connection is closing");
+        }
+
+        // Kept on the socket: what a space joined later, a message sent to the world and friends are shown.
+        socketData.name = appearance.name ?? socketData.name;
+        socketData.characterTextures = appearance.characterTextures ?? socketData.characterTextures;
+        if (appearance.removeCompanion) {
+            socketData.companionTexture = undefined;
+        } else if (appearance.companionTexture) {
+            socketData.companionTexture = appearance.companionTexture;
+        }
+        if (appearance.characterTextures) {
+            this.friendsPresence.setWoka(client, appearance.characterTextures);
+        }
+
+        await this.handleSetPlayerDetails(client, SetPlayerDetailsMessageTsProto.fromPartial(appearance));
+
+        return {
+            name: socketData.name,
+            characterTextures: socketData.characterTextures,
+            companionTexture: socketData.companionTexture,
+        };
     }
 
     async handleOauthRefreshTokenQuery(

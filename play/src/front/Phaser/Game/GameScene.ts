@@ -46,6 +46,9 @@ import { touchScreenManager } from "../../Touch/TouchScreenManager";
 import { PinchManager } from "../UserInput/PinchManager";
 import { waScaleManager } from "../Services/WaScaleManager";
 import { lazyLoadPlayerCharacterTextures } from "../Entity/PlayerTexturesLoadingManager";
+import { reportWokaLoadFailure } from "../Entity/WokaLoadReporter";
+import type { WokaTextureDescriptionInterface } from "../Entity/PlayerTextures";
+import type { CompanionTextureDescriptionInterface } from "../Companion/CompanionTextures";
 import { lazyLoadPlayerCompanionTexture } from "../Companion/CompanionTexturesLoadingManager";
 import { iframeListener } from "../../Api/IframeListener";
 import { coWebsiteManager, coWebsites } from "../../Stores/CoWebsiteStore";
@@ -1764,6 +1767,58 @@ export class GameScene extends DirtyScene {
         }
         if (update.updated.sayMessage) {
             character.say(update.player.sayMessage?.message ?? "", update.player.sayMessage?.type ?? 0);
+        }
+        if (update.updated.name) {
+            character.changeName(update.player.name);
+        }
+        if (update.updated.characterTextures) {
+            character
+                .changeTextures(lazyLoadPlayerCharacterTextures(this.superLoad, update.player.characterTextures))
+                .catch((error) => reportWokaLoadFailure("character", error, {}));
+        }
+        if (update.updated.companionTexture) {
+            character.changeCompanion(
+                update.player.companionTexture
+                    ? lazyLoadPlayerCompanionTexture(this.superLoad, update.player.companionTexture)
+                    : undefined
+            );
+        }
+    }
+
+    /**
+     * The player changed their name, avatar or companion while here, and the server is showing it to the others:
+     * show it on their own screen too, and keep it for the next connection.
+     */
+    applyOwnAppearance(
+        change: { name?: string; characterTextureIds?: string[]; companionTextureId?: string },
+        shown: {
+            name: string;
+            characterTextures: WokaTextureDescriptionInterface[];
+            companionTexture: CompanionTextureDescriptionInterface | undefined;
+        }
+    ): void {
+        if (change.name !== undefined) {
+            this.playerName = shown.name;
+            this.CurrentPlayer.changeName(shown.name);
+            gameManager.setPlayerName(shown.name);
+            // Also kept on this device, signed in or not: a device that kept an older name showed it again (#1192).
+            localUserStore.setName(shown.name, localUserStore.isLogged());
+        }
+        if (change.characterTextureIds) {
+            gameManager.setCharacterTextureIds(change.characterTextureIds);
+            this.CurrentPlayer.changeTextures(
+                lazyLoadPlayerCharacterTextures(this.superLoad, shown.characterTextures)
+            ).catch((error) => reportWokaLoadFailure("character", error, {}));
+        }
+        if (change.companionTextureId !== undefined) {
+            const companionTextureId = change.companionTextureId || null;
+            localUserStore.setCompanionTextureId(companionTextureId);
+            gameManager.setCompanionTextureId(companionTextureId);
+            this.CurrentPlayer.changeCompanion(
+                shown.companionTexture
+                    ? lazyLoadPlayerCompanionTexture(this.superLoad, shown.companionTexture)
+                    : undefined
+            );
         }
     }
 

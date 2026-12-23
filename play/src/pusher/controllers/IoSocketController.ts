@@ -880,6 +880,18 @@ export class IoSocketController {
                                         .getUserData()
                                         .queryAbortControllers.set(message.message.queryMessage.id, abortController);
                                     switch (message.message.queryMessage.query?.$case) {
+                                        case "changeAppearanceQuery": {
+                                            answerMessage.answer = {
+                                                $case: "changeAppearanceAnswer",
+                                                changeAppearanceAnswer:
+                                                    await socketManager.handleChangeAppearanceQuery(
+                                                        socket,
+                                                        message.message.queryMessage.query.changeAppearanceQuery
+                                                    ),
+                                            };
+                                            this.sendAnswerMessage(socket, answerMessage);
+                                            break;
+                                        }
                                         case "roomTagsQuery": {
                                             await socketManager.handleRoomTagsQuery(
                                                 socket,

@@ -892,16 +892,39 @@ export class RoomConnection implements RoomConnection {
         });
     }
 
-    public emitPlayerTextures(textureIds: string[]): void {
-        const message = SetPlayerDetailsMessageTsProto.fromPartial({
-            characterTextures: textureIds.map((id) => ({ id: id, url: "" })),
-        });
-        this.send({
-            message: {
-                $case: "setPlayerDetailsMessage",
-                setPlayerDetailsMessage: message,
+    /**
+     * Puts on a new name, avatar or companion without leaving the room: everyone here sees it at once. Answers what the
+     * others now see; rejects when the server could not show it to them.
+     */
+    public async changeAppearance(change: {
+        name?: string;
+        characterTextureIds?: string[];
+        /** Empty for no companion, left out to keep the one that is there. */
+        companionTextureId?: string;
+    }): Promise<{
+        name: string;
+        characterTextures: WokaTextureDescriptionInterface[];
+        companionTexture: CompanionTextureDescriptionInterface | undefined;
+    }> {
+        const answer = await this.query({
+            $case: "changeAppearanceQuery",
+            changeAppearanceQuery: {
+                name: change.name,
+                characterTextureIds: change.characterTextureIds ?? [],
+                companionTextureId: change.companionTextureId,
             },
         });
+        if (answer.$case !== "changeAppearanceAnswer") {
+            throw new Error("Unexpected answer");
+        }
+        const { name, characterTextures, companionTexture } = answer.changeAppearanceAnswer;
+        return {
+            name,
+            characterTextures: characterTextures.map(this.mapWokaTextureToResourceDescription.bind(this)),
+            companionTexture: companionTexture
+                ? this.mapCompanionTextureToResourceDescription(companionTexture)
+                : undefined,
+        };
     }
 
     public emitPlayerOutlineColor(color: number | null) {

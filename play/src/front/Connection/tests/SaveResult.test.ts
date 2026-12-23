@@ -6,7 +6,7 @@ const mocks = vi.hoisted(() => {
         PUSHER_URL: "http://pusher.example.com",
         PUBLIC_MAP_STORAGE_URL: "http://map-storage.example.com",
     };
-    return { post: vi.fn(), get: vi.fn(), hasCapability: vi.fn(), emitPlayerTextures: vi.fn() };
+    return { post: vi.fn(), get: vi.fn(), hasCapability: vi.fn() };
 });
 
 vi.mock("../AxiosUtils", () => ({
@@ -55,9 +55,6 @@ describe("what a WOKA or companion save says happened", () => {
         vi.resetAllMocks();
         mocks.hasCapability.mockReturnValue("v1");
         (connectionManager as unknown as { authToken: string }).authToken = OLD_TOKEN;
-        (connectionManager as unknown as { _roomConnection: unknown })._roomConnection = {
-            emitPlayerTextures: mocks.emitPlayerTextures,
-        };
         localUserStore.setAuthToken(OLD_TOKEN);
         vi.spyOn(console, "warn").mockImplementation(() => undefined);
         vi.spyOn(console, "error").mockImplementation(() => undefined);
@@ -100,15 +97,5 @@ describe("what a WOKA or companion save says happened", () => {
         mocks.hasCapability.mockReturnValue(undefined);
         expect(await save()).toBe("saved");
         expect(mocks.post).not.toHaveBeenCalled();
-    });
-
-    it("tells the others in the room only once the WOKA is saved", async () => {
-        mocks.post.mockRejectedValueOnce(NOT_ALLOWED);
-        await connectionManager.saveTextures(["body"]);
-        expect(mocks.emitPlayerTextures).not.toHaveBeenCalled();
-
-        mocks.post.mockResolvedValueOnce({ status: 204 });
-        await connectionManager.saveTextures(["body"]);
-        expect(mocks.emitPlayerTextures).toHaveBeenCalledWith(["body"]);
     });
 });

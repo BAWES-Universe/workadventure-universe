@@ -4,6 +4,7 @@ import { SpaceUser, AvailabilityStatus } from "@workadventure/messages";
 import Debug from "debug";
 import { merge } from "lodash";
 import { applyFieldMask } from "protobuf-fieldmask";
+import { Color } from "@workadventure/shared-utils";
 import type { Socket } from "../services/SocketManager";
 import { isMatrixAreaSpaceName } from "../services/MatrixAreaMembership";
 import { WORLD_SPACE_NAME } from "../services/SpaceJoinPolicy";
@@ -333,12 +334,25 @@ export class Space implements SpaceForSpaceConnectionInterface {
             fieldMask.push("showVoiceIndicator");
             spaceUser.showVoiceIndicator = playerDetails.showVoiceIndicator;
         }
+        if (playerDetails.name && playerDetails.name !== spaceUser.name) {
+            fieldMask.push("name", "color");
+            spaceUser.name = playerDetails.name;
+            spaceUser.lowercaseName = playerDetails.name.toLowerCase();
+            spaceUser.color = Color.getColorByString(playerDetails.name);
+        }
+        if (playerDetails.characterTextures.length > 0) {
+            fieldMask.push("characterTextures");
+            spaceUser.characterTextures = playerDetails.characterTextures;
+        }
         if (fieldMask.length > 0) {
             const partialSpaceUser: SpaceUser = SpaceUser.fromPartial({
                 availabilityStatus: playerDetails.availabilityStatus,
                 spaceUserId: spaceUser.spaceUserId,
                 chatID: playerDetails.chatID,
                 showVoiceIndicator: playerDetails.showVoiceIndicator,
+                name: spaceUser.name,
+                color: spaceUser.color,
+                characterTextures: spaceUser.characterTextures,
             });
 
             return {

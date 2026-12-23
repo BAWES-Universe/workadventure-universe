@@ -1011,6 +1011,11 @@ class ConnectionManager {
     }
 
     async saveName(name: string): Promise<boolean> {
+        return (await this.saveAccountName(name)) === "saved";
+    }
+
+    /** Keeps the name on a signed-in player's account. "skipped" when there is no account to keep it on. */
+    async saveAccountName(name: string): Promise<"saved" | "skipped" | "failed"> {
         if (
             shouldSaveNameOnServer({
                 hasNameCapability: Boolean(hasCapability("api/save-name")),
@@ -1031,14 +1036,14 @@ class ConnectionManager {
                         },
                     }
                 );
-                return true;
+                return "saved";
             } catch (err) {
                 if (isAxiosError(err) && err.response?.status === 401) {
                     this.signInAgainAfterRefusedToken("saveName");
-                    return false;
+                    return "failed";
                 }
                 console.error("saveName: HTTP POST failed", err);
-                return false;
+                return "failed";
             }
         } else {
             console.warn(
@@ -1047,7 +1052,7 @@ class ConnectionManager {
                 "capability:",
                 hasCapability("api/save-name")
             );
-            return false;
+            return "skipped";
         }
     }
 
@@ -1057,12 +1062,7 @@ class ConnectionManager {
      * and keep what they wear.
      */
     async saveTextures(textures: string[]): Promise<SaveResult> {
-        const result = await this.postAccountSave("saveTextures", "save-textures", { textures });
-        if (result === "saved") {
-            // Broadcast texture change to other users in the room via WebSocket
-            this._roomConnection?.emitPlayerTextures(textures);
-        }
-        return result;
+        return await this.postAccountSave("saveTextures", "save-textures", { textures });
     }
 
     async saveCompanionTexture(texture: string | null): Promise<SaveResult> {
