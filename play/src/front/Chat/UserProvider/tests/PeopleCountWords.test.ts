@@ -14,8 +14,8 @@ describe("people and bots counts", () => {
         const LL = i18nObject("en-US");
         expect(LL.chat.peopleTab.countPeople({ count: 1 })).toBe("1 person");
         expect(LL.chat.peopleTab.countPeople({ count: 6 })).toBe("6 people");
-        expect(LL.chat.peopleTab.countBots({ count: 1 })).toBe("1 bot");
-        expect(LL.chat.peopleTab.countBots({ count: 21 })).toBe("21 bots");
+        expect(LL.chat.peopleTab.countBots({ count: 1 })).toBe("1 Brick");
+        expect(LL.chat.peopleTab.countBots({ count: 21 })).toBe("21 Bricks");
     });
 
     it("reads both counts in the title bar's label", () => {
@@ -25,7 +25,7 @@ describe("people and bots counts", () => {
                 people: LL.chat.peopleTab.countPeople({ count: 6 }),
                 bots: LL.chat.peopleTab.countBots({ count: 21 }),
             })
-        ).toBe("6 people and 21 bots here. Open the people list.");
+        ).toBe("6 people and 21 Bricks here. Open the people list.");
         expect(LL.titleBar.hereLabel({ people: LL.chat.peopleTab.countPeople({ count: 1 }) })).toBe(
             "1 person here. Open the people list."
         );
@@ -35,6 +35,6 @@ describe("people and bots counts", () => {
         expect(i18nObject("fr-FR").chat.peopleTab.countPeople({ count: 2 })).toBe("2 personnes");
         expect(i18nObject("fr-FR").chat.peopleTab.countPeople({ count: 1 })).toBe("1 personne");
         expect(i18nObject("ar-SA").chat.peopleTab.countPeople({ count: 2 })).toBe("2 شخصان");
-        expect(i18nObject("ar-SA").chat.peopleTab.countBots({ count: 5 })).toBe("5 روبوتات");
+        expect(i18nObject("ar-SA").chat.peopleTab.countBots({ count: 5 })).toBe("5 Bricks");
     });
 });

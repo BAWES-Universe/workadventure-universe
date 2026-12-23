@@ -42,7 +42,12 @@ env:
 jobs:
   decide:
     runs-on: ubuntu-latest
-    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
+    # Every case the step below acts on has the label on the PR, or is the label being removed. Anything else
+    # would only take a place in the runner queue to decide nothing.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.pull_request.head.repo.full_name == github.repository &&
+      (contains(github.event.pull_request.labels.*.name, 'on-dev') || github.event.label.name == 'on-dev'))
     permissions:
       contents: read
       pull-requests: write

@@ -1424,7 +1424,7 @@ describe('MatrixDmBridge', () => {
         expect(client.sendText).toHaveBeenCalledWith(BOT_USER, ROOM, 'The ship is in the harbour, come back later!');
         expect(noteStates()).toEqual(['resting']);
         expect(client.sendMessage.mock.calls[0][2].body).toBe(
-            "Guide is resting. The bot's owner turned it off for now, so it can't reply until it's back on."
+            "Guide is resting. The Brick's owner turned it off for now, so it can't reply until it's back on."
         );
 
         // A second message soon after: no second AI line and no second note.
@@ -4903,11 +4903,11 @@ describe('Bot status notes', () => {
         const note = statusNoteContent('unready', 'en', 'Gate Keeper');
         expect(note).toEqual({
             msgtype: 'm.notice',
-            body: "Gate Keeper isn't ready to chat yet. The bot's owner still needs to finish setting it up. Try again another day.",
+            body: "Gate Keeper isn't ready to chat yet. The Brick's owner still needs to finish setting it up. Try again another day.",
             [BOT_STATUS_KEY]: {
                 state: 'unready',
                 title: 'Not ready yet',
-                text: "The bot's owner still needs to finish setting it up. Try again another day.",
+                text: "The Brick's owner still needs to finish setting it up. Try again another day.",
                 lang: 'en',
             },
         });
