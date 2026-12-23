@@ -16,7 +16,10 @@ const PRIVATE_UPLOAD = /^private\/(files|sounds)(\/|$)/i;
 const PRIVATE_UPLOAD_UNDER_DOMAIN = /^([^/]+\/)?private\/(files|sounds)(\/|$)/i;
 
 function isPrivateUpload(virtualPath: string): boolean {
-    const storagePath = path.posix.normalize(virtualPath).replace(/^\/+/, "");
+    const slashed = virtualPath.replace(/\\/g, "/");
+    // No real file is asked for with "..". Such a path counts as uploaded, since storage may tidy it in its own way.
+    if (/(^|\/)\.\.(\/|$)/.test(slashed)) return true;
+    const storagePath = path.posix.normalize(slashed).replace(/^\/+/, "");
     return (USE_DOMAIN_NAME_IN_PATH ? PRIVATE_UPLOAD_UNDER_DOMAIN : PRIVATE_UPLOAD).test(storagePath);
 }
 
