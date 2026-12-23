@@ -113,6 +113,27 @@ describe("the artifact window", () => {
         return website;
     }
 
+    it.each([
+        ["a link someone followed", true, "This isn’t shared with you"],
+        ["their own list or calendar", false, "cantOpen"],
+    ])("says why a page does not open from %s", async (_from, fromLink, words) => {
+        api.fetchArtifact.mockRejectedValue(new api.ArtifactRequestError(404, "not_found"));
+        const website = new ArtifactCoWebsite(
+            ID,
+            undefined,
+            { title: "Quests board", kind: "app", makerName: "Scout" },
+            undefined
+        );
+        website.fromLink = fromLink;
+        component = new ArtifactCowebsiteComponent({ target, props: { actualCowebsite: website, visible: true } });
+        await vi.waitFor(() => expect(byTestId("artifactFailed")).not.toBeNull());
+        const shown = byTestId("artifactFailed")?.textContent;
+        if (words === "cantOpen") {
+            expect(shown).not.toContain("shared with you");
+            expect(shown).not.toContain("Ask the person who sent it");
+        } else expect(shown).toContain(words);
+    });
+
     it("opens the version asked for in a locked frame, with no note when it is the latest", async () => {
         api.fetchArtifact.mockResolvedValue(opened(3));
         const website = mountWindow(3);

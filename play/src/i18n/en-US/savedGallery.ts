@@ -55,6 +55,12 @@ const savedGallery = {
     optIn: "Show my maker page",
     optOut: "Hide my maker page",
     optInNote: "Your page shows your name, avatar, bio, pin, listed work and public collections.",
+    optInVisitNote:
+        "It also adds your maker page name and pin to your in-game visit card, which anyone can open, guests included.",
+    changed: "Something here changed since you saved it. Remove it and add it again.",
+    full: "This collection is full.",
+    tooMany: "You already have the most collections you can have.",
+    versions: "Version {saved} is saved. Version {newer} is newer.",
     work: "Work",
     pinned: "Pinned",
     signIn: "Sign in to save this.",

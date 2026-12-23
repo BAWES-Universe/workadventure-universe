@@ -3,6 +3,7 @@
     import { fly } from "svelte/transition";
     import { closeAllModals, closeModal } from "svelte-modals";
     import LL, { locale } from "../../../../i18n/i18n-svelte";
+    import { discoverWords } from "../../../../i18n/discover";
     import PageButton from "../../../external-modules/bots/components/page/PageButton.svelte";
     import { warningMessageStore } from "../../../Stores/ErrorStore";
     import { openBrickChat } from "../BrickChat";
@@ -11,6 +12,7 @@
     import { newBricksLimitLine, newBricksLimitOf } from "../NewBrick";
     import DiscoverTemplate from "./DiscoverTemplate.svelte";
     import { openBrickPage } from "./OpenBrick";
+    import type { DiscoverOpening } from "./OpenTemplates";
     import { missingNeeds, type TemplatePreview } from "./Template";
     import { readTemplatePreview, setTemplateStar } from "./Templates";
     import { IconBolt, IconCheck, IconLock, IconPlugConnectedX, IconStar, IconStarFilled, IconX } from "@wa-icons";
@@ -26,7 +28,7 @@
      */
     export let isOpen: boolean;
     export let templateId: string;
-    export let discoverVersion: number | undefined = undefined;
+    export let discover: DiscoverOpening | undefined = undefined;
 
     type Phase = "loading" | "ready" | "failed" | "gone";
 
@@ -42,20 +44,30 @@
     onDestroy(() => (dismissed = true));
 
     $: t = $LL.chat.brick.templates;
-    $: maker = preview?.makerName ?? "";
+    $: words = discoverWords($locale);
+    $: guest = discover?.guest;
+    $: maker = guest
+        ? guest.anonymous && guest.maker
+            ? words.member
+            : guest.maker
+        : preview?.anonymousMaker
+        ? words.member
+        : preview?.makerName ?? "";
+    // A guest tapped Create: they are asked to sign in
+    let asked = false;
     $: missing = preview ? missingNeeds(preview.needs) : [];
     $: ready = phase === "ready" && name.trim().length > 0 && !busy;
 
     async function load() {
         phase = "loading";
-        const read = await readTemplatePreview(templateId);
+        const read = await readTemplatePreview(templateId, !!discover);
         if (dismissed) return;
         if (!read.ok) {
             phase = read.why;
             return;
         }
         // A maker can replace a template between the listing check and this preview.
-        if (discoverVersion !== undefined && (read.value.id !== templateId || read.value.version !== discoverVersion)) {
+        if (discover && (read.value.id !== templateId || read.value.version !== discover.version)) {
             phase = "gone";
             return;
         }
@@ -66,7 +78,7 @@
     }
 
     function fitGallery(node: HTMLElement) {
-        if (discoverVersion === undefined) return;
+        if (discover === undefined) return;
         const gallery = document.querySelector<HTMLElement>(".your-artifacts:not(.hidden)");
         if (!gallery) return;
         function fit() {
@@ -91,7 +103,7 @@
     }
 
     onMount(() => {
-        load().catch((error) => console.error(error));
+        if (!discover?.guest) load().catch((error) => console.error(error));
     });
 
     async function toggleStar() {
@@ -110,10 +122,14 @@
     }
 
     async function create() {
+        if (guest) {
+            asked = true;
+            return;
+        }
         if (!ready) return;
         busy = true;
         try {
-            const made = await makeMyBrickFromTemplate(templateId, name.trim());
+            const made = await makeMyBrickFromTemplate(templateId, name.trim(), !!discover, preview?.version);
             if (!made) {
                 warningMessageStore.addWarningMessage($LL.chat.brick.makeFailed());
                 return;
@@ -135,6 +151,13 @@
                 warningMessageStore.addWarningMessage(newBricksLimitLine(limit.retryAt, $locale, $LL.chat.brick));
             } else if ((error as { status?: number } | null)?.status === 404) {
                 phase = "gone";
+            } else if ((error as { code?: string } | null)?.code === "changed") {
+                // Nothing was made. They see what it says now; from Discover only the listed version is shown, so it is gone
+                warningMessageStore.addWarningMessage(t.justChanged());
+                const typed = name;
+                await load();
+                // eslint-disable-next-line require-atomic-updates -- The form is busy, so nothing else types meanwhile.
+                if (phase === "ready") name = typed;
             } else {
                 warningMessageStore.addWarningMessage($LL.chat.brick.makeFailed());
             }
@@ -146,7 +169,7 @@
 
 {#if isOpen}
     <!-- svelte-ignore a11y-click-events-have-key-events a11y-no-static-element-interactions -->
-    <div class="tp-scrim" class:discover={discoverVersion !== undefined} use:fitGallery on:click|self={closeModal}>
+    <div class="tp-scrim" class:discover={discover !== undefined} use:fitGallery on:click|self={closeModal}>
         <form
             class="tp-sheet u-surface"
             role="dialog"
@@ -157,7 +180,7 @@
             transition:fly={{ y: 16, duration: 200 }}
             on:submit|preventDefault={create}
         >
-            {#if discoverVersion === undefined || phase !== "ready"}
+            {#if discover === undefined || (phase !== "ready" && !guest)}
                 <button
                     type="button"
                     class="u-close absolute top-2 end-2"
@@ -168,8 +191,18 @@
                     <IconX font-size="20" />
                 </button>
             {/if}
-            {#if phase === "ready" && preview && discoverVersion !== undefined}
-                <DiscoverTemplate {preview} {missing} {ready} back={closeModal} />
+            {#if guest}
+                <!-- Only what the public card says: needs and routines are read once they are signed in -->
+                <DiscoverTemplate
+                    preview={{ name: guest.name, firstThing: null, setupRequired: false, routines: [] }}
+                    {maker}
+                    missing={[]}
+                    ready
+                    back={closeModal}
+                    signIn={asked ? guest.signIn : undefined}
+                />
+            {:else if phase === "ready" && preview && discover !== undefined}
+                <DiscoverTemplate {preview} {maker} {missing} {ready} back={closeModal} />
             {:else if phase === "ready" && preview}
                 <h2 id="template-sheet-title" class="u-display tp-title">{t.previewTitle({ name: preview.name })}</h2>
                 <p class="tp-sub">

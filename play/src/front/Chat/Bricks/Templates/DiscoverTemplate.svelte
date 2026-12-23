@@ -1,14 +1,21 @@
 <script lang="ts">
+    import { discoverWords } from "../../../../i18n/discover";
     import LL, { locale } from "../../../../i18n/i18n-svelte";
     import type { TemplateNeed, TemplatePreview } from "./Template";
 
-    export let preview: TemplatePreview;
+    export let preview: Pick<TemplatePreview, "name" | "firstThing" | "setupRequired" | "routines">;
+    /** The credit as it is said here: a maker without a public name is already in the person's words. */
+    export let maker: string;
     export let missing: TemplateNeed[];
     export let ready: boolean;
     export let back: () => void;
+    /** A guest who tapped Create: the button asks them to sign in. */
+    export let signIn: (() => void) | undefined = undefined;
 
     $: ar = $locale.startsWith("ar");
     $: t = $LL.chat.brick.templates;
+    $: words = discoverWords($locale);
+    $: by = words.templateBy.split("{name}");
     $: apps = missing.some((need) => need.kind === "app");
     $: computer = missing.some((need) => need.kind === "computer");
     $: first = preview.firstThing ? (ar ? "«" + preview.firstThing + "»" : "“" + preview.firstThing + "”") : "";
@@ -21,15 +28,13 @@
 <div class="preview ph-no-capture" dir={ar ? "rtl" : "ltr"} data-testid="discoverTemplate">
     <header>
         <div class="tile" aria-hidden="true">
-            <b>{ar ? "بريك" : "Brick"}</b>
+            <b>{words.brick}</b>
             {#if first}<span>{first}</span>{/if}
         </div>
         <div>
             <h2 id="template-sheet-title"><bdi>{preview.name}</bdi></h2>
             <small
-                >{#if preview.makerName}{ar ? "من" : "By"} <bdi>{preview.makerName}</bdi> · {/if}{ar
-                    ? "قالب «بريك»"
-                    : "Brick template"}</small
+                >{#if maker}{by[0]}<bdi>{maker}</bdi>{by[1] ?? ""} · {/if}{words.brick_template}</small
             >
         </div>
     </header>
@@ -38,30 +43,28 @@
     {/if}
     {#if missing.length || preview.setupRequired}
         <p data-testid="templateSetup">
-            <strong>{ar ? "يحتاج" : "Needs"}</strong>
-            {#if apps}{ar
-                    ? "تطبيقات تربطها عند إنشاء «البريك»."
-                    : "Apps. You connect them when you create the Brick."}{/if}
+            <strong>{words.needs}</strong>
+            {#if apps}{words.needsApps}{/if}
             {#if computer}{t.needsComputer()}{/if}
             {#if !missing.length}{t.setupRequired()}{/if}
         </p>
     {/if}
     <p>
-        <strong>{ar ? "يعمل على" : "Runs on"}</strong>{ar
-            ? "ذكائك الاصطناعي، مثل باقي «بريكاتك»."
-            : "Your AI, like your other Bricks."}
+        <strong>{words.runsOn}</strong>{words.runsOnAi}
     </p>
     {#if preview.routines.length}
         <p>
-            <strong>{ar ? "المهام الدورية" : "Routines"}</strong>{ar
-                ? "متوقفة حتى تشغّلها."
-                : "Off until you turn them on."}
+            <strong>{words.routines}</strong>{words.routinesOff}
         </p>
     {/if}
-    <small>{ar ? "«بريك» باسمك. غيّر ما تشاء بعد ذلك." : "Your Brick, your name. Change anything after."}</small>
+    <small>{words.yourBrick}</small>
     <footer>
-        <button type="button" on:click={back} use:focusBack data-testid="templateCancel">{ar ? "رجوع" : "Back"}</button>
-        <button type="submit" disabled={!ready} data-testid="templateCreate">{ar ? "أنشئ «بريك»" : t.create()}</button>
+        <button type="button" on:click={back} use:focusBack data-testid="templateCancel">{words.back}</button>
+        {#if signIn}
+            <button type="button" class="go" on:click={signIn} data-testid="templateSignIn">{words.signIn}</button>
+        {:else}
+            <button type="submit" class="go" disabled={!ready} data-testid="templateCreate">{words.createBrick}</button>
+        {/if}
     </footer>
 </div>
 
@@ -142,7 +145,7 @@
         font-weight: 600;
         cursor: pointer;
     }
-    button[type="submit"] {
+    button.go {
         background: linear-gradient(135deg, #8629fc, #4156f6);
     }
     button:disabled {

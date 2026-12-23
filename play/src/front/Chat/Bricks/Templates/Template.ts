@@ -21,6 +21,8 @@ export interface TemplateCard {
     starred: boolean;
     /** The viewer made it. */
     mine: boolean;
+    /** Opened from Discover, and its maker has no public name: no account name was sent. */
+    anonymousMaker?: true;
 }
 
 /** What a Brick made from a template needs to do its main job: names only, never the way into anything. */
@@ -75,6 +77,7 @@ export function parseTemplateCard(value: unknown): TemplateCard | undefined {
         version: typeof value.version === "number" ? value.version : 1,
         starred: value.starred === true,
         mine: value.mine === true,
+        ...(isRecord(value.maker) && value.maker.anonymous === true ? { anonymousMaker: true as const } : {}),
     };
 }
 

@@ -19,7 +19,7 @@
     export let savedExpanded = false;
     let me: Personal | undefined;
     // Library is for a team's members only. Until the server has said so for this opening it is not offered at all (a visitor, a
-    // person with no team, an answer that failed or has not come yet), and what it shows is gone the moment that stops being true.
+    // person with no team, an answer that failed or has not come yet), and it is gone once the server says they are in none.
     let access: "unknown" | "member" | "none" = "unknown";
     let error = false;
     let starting = false;
@@ -32,6 +32,8 @@
     let timer: ReturnType<typeof setTimeout> | undefined;
     let share: { result: ShareResult; earned: boolean } | undefined;
     let signedIn = localUserStore.isLogged();
+    // A note or a pin reason still being written. Only functions read it, so typing never reloads the view.
+    let draft = false;
 
     $: words = wordsFor($locale);
     $: last = $list.artifacts[0];
@@ -45,7 +47,9 @@
     // First: closing the window forgets who the person is for Library, and the two lines after it must see that in the same turn.
     $: if (visible) void refresh();
     else clear();
-    $: shown = tabs.filter((name) => name !== "library" || access === "member");
+    $: shown = tabs.filter(
+        (name) => (name !== "discover" || $$slots.discover) && (name !== "library" || access === "member")
+    );
     $: if (access === "none" && tab === "library") leaveLibrary();
 
     function leaveLibrary() {
@@ -57,19 +61,21 @@
 
     function clear() {
         request++;
-        me = undefined;
+        // Unsaved writing keeps the view it is written in, unless the person signed out. Library is asked about afresh.
+        if (!draft || !localUserStore.isLogged()) me = undefined;
         access = "unknown";
         share = undefined;
         clearTimeout(timer);
     }
+    function setDraft(value: boolean) {
+        draft = value;
+    }
 
-    // `recheck`: ask again whether the person is still in a team. Until the answer comes, the earlier one is not trusted, so a
-    // window that comes back to the front shows no Library (and none of its content) until the server has said so again. A result
-    // the person has just earned by a successful action (shared) is not a reason to doubt: it keeps the Library they are in.
-    async function refresh(recheck = true) {
+    // A reload keeps the last view, Library included, while it runs and if it fails: nothing half done is lost. Closing the
+    // window forgets the answer, and an answer that says they are in no team takes Library away.
+    async function refresh() {
         clearTimeout(timer);
         const turn = ++request;
-        if (recheck) access = "unknown";
         signedIn = localUserStore.isLogged();
         error = false;
         if (!signedIn) {
@@ -81,8 +87,10 @@
         const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
         timer = setTimeout(() => {
             clear();
-            month = "";
-            dayKey = "";
+            if (!draft) {
+                month = "";
+                dayKey = "";
+            }
             void refresh();
         }, midnight.getTime() - now.getTime());
         try {
@@ -92,17 +100,16 @@
                 access = result.teams.length ? "member" : "none";
             }
         } catch {
+            // The last good view stays, with the error beside it. Library is not offered to someone never confirmed.
             if (turn === request) {
                 error = true;
-                me = undefined;
-                access = "none";
+                if (access !== "member") access = "none";
             }
         }
     }
     function focus() {
-        if (!visible) return;
-        if (tab === "library") me = undefined;
-        if (!document.hidden) void refresh();
+        // The last answer stays while a newer one is read: the team's work is read again when it arrives.
+        if (visible && !document.hidden) void refresh();
     }
     onMount(() => {
         document.addEventListener("visibilitychange", focus);
@@ -117,7 +124,7 @@
     // Library and Discover own their destination and focusing the selected card.
     // Only a publish response for the current local day may announce completion.
     export async function shared(result: ShareResult, creditedDate?: string) {
-        const task = refresh(false);
+        const task = refresh();
         const turn = request;
         await task;
         if (turn === request && me) share = { result, earned: creditedDate === me.today && dayDone(me) };
@@ -196,7 +203,7 @@
         </div>
     {/if}
     {#if error && tab !== "discover"}
-        <p role="alert">{words.failed} <button type="button" on:click={() => refresh()}>{words.retry}</button></p>
+        <p role="alert">{words.failed} <button type="button" on:click={refresh}>{words.retry}</button></p>
     {/if}
     {#if tab === "discover"}
         <slot name="discover" />
@@ -216,6 +223,7 @@
             onNote={updateNote}
             onPins={updatePins}
             onOpen={openProject}
+            onDraft={setDraft}
         />
     {:else if profile && me?.userId}
         <button class="back" type="button" on:click={() => (profile = false)}>{words.close}</button>

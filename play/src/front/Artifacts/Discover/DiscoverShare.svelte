@@ -41,6 +41,12 @@
         await tick();
         choice?.focus();
     }
+    async function choose(select: HTMLSelectElement) {
+        await controller.save({ shelf: select.value });
+        // A save that failed leaves the menu on the shelf Orbit last confirmed.
+        // eslint-disable-next-line require-atomic-updates -- The menu is disabled while its change is being saved.
+        if ($controller.status) select.value = shelfChoice($controller.status);
+    }
     function keys(event: KeyboardEvent) {
         event.stopPropagation();
         if (event.key === "Escape" && confirm) {
@@ -120,7 +126,7 @@
                             on:keydown={keys}
                             disabled={busy || !!status.shelf.lock}
                             value={shelfChoice(status)}
-                            on:change={(event) => controller.save({ shelf: event.currentTarget.value })}
+                            on:change={(event) => choose(event.currentTarget)}
                         >
                             <option value="auto">
                                 {suggestion ? suggestion.label[language] + " · " + words.suggested : words.automatic}

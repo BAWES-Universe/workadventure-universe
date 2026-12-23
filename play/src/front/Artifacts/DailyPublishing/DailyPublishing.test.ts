@@ -1,13 +1,28 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { tick } from "svelte";
+import type * as SvelteRuntime from "svelte";
 import { readable, type Writable } from "svelte/store";
 import { locale } from "../../../i18n/i18n-svelte";
 import { wordsFor } from "../../../i18n/dailyPublishing";
+import { locales } from "../../../i18n/i18n-util";
+import { loadLocale } from "../../../i18n/i18n-util.sync";
 import { type Personal, loadPersonal, loadTeam } from "./api";
 import { monthGrid, moveMonth, weekFor, receipt } from "./calendar";
 import { mount } from "./window";
 import DailyPublishing from "./DailyPublishing.svelte";
 
+// The tests run Svelte's server build, where onMount does nothing: the view reloads on return from onMount.
+vi.mock("svelte", async (importOriginal) => {
+    const actual = await importOriginal<typeof SvelteRuntime>();
+    // eslint-disable-next-line svelte/no-svelte-internal
+    const internal = await import("svelte/internal");
+    return {
+        ...actual,
+        onMount: (run: () => unknown) => {
+            internal.get_current_component().$$.on_mount.push(run);
+        },
+    };
+});
 vi.mock("../../../i18n/i18n-svelte", async () => {
     const { writable } = await import("svelte/store");
     return { locale: writable("en-US") };
@@ -112,7 +127,8 @@ describe("Sara’s week", () => {
         vi.mocked(loadTeam).mockResolvedValue({ teamId: "falcon", today: tue, members: [] });
         shell = new DailyPublishing({ target: document.body, props: { visible: true } });
         const tabs = () => Array.from(document.querySelectorAll("nav button"), (button) => button.textContent);
-        expect(tabs()).toEqual([words.discover, words.yours]);
+        // Mounted on its own, nothing fills Discover, so it has no tab.
+        expect(tabs()).toEqual([words.yours]);
         await vi.waitFor(() => expect(tabs()).toContain(words.library));
         click(words.library);
         await tick();
@@ -120,7 +136,7 @@ describe("Sara’s week", () => {
         await tick();
         shell.$set({ visible: true });
         await vi.waitFor(() => expect(text()).toContain(words.recap));
-        expect(tabs()).toEqual([words.discover, words.yours]);
+        expect(tabs()).toEqual([words.yours]);
         expect(document.querySelector('nav [aria-pressed="true"]')?.textContent).toBe(words.yours);
     });
 
@@ -157,7 +173,7 @@ describe("Sara’s week", () => {
         account.signedIn = false;
         shell = new DailyPublishing({ target: document.body, props: { visible: true } });
         await tick();
-        expect(tabNames()).toEqual([words.discover, words.yours]);
+        expect(tabNames()).toEqual([words.yours]);
         expect(loadPersonal).not.toHaveBeenCalled();
         shell.$destroy();
 
@@ -166,7 +182,7 @@ describe("Sara’s week", () => {
         vi.mocked(loadPersonal).mockResolvedValue({ ...sara, teams: [] });
         shell = new DailyPublishing({ target: document.body, props: { visible: true } });
         await vi.waitFor(() => expect(text()).toContain(words.recap));
-        expect(tabNames()).toEqual([words.discover, words.yours]);
+        expect(tabNames()).toEqual([words.yours]);
         shell.$destroy();
 
         // Not confirmed yet: nothing offered while the answer is on its way
@@ -177,21 +193,21 @@ describe("Sara’s week", () => {
         );
         shell = new DailyPublishing({ target: document.body, props: { visible: true } });
         await tick();
-        expect(tabNames()).toEqual([words.discover, words.yours]);
+        expect(tabNames()).toEqual([words.yours]);
         shell.$destroy();
 
         // The answer failed: not a member as far as anyone can tell
         vi.mocked(loadPersonal).mockRejectedValue(new Error("down"));
         shell = new DailyPublishing({ target: document.body, props: { visible: true } });
         await vi.waitFor(() => expect(text()).toContain(words.failed));
-        expect(tabNames()).toEqual([words.discover, words.yours]);
+        expect(tabNames()).toEqual([words.yours]);
         shell.$destroy();
 
-        // A member of a team: all three, and the team’s activity is there
+        // A member of a team: Library too, and the team’s activity is there
         vi.mocked(loadPersonal).mockResolvedValue(sara);
         vi.mocked(loadTeam).mockResolvedValue(falcon);
         shell = new DailyPublishing({ target: document.body, props: { visible: true } });
-        await vi.waitFor(() => expect(tabNames()).toEqual([words.discover, words.library, words.yours]));
+        await vi.waitFor(() => expect(tabNames()).toEqual([words.library, words.yours]));
         click(words.library);
         await vi.waitFor(() => expect(text()).toContain("Tuesday quiz"));
     });
@@ -202,19 +218,19 @@ describe("Sara’s week", () => {
         account.signedIn = false;
         shell = new DailyPublishing({ target: document.body, props: { visible: true } });
         await tick();
-        expect(tabNames()).toEqual([arabic.discover, arabic.yours]);
+        expect(tabNames()).toEqual([arabic.yours]);
         shell.$destroy();
 
         account.signedIn = true;
         vi.mocked(loadPersonal).mockResolvedValue({ ...sara, teams: [] });
         shell = new DailyPublishing({ target: document.body, props: { visible: true } });
         await vi.waitFor(() => expect(text()).toContain(arabic.recap));
-        expect(tabNames()).toEqual([arabic.discover, arabic.yours]);
+        expect(tabNames()).toEqual([arabic.yours]);
         shell.$destroy();
 
         vi.mocked(loadPersonal).mockResolvedValue(sara);
         shell = new DailyPublishing({ target: document.body, props: { visible: true } });
-        await vi.waitFor(() => expect(tabNames()).toEqual([arabic.discover, arabic.library, arabic.yours]));
+        await vi.waitFor(() => expect(tabNames()).toEqual([arabic.library, arabic.yours]));
         expect(document.querySelector(".daily")?.getAttribute("dir")).toBe("rtl");
     });
 
@@ -232,13 +248,13 @@ describe("Sara’s week", () => {
         vi.mocked(loadPersonal).mockResolvedValue({ ...sara, teams: [] });
         shell.$set({ visible: true });
         await vi.waitFor(() => expect(text()).toContain(words.recap));
-        expect(tabNames()).toEqual([words.discover, words.yours]);
+        expect(tabNames()).toEqual([words.yours]);
         expect(document.querySelector("nav button.picked")?.textContent?.trim()).toBe(words.yours);
         expect(text()).not.toContain("Tuesday quiz");
         expect(text()).not.toContain("Falcon Studio");
     });
 
-    it("coming back to the window does not trust the earlier answer: no Library until the server says so again, and a share does not doubt it", async () => {
+    it("a reopened window does not trust the earlier answer, and a return that says no team takes Library away", async () => {
         vi.mocked(loadPersonal).mockResolvedValue(sara);
         vi.mocked(loadTeam).mockResolvedValue(falcon);
         shell = new DailyPublishing({ target: document.body, props: { visible: true } });
@@ -246,8 +262,7 @@ describe("Sara’s week", () => {
         click(words.library);
         await vi.waitFor(() => expect(text()).toContain("Tuesday quiz"));
 
-        // The window is shown again and the answer is slow. (The window-focus listener itself sits in onMount, which this test setup
-        // does not run; it asks through the same refresh as this does.)
+        // Closed and opened again, and the answer is slow
         let answer: (me: Personal) => void = () => undefined;
         vi.mocked(loadPersonal).mockReturnValue(
             new Promise<Personal>((resolve) => {
@@ -264,15 +279,76 @@ describe("Sara’s week", () => {
         answer(sara);
         await vi.waitFor(() => expect(tabNames()).toContain(words.library));
 
-        // A successful share refreshes without doubting: the Library stays while the answer is on its way
-        vi.mocked(loadPersonal).mockReturnValue(
-            new Promise<Personal>(() => {
-                /* never answers */
-            })
-        );
-        void shell.shared({ destination: "team", team: "Falcon Studio", open: vi.fn() });
+        // Removed from the team meanwhile: coming back to the window finds out
+        vi.mocked(loadPersonal).mockResolvedValue({ ...sara, teams: [] });
+        window.dispatchEvent(new Event("focus"));
+        await vi.waitFor(() => expect(tabNames()).toEqual([words.yours]));
+        expect(text()).not.toContain("Tuesday quiz");
+    });
+
+    it("keeps an unsaved note and the last view when a reload on return fails or the panel is hidden", async () => {
+        vi.mocked(loadPersonal).mockResolvedValue(sara);
+        shell = new DailyPublishing({ target: document.body, props: { visible: true } });
+        await vi.waitFor(() => expect(document.querySelectorAll("button.published")).toHaveLength(1));
+        document.querySelector<HTMLButtonElement>("button.published")?.click();
         await tick();
-        expect(tabNames()).toContain(words.library);
+        const field = document.querySelector("textarea");
+        if (!field) throw new Error("Missing note");
+        field.value = "Half a thought";
+        field.dispatchEvent(new Event("input"));
+        await tick();
+
+        vi.mocked(loadPersonal).mockRejectedValue(new Error("offline"));
+        window.dispatchEvent(new Event("focus"));
+        await vi.waitFor(() => expect(text()).toContain(words.failed));
+        expect(document.querySelector("textarea")).toBe(field);
+        expect(field.value).toBe("Half a thought");
+
+        shell.$set({ visible: false });
+        await tick();
+        shell.$set({ visible: true });
+        await tick();
+        expect(document.querySelector("textarea")).toBe(field);
+        expect(field.value).toBe("Half a thought");
+    });
+
+    it("keeps an unsaved note on screen across midnight", async () => {
+        vi.useFakeTimers({ now: new Date(2026, 11, 15, 23, 59, 0) });
+        try {
+            vi.mocked(loadPersonal).mockResolvedValue(sara);
+            shell = new DailyPublishing({ target: document.body, props: { visible: true } });
+            await vi.advanceTimersByTimeAsync(0);
+            document.querySelector<HTMLButtonElement>("button.published")?.click();
+            await tick();
+            const field = document.querySelector("textarea");
+            if (!field) throw new Error("Missing note");
+            field.value = "Half a thought";
+            field.dispatchEvent(new Event("input"));
+            await tick();
+            await vi.advanceTimersByTimeAsync(2 * 60 * 1000);
+            expect(loadPersonal).toHaveBeenCalledTimes(2);
+            expect(document.querySelector("textarea")).toBe(field);
+            expect(field.value).toBe("Half a thought");
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it("shows no Discover tab until something fills it", async () => {
+        vi.mocked(loadPersonal).mockResolvedValue(sara);
+        shell = new DailyPublishing({ target: document.body, props: { visible: true } });
+        await tick();
+        const tabs = Array.from(document.querySelectorAll("nav button")).map((b) => b.textContent?.trim());
+        expect(tabs).toEqual([words.library, words.yours]);
+    });
+
+    it("speaks the loaded language in every locale the game ships", () => {
+        for (const locale of locales) {
+            loadLocale(locale);
+            const spoken = wordsFor(locale);
+            expect(Object.keys(spoken).sort()).toEqual(Object.keys(words).sort());
+            if (locale !== "en-US") expect(spoken.retry, locale).not.toBe(words.retry);
+        }
     });
 
     it("never announces completion from a different project or a previous award", async () => {
@@ -302,5 +378,34 @@ describe("Sara’s week", () => {
         expect(receipt({ destination: "team", team: "فريق", open: vi.fn() }, false, wordsFor("ar-SA")).line).toContain(
             "فريق"
         );
+    });
+
+    it("keeps the Library tab and its work while a reload on window focus runs or fails", async () => {
+        vi.mocked(loadPersonal).mockResolvedValueOnce(sara);
+        vi.mocked(loadTeam).mockResolvedValue({
+            teamId: "falcon",
+            today: tue,
+            members: [{ id: "sara", name: "Sara", days: [improved], points: null, streak: 1 }],
+        });
+        shell = new DailyPublishing({ target: document.body, props: { visible: true } });
+        const tabs = () => Array.from(document.querySelectorAll("nav button"), (button) => button.textContent);
+        await vi.waitFor(() => expect(tabs()).toContain(words.library));
+        click(words.library);
+        await vi.waitFor(() => expect(text()).toContain("Tuesday quiz"));
+        let fail: (reason: Error) => void = () => undefined;
+        vi.mocked(loadPersonal).mockReturnValueOnce(
+            new Promise((_, reject) => {
+                fail = reject;
+            })
+        );
+        window.dispatchEvent(new Event("focus"));
+        await tick();
+        expect(loadPersonal).toHaveBeenCalledTimes(2);
+        expect(tabs()).toContain(words.library);
+        expect(text()).toContain("Tuesday quiz");
+        fail(new Error("offline"));
+        await vi.waitFor(() => expect(text()).toContain(words.failed));
+        expect(document.querySelector('nav [aria-pressed="true"]')?.textContent).toBe(words.library);
+        expect(text()).toContain("Tuesday quiz");
     });
 });
