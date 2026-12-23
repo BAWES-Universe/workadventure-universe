@@ -636,7 +636,9 @@ describe("Discover, end to end in the game", () => {
     it("opens a listed Brick template in its Discover sheet, and not a version replaced since the listing", async () => {
         await openGallery();
         await onCard("Quiz night host", "discoverOpen");
-        await vi.waitFor(() => expect(game.openTemplate).toHaveBeenCalledWith(TEMPLATE, 2));
+        await vi.waitFor(() =>
+            expect(game.openTemplate).toHaveBeenCalledWith(TEMPLATE, { version: 2, guest: undefined })
+        );
         const preview = (version: number) => ({
             template: {
                 id: TEMPLATE,
@@ -656,10 +658,10 @@ describe("Discover, end to end in the game", () => {
             },
         });
         game.preview.mockResolvedValue(preview(2));
-        const [templateId, discoverVersion] = game.openTemplate.mock.calls[0];
+        const [templateId, discover] = game.openTemplate.mock.calls[0];
         const sheet = document.createElement("div");
         document.body.appendChild(sheet);
-        views.push(new TemplateSheet({ target: sheet, props: { isOpen: true, templateId, discoverVersion } }));
+        views.push(new TemplateSheet({ target: sheet, props: { isOpen: true, templateId, discover } }));
         await vi.waitFor(() => expect(sheet.querySelector('[data-testid="discoverTemplate"]')).not.toBeNull(), {
             interval: 5,
             timeout: 2000,
@@ -672,7 +674,7 @@ describe("Discover, end to end in the game", () => {
         game.preview.mockResolvedValue(preview(3));
         const later = document.createElement("div");
         document.body.appendChild(later);
-        views.push(new TemplateSheet({ target: later, props: { isOpen: true, templateId, discoverVersion } }));
+        views.push(new TemplateSheet({ target: later, props: { isOpen: true, templateId, discover } }));
         await vi.waitFor(() => expect(game.preview).toHaveBeenCalledTimes(2));
         await tick();
         await vi.waitFor(() => expect(later.querySelector("form")?.textContent?.trim()).toBeTruthy());

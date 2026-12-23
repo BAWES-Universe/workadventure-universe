@@ -102,6 +102,7 @@
     /** `private`: its owner keeps it to themselves ("Just you"), said to someone in the chat it was made in. */
     let failure: "gone" | "private" | "offline" = "offline";
     let opened: OpenedArtifact | undefined;
+    let everOpened = false;
     let versions: ArtifactVersionInfo[] | undefined;
     let versionsFailed = false;
     /** Another version was asked for and could not be opened; the one that was showing stays. */
@@ -384,7 +385,15 @@
     })();
     $: discovery.connect(visible && !!opened?.you.owner && phase === "ready", publishState, $locale);
     $: gallery = galleryWords($locale);
-    $: denied = phase === "failed" && failure !== "offline" && !offByOwner && !actualCowebsite.chat;
+    // "Isn't shared with you" only answers a link someone followed. Elsewhere (their own list or calendar, or a page
+    // that was showing and is gone) the plain "can't open" screen blames nobody and asks nobody for access.
+    $: denied =
+        phase === "failed" &&
+        failure !== "offline" &&
+        !offByOwner &&
+        !everOpened &&
+        actualCowebsite.fromLink &&
+        !actualCowebsite.chat;
     $: if (denied) summaryStore.set({ title: gallery.deniedTitle, kind: undefined, makerName: undefined });
     $: discoverCopy = discoverWords($locale);
     $: ownerStatus = opened?.you.owner ? $discovery.status : undefined;
@@ -567,6 +576,7 @@
             const answer = await fetchArtifact(id, actualCowebsite.chat, version);
             if (destroyed || mine !== request) return false;
             opened = withNewerChoices(answer, choicesBefore);
+            everOpened = true;
             shownNumber = answer.version.number;
             // What this opening shows is newer than any renewal of a version that was on show before it: that one is not used,
             // also when the same version is on show again (1, then 2, then 1)
@@ -2039,9 +2049,11 @@
                     >
                         <span class="menu-text"
                             ><b>{$LL.chat.artifacts.openLink()}</b><small
-                                >{ownerStatus && !ownerStatus.held && !ownerStatus.on
+                                >{ownerStatus?.on
+                                    ? discoverCopy.openHelp
+                                    : ownerStatus && !ownerStatus.held
                                     ? discoverCopy.linkOnly
-                                    : discoverCopy.openHelp}</small
+                                    : $LL.chat.artifacts.openLinkHelp()}</small
                             ></span
                         >
                         <span class="radio" />

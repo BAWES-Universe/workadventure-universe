@@ -55,5 +55,16 @@ const discover = {
     offline: "Couldn’t reach Discover.",
     retry: "Try again",
     gone: "This is no longer on Discover.",
+    member: "A Universe member",
+    templateBy: "By {name}",
+    needs: "Needs",
+    needsApps: "Apps. You connect them when you create the Brick.",
+    runsOn: "Runs on",
+    runsOnAi: "Your AI, like your other Bricks.",
+    routines: "Routines",
+    routinesOff: "Off until you turn them on.",
+    yourBrick: "Your Brick, your name. Change anything after.",
+    createBrick: "Create Brick",
+    back: "Back",
 };
 export default discover;

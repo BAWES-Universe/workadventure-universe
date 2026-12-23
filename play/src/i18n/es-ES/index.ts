@@ -19,8 +19,16 @@ import video from "./video";
 import form from "./form";
 import say from "./say";
 import locate from "./locate";
+import dailyPublishing from "./dailyPublishing";
+import discover from "./discover";
+import discoverShare from "./discoverShare";
+import savedGallery from "./savedGallery";
 
 const es_ES = merge(en_US, {
+    savedGallery,
+    discoverShare,
+    discover,
+    dailyPublishing,
     audio,
     camera,
     chat,

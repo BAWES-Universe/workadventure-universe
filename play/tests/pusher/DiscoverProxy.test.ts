@@ -108,6 +108,30 @@ describe("Discover proxy", () => {
         expect(post).not.toHaveBeenCalled();
     });
 
+    it.each(["DNT", "Sec-GPC"])("tells Orbit about the %s opt-out when a copy is made", async (header) => {
+        post.mockResolvedValue({
+            data: {
+                artifact: {
+                    id: "00000000-0000-4000-8000-000000000002",
+                    title: "Quiz",
+                    version: 1,
+                    kind: "app",
+                    makerName: "Scout",
+                    openScope: "chat",
+                    chatKind: null,
+                },
+                you: { owner: true },
+            },
+        });
+        const path = target.subjectId + "/copy";
+        expect((await request(path, { version: 2 }, "member", { [header]: "1", Cookie: "omit" })).status).toBe(200);
+        expect(post).toHaveBeenLastCalledWith(
+            `https://orbit.example/api/artifacts/${path}`,
+            { version: 2, viewer: who },
+            expect.objectContaining({ headers: { Authorization: "test-only", [header]: "1" } })
+        );
+    });
+
     it("copies the selected version through Orbit with the signed-in viewer and returns no file or chat data", async () => {
         const path = target.subjectId + "/copy";
         const artifact = {
@@ -245,6 +269,26 @@ describe("Discover proxy", () => {
             expect(log).not.toHaveBeenCalled();
         } finally {
             log.mockRestore();
+        }
+    });
+
+    it("tells the game why a collection change was refused, and only the reasons it may be told", async () => {
+        const body = { action: "publish", id: "one" };
+        const answers = [
+            ["not_listed", "not_listed"],
+            ["changed", "changed"],
+            ["full", "full"],
+            ["too_many", "too_many"],
+            ["not_found", "refused"],
+            ["Private text", "refused"],
+        ];
+        for (const [sent, told] of answers) {
+            post.mockRejectedValueOnce({ response: { status: 409, data: { error: sent } } });
+            // eslint-disable-next-line no-await-in-loop -- One refusal at a time.
+            const result = await request("collections", body);
+            expect(result.status).toBe(409);
+            // eslint-disable-next-line no-await-in-loop -- The answer of the request above.
+            expect(await result.json()).toEqual({ error: told });
         }
     });
 });

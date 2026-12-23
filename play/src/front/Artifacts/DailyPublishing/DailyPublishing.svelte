@@ -29,10 +29,13 @@
     let timer: ReturnType<typeof setTimeout> | undefined;
     let share: { result: ShareResult; earned: boolean } | undefined;
     let signedIn = localUserStore.isLogged();
+    // A note or a pin reason still being written. Only functions read it, so typing never reloads the view.
+    let draft = false;
 
     $: words = wordsFor($locale);
     $: hasTeam = signedIn && !!me?.teams.length;
-    $: if (visible && tab === "library" && (!signedIn || error || (me && !hasTeam))) tab = "yours";
+    // A failed reload keeps the last good view, so only an error with nothing to show sends the person elsewhere.
+    $: if (visible && tab === "library" && (!signedIn || (error && !me) || (me && !hasTeam))) tab = "yours";
     $: last = $list.artifacts[0];
     $: days = byDate(me?.days ?? []);
     $: selected = days.get(dayKey);
@@ -46,9 +49,13 @@
 
     function clear() {
         request++;
-        me = undefined;
+        // Unsaved writing keeps the view it is written in, unless the person signed out.
+        if (!draft || !localUserStore.isLogged()) me = undefined;
         share = undefined;
         clearTimeout(timer);
+    }
+    function setDraft(value: boolean) {
+        draft = value;
     }
 
     async function refresh() {
@@ -64,24 +71,23 @@
         const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
         timer = setTimeout(() => {
             clear();
-            month = "";
-            dayKey = "";
+            if (!draft) {
+                month = "";
+                dayKey = "";
+            }
             void refresh();
         }, midnight.getTime() - now.getTime());
         try {
             const result = await loadPersonal();
             if (turn === request) me = result;
         } catch {
-            if (turn === request) {
-                error = true;
-                me = undefined;
-            }
+            // The last good view stays, with the error beside it.
+            if (turn === request) error = true;
         }
     }
     function focus() {
-        if (!visible) return;
-        if (tab === "library") me = undefined;
-        if (!document.hidden) void refresh();
+        // The last answer stays while a newer one is read: the team's work is read again when it arrives.
+        if (visible && !document.hidden) void refresh();
     }
     onMount(() => {
         document.addEventListener("visibilitychange", focus);
@@ -153,7 +159,7 @@
     dir={$locale.startsWith("ar") ? "rtl" : "ltr"}
 >
     <nav aria-label={words.activity}>
-        {#each tabs.filter((name) => name !== "library" || hasTeam) as name (name)}
+        {#each tabs.filter((name) => (name !== "discover" || $$slots.discover) && (name !== "library" || hasTeam)) as name (name)}
             <button
                 type="button"
                 class:picked={tab === name}
@@ -195,6 +201,7 @@
             onNote={updateNote}
             onPins={updatePins}
             onOpen={openProject}
+            onDraft={setDraft}
         />
     {:else if profile && me?.userId}
         <button class="back" type="button" on:click={() => (profile = false)}>{words.close}</button>

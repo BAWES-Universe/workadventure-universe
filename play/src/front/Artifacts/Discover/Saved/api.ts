@@ -24,12 +24,28 @@ type Change =
     | { action: "create"; title: string; intro: string }
     | { action: "rename"; id: string; title: string; intro: string }
     | { action: "reorder"; id: string; order: Subject[] }
-    | ({ action: "add" | "replace"; id: string; chat?: ArtifactChat } & Versioned)
+    | ({ action: "add"; id: string; chat?: ArtifactChat } & Versioned)
+    | ({ action: "replace"; id: string; listingId?: string; epoch?: number } & Versioned)
     | ({ action: "remove"; id: string } & Subject);
 export const collectionRequest = async (change: Change) =>
     (await read<{ collection: Collection }>("collections", change)).collection;
 
 export const deleteCollection = (id: string) => read<{ deleted: true }>("collections", { action: "delete", id });
+
+/** Which words say why Orbit refused a change. Without a reason it knows, it only says that nothing was saved. */
+export function refusal(error: unknown): "publicRule" | "changed" | "full" | "tooMany" | "notSaved" {
+    const code = (error as { code?: string } | undefined)?.code;
+    if (code === "not_listed") return "publicRule";
+    if (code === "changed" || code === "full") return code;
+    return code === "too_many" ? "tooMany" : "notSaved";
+}
+
+/** The version the owner saved and the newer one there is now, when Orbit names one. */
+export function versions({ version, savedVersion, newerVersion }: Entry) {
+    const saved = savedVersion ?? version;
+    const newer = newerVersion ?? version;
+    return newer > saved ? { saved, newer } : undefined;
+}
 
 export function sameSubject(item: Subject, other: Subject) {
     return item.kind === other.kind && item.subjectId === other.subjectId;
@@ -70,7 +86,7 @@ export function asCard(entry: Entry): DiscoverCard {
         brickName,
         listedAt: "",
         shelfId: null,
-        starred: false,
+        starred: entry.starred ?? false,
     };
 }
 

@@ -4,7 +4,7 @@
     import { localUserStore } from "../../../Connection/LocalUserStore";
     import type { ArtifactChat } from "../../ArtifactApi";
     import { signIn } from "../target";
-    import { has, itemCount, listCollections, toggleEntry, type Collection, type Versioned } from "./api";
+    import { has, itemCount, listCollections, refusal, toggleEntry, type Collection, type Versioned } from "./api";
     import CollectionForm from "./CollectionForm.svelte";
     import "./saved.css";
 
@@ -15,7 +15,7 @@
     let editing = false;
     let mine: Collection[] | undefined;
     let busy = false;
-    let error: "failed" | "notSaved" | "publicRule" | undefined;
+    let error: "failed" | ReturnType<typeof refusal> | undefined;
     let signedIn = false;
 
     function show(dialog: HTMLDialogElement) {
@@ -47,7 +47,7 @@
             const result = await toggleEntry(collection, item, chat);
             mine = mine?.map((c) => (c.id === result.id ? result : c));
         } catch (reason) {
-            error = (reason as { status?: number })?.status === 409 ? "publicRule" : "notSaved";
+            error = refusal(reason);
         } finally {
             // eslint-disable-next-line require-atomic-updates -- The picker blocks further changes until this call returns.
             busy = false;

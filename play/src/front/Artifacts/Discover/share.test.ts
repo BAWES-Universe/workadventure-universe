@@ -191,6 +191,31 @@ describe("Discover in Share", () => {
             component.$destroy();
         }
     });
+    it("puts the shelf menu back on the confirmed shelf when a change is not saved", async () => {
+        const { controller, client } = await fixture(listed);
+        client.getShelves.mockResolvedValue([
+            ...shelves,
+            { id: "games", label: { en: "Games", ar: "ألعاب" }, slug: "games", artifactsOnly: true },
+        ]);
+        await controller.shelves();
+        client.setDiscover.mockRejectedValue(new Error("offline"));
+        const target = document.createElement("div");
+        const component = new DiscoverShare({
+            target,
+            props: { controller, publication: page, publishedAt: "", publicTitle: undefined, changing: false },
+        });
+        try {
+            const menu = target.querySelector("select")!;
+            menu.value = "games";
+            menu.dispatchEvent(new Event("change"));
+            await flush();
+            expect(client.setDiscover).toHaveBeenCalledWith("summer", { shelf: "games" });
+            expect(target.textContent).toContain(en.uncertain);
+            expect(menu.value).toBe("auto");
+        } finally {
+            component.$destroy();
+        }
+    });
     it("shows the held message in RTL and requests review once without a new report", async () => {
         const { controller, client } = await fixture({ ...checking, state: "needs_changes", held: true });
         setLocale("ar-SA");

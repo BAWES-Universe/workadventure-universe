@@ -12,9 +12,14 @@ export async function openCard(card: DiscoverCard) {
     if (item.kind !== card.kind || item.subjectId !== card.subjectId || item.version !== card.version)
         throw Object.assign(new Error("Unavailable"), { status: 404 });
     if (item.kind === "brick_template") {
-        if (!localUserStore.isLogged()) return signIn();
         const { openTemplateSheet } = await import("../../Chat/Bricks/Templates/OpenTemplates");
-        openTemplateSheet(item.subjectId, item.version);
+        // Orbit reads a template only for someone signed in: a guest sees what the public card says
+        openTemplateSheet(item.subjectId, {
+            version: item.version,
+            guest: localUserStore.isLogged()
+                ? undefined
+                : { name: item.title, maker: item.makerName ?? "", anonymous: item.makerHandle === null, signIn },
+        });
     } else {
         const { openArtifactFromCard } = await import("../openArtifact");
         openArtifactFromCard(
