@@ -8,6 +8,7 @@ import { MapListService } from "../Services/MapListService";
 import { FileNotFoundError } from "./FileNotFoundError";
 import type { FileSystemInterface, FileVersion } from "./FileSystemInterface";
 import { NodeError } from "./NodeError";
+import { RECOVERY_COPY } from "./RecoveryCopy";
 
 export class DiskFileSystem implements FileSystemInterface {
     public constructor(private baseDirectory: string) {}
@@ -36,6 +37,7 @@ export class DiskFileSystem implements FileSystemInterface {
                 const files = await this.getAllFilesWithin(fullPath, fullPath);
                 const promises: Promise<void>[] = [];
                 for (const file of files) {
+                    if (RECOVERY_COPY.test(file)) continue;
                     if (file.includes(".wam")) {
                         const tmjKey = file.slice().replace(".wam", ".tmj");
                         // Keep the old WAM until its replacement is published under the edit lock.

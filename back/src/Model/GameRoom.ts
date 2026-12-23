@@ -363,6 +363,7 @@ export class GameRoom implements BrothersFinder {
     /** The file was replaced outside this room's own edits: read its rules again, or take them from `confirmed`. */
     public async reloadWamRules(confirmed?: WAMFileFormat): Promise<void> {
         this.wamPromise = confirmed && Promise.resolve(confirmed);
+        this.confirmWamFrom = confirmed ? undefined : this.wamVersion + 1;
         if (confirmed) {
             this.lastGoodWam = confirmed;
             this.lastGoodWamVersion = ++this.wamVersion;
@@ -1099,6 +1100,9 @@ export class GameRoom implements BrothersFinder {
     private lastGoodWam: WAMFileFormat | undefined;
     private wamVersion = 0;
     private lastGoodWamVersion = 0;
+    // Set by a reload that brought no confirmed copy: until a confirmed read succeeds, the ordinary address could
+    // still serve what was replaced.
+    private confirmWamFrom: number | undefined;
 
     /**
      * Returns a promise to the WAM file.
@@ -1109,25 +1113,30 @@ export class GameRoom implements BrothersFinder {
         if (!this._wamUrl) return Promise.resolve(undefined);
         if (!this.wamPromise) {
             const version = ++this.wamVersion;
-            const promise: Promise<WAMFileFormat> = mapFetcher
-                .fetchWamFile(this._wamUrl, INTERNAL_MAP_STORAGE_URL, PUBLIC_MAP_STORAGE_PREFIX)
-                .then(
-                    (wam) => {
-                        // An older read that finishes after a newer one must not replace what the newer one found
-                        if (version >= this.lastGoodWamVersion) {
-                            this.lastGoodWam = wam;
-                            this.lastGoodWamVersion = version;
-                        }
-                        return wam;
-                    },
-                    (e) => {
-                        // Do not keep a failed read: the next question reads the map again
-                        if (this.wamPromise === promise) {
-                            this.wamPromise = undefined;
-                        }
-                        throw e;
+            const confirm = this.confirmWamFrom !== undefined;
+            const read = confirm
+                ? this.fetchConfirmedWam(this._wamUrl)
+                : mapFetcher.fetchWamFile(this._wamUrl, INTERNAL_MAP_STORAGE_URL, PUBLIC_MAP_STORAGE_PREFIX);
+            const promise: Promise<WAMFileFormat> = read.then(
+                (wam) => {
+                    if (confirm && this.confirmWamFrom !== undefined && version >= this.confirmWamFrom) {
+                        this.confirmWamFrom = undefined;
                     }
-                );
+                    // An older read that finishes after a newer one must not replace what the newer one found
+                    if (version >= this.lastGoodWamVersion) {
+                        this.lastGoodWam = wam;
+                        this.lastGoodWamVersion = version;
+                    }
+                    return wam;
+                },
+                (e) => {
+                    // Do not keep a failed read: the next question reads the map again
+                    if (this.wamPromise === promise) {
+                        this.wamPromise = undefined;
+                    }
+                    throw e;
+                }
+            );
             this.wamPromise = promise;
         }
         return this.wamPromise;

@@ -69,6 +69,33 @@ describe("folder changes and unsaved edits", () => {
         await rm(directory, { recursive: true, force: true });
     });
 
+    /* eslint-disable no-await-in-loop -- each case reuses the same files */
+    it.each(["disk", "s3"])("leaves recovery copies in place when a ZIP replaces the folder (%s)", async (store) => {
+        const copies = ["unsaved", "replaced"].map((reason) => `rooms/a/map.wam.${reason}-${"0".repeat(64)}.bak`);
+        const names = [key, ...copies, "rooms/a/old.png", "rooms/a/map.wam.bak"];
+        const removed: string[] = [];
+        // The new ZIP holds the room's map, and then not even that.
+        for (const zip of [["map.tmj"], []]) {
+            removed.length = 0;
+            if (store === "disk") {
+                for (const name of names) await disk.writeStringAsFile(name, blank);
+                await disk.deleteFilesExceptWAM("rooms/a", zip, (name) => removed.push(name));
+                for (const copy of copies) expect(await disk.readFileAsString(copy)).toBe(blank);
+            } else {
+                const send = vi.fn((command: unknown) =>
+                    Promise.resolve(
+                        command instanceof ListObjectsV2Command ? { Contents: names.map((Key) => ({ Key })) } : {}
+                    )
+                );
+                const s3 = new S3FileSystem({ send } as unknown as S3, "bucket");
+                await s3.deleteFilesExceptWAM("rooms/a", zip, (name) => removed.push(name));
+            }
+            const kept = zip.length ? [key] : [];
+            expect(removed.sort()).toEqual(names.filter((name) => ![...copies, ...kept].includes(name)).sort());
+        }
+    });
+    /* eslint-enable no-await-in-loop */
+
     async function edit(name: string) {
         await disk.writeStringAsFile(name, blank);
         const map = await mapsManager.getOrLoadGameMap(name);

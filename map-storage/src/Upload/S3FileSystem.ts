@@ -24,6 +24,7 @@ import { MapListService } from "../Services/MapListService";
 import { s3UploadConcurrencyLimit } from "../Services/S3Client";
 import { FileNotFoundError } from "./FileNotFoundError";
 import type { FileSystemInterface, FileVersion } from "./FileSystemInterface";
+import { RECOVERY_COPY } from "./RecoveryCopy";
 
 /* eslint-disable no-await-in-loop */
 
@@ -252,6 +253,7 @@ export class S3FileSystem implements FileSystemInterface {
 
             if (objects && objects.length > 0) {
                 const filteredObjects = objects.filter((o) => {
+                    if (o.Key && RECOVERY_COPY.test(o.Key)) return false;
                     if (o.Key?.includes(".wam")) {
                         const wamKey = o.Key?.slice().replace(directory, "");
                         const tmjKey = wamKey.slice().replace(".wam", ".tmj");

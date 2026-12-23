@@ -6,6 +6,7 @@ import { editionLocks } from "../Services/EditionLocks";
 import { FileNotFoundError } from "../Upload/FileNotFoundError";
 import { WebHookService } from "../Services/WebHookService";
 import { fileSystem } from "../fileSystem";
+import { RECOVERY_COPY } from "../Upload/RecoveryCopy";
 
 vi.hoisted(() => {
     process.env.API_URL = "localhost:50051";
@@ -279,6 +280,48 @@ describe("saving loaded maps", () => {
         await mapsManager.flushLoadedMaps();
         expect(JSON.parse(stored)).toMatchObject({ entities: { chair } });
     });
+
+    it("saves again after a failed save that no autosave was running for", async () => {
+        const map = await mapsManager.getOrLoadGameMap(key);
+        const wam = map.getWam();
+        if (!wam) throw new Error("Missing WAM");
+        // As a whole-upload deletion does: change the copy in memory and save it, without an editor command.
+        wam.entities.chair = chair;
+        vi.mocked(fileSystem.writeStringAsFile).mockRejectedValueOnce(new Error("disk full"));
+        await expect(mapsManager.saveMapNow(key)).rejects.toThrow("disk full");
+        await expect(mapsManager.confirmWithStore(key)).resolves.toBeUndefined();
+        await vi.advanceTimersByTimeAsync(15_000);
+        expect(JSON.parse(stored)).toMatchObject({ entities: { chair } });
+    });
+
+    /* eslint-disable no-await-in-loop -- each case reuses the same files */
+    it.each([
+        ["a long name", "a".repeat(200), "a".repeat(174)],
+        ["a long name in another script", "\u0645".repeat(120), "\u0645".repeat(87)],
+        ["a dot at the cut", "a".repeat(173) + "." + "b".repeat(40), "a".repeat(173)],
+    ])("keeps a copy the disk can hold for a room with %s", async (_case, stem, short) => {
+        const copies: string[] = [];
+        for (const room of [`universe/world/${stem}.wam`, `universe/world/${stem}2.wam`]) {
+            stored = initial;
+            const map = await mapsManager.getOrLoadGameMap(room);
+            const wam = map.getWam();
+            if (!wam) throw new Error("Missing WAM");
+            wam.entities.chair = chair;
+            stored = JSON.stringify({ ...JSON.parse(initial), mapUrl: "new.tmj" });
+            await mapsManager.clearAfterUploadNotification(room);
+            copies.push(vi.mocked(fileSystem.writeStringAsFileIfAbsent).mock.lastCall?.[0] ?? "");
+        }
+        for (const copy of copies) {
+            const name = copy.slice("universe/world/".length);
+            expect(Buffer.byteLength(name)).toBeLessThanOrEqual(255);
+            expect(name.startsWith(short + ".wam.unsaved-")).toBe(true);
+            expect(copy).not.toContain("..");
+            expect(copy).toMatch(RECOVERY_COPY);
+        }
+        // Both names are cut to the same start and hold the same content, yet neither room's copy takes the other's.
+        expect(copies[0]).not.toBe(copies[1]);
+    });
+    /* eslint-enable no-await-in-loop */
 
     it("evicts an old copy when another instance actually replaced its file", async () => {
         await edit();

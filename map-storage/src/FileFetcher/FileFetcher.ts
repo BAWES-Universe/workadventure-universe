@@ -3,6 +3,7 @@ import type { Request, Response, NextFunction } from "express";
 import { mapPath, mapPathUsingDomain, storageDomain } from "../Services/PathMapper";
 import { passportAuthenticator } from "../Services/Authentication";
 import type { FileSystemInterface } from "../Upload/FileSystemInterface";
+import { RECOVERY_COPY } from "../Upload/RecoveryCopy";
 import { CACHE_CONTROL } from "../Enum/EnvironmentVariable";
 
 const staticFileExtensions = ["png", "css", "js", "jpg", "jpeg", "ico", "svg", "html", "htm", "jpeg"];
@@ -10,9 +11,6 @@ const staticFileExtensions = ["png", "css", "js", "jpg", "jpeg", "ico", "svg", "
 // An SVG opened as a page (a map's "Open file", a new tab) could run code on this address. This rule only stops code:
 // the picture draws the same, and browsers ignore it where an SVG is used as a picture.
 export const SVG_NO_CODE_POLICY = "script-src 'none'; object-src 'none'";
-
-// The names MapsManager gives the copies it keeps beside a room's file.
-const RECOVERY_COPY = /\.wam\.(replaced|unsaved)-[0-9a-f]{12,64}\.bak$/i;
 
 export function checkWam(fileSystem: FileSystemInterface) {
     return (req: Request, res: Response, next: NextFunction) => {

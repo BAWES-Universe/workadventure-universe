@@ -1,5 +1,6 @@
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
+import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type { Command } from "@workadventure/map-editor";
 import { GameMap, WAMFileFormat } from "@workadventure/map-editor";
@@ -19,6 +20,27 @@ import { uploadDetector } from "./Services/UploadDetector";
 
 // The same content gets the same copy name, so repeats do not pile up.
 const COPY_NAME_KEY = SECRET_KEY || randomBytes(32);
+
+/** The name a kept copy gets, beside the room's file. The file server refuses it (RECOVERY_COPY). */
+function copyPath(key: string, reason: "replaced" | "unsaved", content: string): string {
+    const extension = path.posix.extname(key);
+    const start = key.lastIndexOf("/") + 1;
+    const stem = key.slice(start, key.length - extension.length);
+    // Disks refuse a file name over 255 bytes, so a long room name is cut to leave space for the 64-digit hash.
+    const space = 255 - Buffer.byteLength(`${extension}.${reason}-.bak`) - 64;
+    let short = "";
+    for (const character of stem) {
+        if (Buffer.byteLength(short + character) > space) break;
+        short += character;
+    }
+    // A dot left at the cut would make "..", which the disk store refuses.
+    if (short !== stem) short = short.replace(/\.+$/, "");
+    // Rooms can share a cut name, so those copy names also depend on the room.
+    const name = createHmac("sha256", COPY_NAME_KEY)
+        .update(short === stem ? content : `${key}\0${content}`)
+        .digest("hex");
+    return `${key.slice(0, start)}${short}${extension}.${reason}-${name}.bak`;
+}
 
 function fingerprint(content: string): string {
     return createHash("sha256").update(content).digest("hex");
@@ -145,8 +167,7 @@ class MapsManager {
         const map = this.getGameMap(key);
         if (map) {
             // Even a clean resident may have no future edits to trigger reconciliation.
-            this.mapLastChangeTimestamp.set(key, Date.now());
-            if (!this.saveMapIntervals.has(key)) this.startSavingMapInterval(key, this.AUTO_SAVE_INTERVAL_MS);
+            this.keepSaving(key);
             this.pendingPatches.set(map, {
                 editor: fingerprint(JSON.stringify(map.getWam())),
                 published: fingerprint(bytes),
@@ -242,16 +263,12 @@ class MapsManager {
                 Sentry.captureException(error);
             });
         }
-        if (fingerprint(JSON.stringify(next.getWam())) !== fingerprint(theirs)) {
-            this.mapLastChangeTimestamp.set(key, Date.now());
-            if (!this.saveMapIntervals.has(key)) this.startSavingMapInterval(key, this.AUTO_SAVE_INTERVAL_MS);
-        }
+        if (fingerprint(JSON.stringify(next.getWam())) !== fingerprint(theirs)) this.keepSaving(key);
     }
 
     /** Keeps a version that will not be in the room's file, so it can be recovered by hand. */
     private async keepCopy(key: string, reason: "replaced" | "unsaved", content: string): Promise<void> {
-        const name = createHmac("sha256", COPY_NAME_KEY).update(content).digest("hex");
-        const copy = `${key}.${reason}-${name}.bak`;
+        const copy = copyPath(key, reason, content);
         await fileSystem.writeStringAsFileIfAbsent(copy, content);
         console.error(`[${new Date().toISOString()}] Kept a copy of ${key} at ${copy}`);
         Sentry.captureMessage("Kept a copy of a map version", { level: "warning", extra: { key, copy } });
@@ -397,6 +414,8 @@ class MapsManager {
             } catch (error) {
                 // The next turn reads the file, merges what changed and writes again.
                 if (attempt < 3 && isWriteConflict(error)) continue;
+                // The caller may have no autosave running (a whole-upload deletion): start one to write the file again.
+                this.keepSaving(mapKey);
                 throw error;
             }
             this.persisted.set(gameMap, { file: hash, loaded: hash, base: content, version: previous.version });
@@ -596,6 +615,11 @@ class MapsManager {
                 );
             }
         }, this.COMMAND_TIME_IN_QUEUE_MS);
+    }
+
+    private keepSaving(key: string): void {
+        this.mapLastChangeTimestamp.set(key, Date.now());
+        if (!this.saveMapIntervals.has(key)) this.startSavingMapInterval(key, this.AUTO_SAVE_INTERVAL_MS);
     }
 
     private startSavingMapInterval(key: string, intervalMS: number): void {
