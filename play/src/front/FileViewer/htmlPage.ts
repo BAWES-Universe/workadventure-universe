@@ -1,7 +1,9 @@
 /**
  * An HTML file sent in chat (a page a Brick's computer made, or one a person sends) runs in the window, in the same
  * locked box as a Brick's mini apps: its scripts run, but the page has no origin of its own, so it cannot reach the
- * game, the sign-in or anything kept in the browser, and it cannot call other sites (common code libraries only).
+ * game, the sign-in or anything kept in the browser, and it cannot fetch from other sites (common code libraries only).
+ * Like a mini app, it can still open a WebRTC connection, which no page policy in today's browsers stops: whoever made
+ * the file can learn the viewer's internet address that way.
  */
 import { extensionOf } from "./fileKinds";
 
@@ -30,37 +32,50 @@ export const PAGE_POLICY = [
 
 /**
  * Runs inside the page, before its own scripts. The page has no address of its own, so a link would resolve against
- * the game's: a jump within the page stays in the page, a web link opens in a new tab, and any other goes nowhere.
+ * the game's: a web link opens in a new tab, a jump within the page stays in the page, and any other goes nowhere.
+ * A web link is marked on the way down, so a page that stops the click still opens it in a tab. The rest waits until
+ * the page has had its say (`defaultPrevented`).
  */
-const LINK_SCRIPT = `addEventListener("click", function (event) {
-var link = event.target && event.target.closest ? event.target.closest("a[href]") : null;
-if (!link || event.defaultPrevented) return;
-var href = link.getAttribute("href").trim();
-if (/^javascript:/i.test(href)) return;
-if (/^(https?:|mailto:|tel:|\\/\\/)/i.test(href)) {
-link.setAttribute("target", "_blank");
-link.setAttribute("rel", "noopener noreferrer");
-return;
+const LINK_SCRIPT = `(function () {
+var WEB = /^(https?:|mailto:|tel:|\\/\\/)/i;
+function linkOf(event) {
+var link = event.target && event.target.closest ? event.target.closest("a") : null;
+if (!link) return null;
+var href = link.getAttribute("href");
+if (href === null) href = link.getAttributeNS("http://www.w3.org/1999/xlink", "href");
+return href === null ? null : { node: link, href: href.trim() };
 }
+addEventListener("click", function (event) {
+var link = linkOf(event);
+if (!link || !WEB.test(link.href)) return;
+link.node.setAttribute("target", "_blank");
+link.node.setAttribute("rel", "noopener noreferrer");
+}, true);
+addEventListener("click", function (event) {
+var link = linkOf(event);
+if (!link || event.defaultPrevented || WEB.test(link.href) || /^javascript:/i.test(link.href)) return;
 event.preventDefault();
-if (href.charAt(0) === "#") location.hash = href;
-});`;
+if (link.href.charAt(0) === "#") location.hash = link.href;
+});
+})();`;
 
 /**
- * Runs in the wrapper around the page. A page that tried to leave (the policy stops it, and the browser then shows its
- * own error in the frame) is drawn again; a few times only, so one that leaves as soon as it opens cannot loop.
+ * Runs in the wrapper around the page. A page that tries to leave is stopped by the wrapper's policy, which says so
+ * here, and the browser then shows its own error in the frame: the page is drawn again. Only a stopped navigation
+ * does this (a page that rewrites or reloads itself is left alone), and only a few times in a short while, so a page
+ * that leaves as soon as it opens cannot loop.
  */
 const RESTORE_SCRIPT = `(function () {
 var frame = document.querySelector("iframe");
 var page = frame.getAttribute("srcdoc");
-var opening = true;
-var restored = 0;
-frame.addEventListener("load", function () {
-if (opening) { opening = false; return; }
-if (restored >= 3) return;
-restored += 1;
-opening = true;
-frame.srcdoc = page;
+var recent = [];
+document.addEventListener("securitypolicyviolation", function (event) {
+if (!/^(frame-src|child-src|default-src)/.test(event.effectiveDirective || event.violatedDirective)) return;
+var now = Date.now();
+recent = recent.filter(function (at) { return now - at < 10000; });
+if (recent.length >= 3) return;
+recent.push(now);
+setTimeout(function () { frame.srcdoc = page; }, 100);
 });
 })();`;
 
