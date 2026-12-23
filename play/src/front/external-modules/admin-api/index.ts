@@ -1,6 +1,7 @@
 import { get } from "svelte/store";
 import type { ExtensionModule, ExtensionModuleOptions } from "../../ExternalModule/ExtensionModule";
 import { localUserStore } from "../../Connection/LocalUserStore";
+import { forgetEmailInvite, pendingEmailInvite } from "../../Url/emailInvite";
 import { userIsConnected, adminDashboardActivatedStore, adminDashboardPendingStore } from "../../Stores/MenuStore";
 import { gameSceneIsLoadedStore } from "../../Stores/GameSceneStore";
 import { canvasSize } from "../../Stores/CoWebsiteStore";
@@ -746,7 +747,19 @@ function initializeAdminIntegration(options: ExtensionModuleOptions) {
     releaseOrbitButton();
     if (options.reconnecting) {
         resumeOrbit(options).catch((error) => console.error("Could not reopen Orbit after the reconnect", error));
+    } else {
+        openEmailInvitation(options).catch((error) => console.error("Could not open the email invitation", error));
     }
+}
+
+/** The player came in from an invitation email and is signed in: Orbit opens on it once the room is shown. */
+async function openEmailInvitation(options: ExtensionModuleOptions): Promise<void> {
+    const token = pendingEmailInvite();
+    if (!token) return;
+    await whenRoomIsShown();
+    if (extensionOptions !== options || !canOpenOrbit()) return;
+    forgetEmailInvite();
+    openOrbitPage(`/admin/invitations/email#t=${token}`);
 }
 
 const adminExtensionModule: ExtensionModule = {

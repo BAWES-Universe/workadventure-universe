@@ -46,6 +46,7 @@ import LL from "../../i18n/i18n-svelte";
 import { errorScreenStore } from "../Stores/ErrorScreenStore";
 import { refusedOnLoad } from "../Stores/WokaRefusedStore";
 import { gameTokenToJoinWith } from "../external-modules/admin-api/orbitAccessToken";
+import { captureEmailInvite, pendingEmailInvite, takeEmailInviteSignIn } from "../Url/emailInvite";
 import { axiosToPusher, axiosWithRetry } from "./AxiosUtils";
 import { Room } from "./Room";
 import { LocalUser } from "./LocalUser";
@@ -293,6 +294,8 @@ class ConnectionManager {
     > {
         this.connexionType = urlManager.getGameConnexionType();
         this._currentRoom = null;
+        // Before anything reads the address's hash (the room, its start point, its chat)
+        captureEmailInvite();
 
         let nextScene: "selectCharacterScene" | "selectCompanionScene" | "gameScene" = "gameScene";
 
@@ -513,6 +516,13 @@ class ConnectionManager {
                             };
                         }
                     }
+                }
+            }
+            // Opened from an invitation email without an account on this device: to the sign-in page, once
+            if (pendingEmailInvite() && !localUserStore.storedTokenIsAccounts() && takeEmailInviteSignIn()) {
+                const redirect = this.loadOpenIDScreen(true);
+                if (redirect !== null) {
+                    return redirect;
                 }
             }
             // Todo: Replace with a real typing
