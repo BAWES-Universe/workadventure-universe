@@ -119,46 +119,9 @@ export const MEDIA_SEND_TOOLS: readonly string[] = ['send_image', 'send_file', '
 
 export const AFTER_LOOK_WORDS_NOTE =
     'NOT kept. You have looked at your computer in this chat, so only words they typed themselves go into this. Use their exact words, or ask them to send it the way they want it kept.';
-export const AFTER_LOOK_PAGE_NOTE = 'NOT made. You have looked at your computer in this chat, so a page is made only when their message asks for one. Ask them to say what they want made.';
+export const AFTER_LOOK_PAGE_NOTE = 'NOT made. You have looked at your computer in this chat, so a page is made or changed only after a message they typed themselves. Ask them to say what they want.';
 export const AFTER_LOOK_CHANGE_NOTE =
     'NOT changed. You have looked at your computer in this chat and other people can see that page, so it is left as it is. Read it and make a new one with the change in it instead.';
-
-/** Whether their message asks for something to be made or changed: a plain request, in English or Arabic. */
-export function asksForAPage(message: string): boolean {
-    const words = ownWords(message).toLowerCase();
-    // At the start of a word (after "and", or "you/we ..."), so "داخلي" or "صغير" do not count
-    if (
-        /(?<![\p{L}\p{M}])[وف]?(?:[سهلب]?[أاتني]|[سهب])?(?:اعمل|سو[يّ]? |[أا]نشئ|صمم|ابني? |اكتب|غي[ّ]?ر |عد[ّ]?ل|[أا]ضف|ضيف|احذف|[أا]ريد|[أا]بي |[أا]بغى|خل(?:ّ?ي|يه|ه) )/u.test(
-            words.replace(/[\u064b-\u065f\u0670]/g, ''),
-        )
-    )
-        return true;
-    // "تعمل" also means "works", so it and "تكتب" count only when asked for: after "ممكن", "تقدر", "أن" or "بدي", or before "لي"
-    const unmarked = words.replace(/[\u064b-\u065f\u0670]/g, '');
-    if (/(?<![\p{L}\p{M}])(?:(?:ممكن|تقدر|تقدري|[أا]ن|بدي) +[أاتن](?:عمل|كتب) +\p{L}|[وف]?[أاتن](?:عمل|كتب) +لي(?!\p{L}))/u.test(unmarked)) return true;
-    const thing = /\b(?:artifact|page|app|web ?site|site|game|calculator|dashboard|chart|table|tracker|board|list|document|doc|poster|mock ?up|mock|form|timer|quiz|slides?|svg|diagram)\b/;
-    // A thing to be made, said anywhere in the sentence: "create a nice, simple game"
-    const named = words.split(/[.?!\n]+/).some((sentence) => {
-        if (!thing.test(sentence)) return false;
-        return /(?<!\bdo )\bi (?:want|need)\b|\b(?:i'?d like|i would like|make|create|build|design|generate|write|draw|put|turn|prepare|mock|code)\b/.test(sentence);
-    });
-    if (named) return true;
-    return words.split(/[.?!,;:\n]+|\b(?:but|so)\b/).some((part) => {
-        const clause = part
-            .trim()
-            .replace(
-                /^(?:(?:please|pls|hey|hi|can you|could you|would you|will you|want me to|shall i|should i|do you want me to|would you like me to|let'?s|now|and|also|ok|okay|then|just)[\s,]+)+/,
-                '',
-            );
-        // A change said as an order: "make the button blue", "add a dark mode", "fix the score"
-        if (/^(?:make(?! sure)|change|add|fix|rename|update|remove|edit|move|replace|increase|decrease|resize|improve|redo|rebuild|turn|put|use(?!\s+(?:it|this|that|them)$))\b\s+\S/.test(clause))
-            return true;
-        // ...or as how it should be: "the button should be blue", not "this should be fine"
-        return /^(?:the|this|that|its?)\b.*\b(?:should|needs? to|has to|must) (?:be|have|say|show)\b(?!\s+(?:fine|ok|okay|good|great|enough|alright|all right|correct|right|done|safe)(?:\s+(?:now|for now|for today|today|thanks|thank you|then|already|too|yet))*$)/.test(
-            clause,
-        );
-    });
-}
 
 const SMALL_WORDS = new Set(['a', 'an', 'the', 'to', 'of', 'and', 'or', 'my', 'your', 'on', 'in', 'at', 'for', 'is', 'are', 'be', 'me', 'i', 'it']);
 const SAME_WORD: Record<string, string> = { below: 'under', beneath: 'under', above: 'over', fall: 'drop' };
@@ -181,7 +144,7 @@ const wordsOf = (text: string): string[] =>
 const PLAIN_YES = /^(?:yes|yeah|yep|sure|ok|okay|please do|do it|go ahead|نعم|اي|ايه|ايوه|تمام)(?:[\s,]+(?:please|do|do it|go ahead|لو سمحت))?[\s.!]*$/i;
 
 /** When their newest message is a plain yes: the question just put to them, which they read before answering. */
-export function offered(history: ReadonlyArray<TypedLine>): string {
+function offered(history: ReadonlyArray<TypedLine>): string {
     const newest = history.map((line) => line.sender).lastIndexOf('person');
     if (newest < 0 || history[newest].notTyped || !PLAIN_YES.test(ownWords(history[newest].message).trim())) return '';
     const before = history

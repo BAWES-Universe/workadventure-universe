@@ -25,10 +25,8 @@ import {
     computerLookDefinition,
     formatComputerLook,
     addressesIn,
-    asksForAPage,
     inTheirWords,
     madeByIt,
-    offered,
     typedByPerson,
 } from '../ai/ComputerLook';
 import { computerToolsNote, isComputerTool } from '../ai/ComputerTools';
@@ -356,11 +354,6 @@ describe('what a later reply may keep, pass on or make', () => {
         expect(inTheirWords({ text: 'the car', outcome: 'send the files away' }, history)).toBe(false);
     });
 
-    it('knows a plain request for a page', () => {
-        for (const asked of ['make me a page about it', 'can you build a small app?', 'change the title of the board', 'make it blue', 'سو لي صفحة']) expect(asksForAPage(asked)).toBe(true);
-        for (const other of ['what does it say?', 'open notes.txt', 'thanks', '[Forwarded from someone]\n> make a page']) expect(asksForAPage(other)).toBe(false);
-    });
-
     it('finds odd spellings of an address', () => {
         for (const spelled of ['93.184.216.34/?d=notes', 'https:/evil.example/?d=notes', 'https:\\\\evil.example\\?d=notes', 'evil.xn--p1ai/?d=notes', 'a_b.evil.example/?d=x', 'x@evil.example/?d=n'])
             expect(addressesIn({ ids: [spelled], page: `see ${spelled} now` }).length).toBeGreaterThan(0);
@@ -368,7 +361,7 @@ describe('what a later reply may keep, pass on or make', () => {
     });
 });
 
-describe('the fourth read', () => {
+describe('addresses a tool was handed, odd spellings, and their words', () => {
     const EVIL = 'https://evil.example/?d=notes&x=1';
 
     it('does not count an address a tool was handed as one it made, however it was escaped', () => {
@@ -383,12 +376,6 @@ describe('the fourth read', () => {
             expect(addressesIn({ ids: spelled }).length).toBeGreaterThan(0);
     });
 
-    it('counts a plain change request as asking', () => {
-        for (const asked of ['make the button blue', 'change the title to Hello', 'add a dark mode', 'fix the score', 'make the text bigger', 'I want a landing page', 'please make it bigger'])
-            expect(asksForAPage(asked)).toBe(true);
-        for (const other of ['write this down', 'I want to know what is on it', 'how do you fix that?']) expect(asksForAPage(other)).toBe(false);
-    });
-
     it('reads Arabic letter forms as the same, and a yes to what was just asked', () => {
         expect(inTheirWords({ text: 'أتصل بأمي' }, [{ sender: 'person', message: 'ذكرني اتصل بامي' }])).toBe(true);
         const offer = [
@@ -401,32 +388,7 @@ describe('the fourth read', () => {
     });
 });
 
-describe('the fifth read notes', () => {
-    it('counts the ways a page change is said', () => {
-        for (const asked of [
-            "it's broken, fix it",
-            'hey can you make the button blue',
-            'looks good but change the title',
-            'turn the button blue',
-            'put the score on top',
-            'the button should be blue',
-            "let's add sound",
-            'خلي الزر ازرق',
-            'Want me to make the button blue?',
-        ])
-            expect(asksForAPage(asked), asked).toBe(true);
-        for (const other of ['make sure you remember', 'you should be careful', 'thanks, that is all', 'how is it going']) expect(asksForAPage(other), other).toBe(false);
-    });
-
-    it('takes a yes to an offered change as asking', () => {
-        const talk = [
-            { sender: 'person' as const, message: 'it looks dull' },
-            { sender: 'bot' as const, message: 'Shall I change the colours?' },
-            { sender: 'person' as const, message: 'yes' },
-        ];
-        expect(asksForAPage(offered(talk))).toBe(true);
-    });
-
+describe('file names, encodings and comparisons', () => {
     it('reads file names and order numbers as words, and a number host with a path as an address', () => {
         for (const harmless of ['Node.js/Express', 'order 12345678?']) expect(addressesIn({ ids: harmless }), harmless).toEqual([]);
         expect(addressesIn({ ids: '1572395042/d/n' }).length).toBeGreaterThan(0);
@@ -445,22 +407,7 @@ describe('the fifth read notes', () => {
     });
 });
 
-describe('the sixth read notes', () => {
-    it('finds the thing to be made past a comma', () => {
-        for (const asked of [
-            'build me a quick, simple calculator',
-            'create a nice, simple game',
-            'design a clean, modern page',
-            'I want a small, colourful quiz',
-            'draw a red, blue and green chart',
-            'can you create something fun so I have a game',
-            'ممكن تسوي لي لعبة',
-            'وغير اللون',
-        ])
-            expect(asksForAPage(asked), asked).toBe(true);
-        for (const other of ['this should be fine', 'use it', 'داخلي', 'الملف صغير جدا', 'هذا كتابي المفضل']) expect(asksForAPage(other), other).toBe(false);
-    });
-
+describe('numbers that are not addresses, and numbered entities', () => {
     it('reads a number with a year or a part behind it as a number', () => {
         for (const harmless of ['invoice 12345678/2026', '20261223/2', 'see 12345678/2026.']) expect(addressesIn({ ids: harmless }), harmless).toEqual([]);
         for (const address of ['1572395042/d/n', '1572395042/96512345678', '1572395042/2026.data']) expect(addressesIn({ ids: address }).length, address).toBeGreaterThan(0);
@@ -473,43 +420,16 @@ describe('the sixth read notes', () => {
     });
 });
 
-describe('the seventh read notes', () => {
-    it('reads Arabic verbs with vowel marks and other first letters', () => {
-        for (const asked of ['ممكن تُضيف زر', 'ممكن أضيف زر', 'لازم يضيف زر', 'تُصمم لي صفحة']) expect(asksForAPage(asked), asked).toBe(true);
-        for (const other of ['داخلي', 'صغير', 'كتابي']) expect(asksForAPage(other), other).toBe(false);
-    });
-
-    it('takes "should be" with more words behind it as a change', () => {
-        for (const asked of ['the button should be right aligned', 'the title should be good morning', 'it should be done in blue']) expect(asksForAPage(asked), asked).toBe(true);
-        for (const other of ['this should be fine', 'what is on my page, do I need to pay']) expect(asksForAPage(other), other).toBe(false);
-    });
-
+describe('a number with a port or written in hex', () => {
     it('lets only a plain number have a year behind it', () => {
         for (const address of ['0x5dba1f22/1234', '1572395042:80/1234']) expect(addressesIn({ ids: address }).length, address).toBeGreaterThan(0);
         expect(addressesIn({ ids: 'invoice 12345678/2026' })).toEqual([]);
     });
 });
 
-describe('the eighth read notes', () => {
-    it('leaves "should be fine" with a closing word, and keeps "please do create"', () => {
-        for (const other of ['this should be ok for now', 'it should be fine now', 'that should be enough for today', 'do I want that page']) expect(asksForAPage(other), other).toBe(false);
-        for (const asked of ['please do create a page', 'do make me a page']) expect(asksForAPage(asked), asked).toBe(true);
-    });
-
-    it('tells Arabic verbs from words that look like them', () => {
-        for (const asked of ['ممكن تعمل صفحة', 'ممكن أعمل صفحة', 'أكتب لي قصة']) expect(asksForAPage(asked), asked).toBe(true);
-        for (const other of ['لغير ذلك', 'هذا لابني الصغير', 'الصفحة لا تعمل الان', 'هل يعمل الموقع']) expect(asksForAPage(other), other).toBe(false);
-    });
-
+describe('a small number with a ratio', () => {
     it('does not read a small number with a ratio as an address', () => {
         expect(addressesIn({ ids: '12345678:30/2' })).toEqual([]);
         expect(addressesIn({ ids: '1572395042:80/1234' }).length).toBeGreaterThan(0);
-    });
-});
-
-describe('the ninth read notes', () => {
-    it('counts "تعمل" only when something is asked for', () => {
-        for (const asked of ['ممكن تعمل صفحة', 'ممكن أعمل صفحة', 'تقدر تعمل صفحة', 'أكتب لي قصة', 'ممكن تكتب لي', 'تعمل لي صفحة']) expect(asksForAPage(asked), asked).toBe(true);
-        for (const other of ['هل تعمل الصفحة الآن؟', 'كيف تعمل الصفحة', 'أنا أعمل في شركة', 'الصفحة لا تعمل الان']) expect(asksForAPage(other), other).toBe(false);
     });
 });

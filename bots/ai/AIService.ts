@@ -188,7 +188,7 @@ import { CANCEL_JOB_TOOL, COMPUTER_JOBS_TOOL, JOB_FIRST_TOOL, PAUSE_JOB_TOOL, RE
 import { acceptedOfferArgs, askBeforeNewJob, blockedComputerCall, computerRequest, NEW_JOB_ASK_NOTE, NEW_JOB_CARD_NOTE, newJobAskSaid, settleCarryOn, READ_ONLY_NOTE, unavailableForRequest, type ComputerRequest } from './ComputerRequest';
 import { asksToTryAgain, offersTryAgain, tryAgainNote, type RetryJob } from './ComputerTryAgain';
 import { NO_COMPUTER_NOTE, computerJobsNote, type ComputerJobsNow } from './ComputerJobsNow';
-import { AFTER_LOOK_ADDRESS_NOTE, AFTER_LOOK_ALSO_RUNS, AFTER_LOOK_KEEPS_WORDS, AFTER_LOOK_LATER_NOTE, AFTER_LOOK_NOTE, AFTER_LOOK_PAGE_NOTE, AFTER_LOOK_REACHES, AFTER_LOOK_WEB_NOTE, AFTER_LOOK_WORDS_NOTE, MEDIA_SEND_TOOLS, COMPUTER_LOOK_TOOL, LOOK_FAILED_NOTE, NEARBY_COMPUTER_NOTE, addressesIn, askAfterLook, asksForAPage, computerLookAsk, computerLookDefinition, formatComputerLook, inTheirWords, madeByIt, offered, theirNewestWords, typedByPerson } from './ComputerLook';
+import { AFTER_LOOK_ADDRESS_NOTE, AFTER_LOOK_ALSO_RUNS, AFTER_LOOK_KEEPS_WORDS, AFTER_LOOK_LATER_NOTE, AFTER_LOOK_NOTE, AFTER_LOOK_PAGE_NOTE, AFTER_LOOK_REACHES, AFTER_LOOK_WEB_NOTE, AFTER_LOOK_WORDS_NOTE, MEDIA_SEND_TOOLS, COMPUTER_LOOK_TOOL, LOOK_FAILED_NOTE, NEARBY_COMPUTER_NOTE, addressesIn, askAfterLook, computerLookAsk, computerLookDefinition, formatComputerLook, inTheirWords, madeByIt, theirNewestWords, typedByPerson } from './ComputerLook';
 import { COMPUTER_TOOL, ConfirmationQueue, computerToolDefinitions, computerToolsNote, forgetSettledStarts, isComputerTool, reviewAppSteps, runComputerTool, withReviewNote, type AppStepReview } from './ComputerTools';
 import { pretendRunnerOn, runPretendJob } from './ComputerPretendRunner';
 import { OFFER_FILE_TOOL, offerFileToolDefinition, runOfferFileTool } from './ComputerFileJob';
@@ -6215,8 +6215,9 @@ ${toolsOffClosing()}`;
                 const fine = !url || !!botClient?.holdsFile?.(url) || !!look.shown?.some((tool) => madeByIt(url, tool)) || typedByPerson(url, history);
                 return fine ? undefined : AFTER_LOOK_ADDRESS_NOTE;
             }
-            // A change also has to be one only they can see: checked against the page itself where it is made
-            if (name === MAKE_ARTIFACT_TOOL || name === CHANGE_ARTIFACT_TOOL) return computerTurn?.requestedArtifact || asksForAPage(theirNewestWords(history)) || asksForAPage(offered(history)) ? undefined : AFTER_LOOK_PAGE_NOTE;
+            // Whether they asked for a page is the model's to judge, in any language; after a message they typed themselves. A change also has to be one only they
+            // can see: checked against the page itself where it is made
+            if (name === MAKE_ARTIFACT_TOOL || name === CHANGE_ARTIFACT_TOOL) return theirNewestWords(history) ? undefined : AFTER_LOOK_PAGE_NOTE;
             if (name === TELL_JOB_TOOL) return theirNewestWords(history) ? undefined : AFTER_LOOK_LATER_NOTE;
             const reaches = isInstantTool(name) || AFTER_LOOK_REACHES.includes(name);
             if (reaches && this.namesUntyped(args(), botId, playerId, true)) return AFTER_LOOK_ADDRESS_NOTE;
