@@ -14,8 +14,10 @@
     import { resetAllStatusStoreExcept } from "../../Rules/StatusRules/statusChangerFunctions";
     import type { RequestedStatus } from "../../Rules/StatusRules/statusRules";
     import { requestedScreenSharingState } from "../../Stores/ScreenSharingStore";
+    import { liveBroadcastersStore } from "../../Stores/LiveBroadcastersStore";
     import { srcObject } from "../Video/utils";
     import WaveBars from "./WaveBars.svelte";
+    import AlreadyLiveCard from "./AlreadyLiveCard.svelte";
     import { startLiveBroadcast } from "./live";
     import { reachName } from "./reach";
     import {
@@ -186,6 +188,11 @@
     {/if}
 </p>
 
+<!-- Someone is live already: named before you choose to go live as well. -->
+{#if $liveBroadcastersStore.length > 0}
+    <AlreadyLiveCard people={$liveBroadcastersStore} />
+{/if}
+
 <button
     type="button"
     class="u-cta rounded-full w-full py-3.5 text-base font-bold flex items-center justify-center gap-2"
@@ -194,5 +201,5 @@
     data-testid="broadcast-go-live"
 >
     <IconSpeakerPhone font-size="18" aria-hidden="true" />
-    {$LL.broadcast.live.go()}
+    {$liveBroadcastersStore.length > 0 ? $LL.broadcast.live.goToo() : $LL.broadcast.live.go()}
 </button>

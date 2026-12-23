@@ -3,6 +3,8 @@
     import { userActivationManager } from "../../../Stores/UserActivationStore";
     import type { VideoBox } from "../../../Space/Space";
     import { silencedVoiceBotsStore, voiceBotSpaceUserIdsStore } from "../../../Chat/Bots/VoiceBots";
+    import { liveBroadcastersStore, nearbyTalkVolumeStore } from "../../../Stores/LiveBroadcastersStore";
+    import { playedVolume } from "../../Broadcast/nearbyTalk";
     import AudioStream from "./AudioStream.svelte";
 
     export let videoBox: VideoBox;
@@ -15,16 +17,21 @@
             ? $streamable.spaceUserId
             : undefined;
     $: silenced = botSpaceUserId !== undefined && $silencedVoiceBotsStore.has(botSpaceUserId);
+
+    // While someone broadcasts, nearby talk plays quieter; the slider on their tile keeps what was chosen there.
+    $: volume = $streamable
+        ? playedVolume(videoBox, $streamable.volume, liveBroadcastersStore, nearbyTalkVolumeStore)
+        : undefined;
 </script>
 
 {#if $streamable && ($streamable?.media.type === "webrtc" || $streamable?.media.type === "livekit") && !$streamable.muteAudio && !silenced}
     {#await userActivationManager.waitForUserActivation()}
         <!-- waiting for user activation -->
     {:then value}
-        {#if $streamable.media.streamStore}
+        {#if $streamable.media.streamStore && volume}
             <AudioStream
                 streamStore={$streamable.media.streamStore}
-                volume={$streamable.volume}
+                {volume}
                 outputDeviceId={$speakerSelectedStore}
                 isBlocked={$streamable.media.isBlocked}
                 voiceBotSpaceUserId={botSpaceUserId}
