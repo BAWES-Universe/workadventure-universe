@@ -8,6 +8,7 @@ import { ArtifactsError, artifactsService, CHANGE_SCOPES, OPEN_SCOPES } from "..
 import type { ArtifactPayRequest, ArtifactViewer } from "../services/ArtifactsService";
 import { socketManager } from "../services/SocketManager";
 import { isBubbleSpaceName } from "../services/SpaceJoinPolicy";
+import { proxySeenAddress } from "../services/ProxySeenAddress";
 import { BaseHttpController } from "./BaseHttpController";
 
 const debug = Debug("pusher:requests");
@@ -86,10 +87,13 @@ const AiBody = z
                 runsOn: z.string().min(1).max(100),
                 usesPerDay: z.number().int().min(1),
                 usesPerVisitor: z.number().int().min(1),
+                triesPerVisitor: z.number().int().min(1),
+                answerTokens: z.number().int().min(256).max(1_000_000).nullable().optional(),
             })
             .strict()
             .optional(),
         stop: z.boolean().optional(),
+        toldMakersServer: z.boolean().optional(),
     })
     .strict()
     .refine((body) => [body.inputs, body.approve, body.stop].filter(Boolean).length <= 1);
@@ -450,7 +454,7 @@ export class ArtifactController extends BaseHttpController {
                 if (!body.success) throw new ArtifactsError("invalid_request", 400);
                 const { chat, ...request } = body.data;
                 // The address is only for counting a guest's uses (Orbit keeps a keyed hash of it, never the address)
-                return artifactsService.ai(id, request, viewer(chat), req.ip);
+                return artifactsService.ai(id, request, viewer(chat), proxySeenAddress(req));
             });
         });
     }

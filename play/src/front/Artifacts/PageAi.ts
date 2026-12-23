@@ -20,10 +20,11 @@ const PLAIN_ID = /^[A-Za-z0-9_-]{1,64}$/;
 export type PageAiView = Pick<ArtifactAi, "owner"> & {
     state: "none" | "waiting" | "on" | "stopped";
     usedUp: boolean;
+    makerOut: boolean;
     makersServer: boolean;
 };
 
-export const NO_PAGE_AI: PageAiView = { state: "none", usedUp: false, makersServer: false };
+export const NO_PAGE_AI: PageAiView = { state: "none", usedUp: false, makerOut: false, makersServer: false };
 
 export type PageAiOwnerOutcome = "ok" | "changed" | "failed";
 
@@ -40,7 +41,7 @@ export interface PageAi {
     onMessage: (event: MessageEvent) => void;
     /** Reads where the job stands (when the window opens a page, and again after a use). */
     load: () => Promise<PageAiView>;
-    /** The owner's yes to the job they were shown (`hash`), with what it runs on and their two numbers. */
+    /** The owner's yes to the job they were shown (`hash`), with what it runs on and their numbers. */
     approve: (approval: NonNullable<ArtifactAiRequest["approve"]>) => Promise<PageAiOwnerOutcome>;
     stop: () => Promise<PageAiOwnerOutcome>;
     destroy: () => void;
@@ -49,6 +50,7 @@ export interface PageAi {
 const viewOf = (answer: ArtifactAi): PageAiView => ({
     state: answer.state === "waiting" || answer.state === "on" || answer.state === "stopped" ? answer.state : "none",
     usedUp: answer.usedUp === true,
+    makerOut: answer.makerOut === true,
     makersServer: answer.makersServer === true,
     ...(answer.owner ? { owner: answer.owner } : {}),
 });
@@ -75,6 +77,7 @@ export function pageAi(options: PageAiOptions): PageAi {
     let running: Promise<void> | undefined;
     // Only the answer to the newest look is kept
     let looks = 0;
+    let looked: Promise<PageAiView> | undefined;
 
     const show = (next: PageAiView) => {
         current = next;
@@ -95,7 +98,12 @@ export function pageAi(options: PageAiOptions): PageAi {
 
     const useOnce = async (inputs: Record<string, string | number>, tell: (status: string, text?: string) => void) => {
         try {
-            const used = await ask(options.artifactId, options.chat(), { inputs });
+            // The line they were shown goes with what they typed
+            await (looked ?? (looked = load()));
+            const used = await ask(options.artifactId, options.chat(), {
+                inputs,
+                toldMakersServer: current.makersServer,
+            });
             if (used.status === "ok" && typeof used.text === "string") tell("ok", used.text);
             else tell(used.status === "used_up" || used.status === "off" ? used.status : "failed");
         } catch (error) {
@@ -167,7 +175,7 @@ export function pageAi(options: PageAiOptions): PageAi {
     return {
         view: { subscribe: view.subscribe },
         onMessage,
-        load,
+        load: () => (looked = load()),
         approve: (approval) => change({ approve: approval }),
         stop: () => change({ stop: true }),
         destroy: () => {

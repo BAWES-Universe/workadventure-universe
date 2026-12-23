@@ -15,6 +15,7 @@
         type ArtifactOpenScope,
         type ArtifactVersionInfo,
         type OpenedArtifact,
+        type ArtifactAiApproval,
     } from "../../Artifacts/ArtifactApi";
     import { artifactBadge } from "../../Artifacts/artifactBadge";
     import { pagePayments } from "../../Artifacts/PagePayments";
@@ -332,7 +333,7 @@
         downloadOpen = false;
         aiSheet = publishing ? { publish: publishing } : {};
     }
-    function allowAi(approval: { hash: string; runsOn: string; usesPerDay: number; usesPerVisitor: number }) {
+    function allowAi(approval: ArtifactAiApproval) {
         const then = aiSheet?.publish;
         aiSaving = true;
         aiFailure = undefined;
@@ -1061,6 +1062,8 @@
                 publishing = false;
                 if (!opened) return;
                 publishedChoices++;
+                // What visitors get of the page's AI changes with what is published
+                if ($aiView.state !== "none") void ai.load();
                 opened = {
                     ...opened,
                     artifact: {
@@ -1792,7 +1795,9 @@
                     {$aiView.state !== "on"
                         ? $LL.chat.artifacts.aiOff()
                         : $aiView.usedUp
-                        ? $LL.chat.artifacts.aiUsedUp()
+                        ? $aiView.makerOut
+                            ? $LL.chat.artifacts.aiUsedUpForNow()
+                            : $LL.chat.artifacts.aiUsedUp()
                         : $aiView.makersServer
                         ? $LL.chat.artifacts.aiLineOwnServer()
                         : $LL.chat.artifacts.aiLine()}
@@ -1803,9 +1808,15 @@
                     <span class="ai-owner-text"
                         ><b dir="auto">{title}</b><small
                             >{aiOwner.state === "waiting"
-                                ? $LL.chat.artifacts.aiWaiting()
+                                ? aiOwner.liveStillRuns
+                                    ? $LL.chat.artifacts.aiKeepsRunning()
+                                    : $LL.chat.artifacts.aiWaiting()
                                 : aiOwner.state === "stopped"
                                 ? $LL.chat.artifacts.aiStoppedOwner()
+                                : aiOwner.waitsForPublish
+                                ? $LL.chat.artifacts.aiWaitsForPublish()
+                                : aiOwner.universeLeft === 0
+                                ? $LL.chat.artifacts.aiMakerOut()
                                 : aiFinished
                                 ? $LL.chat.artifacts.aiFinished()
                                 : $LL.chat.artifacts.aiUsedToday({
@@ -1824,7 +1835,7 @@
                                 ? $LL.chat.artifacts.aiReview()
                                 : $LL.chat.artifacts.aiChange()}</button
                         >
-                        {#if aiOwner.state === "on"}
+                        {#if aiOwner.state === "on" || aiOwner.liveStillRuns}
                             <button type="button" class="quiet danger" on:click={stopAi} data-testid="artifactAiStop"
                                 >{$LL.chat.artifacts.aiStop()}</button
                             >

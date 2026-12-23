@@ -48,12 +48,23 @@ describe("a page's AI job in the window (item 45)", () => {
         const { ai, ask } = host((request) => (request.inputs ? { status: "ok", text: "A story" } : { state: "on" }));
         ai.onMessage(message(use("r1", { name: "Maya", age: 5 })));
         await settle();
-        expect(ask.mock.calls[0][2]).toEqual({ inputs: { name: "Maya", age: 5 } });
+        // Where it stands is read first, so the line shown goes with what was typed
+        expect(ask.mock.calls[1][2]).toEqual({ inputs: { name: "Maya", age: 5 }, toldMakersServer: false });
         expect(said()).toEqual([
             { universe: "ai-result", status: "ok", request: "r1", session: "s1", text: "A story" },
         ]);
-        expect(ask).toHaveBeenCalledTimes(2);
+        expect(ask).toHaveBeenCalledTimes(3);
         expect(get(ai.view).state).toBe("on");
+    });
+
+    it("says which line the person was shown, when it is the maker's own server", async () => {
+        const { ai, ask } = host((request) =>
+            request.inputs ? { status: "ok", text: "A story" } : { state: "on", makersServer: true }
+        );
+        await ai.load();
+        ai.onMessage(message(use("r1", { name: "Maya" })));
+        await settle();
+        expect(ask.mock.calls[1][2]).toEqual({ inputs: { name: "Maya" }, toldMakersServer: true });
     });
 
     it("says used up, off or failed, never a half answer", async () => {
@@ -85,7 +96,9 @@ describe("a page's AI job in the window (item 45)", () => {
         ai.onMessage(message(use("r1", { name: "Maya" })));
         ai.onMessage(message(use("r2", { name: "Sami" })));
         expect(said()).toEqual([{ universe: "ai-result", status: "busy", request: "r2", session: "s1" }]);
-        expect(ask).toHaveBeenCalledTimes(1);
+        await settle();
+        // The look at where it stands, and the one use
+        expect(ask).toHaveBeenCalledTimes(2);
         finish({ status: "ok", text: "A story" });
         await settle();
         expect(said()[1]).toMatchObject({ status: "ok", request: "r1" });
@@ -112,11 +125,18 @@ describe("a page's AI job in the window (item 45)", () => {
             runsOn: "universe-ai",
             usesPerDay: 20,
             usesPerVisitor: 2,
+            triesPerVisitor: 4,
+            answerTokens: null,
+            answerMax: 32000,
             usedToday: 0,
             keys: [],
+            universeLeft: null,
+            universeResetsAt: null,
+            liveStillRuns: false,
+            waitsForPublish: false,
         };
         const { ai, ask } = host(() => ({ state: "on", owner }));
-        const approval = { hash: "h", runsOn: "universe-ai", usesPerDay: 20, usesPerVisitor: 2 };
+        const approval = { hash: "h", runsOn: "universe-ai", usesPerDay: 20, usesPerVisitor: 2, triesPerVisitor: 4 };
         expect(await ai.approve(approval)).toBe("ok");
         expect(get(ai.view).owner).toEqual(owner);
         expect(await ai.stop()).toBe("ok");
@@ -129,6 +149,6 @@ describe("a page's AI job in the window (item 45)", () => {
         const { ai, ask } = host(() => ({ state: "on" }));
         ask.mockRejectedValue(new Error("not found"));
         vi.spyOn(console, "warn").mockImplementation(() => undefined);
-        expect(await ai.load()).toEqual({ state: "none", usedUp: false, makersServer: false });
+        expect(await ai.load()).toEqual({ state: "none", usedUp: false, makerOut: false, makersServer: false });
     });
 });

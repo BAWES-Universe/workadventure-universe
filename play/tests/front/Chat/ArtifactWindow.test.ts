@@ -39,7 +39,7 @@ const nearby = vi.hoisted(() => ({ nearbyPeopleNames: vi.fn() }));
 vi.mock("../../../src/front/Artifacts/nearbyPeople", () => nearby);
 // Every text is the key it comes from, so the test reads the parts by their test ids.
 vi.mock("../../../src/i18n/i18n-svelte", () => {
-    const deep = (): unknown => new Proxy(() => "", { get: () => deep() });
+    const deep = (key = ""): unknown => new Proxy(() => key, { get: (_, name) => deep(String(name)) });
     return { default: readable(deep()), locale: readable("en") };
 });
 
@@ -163,6 +163,22 @@ describe("the artifact window", () => {
             await tick();
             expect(byTestId("artifactAiSheet")).toBeNull();
             expect(api.publishArtifact).toHaveBeenCalledTimes(1);
+        });
+
+        it("keeps Stop AI while the job allowed before still runs, and says so", async () => {
+            const owner = { ...ownerView("waiting"), liveStillRuns: true };
+            looks({ state: "on", usedUp: false, makersServer: false, owner });
+            api.fetchArtifact.mockResolvedValue(opened(3));
+            mountWindow();
+            await vi.waitFor(() => expect(byTestId("artifactAiStop")).not.toBeNull());
+            expect(byTestId("artifactAiOwner")?.textContent).toContain("aiKeepsRunning");
+        });
+
+        it("tells a visitor the line for the maker's own usage, not the one for tomorrow, when the maker's own usage is used up", async () => {
+            looks({ state: "on", usedUp: true, makerOut: true, makersServer: false });
+            api.fetchArtifact.mockResolvedValue(opened(3, 3, "app", false));
+            mountWindow();
+            await vi.waitFor(() => expect(byTestId("artifactAiLine")?.textContent).toContain("aiUsedUpForNow"));
         });
 
         it("says when today's uses are finished, and Stop AI is the owner's one tap", async () => {

@@ -72,6 +72,29 @@ describe("ArtifactsService", () => {
         await expect(service.ai(ID, { stop: true }, viewer)).rejects.toEqual(new ArtifactsError("changed", 409));
     });
 
+    it("takes an owner's view whose key has no model of its own (Orbit sends null)", async () => {
+        const owner = {
+            job: { instruction: "Write", sends: [{ name: "name", label: "Name" }], returns: "A story", hash: "h" },
+            state: "on",
+            runsOn: "k1",
+            usesPerDay: 5,
+            usesPerVisitor: 2,
+            triesPerVisitor: 4,
+            answerTokens: null,
+            answerMax: 32000,
+            usedToday: 0,
+            keys: [{ id: "k1", name: "My key", model: null, working: false, answerMax: 32000 }],
+            universeLeft: null,
+            universeResetsAt: null,
+            liveStillRuns: false,
+            waitsForPublish: false,
+        };
+        const answer = { state: "on", usedUp: true, makerOut: true, makersServer: false, owner };
+        const http = { put: vi.fn(), post: vi.fn().mockResolvedValue({ data: answer }) };
+        const service = new ArtifactsService("http://orbit", "token", http);
+        expect(await service.ai(ID, {}, viewer)).toEqual(answer);
+    });
+
     it("is unavailable without an admin", async () => {
         const http = { put: vi.fn(), post: vi.fn() };
         const service = new ArtifactsService(undefined, undefined, http);

@@ -222,8 +222,16 @@ interface HttpClient {
 /** What the window asks about a page's AI job: nothing more for where it stands, `inputs` for one use, `approve` or `stop` for its owner. */
 export interface ArtifactAiRequest {
     inputs?: Record<string, string | number>;
-    approve?: { hash: string; runsOn: string; usesPerDay: number; usesPerVisitor: number };
+    approve?: {
+        hash: string;
+        runsOn: string;
+        usesPerDay: number;
+        usesPerVisitor: number;
+        triesPerVisitor: number;
+        answerTokens?: number | null;
+    };
     stop?: boolean;
+    toldMakersServer?: boolean;
 }
 
 const AiAnswer = z.object({
@@ -233,6 +241,7 @@ const AiAnswer = z.object({
     // Where the job stands: none, waiting, on or stopped
     state: z.string().optional(),
     usedUp: z.boolean().optional(),
+    makerOut: z.boolean().optional(),
     makersServer: z.boolean().optional(),
     owner: z
         .object({
@@ -246,8 +255,24 @@ const AiAnswer = z.object({
             runsOn: z.string().nullable(),
             usesPerDay: z.number().nullable(),
             usesPerVisitor: z.number().nullable(),
+            triesPerVisitor: z.number().nullable(),
+            answerTokens: z.number().nullable(),
+            answerMax: z.number(),
             usedToday: z.number(),
-            keys: z.array(z.object({ id: z.string(), name: z.string(), model: z.string(), working: z.boolean() })),
+            keys: z.array(
+                z.object({
+                    id: z.string(),
+                    name: z.string(),
+                    // A key can be saved with no model of its own
+                    model: z.string().nullable(),
+                    working: z.boolean(),
+                    answerMax: z.number(),
+                })
+            ),
+            universeLeft: z.number().nullable(),
+            universeResetsAt: z.string().nullable(),
+            liveStillRuns: z.boolean(),
+            waitsForPublish: z.boolean(),
         })
         .optional(),
 });

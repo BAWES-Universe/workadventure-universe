@@ -17,6 +17,8 @@ describe('give_page_ai_job', () => {
         expect(description).toContain('universe: "use-ai"');
         expect(description).toContain('"ai-result"');
         expect(description).toContain('never pick or suggest those numbers');
+        // Orbit takes no two fields under one label: the Brick is told before it writes them
+        expect(description).toContain('every label different');
     });
 
     it('sends the job for the person it belongs to, and says it waits for their yes', async () => {

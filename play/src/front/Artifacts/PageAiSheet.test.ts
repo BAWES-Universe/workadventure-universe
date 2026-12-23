@@ -19,8 +19,15 @@ const owner: ArtifactAiOwner = {
     runsOn: null,
     usesPerDay: null,
     usesPerVisitor: null,
+    triesPerVisitor: null,
+    answerTokens: null,
+    answerMax: 32000,
     usedToday: 0,
     keys: [],
+    universeLeft: null,
+    universeResetsAt: null,
+    liveStillRuns: false,
+    waitsForPublish: false,
 };
 
 let sheet: PageAiSheet | undefined;
@@ -52,7 +59,7 @@ describe('"AI in this page" (item 45)', () => {
         sheet = undefined;
     });
 
-    it("shows the one job, preselects Universe AI and fills in no number: both must be typed before the yes", async () => {
+    it("shows the one job, preselects Universe AI and fills in no number: each must be typed before the yes", async () => {
         const events = open();
         expect(document.body.textContent).toContain("Write a short bedtime story.");
         expect(document.body.textContent).toContain("Name, loves");
@@ -64,9 +71,27 @@ describe('"AI in this page" (item 45)', () => {
         await type("artifactAiPerVisitor", "0");
         expect(byId("artifactAiAllow").disabled).toBe(true);
         await type("artifactAiPerVisitor", "3");
+        // How often one visitor may try, failed tries included, is theirs to choose too
+        expect(byId("artifactAiAllow").disabled).toBe(true);
+        await type("artifactAiTries", "6");
+        // The answer length shows what applies until they choose one
+        expect(byId<HTMLInputElement>("artifactAiLength").placeholder).toBe("32000");
+        await type("artifactAiLength", "100");
+        expect(byId("artifactAiAllow").disabled).toBe(true);
+        await type("artifactAiLength", "");
         byId("artifactAiAllow").click();
+        await type("artifactAiLength", "700");
+        byId("artifactAiAllow").click();
+        const allowed = {
+            hash: owner.job.hash,
+            runsOn: "universe-ai",
+            usesPerDay: 20,
+            usesPerVisitor: 3,
+            triesPerVisitor: 6,
+        };
         expect(events).toEqual([
-            ["allow", { hash: owner.job.hash, runsOn: "universe-ai", usesPerDay: 20, usesPerVisitor: 3 }],
+            ["allow", { ...allowed, answerTokens: null }],
+            ["allow", { ...allowed, answerTokens: 700 }],
         ]);
         expect(byId("artifactAiWithout")).toBeNull();
     });
@@ -79,11 +104,18 @@ describe('"AI in this page" (item 45)', () => {
                 runsOn: "k1",
                 usesPerDay: 9,
                 usesPerVisitor: 1,
-                keys: [{ id: "k1", name: "My key", model: "small", working: false }],
+                triesPerVisitor: 2,
+                keys: [
+                    { id: "k1", name: "My key", model: "small", working: false, answerMax: 8000 },
+                    { id: "k2", name: "Bare key", model: null, working: false, answerMax: 8000 },
+                ],
             },
         });
         expect(byId<HTMLInputElement>("artifactAiKey").checked).toBe(true);
         expect(document.body.textContent).toContain("My key · small");
+        expect(document.body.textContent).toContain("Bare key");
+        expect(document.body.textContent).not.toContain("null");
+        expect(byId<HTMLInputElement>("artifactAiLength").placeholder).toBe("8000");
         expect(document.body.textContent).toContain("Not working right now");
         expect(byId<HTMLInputElement>("artifactAiPerDay").value).toBe("9");
         byId("artifactAiWithout").click();

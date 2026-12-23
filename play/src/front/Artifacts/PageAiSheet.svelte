@@ -1,12 +1,12 @@
 <script lang="ts">
     import { createEventDispatcher, onDestroy, onMount } from "svelte";
     import LL from "../../i18n/i18n-svelte";
-    import type { ArtifactAiOwner } from "./ArtifactApi";
+    import type { ArtifactAiApproval, ArtifactAiOwner } from "./ArtifactApi";
     import { IconCheck, IconChevronLeft, IconLoader } from "@wa-icons";
 
     /**
      * "AI in this page" (item 45): the owner reads the one job, picks what it runs on, types how many uses a day, and says yes.
-     * No number is filled in for them: both are theirs to choose.
+     * No number is filled in for them: they are theirs to choose. The answer length follows the reply limit until they set one.
      */
     export let owner: ArtifactAiOwner;
     /** Opened by Publish: a second button publishes the page and leaves the AI waiting. */
@@ -16,7 +16,7 @@
 
     const UNIVERSE = "universe-ai";
     const dispatch = createEventDispatcher<{
-        allow: { hash: string; runsOn: string; usesPerDay: number; usesPerVisitor: number };
+        allow: ArtifactAiApproval;
         without: undefined;
         close: undefined;
     }>();
@@ -25,6 +25,8 @@
     let runsOn = chosen && owner.keys.some((key) => key.id === chosen) ? chosen : UNIVERSE;
     let perDay = owner.usesPerDay === null ? "" : String(owner.usesPerDay);
     let perVisitor = owner.usesPerVisitor === null ? "" : String(owner.usesPerVisitor);
+    let tries = owner.triesPerVisitor === null ? "" : String(owner.triesPerVisitor);
+    let length = owner.answerTokens === null ? "" : String(owner.answerTokens);
 
     const countOf = (text: string): number | undefined => {
         const number = /^[1-9][0-9]{0,8}$/.test(text.trim()) ? Number(text.trim()) : undefined;
@@ -32,11 +34,33 @@
     };
     $: usesPerDay = countOf(perDay);
     $: usesPerVisitor = countOf(perVisitor);
-    $: ready = usesPerDay !== undefined && usesPerVisitor !== undefined && !saving;
+    $: triesPerVisitor = countOf(tries);
+    /** Null: empty, so it follows the reply limit of what it runs on. Undefined: not a length it takes. */
+    const lengthOf = (text: string): number | null | undefined => {
+        if (text.trim() === "") return null;
+        const number = countOf(text);
+        return number !== undefined && number >= 256 && number <= 1_000_000 ? number : undefined;
+    };
+    $: answerTokens = lengthOf(length);
+    $: answerMax = owner.keys.find((key) => key.id === runsOn)?.answerMax ?? owner.answerMax;
+    $: ready =
+        usesPerDay !== undefined &&
+        usesPerVisitor !== undefined &&
+        triesPerVisitor !== undefined &&
+        answerTokens !== undefined &&
+        !saving;
 
     function allow() {
-        if (usesPerDay === undefined || usesPerVisitor === undefined || saving) return;
-        dispatch("allow", { hash: owner.job.hash, runsOn, usesPerDay, usesPerVisitor });
+        if (usesPerDay === undefined || usesPerVisitor === undefined || triesPerVisitor === undefined) return;
+        if (answerTokens === undefined || saving) return;
+        dispatch("allow", {
+            hash: owner.job.hash,
+            runsOn,
+            usesPerDay,
+            usesPerVisitor,
+            triesPerVisitor,
+            answerTokens,
+        });
     }
 
     let screen: HTMLElement;
@@ -124,7 +148,11 @@
                 >
                 <span class="ai-text"
                     ><b>{$LL.chat.artifacts.aiOwnKey()}</b><small
-                        ><bdi>{$LL.chat.artifacts.aiKeyNamed({ name: key.name, model: key.model })}</bdi></small
+                        ><bdi
+                            >{key.model
+                                ? $LL.chat.artifacts.aiKeyNamed({ name: key.name, model: key.model })
+                                : key.name}</bdi
+                        ></small
                     >{#if !key.working}<small class="ai-warn">{$LL.chat.artifacts.aiKeyDown()}</small>{/if}</span
                 >
             </label>
@@ -161,6 +189,32 @@
                 placeholder={$LL.chat.artifacts.aiYouChoose()}
                 bind:value={perVisitor}
                 data-testid="artifactAiPerVisitor"
+            />
+        </label>
+        <label class="ai-number">
+            <span>{$LL.chat.artifacts.aiTries()}<small>{$LL.chat.artifacts.aiTriesHint()}</small></span>
+            <input
+                type="text"
+                inputmode="numeric"
+                maxlength="9"
+                placeholder={$LL.chat.artifacts.aiYouChoose()}
+                bind:value={tries}
+                data-testid="artifactAiTries"
+            />
+        </label>
+    </fieldset>
+
+    <fieldset class="ai-card">
+        <legend class="ai-cap">{$LL.chat.artifacts.aiAnswerLength()}</legend>
+        <label class="ai-number">
+            <span><small>{$LL.chat.artifacts.aiAnswerHint()}</small></span>
+            <input
+                type="text"
+                inputmode="numeric"
+                maxlength="7"
+                placeholder={String(answerMax)}
+                bind:value={length}
+                data-testid="artifactAiLength"
             />
         </label>
     </fieldset>
@@ -335,7 +389,18 @@
         padding: 4px 0;
         font-size: 14px;
     }
+    .ai-number span {
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+    }
+    .ai-number small {
+        font-size: 12px;
+        line-height: 1.4;
+        color: rgba(255, 255, 255, 0.6);
+    }
     .ai-number input {
+        flex: none;
         width: 130px;
         min-height: 40px;
         margin: 0;
