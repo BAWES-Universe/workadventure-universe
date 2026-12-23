@@ -166,7 +166,7 @@
     {/if}
     {#if pinState === "failed"}
         <small role="alert">{words.saveFailed}</small>
-    {:else if pinState === "saved"}
+    {:else if pinState === "saved" && !available}
         <small role="status">{words.saved}</small>
     {/if}
 

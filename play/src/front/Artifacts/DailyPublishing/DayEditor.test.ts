@@ -94,6 +94,8 @@ describe("Private publishing notes and deliberate public pins", () => {
         await tick();
         expect(field.isConnected).toBe(true);
         expect(field.value).toBe("Half a reason");
+        // "Saved" under an open reason would read as if that reason was saved.
+        expect(document.body.textContent).not.toContain(words.saved);
     });
 
     it("does not move a delayed private note into another day", async () => {
