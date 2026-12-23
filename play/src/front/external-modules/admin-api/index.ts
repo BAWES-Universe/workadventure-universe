@@ -1,6 +1,7 @@
 import { get } from "svelte/store";
 import type { ExtensionModule, ExtensionModuleOptions } from "../../ExternalModule/ExtensionModule";
 import { localUserStore } from "../../Connection/LocalUserStore";
+import { forgetDeviceLink, pendingDeviceLink } from "../../Url/deviceLink";
 import { userIsConnected, adminDashboardActivatedStore, adminDashboardPendingStore } from "../../Stores/MenuStore";
 import { gameSceneIsLoadedStore } from "../../Stores/GameSceneStore";
 import { canvasSize } from "../../Stores/CoWebsiteStore";
@@ -425,7 +426,12 @@ function messagePersonFromOrbit(chatId: string) {
 export type OrbitOpenSource = "button" | "quest" | "link" | "auto" | "resume";
 
 // Function to open the admin modal, optionally on a given Orbit page
-function openAdminModal(options: ExtensionModuleOptions, source: OrbitOpenSource, redirect?: string) {
+function openAdminModal(
+    options: ExtensionModuleOptions,
+    source: OrbitOpenSource,
+    redirect?: string,
+    fragment?: string
+) {
     // Opened by hand (or by the game for a page): whatever was waiting to reopen Orbit is no longer wanted.
     if (source !== "resume") forgetResume();
     if (adminModalOpen && redirect === undefined) return;
@@ -449,7 +455,8 @@ function openAdminModal(options: ExtensionModuleOptions, source: OrbitOpenSource
             options.roomId,
             window.location.href,
             redirect,
-            source === "resume"
+            source === "resume",
+            fragment
         );
     } catch (error) {
         console.error("Refusing insecure Admin URL:", error);
@@ -501,10 +508,13 @@ export function canOpenOrbit(): boolean {
     );
 }
 
-/** Opens Orbit on one of its pages (an /admin path), switching to it if Orbit is already open. */
-export function openOrbitPage(path: string) {
+/**
+ * Opens Orbit on one of its pages (an /admin path), switching to it if Orbit is already open. `fragment` reaches the
+ * page after a #, for what must not be written to server logs.
+ */
+export function openOrbitPage(path: string, fragment?: string) {
     if (!extensionOptions) return;
-    openAdminModal(extensionOptions, "link", path);
+    openAdminModal(extensionOptions, "link", path, fragment);
 }
 
 /**
@@ -746,7 +756,20 @@ function initializeAdminIntegration(options: ExtensionModuleOptions) {
     releaseOrbitButton();
     if (options.reconnecting) {
         resumeOrbit(options).catch((error) => console.error("Could not reopen Orbit after the reconnect", error));
+    } else {
+        openDeviceLink(options).catch((error) => console.error("Could not open the device link", error));
     }
+}
+
+/** The player came in from a device's square and is signed in: Orbit opens on it once the room is shown. */
+async function openDeviceLink(options: ExtensionModuleOptions): Promise<void> {
+    if (!pendingDeviceLink()) return;
+    await whenRoomIsShown();
+    // Read again: the ten minutes may have run out while the room loaded
+    const secret = pendingDeviceLink();
+    if (!secret || extensionOptions !== options || !canOpenOrbit()) return;
+    forgetDeviceLink();
+    openOrbitPage("/admin/devices/link", `device=${secret}`);
 }
 
 const adminExtensionModule: ExtensionModule = {

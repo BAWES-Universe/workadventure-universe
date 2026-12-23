@@ -58,7 +58,8 @@ export function buildAdminLoginUrl(
     roomId: string,
     baseUrl?: string,
     redirect?: string,
-    resume?: boolean
+    resume?: boolean,
+    fragment?: string
 ): string {
     const loginUrl = new URL("/admin/login", resolveCredentialUrl(adminUrl, baseUrl));
     loginUrl.searchParams.set("playUri", roomId);
@@ -66,5 +67,7 @@ export function buildAdminLoginUrl(
     if (redirect) loginUrl.searchParams.set("redirect", redirect);
     // Orbit opened again after a reconnect: it lands on the page it was on, kept in its own tab storage.
     if (resume) loginUrl.searchParams.set("resume", "1");
+    // After the #: never sent to Orbit's server or written to a log. Orbit hands it on to the page it lands on.
+    if (fragment) loginUrl.hash = fragment;
     return loginUrl.toString();
 }
