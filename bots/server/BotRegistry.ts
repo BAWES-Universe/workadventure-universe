@@ -425,7 +425,7 @@ export class BotRegistry {
     }
 
     /** Whom a bubble card's lines may be said to (ToolApprovals), for every bot server and across restarts: cards wait far less than this. */
-    async keepCardAudience(actionId: string, audience: 'everyone' | 'alone'): Promise<void> {
+    async keepCardAudience(actionId: string, audience: 'everyone' | 'alone' | 'typed'): Promise<void> {
         if (!isUp(this.redis)) throw new Error('shared store not connected');
         await this.redis.set(`bots:card-audience:${actionId}`, audience, { EX: 30 * 24 * 60 * 60 });
     }

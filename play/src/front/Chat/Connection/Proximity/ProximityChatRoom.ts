@@ -326,6 +326,7 @@ export class ProximityChatRoom implements ChatRoom {
     private _spacePromise: Promise<SpaceInterface | undefined> = Promise.resolve(undefined);
     private spaceMessageSubscription: Subscription | undefined;
     private spaceIsTypingSubscription: Subscription | undefined;
+    private spaceOwnTypingSubscription: Subscription | undefined;
     private spaceMessageReactionSubscription: Subscription | undefined;
     private spaceTranscriptSubscription: Subscription | undefined;
     /**
@@ -2020,6 +2021,19 @@ export class ProximityChatRoom implements ChatRoom {
             }
         });
 
+        // A bot's dots for this person alone, while it answers something private to them: the same dots. The pusher
+        // passes them on only from a bot; checked here again.
+        this.spaceOwnTypingSubscription?.unsubscribe();
+        this.spaceOwnTypingSubscription = this._space.observePrivateEvent("spaceIsTyping").subscribe((event) => {
+            const { sender } = event;
+            if (!isBotUser(sender) || blackListManager.isBlackListed(sender.uuid)) return;
+            if (event.spaceIsTyping.isTyping) {
+                this.addTypingUser(sender.spaceUserId, event.spaceIsTyping.characterTextures, event.spaceIsTyping.name);
+            } else {
+                this.typingStoppedBy(sender.spaceUserId);
+            }
+        });
+
         this.spaceMessageReactionSubscription?.unsubscribe();
         this.spaceTranscriptSubscription?.unsubscribe();
         this.spaceMessageReactionSubscription = this._space
@@ -2332,6 +2346,7 @@ export class ProximityChatRoom implements ChatRoom {
                 this._currentSessionId = undefined;
                 this.spaceMessageSubscription?.unsubscribe();
                 this.spaceIsTypingSubscription?.unsubscribe();
+                this.spaceOwnTypingSubscription?.unsubscribe();
                 this.spaceMessageReactionSubscription?.unsubscribe();
                 this.spaceTranscriptSubscription?.unsubscribe();
                 this.spaceReplyLimitSubscription?.unsubscribe();
@@ -2575,6 +2590,7 @@ export class ProximityChatRoom implements ChatRoom {
 
         this.spaceMessageSubscription?.unsubscribe();
         this.spaceIsTypingSubscription?.unsubscribe();
+        this.spaceOwnTypingSubscription?.unsubscribe();
         this.spaceMessageReactionSubscription?.unsubscribe();
         this.spaceTranscriptSubscription?.unsubscribe();
         this.spaceReplyLimitSubscription?.unsubscribe();
@@ -2663,6 +2679,7 @@ export class ProximityChatRoom implements ChatRoom {
         this.stopListeningToStreamInBubbleStreamUnsubscriber.unsubscribe();
         this.spaceMessageSubscription?.unsubscribe();
         this.spaceIsTypingSubscription?.unsubscribe();
+        this.spaceOwnTypingSubscription?.unsubscribe();
         this.spaceMessageReactionSubscription?.unsubscribe();
         this.spaceTranscriptSubscription?.unsubscribe();
         this.spaceReplyLimitSubscription?.unsubscribe();

@@ -1537,6 +1537,8 @@ message PrivateSpaceEvent {
     MoveToAudiencePrivateMessage moveToAudience = 32;
     // Ours, well clear of the numbers upstream is taking.
     VoiceHeldMessage voiceHeld = 40;
+    // A bot's typing dots for one person alone: it is thinking about something only they are answered. Only a bot may send it
+    SpaceIsTyping spaceIsTyping = 41;
   }
 }
 

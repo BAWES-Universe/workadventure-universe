@@ -3,7 +3,7 @@
  */
 
 import { BotClient } from '../client/BotClient';
-import { inTurn, privateTurn, type PrivateTurn } from '../client/PrivateTurn';
+import { heldTurn, inTurn, inTypedTurn, privateTurn, type PrivateTurn } from '../client/PrivateTurn';
 import type { PositionInterface } from '../../play/src/front/Connection/ConnexionModels';
 import type { SpaceUser } from '@workadventure/messages';
 import { PositionMessage_Direction } from '@workadventure/messages';
@@ -1098,7 +1098,7 @@ export abstract class BaseBehavior {
         }
         
         // A walk asked for in a held turn ends with a line for its holder alone, wherever they are by then
-        const turn = privateTurn();
+        const turn = heldTurn();
         this.walkTurn = turn ? { playerId: turn.playerId, ...(turn.who !== undefined ? { who: turn.who } : {}) } : null;
         this.isLeading = true;
         this.tripCount++;
@@ -1901,7 +1901,7 @@ export abstract class BaseBehavior {
         while (currentRepetitionScore >= repetitionThreshold && regenerationAttempts < maxRegenerationAttempts && !abortSignal?.aborted) {
             regenerationAttempts++;
             if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
-                console.warn(`[${debugLabel}] ⚠️ High repetition (${(currentRepetitionScore * 100).toFixed(0)}%) detected for bot ${botId}, player ${playerId} (attempt ${regenerationAttempts}/${maxRegenerationAttempts}). Blocking response: "${privateTurn() ? '(held)' : currentMessage.substring(0, 50)}..."`);
+                console.warn(`[${debugLabel}] ⚠️ High repetition (${(currentRepetitionScore * 100).toFixed(0)}%) detected for bot ${botId}, player ${playerId} (attempt ${regenerationAttempts}/${maxRegenerationAttempts}). Blocking response: "${heldTurn() ? '(held)' : currentMessage.substring(0, 50)}..."`);
             }
 
             // BLOCK the duplicate - clear frontend buffer and start fresh
@@ -2168,9 +2168,12 @@ export abstract class BaseBehavior {
     ): Promise<'generated' | 'queued' | 'cancelled'> {
         // A held turn, and all it does, is private to its holder (see PrivateTurn). The turn is the one the words came
         // in with; one that is not known is made here, and sends nothing to anyone who is not the holder
-        const running = privateTurn();
-        const turn = !held ? null : running?.playerId === senderId ? running : this.bot?.privateTurnFor?.(spaceName, senderId) ?? { playerId: senderId, spaceName };
-        return inTurn(turn, () => this.generateInTurn(spaceName, senderId, originalMessage, augmentedMessage, botId, generator, url, mediaType, mimeType, galleryUrls, heardAt, answers, held));
+        const answer = () => this.generateInTurn(spaceName, senderId, originalMessage, augmentedMessage, botId, generator, url, mediaType, mimeType, galleryUrls, heardAt, answers, held);
+        // A typed one is private only if it is judged to be for its person alone (see inTypedTurn)
+        if (!held) return inTypedTurn(senderId, answer);
+        const running = heldTurn();
+        const turn = running?.playerId === senderId ? running : this.bot?.privateTurnFor?.(spaceName, senderId) ?? { playerId: senderId, spaceName };
+        return inTurn(turn, answer);
     }
 
     private async generateInTurn(
@@ -2212,7 +2215,7 @@ export abstract class BaseBehavior {
         if (started) {
             started.heardAt = heardAt;
             started.held = held;
-            started.turn = privateTurn();
+            started.turn = heldTurn();
         }
         const capturedGen = started?.generation ?? 0;
         // The AbortController for THIS generation — passed to the stream so
@@ -2236,7 +2239,7 @@ export abstract class BaseBehavior {
                 return 'cancelled';
             }
             // For a held turn, what went wrong and not its words: an error can quote what was said
-            console.error(`[${this.constructor.name}] Error generating AI response:`, privateTurn() ? (error as Error)?.name : error);
+            console.error(`[${this.constructor.name}] Error generating AI response:`, heldTurn() ? (error as Error)?.name : error);
             this.bot?.stopTyping(spaceName);
             const errId = `bot-${botId}-player-${senderId}-${crypto.randomUUID()}`;
             this.bot?.sendStreamMessage(spaceName, errId, "I'm having trouble processing that. Could you rephrase?", true, "I'm having trouble processing that. Could you rephrase?");
@@ -2478,7 +2481,7 @@ export abstract class BaseBehavior {
             return;
         }
 
-        state.messageQueue.push({ originalMessage, message, url, mediaType, mimeType, galleryUrls, classification, timestamp: heardAt, heard, ...(held ? { held, turn: privateTurn() } : {}) });
+        state.messageQueue.push({ originalMessage, message, url, mediaType, mimeType, galleryUrls, classification, timestamp: heardAt, heard, ...(held ? { held, turn: heldTurn() } : {}) });
     }
 
     /**

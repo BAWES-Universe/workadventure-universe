@@ -16,7 +16,7 @@
  * The card and where it sits are kept in this process; after a restart the saved action still takes its tap, and the card
  * is shown again as a new notice instead of being edited.
  */
-import { inTurn, privateTurn } from '../client/PrivateTurn';
+import { heldTurn, inTurn, privateTurn, type PrivateTurn } from '../client/PrivateTurn';
 import { plainWords } from '../ai/ComputerTryAgain';
 import { isMailTool } from '../server/BrickAppAnswer';
 import { askEdit, askNotice, buildAsk, cardTitle, cardWords, outcomeOf, rememberOffer, resultLine, resultText, type AskAnswer, type AskDecision, type AskField, type CardFacts, type ParsedTap } from './ApprovalCard';
@@ -139,7 +139,8 @@ export interface ApprovalDeps {
     now?: () => number;
 }
 
-export type CardAudience = 'everyone' | 'alone';
+/** `typed`: asked by a typed line while its person was alone; its lines are theirs alone, and the rest is as for any typed card. */
+export type CardAudience = 'everyone' | 'alone' | 'typed';
 
 export interface ProposeInput {
     botId: string;
@@ -202,6 +203,8 @@ interface Card {
     askedAt?: number;
     /** See ProposeInput.alone. */
     alone?: boolean;
+    /** Asked by a typed line while its person was alone with the Brick: that turn, so its lines reach nobody else. */
+    typedTo?: PrivateTurn;
     /** The line for how it ended has been said, so no ending is said twice. */
     said?: boolean;
     /** Says "no answer" for a card nobody answered in a bubble. */
@@ -329,7 +332,7 @@ export class ToolApprovals {
 
     /** Whether this call is asked in a bubble by holding the Brick's button, or by what carries on from that. */
     private askedAlone(input: ProposeInput): boolean {
-        return !input.task && input.person.playerId !== undefined && (input.alone === true || privateTurn()?.playerId === input.person.playerId);
+        return !input.task && input.person.playerId !== undefined && (input.alone === true || heldTurn()?.playerId === input.person.playerId);
     }
 
     private async madeAlone(card: Card): Promise<void> {
@@ -443,6 +446,7 @@ export class ToolApprovals {
                 ...(said.unfolded ? { unfolded: true } : {}),
                 ...appOf(entry, botId),
             };
+            const typed = privateTurn();
             const card: Card = {
                 botId,
                 roomId,
@@ -450,6 +454,7 @@ export class ToolApprovals {
                 facts,
                 waiting: true,
                 nearby,
+                ...(nearby && !task && typed?.typed && typed.playerId === person.playerId ? { typedTo: typed } : {}),
                 ...(input.ownersCard ? { ownersCard: true } : {}),
                 ...(input.spoken !== undefined ? { spoken: input.spoken } : {}),
                 ...(this.askedAlone(input) ? { alone: true } : {}),
@@ -459,7 +464,7 @@ export class ToolApprovals {
             };
             if (nearby) {
                 // Kept before the card can be tapped, so a restart knows whom its lines are for
-                await this.keepAudience(action.id, card.alone ? 'alone' : 'everyone');
+                await this.keepAudience(action.id, card.alone ? 'alone' : card.typedTo ? 'typed' : 'everyone');
                 // Said before the card can be tapped: how it ends is never said ahead of the line that asks
                 card.askLine = new Promise<void>((resolve) => {
                     const done = () => {
@@ -680,8 +685,10 @@ export class ToolApprovals {
             ...(entry ? appOf(entry, botId) : {}),
         };
         // Read back, not guessed: only a card kept as everyone's is (the Brick may have restarted since a held turn asked)
-        const alone = nearby && (await this.deps.cardAudience?.read(id).catch(() => null)) !== 'everyone';
-        const card: Card = { botId, roomId, person, facts, waiting: action.status === 'waiting', nearby, ...(alone ? { alone: true } : {}) };
+        const audience = nearby ? await this.deps.cardAudience?.read(id).catch(() => null) : null;
+        const alone = nearby && audience !== 'everyone' && audience !== 'typed';
+        const typedTo: PrivateTurn | undefined = audience === 'typed' && person.playerId !== undefined ? { playerId: person.playerId, spaceName: roomId, typed: true } : undefined;
+        const card: Card = { botId, roomId, person, facts, waiting: action.status === 'waiting', nearby, ...(alone ? { alone: true } : {}), ...(typedTo ? { typedTo } : {}) };
         this.keep(id, card);
         return { card, action };
     }
@@ -714,7 +721,7 @@ export class ToolApprovals {
             card.person = person;
             // What comes of a tap on a held turn's card is private as that turn was: what runs, what it sends, a card asked again
             const found = card;
-            const turn = found.alone && person.playerId !== undefined ? { playerId: person.playerId, spaceName: roomId } : privateTurn();
+            const turn = found.alone && person.playerId !== undefined ? { playerId: person.playerId, spaceName: roomId } : found.typedTo ?? privateTurn();
             await inTurn(turn, () => this.actOnTap(botId, roomId, person, found, tap));
         } catch (error) {
             console.warn(`[ToolApprovals] Could not take the tap on ${tap.ask}:`, errorText(error));
@@ -988,11 +995,12 @@ export class ToolApprovals {
         await this.deps.cards.say(botId, roomId, text);
     }
 
-    /** One line everyone in the bubble reads and, from a voice bot, hears; for a held turn's card, its person alone. Never throws. */
+    /** One line everyone in the bubble reads and, from a voice bot, hears; for a held turn's card, or one typed while alone, its person alone. Never throws. */
     private async say(card: Card, line: string): Promise<void> {
         try {
             if (card.alone) return await this.tell(card.botId, card.roomId, card.person, line);
-            await this.deps.nearby?.say(card.botId, card.roomId, line);
+            // Said in the typed turn the card came from, whoever's timer or tap brings the line
+            await inTurn(card.typedTo ?? privateTurn(), async () => this.deps.nearby?.say(card.botId, card.roomId, line));
         } catch (error) {
             console.warn(`[ToolApprovals] Could not say a line in ${card.roomId}:`, errorText(error));
         }

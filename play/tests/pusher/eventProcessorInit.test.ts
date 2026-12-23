@@ -96,6 +96,27 @@ describe("eventProcessorInit", () => {
             ).toThrow("A bot can only send its own reply limit card");
         });
     });
+    describe("spaceIsTyping to one person", () => {
+        const typing = {
+            $case: "spaceIsTyping" as const,
+            spaceIsTyping: { isTyping: true, characterTextures: [], name: "Someone else" },
+        };
+        const person = spaceUser("room_7", []);
+
+        it("passes on a bot's dots, under the name the server knows it by", () => {
+            const bot = spaceUser("room_12", ["bot"], undefined, "bot-b-1");
+            expect(eventProcessor.processPrivateEvent(typing, bot, person)).toEqual({
+                $case: "spaceIsTyping",
+                spaceIsTyping: { isTyping: true, characterTextures: undefined, name: "room_12" },
+            });
+        });
+
+        it("refuses dots from a player, so nobody can put them on someone else's screen", () => {
+            expect(() =>
+                eventProcessor.processPrivateEvent(typing, spaceUser("room_9", ["member"], undefined, "u-9"), person)
+            ).toThrow("Only a bot can show its typing to one person");
+        });
+    });
     describe("botVoiceDraft", () => {
         const draft = {
             $case: "botVoiceDraft" as const,

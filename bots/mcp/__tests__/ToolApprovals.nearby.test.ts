@@ -10,7 +10,7 @@ import type { AskField } from '../ApprovalCard';
 import type { GateDecision } from '../ToolGate';
 import type { ToolServerEntry } from '../MCPConnector';
 import { QuestionCards } from '../QuestionCards';
-import { inTurn } from '../../client/PrivateTurn';
+import { inTurn, privateTurn } from '../../client/PrivateTurn';
 import { AIService } from '../../ai/AIService';
 
 vi.mock('../../client/BotClient', () => ({ BotClient: vi.fn() }));
@@ -191,6 +191,40 @@ describe('the card in a bubble', () => {
 
     it('asked by holding the button, stays its person\'s alone after a restart', async () => {
         expect(await declinedAfterRestart({ alone: true })).toEqual({ lines: [], told: [[7, "Khalid, I didn't send the email."]] });
+    });
+
+    /** A typed line answered while Khalid was alone with the Brick (see PrivateTurn). */
+    const typedAlone = <T>(work: () => Promise<T>) => inTurn({ playerId: 7, spaceName: SPACE, typed: true }, work);
+    /** Records, for each line said in the bubble, whose turn it was said in: BotClient sends it to that person alone. */
+    function linesSaidFor() {
+        const nearby = (s.approvals as unknown as { deps: { nearby: { say: (...args: unknown[]) => Promise<void> } } }).deps.nearby;
+        const saidFor: Array<number | undefined> = [];
+        vi.spyOn(nearby, 'say').mockImplementation(async () => void saidFor.push(privateTurn()?.playerId));
+        return saidFor;
+    }
+    async function decline() {
+        await s.approvals.handleTap('b1', SPACE, KHALID, tap('act_1', 1, { action: 'decide', option: 'decline' }));
+        await settle();
+        await settle();
+    }
+
+    it('asked by a line typed while alone: how it ends is said as theirs alone, not as a private reply', async () => {
+        const saidFor = linesSaidFor();
+        await typedAlone(() => proposeSaid(input()));
+        await decline();
+        expect(saidFor).toEqual([7]);
+        expect(s.replies).toEqual([]);
+    });
+
+    it('asked by a line typed while alone, stays so after a restart', async () => {
+        const audiences = new Map<string, string>();
+        s = setup({ write: fits, audiences });
+        const before = s.orbit;
+        await typedAlone(() => proposeSaid(input()));
+        s = setup({ write: fits, orbit: before, audiences });
+        const saidFor = linesSaidFor();
+        await decline();
+        expect(saidFor).toEqual([7]);
     });
 
     it('asked in front of everyone, is still said to everyone after a restart', async () => {

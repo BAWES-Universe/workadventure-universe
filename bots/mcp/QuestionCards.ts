@@ -13,7 +13,7 @@
  * says the question can't be shown again.
  */
 import type { ParsedTap, Tap } from './ApprovalCard';
-import { privateTurn } from '../client/PrivateTurn';
+import { heldTurn } from '../client/PrivateTurn';
 import { answerText, askLine, buildQuestion, pickedChoices, questionEdit, questionNotice, type QuestionAnswer, type QuestionAsked, type QuestionField } from './QuestionCard';
 import { nameForLine } from './NearbyWords';
 import type { Asker, CardSurface, NearbySurface } from './ToolApprovals';
@@ -132,7 +132,7 @@ export class QuestionCards {
         const { botId, roomId, person, asked } = input;
         const nearby = person.playerId !== undefined;
         if (nearby && !this.deps.nearby) return { kind: 'failed', result: NO_CARD_RESULT };
-        const held = nearby && privateTurn()?.playerId === person.playerId;
+        const held = nearby && heldTurn()?.playerId === person.playerId;
         // One question card at a time for a person in a chat: the same question again is that card, a different one waits for it
         const open = this.waitingOf(botId, roomId, person, nearby)[0];
         // Asked again in a held turn: what comes of the card is theirs alone from now on

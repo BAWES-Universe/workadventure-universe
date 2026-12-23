@@ -64,7 +64,7 @@ import type { PrivateEventPusherToFront } from '@workadventure/messages';
 import { audioFileNameFor } from '../utils/audioFileName';
 import { isGreetingReply } from './GreetingReply';
 import { playerOfReply, ReplyReaders } from './ReplyReaders';
-import { inTurn, privateTurn, type PrivateTurn } from './PrivateTurn';
+import { heldTurn, inTurn, keepTurnToOne, privateTurn, type PrivateTurn } from './PrivateTurn';
 import { isCallSpaceName, parseCallSpaceName } from '../../libs/shared-utils/src/Space/callSpaceName';
 
 // Get the secret key from environment - must match pusher's SECRET_KEY
@@ -605,12 +605,14 @@ export class BotClient {
         if (turn.spaceName !== undefined && turn.spaceName !== spaceName) return undefined;
         const id = this.spaceUserIdOf(spaceName, turn.playerId);
         const who = id ? this.audience.who(spaceName, id) : undefined;
+        // A typed line's person the bot was never told about is still the one with their number: what is addressed to it reaches nobody else
+        if (turn.typed && turn.who === undefined && who === undefined) return id;
         return who !== undefined && (turn.who === undefined || who === turn.who) ? id : undefined;
     }
 
     /** Whether the work running now is a held turn of this person's: built as for them alone, and counted as said out loud. */
     answersHeld(playerId: number): boolean {
-        return privateTurn()?.playerId === playerId;
+        return heldTurn()?.playerId === playerId;
     }
 
     /** Orbit's answer to "may this person chat with the bot?". A failed check never lets anyone through. */
@@ -2456,6 +2458,8 @@ export class BotClient {
      */
     replyStarts(spaceName: string, playerId: number, alone: boolean): void {
         this.readers.starts(spaceName, playerId, alone);
+        // A typed line judged to be for one person: its turn carries that, so it holds also when they leave before the first words
+        if (alone) keepTurnToOne({ ...this.privateTurnFor(spaceName, playerId), typed: true });
     }
 
     /** Whether this person is alone with the bot in this space right now. Not when the bot cannot tell. */
@@ -2895,14 +2899,32 @@ export class BotClient {
      * Start typing indicator in space (shows bot is typing)
      */
     startTyping(spaceName: string): void {
-        const spaceUserId = this.spaces.get(spaceName);
-        // Typing dots go to everyone in the space, with no way to address them: none for a held turn
-        if (!spaceUserId || privateTurn()) {
+        this.showTyping(spaceName, true);
+    }
+
+    /**
+     * Stop typing indicator in space
+     */
+    stopTyping(spaceName: string): void {
+        this.showTyping(spaceName, false);
+    }
+
+    private showTyping(spaceName: string, isTyping: boolean): void {
+        if (!this.spaces.has(spaceName)) {
             return;
         }
 
         if (process.env.ENABLE_BOT_DEBUG === 'true') {
-            console.log(`[Bot ${this.config.botId}] Starting typing indicator in space ${spaceName}`);
+            console.log(`[Bot ${this.config.botId}] ${isTyping ? 'Starting' : 'Stopping'} typing indicator in space ${spaceName}`);
+        }
+
+        const spaceIsTyping = { isTyping, characterTextures: [] };
+        // In a private turn the dots are its person's alone, sent to them as a one-person event; with them gone, to nobody
+        const turn = privateTurn();
+        if (turn) {
+            const holder = this.holderIn(spaceName, turn);
+            if (holder) this.sendPrivateEvent(spaceName, holder, { $case: 'spaceIsTyping', spaceIsTyping });
+            return;
         }
 
         // Send typing indicator via PublicEvent with SpaceIsTyping
@@ -2914,43 +2936,7 @@ export class BotClient {
                     spaceEvent: {
                         event: {
                             $case: 'spaceIsTyping',
-                            spaceIsTyping: {
-                                isTyping: true,
-                                characterTextures: [],
-                            },
-                        },
-                    },
-                },
-            },
-        });
-    }
-
-    /**
-     * Stop typing indicator in space
-     */
-    stopTyping(spaceName: string): void {
-        const spaceUserId = this.spaces.get(spaceName);
-        if (!spaceUserId) {
-            return;
-        }
-
-        if (process.env.ENABLE_BOT_DEBUG === 'true') {
-            console.log(`[Bot ${this.config.botId}] Stopping typing indicator in space ${spaceName}`);
-        }
-
-        // Send stop typing indicator via PublicEvent with SpaceIsTyping
-        this.send({
-            message: {
-                $case: 'publicEvent',
-                publicEvent: {
-                    spaceName,
-                    spaceEvent: {
-                        event: {
-                            $case: 'spaceIsTyping',
-                            spaceIsTyping: {
-                                isTyping: false,
-                                characterTextures: [],
-                            },
+                            spaceIsTyping,
                         },
                     },
                 },

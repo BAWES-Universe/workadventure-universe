@@ -51,6 +51,8 @@ async function setup() {
         quickClassify: vi.fn(async () => ({ action: 'cancel', message: '' })),
         isRestingLine: () => false,
         generateBotResponseStream: async function* () {
+            // As AIService does when a turn starts: a held one, or one with nobody else there, is for its person alone
+            bot.replyStarts(SPACE, 7, bot.answersHeld(7) || bot.othersWith(SPACE, 7)?.length === 0);
             await new Promise<void>((resolve, reject) => {
                 model.write = resolve;
                 model.fail = () => reject(new Error('the model failed'));
@@ -101,23 +103,105 @@ describe('a held turn whose holder is still there', () => {
 });
 
 describe('a held turn and the typing dots', () => {
-    const typing = (t: Awaited<ReturnType<typeof setup>>) =>
-        t.events().filter((m) => m.publicEvent?.spaceEvent?.event?.spaceIsTyping?.isTyping === true);
+    const publicDots = (t: Awaited<ReturnType<typeof setup>>) => t.events().filter((m) => m.publicEvent?.spaceEvent?.event?.spaceIsTyping);
+    const ownDots = (t: Awaited<ReturnType<typeof setup>>) =>
+        t
+            .events()
+            .map((m) => m.privateEvent)
+            .filter((event) => event?.spaceEvent?.event?.spaceIsTyping)
+            .map((event) => [event.receiverUserId, event.spaceEvent.event.spaceIsTyping.isTyping]);
 
-    it('shows none, because everyone in the space would see them', async () => {
+    it('shows them to the holder alone, on while the bot thinks and off after', async () => {
         const t = await setup();
         t.send.mockClear();
         await t.hold();
+        expect(ownDots(t)).toEqual([[KHALID.spaceUserId, true]]);
         t.model.write!();
         await settled();
-        expect(typing(t)).toEqual([]);
+        expect(ownDots(t).at(-1)).toEqual([KHALID.spaceUserId, false]);
+        expect(publicDots(t)).toEqual([]);
     });
 
-    it('still shows them for what is said to everyone', async () => {
+    it('shows them to nobody once the holder is gone', async () => {
+        const t = await setup();
+        await t.hold();
+        await t.leave(KHALID);
+        t.send.mockClear();
+        t.model.write!();
+        await settled();
+        expect([...ownDots(t), ...publicDots(t)]).toEqual([]);
+    });
+
+    it('still shows them to everyone for what is said to everyone', async () => {
         const t = await setup();
         t.send.mockClear();
         t.bot.startTyping(SPACE);
-        expect(typing(t)).toHaveLength(1);
+        expect(publicDots(t)).toHaveLength(1);
+        expect(ownDots(t)).toEqual([]);
+    });
+});
+
+describe('a typed line answered while its person was alone with the bot', () => {
+    /** Khalid alone with the bot types; the reply is not written yet. */
+    async function typedAlone() {
+        const t = await setup();
+        await t.leave(SARA);
+        void t.behavior.onChatMessage(SPACE, 'what is my code', 7);
+        await settled();
+        const sara = () => t.receive({ $case: 'addSpaceUserMessage', addSpaceUserMessage: { spaceName: SPACE, user: SARA } });
+        return { ...t, sara };
+    }
+
+    it('reaches nobody else when they leave before the first words: no reply, nothing spoken', async () => {
+        const t = await typedAlone();
+        await t.sara();
+        await t.leave(KHALID);
+        t.send.mockClear();
+        t.model.write!();
+        await settled();
+        expect(t.said()).toEqual([]);
+        expect(t.speech.final).not.toHaveBeenCalled();
+    });
+
+    it('sends no error line to anyone else either', async () => {
+        const t = await typedAlone();
+        await t.sara();
+        await t.leave(KHALID);
+        t.model.fail!();
+        await settled();
+        expect(t.said()).toEqual([]);
+    });
+
+    it('is theirs alone while they stay, and counts as a typed line in every other way', async () => {
+        const t = await typedAlone();
+        await t.sara();
+        t.model.write!();
+        await settled();
+        expect(t.said().length).toBeGreaterThan(0);
+        expect(new Set(t.said().map((piece) => piece.onlyFor))).toEqual(new Set([KHALID.spaceUserId]));
+        expect(t.model.heldDuring).toEqual([false]);
+    });
+
+    it('is over with its reply: what the bot says next is for everyone there', async () => {
+        const t = await typedAlone();
+        t.model.write!();
+        await settled();
+        await t.sara();
+        t.send.mockClear();
+        t.bot.sayToBubble(SPACE, 'Lunch is ready');
+        expect(t.said().map((piece) => piece.onlyFor)).toEqual([undefined, undefined]);
+    });
+
+    it('leaves a line typed with others there for everyone', async () => {
+        const t = await setup();
+        void t.behavior.onChatMessage(SPACE, 'when is the demo?', 7);
+        await settled();
+        await t.leave(KHALID);
+        t.send.mockClear();
+        t.model.write!();
+        await settled();
+        expect(t.said().length).toBeGreaterThan(0);
+        expect(t.said().every((piece) => piece.onlyFor === undefined)).toBe(true);
     });
 });
 
@@ -272,6 +356,10 @@ describe('the log of conversations others can read', () => {
         const save = vi.spyOn(storage as unknown as { saveToAdminAPI(): Promise<void> }, 'saveToAdminAPI').mockResolvedValue(undefined);
         await inTurn({ playerId: 7 }, () => storage.addMessage('bot-test', KHALID.uuid, 'what is my code', 'person'));
         expect(save).not.toHaveBeenCalled();
+        // A typed line stays in it, also when it was answered to its person alone
+        await inTurn({ playerId: 7, typed: true }, () => storage.addMessage('bot-test', KHALID.uuid, 'where is the report?', 'person'));
+        expect(save).toHaveBeenCalledTimes(1);
+        save.mockClear();
         await storage.addMessage('bot-test', KHALID.uuid, 'when is the demo?', 'person');
         expect(save).toHaveBeenCalledTimes(1);
     });
