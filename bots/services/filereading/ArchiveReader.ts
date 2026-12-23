@@ -271,6 +271,8 @@ export async function readArchive(bytes: Uint8Array, job: ReadJob): Promise<Read
                 member.cutByReader = out.truncated === true;
                 retained += out.text.length;
             } catch (error) {
+                // The reader itself failing is not this file's fault: the whole read says so, where operators see it
+                if (error instanceof ReadRefusal && error.outcome === 'crashed') throw error;
                 if (error instanceof ReadRefusal && (error.outcome === 'safety_limit' || error.outcome === 'timeout')) {
                     member.skipped = error.outcome === 'timeout' ? 'the time limit was reached while reading it' : 'it unpacks to more than the limit for this archive';
                     member.overSize = error.outcome === 'safety_limit';

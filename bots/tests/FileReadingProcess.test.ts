@@ -19,6 +19,7 @@ import { FileParser } from '../services/FileParser';
 import { readDocument } from '../services/filereading/DocumentReaders';
 import { inlineExecutor, ParserPool, processExecutor, type PoolConfig } from '../services/filereading/ParserPool';
 import { READ_LIMITS, setZipSizeLimits } from '../services/filereading/limits';
+import { installPdfMeter } from '../services/filereading/PdfSize';
 import { linkPara, makeDocx, makePdf, makeZip, oleBytes, para } from './helpers/office';
 
 const DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
@@ -55,6 +56,8 @@ const base = (): PoolConfig => ({ ...ParserPool.configFromEnvironment(), executo
 describe('files read in a parser process', () => {
     beforeAll(() => {
         ParserPool.useForTests(new ParserPool(base()));
+        // Some tests read the same file here too, plain PDF first: the PDF size count has to be in before any PDF is read
+        installPdfMeter();
     });
     afterAll(() => {
         // The other tests read in their own process

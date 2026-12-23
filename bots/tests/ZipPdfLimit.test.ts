@@ -3,7 +3,7 @@
  * total, the files left out for size are named, and the sizes are the ones Orbit's Limits page sends.
  */
 import { deflateSync } from 'node:zlib';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { readBotLimits } from '../ai/types';
 import { readDocument } from '../services/filereading/DocumentReaders';
 import { setZipSizeLimits, zipSizeLimits } from '../services/filereading/limits';
@@ -462,6 +462,135 @@ describe('the ways around the count', () => {
         const pdf = Buffer.concat([content('/Filter /FlateDecode', pageText(MiB)), ...saves]);
         expect(await metered(pdf)).toBe(MiB);
         expect((await both(pdf)).text).toContain('save 11');
+    }, 30_000);
+
+    /** One Flate block that unpacks to `size` bytes (a real compressor would end a block long before that). */
+    function oneBlock(size: number, ended = true): Buffer {
+        const out: number[] = [0x78, 0x9c];
+        let held = 0;
+        let bits = 0;
+        const put = (value: number, length: number) => {
+            held |= value << bits;
+            bits += length;
+            while (bits >= 8) {
+                out.push(held & 0xff);
+                held >>>= 8;
+                bits -= 8;
+            }
+        };
+        // A Huffman code goes in from its first bit
+        const code = (value: number, length: number) => {
+            for (let i = length - 1; i >= 0; i--) put((value >> i) & 1, 1);
+        };
+        put(1, 1); // the last block
+        put(1, 2); // with the fixed codes
+        code(0x30 + 0x20, 8); // one space
+        for (let i = 0; i < Math.ceil(size / 258); i++) {
+            code(0xc5, 8); // 258 more
+            code(0, 5); // of the byte before
+        }
+        if (ended) code(0, 7);
+        put(0, 7);
+        return Buffer.from(out);
+    }
+
+    /** Page text written with a PNG predictor whose rows are `columns` long: the input holds one short row. */
+    function predicted(
+        columns: number,
+        rows = Buffer.concat([Buffer.from([0]), Buffer.from(showing('hidden words'))])
+    ) {
+        return [`/Filter /FlateDecode /DecodeParms << /Predictor 12 /Columns ${columns} >>`, deflateSync(rows)] as [
+            string,
+            Buffer
+        ];
+    }
+
+    it('counts the whole rows a predictor writes, however little it is given', async () => {
+        await refused(content(...predicted(30 * MiB)));
+        await refused(content(...predicted(30 * MiB), `[ ${'4 0 R '.repeat(10)}]`));
+    }, 30_000);
+
+    it('reads page text behind a predictor, counting it once, when it fits', async () => {
+        const columns = 1023;
+        const row = Buffer.concat([Buffer.from([0]), padded(columns, '')]);
+        const rows = Buffer.concat(Array.from({ length: 6 * 1024 }, () => row));
+        rows.write(showing('six megabytes'), 1, 'latin1');
+        const pdf = content(...predicted(columns, rows));
+        expect((await both(pdf)).text).toContain('six megabytes');
+        // The rows as unpacked (with their filter bytes); what the predictor writes from them is not counted again
+        expect(await metered(pdf)).toBe(rows.length);
+    }, 30_000);
+
+    it('reads a page in several parts that fit, without counting the joined copy', async () => {
+        const pdf = pdfOf(
+            CATALOG,
+            PAGES,
+            page('[ 4 0 R 5 0 R ]'),
+            ['/Filter /FlateDecode', pageText(4 * MiB, 1, 'part one')],
+            ['/Filter /FlateDecode', pageText(4 * MiB, 1, 'part two')]
+        );
+        const out = await both(pdf);
+        expect(out.text).toContain('part two');
+        expect(out.text).not.toContain('Skipped because of the ZIP size limit');
+    }, 30_000);
+
+    it('stops at once when a refused PDF goes on to its other streams, and reads what follows', async () => {
+        const started = Date.now();
+        await refused(content('/Filter /FlateDecode', pageText(8 * MiB), `[ ${'4 0 R '.repeat(3000)}]`));
+        expect(Date.now() - started).toBeLessThan(10_000);
+    }, 30_000);
+
+    it('refuses one very large block before it is unpacked, and counts one that ends in an error', async () => {
+        await refused(content('/Filter /FlateDecode', oneBlock(400 * MiB)));
+        await refused(content('/Filter /FlateDecode', oneBlock(30 * MiB, false), `[ ${'4 0 R '.repeat(20)}]`));
+    }, 30_000);
+
+    it('unpacks no picture, not even for a font that draws its letters with them', async () => {
+        const font =
+            '<< /Type /Font /Subtype /Type3 /FontBBox [0 0 10 10] /FontMatrix [0.1 0 0 0.1 0 0] /CharProcs << /a 5 0 R >> ' +
+            '/Encoding << /Differences [97 /a] >> /FirstChar 97 /LastChar 97 /Widths [10] /Resources << /XObject << /P 6 0 R >> >> >>';
+        const pdf = pdfOf(
+            CATALOG,
+            PAGES,
+            page('4 0 R', `/Font << /F1 ${font} >>`),
+            ['', Buffer.from(showing('a'), 'latin1')],
+            ['', Buffer.from('10 0 d0 /P Do', 'latin1')],
+            [
+                '/Type /XObject /Subtype /Image /Width 2048 /Height 2048 /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /FlateDecode',
+                deflateSync(Buffer.alloc(4 * MiB)),
+            ]
+        );
+        const real = globalThis.DecompressionStream;
+        let used = 0;
+        globalThis.DecompressionStream = class extends real {
+            constructor(format: ConstructorParameters<typeof real>[0]) {
+                super(format);
+                used++;
+            }
+        };
+        try {
+            expect((await both(pdf)).text).toContain('=== [1/2] odd.pdf (PDF) ===\na');
+            await new Promise((resolve) => setTimeout(resolve, 200));
+            expect(used).toBe(0);
+        } finally {
+            globalThis.DecompressionStream = real;
+        }
+    }, 30_000);
+
+    it('counts one PDF at a time', async () => {
+        const pdf = content('/Filter /FlateDecode', pageText(MiB));
+        const first = meterPdf(new ByteBudget(4 * MiB), readOne(pdf));
+        await expect(meterPdf(new ByteBudget(4 * MiB), readOne(pdf))).rejects.toThrow('one PDF is counted at a time');
+        await first;
+    }, 30_000);
+
+    it('says the reader failed, and does not count nothing, when the library was started without the count', async () => {
+        await metered(content('/Filter /FlateDecode', pageText(MiB)));
+        vi.resetModules();
+        const fresh = await import('../services/filereading/PdfSize');
+        await expect(
+            fresh.meterPdf(new ByteBudget(4 * MiB), readOne(content('', Buffer.from(''))))
+        ).rejects.toMatchObject({ outcome: 'crashed' });
     }, 30_000);
 
     it('takes nothing from the total for a PDF that does not fit', async () => {
