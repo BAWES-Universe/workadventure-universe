@@ -69,6 +69,7 @@
     import VoicePayerPicker from "./VoicePayerPicker.svelte";
     import VoiceHello from "./VoiceHello.svelte";
     import VoiceTyped from "./VoiceTyped.svelte";
+    import VoiceSideTalk from "./VoiceSideTalk.svelte";
     import {
         IconAlertTriangle,
         IconCheck,
@@ -1375,6 +1376,16 @@
                             onPick={chooseExpression}
                         />
                     </PageField>
+
+                    {#if voice.sideTalk}
+                        <VoiceSideTalk
+                            check={voice.sideTalk.check}
+                            company={voice.sideTalk.company}
+                            {botName}
+                            {saving}
+                            onPick={(check) => void run(() => botApiService.setBotVoiceSideTalk(bot.id, check))}
+                        />
+                    {/if}
 
                     {#if !moreOpen}
                         <p class="bp-note" data-testid="bot-voice-payer">

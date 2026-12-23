@@ -36,6 +36,8 @@ export interface VoiceActiveAnswer {
     speaks: boolean;
     reason: string | null;
     parts?: { recognition?: string; speech?: string } | null;
+    /** "Check who I'm talking to" is chosen for this bot and a check is in use. An Orbit from before does not send it. */
+    sideTalkCheck?: boolean;
     revision?: number | null;
     profile?: VoiceProfile | null;
     /** Orbit PR 787. An Orbit from before does not send it. */
@@ -98,9 +100,11 @@ export interface SpeakingNow {
      * one. Not part of `signature`: it changes who the bot listens to, not the bubble's audio.
      */
     followUpSeconds?: number;
+    sideTalkCheck?: boolean;
 }
 
-export type ActiveVoice = { speaks: false; reason: string } | SpeakingNow;
+/** `sideTalkCheck` is unset when Orbit could not be asked: what it said last still holds. */
+export type ActiveVoice = { speaks: false; reason: string; sideTalkCheck?: boolean } | SpeakingNow;
 
 /** What goes into `session.open`. It holds keys: pass it on, never store or log it. */
 export interface SessionSettings {
@@ -170,13 +174,14 @@ export class BotVoiceSettings implements VoiceSettings {
             this.log(`voice: could not ask Orbit if the bot speaks (${describe(error)})`);
             return { value: { speaks: false, reason: 'orbit' }, keep: false };
         }
-        if (!answer) return { value: { speaks: false, reason: 'unknown-bot' }, keep: true };
-        if (answer.speaks !== true) return { value: { speaks: false, reason: typeof answer.reason === 'string' && answer.reason ? answer.reason : 'off' }, keep: true };
+        if (!answer) return { value: { speaks: false, reason: 'unknown-bot', sideTalkCheck: false }, keep: true };
+        const sideTalkCheck = answer.sideTalkCheck === true;
+        if (answer.speaks !== true) return { value: { speaks: false, reason: typeof answer.reason === 'string' && answer.reason ? answer.reason : 'off', sideTalkCheck }, keep: true };
         const profile = answer.profile;
         const recognition = profile?.recognition;
         const speech = profile?.speech;
         if (!recognition?.providerId || !recognition.model || !speech?.providerId || !speech.model || !speech.voiceId) {
-            return { value: { speaks: false, reason: 'no-profile' }, keep: true };
+            return { value: { speaks: false, reason: 'no-profile', sideTalkCheck }, keep: true };
         }
         const expression = EXPRESSIONS.find((e) => e === profile?.expression) ?? DEFAULT_EXPRESSION;
         const language = profile?.language?.mode === 'fixed' && profile.language.code ? profile.language.code : undefined;
@@ -187,6 +192,7 @@ export class BotVoiceSettings implements VoiceSettings {
             keep: true,
             value: {
                 speaks: true,
+                sideTalkCheck,
                 signature: JSON.stringify([recognition.providerId, recognition.model, speech.providerId, speech.model, speech.voiceId, expression, language ?? null]),
                 providers: {
                     recognition: { providerId: recognition.providerId, owner: paidBy('recognition') },

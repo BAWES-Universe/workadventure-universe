@@ -91,6 +91,7 @@ async function voiceBot(botId = 'voice-1', company = false) {
     const worker = (m: object) => links[0].options.onMessage({ sessionId, participantId: 'room_3', epoch: 1, ...m });
     const voice = (t.bot as unknown as { voice: VoiceCalls }).voice;
     voice.checkAddressed = () => ({ outcome: 'send', reason: 'addressed' });
+    voice.sideTalkCheck = () => true;
     return { ...t, worker, voice };
 }
 

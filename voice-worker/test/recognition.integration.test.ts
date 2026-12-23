@@ -19,6 +19,8 @@ async function bubble(options: { script?: ConstructorParameters<typeof FakeEars>
     r.calls.canPostSpeech = (space, id) => space === r.game.spaceName && ids.includes(id);
     const checkAddressed = vi.fn(async () => ({ outcome: 'send', reason: 'addressed' } as const));
     r.calls.checkAddressed = checkAddressed;
+    // This Brick checks who is being talked to
+    r.calls.sideTalkCheck = () => true;
     const people: Record<string, FakeHuman> = {};
     for (const id of ids) {
         const person = new FakeHuman(id);

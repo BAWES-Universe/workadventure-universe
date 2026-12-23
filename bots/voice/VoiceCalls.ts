@@ -117,8 +117,8 @@ const MAX_PEOPLE = 500;
 const MAX_SPOKEN = 200;
 /** How long an unanswered private review keeps the person's words in memory: then it is cleared, as if they had left. */
 export const REVIEW_TTL_MS = 10 * 60_000;
-/** What the decision may say about a line when there is no decision to give: the line goes on as it did before the decision existed (no Live route, not calibrated, Orbit not answering or not updated). */
-const NO_DECISION = new Set<string>(['no_live_route', 'uncalibrated', 'unavailable', 'timeout']);
+/** Said by Orbit when no check is in use after all: the line goes on as if the bot did not check. A check that is down or late is not one of these. */
+const NO_DECISION = new Set<string>(['no_live_route', 'uncalibrated']);
 /** What is held for a session that is still waiting for Orbit's answer: the setup data of a few connections, no more. */
 const MAX_HELD = 100;
 /** Sessions whose providers are remembered, so a late report from the worker is still told to Orbit for the right provider. */
@@ -208,7 +208,10 @@ export class VoiceCalls {
     checkAddressed: (input: AddressInput, signal: AbortSignal) => AddressDecision | Promise<AddressDecision> =
         () => ({ outcome: 'review', reason: 'unavailable' });
     replyFacts?: (spaceName: string, personId: string) => Pick<AddressInput, 'askedQuestion' | 'secondsSinceReply'>;
-    onAddressDecision?: (reason: AddressDecision['reason'] | 'standalone_stop' | 'alone' | 'access_denied' | 'cancelled') => void;
+    /** Whether this bot checks who a line spoken in a group is for: its maker's choice, read from Orbit. Without Orbit it does not. */
+    sideTalkCheck: () => boolean | Promise<boolean> = () => (this.settings ? this.readSideTalkCheck() : false);
+    private lastSideTalkCheck = false;
+    onAddressDecision?: (reason: AddressDecision['reason'] | 'standalone_stop' | 'alone' | 'not_checked' | 'access_denied' | 'cancelled') => void;
     /** Calls whose audio is connected both ways, and the rooms the bot is in: whether anyone can hear it now. */
     private readonly joined = new Map<string, number>();
     /** Who is speaking to the bot right now in each bubble, and when someone last started. */
@@ -223,11 +226,6 @@ export class VoiceCalls {
     onAudience?: (spaceName: string) => void;
     /** What each person's mode is, as they chose it. Missing: the default. Kept so a choice made before the audio connects still applies. */
     private readonly modes = new Map<string, VoiceMode>();
-    /** A space user id can be reassigned. Even a lost final from the retired connection belongs to the old occupant. */
-    private readonly retiredThrough = new Map<string, number>();
-    /** A known person may return to the same LiveKit room after the worker has dropped their old turns. */
-    private readonly roomReturns = new Map<string, { epoch: number; uuid: string; requestId?: string }>();
-    onSpeakerRetired?: (spaceName: string, personId: string) => void;
     private readonly languages = new Map<string, VoiceLanguages>();
     /** The mode the worker last got for each person's connection, which is theirs unless the daily listening limit holds it back (#1859). */
     private readonly sentModes = new Map<string, VoiceMode>();
@@ -1577,6 +1575,16 @@ export class VoiceCalls {
         }
     }
 
+    private async readSideTalkCheck(): Promise<boolean> {
+        try {
+            const active = await this.settings!.active();
+            if (active.sideTalkCheck !== undefined) this.lastSideTalkCheck = active.sideTalkCheck;
+        } catch {
+            // What Orbit said last still holds
+        }
+        return this.lastSideTalkCheck;
+    }
+
     /** Access and attention are checked again after each wait. An old result never completes a new turn. */
     private async decide(check: SpeechCheck, message: FinishedSpeech, text: string, preview: boolean): Promise<void> {
         const { spaceName, participantId: to, turnId } = check;
@@ -1595,19 +1603,20 @@ export class VoiceCalls {
             this.draft(spaceName, to, { turnId, state: 'cleared', text: '' });
         };
         try {
-            // A preview that is already in front of the person stays there while the access check and the decision run, quieter and with no
-            // caret ("checking"): it never vanishes and never claims the line was sent. No words are sent in this event: nothing of the line
-            // leaves before access is known. With no preview there is nothing to keep, only the turn is held open so a line typed meanwhile still wins.
-            let waiting = false;
-            const markWaiting = () => {
-                if (waiting) return;
-                waiting = true;
-                this.draft(spaceName, to, { turnId, state: preview ? 'checking' : 'retracted', text: '' });
+            // A preview that is already in front of the person stays there while the access check and the decision run: it never vanishes and
+            // never claims the line was sent. While the check of who it is for runs it says so, quieter and with no caret ("checking"). No words
+            // are sent in this event: nothing of the line leaves before access is known. With no preview only the turn is held open, so a line
+            // typed meanwhile still wins.
+            let held = false;
+            const hold = () => {
+                if (held || preview) return;
+                held = true;
+                this.draft(spaceName, to, { turnId, state: 'retracted', text: '' });
             };
             let access = this.canPostSpeech(spaceName, to);
             if (access instanceof Promise) {
                 // Even a final with no live preview must yield to a typed send during the wait.
-                markWaiting();
+                hold();
                 access = await access;
                 if (!eligible()) return;
             }
@@ -1616,7 +1625,16 @@ export class VoiceCalls {
             const stop = standaloneStop(text);
             // Nobody else is here (one person alone with the bot, or a call of two): there is no side talk to tell apart, so the line goes on
             // as it always did and nothing leaves for the decision. The words of the person are not sent anywhere for this.
-            if (stop || !group) decision = { outcome: 'send', reason: 'addressed' };
+            let asks = false;
+            if (!stop && group) {
+                const chosen = this.sideTalkCheck();
+                if (chosen instanceof Promise) {
+                    hold();
+                    asks = await chosen;
+                    if (!eligible()) return;
+                } else asks = chosen;
+            }
+            if (!asks) decision = { outcome: 'send', reason: 'addressed' };
             else {
                 const facts = this.replyFacts?.(spaceName, to);
                 const input: AddressInput = {
@@ -1628,7 +1646,8 @@ export class VoiceCalls {
                     const result = this.checkAddressed(input, check.abort.signal);
                     if (result instanceof Promise) {
                         waited = true;
-                        markWaiting();
+                        if (preview) this.draft(spaceName, to, { turnId, state: 'checking', text: '' });
+                        else hold();
                         decision = await result;
                     } else decision = result;
                 } catch {
@@ -1642,10 +1661,9 @@ export class VoiceCalls {
                 }
             }
             this.checking.delete(key);
-            this.onAddressDecision?.(stop ? 'standalone_stop' : !group ? 'alone' : decision.reason);
+            this.onAddressDecision?.(stop ? 'standalone_stop' : !group ? 'alone' : !asks ? 'not_checked' : decision.reason);
             if (decision.outcome === 'clear') return this.notAddressed(spaceName, message, group);
-            // No decision can be made yet (see NO_DECISION): the line is sent as before, never turned into a card per line. Only a decision
-            // that was made ("not sure") or one that failed while a route was Live (changed, unreadable) asks the person.
+            // Unsure, late or down never sends by itself: the speaker is asked. Only "there is no check in use" sends as before (NO_DECISION).
             if (decision.outcome === 'review' && !NO_DECISION.has(decision.reason)) {
                 const id = spokenKey(spaceName, to, turnId);
                 const timer = setTimeout(() => {

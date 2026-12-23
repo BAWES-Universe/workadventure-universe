@@ -1311,8 +1311,8 @@ const chat: DeepPartial<Translation["chat"]> = {
     voiceDraft: {
         onlyYou: "أنت وحدك ترى هذا",
         lost: "لم نسمع بعض كلماتك. لم يُرسل شيء.",
+        checking: "نتحقق إن كان هذا موجهًا إلى {bot}…",
         uncertain: "هل كنت تتحدث إلى {bot}؟ أنت وحدك ترى هذا.",
-        unavailable: "لم نتمكن من معرفة ما إذا كان كلامك موجّهًا إلى {bot}. لم يُرسل شيء.",
         edit: "تعديل",
         send: "إرسال",
         discard: "تجاهل",

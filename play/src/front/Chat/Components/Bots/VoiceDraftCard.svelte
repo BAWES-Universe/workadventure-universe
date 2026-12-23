@@ -24,15 +24,15 @@
     <div class="top">
         {#if review}
             <span data-testid="voiceDraftNote" role="status" dir="auto">
-                {#if draft.reason === "uncertain"}
-                    {$LL.chat.voiceDraft.uncertain({ bot: draft.botName })}
-                {:else}
-                    {$LL.chat.voiceDraft.unavailable({ bot: draft.botName })}
-                {/if}
+                {$LL.chat.voiceDraft.uncertain({ bot: draft.botName })}
             </span>
         {:else if lost}
             <IconAlertCircle font-size="14" />
             <span data-testid="voiceDraftNote">{$LL.chat.voiceDraft.lost()}</span>
+        {:else if checking}
+            <span data-testid="voiceDraftNote" role="status" dir="auto"
+                >{$LL.chat.voiceDraft.checking({ bot: draft.botName })}</span
+            >
         {:else}
             <span class="rec" />
             <IconMicrophoneOn font-size="14" />
@@ -105,9 +105,6 @@
         font-size: 15px;
         line-height: 1.4;
         overflow-wrap: anywhere;
-    }
-    .checking .rec {
-        display: none;
     }
     .checking .words {
         color: rgba(255, 255, 255, 0.6);

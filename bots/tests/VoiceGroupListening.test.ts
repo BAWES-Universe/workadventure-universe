@@ -32,6 +32,7 @@ function setup(gate = true, budget?: Pick<ListeningBudget, 'isSpent' | 'add' | '
     const calls = new VoiceCalls('bot-1', game, (h) => ((handlers = h), link), undefined, undefined, undefined, budget as ListeningBudget | undefined);
     calls.canPostSpeech = () => true;
     calls.checkAddressed = () => ({ outcome: 'send', reason: 'addressed' });
+    calls.sideTalkCheck = () => true;
     calls.groupGate = gate;
     // The check that a line is for the bot is always set where the group rule is on (BotClient sets both)
     calls.hears = () => false;

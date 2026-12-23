@@ -259,6 +259,7 @@ function relay() {
     calls = new VoiceCalls('bot-1', game, (h) => ((handlers = h), link), undefined, undefined, undefined, listening);
     calls.canPostSpeech = () => true;
     calls.checkAddressed = () => ({ outcome: 'send', reason: 'addressed' });
+    calls.sideTalkCheck = () => true;
     const person = (id: string) => ({ spaceUserId: id, uuid: `uuid-${id}`, tags: [], name: id }) as never;
     const start = (who: string) =>
         calls.handlePrivateEvent({
