@@ -1,7 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
 import type { AxiosResponse, InternalAxiosRequestConfig } from "axios";
 import { AxiosError, AxiosHeaders } from "axios";
-import { FriendsError, FriendsService, PerSocketRateLimiter } from "../../src/pusher/services/FriendsService";
+import {
+    FriendsError,
+    FriendsService,
+    OrbitHouseRules,
+    PerSocketRateLimiter,
+} from "../../src/pusher/services/FriendsService";
 
 vi.mock("../../src/pusher/enums/EnvironmentVariable", () => ({ ADMIN_API_URL: undefined, ADMIN_API_TOKEN: undefined }));
 
@@ -248,6 +253,45 @@ describe("FriendsService", () => {
         const [url, config] = http.get.mock.calls[0] as unknown as [string, { params: URLSearchParams }];
         expect(url).toBe("https://orbit.test/api/house-rules/rings");
         expect(config.params.toString()).toBe("actorUuid=alice&playUri=a&playUri=b");
+    });
+
+    const card = {
+        roomName: "Library",
+        worldName: "Bawes",
+        universeName: "Nebula",
+        setBy: "world",
+        rings: "off",
+        ringsMembersOf: "",
+        friendRequests: null,
+        friendRequestsMembersOf: "",
+        findByNameOff: false,
+        hideRoomName: false,
+        elsewhere: null,
+    };
+    const levels = { ringsBy: "room", friendRequestsBy: null, findByNameBy: null, hideRoomNameBy: null };
+
+    function serviceAnswering(rules: object) {
+        const http = { get: vi.fn(() => Promise.resolve({ data: { rules } })), post: vi.fn(), put: vi.fn() };
+        return new FriendsService("https://orbit.test", "token", http);
+    }
+
+    it("takes the level of each rule from Orbit, and a card from an Orbit that says none", async () => {
+        await expect(serviceAnswering({ ...card, ...levels }).getHouseRules("alice", "a")).resolves.toEqual({
+            ...card,
+            ...levels,
+        });
+        await expect(serviceAnswering(card).getHouseRules("alice", "a")).resolves.toEqual(card);
+    });
+
+    it("leaves a game from before the levels able to read a new Orbit's card", () => {
+        // What that game's pusher asks of the answer: the same fields, without the levels, others ignored.
+        const before = OrbitHouseRules.omit({
+            ringsBy: true,
+            friendRequestsBy: true,
+            findByNameBy: true,
+            hideRoomNameBy: true,
+        });
+        expect(before.parse({ ...card, ...levels })).toEqual(card);
     });
 
     it("takes an Orbit from before house rules as having none", async () => {

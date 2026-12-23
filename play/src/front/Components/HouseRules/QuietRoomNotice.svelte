@@ -26,6 +26,8 @@
     $: rules = !dismissed ? $houseRulesStore : undefined;
     // The line says the first rule the card lists: invites come before friend requests and privacy.
     $: rows = rules ? houseRulesRows(rules) : [];
+    // Each rule says its own level. An Orbit that doesn't say leaves one line under the title, as before.
+    $: eachSaysItsOwn = rows.some((row) => row.kind !== "elsewhere" && row.by !== undefined);
 
     function rowText(row: HouseRulesRow, translations: typeof $LL): string {
         const words = translations.chat.houseRules;
@@ -46,6 +48,21 @@
                 return row.from === "friends"
                     ? words.elsewhereFriends({ name: row.world })
                     : words.elsewhereFriendsAndMembers({ name: row.world });
+        }
+    }
+
+    function sourceText(row: HouseRulesRow, place: HouseRules, translations: typeof $LL): string | undefined {
+        const words = translations.chat.houseRules;
+        if (row.kind === "elsewhere") return undefined;
+        switch (row.by) {
+            case "room":
+                return words.fromRoom();
+            case "world":
+                return words.fromWorld({ name: place.worldName });
+            case "universe":
+                return words.fromUniverse({ name: place.universeName });
+            default:
+                return undefined;
         }
     }
 
@@ -116,14 +133,19 @@
                         {$LL.chat.houseRules.title()}
                     </h2>
                     <span class="text-xs text-white/65">
-                        {rules.setBy === "universe"
-                            ? $LL.chat.houseRules.setByUniverse({ room: rules.roomName, name: rules.universeName })
-                            : $LL.chat.houseRules.setByWorld({ room: rules.roomName, name: rules.worldName })}
+                        {#if eachSaysItsOwn}
+                            <bdi>{rules.roomName}</bdi>
+                        {:else}
+                            {rules.setBy === "universe"
+                                ? $LL.chat.houseRules.setByUniverse({ room: rules.roomName, name: rules.universeName })
+                                : $LL.chat.houseRules.setByWorld({ room: rules.roomName, name: rules.worldName })}
+                        {/if}
                     </span>
                 </div>
             </div>
             <ul class="m-0 list-none p-0">
                 {#each rows as row (row.kind)}
+                    {@const source = sourceText(row, rules, $LL)}
                     <li class="flex min-h-[40px] items-center gap-3 py-1.5 text-sm font-medium">
                         {#if row.kind === "ringsOff" || row.kind === "ringsMembers"}
                             <IconVolumeOff font-size="18" class="shrink-0 text-[#fbbf24]" />
@@ -132,7 +154,14 @@
                         {:else}
                             <IconUsers font-size="18" class="shrink-0 text-white/65" />
                         {/if}
-                        <span class="min-w-0">{rowText(row, $LL)}</span>
+                        <span class="min-w-0">
+                            {rowText(row, $LL)}
+                            {#if source}
+                                <span class="block text-xs font-normal text-white/55" data-testid="houseRuleSource">
+                                    {source}
+                                </span>
+                            {/if}
+                        </span>
                     </li>
                 {/each}
             </ul>

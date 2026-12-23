@@ -153,12 +153,18 @@ export const OrbitFriendLink = z.object({
 export type OrbitFriendLink = z.infer<typeof OrbitFriendLink>;
 
 const OrbitMessageFirst = z.object({ chatId: z.string() });
+/** Which level of the place a rule comes from. Missing from an Orbit that only says `setBy`. */
+const OrbitRuleLevel = z.enum(["universe", "world", "room"]).nullable().optional();
 /** The house rules of one room, as Orbit words them for the player or guest in it. */
 export const OrbitHouseRules = z.object({
     roomName: z.string(),
     worldName: z.string(),
     universeName: z.string(),
     setBy: z.enum(["universe", "world"]),
+    ringsBy: OrbitRuleLevel,
+    friendRequestsBy: OrbitRuleLevel,
+    findByNameBy: OrbitRuleLevel,
+    hideRoomNameBy: OrbitRuleLevel,
     rings: z.enum(["off", "members"]).nullable(),
     ringsMembersOf: z.string(),
     friendRequests: z.enum(["off", "members"]).nullable(),
