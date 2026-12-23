@@ -55,6 +55,7 @@ const chat: DeepPartial<Translation["chat"]> = {
                     "No s'ha pogut confirmar que la pàgina s'ha aturat. Potser ara fa servir una altra App, així que revisa les altres Apps.",
                 stopGoneLeft:
                     "No s'ha pogut confirmar que la pàgina «{page}» s'ha aturat. Potser ara fa servir una altra App, així que revisa les altres Apps.",
+                stoppedElsewhere: "La pàgina «{page}» s'ha aturat. S'havia mogut a una altra App.",
                 waitsForPublish: "Els visitants podran pagar quan la publiquis",
                 stop: "Atura",
                 note: "Una pàgina mai no té la teva clau. El seu botó Paga ho demana a Universe, i Universe obre el pagament de {app} només per a aquella venda. Després d'aturar-la, en prémer Paga apareix «Pagaments no disponibles».",

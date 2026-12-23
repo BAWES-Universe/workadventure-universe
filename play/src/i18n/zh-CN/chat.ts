@@ -51,6 +51,7 @@ const chat: DeepPartial<Translation["chat"]> = {
                 stopUnconfirmedLeft: "无法确认页面“{page}”已停止。请打开 {app} 查看。",
                 stopGone: "无法确认页面已停止。它现在可能在使用另一个 App，请检查你的其他 Apps。",
                 stopGoneLeft: "无法确认页面“{page}”已停止。它现在可能使用了其他 App，请查看你的其他 App。",
+                stoppedElsewhere: "页面“{page}”已停止。它此前已改用其他 App。",
                 waitsForPublish: "发布后访客即可付款",
                 stop: "停止",
                 note: "页面从不持有你的密钥。它的支付按钮向 Universe 发出请求，Universe 只为这一笔交易打开 {app} 结账页面。停止后，点按支付会显示“暂时无法支付”。",

@@ -536,6 +536,7 @@ const chat: DeepPartial<Translation["chat"]> = {
                     "페이지가 중지되었는지 확인하지 못했습니다. 지금은 다른 App을 사용할 수 있으니 다른 Apps를 확인하세요.",
                 stopGoneLeft:
                     "“{page}” 페이지가 중지되었는지 확인하지 못했습니다. 지금은 다른 App을 사용할 수 있으니 다른 App을 확인하세요.",
+                stoppedElsewhere: "“{page}” 페이지가 중지되었습니다. 다른 App으로 옮겨져 있었습니다.",
                 waitsForPublish: "게시하면 방문자가 결제할 수 있습니다",
                 stop: "중지",
                 note: "페이지는 키를 절대 갖지 않습니다. 결제 버튼은 Universe에 요청하고, Universe가 그 판매 한 건만을 위한 {app} 결제 창을 엽니다. 중지한 뒤 결제를 누르면 “결제를 사용할 수 없음”이 표시됩니다.",

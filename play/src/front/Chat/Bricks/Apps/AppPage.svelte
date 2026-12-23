@@ -207,8 +207,15 @@
             await Promise.all([load(), loadMyApps(true)]).catch((error: unknown) =>
                 console.warn("Could not read the page again after a change", error)
             );
-            if (!failed) return;
             await readSettled();
+            if (!failed) {
+                // Gone from a fresh list after a Stop that went through: the page had moved to another app, and the Stop
+                // reached it there
+                const gone = !!pageUses && !pageUses.some((one) => one.id === jobId);
+                if (!loadFailed && !pageUsesFailed && gone)
+                    warningMessageStore.addWarningMessage(text.pages.stoppedElsewhere({ page: stopping.page }));
+                return;
+            }
             // With no fresh list nobody can say either way. A page gone from a fresh one may have been moved to another app,
             // where it still takes payments
             const row = pageUses?.find((one) => one.id === jobId);

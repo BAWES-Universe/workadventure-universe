@@ -1331,6 +1331,13 @@ describe("the Apps pages (#2001)", () => {
             expect(allById("appPageStop")).toHaveLength(1);
         });
 
+        it("says so when the page it stopped had moved to another app", async () => {
+            await open();
+            game.getAppPages.mockResolvedValue({ pages: [both[1]] });
+            await click("appPageStop", 0);
+            expect(game.warn).toHaveBeenCalledWith("“Cookie box” is stopped. It had moved to another App.");
+        });
+
         it("names who loses the app as well as the pages that stop", async () => {
             game.getMyApp.mockResolvedValue(appPage({ app: tap, lentTo: [lentRow()] }));
             await open();

@@ -54,6 +54,7 @@ const chat: DeepPartial<Translation["chat"]> = {
                     "No se pudo confirmar que la página se detuvo. Puede que ahora use otra App, así que revisa tus otras Apps.",
                 stopGoneLeft:
                     "No se pudo confirmar que la página «{page}» se detuvo. Puede que ahora use otra App, así que revisa tus otras Apps.",
+                stoppedElsewhere: "La página «{page}» está detenida. Se había movido a otra App.",
                 waitsForPublish: "Los visitantes podrán pagar cuando la publiques",
                 stop: "Detener",
                 note: "Una página nunca tiene tu clave. Su botón Pagar se lo pide a Universe, y Universe abre el pago de {app} solo para esa venta. Tras detenerla, al pulsar Pagar aparece «Pagos no disponibles».",

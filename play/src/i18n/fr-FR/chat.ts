@@ -688,6 +688,7 @@ const chat: DeepPartial<Translation["chat"]> = {
                     "Impossible de confirmer l'arrêt de la page. Elle utilise peut-être une autre App : vérifiez vos autres Apps.",
                 stopGoneLeft:
                     "Impossible de confirmer l'arrêt de la page « {page} ». Elle utilise peut-être une autre App : vérifiez vos autres Apps.",
+                stoppedElsewhere: "La page « {page} » est arrêtée. Elle était passée à une autre App.",
                 waitsForPublish: "Les visiteurs pourront payer après sa publication",
                 stop: "Arrêter",
                 note: "Une page ne détient jamais votre clé. Son bouton Payer s'adresse à Universe, qui ouvre le paiement {app} pour cette seule vente. Après l'arrêt, appuyer sur Payer affiche « Paiements indisponibles ».",

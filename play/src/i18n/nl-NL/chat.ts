@@ -304,6 +304,7 @@ const chat: DeepPartial<Translation["chat"]> = {
                     "Kon niet bevestigen dat de pagina is gestopt. Misschien gebruikt ze nu een andere App, controleer dus je andere Apps.",
                 stopGoneLeft:
                     "Kon niet bevestigen dat de pagina “{page}” is gestopt. Misschien gebruikt ze nu een andere App, controleer dus je andere Apps.",
+                stoppedElsewhere: "“{page}” is gestopt. De pagina was naar een andere App verplaatst.",
                 waitsForPublish: "Bezoekers kunnen betalen nadat je haar publiceert",
                 stop: "Stoppen",
                 note: "Een pagina heeft nooit je sleutel. De knop Betalen vraagt het aan Universe, en Universe opent de {app}-betaling alleen voor die ene verkoop. Na Stoppen toont tikken op Betalen “Betalingen niet beschikbaar”.",

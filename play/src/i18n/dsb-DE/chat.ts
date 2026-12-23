@@ -215,6 +215,7 @@ const chat: DeepPartial<Translation["chat"]> = {
                     "Njejo se dało wobkšuśiś, až bok jo zastajony. Snaź něnto drugu App wužywa, togodla pśeglědaj swóje druge Apps.",
                 stopGoneLeft:
                     "Njejo se dało wobkšuśiś, až bok „{page}“ jo zastajony. Snaź něnto drugu App wužywa, togodla pśeglědaj swóje druge Apps.",
+                stoppedElsewhere: "Bok „{page}“ jo zastajony. Jo był k drugej App pśejšeł.",
                 waitsForPublish: "Woglědarje mógu płaśiś, za tym až sy ju wózjawił",
                 stop: "Zastajiś",
                 note: "Bok nigda njama twój kluc. Jeje tłocašk Płaśiś se Universe pšaša, a Universe wócynja płaśenje {app} jano za to jadno pśedawanje. Pó zastajenju pokazujo pótłocenje na Płaśiś „Płaśenja njejsu k dispoziciji“.",

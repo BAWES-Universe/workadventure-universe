@@ -284,6 +284,7 @@ const chat: DeepPartial<Translation["chat"]> = {
                     "Es ließ sich nicht bestätigen, dass die Seite gestoppt ist. Vielleicht nutzt sie jetzt eine andere App, prüfe also deine anderen Apps.",
                 stopGoneLeft:
                     "Es ließ sich nicht bestätigen, dass die Seite „{page}“ gestoppt ist. Vielleicht nutzt sie jetzt eine andere App, prüfe also deine anderen Apps.",
+                stoppedElsewhere: "„{page}“ ist gestoppt. Die Seite war zu einer anderen App gewechselt.",
                 waitsForPublish: "Besucher können bezahlen, nachdem du sie veröffentlicht hast",
                 stop: "Stoppen",
                 note: "Eine Seite hat nie deinen Schlüssel. Ihr Bezahlen-Knopf fragt Universe, und Universe öffnet die {app}-Kasse für genau diesen Verkauf. Nach dem Stoppen zeigt ein Tippen auf Bezahlen „Zahlungen nicht verfügbar“.",

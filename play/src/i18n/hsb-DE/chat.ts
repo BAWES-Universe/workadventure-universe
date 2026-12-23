@@ -214,6 +214,7 @@ const chat: DeepPartial<Translation["chat"]> = {
                     "Njeda so wobkrućić, zo je strona zastajena. Snano nětko druhu App wužiwa, tohodla přepruwuj swoje druhe Apps.",
                 stopGoneLeft:
                     "Njeda so wobkrućić, zo je strona „{page}“ zastajena. Snano wužiwa nětko druhu App, tohodla přepruwuj swoje druhe Apps.",
+                stoppedElsewhere: "Strona „{page}“ je zastajena. Bě k druhej App přešła.",
                 waitsForPublish: "Wopytowarjo móža płaćić, po tym zo sy ju wozjewił",
                 stop: "Zastajić",
                 note: "Strona nihdy twój kluč nima. Jeje tłóčatko Płaćić so Universe praša, a Universe wočinja płaćenje {app} jenož za to jedne předawanje. Po zastajenju pokazuje kliknjenje na Płaćić „Płaćenja k dispoziciji njejsu“.",

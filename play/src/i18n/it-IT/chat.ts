@@ -378,6 +378,7 @@ const chat: DeepPartial<Translation["chat"]> = {
                     "Impossibile confermare che la pagina si sia fermata. Forse ora usa un'altra App, quindi controlla le altre Apps.",
                 stopGoneLeft:
                     "Impossibile confermare che la pagina «{page}» si sia fermata. Potrebbe usare un'altra App ora, quindi controlla le tue altre App.",
+                stoppedElsewhere: "La pagina «{page}» è ferma. Era passata a un'altra App.",
                 waitsForPublish: "I visitatori potranno pagare dopo che l'avrai pubblicata",
                 stop: "Ferma",
                 note: "Una pagina non ha mai la tua chiave. Il suo pulsante Paga lo chiede a Universe, e Universe apre il pagamento {app} solo per quella vendita. Dopo lo stop, toccando Paga appare «Pagamenti non disponibili».",

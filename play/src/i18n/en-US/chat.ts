@@ -2409,6 +2409,7 @@ const chat: BaseTranslation = {
                 stopGone: "Couldn't confirm the page stopped. It may use another App now, so check your other Apps.",
                 stopGoneLeft:
                     "Couldn't confirm the page “{page:string}” stopped. It may use another App now, so check your other Apps.",
+                stoppedElsewhere: "“{page:string}” is stopped. It had moved to another App.",
                 waitsForPublish: "Visitors can pay after you publish it",
                 stop: "Stop",
                 note: "A page never holds your key. Its Pay button asks Universe, and Universe opens the {app:string} checkout for that one sale. After Stop, tapping Pay there says “Payments unavailable”.",
