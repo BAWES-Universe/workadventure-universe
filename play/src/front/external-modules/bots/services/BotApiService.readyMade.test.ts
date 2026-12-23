@@ -84,3 +84,61 @@ describe("Orbit's refusals in plain words", () => {
         expect((refused as { code?: string }).code).toBeUndefined();
     });
 });
+
+describe("finishing a sign-in a window came back with, through the game's own requests", () => {
+    class Channel {
+        static all: Channel[] = [];
+        onmessage: ((event: MessageEvent) => void) | null = null;
+        postMessage = vi.fn();
+        close = vi.fn();
+        constructor() {
+            Channel.all.push(this);
+        }
+        hear(data: unknown) {
+            this.onmessage?.({ data } as MessageEvent);
+        }
+    }
+
+    beforeEach(() => {
+        sessionStorage.clear();
+        vi.restoreAllMocks();
+        vi.stubGlobal("BroadcastChannel", Channel);
+        Channel.all = [];
+    });
+    afterEach(() => {
+        vi.unstubAllGlobals();
+        vi.restoreAllMocks();
+    });
+
+    /** Hands the page what a window came back with and returns how it said that ended. */
+    async function handOver(back: object, session: () => Promise<string | null>) {
+        const api = service();
+        vi.spyOn(
+            api as unknown as { getAdminApiSessionToken: () => Promise<string | null> },
+            "getAdminApiSessionToken"
+        ).mockImplementation(session);
+        const channel = Channel.all.at(-1) as Channel;
+        channel.hear({ type: "universe-sign-in-waiting", id: "w" });
+        const { page } = channel.postMessage.mock.calls.at(-1)?.[0] as { page: string };
+        channel.hear({ type: "universe-sign-in-return", id: "w", page, ...back });
+        await vi.waitFor(() =>
+            expect(channel.postMessage.mock.calls.at(-1)?.[0]).toMatchObject({ type: "universe-sign-in-finished" })
+        );
+        return channel.postMessage.mock.calls.at(-1)?.[0] as { ok: boolean; again: boolean };
+    }
+
+    it("lets another page try when nothing was sent, and not when the request may have arrived", async () => {
+        const send = vi.spyOn(globalThis, "fetch").mockImplementation(() => Promise.reject(new TypeError("lost")));
+        for (const back of [{ sessionUri: "urn:1" }, { state: "s", code: "c" }]) {
+            // The saved session ran out and could not be renewed
+            // eslint-disable-next-line no-await-in-loop
+            expect(await handOver(back, () => Promise.resolve(null))).toMatchObject({ ok: false, again: true });
+            expect(send).not.toHaveBeenCalled();
+        }
+        expect(await handOver({ sessionUri: "urn:1" }, () => Promise.resolve(SESSION))).toMatchObject({
+            ok: false,
+            again: false,
+        });
+        expect(send).toHaveBeenCalledTimes(1);
+    });
+});

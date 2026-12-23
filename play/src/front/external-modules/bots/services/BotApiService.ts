@@ -36,6 +36,7 @@ import {
 } from "../voiceModel";
 import { classifySummonFailure, type SummonResult } from "./summonFailure";
 import { classifyCallFailure, type CallResult } from "./callFailure";
+import { answerSignInReturns, noteSignInStarted, notSent, type SignInReturn } from "./signInReturn";
 
 interface AuthError extends Error {
     isAuthError: boolean;
@@ -174,6 +175,8 @@ export class BotApiService {
     private sessionTokenPromise: Promise<string | null> | null = null; // Cache login attempt to avoid multiple simultaneous calls
     private readonly initializeListeners = new Set<() => void>();
     private readonly identityListeners = new Set<() => void>();
+    /** Set once this page answers the sign-in windows of apps (see signInReturn) */
+    private stopAnsweringSignIns: (() => void) | null = null;
 
     /**
      * Initialize the API service with extension options
@@ -235,6 +238,13 @@ export class BotApiService {
             this.stopVisitRecheck();
         }
         this.roomId = roomId;
+        // From now on this page finishes the sign-ins of apps that the person started, whichever window they come back to
+        if (!this.stopAnsweringSignIns && this.adminUrl && this.accessToken) {
+            this.stopAnsweringSignIns = answerSignInReturns(
+                (back) => this.finishAppSignIn(back),
+                () => !!(this.adminUrl && this.accessToken)
+            );
+        }
         this.initializeListeners.forEach((listener) => listener());
         return roomIdChanged;
     }
@@ -551,7 +561,7 @@ export class BotApiService {
      */
     private async fetch(endpoint: string, options: RequestInit = {}): Promise<Response> {
         if (!this.adminUrl) {
-            throw new Error("BotApiService not initialized. Missing adminUrl.");
+            throw notSent("BotApiService not initialized. Missing adminUrl.");
         }
 
         // Which Orbit and account this request started with: when the game moves to another one while it is on its way, a 401 is not
@@ -568,7 +578,7 @@ export class BotApiService {
             (options.keepalive ? this.unexpiredSessionToken() : null) ?? (await this.getAdminApiSessionToken());
 
         if (startedWith !== this.timeZoneGeneration || origin !== this.adminUrl) {
-            throw new Error("The game moved to another Orbit or account before this request went out.");
+            throw notSent("The game moved to another Orbit or account before this request went out.");
         }
 
         const url = `${origin}${endpoint}`;
@@ -581,7 +591,7 @@ export class BotApiService {
         if (sessionToken) {
             headers.Authorization = `Bearer ${sessionToken}`;
         } else {
-            throw new Error("BotApiService not initialized. Missing Orbit session.");
+            throw notSent("BotApiService not initialized. Missing Orbit session.");
         }
 
         const response = await fetch(url, {
@@ -1917,6 +1927,7 @@ export class BotApiService {
 
     /** The address of the app's own sign-in page, for Reconnect. The return fills the app once, for everyone who uses it. */
     async startAppSignIn(appId: string, redirectUrl: string, callbackUrl: string): Promise<string> {
+        noteSignInStarted();
         const answer = (await this.appsCall(
             `/api/me/apps/${encodeURIComponent(appId)}/sign-in?redirectUrl=${encodeURIComponent(
                 redirectUrl
@@ -1926,6 +1937,14 @@ export class BotApiService {
             throw new Error("The app's sign-in did not start");
         }
         return answer.authorizeUrl;
+    }
+
+    /** Finishes an app's sign-in with the person's own session: only the person who started it can (see signInReturn). */
+    async finishAppSignIn(back: SignInReturn): Promise<void> {
+        await this.appsCall("sessionUri" in back ? "/api/me/apps/ready-made/finish" : "/api/me/apps/sign-in/finish", {
+            method: "POST",
+            body: JSON.stringify(back),
+        });
     }
 
     /** "Connect another": the apps a super admin put on the list, which sign in on their own official page. */
@@ -1955,6 +1974,7 @@ export class BotApiService {
 
     /** "Connect" on a ready-made app: the person's connection and the address of the app's own sign-in page, unless already signed in. */
     async connectReadyMadeApp(key: string, returnUrl: string): Promise<unknown> {
+        noteSignInStarted();
         return await this.appsCall("/api/me/apps/ready-made", {
             method: "POST",
             body: JSON.stringify({ key, returnUrl }),
@@ -3267,6 +3287,7 @@ export class BotApiService {
 
     async startOAuth(botId: string, serverId: string, redirectUrl: string, callbackUrl?: string): Promise<string> {
         if (!this.isInitialized()) throw new Error("BotApiService not initialized");
+        noteSignInStarted();
         let endpoint = `/api/bots/${botId}/mcp-servers/${serverId}/oauth/start?redirectUrl=${encodeURIComponent(
             redirectUrl
         )}`;
