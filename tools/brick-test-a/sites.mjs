@@ -74,6 +74,7 @@ export function makeServer() {
             LOG,
             JSON.stringify({
                 at: new Date().toISOString(),
+                ...(url.pathname === "/gauge" ? { reading: Math.floor((Date.now() - born) / GAUGE_STEP_MS) + 1 } : {}),
                 method: req.method,
                 path: url.pathname + url.search,
                 agent: req.headers["user-agent"] ?? "",

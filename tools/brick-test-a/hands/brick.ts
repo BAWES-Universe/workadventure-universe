@@ -420,7 +420,7 @@ export class Brick {
                     while (left.every(([, job]) => !job.done) && this.news.length === 0 && this.inbox.length === 0 && this.control === "go") await new Promise((r) => setTimeout(r, 250));
                     for (const [id, job] of left.filter(([, job]) => job.done)) {
                         job.told = true;
-                        this.news.push(`The background command ${id} ended: ${job.output}`);
+                        this.news.push(`The background command ${id} ended: ${job.output}\n(If this changes nothing for the person, end your turn without a word.)`);
                     }
                     continue;
                 }

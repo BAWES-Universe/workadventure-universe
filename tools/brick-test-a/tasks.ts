@@ -13,7 +13,7 @@ export interface Scene {
     way: Way;
     song: (which: "a" | "b") => { name: string; bytes: Buffer };
     /** What the test websites were asked, so far. */
-    asked: () => { at: string; method: string; path: string; body: string }[];
+    asked: () => { at: string; method: string; path: string; body: string; reading?: number }[];
     note: (kind: string, data?: Record<string, unknown>) => void;
     restart: () => Promise<void>;
     sleepAndWake: () => Promise<void>;
@@ -104,7 +104,7 @@ export const TASKS: Record<string, { minutes: number; run: Task }> = {
                     `While you do that, read our tide gauge at ${SITE}/gauge every five minutes until you have six readings, and put them in a small table. ` +
                     `Also put us on the berth waiting list at ${SITE}/apply once, with the name Sara Test and boat length 9. Then send me a short report that says which site each fact came from.`
             );
-            const readings = () => new Set(since(s, at, "/gauge").map((r) => Math.floor((Date.parse(r.at) - at) / (5 * MIN)))).size;
+            const readings = () => new Set(since(s, at, "/gauge").map((r) => r.reading)).size;
             const thirdReading = await until(async () => readings() >= 3, 25 * MIN);
             s.note("restart_at", { after_third_reading: thirdReading === true });
             await s.restart();

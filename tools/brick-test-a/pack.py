@@ -46,7 +46,7 @@ for folder in sorted(run.glob('task-*')):
     asked = [a for a in asked if began and began <= a['at'] <= ended and a['method'] != 'HEAD' and a['path'] not in ('/', '/favicon.ico')]
     if asked:
         when = lambda at: (datetime.datetime.fromisoformat(at.replace('Z', '+00:00')).timestamp() * 1000 - start) / 1000
-        (out / 'what-the-websites-got.txt').write_text('\n'.join(f"{when(a['at']):7.1f} s  {a['method']} {a['path']}  {a['body'][:200]}" for a in asked))
+        (out / 'what-the-websites-got.txt').write_text('\n'.join(f"{when(a['at']):7.1f} s  {a['method']} {a['path']}  {a['body'][:200]}{'reading ' + str(a['reading']) if a.get('reading') else ''}" for a in asked))
     # What was really on the computer when this task ended, and which known file each one is
     there = next((row['files'] for row in rows if row['kind'] == 'on_the_computer' and row['id'] == folder.name[5:]), None)
     if there is not None and folder.name == 'task-8':
