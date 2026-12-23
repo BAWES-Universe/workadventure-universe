@@ -77,7 +77,7 @@ const opened = z.object({
 });
 export type LibraryOpened = z.infer<typeof opened>;
 
-const changed = z.object({ item, dayEarned: z.boolean().optional(), localDate: z.string().optional() });
+const changed = z.object({ item });
 const ok = z.object({}).passthrough();
 
 type Body = Record<string, unknown>;

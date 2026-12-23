@@ -48,24 +48,4 @@ describe("team Library questions", () => {
             expect(route.body.safeParse({ ...fits, person: { identifier: "someone" } }).success, action).toBe(false);
         }
     });
-
-    it("keeps whether adding counted for the day", () => {
-        const item = {
-            id: "i1",
-            universeId: "u1",
-            title: "Plan",
-            kind: "markdown",
-            makerName: "Scout",
-            addedByName: "Sara",
-            latestVersion: 1,
-            createdAt: "2026-12-10T07:00:00.000Z",
-            updatedAt: "2026-12-10T07:00:00.000Z",
-            withdrawn: false,
-            shelfIds: [],
-        };
-        expect(libraryRoutes.add.answer.parse({ item, dayEarned: true, localDate: "2026-12-10" })).toMatchObject({
-            dayEarned: true,
-            localDate: "2026-12-10",
-        });
-    });
 });

@@ -415,7 +415,6 @@ class FakeOrbit {
             }
             if (body.shelf !== undefined) item.shelf = body.shelf as string;
             this.syncListing(id);
-            return { ...this.status(id), dayEarned: false };
         }
         return this.status(id);
     }
@@ -815,8 +814,7 @@ describe("Discover, end to end in the game", () => {
         expect(orbit.sent("discover")).toEqual([{ viewer: asked("sara"), on: true }]);
         await vi.waitFor(() =>
             expect(game.shared).toHaveBeenCalledWith(
-                expect.objectContaining({ destination: "discover", listed: false }),
-                undefined
+                expect.objectContaining({ destination: "discover", listed: false })
             )
         );
         expect(text()).toContain(share.picture);

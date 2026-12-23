@@ -46,8 +46,6 @@ export interface Check {
 }
 export interface Written {
     item: LibraryItem;
-    dayEarned?: boolean;
-    localDate?: string;
 }
 
 export const fetchTeams = (artifactId?: string) => request<Teams>("teams", { artifactId });

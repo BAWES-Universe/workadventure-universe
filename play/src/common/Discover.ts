@@ -115,7 +115,7 @@ const status = z.object({
     }),
 });
 export type DiscoverStatus = z.infer<typeof status>;
-const answer = z.object({ discover: status, dayEarned: z.boolean().optional(), localDate: z.string().optional() });
+const answer = z.object({ discover: status });
 export type DiscoverResult = z.infer<typeof answer>;
 const change = z
     .object({
