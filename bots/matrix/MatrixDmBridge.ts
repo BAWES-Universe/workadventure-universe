@@ -123,6 +123,8 @@ export function newJobOfferOf(value: unknown): { title: string } | null {
  * Universe team" under the answer, with what was sent and Take it back. Each carries the key that takes it back, so anyone in the chat can.
  */
 export const BRICK_REPORTS_KEY = 'universe.brick_reports';
+/** On the words of a Brick's answer: a suggestion drafted for the person to read and send (approved item 39). Nothing is sent yet. */
+export const BRICK_SUGGESTION_KEY = 'universe.brick_suggestion';
 export const APP_OFFER_KEY = 'universe.app_offer';
 /**
  * The event the game sends once the person connected an App from that card and the Brick may use it: `{ app, name }`. The
@@ -1350,7 +1352,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
         matrixUserId: string,
         text: string,
         transactionId: string,
-        extra?: { steps?: { field: StepsField; text: string }; files?: AttachedFile[]; room?: string }
+        extra?: { steps?: { field: StepsField; text: string }; files?: AttachedFile[]; room?: string; content?: Record<string, unknown> }
     ): Promise<ComputerSpoke> {
         // `room` is the conversation a computer job began in: what it made goes back there and nowhere else (never a chat made or picked for it)
         const room = await this.roomFor(botId, matrixUserId, extra?.room);
@@ -1368,7 +1370,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
             // Asked again right before the message: someone may have joined while the line above was on its way, and then nothing goes there (the work's own chat is
             // gone; for anything else the next try looks again)
             if (!this.roomStillTheirs(botId, room.roomId, matrixUserId)) return { ok: false, reason: extra?.room ? 'origin_gone' : 'unsure' };
-            const eventId = await this.say(botId, () => this.client.sendMessage(this.botUserId(botId), room.roomId, { msgtype: 'm.text', body: text, [OWN_INITIATIVE_KEY]: true }, transactionId));
+            const eventId = await this.say(botId, () => this.client.sendMessage(this.botUserId(botId), room.roomId, { msgtype: 'm.text', body: text, ...(extra?.content ?? {}), [OWN_INITIATIVE_KEY]: true }, transactionId));
             if (!eventId) return { ok: false, reason: 'unsure' };
             // The files follow the message as file cards (the file card of a finished computer job). The message is out either way: what did not go is said back
             const files = extra?.files && extra.files.length > 0 ? await this.sendComputerFiles(botId, room.roomId, matrixUserId, transactionId, extra.files) : undefined;
@@ -3071,7 +3073,13 @@ export class MatrixDmBridge implements MatrixEventHandler {
             // person's draft words. Then the notes go without them and are not confirmed, so Orbit withdraws them. The pictures event that follows
             // carries only picture references, never a word or a note field
             const reportsHere = reports.length > 0 && this.stillTheirs(event.room_id, botUserId, person.matrixUserId) ? reports : [];
-            const reportField = reportsHere.length > 0 ? { [BRICK_REPORTS_KEY]: reportsHere } : {};
+            // The suggestion's token sends and takes back, so it too goes only into a chat that is still theirs and the Brick's alone
+            const suggestion = reply.bricks?.find((note) => note.kind === 'suggestion');
+            const suggestionHere = suggestion?.kind === 'suggestion' && this.stillTheirs(event.room_id, botUserId, person.matrixUserId) ? suggestion : null;
+            const reportField = {
+                ...(reportsHere.length > 0 ? { [BRICK_REPORTS_KEY]: reportsHere } : {}),
+                ...(suggestionHere ? { [BRICK_SUGGESTION_KEY]: { token: suggestionHere.token, title: suggestionHere.title, change: suggestionHere.change, words: suggestionHere.words } } : {}),
+            };
             if (reply.roomLink && reply.text) {
                 // A reply that names the bot's room carries it, so the game shows a card to go there.
                 wordsEvent = await out.sendMessage(botUserId, event.room_id, {

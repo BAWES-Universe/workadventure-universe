@@ -32,7 +32,7 @@ import { BrickLimitReached } from '../ai/BrickLimit';
 import { BRICK_CHAT_LINK } from '../ai/BrickTools';
 import { withJobLines } from '../ai/JobStatusLine';
 import type { AppOfferNote, BrickNote, BrickOfferNote, ReportSentNote } from '../ai/BrickTools';
-import { reportSentText } from '../ai/ReportTools';
+import { SUGGESTION_SHOWN_TEXT, reportSentText } from '../ai/ReportTools';
 import { SYSTEM_NOTE_TURN } from '../ai/brickRules';
 import type { BotManager } from './BotManager';
 import { withoutForwardedMaterial } from '../matrix/Forwarded';
@@ -945,6 +945,7 @@ export class DmReplyService extends BaseBehavior {
         // A note sent to the Universe team with no words around it: the fixed line, so the chat still shows what was sent and Take it back under it
         const reports = bricks.filter((note): note is ReportSentNote => note.kind === 'report');
         if (!replyText.trim() && reports.length > 0) replyText = reportSentText(reports);
+        if (!replyText.trim() && bricks.some((note) => note.kind === 'suggestion')) replyText = SUGGESTION_SHOWN_TEXT;
         // A reply that names a computer job but has no words of its own (the model made only a card or a file) says so in one fixed sentence: the job is confirmed to Orbit only once the person
         // received an event that tells them of it, so there is always one
         // Every job this reply names has its fixed status line APPENDED to the reply's own words, built from what Orbit really said of it (started, waiting and not started yet, still going, done,

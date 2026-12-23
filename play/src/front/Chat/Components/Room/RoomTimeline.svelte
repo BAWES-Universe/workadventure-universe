@@ -114,6 +114,8 @@
     import { warningMessageStore } from "../../../Stores/ErrorStore";
     import BrickMadeLinks from "../../Bricks/BrickMadeLinks.svelte";
     import BrickReportLine from "../../Bricks/BrickReportLine.svelte";
+    import BrickSuggestionLine from "../../Bricks/BrickSuggestionLine.svelte";
+    import BrickHelpedRow from "../../Bricks/BrickHelpedRow.svelte";
     import { GuestBrickChatRoom } from "../../Bricks/GuestBrickChatRoom";
     import { PendingBrickChatRoom } from "../../Bricks/PendingBrickChat";
     import PendingBrickTitle from "../../Bricks/PendingBrickTitle.svelte";
@@ -1844,6 +1846,18 @@
                                 <BrickReportLine
                                     reports={entry.message.brickReports}
                                     messageAt={entry.message.date?.getTime() ?? null}
+                                />
+                            {/if}
+                            {#if entry.message.brickSuggestion}
+                                <BrickSuggestionLine
+                                    suggestion={entry.message.brickSuggestion}
+                                    messageAt={entry.message.date?.getTime() ?? null}
+                                />
+                            {/if}
+                            {#if entry.message.brickHelped}
+                                <BrickHelpedRow
+                                    helped={entry.message.brickHelped}
+                                    senderChatId={entry.message.sender?.chatId}
                                 />
                             {/if}
                             {#if entry.message.stoppedBySpeech}

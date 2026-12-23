@@ -357,7 +357,7 @@ async function setupMatrix(): Promise<void> {
         void matrixRouter?.recover();
         void deliverReports(
             (body) => adminApiService.reportWork(body),
-            async (botId, address, text, key) => 'eventId' in (await answersBridge.speakInDirectChat(botId, address, text, key)),
+            async (botId, address, text, key, content) => 'eventId' in (await answersBridge.speakInDirectChat(botId, address, text, key, content ? { content } : undefined)),
             undefined,
             undefined,
             saidReportNotices

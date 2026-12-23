@@ -158,6 +158,33 @@ function randomPageLoadId(): string {
     return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
 }
 
+export type SuggestionProgress = "new" | "working" | "fixed" | "not_a_problem";
+
+export interface SuggestionStatus {
+    state: "unsent" | "sent" | "taken_back" | "not_found";
+    title: string;
+    change: string;
+    words: string;
+    mine: boolean;
+    id?: string;
+    canRemember: boolean;
+    canTakeBack: boolean;
+    progress: SuggestionProgress | null;
+}
+
+export type SuggestionSent =
+    | { sent: true }
+    | { sent: false; reason: "cleaned"; title: string; change: string; words: string }
+    | { sent: false; reason: "not_found" | "unknown_brick" | "empty" | "limit" | "taken_back" | "sign_in" };
+
+export interface MySuggestion {
+    id: string;
+    title: string;
+    progress: SuggestionProgress;
+    release: string | null;
+    sentAt: string;
+}
+
 export class BotApiService {
     private accessToken: string | null = null;
     /** The game's token this service signs in with; renewed in place when its OIDC access token runs out. */
@@ -799,6 +826,68 @@ export class BotApiService {
             return { ...basic, receipt: { reference, status, frequency, symptom: reason } };
         }
         return basic;
+    }
+
+    /**
+     * One call to Orbit's suggestion routes (approved item 39). The sealed token is the proof; signed in, the session goes with it, which
+     * is what lets Orbit remember the suggestion as theirs. A guest's goes with the token alone. Null when Orbit could not be asked.
+     */
+    private async suggestionCall<T>(body?: Record<string, unknown>): Promise<T | null> {
+        const adminUrl = this.adminUrl;
+        if (!adminUrl) return null;
+        try {
+            return await this.withDeadline("Orbit did not answer in time", BRICK_WRITE_TIMEOUT_MS, async (signal) => {
+                const session = await this.getAdminApiSessionToken().catch(() => null);
+                const response = await fetch(`${adminUrl}/api/me/brick-suggestions`, {
+                    method: body ? "POST" : "GET",
+                    headers: {
+                        ...(body ? { "Content-Type": "application/json" } : {}),
+                        ...(session ? { Authorization: `Bearer ${session}` } : {}),
+                    },
+                    credentials: "omit",
+                    ...(body ? { body: JSON.stringify(body) } : {}),
+                    signal,
+                });
+                if (!response.ok) return null;
+                return (await response.json()) as T;
+            });
+        } catch {
+            return null;
+        }
+    }
+
+    async brickSuggestionStatus(token: string): Promise<SuggestionStatus | null> {
+        const data = await this.suggestionCall<SuggestionStatus>({ action: "status", token });
+        return data && typeof data.state === "string" ? data : null;
+    }
+
+    async sendBrickSuggestion(draft: {
+        token: string;
+        title: string;
+        change: string;
+        words?: string;
+        mine: boolean;
+    }): Promise<SuggestionSent | null> {
+        return await this.suggestionCall<SuggestionSent>({ action: "send", ...draft });
+    }
+
+    async takeBackBrickSuggestion(token: string): Promise<"taken" | "too_late" | "failed"> {
+        const data = await this.suggestionCall<{ takenBack?: unknown; reason?: unknown }>({
+            action: "take_back",
+            token,
+        });
+        if (data?.takenBack === true) return "taken";
+        return data?.reason === "too_late" ? "too_late" : "failed";
+    }
+
+    async forgetBrickSuggestion(id: string): Promise<boolean> {
+        return (await this.suggestionCall<{ forgotten?: unknown }>({ action: "forget", id }))?.forgotten === true;
+    }
+
+    /** "What I helped with". Null when it could not be read. */
+    async myBrickSuggestions(): Promise<MySuggestion[] | null> {
+        const data = await this.suggestionCall<{ suggestions?: unknown }>();
+        return data && Array.isArray(data.suggestions) ? (data.suggestions as MySuggestion[]) : null;
     }
 
     /** One call to Orbit's note routes, with the key alone (no sign-in, no cookies). Null when Orbit can't be asked or did not answer. */

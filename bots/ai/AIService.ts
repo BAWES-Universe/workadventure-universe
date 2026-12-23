@@ -5538,6 +5538,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
             admin,
             botId: where.botId,
             ...(personKey ? { personKey } : {}),
+            theirWords: memory.conversationHistory?.filter((line) => line.sender === 'person').at(-1)?.message,
             // Only the Brick's owner's list answers; a guest, or a bot that is no Brick of a person, is not asked, so no call goes for nothing
             ...(uuid && !uuid.startsWith('temp-') && memory.isGuest === false && this.ownBricks.has(where.botId) && this.talkerIsOwner(where.botId, uuid) ? { userId: uuid } : {}),
             ...(where.turn ? { turn: where.turn } : {}),

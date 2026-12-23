@@ -1627,6 +1627,26 @@ export class AdminApiService {
         return typeof response.data?.confirmed === 'number' ? response.data.confirmed : 0;
     }
 
+    /**
+     * A suggestion for the person to read before it goes (approved item 39): Orbit answers the cleaned text and the sealed token the chat
+     * sends it with, and keeps nothing. Null when it says it can't be shown (the Brick's notes for today, an unknown Brick, nothing left).
+     */
+    async draftSuggestion(draft: {
+        botId: string;
+        personKey?: string;
+        ref: string;
+        area: string;
+        title: string;
+        change: string;
+        words?: string;
+        context?: BrickReportSend['context'];
+    }): Promise<{ token: string; title: string; change: string; words: string } | null> {
+        const response = await this.brickCall<Record<string, unknown>>('post', 'api/bricks/reports/suggestion', draft);
+        const data = response.data ?? {};
+        if (data.shown !== true || typeof data.token !== 'string' || typeof data.title !== 'string' || typeof data.change !== 'string') return null;
+        return { token: data.token, title: data.title, change: data.change, words: typeof data.words === 'string' ? data.words : '' };
+    }
+
     async lookupReportCase(tool: string, code: string, effect: string): Promise<Record<string, unknown> | null> {
         const response = await this.brickCall<{ found: Record<string, unknown> | null }>('post', 'api/bricks/reports/work', { action: 'case', tool, code, effect });
         return response.data.found;
