@@ -179,6 +179,8 @@ vi.mock("../../Stores/ChatStore", async () => {
     const store = await import("svelte/store");
     return {
         bricksPageOpenStore: store.writable(true),
+        // Opening Apps from a Brick's page shows the chat panel
+        navChat: { switchToChat: () => {} },
         // Leaving a chat (a deleted Brick's) clears these
         selectedChatMessageToReply: store.writable(null),
         shouldRestoreChatStateStore: store.writable(false),
@@ -247,6 +249,7 @@ import { forgetBrickVisit, provideOwnPosition } from "../BrickVisitStore";
 import { forgetMyUsage } from "../UsageStore";
 import { openUsagePage } from "../OpenUsage";
 import { openGoalsPage } from "../OpenGoals";
+import { openAppsPage } from "../Apps/OpenApps";
 import { forgetMyApps } from "../Apps/AppsStore";
 import { openBrickPage } from "../Templates/OpenBrick";
 import BricksPage from "../BricksPage.svelte";
@@ -1986,6 +1989,22 @@ describe("the Bricks page (#1995)", () => {
             await tap(byId("bricksGoalsRow")?.querySelector<HTMLElement>("button"));
             expect(byId("goalsPage")).not.toBeNull();
             expect(byId("brickPage")).toBeNull();
+        });
+
+        it.each([
+            ["bricksGoalsRow", "goalsPage"],
+            ["bricksUsageRow", "usagePage"],
+        ])("closes Apps, opened from a Brick's page, when %s is tapped", async (row, asked) => {
+            await openWide();
+            await tap(byIds("bricksRow")[0]);
+            openAppsPage();
+            await settle();
+            expect(byId("appsPage")).not.toBeNull();
+            expect(byId("bricksPage")).not.toBeNull();
+
+            await tap(byId(row)?.querySelector<HTMLElement>("button"));
+            expect(byId("appsPage")).toBeNull();
+            expect(byId(asked)).not.toBeNull();
         });
     });
 });

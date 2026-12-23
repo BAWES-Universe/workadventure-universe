@@ -288,9 +288,10 @@
         pageOfId = brick.id;
     }
 
-    // The rows under the list. Beside an open Brick page they can still be tapped: that page closes first.
+    // The rows under the list. Beside an open Brick page or Apps they can still be tapped: that page closes first.
     function openGoals() {
         pageOfId = undefined;
+        appsOpen = false;
         goalChosenId = undefined;
         goalsOpen = true;
     }
@@ -300,6 +301,7 @@
     }
     function openUsage() {
         pageOfId = undefined;
+        appsOpen = false;
         usageReceiptId = undefined;
         usageOpen = true;
     }

@@ -4225,11 +4225,6 @@ export class MatrixDmBridge implements MatrixEventHandler {
     }
 
     /**
-     * Hears a voice note and shows it under the note: "Listening…", then the words or one line that it could not. Returns the words for
-     * the bot, '' when the bot has no hearing to use (the note reaches it as the file, as before), or 'unheard' when it was meant to
-     * be heard and could not be (the person is told under the note; the bot is not made to answer a file it cannot read).
-     */
-    /**
      * The languages to lean a voice note's hearing toward, from the chat itself (a short Kuwaiti Arabic note was heard as
      * other languages). Arabic written there, by either side or as the words of an earlier note, means Arabic and English.
      * Nothing Arabic, or a chat that can't be read, means no hint: the note is heard as before.
@@ -4244,6 +4239,11 @@ export class MatrixDmBridge implements MatrixEventHandler {
         }
     }
 
+    /**
+     * Hears a voice note and shows it under the note: "Listening…", then the words or one line that it could not. Returns the words for
+     * the bot, '' when the bot has no hearing to use (the note reaches it as the file, as before), or 'unheard' when it was meant to
+     * be heard and could not be (the person is told under the note; the bot is not made to answer a file it cannot read).
+     */
     private async hearNote(
         botUserId: string,
         botId: string,
