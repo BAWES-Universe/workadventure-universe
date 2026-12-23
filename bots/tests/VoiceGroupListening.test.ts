@@ -107,6 +107,18 @@ describe('listening in a group: the group rule', () => {
         expect(t.sent.find((m) => m.type === 'lane.open' && m.participantId === 'bob')).toMatchObject({ mode: 'type_and_listen' });
     });
 
+    it('takes nobody’s microphone where it can never answer (a meeting room), alone or with others, and says nothing about listening', () => {
+        const t = setup();
+        t.calls.canAnswerIn = () => false;
+        t.aliceThenBob();
+        t.choose('bob', 'talk', 'keep');
+        const lanes = t.sent.filter((m) => m.type === 'lane.open') as { mode: string }[];
+        expect(lanes.map((lane) => lane.mode)).toEqual(['type_and_listen', 'type_and_listen']);
+        expect(t.modeSets().map((m) => m.mode)).not.toContain('talk');
+        expect(t.listenOf('alice')).toEqual({ state: '', reason: '' });
+        expect(t.listenOf('bob')).toEqual({ state: '', reason: '' });
+    });
+
     it('keeps speaking and reading in a group as chosen, and leaves typing modes alone', () => {
         const t = setup();
         t.calls.spaceUsers(SPACE, [t.person('alice'), t.person('bob')]);

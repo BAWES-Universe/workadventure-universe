@@ -102,17 +102,29 @@
     let held = false;
     let barHeight = 0;
     let buttonHeight = 0;
-    $: syncBar(
-        bot?.bar === "listening" && (listenLimited || missed) ? undefined : bot?.bar,
-        bot?.barSeq ?? 0,
-        listening
-    );
+    /** The bot whose "Listening to you" bar is waiting for our microphone to be on (we joined muted), if any. */
+    let listeningBarWaits: string | undefined;
+    $: syncBar(bot?.bar, bot?.barSeq ?? 0, listening, listenLimited, missed, bot?.spaceUserId);
 
-    function syncBar(bar: VoiceBar | undefined, seq: number, now: string) {
+    function syncBar(
+        latest: VoiceBar | undefined,
+        seq: number,
+        now: string,
+        limited: boolean,
+        miss: boolean,
+        botId: string | undefined
+    ) {
+        // "Listening to you" is not said while nothing of ours can be heard, and is kept for when it can
+        const bar = latest === "listening" && (limited || miss) ? undefined : latest;
+        if (now !== "on" || botId !== listeningBarWaits) listeningBarWaits = undefined;
         if (seq !== seenSeq) {
             seenSeq = seq;
+            if (latest === "listening" && now === "on" && limited) listeningBarWaits = botId;
             // A bar about listening is only for a bot whose voice is on
             showBar(now ? bar : undefined);
+        } else if (listeningBarWaits !== undefined && !limited && !miss) {
+            listeningBarWaits = undefined;
+            showBar("listening");
         } else if (barShown && (bar !== barShown || !now)) {
             showBar(undefined);
         }

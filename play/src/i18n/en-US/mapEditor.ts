@@ -1092,10 +1092,10 @@ const mapEditor: BaseTranslation = {
                     sideTalk: {
                         title: "When you talk to someone else",
                         all: "Answer everything",
-                        allLine: "As it is today",
+                        allLine: "In a group, answers when it hears its name",
                         check: "Check who I'm talking to",
                         checkLine: "Skips side talk, and asks you when unsure. The words go to {company:string}.",
-                        noCheckLine: "No check is set up, so {bot:string} answers everything it hears.",
+                        noCheckLine: "No check is set up. In a group, {bot:string} answers when it hears its name.",
                     },
                     bothCaption: "One company for both",
                     bothKeyCard: "Listens and speaks · you pay",

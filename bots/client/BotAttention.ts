@@ -164,6 +164,17 @@ export class BotAttention {
         return false;
     }
 
+    /**
+     * Whether a line the bot did not take was probably meant for it, so that saying so helps: its name said later in the line, or an answer
+     * of its own to this person not long ago (twice the follow-up window). Ordinary talk between friends is not.
+     */
+    likelyMissed(spaceName: string, speakerId: number, text: string): boolean {
+        if (!this.name || this.isNamed(text)) return false;
+        if (` ${plainWords(text)} `.includes(` ${this.name} `)) return true;
+        const since = this.replyFacts(spaceName, speakerId).secondsSinceReply;
+        return since !== null && since < this.followUp * 2;
+    }
+
     /** Decides without changing anything: asking twice about the same line gives the same answer. */
     attention(spaceName: string, speakerId: number, text: string, spoken = false): Attention {
         if (!this.isGroup(spaceName, speakerId)) return 'alone';

@@ -704,7 +704,7 @@ describe('VoiceCalls: what a person says to the bot', () => {
         expect(t.game.drafts.map(([, draft]) => draft.state)).toEqual(['cleared', 'cleared', 'retracted', 'cleared']);
     });
 
-    it.each(['stop', 'leave', 'epoch', 'replacement', 'worker down'])('aborts on %s and ignores the late result and duplicate', async (cause) => {
+    it.each(['stop', 'leave', 'epoch', 'worker down'])('aborts on %s and ignores the late result and duplicate', async (cause) => {
         const t = talking();
         let finish!: (decision: typeof yes) => void;
         let signal!: AbortSignal;
@@ -718,17 +718,63 @@ describe('VoiceCalls: what a person says to the bot', () => {
         if (cause === 'stop') t.calls.handlePrivateEvent(t.mode('off'));
         if (cause === 'leave') t.calls.spaceUserLeft(SPACE, 'room_7');
         if (cause === 'epoch') t.calls.handlePrivateEvent(t.event('start'));
-        if (cause === 'replacement') {
-            t.calls.checkAddressed = () => yes;
-            t.say({ ...final, turnId: '1-2', text: 'next' });
-        }
         if (cause === 'worker down') t.workerDown();
         expect(signal.aborted).toBe(true);
         finish(yes);
         await Promise.resolve();
         expect(t.calls.acceptSpoken(SPACE, 'room_7', '1-1', final.text)).toBe('unknown');
         const sends = t.game.drafts.filter(([, d]) => d.state === 'final').map(([, d]) => d.text);
-        expect(sends).toEqual(cause === 'replacement' ? ['next'] : []);
+        expect(sends).toEqual([]);
+    });
+
+    const finals = (t: ReturnType<typeof talking>) => t.game.drafts.filter(([, d]) => d.state === 'final').map(([, d]) => d.text);
+
+    it.each(['a group that checks', 'a group that does not check', 'alone'])('keeps both lines, in the order said, when someone goes on talking (%s)', async (who) => {
+        const t = talking();
+        if (who === 'alone') t.calls.spaceUsers(SPACE, [t.person('room_7')]);
+        let allow!: (value: boolean) => void;
+        const answers: ((decision: typeof yes) => void)[] = [];
+        t.calls.canPostSpeech = vi.fn(() => true).mockImplementationOnce(() => new Promise<boolean>((resolve) => { allow = resolve; }) as never);
+        t.calls.sideTalkCheck = () => who === 'a group that checks';
+        t.calls.checkAddressed = () => new Promise<typeof yes>((resolve) => { answers.push(resolve); });
+        t.say(final);
+        t.say({ type: 'user.speech_started', turnId: '1-2' });
+        t.say({ ...final, turnId: '1-2', text: 'second' });
+        // The second is decided first and still waits for the first
+        answers.shift()?.(yes);
+        await new Promise((resolve) => setImmediate(resolve));
+        expect(finals(t)).toEqual([]);
+        allow(true);
+        await new Promise((resolve) => setImmediate(resolve));
+        answers.shift()?.(yes);
+        await vi.waitFor(() => expect(finals(t)).toEqual([final.text, 'second']));
+    });
+
+    it('sends a later line when the earlier one is cancelled, refused or left to the speaker', async () => {
+        const t = talking();
+        let answer!: (decision: typeof uncertain) => void;
+        t.calls.checkAddressed = vi.fn()
+            .mockImplementationOnce(() => new Promise<typeof uncertain>((resolve) => { answer = resolve; }))
+            .mockImplementation(() => yes);
+        t.say(final);
+        t.say({ ...final, turnId: '1-2', text: 'second' });
+        expect(finals(t)).toEqual([]);
+        answer(uncertain);
+        await vi.waitFor(() => expect(finals(t)).toEqual(['second']));
+        expect(t.game.drafts.map(([, d]) => d.state)).toContain('review');
+    });
+
+    it('sends an earlier turn that finishes after the next one has only begun', () => {
+        const t = talking();
+        t.calls.checkAddressed = vi.fn(() => yes);
+        t.say({ type: 'user.speech_started' });
+        t.say({ type: 'user.speech_started', turnId: '1-2' });
+        t.say({ type: 'user.partial', turnId: '1-2', text: 'Nora and then' });
+        t.say({ type: 'user.partial', text: 'late words of the first' });
+        t.say(final);
+        t.say({ ...final, turnId: '1-2', text: 'second' });
+        expect(finals(t)).toEqual([final.text, 'second']);
+        expect(t.game.drafts.map(([, d]) => d.text)).not.toContain('late words of the first');
     });
 
     function replaceOccupant(t: ReturnType<typeof talking>, source: string) {
@@ -825,14 +871,15 @@ describe('VoiceCalls: what a person says to the bot', () => {
         expect(t.calls.acceptSpoken(SPACE, 'room_7', '2-1', 'new input')).toBe('new');
     });
 
-    it('drops an older recognizer final arriving after a newer worker turn', () => {
+    it('offers back, and never sends by itself, a turn that ends after a later one already ended', () => {
         const t = talking();
         t.calls.checkAddressed = vi.fn(() => yes);
         t.say({ type: 'user.speech_started' });
         t.say({ ...final, turnId: '1-2', text: 'second' });
         t.say(final);
         expect(t.calls.checkAddressed).toHaveBeenCalledTimes(1);
-        expect(t.calls.acceptSpoken(SPACE, 'room_7', '1-1', final.text)).toBe('unknown');
+        expect(t.game.drafts.at(-1)?.[1]).toEqual({ turnId: '1-1', state: 'lost', text: final.text, reason: 'path' });
+        expect(finals(t)).toEqual(['second']);
         expect(t.calls.acceptSpoken(SPACE, 'room_7', '1-2', 'second')).toBe('new');
     });
 

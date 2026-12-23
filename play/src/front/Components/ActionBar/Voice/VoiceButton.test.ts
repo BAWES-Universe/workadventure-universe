@@ -482,6 +482,25 @@ describe("the Voice button", () => {
             expect(target.textContent).not.toContain("Listening to you");
         });
 
+        it("says it is listening once the microphone comes on, for someone who joined muted, and only once", async () => {
+            microphone.set(false);
+            await settle();
+            t.say("on", 30, { listening: "pending", listeningReason: "" });
+            await settle();
+            t.say("on", 30, { listening: "on", listeningReason: "" });
+            await settle();
+            expect(barText() ?? "").not.toContain("Listening to you");
+            microphone.set(true);
+            await settle();
+            expect(barText()).toContain("Listening to you");
+            microphone.set(false);
+            await settle();
+            expect(bar()).toBeNull();
+            microphone.set(true);
+            await settle();
+            expect(bar()).toBeNull();
+        });
+
         it("opens the options on a tap, with the warning and Keep talking first, which asks only that bot", async () => {
             t.say("on", 30, { listening: "off", listeningReason: "others_joined" });
             await settle();

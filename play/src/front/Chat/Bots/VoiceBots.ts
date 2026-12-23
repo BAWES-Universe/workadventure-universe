@@ -20,6 +20,7 @@ import { blackListManager } from "../../WebRtc/BlackListManager";
 import { audioContextManager } from "../../WebRtc/AudioContextManager";
 import {
     choiceHearsBot,
+    choiceSpeaksToBot,
     parseBotVoiceStatus,
     voiceBarFor,
     voiceModeOf,
@@ -282,7 +283,8 @@ class VoiceSpaceWatcher {
                     mode: voiceModeOf(get(voiceChoiceStore)),
                     listen,
                     stopSpeaking,
-                    languages: stopSpeaking ? [] : voiceLanguages(),
+                    // The languages only help the hearing: a choice that sends the bot no voice sends none
+                    languages: stopSpeaking || !choiceSpeaksToBot(get(voiceChoiceStore)) ? [] : voiceLanguages(),
                 },
             },
             botSpaceUserId

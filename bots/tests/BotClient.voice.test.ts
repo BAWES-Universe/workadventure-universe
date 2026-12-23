@@ -268,6 +268,15 @@ describe('BotClient in a meeting room', () => {
         expect(internals.spaces.has('area__board')).toBe(false);
     });
 
+    it('tells its voice that a meeting room is somewhere it can never answer, so no microphone is taken there', () => {
+        const { internals } = setup(true);
+        internals.startVoice();
+        const inner = internals as unknown as { meeting: unknown; voice: { canAnswerIn(space: string): boolean } };
+        inner.meeting = { owns: (space: string) => space === 'area__board', reset: () => undefined };
+        expect(inner.voice.canAnswerIn('area__board')).toBe(false);
+        expect(inner.voice.canAnswerIn('proximity-1')).toBe(true);
+    });
+
     it('keeps the meeting room away from the bot\'s behaviour and chat: it only takes part in the audio', async () => {
         const { internals } = setup(true);
         const inner = internals as Internals;

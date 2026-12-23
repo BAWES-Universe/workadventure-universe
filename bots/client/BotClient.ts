@@ -3169,6 +3169,8 @@ export class BotClient {
         this.voice.botName = this.config.name;
         // In a group, the bot takes someone's microphone only after they ask it to keep listening (round 8); the confirmed ask counts as its name
         this.voice.groupGate = true;
+        // A meeting room's chat is not the bot's to answer (see mayChat), so it takes no microphone there
+        this.voice.canAnswerIn = (spaceName) => !this.isMeetingSpace(spaceName);
         this.voice.onListenGranted = (spaceName, personId) => this.attention.listenGranted(spaceName, BotClient.playerIdOf(personId));
         this.voice.onSpoke = (spaceName, personId) => this.attention.spoke(spaceName, BotClient.playerIdOf(personId));
         // Voice paused for someone (the allowance, or a key that isn't working): the one fixed line, in the chat the reply is in
@@ -3182,6 +3184,7 @@ export class BotClient {
             return player > 0 && this.mayChat(spaceName, player, undefined, personId);
         };
         this.voice.replyFacts = (spaceName, personId) => this.attention.replyFacts(spaceName, BotClient.playerIdOf(personId));
+        this.voice.likelyMissed = (spaceName, personId, text) => this.attention.likelyMissed(spaceName, BotClient.playerIdOf(personId), text);
         this.voice.onSpeakerRetired = (spaceName, personId) => {
             const player = BotClient.playerIdOf(personId);
             this.attention.personLeft(spaceName, player);

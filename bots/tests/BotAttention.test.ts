@@ -424,3 +424,18 @@ describe('minimal facts about a real reply', () => {
         expect(attention.replyFacts(SPACE, SARA)).toEqual(none);
     });
 });
+
+describe('a line the bot did not take', () => {
+    it('counts as a likely miss only when it names the bot later on, or follows its answer closely', () => {
+        const { attention, advance } = setup();
+        attention.personJoined(SPACE, KHALID);
+        attention.personJoined(SPACE, SARA);
+        expect(attention.likelyMissed(SPACE, KHALID, 'did you see the game last night')).toBe(false);
+        expect(attention.likelyMissed(SPACE, KHALID, 'so, sales researcher, what next')).toBe(true);
+        attention.replied(SPACE, KHALID, 'Here it is.');
+        expect(attention.likelyMissed(SPACE, KHALID, 'and the other one')).toBe(true);
+        expect(attention.likelyMissed(SPACE, SARA, 'and the other one')).toBe(false);
+        advance(attention.followUpSeconds * 2000);
+        expect(attention.likelyMissed(SPACE, KHALID, 'and the other one')).toBe(false);
+    });
+});

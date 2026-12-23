@@ -562,10 +562,10 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
                     sideTalk: {
                         title: "عندما تتحدث إلى شخص آخر",
                         all: "الرد على كل شيء",
-                        allLine: "كما هو اليوم",
+                        allLine: "في المجموعة، يردّ عندما يسمع اسمه",
                         check: "تحقّق مع من أتحدث",
                         checkLine: "يتجاهل الأحاديث الجانبية، ويسألك عند الشك. تُرسَل الكلمات إلى {company}.",
-                        noCheckLine: "لا يوجد تحقّق مُعدّ، لذا يردّ {bot} على كل ما يسمعه.",
+                        noCheckLine: "لا يوجد تحقّق مُعدّ. في المجموعة، يردّ {bot} عندما يسمع اسمه.",
                     },
                     bothCaption: "شركة واحدة للمهمتين",
                     bothKeyCard: "يستمع ويتكلم · أنت تدفع",

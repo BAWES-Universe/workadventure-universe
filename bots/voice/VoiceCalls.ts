@@ -64,8 +64,9 @@ interface SpeechCheck extends Call {
     turnId: string;
     speakerUuid: string;
     abort: AbortController;
-    /** The check of who the words are for is running. Only then does the speaker's next sentence take this one's place. */
-    asking?: boolean;
+    /** Resolves once this turn's decision is over, sent or not: a later turn of the same person is sent after it. */
+    done: Promise<void>;
+    finish: () => void;
 }
 
 interface SpeechReview extends SpeechCheck {
@@ -206,7 +207,7 @@ export class VoiceCalls {
     private readonly roomReturns = new Map<string, { epoch: number; uuid: string; requestId?: string }>();
     onSpeakerRetired?: (spaceName: string, personId: string) => void;
     /** Worker turns use epoch-sequence ids (Recognition.begin). A recognizer may finish after a later one. */
-    private readonly latest = new Map<string, { epoch: number; sequence: number }>();
+    private readonly latest = new Map<string, { epoch: number; sequence: number; finished: number }>();
     private readonly reviews = new Map<string, SpeechReview>();
     canPostSpeech: (spaceName: string, personId: string) => boolean | Promise<boolean> = () => false;
     checkAddressed: (input: AddressInput, signal: AbortSignal) => AddressDecision | Promise<AddressDecision> =
@@ -303,6 +304,13 @@ export class VoiceCalls {
      * listening). Alone with the bot nothing changes. Set by whoever makes the relay; without it, everyone's microphone is taken as they chose.
      */
     groupGate = false;
+    /**
+     * Whether a line spoken in this space can ever be answered. Where it cannot (a meeting room, whose chat is not the bot's) nobody's
+     * microphone is taken, so nothing said there leaves for the hearing and no listening is spent on it. Set by whoever makes the relay.
+     */
+    canAnswerIn: (spaceName: string) => boolean = () => true;
+    /** Whether a line not taken was probably meant for the bot: only then is its speaker told to say the name first. */
+    likelyMissed: (spaceName: string, personId: string, text: string) => boolean = () => true;
     /** Who stopped this bot listening to them in a group, by space and person: until they ask it to keep listening, choose a mode that takes no microphone, or leave. */
     private readonly declined = new Set<string>();
     /** Closed reasons only. A silent microphone produces no turn and is never sampled to count speech. */
@@ -525,7 +533,7 @@ export class VoiceCalls {
         const key = callKey(spaceName, personId);
         if (!this.groupGate) return false;
         if (keep) {
-            if (!modeTakesMic(this.chosenModeOf(spaceName, personId)) || !this.inGroup(spaceName)) return false;
+            if (!modeTakesMic(this.chosenModeOf(spaceName, personId)) || !this.inGroup(spaceName) || !this.canAnswerIn(spaceName)) return false;
             this.declined.delete(key);
             this.listenReasons.delete(key);
         } else {
@@ -667,7 +675,7 @@ export class VoiceCalls {
 
     /** What the person is told about the bot taking their microphone in a group (see ListenState). */
     private listenOf(spaceName: string, personId: string): ListenInfo {
-        if (!this.groupGate || !modeTakesMic(this.chosenModeOf(spaceName, personId))) return NO_LISTEN;
+        if (!this.groupGate || !this.canAnswerIn(spaceName) || !modeTakesMic(this.chosenModeOf(spaceName, personId))) return NO_LISTEN;
         const key = callKey(spaceName, personId);
         const request = this.listenRequests.get(key);
         if (request) return { state: request.want === 'keep' ? 'pending' : request.late ? 'checking' : 'stopping', reason: '' };
@@ -704,7 +712,8 @@ export class VoiceCalls {
      */
     private modeOf(spaceName: string, personId: string): VoiceMode {
         const chosen = this.chosenModeOf(spaceName, personId);
-        const held = (this.listening?.isSpent() && this.inGroup(spaceName)) || this.isHeldBack(spaceName, personId) || this.gated(spaceName, personId);
+        const held = !this.canAnswerIn(spaceName)
+            || (this.listening?.isSpent() && this.inGroup(spaceName)) || this.isHeldBack(spaceName, personId) || this.gated(spaceName, personId);
         return held ? withoutMic(chosen) : chosen;
     }
 
@@ -1450,24 +1459,21 @@ export class VoiceCalls {
             }
             return;
         }
+        // A turn that ends after a later one of the same person has already ended would be posted out of order: it is offered back instead
+        let overtaken = false;
         if (current && /^\d+-\d+$/.test(message.turnId)) {
             const sequence = Number(message.turnId.split('-')[1]);
-            const newest = this.latest.get(key);
-            if (newest?.epoch === message.epoch && newest.sequence > sequence) {
-                if (message.type === 'user.turn') {
-                    if (this.live.get(key)?.turnId === message.turnId) this.live.delete(key);
-                    this.draft(spaceName, to, { turnId: message.turnId, state: 'cleared', text: '' });
-                }
-                return;
+            const known = this.latest.get(key);
+            const newest = known?.epoch === message.epoch ? known : { epoch: message.epoch, sequence, finished: -1 };
+            const older = newest.sequence > sequence;
+            // Words still coming in for an earlier turn never take the place of the later turn's preview
+            if (older && message.type !== 'user.turn') return;
+            if (message.type === 'user.turn') {
+                overtaken = newest.finished > sequence;
+                if (message.outcome !== 'cleared' && message.text) newest.finished = Math.max(newest.finished, sequence);
             }
-            this.latest.set(key, { epoch: message.epoch, sequence });
-        }
-        // A newer sentence takes the place of one still being checked. A line that is only waiting for access or the setting goes on: nothing
-        // about it is in doubt, and dropping it would lose words that used to be posted at once
-        if (current) {
-            for (const pending of this.checking.values()) {
-                if (pending.asking && pending.spaceName === spaceName && pending.participantId === to && pending.turnId !== message.turnId) this.cancelCheck(pending);
-            }
+            newest.sequence = Math.max(newest.sequence, sequence);
+            this.latest.set(key, newest);
         }
         // Someone is speaking to the bot: what it was about to say can wait, and what it is saying has been stopped by the worker
         if (current && message.type === 'user.speech_started') {
@@ -1500,15 +1506,17 @@ export class VoiceCalls {
             this.draft(spaceName, to, { turnId: message.turnId, state: 'cleared', text: '' });
         } else if (this.hears && !this.hears(spaceName, to, message.text)) {
             this.notAddressed(spaceName, message, current && this.inGroup(spaceName));
-        } else if (message.outcome === 'final' && current) {
+        } else if (message.outcome === 'final' && current && !overtaken) {
+            let finish!: () => void;
+            const done = new Promise<void>((resolve) => { finish = resolve; });
             const check: SpeechCheck = {
                 spaceName, participantId: to, sessionId: message.sessionId, epoch: message.epoch, turnId: message.turnId,
-                speakerUuid: this.roster.get(spaceName)!.get(to)!.uuid, abort: new AbortController(),
+                speakerUuid: this.roster.get(spaceName)!.get(to)!.uuid, abort: new AbortController(), done, finish,
             };
             this.checking.set(id, check);
             void this.decide(check, message, message.text, preview);
         } else {
-            // Lost, or finished on a path that has since been replaced: offered back, never sent
+            // Lost, finished on a path that has since been replaced, or overtaken by a later turn: offered back, never sent
             this.stats.staleFromWorker += message.outcome === 'final' ? 1 : 0;
             this.remember(spaceName, to, message.turnId, message.text);
             this.draft(spaceName, to, { turnId: message.turnId, state: 'lost', text: message.text, reason: message.outcome === 'final' ? 'path' : message.reason });
@@ -1537,8 +1545,10 @@ export class VoiceCalls {
         if (charge) {
             if (this.groupGate) {
                 this.onGroupDrop?.('not_addressed');
-                this.listenReasons.set(callKey(spaceName, personId), 'not_addressed');
-                this.retell(spaceName, personId);
+                if (this.likelyMissed(spaceName, personId, message.text)) {
+                    this.listenReasons.set(callKey(spaceName, personId), 'not_addressed');
+                    this.retell(spaceName, personId);
+                }
             }
             this.listening?.add(message.audioMs);
         }
@@ -1557,10 +1567,25 @@ export class VoiceCalls {
         const { spaceName, participantId, turnId } = check;
         const id = spokenKey(spaceName, participantId, turnId);
         if (this.checking.get(id) !== check) return;
-        this.checking.delete(id);
+        this.endCheck(id, check);
         check.abort.abort();
         this.onAddressDecision?.('cancelled');
         this.draft(spaceName, participantId, { turnId, state: 'cleared', text: '' });
+    }
+
+    private endCheck(id: string, check: SpeechCheck): void {
+        this.checking.delete(id);
+        check.finish();
+    }
+
+    /** The same person's turns still being decided that were said before this one. */
+    private earlierChecks(check: SpeechCheck): SpeechCheck[] {
+        const earlier: SpeechCheck[] = [];
+        for (const other of this.checking.values()) {
+            if (other === check) break;
+            if (other.spaceName === check.spaceName && other.participantId === check.participantId) earlier.push(other);
+        }
+        return earlier;
     }
 
     /** Takes a review out of memory (its timer with it). Nothing is told to the person here. */
@@ -1613,7 +1638,7 @@ export class VoiceCalls {
         };
         const denied = () => {
             if (this.checking.get(id) !== check) return;
-            this.checking.delete(id);
+            this.endCheck(id, check);
             this.onAddressDecision?.('access_denied');
             this.draft(spaceName, to, { turnId, state: 'cleared', text: '' });
         };
@@ -1657,7 +1682,6 @@ export class VoiceCalls {
                     askedQuestion: facts?.askedQuestion ?? false, secondsSinceReply: facts?.secondsSinceReply ?? null,
                 };
                 let waited = false;
-                check.asking = true;
                 try {
                     const result = this.checkAddressed(input, check.abort.signal);
                     if (result instanceof Promise) {
@@ -1676,7 +1700,17 @@ export class VoiceCalls {
                     if (!eligible()) return;
                 }
             }
-            this.checking.delete(id);
+            // A turn is posted after the ones said before it, however long their decision takes
+            const earlier = this.earlierChecks(check);
+            if (earlier.length) {
+                hold();
+                await Promise.all(earlier.map((other) => other.done));
+                if (!eligible()) return;
+                const accessNow = this.canPostSpeech(spaceName, to);
+                if (!(accessNow instanceof Promise ? await accessNow : accessNow)) return denied();
+                if (!eligible()) return;
+            }
+            this.endCheck(id, check);
             this.onAddressDecision?.(stop ? 'standalone_stop' : !group ? 'alone' : !asks ? 'not_checked' : decision.reason);
             if (decision.outcome === 'clear') return this.notAddressed(spaceName, message, group);
             // Unsure, late or down never sends by itself: the speaker is asked. Only "there is no check in use" sends as before (NO_DECISION).
