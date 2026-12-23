@@ -233,6 +233,10 @@ const connected = (extra: Record<string, unknown> = {}): MatrixEvent => ({
     type: APP_CONNECTED_EVENT, room_id: ROOM, sender: ALICE, event_id: `$c${Math.random()}`, content: { app: 'google-calendar', name: 'Google Calendar', ...extra },
 });
 
+/** The sign-in of the person's tap on the `n`th Connect card the bot sent. */
+const tapped = (client: { sendMessage: { mock: { calls: any[][] } } }, n = -1): MatrixEvent =>
+    connected({ card: client.sendMessage.mock.calls.filter((call) => call[2]?.[APP_OFFER_KEY]).at(n)![2][APP_OFFER_KEY].card });
+
 describe('An App offer in a Brick\'s chat', () => {
     beforeEach(() => {
         vi.spyOn(console, 'warn').mockImplementation(() => undefined);
@@ -253,7 +257,7 @@ describe('An App offer in a Brick\'s chat', () => {
 
         expect(order).toEqual(['answer', 'card']);
         const { kind: _kind, ...card } = offer;
-        expect(client.sendMessage.mock.calls[0]).toEqual([BRICK_USER, ROOM, { msgtype: 'm.text', body: 'Connect your calendar?', [APP_OFFER_KEY]: card, [NOTICE_TXN_KEY]: expect.any(String) }, expect.any(String)]);
+        expect(client.sendMessage.mock.calls[0]).toEqual([BRICK_USER, ROOM, { msgtype: 'm.text', body: 'Connect your calendar?', [APP_OFFER_KEY]: { ...card, card: expect.any(String) }, [NOTICE_TXN_KEY]: expect.any(String) }, expect.any(String)]);
     });
 
     it('gives the claim back to Orbit when the card could not be sent even on the second try (GPT\'s fifth note, after release)', async () => {
@@ -301,7 +305,7 @@ describe('An App offer in a Brick\'s chat', () => {
         await bridge.onEvent(invite());
         await bridge.onEvent(message('Any new email?'));
         const { kind: _kind, ...card } = gmail;
-        expect(client.sendMessage.mock.calls[0][2]).toEqual({ msgtype: 'm.text', body: 'Connect your calendar?', [APP_OFFER_KEY]: card, [NOTICE_TXN_KEY]: expect.any(String) });
+        expect(client.sendMessage.mock.calls[0][2]).toEqual({ msgtype: 'm.text', body: 'Connect your calendar?', [APP_OFFER_KEY]: { ...card, card: expect.any(String) }, [NOTICE_TXN_KEY]: expect.any(String) });
         expect(client.sendMessage.mock.calls[0][2][APP_OFFER_KEY].connectKind).toBe('readyMade');
     });
 
@@ -407,7 +411,7 @@ describe('An App offer in a Brick\'s chat', () => {
         /** The offer goes under an answer to a request that was typed or said; then the App is connected. */
         async function connectAfter(askedOutLoud: boolean, resting = false) {
             const made = makeBridge();
-            const { bridge, deps, config } = made;
+            const { bridge, deps, config, client } = made;
             deps.reply.mockResolvedValueOnce({ text: 'Connect it once.', media: [], bricks: [offer], claimApp: vi.fn(async () => 'app google calendar'), askedOutLoud, askedAt: 1234 });
             deps.reply.mockResolvedValue({ text: 'Done.', media: [] });
             await bridge.onEvent(invite());
@@ -416,7 +420,7 @@ describe('An App offer in a Brick\'s chat', () => {
             await bridge.onEvent(message('hello', askedOutLoud ? {} : { 'universe.spoken': { v: 1, turnId: 't1' } }));
             vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 5 * 3_600_000);
             if (resting) deps.getBotConfig.mockResolvedValue({ ...config, enabled: false });
-            await bridge.onEvent(connected());
+            await bridge.onEvent(tapped(client));
             if (resting) {
                 deps.getBotConfig.mockResolvedValue({ ...config, enabled: true });
                 await bridge.checkWaiting();
@@ -435,50 +439,47 @@ describe('An App offer in a Brick\'s chat', () => {
             expect(hooks.noteSpoken).toBeUndefined();
         });
 
-        // Only the newest card can be tapped: an earlier one was passed over, or answered "Not now", which never reaches the server
+        // An older card's sign-in can finish after a newer card was shown: each carries on with its own request's mark
         it.each([
-            ['said, then shown for a typed request', [true, false], { noteSpoken: false, noteAskedAt: 1235 }],
-            ['typed, then shown for a request said out loud', [false, true], {}],
-        ])('takes the mark of the message that showed the newest card: %s', async (_name, said, expected) => {
-            const { bridge, deps } = makeBridge();
-            for (const [i, askedOutLoud] of said.entries()) {
+            ['the card of the request said out loud', 0, {}],
+            ['the newer card, asked for by typing', 1, { noteSpoken: false, noteAskedAt: 1235 }],
+        ])('takes the mark of the card that was tapped: %s', async (_name, which, expected) => {
+            const { bridge, deps, client } = makeBridge();
+            for (const [i, askedOutLoud] of [true, false].entries()) {
                 deps.reply.mockResolvedValueOnce({ text: 'Connect it once.', media: [], bricks: [offer], claimApp: vi.fn(async () => 'app google calendar'), askedOutLoud, askedAt: 1234 + i });
             }
             deps.reply.mockResolvedValue({ text: 'Done.', media: [] });
             await bridge.onEvent(invite());
             await bridge.onEvent(message("What's on my calendar tomorrow?"));
             await bridge.onEvent(message('Where is the Connect button?'));
-            await bridge.onEvent(connected());
+            await bridge.onEvent(tapped(client, which));
             const hooks = deps.reply.mock.calls.at(-1)[4];
             expect({ noteSpoken: hooks.noteSpoken, noteAskedAt: hooks.noteAskedAt }).toEqual({ noteSpoken: undefined, noteAskedAt: undefined, ...expected });
         });
 
-        it('still knows the offer when the carried on turn goes back to be tried again', async () => {
+        it('takes it as spoken when the game does not say which card was tapped', async () => {
             const { bridge, deps } = makeBridge();
             deps.reply.mockResolvedValueOnce({ text: 'Connect it once.', media: [], bricks: [offer], claimApp: vi.fn(async () => 'app google calendar'), askedOutLoud: false, askedAt: 1234 });
             deps.reply.mockResolvedValue({ text: 'Done.', media: [] });
             await bridge.onEvent(invite());
             await bridge.onEvent(message("What's on my calendar tomorrow?"));
-            // The first try cannot write down that it is about to be paid for, so it goes back to the inbox
-            const hooks = { paid: vi.fn(async () => undefined).mockRejectedValueOnce(new PaidFenceError('store down')), durable: true };
-            await expect(bridge.onEvent(connected(), hooks)).rejects.toThrow(PaidFenceError);
-            expect(deps.reply).toHaveBeenCalledTimes(1);
-            await bridge.onEvent(connected(), hooks);
-            expect(deps.reply).toHaveBeenCalledTimes(2);
-            expect(deps.reply.mock.calls.at(-1)[4]).toMatchObject({ noteSpoken: false, noteAskedAt: 1234 });
+            await bridge.onEvent(connected());
+            expect(deps.reply.mock.calls.at(-1)[4].noteSpoken).toBeUndefined();
         });
 
-        it('starts a new offer from its own request once the App was connected from the last one', async () => {
-            const { bridge, deps } = makeBridge();
-            for (const askedOutLoud of [true, false]) {
-                deps.reply.mockResolvedValueOnce({ text: 'Connect it once.', media: [], bricks: [offer], claimApp: vi.fn(async () => 'app google calendar'), askedOutLoud, askedAt: 1234 });
-                deps.reply.mockResolvedValueOnce({ text: 'Done.', media: [] });
-            }
+        it('still knows the offer when the carried on turn goes back to be tried again', async () => {
+            const { bridge, deps, client } = makeBridge();
+            deps.reply.mockResolvedValueOnce({ text: 'Connect it once.', media: [], bricks: [offer], claimApp: vi.fn(async () => 'app google calendar'), askedOutLoud: false, askedAt: 1234 });
+            deps.reply.mockResolvedValue({ text: 'Done.', media: [] });
             await bridge.onEvent(invite());
             await bridge.onEvent(message("What's on my calendar tomorrow?"));
-            await bridge.onEvent(connected());
-            await bridge.onEvent(message('And the day after?'));
-            await bridge.onEvent(connected());
+            const event = tapped(client);
+            // The first try cannot write down that it is about to be paid for, so it goes back to the inbox
+            const hooks = { paid: vi.fn(async () => undefined).mockRejectedValueOnce(new PaidFenceError('store down')), durable: true };
+            await expect(bridge.onEvent(event, hooks)).rejects.toThrow(PaidFenceError);
+            expect(deps.reply).toHaveBeenCalledTimes(1);
+            await bridge.onEvent(event, hooks);
+            expect(deps.reply).toHaveBeenCalledTimes(2);
             expect(deps.reply.mock.calls.at(-1)[4]).toMatchObject({ noteSpoken: false, noteAskedAt: 1234 });
         });
 

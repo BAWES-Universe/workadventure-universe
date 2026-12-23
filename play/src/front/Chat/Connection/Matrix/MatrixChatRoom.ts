@@ -1092,13 +1092,14 @@ export class MatrixChatRoom
      * The person connected an App from a Brick's card (#2001). No message of theirs goes with it: the event only tells the
      * Brick to carry on with what they asked, and to say what it may do with the App.
      */
-    async sendAppConnected(app: { app: string; name: string }): Promise<void> {
+    async sendAppConnected(app: { app: string; name: string; card?: string }): Promise<void> {
         await this.matrixRoom.client.sendEvent(
             this.matrixRoom.roomId,
             APP_CONNECTED_EVENT as never,
             {
                 app: app.app,
                 name: app.name,
+                ...(app.card ? { card: app.card } : {}),
             } as never
         );
     }

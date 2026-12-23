@@ -895,7 +895,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
      * as spoken). Only this bridge sets it, never the content of a message.
      */
     private connectedNotes = new WeakMap<MatrixEvent, { app: string; name: string; spoken?: false; askedAt?: number }>();
-    /** Per Connect offer (chat and App): whether the request it was made for was said out loud, and when. Kept with the offer, however long the sign-in takes. */
+    /** Per Connect card (chat, App and card): whether the request it was made for was said out loud, and when. Kept with the offer, however long the sign-in takes. */
     private readonly appOfferSpoken = new Map<string, { spoken: boolean; askedAt?: number }>();
     /** When each person's asked-for Apps were last looked up (a ready App is said at a reply, never on every one) */
     private readonly readyChecks = new ReadyAppChecks();
@@ -920,8 +920,9 @@ export class MatrixDmBridge implements MatrixEventHandler {
         const asked = connectedAppOf(event.content);
         if (!asked) return;
         // The line below is "from the system": the App's name in it is Orbit's own name for it, never words from the person's event (which can hold anything). Without Orbit's name it is the App's key
-        const offered = `${event.room_id}|${event.sender}|${asked.app}`;
-        const offer = this.appOfferSpoken.get(offered);
+        // Which card was tapped, as the game says it: an older card's sign-in can finish after a newer one was shown. Not said or not known counts as spoken
+        const card = (event.content as { card?: unknown } | undefined)?.card;
+        const offer = typeof card === 'string' ? this.appOfferSpoken.get(`${event.room_id}|${event.sender}|${asked.app}|${card}`) : undefined;
         const connected = { app: asked.app, name: await this.trustedAppName(event, asked.app), ...(offer?.spoken === false ? { spoken: false as const, askedAt: offer.askedAt } : {}) };
         // The hook of the ORIGINAL event goes with the continuation: once the Brick has begun the paid turn that carries on, no other server is handed the event and answers it a second time
         await this.handledOnce(event.event_id, hooks, async (tracked) => {
@@ -3209,13 +3210,9 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 const { app, name, connectKind, state, connectionId, ask, asked, other } = appOffer;
                 const txnId = randomUUID();
                 // The card carries its transaction id, so a card that got through while its answer was lost can be found in the room (Sentry on 21de3f046)
-                const content = { msgtype: 'm.text', body: ask || name, [APP_OFFER_KEY]: { topic: appTopic, app, name, connectKind, state, connectionId, ask, asked, other }, [NOTICE_TXN_KEY]: txnId };
-                // What this offer was made for stays with it, for the line that carries on once the App is connected
-                const offered = `${event.room_id}|${event.sender}|${app}`;
-                // Only the newest card can be tapped, so the message that showed it decides: an earlier one was passed over or answered "Not now"
-                // Put back at the end, so the one just shown is the last to be dropped
-                this.appOfferSpoken.delete(offered);
-                this.appOfferSpoken.set(offered, { spoken: reply.askedOutLoud !== false, askedAt: reply.askedAt });
+                const content = { msgtype: 'm.text', body: ask || name, [APP_OFFER_KEY]: { topic: appTopic, app, name, connectKind, state, connectionId, ask, asked, other, card: txnId }, [NOTICE_TXN_KEY]: txnId };
+                // What this offer was made for stays with this card, for the line that carries on once the App is connected from it
+                this.appOfferSpoken.set(`${event.room_id}|${event.sender}|${app}|${txnId}`, { spoken: reply.askedOutLoud !== false, askedAt: reply.askedAt });
                 if (this.appOfferSpoken.size > MAX_APP_OFFERS) this.appOfferSpoken.delete(this.appOfferSpoken.keys().next().value as string);
                 await out
                     .sendMessage(botUserId, event.room_id, content, txnId)
