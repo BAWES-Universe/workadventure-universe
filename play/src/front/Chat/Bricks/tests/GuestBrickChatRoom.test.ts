@@ -536,6 +536,30 @@ describe("pictures, files and voice notes to the Brick for guests (plan v3)", ()
         expect(asked).toHaveLength(1);
     });
 
+    it("says it is uploading while files or a note go up, and no longer once they arrive or fail", async () => {
+        const waiting: Array<{ arrive: () => void; fail: () => void }> = [];
+        const upload = vi.fn(
+            (file: File) =>
+                new Promise<ReturnType<typeof uploaded>>((resolve, reject) => {
+                    waiting.push({
+                        arrive: () => resolve(uploaded(file.name, file.type)),
+                        fail: () => reject(new Error("too big")),
+                    });
+                })
+        );
+        const { room } = withMedia({ upload });
+        expect(room.uploading).toBe(false);
+        const sending = room.sendFiles(files("menu.png"));
+        expect(room.uploading).toBe(true);
+        const note = room.sendVoiceNote(new File(["a"], "note.m4a"), { duration: 2, waveform: [0.5] });
+        waiting[0].arrive();
+        await sending;
+        expect(room.uploading).toBe(true);
+        waiting[1].fail();
+        await expect(note).rejects.toThrow("too big");
+        expect(room.uploading).toBe(false);
+    });
+
     it("keeps the files to try again when an upload fails, and the words still go", async () => {
         const upload = vi.fn((file: File) =>
             file.name === "bad.png" ? Promise.reject(new Error("too big")) : Promise.resolve(uploaded(file.name))

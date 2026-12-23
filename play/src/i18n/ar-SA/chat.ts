@@ -473,7 +473,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         filesNotSent: "لم تُرسَل الملفات ({count}).",
         reasonTooBig: "الحجم أكبر من أن يُرسَل؛ الحد الأقصى {size} ميغابايت.",
         reasonDisabled: "إرسال الملفات متوقف على هذا الخادم.",
-        reasonAfterEntering: "يمكن إرسال هذا النوع من الملفات بعد الدخول.",
+        reasonGuestType: "يستقبل Brick هنا الصور والمستندات والملفات الصوتية فقط.",
         reasonRefused: "رفض الخادم الرفع؛ اضغط «إرسال» للمحاولة مرة أخرى.",
         reasonOther: "حدث خطأ ما؛ اضغط «إرسال» للمحاولة مرة أخرى.",
     },

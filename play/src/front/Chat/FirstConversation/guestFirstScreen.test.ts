@@ -101,6 +101,15 @@ describe("a guest's first screen", () => {
         expect(mock.keepChat).toHaveBeenCalledWith(chat);
     });
 
+    it("counts a file or note still uploading as said", async () => {
+        const chat = { ...brick([]), uploading: true };
+        mock.resolve.mockResolvedValue({ room: chat });
+        await show();
+        find("guestFirstEnter")?.click();
+        expect(mock.keepChat).toHaveBeenCalledWith(chat);
+        expect(get(selectedRoomStore)).toBeDefined();
+    });
+
     it("steps aside at once when there is no Brick for guests", async () => {
         mock.available.mockResolvedValue(false);
         expect(await show()).toHaveBeenCalledOnce();

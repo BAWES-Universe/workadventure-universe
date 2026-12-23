@@ -206,7 +206,6 @@ describe("chat file uploads, who may upload and delete", () => {
     it.each([
       ["another purpose", ["a.txt"], guest(), "chat-file"],
       ["no purpose", ["a.txt"], guest(), undefined],
-      ["two files at once", ["a.txt", "b.txt"], guest(), "guest-brick"],
       [
         "a signed-in session",
         ["a.txt"],
@@ -220,6 +219,13 @@ describe("chat file uploads, who may upload and delete", () => {
       expect(uploadFile).not.toHaveBeenCalled();
     });
 
+    it("takes one file at a time", async () => {
+      const response = await postWithout(["a.txt", "b.txt"], guest(), "guest-brick");
+      expect(response.status).toBe(400);
+      expect(response.data).toEqual({ message: "one-file-per-upload" });
+      expect(uploadFile).not.toHaveBeenCalled();
+    });
+
     it("needs a game session", async () => {
       expect((await postWithout(["a.txt"], undefined, "guest-brick")).status).toBe(401);
       expect((await postWithout(["a.txt"], "hello", "guest-brick")).status).toBe(401);
@@ -230,6 +236,44 @@ describe("chat file uploads, who may upload and delete", () => {
       const response = await postWithout(["big.txt"], guest(), "guest-brick", "x".repeat(500));
       expect(response.status).toBe(413);
       expect(uploadFile).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("a guest's upload for the guest Brick, with a room token", () => {
+    const guest = () => sessionToken({ identifier: "3f1c2b8e-guest-uuid" });
+    const signedIn = () => sessionToken({ identifier: "user@example.com", accessToken: "oidc" });
+
+    function postInRoom(names: string[], token: string, purpose: string) {
+      const form = body(names.map((name) => ({ name, contents: "hello" })));
+      form.append("purpose", purpose);
+      return axios.post(`${url}/upload-file`, form.getBuffer(), {
+        headers: { ...form.getHeaders(), Authorization: token },
+        validateStatus: () => true,
+      });
+    }
+
+    it("takes one picture, document or sound", async () => {
+      expect((await postInRoom(["photo.png"], guest(), "guest-brick")).status).toBe(200);
+      expect(uploadFile).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+      [["a.txt", "b.txt"], 400, "one-file-per-upload"],
+      [["film.mp4"], 415, "type-not-taken"],
+      [["page.html"], 415, "type-not-taken"],
+    ])("follows the same rules as before a room: %s", async (names, status, message) => {
+      const response = await postInRoom(names, guest(), "guest-brick");
+      expect(response.status).toBe(status);
+      expect(response.data).toEqual({ message });
+      expect(uploadFile).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["a signed-in player", signedIn(), "guest-brick"],
+      ["a guest's chat file", guest(), "chat-file"],
+    ])("leaves %s as before", async (_who, token, purpose) => {
+      expect((await postInRoom(["film.mp4", "bundle.zip"], token, purpose)).status).toBe(200);
+      expect(uploadFile).toHaveBeenCalledTimes(2);
     });
   });
 

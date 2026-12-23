@@ -127,6 +127,8 @@ export class GuestBrickChatRoom implements ChatRoom {
     /** The note of this line is being heard now: "Listening…" in its bubble. */
     private listening = new Set<number>();
     private pendingUpload: PendingUpload | undefined;
+    /** Files and voice notes on their way up now. */
+    private uploads = 0;
     private readonly taking = writable<GuestBrickTakes>({ files: false, notes: false });
     /** What the Brick for guests takes now: the paperclip and the mic show only for what it takes. */
     readonly takes: Readable<GuestBrickTakes> = { subscribe: this.taking.subscribe };
@@ -152,6 +154,11 @@ export class GuestBrickChatRoom implements ChatRoom {
 
     get lastMessageTimestamp(): number {
         return this.chat?.savedAt ?? 0;
+    }
+
+    /** Something was sent and is still uploading: the chat holds no line for it yet. */
+    get uploading(): boolean {
+        return this.uploads > 0;
     }
 
     /** The chat as it stands now, for what needs its cards or its last words. */
@@ -340,11 +347,13 @@ export class GuestBrickChatRoom implements ChatRoom {
         const pending: PendingUpload = { texts: [], owner };
         this.pendingUpload = pending;
         let uploaded: PromiseSettledResult<GuestUploaded>[] = [];
+        this.uploads++;
         try {
             uploaded = upload
                 ? await Promise.allSettled(list.map((file) => upload(file)))
                 : [{ status: "rejected", reason: new Error("No uploads here") }];
         } finally {
+            this.uploads--;
             if (this.pendingUpload === pending) this.pendingUpload = undefined;
         }
         // The chat was replaced while the files went up (signed out, another guest): none of it is said in the chat there now
@@ -373,7 +382,13 @@ export class GuestBrickChatRoom implements ChatRoom {
     readonly sendVoiceNote = async (file: File, details: VoiceNoteDetails): Promise<void> => {
         if (!this.deps.upload) throw new Error("No uploads here");
         const owner = this.owner();
-        const one = await this.deps.upload(file);
+        this.uploads++;
+        let one: GuestUploaded;
+        try {
+            one = await this.deps.upload(file);
+        } finally {
+            this.uploads--;
+        }
         if (!this.stillOwns(owner)) return;
         this.addGuestLine("", [
             {

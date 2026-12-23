@@ -5,7 +5,7 @@ export function uploadFailureReason(status: number | undefined, serverMessage: u
     if (status === 413 || serverMessage === "file-too-big") return "tooBig";
     // "disabled" also comes back as a 401, so it is told apart before the other refusals.
     if (serverMessage === "disabled") return "disabled";
-    // A guest who is not in the room yet can send pictures, documents and sound only.
+    // A guest can send the Brick for guests pictures, documents and sound only.
     if (serverMessage === "type-not-taken") return "type";
     if (status === 401 || status === 403 || status === 423) return "refused";
     return "other";

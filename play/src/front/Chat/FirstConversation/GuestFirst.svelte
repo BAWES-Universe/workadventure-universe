@@ -51,11 +51,12 @@
 
     // What was typed or attached here and not sent always comes along into the room, in the chat's message box there.
     // What was said comes along unless they go to talk to a person; a chat with nothing does not open over the map.
+    // A file or voice note still uploading counts as said, and goes into the chat's message box if it fails.
     function enter(bringChat: boolean) {
         if (left) return;
         left = true;
         const open = chat;
-        const said = bringChat && !!open?.current()?.lines.length;
+        const said = bringChat && !!(open?.current()?.lines.length || open?.uploading);
         // The message box closes with this screen and says then whether it still held something
         if (open) carryUnsentOf(open.id, said ? undefined : () => void continueChat(open));
         if (open && said) void continueChat(open);

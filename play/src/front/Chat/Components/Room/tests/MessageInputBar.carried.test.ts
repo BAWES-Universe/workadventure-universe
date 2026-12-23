@@ -27,8 +27,11 @@ vi.mock("../../../Connection/Matrix/MatrixChatUser", () => ({ chatUserFactory: (
 
 import { loadLocale } from "../../../../../i18n/i18n-util.sync";
 import { setLocale } from "../../../../../i18n/i18n-svelte";
-import { carryUnsentOf } from "../../../Stores/CarriedAttachments";
+import { i18nObject } from "../../../../../i18n/i18n-util";
+import { carryUnsentOf, leaveUnsent } from "../../../Stores/CarriedAttachments";
+import { UploadFailure } from "../UploadFailure";
 import MessageInputBar from "../MessageInputBar.svelte";
+import { GuestBrickChatRoom, type GuestBrickDeps } from "../../../Bricks/GuestBrickChatRoom";
 
 const room = { id: "!a:chat", typingMembers: readable([]), messages: readable([]) } as unknown as ChatRoom;
 
@@ -96,6 +99,104 @@ describe("files attached and not sent", () => {
 
         const next = open();
         await vi.waitFor(() => expect(next.box.currentText()).toBe("half a thought"));
+        next.box.$destroy();
+    });
+
+    /** The Brick for guests with an upload the test fails when it chooses to. */
+    const guestRoom = () => {
+        const failing: Array<() => void> = [];
+        const room = new GuestBrickChatRoom({
+            ll: readable(i18nObject("en-US")),
+            guestId: () => "4f1d2c3b-aaaa-4bbb-8ccc-0123456789ab",
+            roomUrl: () => "/@/a/b/c",
+            ask: () => Promise.reject(new Error("no answer")),
+            readSaved: () => null,
+            save: () => undefined,
+            drop: () => undefined,
+            now: () => 1,
+            newTurnId: () => "turn",
+            keepMs: 1000,
+            upload: () =>
+                new Promise((_resolve, reject) => {
+                    failing.push(() => reject(new UploadFailure("tooBig")));
+                }),
+        } satisfies GuestBrickDeps);
+        const open = () => {
+            const target = document.createElement("div");
+            document.body.appendChild(target);
+            return { target, box: new MessageInputBar({ target, props: { room } }) };
+        };
+        return { room, open, failing };
+    };
+    const press = async (target: HTMLElement, id: string) => {
+        const button = await vi.waitFor(() => {
+            const found = target.querySelector<HTMLButtonElement>(`[data-testid="${id}"]`);
+            expect(found).not.toBeNull();
+            return found as HTMLButtonElement;
+        });
+        button.click();
+    };
+
+    it.each(["already open", "opened later"])(
+        "brings a file whose upload failed after the screen left into the next box, %s",
+        async (when) => {
+            vi.stubGlobal(
+                "DataTransfer",
+                class {
+                    files: File[] = [];
+                    items = { add: (file: File) => this.files.push(file) };
+                }
+            );
+            vi.spyOn(console, "error").mockImplementation(() => {});
+            const { room, open, failing } = guestRoom();
+            const first = open();
+            first.box.handleFiles(
+                new CustomEvent("files", { detail: [new File(["x"], "notes.txt")] as unknown as FileList })
+            );
+            await press(first.target, "sendMessageButton");
+            await vi.waitFor(() => expect(room.uploading).toBe(true));
+            const held = vi.fn();
+            carryUnsentOf(room.id, held);
+            first.box.$destroy();
+            first.target.remove();
+            expect(held).not.toHaveBeenCalled();
+
+            const early = when === "already open" ? open() : undefined;
+            failing[0]();
+            await vi.waitFor(() => expect(held).toHaveBeenCalledOnce());
+            const next = early ?? open();
+            await vi.waitFor(() => expect(next.target.textContent).toContain("notes.txt"));
+            expect(next.target.textContent).toContain("1 file wasn't sent.");
+            next.box.$destroy();
+            vi.unstubAllGlobals();
+        }
+    );
+
+    it("puts a voice note whose upload failed after the screen left back in the next box's recorder", async () => {
+        vi.spyOn(console, "error").mockImplementation(() => {});
+        URL.createObjectURL = () => "blob:note";
+        URL.revokeObjectURL = () => undefined;
+        const { room, open, failing } = guestRoom();
+        // A note ready to send in the first screen's recorder
+        carryUnsentOf(room.id);
+        leaveUnsent(
+            room.id,
+            []
+        )?.({
+            files: [],
+            note: { file: new File(["a"], "Voice message.m4a"), details: { duration: 2, waveform: [0.5] } },
+        });
+        const first = open();
+        await press(first.target, "voiceSendButton");
+        await vi.waitFor(() => expect(room.uploading).toBe(true));
+        carryUnsentOf(room.id);
+        first.box.$destroy();
+        first.target.remove();
+
+        const next = open();
+        failing[0]();
+        await vi.waitFor(() => expect(next.target.querySelector('[data-testid="voiceSendButton"]')).not.toBeNull());
+        expect(next.target.textContent).toContain("The voice note wasn't sent.");
         next.box.$destroy();
     });
 

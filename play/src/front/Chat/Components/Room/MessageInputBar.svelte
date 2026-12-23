@@ -32,7 +32,7 @@
     import { emoteMenuStore } from "../../../Stores/EmoteStore";
     import LazyEmote from "../../../Components/EmoteMenu/LazyEmote.svelte";
     import { composerDraftStore } from "../../Stores/ComposerDraftStore";
-    import { leaveUnsent, takeUnsent } from "../../Stores/CarriedAttachments";
+    import { leaveUnsent, takeUnsent, whenHandedBack, type HandBack } from "../../Stores/CarriedAttachments";
     import { draftMessageService } from "../../Services/DraftMessageService";
     import { GUEST_BRICK_ID } from "../../Bricks/GuestBrick";
     import { localUserStore } from "../../../Connection/LocalUserStore";
@@ -126,6 +126,9 @@
     let isUploading = false;
     // The files being sent right now: never offered again by the next box of this chat.
     let sendingFiles: { id: string; file: File }[] = [];
+    // Set when this box closed with the conversation screen: an upload of its own that fails later goes to the next box.
+    let handBack: HandBack | undefined;
+    let stopTakingHandedBack: (() => void) | undefined;
     let uploadError: string | null = null;
     // The files an upload failed for, each with why, so the line can be rebuilt when one of them is removed.
     let failedFiles: Map<string, UploadFailure> = new Map();
@@ -159,7 +162,7 @@
             case "disabled":
                 return `${head} ${$LL.chat.fileAttachment.reasonDisabled()}`;
             case "type":
-                return `${head} ${$LL.chat.fileAttachment.reasonAfterEntering()}`;
+                return `${head} ${$LL.chat.fileAttachment.reasonGuestType()}`;
             case "refused":
                 return `${head} ${$LL.chat.fileAttachment.reasonRefused()}`;
             default:
@@ -517,6 +520,7 @@
                             new Map(sentFiles.map(({ id }) => [id, failure]))
                         );
                         reportUploadFailure(failures, sentFiles.length);
+                        handBack?.({ files: sentFiles.map(({ file }) => file), failure });
                     })
                     .finally(() => {
                         isUploading = false;
@@ -643,11 +647,8 @@
         // A request made before this box existed: the subscription ran before the input did.
         focusOnRequest(get(chatComposerFocusRequestStore));
         // Attached or typed on the conversation screen before the map, and not sent yet
-        const unsent = takeUnsent(room.id);
-        const carried = unsent.files.map((file) => ({ id: uuid(), file }));
-        if (unsent.words) message = unsent.words;
-        files = [...files, ...carried];
-        addToPreviews(carried);
+        takeCarried();
+        stopTakingHandedBack = whenHandedBack(room.id, takeCarried);
         checkedTextOnly = textOnly;
         await checkUploads(textOnly);
         const draft = !keepsDraft
@@ -676,6 +677,20 @@
         draftLoaded = true;
     });
 
+    function takeCarried() {
+        const unsent = takeUnsent(room.id, voiceComposer?.canLoad() ?? false);
+        const carried = unsent.files.map((file) => ({ id: uuid(), file }));
+        if (unsent.words) message = unsent.words;
+        files = [...files, ...carried];
+        addToPreviews(carried);
+        if (unsent.note) voiceComposer?.load(unsent.note);
+        const failure = unsent.failure;
+        const failed = unsent.note ? [unsent.note.file] : unsent.files;
+        if (failure && failed.length > 0) {
+            showUploadError(uploadFailureLine(failed, [failure]), new Map(carried.map(({ id }) => [id, failure])));
+        }
+    }
+
     // Writes an empty draft over the saved one, wherever drafts of this chat are kept
     function forgetSavedDraft() {
         if (hasSpaceDrafts) {
@@ -698,8 +713,9 @@
     $: if (keyHeld && draftLoaded) forgetSavedDraft();
 
     onDestroy(() => {
+        stopTakingHandedBack?.();
         // The Brick for guests keeps no draft: what is typed goes with the files, and only in memory
-        leaveUnsent(
+        handBack = leaveUnsent(
             room.id,
             files.filter((one) => !sendingFiles.includes(one)).map(({ file }) => file),
             room.id === GUEST_BRICK_ID && !keyHeld && !isEmptyMessage(message) ? message : ""
@@ -1094,6 +1110,7 @@
                 error instanceof UploadFailure ? error : new UploadFailure("other", undefined, "unexpected-error");
             showUploadError(uploadFailureLine([file], [failure]), new Map());
             reportUploadFailure([failure], 1);
+            handBack?.({ files: [], note: { file, details }, failure });
             return false;
         } finally {
             sendingVoice = false;

@@ -363,15 +363,19 @@ export class FileController {
           lastingLocation?: string;
         }[] = [];
 
-        // Validate session token if admin API is configured (skip for bot uploads)
-        if (ADMIN_API_URL && !userRoomToken && !isBotUpload) {
-          // A guest who is not in a room yet has no room token: only their upload for the guest Brick is taken without one
-          if (!SECRET_KEY || !isGuestBrickUpload(request.header("authorization"), SECRET_KEY, request.body?.purpose, files.length)) {
-            throw new NotLoggedUser();
+        // A signed-out guest's upload for the guest Brick follows its own rules, in a room or before one
+        const forGuestBrick =
+          !isBotUpload && !!SECRET_KEY && isGuestBrickUpload(request.header("authorization"), SECRET_KEY, request.body?.purpose);
+        if (forGuestBrick) {
+          if (files.length !== 1) {
+            return response.status(400).json({ message: "one-file-per-upload" });
           }
-          if (!files.every((file) => guestBrickTakesFile(Buffer.from(file.originalname, "latin1").toString("utf8")))) {
+          if (!guestBrickTakesFile(Buffer.from(files[0].originalname, "latin1").toString("utf8"))) {
             throw new FileTypeNotTaken();
           }
+        } else if (ADMIN_API_URL && !userRoomToken && !isBotUpload) {
+          // Validate session token if admin API is configured (skip for bot uploads)
+          throw new NotLoggedUser();
         }
 
         for (const file of files) {
