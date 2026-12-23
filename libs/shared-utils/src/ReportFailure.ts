@@ -52,7 +52,7 @@ export function failureCode(error: unknown): string {
 }
 
 /** Where our code is checked out, read from this file's own frame: a path from anywhere else is not one of ours. */
-const ROOT = /(\/[^\s():]*?\/)libs\/shared-utils\//.exec(new Error().stack ?? "")?.[1] ?? "/usr/src/";
+const ROOT = /(?:file:\/\/)?(\/[^\s():]*?\/)libs\/shared-utils\//.exec(new Error().stack ?? "")?.[1] ?? "/usr/src/";
 
 /** A line of a stack that names a source file by its full path. Only the place is taken. */
 const FRAME =

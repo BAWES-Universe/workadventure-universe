@@ -31,7 +31,7 @@ describe('why a call failed, for the usage report', () => {
     it('leaves out a path or a host typed where a model goes, and keeps real names', () => {
         for (const typed of ['/home/sara/model', 'api.example.com/v1', 'localhost:1234/v1', '10.0.0.4:8000', 'host.example.net:11434', 'sara@example.com', 'gsk_abcdEFGH1234567890', 'xai-abcdEFGH1234', 'hf_abcdEFGH', 'nvapi-abc', 'AKIAABCDEFGHIJKLMNOP', 'eyJhbGci.eyJzdWIi.abc', 'Zq8wK2mN5pR7tY4uB6vC9xD3', 'ollama:11434', 'my-server:11434/v1', 'api.example.de/v1', 'models.example.sa/llama', 'C:/Users/sara/model.gguf', 'home/sara/model.gguf', '3f2b8c1e-9d4a-4f6b-8a2e-1c5d7e9f0a3b', 'fw_3ZaBcDeFgHiJkLmNoPqRsT', 'AQ.Ab8RN6KabcdEFGH-1234_567', 'glpat-abcdEFGH', 'key-abc123DEF456', 'ollama.example.de', 'api.example.sa', 'llm.example.co.uk', 'fe80::1'])
             expect(usageFailureOf({ status: 401 }, typed)).toEqual({ errorReason: 'key_turned_down' });
-        for (const name of ['gpt-4.1', 'meta-llama/Llama-3.1-8B-Instruct', 'us.anthropic.claude-3-5-sonnet-20241022-v2:0', 'llama3.1:70b', '@cf/meta/llama-3-8b-instruct', 'black-forest-labs/flux.1-dev', '~anthropic/claude-sonnet-latest', 'ft:gpt-4o-mini-2024-07-18:acme::AbC123', 'Qwen/Qwen2.5-72B-Instruct', 'deepseek-r1:14b', 'o3'])
+        for (const name of ['gpt-4.1', 'meta-llama/Llama-3.1-8B-Instruct', 'us.anthropic.claude-3-5-sonnet-20241022-v2:0', 'llama3.1:70b', '@cf/meta/llama-3-8b-instruct', 'black-forest-labs/flux.1-dev', '~anthropic/claude-sonnet-latest', 'ft:gpt-4o-mini-2024-07-18:acme::AbC123', 'Qwen/Qwen2.5-72B-Instruct', 'deepseek-r1:14b', 'o3', 'groq/compound'])
             expect(usageFailureOf({ status: 401 }, name).model).toBe(name);
     });
 
