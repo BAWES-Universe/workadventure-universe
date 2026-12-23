@@ -57,6 +57,17 @@
                     >
                 </div>
             {/if}
+            {#if brick.handover}
+                <div class="bp-ask-files" data-testid="brickDeleteHandover">
+                    <span class="bp-ask-files-tx">
+                        <b>{$LL.chat.brick.handover.its()}</b>
+                        <small>{$LL.chat.brick.handover.itsLine()}</small>
+                    </span>
+                    <PageButton tall testId="brickDeleteReadHandover" on:click={brick.handover}
+                        >{$LL.chat.brick.handover.readIt()}</PageButton
+                    >
+                </div>
+            {/if}
             <div class="bp-ask-actions">
                 <PageButton tall disabled={deleting} testId="brickDeleteKeep" on:click={() => (askingDelete = false)}
                     >{page.about.keep()}</PageButton

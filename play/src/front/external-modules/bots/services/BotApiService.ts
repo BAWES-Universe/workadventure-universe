@@ -63,6 +63,8 @@ const DIRECT_CHAT_TIMEOUT_MS = 5000;
 const SESSION_EXCHANGE_MS = 15_000;
 /** How long a change to one of the person's Bricks may take before it counts as failed, so no switch or button hangs. */
 const BRICK_WRITE_TIMEOUT_MS = 20_000;
+/** A Brick writing its handover note is a model at work: longer than a save. */
+const HANDOVER_TIMEOUT_MS = 90_000;
 /**
  * The header a control of a computer job carries its own id in (GPT's sixth answer, finding 4): Orbit does that control once per id and answers a repeat with what it did the first
  * time, so a tap whose request is sent again (the sign-in was renewed in the middle of it) pauses once, cancels once and makes one note.
@@ -1488,7 +1490,13 @@ export class BotApiService {
      * when they can make another) when they have made too many new Bricks this hour. A `requestKey` makes a repeat of the same
      * request, after a dropped connection, give back the first Brick and not a second one.
      */
-    async makeMyBrick(brick: { name: string; characterTextureId?: string; requestKey?: string }): Promise<unknown> {
+    async makeMyBrick(brick: {
+        name: string;
+        characterTextureId?: string;
+        requestKey?: string;
+        /** What it starts with: a handover note's lines (universe-ux #145). */
+        chatInstructions?: string;
+    }): Promise<unknown> {
         return await this.brickWrite("/api/bricks", { method: "POST", body: JSON.stringify(brick) });
     }
 
@@ -2111,6 +2119,37 @@ export class BotApiService {
 
     async forgetSharedFact(factId: string): Promise<unknown> {
         return await this.brickWrite(`/api/me/shared-facts/${encodeURIComponent(factId)}`, { method: "DELETE" });
+    }
+
+    /** "Read it" before a Brick is deleted (universe-ux #145): the bot server has the Brick write its note. */
+    async writeHandover(botId: string): Promise<unknown> {
+        return await this.withDeadline("The Brick did not answer in time", HANDOVER_TIMEOUT_MS, async (signal) => {
+            const response = await this.fetchBotServer(`/api/bots/${encodeURIComponent(botId)}/handover`, {
+                method: "POST",
+                signal,
+            });
+            return (await response.json()) as unknown;
+        });
+    }
+
+    /** The handover notes the person saved: `{ handovers }`. */
+    async getHandovers(): Promise<unknown> {
+        return await this.brickWrite("/api/me/handovers", {});
+    }
+
+    /** "Save handover": only the lines they ticked, with their own session. */
+    async saveHandover(note: {
+        botId: string;
+        did: string[];
+        learned: string[];
+        open: string[];
+        goodbye: string | null;
+    }): Promise<unknown> {
+        return await this.brickWrite("/api/me/handovers", { method: "POST", body: JSON.stringify(note) });
+    }
+
+    async deleteHandover(id: string): Promise<unknown> {
+        return await this.brickWrite(`/api/me/handovers/${encodeURIComponent(id)}`, { method: "DELETE" });
     }
 
     /** One of the person's own Bricks at night (universe-ux #135): `{ on, notes, notesAt }`. */

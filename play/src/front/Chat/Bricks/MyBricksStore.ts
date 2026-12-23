@@ -217,7 +217,11 @@ export async function changeMyBrick(brickId: string, change: BrickChange): Promi
 export async function makeMyBrick(
     name: string,
     look: string,
-    options: { requestKey?: string; onLimit?: (retryAt: string | undefined) => void } = {}
+    options: {
+        requestKey?: string;
+        chatInstructions?: string;
+        onLimit?: (retryAt: string | undefined) => void;
+    } = {}
 ): Promise<BrickCard | undefined> {
     const asked = generation;
     try {
@@ -227,6 +231,7 @@ export async function makeMyBrick(
                     name,
                     characterTextureId: look,
                     ...(options.requestKey ? { requestKey: options.requestKey } : {}),
+                    ...(options.chatInstructions ? { chatInstructions: options.chatInstructions } : {}),
                 })) as { brick?: unknown }
             )?.brick
         );
