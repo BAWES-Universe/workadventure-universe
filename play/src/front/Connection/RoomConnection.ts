@@ -23,6 +23,7 @@ import type {
     ErrorMessage as ErrorMessageTsProto,
     ErrorScreenMessage as ErrorScreenMessageTsProto,
     FollowAbortMessage,
+    GuideTripMessage,
     FollowConfirmationMessage,
     FollowRequestMessage,
     GroupDeleteMessage as GroupDeleteMessageTsProto,
@@ -81,6 +82,7 @@ import type {
     AskPositionMessage_AskType,
 } from "@workadventure/messages";
 import {
+    GuideAnswer,
     AskPositionMessage_AskType as AskPositionMessageAskType,
     apiVersionHash,
     ClientToServerMessage as ClientToServerMessageTsProto,
@@ -197,6 +199,9 @@ export class RoomConnection implements RoomConnection {
 
     private readonly _followAbortMessageStream = new Subject<FollowAbortMessage>();
     public readonly followAbortMessageStream = this._followAbortMessageStream.asObservable();
+
+    private readonly _guideTripMessageStream = new Subject<GuideTripMessage>();
+    public readonly guideTripMessageStream = this._guideTripMessageStream.asObservable();
 
     private readonly _itemEventMessageStream = new Subject<{
         itemId: number;
@@ -688,6 +693,10 @@ export class RoomConnection implements RoomConnection {
                         this._followAbortMessageStream.next(message.followAbortMessage);
                         break;
                     }
+                    case "guideTripMessage": {
+                        this._guideTripMessageStream.next(message.guideTripMessage);
+                        break;
+                    }
                     case "errorMessage": {
                         this._errorMessageStream.next(message.errorMessage);
                         console.error("An error occurred server side: " + message.errorMessage.message);
@@ -756,6 +765,10 @@ export class RoomConnection implements RoomConnection {
                     }
                     case "externalModuleMessage": {
                         this._externalModuleMessage.next(message.externalModuleMessage);
+                        break;
+                    }
+                    // For the one guiding (a Brick on its own connection): a player is never sent it.
+                    case "guideAnswerMessage": {
                         break;
                     }
                     default: {
@@ -1125,7 +1138,18 @@ export class RoomConnection implements RoomConnection {
                 followRequestMessage: {
                     leader: this.userId,
                     forceFollow,
+                    people: [],
                 },
+            },
+        });
+    }
+
+    /** Stop, to the one guiding us somewhere. */
+    public emitGuideStop(guide: number, tripId: string): void {
+        this.send({
+            message: {
+                $case: "guideAnswerMessage",
+                guideAnswerMessage: { guide, tripId, answer: GuideAnswer.GUIDE_STOP },
             },
         });
     }
@@ -2105,6 +2129,7 @@ export class RoomConnection implements RoomConnection {
         this._followRequestMessageStream.complete();
         this._followConfirmationMessageStream.complete();
         this._followAbortMessageStream.complete();
+        this._guideTripMessageStream.complete();
         this._itemEventMessageStream.complete();
         this._emoteEventMessageStream.complete();
         this._variableMessageStream.complete();

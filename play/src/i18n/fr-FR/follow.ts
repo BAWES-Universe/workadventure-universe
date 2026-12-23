@@ -47,6 +47,19 @@ const follow: DeepPartial<Translation["follow"]> = {
         stoppedLeading: "{leader} a arrêté de guider",
         timedOut: "La demande a expiré",
     },
+    // Being taken somewhere: the bar.
+    guide: {
+        to: "Vers {place}",
+        with: "avec {name}",
+        waiting: "{name} vous attend",
+        keepGoing: "Continuer",
+        arrived: "Vous y êtes",
+        left: "{name} est parti",
+        walkMeThere: "M'y emmener",
+        cannotGetThere: "{name} ne peut pas y aller",
+        placeGone: "{place} n'est plus là",
+        close: "Fermer",
+    },
     menu: {
         cancel: "Annuler la demande",
         stopLeading: "Arrêter de guider",

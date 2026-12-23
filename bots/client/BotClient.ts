@@ -26,10 +26,14 @@ import {
     PrivateSpaceEvent,
     AvailabilityStatus,
     SetPlayerDetailsMessage,
+    SayMessageType,
+    GuideAnswer,
+    GuideTripMessage,
 } from '@workadventure/messages';
 import type { PositionInterface, ViewportInterface } from '../../play/src/front/Connection/ConnexionModels';
 import { BotState } from './BotState';
 import type { BaseBehavior } from '../behaviors/BaseBehavior';
+import type { GuideAsker, GuideTarget } from '../behaviors/GuideTrip';
 import { BotPathfindingManager } from '../utils/BotPathfindingManager';
 import { PathSmoother } from '../utils/PathSmoother';
 import { movementLogger } from '../utils/MovementLogger';
@@ -104,6 +108,8 @@ const CALL_ONLY_SPACE_USER_PREFIX = 'call_';
 
 /** A view wide enough for any map: the whole room. */
 const WHOLE_ROOM_RADIUS = 100_000;
+/** How long the Brick's words stay over its head. */
+const SAY_BUBBLE_MS = 5_000;
 /** How many streamed replies are read at once at most (a reply that is cut off or replaced never sends its last piece). */
 const MAX_STREAM_HIDERS = 64;
 
@@ -190,6 +196,7 @@ export class BotClient {
     private pathSmoother: PathSmoother = new PathSmoother();
     private lastPathRecalcTime: number = 0;
     private lastPathEndTime: number = 0; // Track when path ended to prevent immediate recalculation
+    private sayTimer: ReturnType<typeof setTimeout> | undefined;
     private readonly PATH_RECALC_COOLDOWN = 500; // Minimum 500ms between recalculations
     private readonly PATH_END_COOLDOWN = 1000; // Minimum 1 second before creating new path after one ends/cancels
     // Bumped by every path request and every cancel, so a path computed for a superseded or
@@ -381,6 +388,7 @@ export class BotClient {
                     this.onDisconnect?.();
                 }
                 this.connected = false;
+                this.behavior?.dropGuide?.();
                 this.stopVoice();
                 this.resetJoin();
             });
@@ -402,6 +410,7 @@ export class BotClient {
      * Disconnect from server
      */
     disconnect(): void {
+        this.behavior?.dropGuide?.();
         this.stopVoice();
         // Gone from every space: who is in them is no longer known
         this.audience.reset();
@@ -565,6 +574,7 @@ export class BotClient {
             // A config change rebuilds the same kind of behavior; that one keeps walking where it was going.
             // End any leading too: the old behavior's followers would otherwise keep following a bot that stopped
             this.cancelPathfinding(true);
+            this.behavior.getGuide?.()?.cancel();
             this.state.setDirection(facing ?? PositionMessage_Direction.DOWN);
             this.sendStoppedPosition();
         } else if (facing !== null) {
@@ -588,8 +598,11 @@ export class BotClient {
             behavior.carryPeopleFrom(this.behavior);
             if (this.behavior.constructor === behavior.constructor) behavior.carryLookFrom(this.behavior);
         }
+        const previous = this.behavior;
         this.behavior = behavior;
         behavior.setBot(this);
+        // A settings save rebuilt the same kind of behavior: a trip it was walking goes on
+        if (previous && previous !== behavior && previous.constructor === behavior.constructor) behavior.carryGuideFrom?.(previous);
         // Who the bot has just answered can go on without its name for a while (#1220)
         behavior.onAnswerFinished = (userId, spaceName) => this.attention.answered(spaceName, userId);
     }
@@ -808,17 +821,6 @@ export class BotClient {
         }
         this.state.setMoving(false);
         
-        // If bot was leading and we're stopping, abort the follow
-        // BUT: Don't end leading if bot is summoned (summoning is not leading)
-        // This handles cases where stop() is called directly (not through cancelPathfinding)
-        const isSummoned = (this.behavior as any)?.isSummoned || false;
-        if (isLeading && this.isFollowingPath && !isSummoned) {
-            if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
-                console.log(`[Bot ${this.config.botId}] 🛑 STOP() called while leading, canceling pathfinding and aborting follow`);
-            }
-            this.cancelPathfinding(true); // End leading when explicitly stopped
-        }
-        
         // Only log in development
         if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
             console.log(`[Bot ${this.config.botId}] 🛑 STOP() called - wasMoving=${wasMoving}, now isMoving=${this.state.isMoving()}, isFollowingPath=${this.isFollowingPath}, isLeading=${isLeading}`);
@@ -858,18 +860,6 @@ export class BotClient {
      * Stop immediately and send position update (for when engaged with players)
      */
     stopAndUpdate(): void {
-        const isLeading = (this.behavior as any)?.isLeading || false;
-        const isSummoned = (this.behavior as any)?.isSummoned || false;
-        
-        // If bot was leading, abort the follow when stopping
-        // BUT: Don't end leading if bot is summoned (summoning is not leading)
-        if (isLeading && this.isFollowingPath && !isSummoned) {
-            if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
-                console.log(`[Bot ${this.config.botId}] 🛑 stopAndUpdate() called while leading, canceling pathfinding and aborting follow`);
-            }
-            this.cancelPathfinding(true); // End leading when explicitly stopped
-        }
-        
         this.state.setMoving(false);
         const position = this.state.getPosition();
         const direction = this.state.getDirection();
@@ -1335,12 +1325,7 @@ export class BotClient {
                             this.stop();
                         }
                         
-                        // If leading and close to target, stop leading and send follow abort
-                        if (this.behavior && (this.behavior as any).isLeading) {
-                            console.log(`[Bot ${this.config.botId}] ✅ Reached destination while leading (${finalDistance.toFixed(1)}px away), stopping leading`);
-                            this.cancelPathfinding(true); // End leading when destination is reached
-                            this.stop();
-                        }
+                        // A trip is not ended here: the behavior sees that the path ended and decides
                         
                         // GHOST MODE: Don't stop when path ends - let behavior handle it
                         // Behavior will check for nearby players and decide whether to pause
@@ -1360,12 +1345,6 @@ export class BotClient {
                         eventType: 'path_end',
                         position: botPos,
                     });
-                    
-                    // Check if bot was leading - if so, stop leading and send follow abort
-                    if (this.behavior && (this.behavior as any).isLeading) {
-                        console.log(`[Bot ${this.config.botId}] ✅ Reached destination while leading, stopping leading`);
-                        this.cancelPathfinding(true); // End leading when destination is reached
-                    }
                     
                     this.isFollowingPath = false;
                     this.currentPath = [];
@@ -3396,7 +3375,7 @@ export class BotClient {
      * Send a follow request to make people follow the bot
      * @param forceFollow If true, automatically makes them follow without confirmation
      */
-    sendFollowRequest(forceFollow: boolean = true): void {
+    sendFollowRequest(forceFollow: boolean = true, people: number[] = []): void {
         if (!this.userId) {
             console.error(`[Bot ${this.config.botId}] Cannot send follow request - not connected`);
             return;
@@ -3408,6 +3387,7 @@ export class BotClient {
                 followRequestMessage: {
                     leader: this.userId,
                     forceFollow,
+                    people,
                 },
             },
         });
@@ -3441,15 +3421,12 @@ export class BotClient {
     }
 
     /**
-     * Lead a person (or group) to a target location
-     * Sends follow request, then navigates to the destination
-     * @param personUuid Person UUID (or 'group' for group leading)
+     * Take the person who asked to a place. The trip itself (waiting for them, arriving) is GuideTrip's.
+     * Throws when there is no way there at all: nothing is said or sent then.
+     * @param asker Who asked
      * @param target Target destination (person or area)
      */
-    async leadPersonToTarget(
-        personUuid: string,
-        target: { type: 'person' | 'area'; name: string; position: PositionInterface }
-    ): Promise<void> {
+    async leadPersonToTarget(asker: GuideAsker, target: GuideTarget): Promise<void> {
         if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
             console.log(`[Bot ${this.config.botId}] 🎯 LEAD START - leading to ${target.type} "${target.name}" at (${target.position.x}, ${target.position.y})`);
         }
@@ -3458,52 +3435,42 @@ export class BotClient {
             console.error(`[Bot ${this.config.botId}] ❌ No behavior assigned`);
             throw new Error('Bot has no behavior assigned');
         }
-
-        // Start leading in behavior
-        try {
-            this.behavior.startLeading(personUuid, target);
-            console.log(`[Bot ${this.config.botId}] ✅ Behavior.startLeading() completed`);
-        } catch (error: any) {
-            console.error(`[Bot ${this.config.botId}] ❌ Behavior.startLeading() failed:`, error.message);
-            throw error;
-        }
-
-        // Send follow request with forceFollow=true (makes people automatically follow)
-        this.sendFollowRequest(true);
-
-        // Cancel any existing pathfinding
-        this.cancelPathfinding();
-        // Reset pathfinding cooldowns
-        this.lastPathEndTime = 0;
-        this.lastPathRecalcTime = 0;
-        console.log(`[Bot ${this.config.botId}] ✅ Canceled existing pathfinding and reset all cooldowns`);
-
-        // Check if pathfinding is available
         if (!this.hasPathfinding()) {
             console.error(`[Bot ${this.config.botId}] ❌ Cannot lead - pathfinding not initialized`);
             throw new Error('Pathfinding not initialized for bot');
         }
-        console.log(`[Bot ${this.config.botId}] ✅ Pathfinding is available`);
 
-        // Get bot position for logging
-        const botPos = this.state.getPosition();
-        const dx = target.position.x - botPos.x;
-        const dy = target.position.y - botPos.y;
-        const distance = Math.sqrt(dx * dx + dy * dy);
-        console.log(`[Bot ${this.config.botId}] 📍 Bot at (${Math.round(botPos.x)}, ${Math.round(botPos.y)}), target at (${Math.round(target.position.x)}, ${Math.round(target.position.y)}), distance: ${Math.round(distance)}px`);
+        const trip = this.behavior.startLeading(asker, target);
+        // Reset pathfinding cooldowns
+        this.lastPathEndTime = 0;
+        this.lastPathRecalcTime = 0;
 
-        // Use pathfinding to move to target position
-        console.log(`[Bot ${this.config.botId}] 🚀 Calling moveToWithPathfinding()...`);
-        const pathfindingResult = await this.moveToWithPathfinding(target.position.x, target.position.y);
-
-        console.log(`[Bot ${this.config.botId}] ✅ Lead pathfinding ${pathfindingResult ? 'STARTED' : 'FAILED'} to (${target.position.x}, ${target.position.y})`);
-        console.log(`[Bot ${this.config.botId}] 📊 State: isFollowingPath=${this.isFollowingPath}, isMoving=${this.state.isMoving()}, pathLength=${this.currentPath.length}, pathIndex=${this.pathIndex}`);
-
-        if (!pathfindingResult) {
-            const errorMsg = `Lead pathfinding failed - bot may be too close to target (<50px) or pathfinding unavailable`;
-            console.error(`[Bot ${this.config.botId}] ❌ ${errorMsg}`);
-            throw new Error(errorMsg);
+        if (trip && !(await trip.begin())) {
+            trip.giveUp();
+            throw new Error('Lead pathfinding failed - there is no way there');
         }
+    }
+
+    /** The Brick's own words over its head, as a player's "say" bubble. */
+    say(message: string): void {
+        clearTimeout(this.sayTimer);
+        this.sendSay(message);
+        this.sayTimer = setTimeout(() => this.sendSay(''), SAY_BUBBLE_MS);
+    }
+
+    private sendSay(message: string): void {
+        this.send({
+            message: {
+                $case: 'setPlayerDetailsMessage',
+                setPlayerDetailsMessage: SetPlayerDetailsMessage.fromPartial({ sayMessage: { message, type: SayMessageType.SpeechBubble } }),
+            },
+        });
+    }
+
+    /** Tells the person it guides how the trip is going. The server says who it is from. */
+    sendGuideTrip(trip: Omit<GuideTripMessage, 'guide'>): void {
+        if (!this.userId) return;
+        this.send({ message: { $case: 'guideTripMessage', guideTripMessage: { ...trip, guide: this.userId } } });
     }
 
     /**
@@ -3704,6 +3671,24 @@ export class BotClient {
                             });
                         }
                     }
+                }
+                break;
+
+            case 'followConfirmationMessage':
+                if (message.followConfirmationMessage.leader === this.userId) {
+                    this.behavior?.getGuide?.()?.followed(message.followConfirmationMessage.follower);
+                }
+                break;
+
+            case 'followAbortMessage':
+                if (message.followAbortMessage.leader === this.userId) {
+                    this.behavior?.getGuide?.()?.unfollowed(message.followAbortMessage.follower);
+                }
+                break;
+
+            case 'guideAnswerMessage':
+                if (message.guideAnswerMessage.answer === GuideAnswer.GUIDE_STOP) {
+                    this.behavior?.getGuide?.()?.stop(message.guideAnswerMessage.tripId);
                 }
                 break;
 
@@ -4408,7 +4393,12 @@ export class BotClient {
         this.sendPosition(state.getPosition(), state.getDirection(), false, WHOLE_ROOM_RADIUS);
     }
 
-    public sendPosition(position: PositionInterface, direction: PositionMessage_Direction, moving: boolean, viewportRadius = 2000): void {
+    /** How far it sees: the whole room on a trip, so a person it walks to (or its owner) is not taken for gone. */
+    private viewRadius(): number {
+        return this.behavior?.getGuide?.()?.isUnderWay() ? WHOLE_ROOM_RADIUS : 2000;
+    }
+
+    public sendPosition(position: PositionInterface, direction: PositionMessage_Direction, moving: boolean, viewportRadius = this.viewRadius()): void {
         // Safety checks for undefined values
         const x = position?.x ?? 0;
         const y = position?.y ?? 0;

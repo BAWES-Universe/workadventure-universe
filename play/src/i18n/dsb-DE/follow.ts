@@ -47,6 +47,19 @@ const follow: DeepPartial<Translation["follow"]> = {
         stoppedLeading: "{leader} wěcej njewjeźo",
         timedOut: "Pšosba jo se minuła",
     },
+    // Being taken somewhere: the bar.
+    guide: {
+        to: "K {place}",
+        with: "z {name}",
+        waiting: "{name} caka",
+        keepGoing: "Dalej hyś",
+        arrived: "Sy how",
+        left: "{name} jo wótešeł",
+        walkMeThere: "Dowjeź mě tam",
+        cannotGetThere: "{name} njamóžo tam dojś",
+        placeGone: "{place} južo how njejo",
+        close: "Zacyniś",
+    },
     menu: {
         cancel: "Pšosbu pśetergnuś",
         stopLeading: "Wěcej njewjasć",

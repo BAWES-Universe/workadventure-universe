@@ -8,7 +8,15 @@ import { UserInputEvent } from "../UserInput/UserInputManager";
 import { Character } from "../Entity/Character";
 
 import { userMovingStore } from "../../Stores/GameStore";
-import { askToFollow, endFollow, followStateStore, followRoleStore, followUsersStore } from "../../Stores/FollowStore";
+import {
+    askToFollow,
+    endFollow,
+    endGuide,
+    followStateStore,
+    followRoleStore,
+    followUsersStore,
+    guideTripStore,
+} from "../../Stores/FollowStore";
 import { bubbleMatesStore } from "../../Stores/CurrentPlayerGroupStore";
 import { WOKA_SPEED } from "../../Enum/EnvironmentVariable";
 import { visibilityStore } from "../../Stores/VisibilityStore";
@@ -58,11 +66,15 @@ export class Player extends Character {
     }
 
     public moveUser(delta: number, activeUserInputEvents: ActiveEventList): void {
-        // F asks the bubble to follow; pressed again, it cancels the request or stops leading or following.
+        // F asks the bubble to follow; pressed again, it cancels the request or stops leading or following. While we
+        // are being guided somewhere, it ends that trip.
         const followKeyDown = activeUserInputEvents.get(UserInputEvent.Follow);
         if (followKeyDown && !this.followKeyDown) {
             const state = get(followStateStore);
-            if (state === "off") {
+            const trip = get(guideTripStore)?.state;
+            if (state !== "requesting" && (trip === "going" || trip === "waiting")) {
+                endGuide();
+            } else if (state === "off") {
                 if (get(bubbleMatesStore).length > 0) {
                     askToFollow();
                 }

@@ -8,6 +8,8 @@
  */
 import { IdleBehavior, type IdleBehaviorConfig } from './IdleBehavior';
 import type { SpaceUser } from '@workadventure/messages';
+import type { GuideAsker, GuideOwner, GuideTarget, GuideTrip } from './GuideTrip';
+import type { PositionInterface } from '../../play/src/front/Connection/ConnexionModels';
 
 export interface VisitingBrickConfig extends IdleBehaviorConfig {
     /** The person it walks beside, by their game uuid. */
@@ -82,6 +84,8 @@ export class VisitingBrickBehavior extends IdleBehavior {
     private lookedAcross = false;
     private failedSpots = 0;
     private retryAt = 0;
+    /** Walking back to its person after a trip, at the returning pace (isReturning) until it is beside them. */
+    private comingBack = false;
 
     constructor(config: VisitingBrickConfig) {
         super(config);
@@ -98,6 +102,46 @@ export class VisitingBrickBehavior extends IdleBehavior {
     /** Nor the greeting that follows a walk to a person: no one is welcomed on its owner's key. */
     onSpaceJoined(_spaceName: string): void {
         this.justCompletedLeading = null;
+    }
+
+    protected guideOwner(): GuideOwner {
+        return { uuid: this.ownerUuid, name: this.bot?.getFullConfig?.()?.brick?.visiting?.ownerName, visiting: true };
+    }
+
+    /** Its spot is beside its person, wherever they are. */
+    protected awayFromSpot(): boolean {
+        const person = this.bot?.getPlayerPositionByUuid(this.ownerUuid);
+        if (!this.bot || !person) return false;
+        const here = this.bot.getState().getPosition();
+        return Math.hypot(person.x - here.x, person.y - here.y) > VISIT_WALK_AFTER;
+    }
+
+    /** No spot to go back to: its walk beside its person brings it to them, and it sets off at once. */
+    protected returnHomeFromGuide(): void {
+        this.leadingStartPosition = null;
+        this.comingBack = true;
+        // Lets the first search through: the trip's path has only just been cancelled
+        this.isReturning = true;
+        this.walking = false;
+        this.failedSpots = 0;
+        this.retryAt = 0;
+        this.lookedAt = 0;
+    }
+
+    private stopComingBack(): void {
+        if (!this.comingBack) return;
+        this.comingBack = false;
+        this.isReturning = false;
+    }
+
+    startSummon(playerUuid: string, targetPosition: PositionInterface): void {
+        super.startSummon(playerUuid, targetPosition);
+        this.comingBack = false;
+    }
+
+    startLeading(asker: GuideAsker, target: GuideTarget): GuideTrip | null {
+        this.comingBack = false;
+        return super.startLeading(asker, target);
     }
 
     update(deltaTime: number): void {
@@ -121,6 +165,7 @@ export class VisitingBrickBehavior extends IdleBehavior {
 
         const person = bot.getPlayerPositionByUuid(this.ownerUuid);
         if (!person) {
+            if (this.comingBack) this.isReturning = false;
             // Out of its view is not out of the room: on a large map its person may be further than it can see
             if (!this.lookedAcross && now - this.ownerSeenAt >= VISIT_LOOK_ACROSS_AFTER_MS) {
                 this.lookedAcross = true;
@@ -139,16 +184,27 @@ export class VisitingBrickBehavior extends IdleBehavior {
             this.onOwnerSeen();
         }
 
+        // It never turns back to its person while it takes someone somewhere, or stays with them there
+        if (this.guide) {
+            this.walking = false;
+            this.pathStarted = false;
+            return;
+        }
+
         const here = bot.getState().getPosition();
         const distance = Math.hypot(person.x - here.x, person.y - here.y);
         // While someone is talking to it, it stays unless its person is really leaving
         const limit = this.engagedWithUsers.size > 0 ? VISIT_WALK_AFTER_WHEN_BUSY : VISIT_WALK_AFTER;
         if (distance <= limit) {
+            // Someone talking to it in passing does not end a walk back that is still going
+            if (distance <= VISIT_WALK_AFTER || !bot.getIsFollowingPath()) this.stopComingBack();
             this.failedSpots = 0;
             // A walk that is still going carries on to its spot: it stops when its path ends
             if (!this.pathStarted) this.walking = false;
             return;
         }
+        // Set again each time: the end of a path that fell short of its person clears it
+        if (this.comingBack) this.isReturning = true;
         // It is already on its way: the path is worked out again only when the person is well past where it was heading
         if (this.walking && bot.getIsFollowingPath()) return;
         // A search that is still working out its way is not started again: each one costs the whole map, and a newer one supersedes it
@@ -178,6 +234,8 @@ export class VisitingBrickBehavior extends IdleBehavior {
         this.searching = false;
         this.walking = false;
         this.failedSpots += 1;
+        // No way to any side of them: it goes on trying, but no longer counts as on its way back
+        if (this.failedSpots >= 4) this.stopComingBack();
         this.retryAt = Date.now() + VISIT_RETRY_AFTER_MS;
     }
 }

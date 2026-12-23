@@ -4,6 +4,7 @@ import type {
     ApplicationMessage,
     CharacterTextureMessage,
     CompanionTextureMessage,
+    GuideTripMessage,
     PusherToBackMessage,
     SayMessage,
     ServerToClientMessage,
@@ -42,6 +43,8 @@ export class User implements Movable, CustomJsonReplacerInterface {
      * when an answer counts.
      */
     private followRequest: { asked: Set<User>; deadline: number } | undefined;
+    /** The trip this user is guiding someone on, while it is under way: what that person was last told. */
+    public guideTrip: GuideTripMessage | undefined;
     /** What this player may do in the world: Orbit's number, or what their tags stand for when it sent none. */
     public readonly permissions: number;
     public disconnected = false;

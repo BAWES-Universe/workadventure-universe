@@ -12,7 +12,6 @@ import type { PositionInterface } from '../../play/src/front/Connection/Connexio
 import { PositionMessage_Direction, type SpaceUser } from '@workadventure/messages';
 import { movementLogger } from '../utils/MovementLogger';
 import { ConversationMemory } from '../memory/ConversationMemory';
-import { BotClient } from '../client/BotClient';
 import { parseEmotionsFromResponse, appendStreamedChunk, detectEmotionPrefixAtEnd, moodOf, WAVE_MOOD } from '../ai/EmotionParser';
 import { createBatchState, batchAppend, batchFlush } from '../ai/StreamBatcher';
 import type { Heard } from '../memory/Heard';
@@ -71,16 +70,17 @@ export class PatrolBehavior extends BaseBehavior {
             this.endSummonIfPersonAway();
         }
 
-        // If bot is summoned or leading, allow movement (don't stop for normal behavior logic)
+        // On a trip the walk is the trip's (see GuideTrip)
+        if (this.guide) {
+            this.guide.tick();
+            this.onBotPositionUpdated();
+            return;
+        }
+
+        // If bot is summoned, allow movement (don't stop for normal behavior logic)
         // The bot will stop when it reaches the target position
-        if (this.isSummoned || this.isLeading) {
-            // When leading, get the target from leadingTarget
-            let targetPos: { x: number; y: number } | null = null;
-            if (this.isLeading && this.leadingTarget) {
-                targetPos = this.leadingTarget.position;
-            } else if (this.isSummoned && this.summonedPlayerUuid) {
-                targetPos = this.getSummonedPlayerPosition();
-            }
+        if (this.isSummoned) {
+            const targetPos = this.summonedPlayerUuid ? this.getSummonedPlayerPosition() : null;
             
             // Check if we've reached the target position
             if (targetPos) {
@@ -91,94 +91,25 @@ export class PatrolBehavior extends BaseBehavior {
                 
                 // If we're close to the target (< 50px), stop and wait for bubble to initiate
                 if (distance < 50) {
-            if (this.bot.getIsFollowingPath()) {
+                    if (this.bot.getIsFollowingPath()) {
                         this.bot.cancelPathfinding();
                     }
                     this.bot.stop();
-                    
-                    // The arrival is said once per trip: later ticks at the target only keep facing it. While an earlier goodbye is still being made, the claim is kept for this trip (the check is first, so it is not used up)
-                    if (this.isLeading && this.leadingTarget && (this.isSendingGoodbye || !this.claimArrival())) {
-                        this.facePosition(targetPos);
-                        this.onBotPositionUpdated();
-                        return;
-                    }
-                    
-                    // If leading to a person, send goodbye message to follower, then return
-                    if (this.isLeading && this.leadingTarget?.type === 'person') {
-                        // Leading to a person - send goodbye message to follower, then return
-                        const targetPersonName = this.leadingTarget.name;
-                        
-                        // Find the follower (they should be nearby since they're following)
-                        const nearbyPlayers = this.bot.getNearbyPlayers(200); // Larger radius to find follower
-                        const followers = nearbyPlayers.filter(p => !BotClient.isBot(p.userId));
-                        
-                        if (followers.length > 0) {
-                            // Send goodbye message FIRST (before ending leading)
-                            // This ensures the person is still following and in the space
-                            const trip = this.tripCount;
-                            this.sendPersonArrivalMessage(targetPersonName, followers).then(() => {
-                                // After message sent, end leading and return
-                                this.finishTrip(trip);
-                            }).catch(error => {
-                                console.error(`[PatrolBehavior] Error sending person arrival message:`, error);
-                                // Still end leading and return even if message failed
-                                this.finishTrip(trip);
-                            });
-                        } else {
-                            // No followers found, just end leading and return
-                            this.endLeading();
-                            this.returnAfterLeading();
-                        }
-                    } else if (this.isLeading && this.leadingTarget?.type === 'area') {
-                        // Leading to an area - send arrival message to follower
-                        const areaName = this.leadingTarget.name;
-                        
-                        // Find the follower (they should be nearby since they're following)
-                        const nearbyPlayers = this.bot.getNearbyPlayers(200); // Larger radius to find follower
-                        const followers = nearbyPlayers.filter(p => !BotClient.isBot(p.userId));
-                        
-                        if (followers.length > 0) {
-                            // Send arrival and goodbye message FIRST (before ending leading)
-                            // This ensures the person is still following and in the space
-                            const trip = this.tripCount;
-                            this.sendAreaArrivalMessage(areaName, followers).then(() => {
-                                // After message sent, end leading and return
-                                this.finishTrip(trip);
-                            }).catch(error => {
-                                console.error(`[PatrolBehavior] Error sending area arrival message:`, error);
-                                // Still end leading and return even if message failed
-                                this.finishTrip(trip);
-                            });
-                        } else {
-                            // No followers found, just end leading and return
-                            this.endLeading();
-                            this.returnAfterLeading();
-                        }
-                    } else {
-                        // Not leading, just end leading normally
-                        this.endLeading();
-                    }
-                    
                     this.facePosition(targetPos);
-                this.onBotPositionUpdated();
-                return;
+                    this.onBotPositionUpdated();
+                    return;
                 }
             }
             
-            // During summon/leading, only stop if we've reached the target and are in a conversation space
-            // BUT: When leading, don't stop just because we're in a space - continue to target
+            // During a summon, only stop if we've reached the target and are in a conversation space
             if (this.bot.getIsFollowingPath()) {
                 // Bot is moving to target - allow it
                 this.onBotPositionUpdated();
                 return;
-            } else if ((this.currentSpaceName || this.engagedWithUsers.size > 0) && !this.isLeading) {
-                // Bot reached player and is in conversation - stop and face (only when summoned, not leading)
+            } else if (this.currentSpaceName || this.engagedWithUsers.size > 0) {
+                // Bot reached player and is in conversation - stop and face
                 this.bot.stop();
                 this.updateProximityEngagement();
-                this.onBotPositionUpdated();
-                return;
-            } else if (this.isLeading) {
-                // When leading, if path ended but we're not at target, continue (pathfinding will handle it)
                 this.onBotPositionUpdated();
                 return;
             } else {
@@ -190,7 +121,7 @@ export class PatrolBehavior extends BaseBehavior {
                 return;
             }
         }
-        
+
         // If bot is returning to original position after leading/summon, allow movement
         if (this.isReturning) {
             // During return, allow pathfinding to continue
@@ -972,7 +903,7 @@ if (shouldRespond && !this.bot.getState().isMoving() && !this.bot.getIsFollowing
      * Send area arrival message to follower(s)
      * Sends one message to the space - all followers in that space will receive it
      */
-    private async sendAreaArrivalMessage(areaName: string, followers: Array<{ userId: number; name?: string; position: { x: number; y: number } }>): Promise<void> {
+    protected async sendAreaArrivalMessage(areaName: string, followers: Array<{ userId: number; name?: string; position: { x: number; y: number } }>): Promise<void> {
         if (!this.bot || !this.aiService || followers.length === 0) {
             return;
         }
@@ -1008,7 +939,7 @@ if (shouldRespond && !this.bot.getState().isMoving() && !this.bot.getIsFollowing
         }
         
         // Set flag to prevent returnToAssignedSpace from being called while sending message
-        this.isSendingGoodbye = true;
+        this.isSendingArrival = true;
         
         let arrivalResponseId = '';
         let fullMessage = '';
@@ -1018,8 +949,8 @@ if (shouldRespond && !this.bot.getState().isMoving() && !this.bot.getIsFollowing
             // Get conversation context (use first follower for context, but message goes to all)
             const context = this.conversationMemory?.getConversationContext(botId, followerPlayer.userId) || '';
             
-            // Generate arrival and goodbye message using AI
-            const arrivalPrompt = `You just guided ${followers.length > 1 ? 'a group of people' : 'someone'} to the ${areaName} area. Let them know you've arrived at the destination, it was nice talking to them, and you'll see them soon. Then say goodbye.`;
+            // Generate the arrival message using AI
+            const arrivalPrompt = `You just guided ${followers.length > 1 ? 'a group of people' : 'someone'} to the ${areaName} area. Let them know you've arrived at the destination. You are staying with them for now, so don't say goodbye.`;
 
             // Start typing indicator
             this.bot?.startTyping(spaceName);
@@ -1140,9 +1071,8 @@ if (shouldRespond && !this.bot.getState().isMoving() && !this.bot.getIsFollowing
         } finally {
             // Stop typing indicator regardless of how the stream ended
             this.bot?.stopTyping(spaceName);
-            // Clear flag and leave the space after message is sent
-            this.isSendingGoodbye = false;
-            await this.bot.leaveAllSpaces();
+            // Clear flag after the message is sent
+            this.isSendingArrival = false;
         }
     }
 
@@ -1150,7 +1080,7 @@ if (shouldRespond && !this.bot.getState().isMoving() && !this.bot.getIsFollowing
      * Send person arrival message to follower(s)
      * Similar to sendAreaArrivalMessage but for when leading to a person
      */
-    private async sendPersonArrivalMessage(personName: string, followers: Array<{ userId: number; name?: string; position: { x: number; y: number } }>): Promise<void> {
+    protected async sendPersonArrivalMessage(personName: string, followers: Array<{ userId: number; name?: string; position: { x: number; y: number } }>): Promise<void> {
         if (!this.bot || !this.aiService || followers.length === 0) {
             return;
         }
@@ -1186,7 +1116,7 @@ if (shouldRespond && !this.bot.getState().isMoving() && !this.bot.getIsFollowing
         }
         
         // Set flag to prevent returnToAssignedSpace from being called while sending message
-        this.isSendingGoodbye = true;
+        this.isSendingArrival = true;
         
         let arrivalResponseId = '';
         let fullMessage = '';
@@ -1196,8 +1126,8 @@ if (shouldRespond && !this.bot.getState().isMoving() && !this.bot.getIsFollowing
             // Get conversation context (use first follower for context, but message goes to all)
             const context = this.conversationMemory?.getConversationContext(botId, followerPlayer.userId) || '';
             
-            // Generate arrival and goodbye message using AI
-            const arrivalPrompt = `You just guided ${followers.length > 1 ? 'a group of people' : 'someone'} to ${personName}. Let them know you've arrived at the destination, it was nice talking to them, and you'll see them soon. Then say goodbye.`;
+            // Generate the arrival message using AI
+            const arrivalPrompt = `You just guided ${followers.length > 1 ? 'a group of people' : 'someone'} to ${personName}. Let them know you've arrived at the destination. You are staying with them for now, so don't say goodbye.`;
 
             // Start typing indicator
             this.bot?.startTyping(spaceName);
@@ -1318,9 +1248,8 @@ if (shouldRespond && !this.bot.getState().isMoving() && !this.bot.getIsFollowing
         } finally {
             // Stop typing indicator regardless of how the stream ended
             this.bot?.stopTyping(spaceName);
-            // Clear flag and leave the space after message is sent
-            this.isSendingGoodbye = false;
-            await this.bot.leaveAllSpaces();
+            // Clear flag after the message is sent
+            this.isSendingArrival = false;
         }
     }
 

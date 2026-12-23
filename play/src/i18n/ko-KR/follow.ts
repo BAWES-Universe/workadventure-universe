@@ -47,6 +47,19 @@ const follow: DeepPartial<Translation["follow"]> = {
         stoppedLeading: "{leader}님이 안내를 멈췄습니다",
         timedOut: "따라가기 요청이 만료되었습니다",
     },
+    // Being taken somewhere: the bar.
+    guide: {
+        to: "{place}(으)로",
+        with: "{name}와(과) 함께",
+        waiting: "{name} 님이 기다리고 있어요",
+        keepGoing: "계속 가기",
+        arrived: "도착했어요",
+        left: "{name} 님이 떠났어요",
+        walkMeThere: "거기로 데려다줘",
+        cannotGetThere: "{name} 님이 거기로 갈 수 없어요",
+        placeGone: "{place}은(는) 더 이상 여기 없어요",
+        close: "닫기",
+    },
     menu: {
         cancel: "요청 취소",
         stopLeading: "안내 멈추기",

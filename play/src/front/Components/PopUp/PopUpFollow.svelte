@@ -1,9 +1,13 @@
 <script lang="ts">
+    import { onDestroy } from "svelte";
+    import { GuideTripReason } from "@workadventure/messages";
     import { FOLLOW_REQUEST_TIMEOUT_MS } from "@workadventure/shared-utils";
     import type { FollowAnswer, FollowNote } from "../../Stores/FollowStore";
     import {
         acceptFollowRequest,
+        closeGuide,
         endFollow,
+        endGuide,
         followAskedStore,
         followNameOf,
         followNoteStore,
@@ -11,10 +15,12 @@
         followRoleStore,
         followStateStore,
         followUsersStore,
+        guideTripStore,
     } from "../../Stores/FollowStore";
     import LL from "../../../i18n/i18n-svelte";
     import { gameManager } from "../../Phaser/Game/GameManager";
     import FollowWoka from "./FollowWoka.svelte";
+    import { IconX } from "@wa-icons";
 
     function name(userId: number | undefined): string {
         if (userId === undefined) {
@@ -59,6 +65,51 @@
         }
     }
 
+    // How far along the trip is: how much of the distance there was when it set off is behind us.
+    let progress = 0;
+    let measuredTrip: string | undefined;
+    let fullDistance = 0;
+
+    function measure() {
+        const trip = $guideTripStore;
+        const player = gameManager.getCurrentGameScene().CurrentPlayer;
+        if (!trip || !player) {
+            return;
+        }
+        const distance = Math.hypot(trip.x - player.x, trip.y - player.y);
+        if (measuredTrip !== trip.tripId) {
+            measuredTrip = trip.tripId;
+            fullDistance = distance;
+        }
+        progress = fullDistance > 0 ? Math.min(1, Math.max(0, 1 - distance / fullDistance)) : 0;
+    }
+
+    const measureTimer = setInterval(measure, 250);
+    onDestroy(() => clearInterval(measureTimer));
+
+    function keepGoing() {
+        const trip = $guideTripStore;
+        if (!trip) {
+            return;
+        }
+        const gameScene = gameManager.getCurrentGameScene();
+        const guide = gameScene.MapPlayersByKey.get(trip.guide);
+        const spot = guide ? { x: guide.x, y: guide.y } : { x: trip.x, y: trip.y };
+        gameScene.moveTo(spot, true).catch((e) => console.warn(e));
+    }
+
+    function walkMeThere() {
+        const trip = $guideTripStore;
+        if (!trip) {
+            return;
+        }
+        gameManager
+            .getCurrentGameScene()
+            .moveTo({ x: trip.x, y: trip.y }, true)
+            .catch((e) => console.warn(e));
+        closeGuide();
+    }
+
     // The bar empties over the 30 seconds to answer, from wherever it is when the card appears.
     $: remainingMs =
         $followRequestStartedAtStore === undefined
@@ -68,6 +119,12 @@
     $: isLeader = $followRoleStore === "leader";
     $: leader = isLeader ? undefined : $followUsersStore[0];
     $: several = $followAskedStore.length > 1;
+    // The guide's bar stands in for the follow pill about them.
+    $: trip = $guideTripStore;
+    $: showGuide =
+        trip !== undefined &&
+        $followStateStore !== "requesting" &&
+        !($followStateStore === "active" && (isLeader || leader !== trip.guide));
     $: followingText =
         $followUsersStore.length === 1
             ? $LL.follow.interactStatus.followed.one({ follower: name($followUsersStore[0]) })
@@ -84,7 +141,12 @@
 
 <svelte:window on:keydown={onKeyDown} />
 
-<div class="follow-popup flex w-full justify-center text-white">
+<!-- On a phone the guide's bar starts at the physical left, in RTL too: the thumbs-up button is at the physical right. -->
+<div
+    class="follow-popup flex w-full justify-center text-white {showGuide
+        ? 'mobile:justify-start mobile:rtl:justify-end mobile:pr-20'
+        : ''}"
+>
     {#if $followStateStore === "requesting"}
         <!-- The card: the leader waiting for answers, or the question to the one asked. -->
         <div
@@ -180,6 +242,85 @@
                 {/if}
             </div>
         </div>
+    {:else if showGuide && trip}
+        <!-- Being taken somewhere: where to, whether they wait, and how it ended. -->
+        <div
+            class="u-surface pointer-events-auto relative flex min-w-0 max-w-full items-center gap-2.5 overflow-hidden rounded-full py-1.5 ps-2 text-sm font-semibold {trip.state ===
+            'arrived'
+                ? 'pe-4'
+                : 'pe-1.5'} {trip.state === 'waiting' || trip.state === 'left'
+                ? 'mobile:gap-1 mobile:ps-1.5 mobile:pe-1'
+                : ''}"
+            role="status"
+            data-testid="guide-bar"
+            data-state={trip.state}
+        >
+            <FollowWoka userId={trip.guide} fallbackName={trip.name} small />
+            {#if trip.state === "going"}
+                <div class="min-w-0">
+                    <p class="m-0 truncate leading-[18px]">{$LL.follow.guide.to({ place: trip.place })}</p>
+                    <p class="follow-muted m-0 truncate text-xs font-normal leading-4">
+                        {$LL.follow.guide.with({ name: trip.name })}
+                    </p>
+                </div>
+                <button
+                    type="button"
+                    class="u-cta-secondary m-0 flex h-8 flex-none items-center rounded-full px-3.5 text-[13px] font-bold"
+                    data-testid="guide-stop"
+                    on:click={endGuide}>{$LL.follow.stop()}</button
+                >
+                <span class="absolute inset-x-0 bottom-0 h-[3px] bg-white/[0.08]" aria-hidden="true">
+                    <i class="guide-progress block h-full" style:width="{progress * 100}%" />
+                </span>
+            {:else if trip.state === "waiting"}
+                <span class="min-w-0 truncate mobile:line-clamp-2 mobile:whitespace-normal mobile:leading-tight"
+                    >{$LL.follow.guide.waiting({ name: trip.name })}</span
+                >
+                <button
+                    type="button"
+                    class="u-cta m-0 flex h-8 flex-none items-center rounded-full px-3.5 text-[13px] font-bold mobile:px-2.5"
+                    data-testid="guide-keep-going"
+                    on:click={keepGoing}>{$LL.follow.guide.keepGoing()}</button
+                >
+                <button
+                    type="button"
+                    class="u-cta-secondary m-0 flex h-8 w-8 flex-none items-center justify-center rounded-full p-0"
+                    aria-label={$LL.follow.stop()}
+                    data-testid="guide-stop"
+                    on:click={endGuide}><IconX font-size="16" /></button
+                >
+            {:else if trip.state === "arrived"}
+                <div class="min-w-0">
+                    <p class="m-0 truncate leading-[18px]">{$LL.follow.guide.arrived()}</p>
+                    <p class="follow-muted m-0 truncate text-xs font-normal leading-4">{trip.place}</p>
+                </div>
+            {:else}
+                <span class="min-w-0 truncate mobile:line-clamp-2 mobile:whitespace-normal mobile:leading-tight">
+                    {#if trip.reason === GuideTripReason.GUIDE_BLOCKED}
+                        {$LL.follow.guide.cannotGetThere({ name: trip.name })}
+                    {:else if trip.reason === GuideTripReason.GUIDE_TARGET_GONE}
+                        {$LL.follow.guide.placeGone({ place: trip.place })}
+                    {:else}
+                        {$LL.follow.guide.left({ name: trip.name })}
+                    {/if}
+                </span>
+                {#if trip.reason !== GuideTripReason.GUIDE_BLOCKED && trip.reason !== GuideTripReason.GUIDE_TARGET_GONE}
+                    <button
+                        type="button"
+                        class="u-cta m-0 flex h-8 flex-none items-center rounded-full px-3.5 text-[13px] font-bold mobile:px-2.5"
+                        data-testid="guide-walk-me"
+                        on:click={walkMeThere}>{$LL.follow.guide.walkMeThere()}</button
+                    >
+                {/if}
+                <button
+                    type="button"
+                    class="u-cta-secondary m-0 flex h-8 w-8 flex-none items-center justify-center rounded-full p-0"
+                    aria-label={$LL.follow.guide.close()}
+                    data-testid="guide-close"
+                    on:click={closeGuide}><IconX font-size="16" /></button
+                >
+            {/if}
+        </div>
     {:else if $followStateStore === "active"}
         <!-- Leading or following: a small pill, so the map stays clear. Stop ends it (for everyone, for a leader). -->
         <div
@@ -233,6 +374,10 @@
     }
     .follow-answer-declined {
         color: #fca5a5;
+    }
+    .guide-progress {
+        background: linear-gradient(90deg, #8629fc, #4156f6);
+        transition: width 250ms linear;
     }
     .follow-countdown {
         background: linear-gradient(90deg, #8629fc, #4156f6);

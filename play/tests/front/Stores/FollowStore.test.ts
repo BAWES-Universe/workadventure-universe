@@ -1,8 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { get } from "svelte/store";
 import { FOLLOW_REQUEST_TIMEOUT_MS } from "@workadventure/shared-utils";
+import { GuideTripReason, GuideTripState } from "@workadventure/messages";
 // vi.mock() calls are hoisted above these imports: the store loads without the game and the popups.
 import {
+    clearGuide,
+    closeGuide,
+    endGuide,
+    guideTripStore,
+    receiveGuideTrip,
     FOLLOW_NOTE_DURATION_MS,
     followAskedStore,
     followNoteStore,
@@ -12,7 +18,10 @@ import {
     followUsersStore,
 } from "../../../src/front/Stores/FollowStore";
 
-vi.mock("../../../src/front/Phaser/Game/GameManager", () => ({ gameManager: {} }));
+const connection = vi.hoisted(() => ({ emitGuideStop: vi.fn(), emitFollowAbort: vi.fn() }));
+vi.mock("../../../src/front/Phaser/Game/GameManager", () => ({
+    gameManager: { getCurrentGameScene: () => ({ connection }) },
+}));
 vi.mock("../../../src/front/Components/PopUp/PopUpFollow.svelte", () => ({ default: {} }));
 vi.mock("../../../src/front/Stores/PopupStore", () => ({
     popupStore: { addPopup: vi.fn(), removePopup: vi.fn() },
@@ -165,5 +174,110 @@ describe("FollowStore", () => {
 
             expect(get(followStateStore)).toBe("requesting");
         });
+    });
+});
+
+describe("a guided trip", () => {
+    const trip = (state: GuideTripState, tripId = "trip", reason = GuideTripReason.GUIDE_NO_REASON) => ({
+        guide: 7,
+        person: 1,
+        tripId,
+        state,
+        reason,
+        place: "Meeting room",
+        x: 500,
+        y: 500,
+    });
+
+    beforeEach(() => {
+        vi.useFakeTimers();
+        vi.clearAllMocks();
+        followUsersStore.stopFollowing();
+        clearGuide();
+    });
+
+    afterEach(() => {
+        vi.useRealTimers();
+    });
+
+    it("shows how the trip is going, and keeps the guide's name once they have left the map", () => {
+        receiveGuideTrip(trip(GuideTripState.GUIDE_GOING), "Nora");
+        expect(get(guideTripStore)).toMatchObject({ state: "going", name: "Nora", place: "Meeting room" });
+
+        receiveGuideTrip(trip(GuideTripState.GUIDE_LEFT), "");
+        expect(get(guideTripStore)).toMatchObject({ state: "left", name: "Nora" });
+    });
+
+    it("takes the arrived bar away by itself", () => {
+        receiveGuideTrip(trip(GuideTripState.GUIDE_ARRIVED), "Nora");
+        vi.advanceTimersByTime(FOLLOW_NOTE_DURATION_MS);
+
+        expect(get(guideTripStore)).toBeUndefined();
+    });
+
+    it("lets only a trip setting off replace the one on screen", () => {
+        receiveGuideTrip(trip(GuideTripState.GUIDE_GOING, "new"), "Nora");
+        receiveGuideTrip(trip(GuideTripState.GUIDE_LEFT, "old"), "Nora");
+
+        expect(get(guideTripStore)).toMatchObject({ tripId: "new", state: "going" });
+    });
+
+    it("tells the guide on Stop, stops following them, and ignores what was still on its way", () => {
+        receiveGuideTrip(trip(GuideTripState.GUIDE_GOING), "Nora");
+        followUsersStore.addFollowRequest({ userId: 7, name: "Nora" });
+        followUsersStore.follow();
+
+        endGuide();
+
+        expect(connection.emitGuideStop).toHaveBeenCalledWith(7, "trip");
+        expect(connection.emitFollowAbort).toHaveBeenCalled();
+        expect(get(followStateStore)).toBe("off");
+        receiveGuideTrip(trip(GuideTripState.GUIDE_WAITING), "Nora");
+        expect(get(guideTripStore)).toBeUndefined();
+    });
+
+    it("closes a finished trip without telling anyone, and clears on leaving the room", () => {
+        receiveGuideTrip(trip(GuideTripState.GUIDE_LEFT), "Nora");
+        closeGuide();
+        expect(get(guideTripStore)).toBeUndefined();
+        expect(connection.emitGuideStop).not.toHaveBeenCalled();
+
+        receiveGuideTrip(trip(GuideTripState.GUIDE_GOING, "next"), "Nora");
+        clearGuide();
+        expect(get(guideTripStore)).toBeUndefined();
+    });
+
+    it.each([
+        ["while the arrived bar is up", GuideTripState.GUIDE_ARRIVED, () => {}],
+        [
+            "right after the arrived bar",
+            GuideTripState.GUIDE_ARRIVED,
+            () => vi.advanceTimersByTime(FOLLOW_NOTE_DURATION_MS),
+        ],
+        ["after the left bar was closed", GuideTripState.GUIDE_LEFT, closeGuide],
+        ["after the guide ended it", GuideTripState.GUIDE_ENDED, () => {}],
+    ])("never notes that the guide stopped leading (%s)", (_, state, between) => {
+        receiveGuideTrip(trip(GuideTripState.GUIDE_GOING), "Nora");
+        followUsersStore.addFollowRequest({ userId: 7, name: "Nora" });
+        followUsersStore.follow();
+        receiveGuideTrip(trip(state), "Nora");
+        between();
+
+        followUsersStore.endFromLeader(7, 1);
+
+        expect(get(followStateStore)).toBe("off");
+        expect(get(followNoteStore)).toBeUndefined();
+    });
+
+    it("still notes it once the guide's trip is well over", () => {
+        receiveGuideTrip(trip(GuideTripState.GUIDE_LEFT), "Nora");
+        closeGuide();
+        vi.advanceTimersByTime(FOLLOW_NOTE_DURATION_MS);
+        followUsersStore.addFollowRequest({ userId: 7, name: "Nora" });
+        followUsersStore.follow();
+
+        followUsersStore.endFromLeader(7, 1);
+
+        expect(get(followNoteStore)).toMatchObject({ kind: "stoppedLeading" });
     });
 });

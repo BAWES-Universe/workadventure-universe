@@ -21,7 +21,13 @@ import type {
     SubToPusherRoomMessage,
     MegaphoneSettings,
 } from "@workadventure/messages";
-import { isMapDetailsData, RefreshRoomMessage, VariableWithTagMessage } from "@workadventure/messages";
+import {
+    GuideTripReason,
+    GuideTripState,
+    isMapDetailsData,
+    RefreshRoomMessage,
+    VariableWithTagMessage,
+} from "@workadventure/messages";
 import { Jitsi } from "@workadventure/shared-utils";
 import type { ITiledMap, ITiledMapProperty, Json } from "@workadventure/tiled-map-type-guard";
 import { asError } from "catch-unknown";
@@ -324,6 +330,7 @@ export class GameRoom implements BrothersFinder {
         if (user.following) {
             user.following.delFollower(user);
         }
+        this.endGuideTrips(user);
 
         if (user.group !== undefined) {
             this.leaveGroup(user);
@@ -566,6 +573,29 @@ export class GameRoom implements BrothersFinder {
 
         user.group?.updatePosition();
         user.group?.searchForNearbyUsers();
+    }
+
+    /** Someone left: a trip they guided is over for the person guided, and a trip they were guided on is forgotten. */
+    private endGuideTrips(user: User): void {
+        const trip = user.guideTrip;
+        user.guideTrip = undefined;
+        if (trip) {
+            this.users.get(trip.person)?.socket.write({
+                message: {
+                    $case: "guideTripMessage",
+                    guideTripMessage: {
+                        ...trip,
+                        state: GuideTripState.GUIDE_LEFT,
+                        reason: GuideTripReason.GUIDE_NO_REASON,
+                    },
+                },
+            });
+        }
+        for (const other of this.users.values()) {
+            if (other.guideTrip?.person === user.id) {
+                other.guideTrip = undefined;
+            }
+        }
     }
 
     public sendToOthersInGroupIncludingUser(user: User, message: ServerToClientMessage): void {

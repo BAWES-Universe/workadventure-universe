@@ -2967,7 +2967,7 @@ export class AIService {
                                 // A note to the Universe team says which of these steps it is about and how it ended (recorded as the round ends)
                                 apps: toolServerMap,
                                 offered: new Set((tools as Array<{ function?: { name?: string } }>).map((tool) => tool.function?.name ?? '').filter(Boolean)),
-                            }, computerTurn);
+                            }, computerTurn, message);
                             // Which answers are data a tool read (never attached as files, unless an App action that makes files): decided from our own settings
                             for (const tr of toolResults) if (readsData(tr.name, toolServerMap)) (tr as { readsData?: boolean }).readsData = true;
                             // GitHub said no to the Brick (permission card, 7 Dec 2026): the owner's card, never read by the model as a field
@@ -6173,7 +6173,9 @@ ${toolsOffClosing()}`;
         reportTurn?: ReportTurn,
         /** Where this reply's tools came from (its Apps, and the tools it was offered), to record each step for a note. */
         reportSources?: StepSources,
-        computerTurn?: ComputerRequest
+        computerTurn?: ComputerRequest,
+        /** The message this reply answers: a guiding Brick speaks Arabic when it has Arabic letters. */
+        askerMessage?: string
     ): Promise<Array<{ id: string; name: string; result: any; endedAt?: number; gitHubSent?: true }>> {
         // What this reply sends goes to its person alone unless other people read the reply (#1993)
         const only = present === undefined ? playerId : undefined;
@@ -6332,6 +6334,9 @@ ${toolsOffClosing()}`;
                             }
                             
                             let targetPosition: { x: number; y: number } | null = null;
+                            /** The place's own name, and for a person who they are (the Brick follows them as they move). */
+                            let placeName = String(targetName);
+                            let targetUserId: number | undefined;
                             
                             if (targetType === 'person') {
                                 // Find person by name
@@ -6351,6 +6356,8 @@ ${toolsOffClosing()}`;
                                     x: targetPerson.position.x,
                                     y: targetPerson.position.y,
                                 };
+                                placeName = targetPerson.name;
+                                targetUserId = targetPerson.userId;
                             } else if (targetType === 'area') {
                                 // Find area by name
                                 if (!this.mapDataService) {
@@ -6379,6 +6386,7 @@ ${toolsOffClosing()}`;
                                     x: targetArea.x + targetArea.width / 2,
                                     y: targetArea.y + targetArea.height / 2,
                                 };
+                                placeName = targetArea.name;
                                 if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
                                     console.log(`[AIService] ✅ Found area "${targetName}": bounds (${targetArea.x}, ${targetArea.y}) size ${targetArea.width}x${targetArea.height}, center at (${targetPosition.x}, ${targetPosition.y})`);
                                 }
@@ -6392,28 +6400,30 @@ ${toolsOffClosing()}`;
                                 break;
                             }
                             
-                            // Get person UUID from engaged users (use first person in conversation)
-                            // Since follow request goes to everyone in the space, we can use a placeholder
-                            // The actual follow request will be sent to the group
-                            const personUuid = 'group'; // Placeholder - follow goes to group anyway
-                            
+                            // The trip is for the person whose message asked for it
+                            const asker = playerId !== undefined ? botClient.getPlayerInfo(playerId) : undefined;
+                            if (playerId === undefined || !asker) {
+                                result = { error: 'The person asking is not on the map with you, so you cannot guide them' };
+                                break;
+                            }
+                            const arabic = /(?=\p{L})\p{Script=Arabic}/u.test(askerMessage ?? '');
+
                             // Call leadPersonToTarget
                             if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
                                 console.log(`[AIService] 🚀 Calling leadPersonToTarget: type=${targetType}, name=${targetName}, position=(${targetPosition.x}, ${targetPosition.y})`);
                             }
                             try {
-                                await botClient.leadPersonToTarget(personUuid, {
-                                    type: targetType,
-                                    name: targetName,
-                                    position: targetPosition,
-                                });
+                                await botClient.leadPersonToTarget(
+                                    { userId: playerId, arabic },
+                                    { type: targetType, name: placeName, position: targetPosition, userId: targetUserId }
+                                );
                                 
                                 if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
                                     console.log(`[AIService] ✅ leadPersonToTarget completed successfully`);
                                 }
                                 result = { 
                                     success: true, 
-                                    message: `Started navigating to ${targetName}` 
+                                    message: `Set off to ${placeName}` 
                                 };
                             } catch (leadError: any) {
                                 // If leadPersonToTarget throws, it means navigation failed
@@ -8052,7 +8062,7 @@ ${toolsOffClosing()}`;
                 return `navigate_to: Error - ${r.result.error}. Explain the issue simply (e.g., "I couldn't find a path there" or "I'm too close to that location"). Do NOT suggest alternatives, do NOT ask questions like "Would you like me to try another location?", just state the error simply.`;
             }
             if (r.result.success) {
-                return `navigate_to: Successfully started navigating. You are now leading people to the destination. The bot has started moving. If the user asks "why aren't you taking me" or "why aren't you moving", reassure them that you are leading them and they should follow. Do NOT say you can't take them - you already started leading. Respond naturally like "I'm leading you there now, just follow me!" or "Come on, follow me!" - don't mention tools or technical details.`;
+                return `navigate_to: ${r.result.message}, guiding the person who asked; they have been asked to follow you. You have NOT arrived yet: do not say you have, and do not say goodbye. If they stop or fall behind you wait for them, and after a while you go back without them; if you cannot find a way you will tell them. Do NOT say you can't take them. Reply with one short line like "Follow me!" - don't mention tools or technical details.`;
             }
         }
         if (isArtifactTool(r.name) && artifactsEnabled() && r.result) {

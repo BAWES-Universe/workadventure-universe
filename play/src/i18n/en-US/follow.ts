@@ -47,6 +47,19 @@ const follow: BaseTranslation = {
         stoppedLeading: "{leader} stopped leading",
         timedOut: "The follow request timed out",
     },
+    // Being taken somewhere: the bar.
+    guide: {
+        to: "To {place}",
+        with: "with {name}",
+        waiting: "{name} is waiting",
+        keepGoing: "Keep going",
+        arrived: "You're here",
+        left: "{name} left",
+        walkMeThere: "Walk me there",
+        cannotGetThere: "{name} can't get there",
+        placeGone: "{place} isn't here anymore",
+        close: "Close",
+    },
     menu: {
         cancel: "Cancel follow request",
         stopLeading: "Stop leading",

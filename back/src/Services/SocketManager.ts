@@ -1,5 +1,6 @@
 import crypto from "crypto";
 import type {
+    ServerToClientMessage,
     ZoneMessage,
     AskPositionMessage,
     BanUserMessage,
@@ -11,6 +12,8 @@ import type {
     FollowAbortMessage,
     FollowConfirmationMessage,
     FollowRequestMessage,
+    GuideAnswerMessage,
+    GuideTripMessage,
     ItemEventMessage,
     ItemStateMessage,
     JitsiJwtAnswer,
@@ -49,6 +52,7 @@ import type {
     AbortQueryMessage,
 } from "@workadventure/messages";
 import {
+    GuideTripState,
     AnswerMessage,
     RoomJoinedMessage,
     UserJoinedZoneMessage,
@@ -1256,10 +1260,12 @@ export class SocketManager {
     }
 
     handleFollowRequestMessage(room: GameRoom, user: User, message: FollowRequestMessage) {
-        // Everyone else in the bubble is asked at once. Remember who, so that cancelling (or the time running out)
-        // reaches the same people and a late answer is ignored.
-        user.startFollowRequest(user.group?.getUsers().filter((currentUser) => currentUser !== user) ?? []);
-        room.sendToOthersInGroupIncludingUser(user, {
+        // Everyone else in the bubble is asked at once, or only the people named. Remember who, so that cancelling
+        // (or the time running out) reaches the same people and a late answer is ignored.
+        const others = user.group?.getUsers().filter((currentUser) => currentUser !== user) ?? [];
+        const named = message.people?.length ? others.filter((other) => message.people.includes(other.id)) : undefined;
+        user.startFollowRequest(named ?? others);
+        const request: ServerToClientMessage = {
             message: {
                 $case: "followRequestMessage",
                 followRequestMessage: {
@@ -1267,7 +1273,41 @@ export class SocketManager {
                     leader: user.id,
                 },
             },
-        });
+        };
+        if (named) {
+            named.forEach((other) => other.socket.write(request));
+        } else {
+            room.sendToOthersInGroupIncludingUser(user, request);
+        }
+    }
+
+    /**
+     * How a trip is going, from the one guiding to the one guided. It reaches only someone in the sender's bubble, or
+     * someone this same trip already guides (they may have fallen behind).
+     */
+    handleGuideTripMessage(room: GameRoom, user: User, message: GuideTripMessage) {
+        const person = room.getUserById(message.person);
+        if (!person || person === user) {
+            return;
+        }
+        const sameTrip = user.guideTrip?.person === person.id && user.guideTrip.tripId === message.tripId;
+        const together = user.group !== undefined && person.group === user.group;
+        if (!sameTrip && !together) {
+            return;
+        }
+        const trip: GuideTripMessage = { ...message, guide: user.id, place: message.place.slice(0, 100) };
+        const underWay = message.state === GuideTripState.GUIDE_GOING || message.state === GuideTripState.GUIDE_WAITING;
+        user.guideTrip = underWay ? trip : undefined;
+        person.socket.write({ message: { $case: "guideTripMessage", guideTripMessage: trip } });
+    }
+
+    /** The guided person's answer. Only theirs counts, and only for the trip that is under way. */
+    handleGuideAnswerMessage(room: GameRoom, user: User, message: GuideAnswerMessage) {
+        const guide = room.getUserById(message.guide);
+        if (!guide || guide.guideTrip?.person !== user.id || guide.guideTrip.tripId !== message.tripId) {
+            return;
+        }
+        guide.socket.write({ message: { $case: "guideAnswerMessage", guideAnswerMessage: message } });
     }
 
     handleFollowConfirmationMessage(room: GameRoom, user: User, message: FollowConfirmationMessage) {
