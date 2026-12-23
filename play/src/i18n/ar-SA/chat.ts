@@ -663,6 +663,16 @@ const chat: DeepPartial<Translation["chat"]> = {
             loadFailed: "تعذّرت قراءة القائمة. حاول مرة أخرى.",
             retry: "حاول مرة أخرى",
         },
+        night: {
+            away: "أثناء غيابك",
+            save: "احفظ",
+            saved: "محفوظ",
+            open: "افتح",
+            overnight: "في الليل",
+            thinks: "يفكّر بعد الأيام التي تتحدثان فيها",
+            stop: "أوقف",
+            stopFailed: "تعذّر الإيقاف. حاول مرة أخرى.",
+        },
         // The card that asks before a paid start (the 17 Dec mock): a job of theirs is on record, so the new one waits for a tap or a typed yes
         newJobCard: {
             ask: "هل أبدأ \u00ab{title}\u00bb كمهمة جديدة؟",

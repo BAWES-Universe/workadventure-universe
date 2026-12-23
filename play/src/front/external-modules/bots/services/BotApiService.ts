@@ -2113,6 +2113,15 @@ export class BotApiService {
         return await this.brickWrite(`/api/me/shared-facts/${encodeURIComponent(factId)}`, { method: "DELETE" });
     }
 
+    /** One of the person's own Bricks at night (universe-ux #135): `{ on, notes, notesAt }`. */
+    async getOvernight(botId: string): Promise<unknown> {
+        return await this.brickWrite(`/api/me/overnight?botId=${encodeURIComponent(botId)}`, {});
+    }
+
+    async stopOvernight(botId: string): Promise<unknown> {
+        return await this.brickWrite(`/api/me/overnight?botId=${encodeURIComponent(botId)}`, { method: "DELETE" });
+    }
+
     /** A Brick's goals and tasks for its owner (game #2002): `{ items }`, each with the part of the page it sits in. */
     async getBrickItems(brickId: string): Promise<unknown> {
         return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/items`, {});

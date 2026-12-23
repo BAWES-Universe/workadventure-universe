@@ -104,6 +104,7 @@ vi.mock("../../../external-modules/bots/services/BotApiService", () => ({
         tapBrickItem: game.tapBrickItem,
         getMyMemory: () => Promise.resolve({ items: [] }),
         getSharedFacts: () => Promise.resolve({ facts: [], declined: [] }),
+        getOvernight: () => Promise.resolve({ on: false, notes: [], notesAt: null }),
         getBrickFiles: () => Promise.resolve({}),
         getMyUsage: game.getMyUsage,
         getMyApps: game.getMyApps,
