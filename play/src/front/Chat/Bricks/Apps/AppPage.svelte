@@ -238,11 +238,14 @@
     }
 
     function pageLine(one: PageUse): string {
-        const price = `${one.amount} ${one.currency}`;
+        // A page with items has no one price to name
+        const price = one.items ? "" : `${one.amount} ${one.currency}`;
         const opens = one.active && one.takesPayments;
         return [
             opens
-                ? text.pages.opens({ app: app?.name ?? "", amount: price })
+                ? one.items
+                    ? text.sales.sells({ count: one.items, app: app?.name ?? "" })
+                    : text.pages.opens({ app: app?.name ?? "", amount: price })
                 : one.active
                 ? text.pages.notTaking()
                 : text.pages.stopped(),

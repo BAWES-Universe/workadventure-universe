@@ -110,8 +110,24 @@ export type SharedArtifact = z.infer<typeof Shared>;
  * A page that takes payments, as the game's window may know it (game #2044): whether it does, the checkout the owner's amount
  * made, and where an order stands. Nothing of the key, the amount's terms or the service's own answer comes through.
  */
+/** What a page with items sells, as Orbit says it. */
+const PayMenu = z.object({
+    currency: z.string(),
+    exponent: z.number().int().min(0).max(4),
+    seller: z.string().nullable(),
+    items: z.array(
+        z.object({
+            id: z.string(),
+            name: z.string(),
+            amount: z.string(),
+            amountMinor: z.number().int().positive(),
+            soldOut: z.boolean(),
+        })
+    ),
+});
 const PayAnswer = z.object({
     enabled: z.boolean().optional(),
+    menu: PayMenu.optional(),
     orderId: z.string().nullable().optional(),
     checkoutUrl: z.string().nullable().optional(),
     app: z.string().optional(),
@@ -162,6 +178,8 @@ export interface ArtifactPayRequest {
     receiptCode?: string;
     /** With a start: the version the window has open (Orbit never charges terms set on a newer one on it) */
     shownVersion?: number;
+    /** With a start, on a page with items: what was picked and the total the buyer was shown */
+    basket?: { items: { id: string; qty: number }[]; total: number; note?: string; contact?: string };
     /** After paying: how the seller can reach the buyer, and a note with the order */
     reach?: { contact: string; note?: string };
 }

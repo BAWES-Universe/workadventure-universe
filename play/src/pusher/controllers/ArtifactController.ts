@@ -56,6 +56,19 @@ const PayBody = z
         receiptCode: z.string().max(200).optional(),
         /** With a start: the version the window has open. Orbit never charges terms set on a newer version on it. */
         shownVersion: z.number().int().min(1).max(1_000_000).optional(),
+        /** With a start, on a page with items: what the buyer picked and the total they were shown. Never a price. */
+        basket: z
+            .object({
+                items: z
+                    .array(z.object({ id: z.string().max(10), qty: z.number().int().min(1).max(999) }).strict())
+                    .min(1)
+                    .max(50),
+                total: z.number().int().positive(),
+                note: z.string().max(500).optional(),
+                contact: z.string().max(200).optional(),
+            })
+            .strict()
+            .optional(),
         /** A buyer who has paid tells the seller how to reach them. Only the page's owner is shown it. */
         reach: z
             .object({ contact: z.string().max(200), note: z.string().max(500).optional() })
@@ -76,6 +89,7 @@ export function parsePayBody(
     if ([request.start, request.order, request.check, request.restore, request.reach].filter(Boolean).length > 1)
         return null;
     if (request.check && !request.intentId) return null;
+    if (request.basket && !request.start) return null;
     if (request.intentId && !request.start && !request.check) return null;
     // The version on screen goes only with a start (it is what the start is checked against)
     if (request.shownVersion !== undefined && !request.start) return null;

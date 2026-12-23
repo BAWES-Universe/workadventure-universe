@@ -1699,6 +1699,14 @@ export class BotApiService {
         });
     }
 
+    /** The seller marks an item of a page sold out, or back on sale. */
+    async markItemSoldOut(jobId: string, itemId: string, soldOut: boolean): Promise<unknown> {
+        return await this.appsCall(
+            `/api/me/apps/pages/${encodeURIComponent(jobId)}/items/${encodeURIComponent(itemId)}`,
+            { method: "PATCH", body: JSON.stringify({ soldOut }) }
+        );
+    }
+
     /** What the safe form for a key shows (game #2044): the service, where the key will be sent, and what is checked. Only for the person it was opened for. */
     async getKeyForm(formId: string): Promise<unknown> {
         return await this.appsCall(`/api/me/apps/key-forms/${encodeURIComponent(formId)}`);

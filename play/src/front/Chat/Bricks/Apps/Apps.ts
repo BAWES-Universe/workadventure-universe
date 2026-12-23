@@ -227,6 +227,8 @@ export interface PageUse {
     /** Paid since the start of the person's day: real payments, and test ones apart */
     paidToday: number;
     testPaidToday: number;
+    /** How many items a page with items sells; absent for a page with one price */
+    items?: number;
 }
 
 /** `/api/me/apps/pages`. Undefined when it is not that. */
@@ -250,6 +252,7 @@ export function parsePageUses(value: unknown): PageUse[] | undefined {
             waitsForPublish: item.waitsForPublish === true,
             paidToday: count(item.paidSince) ?? 0,
             testPaidToday: count(item.testPaidSince) ?? 0,
+            ...(Array.isArray(item.items) && item.items.length > 0 ? { items: item.items.length } : {}),
         };
     });
 }
@@ -266,6 +269,15 @@ export interface Sale {
     /** What the buyer chose to tell the seller */
     note: string | null;
     contact: string | null;
+    /** What was bought, from a page with items */
+    lines?: { name: string; qty: number }[];
+}
+
+export interface SaleItem {
+    id: string;
+    name: string;
+    amount: string;
+    soldOut: boolean;
 }
 
 export interface SalesList {
@@ -282,6 +294,9 @@ export interface PageSales {
     /** Payments made with a test key, always apart: no money moved */
     test: SalesList;
     refundsReported: boolean;
+    currency: string;
+    /** What the page sells, when it sells items */
+    items: SaleItem[];
 }
 
 function parseSalesList(value: unknown): SalesList | undefined {
@@ -294,6 +309,12 @@ function parseSalesList(value: unknown): SalesList | undefined {
         const currency = text(item.currency);
         const at = text(item.at);
         if (!id || !state || !SALE_STATES.includes(state) || !amount || !currency || !at) return undefined;
+        const lines = list(item.lines, (line) => {
+            if (!isRaw(line)) return undefined;
+            const name = text(line.name);
+            const qty = count(line.qty);
+            return name && qty ? { name, qty } : undefined;
+        });
         return {
             id,
             state: state as SaleState,
@@ -302,6 +323,7 @@ function parseSalesList(value: unknown): SalesList | undefined {
             at,
             note: text(item.note) ?? null,
             contact: text(item.contact) ?? null,
+            ...(lines ? { lines } : {}),
         };
     });
     return orders ? { orders, next: text(value.next) ?? null } : undefined;
@@ -320,6 +342,15 @@ export function parsePageSales(value: unknown): PageSales | undefined {
         live,
         test,
         refundsReported: value.refundsReported === true,
+        currency: text(value.page.currency) ?? "",
+        items:
+            list(value.page.items, (item): SaleItem | undefined => {
+                if (!isRaw(item)) return undefined;
+                const id = text(item.id);
+                const name = text(item.name);
+                const amount = text(item.amount);
+                return id && name && amount ? { id, name, amount, soldOut: item.soldOut === true } : undefined;
+            }) ?? [],
     };
 }
 

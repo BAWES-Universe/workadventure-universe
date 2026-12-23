@@ -2870,3 +2870,118 @@ describe("buying, checking and getting a purchase back, in the game's window (th
         payments.destroy();
     });
 });
+
+describe("a page with items, in the game's window", () => {
+    beforeEach(() => {
+        vi.useFakeTimers();
+        vi.clearAllMocks();
+    });
+    afterEach(() => {
+        vi.useRealTimers();
+    });
+
+    const menu = {
+        currency: "KWD",
+        exponent: 3,
+        seller: "Dana",
+        items: [
+            { id: "i1", name: "Cedar", amount: "3.000", amountMinor: 3000, soldOut: false },
+            { id: "i2", name: "Sea salt", amount: "4.500", amountMinor: 4500, soldOut: false },
+        ],
+    };
+    const make = (start: () => Promise<ArtifactPay>) => {
+        const pay = vi.fn((_id: string, _chat: unknown, request: { start?: boolean }) =>
+            request.start ? start() : Promise.resolve({ enabled: true, menu } as ArtifactPay)
+        );
+        const payments = pagePayments({
+            artifactId: "a1",
+            chat: () => undefined,
+            frame: () => frameWindow,
+            loaded: () => true,
+            pay: pay as never,
+            storage: memoryStorage(),
+            randomId: counting(),
+        });
+        const say = async (data: Record<string, unknown>) => {
+            ask(payments, frameWindow, { universe: "use-app", app: "examplepay", session: "s1", ...data });
+            await flush();
+        };
+        const starts = () => pay.mock.calls.filter((call) => call[2].start);
+        return { payments, say, starts };
+    };
+    const last = () => toldAll().at(-1);
+
+    it("tells the page what it sells, with prices and what is sold out, and starts nothing", async () => {
+        const { say, starts } = make(() => Promise.resolve({}));
+        await say({ request: "m1", menu: true });
+        expect(last()).toEqual({
+            universe: "app-result",
+            status: "menu",
+            request: "m1",
+            session: "s1",
+            currency: "KWD",
+            items: [
+                { id: "i1", name: "Cedar", price: "3.000", soldOut: false },
+                { id: "i2", name: "Sea salt", price: "4.500", soldOut: false },
+            ],
+        });
+        expect(starts()).toHaveLength(0);
+    });
+
+    it("shows the order first, and starts only on Continue to pay with the total the buyer saw", async () => {
+        const { payments, say, starts } = make(() =>
+            Promise.resolve({ orderId: "o1", checkoutUrl: "https://checkout.examplepay.com/c1", app: "Example" })
+        );
+        await say({
+            request: "r1",
+            items: [
+                { id: "i1", qty: 1 },
+                { id: "i2", qty: 2 },
+            ],
+        });
+        expect(get(payments.line).basket?.picked).toHaveLength(2);
+        expect(starts()).toHaveLength(0);
+        payments.confirmBasket(" Reception ", "");
+        await flush();
+        expect(starts()[0][2]).toMatchObject({
+            basket: {
+                items: [
+                    { id: "i1", qty: 1 },
+                    { id: "i2", qty: 2 },
+                ],
+                total: 12000,
+                note: "Reception",
+            },
+        });
+        expect(last()).toMatchObject({ status: "started", request: "r1" });
+        expect(get(payments.line).basket).toBeFalsy();
+        payments.destroy();
+    });
+
+    it("tells the page cancelled when the buyer goes back, and makes nothing", async () => {
+        const { payments, say, starts } = make(() => Promise.resolve({}));
+        await say({ request: "r1", items: [{ id: "i1", qty: 1 }] });
+        payments.cancelBasket();
+        expect(last()).toMatchObject({ status: "cancelled", request: "r1" });
+        expect(get(payments.line).basket).toBeFalsy();
+        expect(starts()).toHaveLength(0);
+    });
+
+    it.each([[[{ id: "i9", qty: 1 }]], [[{ id: "i1", qty: 0 }]], [[{ id: "i1", qty: 1.5 }]], ["all"]])(
+        "never opens an order for %j",
+        async (items) => {
+            const { payments, say } = make(() => Promise.resolve({}));
+            await say({ request: "r1", items });
+            expect(get(payments.line).basket).toBeFalsy();
+            expect(last()).toMatchObject({ status: "unavailable" });
+        }
+    );
+
+    it("shows the order again when a price changed meanwhile", async () => {
+        const { payments, say } = make(() => Promise.reject(new ArtifactRequestError(409, "price_changed")));
+        await say({ request: "r1", items: [{ id: "i1", qty: 1 }] });
+        payments.confirmBasket("", "");
+        await flush();
+        expect(get(payments.line).basket?.problem).toBe("price_changed");
+    });
+});

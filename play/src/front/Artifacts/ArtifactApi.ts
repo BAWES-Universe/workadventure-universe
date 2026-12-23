@@ -226,8 +226,20 @@ export function fetchArtifactCode(
 }
 
 /** The payment side of a page that takes payments (game #2044): nothing but what the page's window may know. */
+/** What a page with items sells. The page may show it and can change none of it. */
+export interface PayMenu {
+    currency: string;
+    /** How many decimals the currency has */
+    exponent: number;
+    /** The seller's name, when they have one */
+    seller: string | null;
+    items: { id: string; name: string; amount: string; amountMinor: number; soldOut: boolean }[];
+}
+
 export interface ArtifactPay {
     enabled?: boolean;
+    /** Only for a page with items */
+    menu?: PayMenu;
     orderId?: string | null;
     /** Where the buyer pays; only an https address is ever opened */
     checkoutUrl?: string | null;
@@ -277,6 +289,8 @@ export interface ArtifactPayRequest {
     /** What a guest's window keeps for them (Orbit stores only its hash), and the code of a receipt link they opened */
     recoveryCode?: string;
     receiptCode?: string;
+    /** With a start, on a page with items: what was picked and the total the buyer was shown (Orbit adds it up itself) */
+    basket?: { items: { id: string; qty: number }[]; total: number; note?: string; contact?: string };
     /** After paying: how the seller can reach the buyer, and a note with the order. Only the seller is shown it. */
     reach?: { contact: string; note?: string };
 }

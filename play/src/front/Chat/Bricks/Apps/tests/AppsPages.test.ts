@@ -50,6 +50,7 @@ const game = vi.hoisted(() => ({
     getPageSales: vi.fn<(jobId: string, before?: unknown) => Promise<unknown>>(),
     checkPageRefunds: vi.fn<(jobId: string) => Promise<unknown>>(),
     markSale: vi.fn<(orderId: string, sent: boolean) => Promise<unknown>>(),
+    markItemSoldOut: vi.fn<(jobId: string, itemId: string, soldOut: boolean) => Promise<unknown>>(),
     warn: vi.fn<(message: string) => void>(),
     appLogoUrl: vi.fn<(path: string) => string | null>(),
 }));
@@ -100,6 +101,7 @@ vi.mock("../../../../external-modules/bots/services/BotApiService", () => ({
         getPageSales: game.getPageSales,
         checkPageRefunds: game.checkPageRefunds,
         markSale: game.markSale,
+        markItemSoldOut: game.markItemSoldOut,
     },
 }));
 // A Brick wearing a WOKA is drawn by the game's picture loader, which has nothing to do with these pages
@@ -1158,6 +1160,40 @@ describe("the Apps pages (#2001)", () => {
             expect(words(allById("sale")[0])).toContain("Sent");
             await click("saleUndoSent", 0);
             expect(game.markSale).toHaveBeenLastCalledWith("o1", false);
+        });
+
+        it("heads a shop's orders with what was bought, and marks an item sold out", async () => {
+            game.getPageSales.mockResolvedValue(
+                salesView({
+                    page: {
+                        title: "Dana's candles",
+                        status: "active",
+                        takesPayments: true,
+                        currency: "KWD",
+                        items: [{ id: "i1", name: "Cedar", amount: "3.000", soldOut: false }],
+                    },
+                    live: {
+                        orders: [
+                            sale({
+                                lines: [
+                                    { name: "Cedar", qty: 1 },
+                                    { name: "Sea salt", qty: 2 },
+                                ],
+                            }),
+                        ],
+                        next: null,
+                    },
+                    refundsReported: false,
+                })
+            );
+            game.markItemSoldOut.mockResolvedValue({});
+            await open();
+            await click("appRowGo", 0);
+            await settle();
+            expect(words(byId("saleLines")).replace(/[\u2068\u2069]/g, "")).toBe("1 Cedar, 2 Sea salt");
+            expect(words(byId("salesItem"))).toBe("Cedar 3.000 KWD Mark sold out");
+            await click("salesItemSoldOut", 0);
+            expect(game.markItemSoldOut).toHaveBeenCalledWith("job-cookie", "i1", true);
         });
 
         it("says when the payment service tells nothing about refunds, and asks it nothing", async () => {

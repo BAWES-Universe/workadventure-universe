@@ -81,6 +81,12 @@
     }
 
     const stop = () => change(() => botApiService.stopAppPage(jobId));
+    const soldOut = (itemId: string, value: boolean) =>
+        change(() => botApiService.markItemSoldOut(jobId, itemId, value));
+
+    /** "1 Cedar, 2 Sea salt" */
+    const linesOf = (sale: Sale): string =>
+        (sale.lines ?? []).map((line) => `${line.qty} \u2068${line.name}\u2069`).join(", ");
 
     /** Adds the orders before the oldest shown, to the real or the test list */
     async function earlier(kind: "live" | "test") {
@@ -185,8 +191,13 @@
                 <div class="sl-card" data-testid="sale" data-kind={group.kind}>
                     <div class="sl-top">
                         <div class="sl-tx">
-                            <span class="sl-t"><bdi>{sale.amount} {sale.currency}</bdi></span>
-                            <span class="sl-m">{whenOf(sale.at)}</span>
+                            {#if sale.lines}
+                                <span class="sl-t" data-testid="saleLines">{linesOf(sale)}</span>
+                                <span class="sl-m">{whenOf(sale.at)} · <bdi>{sale.amount} {sale.currency}</bdi></span>
+                            {:else}
+                                <span class="sl-t"><bdi>{sale.amount} {sale.currency}</bdi></span>
+                                <span class="sl-m">{whenOf(sale.at)}</span>
+                            {/if}
                         </div>
                         <span class="sl-pill {sale.state}" data-testid="saleState">{stateWord(sale.state)}</span>
                     </div>
@@ -225,6 +236,29 @@
                 </div>
             {/if}
         {/each}
+
+        {#if sales.items.length > 0}
+            <AppSection title={words.items()} testId="salesItems" />
+            {#each sales.items as item (item.id)}
+                <div class="sl-card sl-page" data-testid="salesItem">
+                    <div class="sl-tx">
+                        <span class="sl-t" dir="auto">{item.name}</span>
+                        <span class="sl-m"
+                            ><bdi>{item.amount} {sales.currency}</bdi>{item.soldOut
+                                ? ` · ${words.soldOut()}`
+                                : ""}</span
+                        >
+                    </div>
+                    <PageButton
+                        tall
+                        disabled={busy}
+                        testId="salesItemSoldOut"
+                        on:click={() => void soldOut(item.id, !item.soldOut)}
+                        >{item.soldOut ? words.backOnSale() : words.markSoldOut()}</PageButton
+                    >
+                </div>
+            {/each}
+        {/if}
 
         <p class="sl-foot" data-testid="salesFoot">
             {words.footer()}
