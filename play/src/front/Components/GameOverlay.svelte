@@ -18,6 +18,7 @@
     import ChatSidebar from "../Chat/ChatSidebar.svelte";
     import { isBanScreen } from "../Connection/BanApi";
     import { softReconnect, softReconnectGeneration } from "../Connection/SoftReconnect";
+    import DockPreview from "./MovablePanel/DockPreview.svelte";
     import LoginScene from "./Login/LoginScene.svelte";
     import MainLayout from "./MainLayout.svelte";
     import SelectCompanionScene from "./SelectCompanion/SelectCompanionScene.svelte";
@@ -97,6 +98,7 @@
         {/if}
         {#key $forceRefreshChatStore}
             <ChatSidebar />
+            <DockPreview />
             {#if $gameSceneIsLoadedStore}
                 {#if $broadcastPanelOpenStore}
                     <BroadcastPanel />

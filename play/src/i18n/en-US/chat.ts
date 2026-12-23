@@ -51,6 +51,11 @@ const chat: BaseTranslation = {
     search: "Search",
     closeSearch: "Close search",
     closeChat: "Close chat",
+    panel: {
+        chat: "Chat",
+        move: "Move {title}: arrow keys move it, Shift and arrows resize it, Home puts it back",
+        reset: "Put {title} back",
+    },
     sheetHandle: "Chat height: drag to resize, or drag down to close",
     connecting: "Connecting to server ...",
     waitingInit: "Waiting for server initialization ...",

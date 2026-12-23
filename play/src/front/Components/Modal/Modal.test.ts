@@ -7,6 +7,7 @@ import {
     modalIframeWindowStore,
     modalVisibilityStore,
 } from "../../Stores/ModalStore";
+import { orbitPlaceStore } from "../MovablePanel/PanelPlaceStore";
 import Modal from "./Modal.svelte";
 
 vi.mock("../../Api/IframeListener", () => ({
@@ -16,6 +17,11 @@ vi.mock("../../Api/IframeListener", () => ({
         sendModalCloseTriggered: vi.fn(),
     },
 }));
+
+// Where the panel was left is kept by LocalUserStore, which reads the game's settings from the page.
+vi.hoisted(() => {
+    (window as unknown as { env: Record<string, unknown> }).env = {};
+});
 
 const { reposition } = vi.hoisted(() => ({ reposition: vi.fn() }));
 
@@ -85,6 +91,7 @@ describe("Orbit's live modal frame", () => {
         gameSize.set({ width: 1440, height: 900 });
         windowInFront.set(false);
         modalVisibilityStore.set(false);
+        orbitPlaceStore.set(null);
         vi.unstubAllGlobals();
     });
 
@@ -183,5 +190,101 @@ describe("Orbit's live modal frame", () => {
         window.dispatchEvent(used);
 
         expect(get(modalVisibilityStore)).toBe(true);
+    });
+
+    describe("on a computer", () => {
+        beforeEach(() => {
+            vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.includes("pointer: fine") }));
+        });
+
+        const panel = () => target.querySelector<HTMLElement>(".menu-container")!;
+
+        const box = (x: number, y: number, width: number, height: number) => ({ x, y, width, height } as DOMRect);
+
+        /** A mouse event under a pointer's name: jsdom has no pointer events. */
+        const pointer = (type: string, x: number, y: number) =>
+            new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0 });
+
+        it("has a top bar with its buttons, and is where it always was until moved", async () => {
+            modal = new Modal({ target });
+            await tick();
+
+            expect(target.querySelector('[data-testid="panelBar"]')).not.toBeNull();
+            expect(target.querySelector('[data-testid="panelReset"]')).toBeNull();
+            expect(target.querySelector(".modal-bar-tools")).not.toBeNull();
+            expect(panel().getAttribute("style")).toBeFalsy();
+        });
+
+        it("is dragged and put back without its page being loaded again", async () => {
+            modal = new Modal({ target });
+            await tick();
+            const iframe = target.querySelector("iframe")!;
+            panel().getBoundingClientRect = () => box(600, 96, 400, 600);
+
+            target.querySelector('[data-testid="panelBar"]')!.dispatchEvent(pointer("pointerdown", 700, 110));
+            window.dispatchEvent(pointer("pointermove", 500, 150));
+            window.dispatchEvent(pointer("pointerup", 500, 150));
+            await tick();
+            await tick();
+
+            expect(get(orbitPlaceStore)).toMatchObject({ docked: null, x: 400, width: 400 });
+            expect(panel().getAttribute("style")).toContain("left: max(16px, min(400px");
+            expect(panel().classList.contains("screen-blocker")).toBe(true);
+            expect(document.body.classList.contains("panel-dragging")).toBe(false);
+            expect(reposition).toHaveBeenCalled();
+            expect(target.querySelector("iframe") === iframe).toBe(true);
+
+            target.querySelector<HTMLButtonElement>('[data-testid="panelReset"]')!.click();
+            await tick();
+            await tick();
+
+            expect(get(orbitPlaceStore)).toBeNull();
+            expect(panel().getAttribute("style")).toBeFalsy();
+            expect(target.querySelector("iframe") === iframe).toBe(true);
+        });
+
+        it("locks to the side it is pushed against", async () => {
+            modal = new Modal({ target });
+            await tick();
+            panel().getBoundingClientRect = () => box(600, 96, 400, 600);
+
+            target.querySelector('[data-testid="panelBar"]')!.dispatchEvent(pointer("pointerdown", 700, 110));
+            window.dispatchEvent(pointer("pointermove", 20, 110));
+            window.dispatchEvent(pointer("pointerup", 20, 110));
+            await tick();
+
+            expect(get(orbitPlaceStore)).toMatchObject({ docked: "left", width: 400 });
+            expect(panel().getAttribute("style")).toContain("left: 16px; right: auto;");
+        });
+
+        it("moves with the arrow keys, which do not reach the game, and goes back with Home", async () => {
+            modal = new Modal({ target });
+            await tick();
+            panel().getBoundingClientRect = () => box(500, 200, 400, 400);
+            const grip = target.querySelector('[data-testid="panelGrip"]')!;
+            const heardByGame = vi.fn();
+            window.addEventListener("keydown", heardByGame);
+
+            const left = new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true, cancelable: true });
+            grip.dispatchEvent(left);
+            await tick();
+            expect(get(orbitPlaceStore)).toMatchObject({ docked: null, x: 476, y: 200 });
+            expect(left.defaultPrevented).toBe(true);
+
+            grip.dispatchEvent(new KeyboardEvent("keydown", { key: "Home", bubbles: true, cancelable: true }));
+            await tick();
+            expect(get(orbitPlaceStore)).toBeNull();
+            expect(heardByGame).not.toHaveBeenCalled();
+            window.removeEventListener("keydown", heardByGame);
+        });
+
+        it("leaves a window a map script opened as it was", async () => {
+            modalIframeStore.update((current) => ({ ...current!, title: "A map's page" }));
+            modal = new Modal({ target });
+            await tick();
+
+            expect(target.querySelector('[data-testid="panelBar"]')).toBeNull();
+            expect(target.querySelector(".modal-tools")).not.toBeNull();
+        });
     });
 });

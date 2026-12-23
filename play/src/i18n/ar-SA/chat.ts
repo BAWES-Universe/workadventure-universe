@@ -46,6 +46,12 @@ const chat: DeepPartial<Translation["chat"]> = {
     accept: "قبول",
     decline: "رفض",
     join: "انضمام",
+    closeChat: "إغلاق الدردشة",
+    panel: {
+        chat: "الدردشة",
+        move: "حرّك {title}: مفاتيح الأسهم للتحريك، ومع Shift لتغيير الحجم، وHome لإعادتها",
+        reset: "أعد {title} إلى مكانها",
+    },
     connecting: "جار الاتصال بالخادم ...",
     waitingInit: "في انتظار تهيئة الخادم ...",
     waitingData: "في انتظار بيانات المستخدم ...",

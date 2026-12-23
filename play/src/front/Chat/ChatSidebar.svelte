@@ -16,6 +16,9 @@
         sheetFrameStyle,
     } from "../Components/Sheet/BottomSheet";
     import { openHereSheetUpStore } from "../Stores/OpenHereSheetStore";
+    import PanelChrome from "../Components/MovablePanel/PanelChrome.svelte";
+    import { chatPlaceStore, movablePanelsStore } from "../Components/MovablePanel/PanelPlaceStore";
+    import { placeStyle, type PanelPlace, type PanelSide } from "../Components/MovablePanel/panelGeometry";
     import { chatFloatInsetStore, chatSidebarWidthStore, chatCarriesItsCloseStore } from "./ChatSidebarWidthStore";
     import Chat from "./Components/Chat.svelte";
     import { selectedRoomStore } from "./Stores/SelectRoomStore";
@@ -174,6 +177,31 @@
     const isChatBarInFullScreen = () => {
         return sideBarWidth === document.documentElement.clientWidth;
     };
+
+    // ---- On a computer the chat can be moved and resized (Components/MovablePanel) ----
+
+    const homeSide: PanelSide = isRTL ? "right" : "left";
+    // What a drag is showing, before it is let go.
+    let preview: { place: PanelPlace; width: number } | undefined;
+    $: movable = $movablePanelsStore;
+    $: place = movable ? preview?.place ?? $chatPlaceStore : null;
+    $: shownWidth = preview?.width ?? sideBarWidth;
+    $: shownSide = place ? place.docked : homeSide;
+    $: flyFrom = shownSide === null ? 0 : (shownSide === "right" ? 1 : -1) * (shownWidth + $chatFloatInsetStore);
+
+    async function keepPlace(next: PanelPlace | null, width: number) {
+        preview = undefined;
+        // Locked back to its own side, it is where it always was.
+        chatPlaceStore.set(next?.docked === homeSide ? null : next);
+        sideBarWidth = width;
+        chatSidebarWidthStore.set(width);
+        await tick();
+        reposition();
+    }
+
+    function putBack() {
+        keepPlace(null, INITIAL_SIDEBAR_WIDTH).catch((e) => console.error(e));
+    }
 
     // ---- Phones held upright: the chat is a sheet from the bottom (ChatSheetStore.ts) ----
 
@@ -382,16 +410,41 @@
         on:pointerdown|capture={() => windowInFrontStore.set("chat")}
         id="chat"
         data-testid="chat"
-        transition:fly={{
-            duration: 200,
-            x: isRTL ? sideBarWidth + $chatFloatInsetStore : -(sideBarWidth + $chatFloatInsetStore),
-        }}
+        transition:fly={{ duration: 200, x: flyFrom }}
         on:introend={() => reposition()}
         on:outroend={() => reposition()}
-        style="width: {sideBarWidth}px; max-width: {sideBarWidth}px;"
-        class=" chatWindow !min-w-[150px] max-sm:!min-w-[150px] u-surface-flat p-0 screen-blocker ph-mask ph-sensitive"
+        style={place ? placeStyle(place, shownWidth) : `width: ${shownWidth}px; max-width: ${shownWidth}px;`}
+        class=" chatWindow !min-w-[150px] max-sm:!min-w-[150px] u-surface-flat p-0 screen-blocker ph-mask ph-sensitive {movable
+            ? 'flex flex-col'
+            : ''}"
     >
-        {#if $chatCarriesItsCloseStore && isInSpecificDiscussion}
+        {#if movable}
+            <PanelChrome
+                panel={container}
+                title={$LL.chat.panel.chat()}
+                {place}
+                {homeSide}
+                limits={{ minWidth: 200, minHeight: 320 }}
+                moved={$chatPlaceStore !== null || sideBarWidth !== INITIAL_SIDEBAR_WIDTH}
+                on:preview={(event) => (preview = event.detail)}
+                on:place={(event) => {
+                    keepPlace(event.detail.place, event.detail.width).catch((e) => console.error(e));
+                }}
+                on:cancel={() => (preview = undefined)}
+                on:reset={putBack}
+                on:edgedblclick={toggleFullWidth}
+            >
+                <button
+                    class="u-close"
+                    data-testid="panelCloseChat"
+                    aria-label={$LL.chat.closeChat()}
+                    title={$LL.chat.closeChat()}
+                    on:click={closeChat}
+                >
+                    <IconX font-size="18" />
+                </button>
+            </PanelChrome>
+        {:else if $chatCarriesItsCloseStore && isInSpecificDiscussion}
             <!-- The same plain close as the one beside the Chats and People tabs, in the same place. -->
             <!-- Below 1024px the side chat starts its content under the installed app's see-through status bar (chat.scss,
                  #969), so this close does too; the floating chat from 1024px is already held off the top. -->
@@ -408,16 +461,21 @@
             </div>
         {/if}
 
-        <Chat {sideBarWidth} />
-        <!-- svelte-ignore a11y-no-static-element-interactions -->
-        <div
-            class="!absolute !end-1 !top-0 !bottom-0 !m-auto !w-1 !h-32 !bg-white !rounded !cursor-col-resize user-select-none"
-            id="resize-bar"
-            class:resizing
-            on:mousedown={handleMousedown}
-            on:dblclick={handleDbClick}
-            on:touchstart={handleTouchStart}
-        />
+        <div class={movable ? "relative flex-1 min-h-0" : "h-full"}>
+            <Chat sideBarWidth={shownWidth} />
+        </div>
+        <!-- On a computer the panel's own edges do this (PanelChrome). -->
+        {#if !movable}
+            <!-- svelte-ignore a11y-no-static-element-interactions -->
+            <div
+                class="!absolute !end-1 !top-0 !bottom-0 !m-auto !w-1 !h-32 !bg-white !rounded !cursor-col-resize user-select-none"
+                id="resize-bar"
+                class:resizing
+                on:mousedown={handleMousedown}
+                on:dblclick={handleDbClick}
+                on:touchstart={handleTouchStart}
+            />
+        {/if}
     </section>
 {/if}
 

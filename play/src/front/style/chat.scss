@@ -286,6 +286,11 @@
 // While the chat's edge is dragged, pages in windows (Orbit, room websites) let the mouse through, so the drag goes on
 // over them instead of stopping at their edge. Important: the game's own rule (#game iframe, style.scss) lets them
 // take the mouse otherwise.
-body.chat-resizing iframe {
+body.chat-resizing iframe,
+body.panel-dragging iframe {
   pointer-events: none !important;
+}
+// Dragging the chat or Orbit must not select the text it passes over.
+body.panel-dragging {
+  user-select: none;
 }

@@ -10,6 +10,7 @@ import { INITIAL_SIDEBAR_WIDTH } from "../Stores/ChatStore";
 import { isAndroid, isIOS } from "../WebRtc/DeviceUtils";
 import type { InstallCardRecord } from "../Install/InstallApp";
 import type { VoiceChoice } from "../Chat/Bots/VoiceMode";
+import { PanelPlaceSchema, type PanelPlace } from "../Components/MovablePanel/panelGeometry";
 import { DEFAULT_VOICE_CHOICE, VOICE_CHOICES } from "../Chat/Bots/VoiceMode";
 import type { LocalUser } from "./LocalUser";
 import { areCharacterTexturesValid, isUserNameValid } from "./LocalUserUtils";
@@ -72,6 +73,8 @@ const volumeProximityDiscussion = "volumeProximityDiscussion";
 const foldersOpened = "foldersOpened";
 const cameraContainerHeightKey = "cameraContainerHeight";
 const chatSideBarWidthKey = "chatSideBarWidth";
+/** Followed by the panel's name: where the chat and Orbit were last left on a computer. */
+const panelPlaceKey = "panelPlace.";
 const mapEditorSideBarWidthKey = "mapEditorSideBarWidthKey";
 const lookAroundHintSeenKey = "lookAroundHintSeen";
 const editHintSeenKey = "editHintSeen";
@@ -1186,6 +1189,22 @@ class LocalUserStore {
 
     setChatSideBarWidth(width: number): void {
         localStorage.setItem(chatSideBarWidthKey, width.toString());
+    }
+
+    setPanelPlace(panel: string, place: PanelPlace | null): void {
+        if (place === null) localStorage.removeItem(panelPlaceKey + panel);
+        else localStorage.setItem(panelPlaceKey + panel, JSON.stringify(place));
+    }
+
+    getPanelPlace(panel: string): PanelPlace | null {
+        const value = localStorage.getItem(panelPlaceKey + panel);
+        if (!value) return null;
+        try {
+            const parsed = PanelPlaceSchema.safeParse(JSON.parse(value));
+            return parsed.success ? parsed.data : null;
+        } catch {
+            return null;
+        }
     }
 
     getChatSideBarWidth(): number {

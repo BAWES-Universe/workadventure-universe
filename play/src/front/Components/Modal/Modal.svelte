@@ -1,7 +1,7 @@
 <script lang="ts">
     import { blur } from "svelte/transition";
 
-    import { onDestroy, onMount } from "svelte";
+    import { onDestroy, onMount, tick } from "svelte";
     import { get } from "svelte/store";
     import { iframeListener } from "../../Api/IframeListener";
     import {
@@ -16,6 +16,9 @@
     import { DESKTOP_LAYOUT_MIN_WIDTH } from "../../Stores/BarInViewStore";
     import { windowInFrontStore } from "../../Stores/WindowInFrontStore";
     import { sideWindowInFrontStore } from "../../Stores/SideWindowInFrontStore";
+    import PanelChrome from "../MovablePanel/PanelChrome.svelte";
+    import { movablePanelsStore, orbitPlaceStore } from "../MovablePanel/PanelPlaceStore";
+    import { ORBIT_HOME_WIDTH_SHARE, placeStyle, type PanelPlace, type PanelSide } from "../MovablePanel/panelGeometry";
     import { IconX, IconArrowsMaximize, IconArrowsMinimize } from "@wa-icons";
 
     /** The device asks for less motion: the panel appears and goes at once, without the blur. */
@@ -77,6 +80,29 @@
         reposition();
     }
 
+    // On a computer Orbit can be moved and resized (Components/MovablePanel). Its frame is never moved in the page:
+    // only the box around it changes, so Orbit does not reload. Pages that map scripts open keep their places.
+    $: movable =
+        $movablePanelsStore &&
+        !isFullScreened &&
+        shown?.title === "Orbit" &&
+        (shown.position === "right" || shown.position === "left");
+    $: homeSide = (shown?.position === "left" ? "left" : "right") as PanelSide;
+    // What a drag is showing, before it is let go.
+    let preview: { place: PanelPlace; width: number } | undefined;
+    $: place = movable ? preview?.place ?? $orbitPlaceStore : null;
+    $: placedStyle = place ? placeStyle(place, preview?.width ?? place.width) : undefined;
+
+    async function keepPlace(next: PanelPlace | null) {
+        preview = undefined;
+        const gameWidth = document.getElementById("game")?.clientWidth || window.innerWidth;
+        const asItCame =
+            next?.docked === homeSide && Math.abs((next.width ?? 0) - gameWidth * ORBIT_HOME_WIDTH_SHARE) < 2;
+        orbitPlaceStore.set(asItCame ? null : next);
+        await tick();
+        reposition();
+    }
+
     onMount(() => {
         resizeObserver.observe(mainModal);
         modalIframeWindowStore.set(modalIframe.contentWindow);
@@ -131,7 +157,10 @@
 <div
     class="menu-container fixed h-dvh w-dvw z-[2000] pointer-events-auto top-0 transition-all motion-reduce:transition-none {shouldForceMobileFullScreen
         ? 'mobile'
-        : shown?.position} {isFullScreened ? 'fullscreened' : ''} {takesSide ? 'screen-blocker' : ''}"
+        : shown?.position} {isFullScreened ? 'fullscreened' : ''} {takesSide ? 'screen-blocker' : ''} {movable
+        ? 'movable'
+        : ''} {preview ? '!transition-none' : ''}"
+    style={placedStyle}
     bind:this={mainModal}
     on:transitionend|self={reposition}
     on:pointerdown|capture={() => {
@@ -140,28 +169,48 @@
     }}
 >
     <div
-        class="modal-panel w-full h-full bg-contrast/80 backdrop-blur rounded"
+        class="modal-panel w-full h-full bg-contrast/80 backdrop-blur rounded {movable ? 'relative flex flex-col' : ''}"
         transition:blur={{ amount: 10, duration: prefersReducedMotion() ? 0 : 250 }}
     >
+        {#if movable}
+            <PanelChrome
+                panel={mainModal}
+                title={shown?.title ?? ""}
+                {place}
+                {homeSide}
+                limits={{ minWidth: 320, minHeight: 320 }}
+                moved={$orbitPlaceStore !== null}
+                reservedEnd={80}
+                on:preview={(event) => (preview = event.detail)}
+                on:place={(event) => {
+                    keepPlace(event.detail.place).catch((e) => console.error(e));
+                }}
+                on:cancel={() => (preview = undefined)}
+                on:reset={() => {
+                    keepPlace(null).catch((e) => console.error(e));
+                }}
+            />
+        {/if}
+        <!-- Beside the panel, or in its top bar where it can be moved. -->
         <div
-            class={`modal-tools flex justify-center items-center content-center u-surface p-2 gap-2 rounded-full absolute z-50
-                ${
-                    isFullScreened || shouldForceMobileFullScreen
-                        ? "top-[calc(16px+env(safe-area-inset-top))] right-4"
-                        : `${
-                              shown?.position == "center" || shown?.position == "left"
-                                  ? "flex-col top-0 -right-20"
-                                  : "flex-col top-0 -left-20"
-                          }`
-                }
-            `}
+            class={movable
+                ? "modal-bar-tools flex items-center gap-1 absolute top-1.5 end-2 z-[61]"
+                : `modal-tools flex justify-center items-center content-center u-surface p-2 gap-2 rounded-full absolute z-50 ${
+                      isFullScreened || shouldForceMobileFullScreen
+                          ? "top-[calc(16px+env(safe-area-inset-top))] right-4"
+                          : shown?.position == "center" || shown?.position == "left"
+                          ? "flex-col top-0 -right-20"
+                          : "flex-col top-0 -left-20"
+                  }`}
         >
             {#if modalUrl != undefined}
                 {#if shown?.allowFullScreen}
                     <!-- Shown where the game is at least 1024px wide. Measured on the game, not on what the chat and
                          the windows leave of it: the full-screen view covers them all. -->
                     <button
-                        class="u-ab-btn u-ab-icon h-12 w-12 p-0 m-0 rounded-none items-center justify-center {offersFullScreen
+                        class="u-ab-btn u-ab-icon {movable
+                            ? 'h-8 w-8'
+                            : 'h-12 w-12'} p-0 m-0 rounded-none items-center justify-center {offersFullScreen
                             ? 'flex'
                             : 'hidden'}"
                         on:click={() => modalFullScreenStore.update((full) => !full)}
@@ -180,7 +229,9 @@
             <!-- Close is neutral: closing a window is not a destructive act, so it is not red. -->
             <button
                 on:click|preventDefault|stopPropagation={close}
-                class="u-ab-btn u-ab-icon h-12 w-12 p-0 m-0 rounded-none flex items-center justify-center"
+                class="u-ab-btn u-ab-icon {movable
+                    ? 'h-8 w-8'
+                    : 'h-12 w-12'} p-0 m-0 rounded-none flex items-center justify-center"
                 data-testid="close-modal-button"
                 aria-label={`Close ${shown?.title || "window"}`}
                 title={`Close ${shown?.title || "window"}`}
@@ -198,7 +249,7 @@
                 allow={shown?.allow}
                 title={shown?.title}
                 src={modalUrl}
-                class="border-0 relative z-40"
+                class="border-0 relative z-40 {movable ? 'flex-1 min-h-0' : ''}"
                 allowtransparency
                 style="color-scheme: auto"
             />
@@ -223,6 +274,10 @@
                 width: 80%;
                 max-width: 400px;
             }
+        }
+        // With its own top bar the panel is one dark surface, like the chat's.
+        &.movable .modal-panel {
+            background: var(--u-surface-bg);
         }
         &.right {
             right: 0;
@@ -292,6 +347,10 @@
             }
             &.left:not(.fullscreened) {
                 left: 16px;
+            }
+            // Under the panel's own top bar the page is square at the top. Twice .movable, to outrank the rule above.
+            &.movable.movable:not(.fullscreened) #modalIframe {
+                border-radius: 0 0 24px 24px;
             }
         }
         &.center:not(.fullscreened) {

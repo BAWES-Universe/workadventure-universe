@@ -4,7 +4,7 @@
     import { requestVisitCardsStore } from "../Stores/GameStore";
     import { helpNotificationSettingsVisibleStore, helpWebRtcSettingsVisibleStore } from "../Stores/HelpSettingsStore";
     import { helpSettingsPopupBlockedStore } from "../Stores/HelpSettingsPopupBlockedStore";
-    import { menuVisiblilityStore, warningBannerStore } from "../Stores/MenuStore";
+    import { menuVisiblilityStore, openedMenuStore, warningBannerStore } from "../Stores/MenuStore";
     import { showReportScreenStore, userReportEmpty } from "../Stores/ShowReportScreenStore";
     import { banMessageStore } from "../Stores/TypeMessageStore/BanMessageStore";
     import {
@@ -50,6 +50,13 @@
     import CallWalkUpHost from "../Chat/Bricks/Call/CallWalkUpHost.svelte";
     import { botCallStore } from "../Chat/Bricks/Call/CallStore";
     import { expressTrayStore } from "../Stores/ExpressStore";
+    import {
+        chatPlaceStore,
+        movablePanelsStore,
+        orbitPlaceStore,
+        panelDraggingStore,
+    } from "./MovablePanel/PanelPlaceStore";
+    import { cornerColumnRect, ORBIT_HOME_WIDTH_SHARE, overlaps, shownRect } from "./MovablePanel/panelGeometry";
     import ActionBar from "./ActionBar/ActionBar.svelte";
     import EditMode from "./MapEditor/EditMode/EditMode.svelte";
     import HelpWebRtcSettingsPopup from "./HelpSettings/HelpWebRtcSettingsPopup.svelte";
@@ -157,13 +164,54 @@
     const marginRight = 0;
     // A maximised window takes the whole screen, over the chat too: the last thing you asked to see.
     $: windowMaximised = $modalVisibilityStore && $modalFullScreenStore;
+    // A chat that was moved on a computer can lie where cards and the bar's menus open, and where the zoom buttons are.
+    $: chatMoved = $movablePanelsStore && $chatPlaceStore !== null;
+    $: chatRect = chatMoved
+        ? shownRect(
+              $chatPlaceStore,
+              document.documentElement.dir === "rtl" ? "right" : "left",
+              $chatSidebarWidthStore,
+              $windowSize
+          )
+        : undefined;
+    // Raising this layer over the chat also raises the zoom buttons and the videos in it. Where panels were moved and
+    // no longer touch, their order does not matter, so the layer stays down and the chat stays over the rest.
+    $: sidePosition =
+        $modalIframeStore?.position === "left" || $modalIframeStore?.position === "right"
+            ? $modalIframeStore.position
+            : undefined;
+    $: orbitPlace = $movablePanelsStore && $modalIframeStore?.title === "Orbit" ? $orbitPlaceStore : null;
+    $: panelsApart =
+        !$panelDraggingStore &&
+        $movablePanelsStore &&
+        sidePosition !== undefined &&
+        (chatMoved || orbitPlace !== null) &&
+        !overlaps(
+            shownRect(
+                chatMoved ? $chatPlaceStore : null,
+                document.documentElement.dir === "rtl" ? "right" : "left",
+                $chatSidebarWidthStore,
+                $windowSize
+            ),
+            shownRect(
+                orbitPlace,
+                sidePosition,
+                orbitPlace?.width ?? $windowSize.width * ORBIT_HOME_WIDTH_SHARE,
+                $windowSize
+            )
+        );
     // Otherwise the chat and the window take turns where they overlap: the one opened or clicked last is in front.
-    $: windowOverChat = $modalVisibilityStore && $chatVisibilityStore && $windowInFrontStore === "window";
+    $: windowOverChat =
+        $modalVisibilityStore && $chatVisibilityStore && $windowInFrontStore === "window" && !panelsApart;
+    // The zoom buttons and Express stay under a chat that was moved onto them, whatever else is in front.
+    $: cornerUnderChat =
+        $chatVisibilityStore && chatRect !== undefined && overlaps(chatRect, cornerColumnRect($windowSize));
     // On a phone the chat is a sheet over the game: a card that asks something of you (a person's card, Block or
     // report, a follow request, a new device, a ring) comes in front of it, as it showed beside the chat before the sheet.
+    // Cards come in front of a moved chat as they do of the phone's sheet.
     $: cardOverChatSheet =
         $chatVisibilityStore &&
-        $chatSheetLayoutStore &&
+        ($chatSheetLayoutStore || chatMoved) &&
         ($requestVisitCardsStore !== null ||
             $wokaMenuStore !== undefined ||
             $actionsMenuStore !== undefined ||
@@ -171,7 +219,8 @@
             $popupStore.some((popup) => popup.uuid === "popupFollow" || popup.uuid === NEW_DEVICE_POPUP_ID) ||
             $incomingRingStore !== undefined ||
             $botCallStore?.state.walkUp !== undefined);
-    $: inFrontOfChat = windowMaximised || windowOverChat || cardOverChatSheet;
+    $: menuOverMovedChat = $chatVisibilityStore && chatMoved && $openedMenuStore !== undefined;
+    $: inFrontOfChat = windowMaximised || windowOverChat || cardOverChatSheet || menuOverMovedChat;
 </script>
 
 <!-- Components ordered by z-index -->
@@ -301,7 +350,9 @@
                      Places panel never covers the column. While Express is open it comes above the bar's layer
                      (z-301), so the tray is drawn over the Silent zone card, which stays visible behind it. -->
                 <div
-                    class="absolute inset-0 overflow-hidden pointer-events-none {expressRaised ? 'z-[302]' : 'z-[22]'}"
+                    class="absolute inset-0 overflow-hidden pointer-events-none {expressRaised
+                        ? 'z-[302]'
+                        : 'z-[22]'} {cornerUnderChat ? 'invisible' : ''}"
                 >
                     <div
                         class="absolute bottom-2 right-1 md:right-2 xl:right-4 flex flex-col items-end gap-2 pointer-events-none"

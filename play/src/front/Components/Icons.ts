@@ -1,6 +1,7 @@
 /* eslint-disable import/no-unresolved */
 export { default as IconCheck } from "~icons/tabler/check";
 export { default as IconX } from "~icons/tabler/x";
+export { default as IconGripVertical } from "~icons/tabler/grip-vertical";
 export { default as IconPaperclip } from "~icons/tabler/paperclip";
 export { default as IconCornerDownRight } from "~icons/tabler/corner-down-right";
 export { default as IconAlertTriangle } from "~icons/tabler/alert-triangle";
