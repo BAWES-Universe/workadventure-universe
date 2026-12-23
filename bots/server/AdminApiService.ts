@@ -3671,8 +3671,8 @@ export class AdminApiService {
                 ...(usage.price ?? {}),
                 latency: usage.latency ?? null,
                 error: usage.error || false,
-                ...(usage.error && usage.errorReason ? { errorReason: usage.errorReason } : {}),
-                ...(usage.error && usage.model ? { model: usage.model } : {}),
+                // Given only when a call failed: the whole reply, or its last follow-up
+                ...(usage.errorReason ? { errorReason: usage.errorReason, ...(usage.model ? { model: usage.model } : {}) } : {}),
                 timestamp: usage.timestamp || new Date().toISOString(),
                 ...(usage.channel ? { channel: usage.channel } : {}),
                 ...(usage.runId ? { runId: usage.runId } : {}),

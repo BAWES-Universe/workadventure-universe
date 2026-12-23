@@ -252,6 +252,8 @@ export interface AIResponse {
     latency: number;
     error?: boolean;
     truncated?: boolean; // true when the provider hit finish_reason='length' (max_tokens cap)
+    /** How a failed call ended, for the fixed word of its cause (usageFailure.ts). Its words stay on this server. */
+    failedCall?: import('./usageFailure').FailedCall;
 }
 
 /**

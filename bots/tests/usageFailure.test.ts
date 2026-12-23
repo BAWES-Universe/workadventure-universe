@@ -28,15 +28,25 @@ describe('why a call failed, for the usage report', () => {
         expect(said).toEqual({ errorReason: 'model_refused' });
     });
 
-    it('sends both with a failed row only', async () => {
+    it('leaves out a path or a host typed where a model goes, and keeps real names', () => {
+        for (const typed of ['/home/sara/model', 'api.example.com/v1', 'localhost:1234/v1', '10.0.0.4:8000', 'host.example.net:11434', 'sara@example.com'])
+            expect(usageFailureOf({ status: 401 }, typed)).toEqual({ errorReason: 'key_turned_down' });
+        for (const name of ['gpt-4.1', 'meta-llama/Llama-3.1-8B-Instruct', 'us.anthropic.claude-3-5-sonnet-20241022-v2:0', 'llama3.1:70b', '@cf/meta/llama-3-8b-instruct', 'black-forest-labs/flux.1-dev'])
+            expect(usageFailureOf({ status: 401 }, name).model).toBe(name);
+    });
+
+    it('sends both when a call failed, and neither otherwise', async () => {
         vi.stubEnv('BOT_SERVICE_TOKEN', 'bot-token');
         const post = vi.spyOn(axios, 'post').mockResolvedValue({ status: 200, data: {} });
         const admin = new AdminApiService('http://orbit.test', 'admin-token');
         await admin.trackAIUsage({ botId: 'b', providerId: 'p', error: true, errorReason: 'busy', model: 'm' });
+        // A follow-up that failed: the row still counts as a reply, and says why
         await admin.trackAIUsage({ botId: 'b', providerId: 'p', errorReason: 'busy', model: 'm' });
+        await admin.trackAIUsage({ botId: 'b', providerId: 'p', model: 'm' });
         expect(post.mock.calls[0][1]).toMatchObject({ error: true, errorReason: 'busy', model: 'm' });
-        expect(post.mock.calls[1][1]).not.toHaveProperty('errorReason');
-        expect(post.mock.calls[1][1]).not.toHaveProperty('model');
+        expect(post.mock.calls[1][1]).toMatchObject({ error: false, errorReason: 'busy', model: 'm' });
+        expect(post.mock.calls[2][1]).not.toHaveProperty('errorReason');
+        expect(post.mock.calls[2][1]).not.toHaveProperty('model');
         post.mockRestore();
         vi.unstubAllEnvs();
     });

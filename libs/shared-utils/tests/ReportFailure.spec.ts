@@ -48,13 +48,16 @@ describe("the report of one of our own failures", () => {
     it("takes no frame from a message, even one changed after the stack was read, and no key as a code", () => {
         const send = vi.fn();
         setFailureSender(send);
-        const error = new Error("refused\n    at sara@example.com (secret:1:1)");
+        const error = new Error(
+            "refused\n    at sara@example.com (secret.js:1:1)\n    at /home/sara@example.com/secret.js:1:1"
+        );
         const read = error.stack;
         error.message = "refused";
-        expect(read).toContain("secret:1:1");
+        expect(read).toContain("secret.js:1:1");
         reportFailure("back/Test", "Frames", error);
         const [sent] = send.mock.calls[0] as [Error];
-        expect(sent.stack).not.toContain("secret:1:1");
+        expect(sent.stack).not.toMatch(/secret|sara/);
+        expect(sent.stack).not.toContain("node_modules");
         expect(failureCode({ code: "sk-live-abc123", name: "Error" })).toBe("Error");
         expect(failureCode({ code: "ERR_BAD_REQUEST", response: { status: 404 } })).toBe("http_404");
         expect(failureCode({ name: "Agent37Unreached" })).toBe("Agent37Unreached");

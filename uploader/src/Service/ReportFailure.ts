@@ -47,9 +47,13 @@ export function failureCode(error: unknown): string {
     return typeof name === "string" && CLASS_NAME.test(name) ? name : "unnamed";
 }
 
+/** A line of a stack that names a source file by its full path, or a part of Node. Only the place is taken. */
+const FRAME = /^\s+at (?:async )?(?:.*? \()?((?:file:\/\/)?\/[\w.\-/[\]()%]+\.[cm]?[jt]sx?:\d+:\d+|node:[\w./-]+:\d+:\d+)\)?$/;
+
 /**
- * The "at ..." lines of a stack. They are taken only from what follows the whole message, and only when a frame comes straight after it,
- * so that no line of a message can pass for one. A frame names a source file or a part of Node.
+ * The places in our code a stack passed through. They are taken only from what follows the whole message, and only when a frame comes
+ * straight after it. A message changed after the stack was read can still leave a line shaped like a frame behind, so a place is all that
+ * is kept: a full path with no room for a sentence or an address, never the name written before it, and never a dependency's file.
  */
 function framesOf(error: unknown): string[] {
     if (!(error instanceof Error) || typeof error.stack !== "string") return [];
@@ -61,18 +65,17 @@ function framesOf(error: unknown): string[] {
         rest = stack.slice(head.length + message.length);
     }
     if (!/^\n\s+at /.test(rest)) return [];
-    return rest
-        .split("\n")
-        .filter((line) =>
-            /^\s+at (?:async )?(?:.+ \()?(?:node:[^()\s]+|[^()\s]+\.[cm]?[jt]sx?):\d+:\d+\)?$/.test(line)
-        );
+    return rest.split("\n").flatMap((line) => {
+        const place = FRAME.exec(line)?.[1];
+        return place && !place.includes("/node_modules/") ? [`    at ${place}`] : [];
+    });
 }
 
 export function reportFailure(area: string, step: string, error?: unknown): void {
     try {
         if (!send) return;
-        // A sign-in that was turned away is not our failure
-        if (error instanceof Error && /^(Unauthorized|Forbidden)\b/.test(error.message)) return;
+        // A sign-in that was turned away is not our failure. A web address we refuse to call is not one of those
+        if (error instanceof Error && /^(Unauthorized|Forbidden)\b(?! Resource URL)/.test(error.message)) return;
         const code = failureCode(error);
         const key = `${area}|${step}|${code}`;
         const now = Date.now();
@@ -133,13 +136,9 @@ export function keepAllowlisted<E extends object>(event: E): E {
     for (const key of Object.keys(sent)) if (!KEPT.has(key)) delete (sent as Record<string, unknown>)[key];
     sent.tags = Object.fromEntries(KEPT_TAGS.filter((key) => tags[key] !== undefined).map((key) => [key, tags[key]]));
     sent.extra = { heldSinceLast: sent.extra?.heldSinceLast ?? 0 };
-    const { runtime, os, trace } = sent.contexts ?? {};
-    const { trace_id, span_id } = (trace ?? {}) as { trace_id?: unknown; span_id?: unknown };
-    sent.contexts = {
-        ...(runtime ? { runtime } : {}),
-        ...(os ? { os } : {}),
-        ...(trace ? { trace: { trace_id, span_id } } : {}),
-    };
+    // No trace ids: they would tie the report to a recorded request
+    const { runtime, os } = sent.contexts ?? {};
+    sent.contexts = { ...(runtime ? { runtime } : {}), ...(os ? { os } : {}) };
     for (const value of sent.exception?.values ?? [])
         for (const frame of value.stacktrace?.frames ?? []) delete frame.vars;
     return event;

@@ -139,7 +139,7 @@ import { UsageLedger, priceMetadata, type TurnCost } from './pricing/ledger';
 import { buildRecentFilesLine, buildSystemPromptWithEnds, visitingRule } from './systemPrompt';
 import type { FileStore, MadeWith } from '../services/ChatFiles';
 import { cutOffWriteProblem, replyProblem, refusalReason } from './replyProblem';
-import { usageFailureOf, type FailedCall } from './usageFailure';
+import { usageFailureOf } from './usageFailure';
 import { KeyFailureRuns } from './keyFailureRuns';
 import { RefusalRuns, failReasonOf, isRefusal, modelNameOf, providerLabelOf, type KeyFailure } from './keyRefusal';
 import { providerErrorText } from './providers/ownKeyHttp';
@@ -1387,7 +1387,7 @@ export class AIService {
                     completionTokens: response?.usage?.completionTokens ?? 0,
                     latency: response?.latency ?? Date.now() - sentAt.getTime(),
                     error: failed,
-                    ...(failed ? { failure: usageFailureOf(response as FailedCall | null, config.model) } : {}),
+                    ...(failed ? { failure: usageFailureOf(response?.failedCall, config.model) } : {}),
                 },
                 ledger.summary(),
                 { ...readFor.talker, greeting: false, imageRead: true }
@@ -3915,8 +3915,11 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                     cacheReadTokens: cacheLedger.read + (before?.cacheReadTokens ?? 0),
                     cacheWriteTokens: cacheLedger.write + (before?.cacheWriteTokens ?? 0),
                     error,
-                    // A follow-up call that failed is told apart from the first: the ledger keeps how the last one ended
-                    ...(error ? { failure: usageFailureOf(ledger.lastOutcome()?.failed ? ledger.lastOutcome() : null, config.model) } : {}),
+                    // How the last call ended is what the ledger keeps. A follow-up that failed for good says why too, without making
+                    // the row a failed one: what is counted as a reply stays as it was. One a retry made up for says nothing
+                    ...(error || (followUpFailedForHealth && ledger.lastOutcome()?.failed)
+                        ? { failure: usageFailureOf(ledger.lastOutcome()?.failed ? ledger.lastOutcome() : null, config.model) }
+                        : {}),
                 };
                 if (options?.usage?.hold) {
                     // A second answer follows: it records both
@@ -4081,7 +4084,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                 },
                 latency: metadata.latency,
                 error: metadata.error || false,
-                ...(metadata.error && metadata.failure ? metadata.failure : {}),
+                ...(metadata.failure ? metadata.failure : {}),
                 timestamp: new Date().toISOString(),
                 ...(talker ?? {}),
             });

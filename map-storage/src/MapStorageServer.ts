@@ -55,6 +55,8 @@ import { UpdateEntityMapStorageCommand } from "./Commands/Entity/UpdateEntityMap
  * List of commands that can be executed even if the user does not have edit rights on the map
  * (but have local edit rights on a given area).
  */
+class NotAllowedToSeeUploadError extends Error {}
+
 // Players who can't edit the map may still place, move and delete objects inside an area that gives them write access
 // (e.g. their personal area); each of these commands checks that below. Everything else needs edit rights, including
 // custom assets, which are shared by the whole world.
@@ -204,7 +206,9 @@ const mapStorageServer: MapStorageServer = {
                     { uuid: userUUID, tags: connectedUserTags, canEdit: userCanEdit }
                 ))
             ) {
-                throw new Error(`User ${userUUID} is not allowed to see where the object ${id} is placed`);
+                throw new NotAllowedToSeeUploadError(
+                    `User ${userUUID} is not allowed to see where the object ${id} is placed`
+                );
             }
             const rooms = await countCopiesByRoom(
                 mapKey,
@@ -220,7 +224,9 @@ const mapStorageServer: MapStorageServer = {
             });
         })().catch((e: unknown) => {
             console.error(e);
-            reportFailure("map-storage/MapStorageServer", "in handleUploadCopiesQuery", e);
+            // Being refused is the rule working, and reporting it would hold back a real failure of this step for ten minutes
+            if (!(e instanceof NotAllowedToSeeUploadError))
+                reportFailure("map-storage/MapStorageServer", "in handleUploadCopiesQuery", e);
             callback({ name: "MapStorageError", message: getMessageFromError(e) }, null);
         });
     },

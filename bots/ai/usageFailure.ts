@@ -19,10 +19,15 @@ export interface FailedCall {
     tooLong?: boolean;
 }
 
+/** A model's name and nothing else: an address, a path or a key typed where a model goes stays here (the same rule as Orbit's lib/ai-failure.ts). */
+const MODEL_NAME = /^[\w.\-:/@+]{1,100}$/;
+const NOT_A_MODEL =
+    /:\/\/|@[\w-]+\.[a-z]{2,}|:[^/]*@|^(?:sk|pk|rk|gh[pousr])[-_]|^AIza|^[./~]|\.\.|^localhost\b|^\d{1,3}(?:\.\d{1,3}){3}|^[\w-]+(?:\.[\w-]+)+:\d{2,5}(?:\/|$)|^[\w-]+(?:\.[\w-]+)*\.(?:com|net|org|io|ai|dev|app|co|cloud|local|internal|lan)(?:[/:]|$)/i;
+
 /** `call` is the call that failed, or nothing (or nothing known of it) when the reply broke somewhere else: that is `other`, never guessed to be the provider's. */
 export function usageFailureOf(call: FailedCall | null | undefined, model: unknown): UsageFailure {
     const name = modelNameOf(model);
-    const named = name ? { model: name } : {};
+    const named = MODEL_NAME.test(name) && !NOT_A_MODEL.test(name) ? { model: name } : {};
     if (!call || (call.status === undefined && !call.errorText && !call.refusal && !call.tooLong)) return { errorReason: 'other', ...named };
     const refusal = call.refusal ?? refusalReason(call.errorText);
     const tooLong = call.tooLong || call.status === 413 || refusal?.split(';')[0].trim() === TOO_LONG_REFUSAL;

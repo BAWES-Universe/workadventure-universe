@@ -488,6 +488,9 @@ export class FileController {
           });
         } else {
           console.error(err);
+          // A file we turn away is the sender's mistake, not a failure of ours
+          if (!(err instanceof Error && /^(Unsafe file type|Error upload file)/.test(err.message)))
+            reportFailure("uploader/Controller/FileController", "route /upload-file", err);
           response.status(500);
           return response.json({ message: "Internal server error" });
         }
