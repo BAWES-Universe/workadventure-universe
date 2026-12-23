@@ -127,12 +127,17 @@ export const AFTER_LOOK_CHANGE_NOTE =
 export function asksForAPage(message: string): boolean {
     const words = ownWords(message).toLowerCase();
     // At the start of a word (after "and", or "you/we ..."), so "داخلي" or "صغير" do not count
-    if (/(?<![\p{L}\p{M}])[وف]?[تنب]?(?:اعمل|سو[يّ]? |[أا]نشئ|صمم|ابني? |اكتب|غي[ّ]?ر |عد[ّ]?ل|[أا]ضف|ضيف|احذف|[أا]ريد|[أا]بي |[أا]بغى|خل(?:ّ?ي|يه|ه) )/u.test(words)) return true;
+    if (
+        /(?<![\p{L}\p{M}])[وف]?[سهلب]?[أاتني]?(?:اعمل|سو[يّ]? |[أا]نشئ|صمم|ابني? |اكتب|غي[ّ]?ر |عد[ّ]?ل|[أا]ضف|ضيف|احذف|[أا]ريد|[أا]بي |[أا]بغى|خل(?:ّ?ي|يه|ه) )/u.test(
+            words.replace(/[\u064b-\u065f\u0670]/g, ''),
+        )
+    )
+        return true;
     const thing = /\b(?:artifact|page|app|web ?site|site|game|calculator|dashboard|chart|table|tracker|board|list|document|doc|poster|mock ?up|mock|form|timer|quiz|slides?|svg|diagram)\b/;
     // A thing to be made, said anywhere in the sentence: "create a nice, simple game"
     const named = words.split(/[.?!\n]+/).some((sentence) => {
         if (!thing.test(sentence)) return false;
-        return /\b(?:i want|i need|i'?d like|i would like|make|create|build|design|generate|write|draw|put|turn|prepare|mock|code)\b/.test(sentence);
+        return /(?<!\bdo )\b(?:i want|i need|i'?d like|i would like|make|create|build|design|generate|write|draw|put|turn|prepare|mock|code)\b/.test(sentence);
     });
     if (named) return true;
     return words.split(/[.?!,;:\n]+|\b(?:but|so)\b/).some((part) => {
@@ -146,7 +151,7 @@ export function asksForAPage(message: string): boolean {
         if (/^(?:make(?! sure)|change|add|fix|rename|update|remove|edit|move|replace|increase|decrease|resize|improve|redo|rebuild|turn|put|use(?!\s+(?:it|this|that|them)$))\b\s+\S/.test(clause))
             return true;
         // ...or as how it should be: "the button should be blue", not "this should be fine"
-        return /^(?:the|this|that|its?)\b.*\b(?:should|needs? to|has to|must) (?:be|have|say|show)\b(?!\s+(?:fine|ok|okay|good|great|enough|alright|all right|correct|right|done|safe)\b)/.test(clause);
+        return /^(?:the|this|that|its?)\b.*\b(?:should|needs? to|has to|must) (?:be|have|say|show)\b(?!\s+(?:fine|ok|okay|good|great|enough|alright|all right|correct|right|done|safe)$)/.test(clause);
     });
 }
 
@@ -220,8 +225,9 @@ const WEB_IN_TEXT = [
     /(?<![\p{L}\p{N}@./:-])(?:\/\/|www\.)[\p{L}\p{N}][^\s"'<>`]*/giu,
     // A host with something behind it; not a file name before a slash ("Node.js/Express")
     /(?<![\p{L}\p{N}@./_-])(?:[\p{L}\p{N}-]+\.)+(?!(?:js|jsx|tsx|json|css|html?|txt|csv|pdf|png|jpe?g|gif|svg|mp3|mp4|wav|ya?ml|xml|docx?|xlsx?)[/?#:])\p{L}{2,}(?::\d+)?[/?#][^\s"'<>`]+/giu,
-    // A number that stands for an address, with a path or a question behind it
-    /(?<![\p{L}\p{N}.])(?:0x[0-9a-f]{6,8}|\d{8,10})(?::\d+)?(?:\/(?!\d{1,4}[.,;:!?)\]]*(?:[\s"'<>`]|$))|\/?\?)[^\s"'<>`]+/giu,
+    // A number that stands for an address, with a path or a question behind it. A plain number with up to four digits behind it is a year or a part
+    /(?<![\p{L}\p{N}.])\d{8,10}(?:\/(?!\d{1,4}[.,;:!?)\]]*(?:[\s"'<>`]|$))|\/?\?)[^\s"'<>`]+/giu,
+    /(?<![\p{L}\p{N}.])(?:0x[0-9a-f]{6,8}(?::\d+)?|\d{8,10}:\d+)(?:\/|\/?\?)[^\s"'<>`]+/giu,
 ];
 const MAIL_IN_TEXT = /[^\s"'<>(),;:=?&/]+@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+/gu;
 /** A host: names ending in letters or an international ending, or a number address. */

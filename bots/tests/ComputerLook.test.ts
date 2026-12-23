@@ -472,3 +472,20 @@ describe('the sixth read notes', () => {
             expect(madeByIt(url, { gave: { page }, got: JSON.stringify({ url }) }), page).toBe(false);
     });
 });
+
+describe('the seventh read notes', () => {
+    it('reads Arabic verbs with vowel marks and other first letters', () => {
+        for (const asked of ['ممكن تُضيف زر', 'ممكن أضيف زر', 'لازم يضيف زر', 'تُصمم لي صفحة']) expect(asksForAPage(asked), asked).toBe(true);
+        for (const other of ['داخلي', 'صغير', 'كتابي']) expect(asksForAPage(other), other).toBe(false);
+    });
+
+    it('takes "should be" with more words behind it as a change', () => {
+        for (const asked of ['the button should be right aligned', 'the title should be good morning', 'it should be done in blue']) expect(asksForAPage(asked), asked).toBe(true);
+        for (const other of ['this should be fine', 'what is on my page, do I need to pay']) expect(asksForAPage(other), other).toBe(false);
+    });
+
+    it('lets only a plain number have a year behind it', () => {
+        for (const address of ['0x5dba1f22/1234', '1572395042:80/1234']) expect(addressesIn({ ids: address }).length, address).toBeGreaterThan(0);
+        expect(addressesIn({ ids: 'invoice 12345678/2026' })).toEqual([]);
+    });
+});
