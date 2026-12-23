@@ -5,7 +5,7 @@ import { refreshBrickHome } from "./BrickHomeStore";
 import { parseBrickVisit, type BrickVisit, type BringAlongOutcome } from "./BrickVisit";
 
 /** How long the bot server gets before it is asked again whether the Brick is on the map. */
-const RETRY_SYNC_MS = 1000;
+export const RETRY_SYNC_MS = 1000;
 /** How long before the page's visit read is tried once more after it failed (or timed out). */
 const RETRY_READ_MS = 3000;
 

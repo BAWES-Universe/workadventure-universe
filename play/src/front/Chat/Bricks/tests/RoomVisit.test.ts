@@ -16,7 +16,7 @@ const api = vi.hoisted(() => ({
 }));
 vi.mock("../../../external-modules/bots/services/BotApiService", () => ({ botApiService: api }));
 
-import { awayGroups, parseRoomVisits, rowState, visitingFrom } from "../RoomVisit/RoomVisit";
+import { askAgainTime, awayGroups, parseRoomVisits, rowState, visitingFrom } from "../RoomVisit/RoomVisit";
 import {
     answerRoomVisit,
     bringRoomBrick,
@@ -151,5 +151,14 @@ describe("bringing a room's Brick, and answering one", () => {
         expect(await draftVisitText("home-1", ROOM)).toEqual({ problem: "nothing" });
         api.draftRoomVisitText.mockRejectedValueOnce(refused(502));
         expect(await draftVisitText("home-1", ROOM)).toEqual({ problem: "failed" });
+    });
+});
+
+describe("when a place may be asked again", () => {
+    const now = new Date(2026, 11, 23, 10, 0);
+
+    it("says the hour for today, and the day and date for later, as a wait can be a week or more", () => {
+        expect(askAgainTime(new Date(2026, 11, 23, 18, 0).toISOString(), "en-US", now)).not.toContain("Dec");
+        expect(askAgainTime(new Date(2026, 11, 30, 10, 0).toISOString(), "en-US", now)).toContain("Dec 30");
     });
 });

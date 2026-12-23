@@ -1,7 +1,7 @@
 import { writable } from "svelte/store";
 import type { Readable } from "svelte/store";
 import { botApiService } from "../../../external-modules/bots/services/BotApiService";
-import { readOwnPosition } from "../BrickVisitStore";
+import { readOwnPosition, RETRY_SYNC_MS } from "../BrickVisitStore";
 import { parseRoomVisits, parseVisitSettings, type RoomVisits, type VisitSettings } from "./RoomVisit";
 
 /**
@@ -82,7 +82,14 @@ export async function bringRoomBrick(brickId: string, roomUrl: string): Promise<
         await loadRoomVisits();
         if (answer?.state === "asked") return { result: "asked" };
         if (answer?.state !== "visiting") return { result: "failed" };
-        const present = await botApiService.syncVisitingBrick(readOwnPosition());
+        // Said only once the bot server says the Brick is on the map; asked once more, as it may be a moment behind
+        let present = await botApiService.syncVisitingBrick(readOwnPosition());
+        if (present !== true) {
+            await new Promise<void>((resolve) => {
+                setTimeout(resolve, RETRY_SYNC_MS);
+            });
+            present = await botApiService.syncVisitingBrick(readOwnPosition());
+        }
         return { result: present === true ? "visiting" : "not_yet" };
     } catch (error) {
         const { reason, retryAt } = (error ?? {}) as { reason?: unknown; retryAt?: unknown };

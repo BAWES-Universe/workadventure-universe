@@ -4,11 +4,10 @@
     import { closeModal } from "svelte-modals";
     import LL from "../../../../i18n/i18n-svelte";
     import PageSwitch from "../../../external-modules/bots/components/page/PageSwitch.svelte";
-    import { replyLimitTime } from "../../Bots/BotReplyLimit";
     import { warningMessageStore } from "../../../Stores/ErrorStore";
     import BrickPicture from "../BrickPicture.svelte";
     import { keepFocusInside } from "../keepFocusInside";
-    import { VISIT_TEXT_MAX, type VisitOrders } from "./RoomVisit";
+    import { askAgainTime, VISIT_TEXT_MAX, type VisitOrders } from "./RoomVisit";
     import { bringRoomBrick, draftVisitText, loadRoomVisits, readVisitSetup, saveVisitSetup } from "./RoomVisitStore";
     import { IconInfoCircle, IconX } from "@wa-icons";
 
@@ -112,12 +111,13 @@
         } else if (outcome.result === "off") {
             warningMessageStore.addWarningMessage(words.isOff({ name: brick.name }));
         } else if (outcome.result === "wait") {
-            warningMessageStore.addWarningMessage(
-                words.wait({ place, time: replyLimitTime(outcome.retryAt, language) })
-            );
+            warningMessageStore.addWarningMessage(words.wait({ place, time: askAgainTime(outcome.retryAt, language) }));
         } else if (outcome.result === "too_many") {
             warningMessageStore.addWarningMessage(words.tooMany());
-        } else if (outcome.result !== "visiting" && outcome.result !== "asked") {
+        } else if (outcome.result === "asked") {
+            // It had a yes: something here, or its name or look at home, is new since
+            if (brick.permit === "yes") warningMessageStore.addWarningMessage(words.askedAgain({ place }));
+        } else if (outcome.result !== "visiting") {
             // Someone else has it, or the place stopped taking visits: the row, read again, says which
             warningMessageStore.addWarningMessage(words.bringFailed({ name: brick.name }));
         }
@@ -257,7 +257,7 @@
                         <IconInfoCircle font-size="18" />{words.asksAgain({ place, name: brick.name })}
                     </p>
                 {/if}
-                {#if !saveOnly && !hostsHere}
+                {#if !saveOnly && !hostsHere && brick.permit !== "yes"}
                     <p class="rvs-first"><IconInfoCircle font-size="18" />{words.yesFirst({ place })}</p>
                 {/if}
             {/if}

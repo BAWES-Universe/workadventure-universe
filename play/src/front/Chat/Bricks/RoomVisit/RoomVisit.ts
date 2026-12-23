@@ -45,6 +45,21 @@ export interface RoomVisits {
     hosting: { asks: HostedBrick[]; visitors: HostedBrick[]; allowed: HostedBrick[] } | null;
 }
 
+/** When a place may be asked again: the day and date too unless it is today, as the wait can be weeks. */
+export function askAgainTime(retryAt: string, locale: string, now: Date = new Date()): string {
+    const at = new Date(retryAt);
+    const today = at.toDateString() === now.toDateString();
+    try {
+        return new Intl.DateTimeFormat(locale, {
+            ...(today ? {} : { weekday: "short", day: "numeric", month: "short" }),
+            hour: "numeric",
+            minute: "2-digit",
+        }).format(at);
+    } catch {
+        return at.toLocaleString();
+    }
+}
+
 /** The longest text Orbit keeps for one place. */
 export const VISIT_TEXT_MAX = 8000;
 
