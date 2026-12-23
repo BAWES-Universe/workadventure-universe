@@ -23,7 +23,11 @@ vi.mock("../../../../../i18n/i18n-svelte", async () => {
             properties: {
                 chatEnabled: text("Associate a dedicated chat channel"),
                 speakerMegaphone: {
-                    label: text("Podium"),
+                    label: text("Stage"),
+                    pairingNote: text("People in its Audience see and hear whoever is here."),
+                    otherStage: ({ name }: { name: string }) => `This map already has a Stage: ${name}.`,
+                    watchIt: text("Should people here watch it?"),
+                    makeAudience: text("Make this an Audience"),
                     nameLabel: text("Name"),
                     namePlaceholder: text("MainStage"),
                     nameTaken: ({ name }: { name: string }) => `A Stage called ${name} already exists.`,
@@ -154,5 +158,36 @@ describe("the Stage name field", () => {
         await tick();
         expect(seeSwitch()).toBe("false");
         expect(changes).toBe(2);
+    });
+
+    const offer = () => target.querySelector('[data-testid="speaker-other-stage"]');
+
+    // The page as it opens on an area of the map that holds this Stage.
+    async function openOnMap(name: string): Promise<string[]> {
+        areas.set("seats", { id: "seats", properties: [{ ...property, name }] });
+        editor?.$destroy();
+        editor = new SpeakerMegaphonePropertyEditor({ target, props: { property: { ...property, name } } });
+        const asked: string[] = [];
+        editor.$on("makeAudience", (event: CustomEvent<string>) => asked.push(event.detail));
+        await tick();
+        return asked;
+    }
+
+    it("offers to make a second, unnamed Stage an Audience of the first", async () => {
+        const asked = await openOnMap("MySpeakerZone2");
+        expect(offer()?.textContent).toContain("This map already has a Stage: Main Stage.");
+        target.querySelector<HTMLButtonElement>('[data-testid="speaker-make-audience"]')?.click();
+        expect(asked).toEqual(["hall"]);
+    });
+
+    it("does not offer it once the Stage has a name of its own, or an Audience points at it", async () => {
+        await openOnMap("Keynote");
+        expect(offer()).toBeNull();
+        areas.set("chairs", {
+            id: "chairs",
+            properties: [{ id: "a", type: "listenerMegaphone", speakerZoneName: "seats" }],
+        });
+        await openOnMap("MySpeakerZone2");
+        expect(offer()).toBeNull();
     });
 });

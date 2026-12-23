@@ -50,6 +50,8 @@
             });
         return areasName;
     }
+    // Read again with each new copy of the setting.
+    $: stages = property ? getSpeakerZoneNames() : new Map<string, string>();
 
     let linkError = false;
     async function verifyMediaLink() {
@@ -83,16 +85,32 @@
         {$LL.mapEditor.properties.listenerMegaphone.label()}
     </span>
     <span slot="content">
-        <Select
-            id="speakerZoneSelector"
-            label={$LL.mapEditor.properties.listenerMegaphone.nameLabel()}
-            bind:value={property.speakerZoneName}
-            onChange={onValueChange}
-        >
-            {#each [...getSpeakerZoneNames()] as [id, speakerZoneName] (id)}
-                <option value={id}>{speakerZoneName}</option>
-            {/each}
-        </Select>
+        {#if stages.size > 0}
+            <p class="talk-help pairing-note" data-testid="audience-pairing-note">
+                {$LL.mapEditor.properties.listenerMegaphone.pairingNote()}
+            </p>
+            <Select
+                id="speakerZoneSelector"
+                label={$LL.mapEditor.properties.listenerMegaphone.nameLabel()}
+                bind:value={property.speakerZoneName}
+                onChange={onValueChange}
+            >
+                {#each [...stages] as [id, speakerZoneName] (id)}
+                    <option value={id}>{speakerZoneName}</option>
+                {/each}
+            </Select>
+        {:else}
+            <p class="no-stage" role="status" data-testid="audience-no-stage">
+                {$LL.mapEditor.properties.listenerMegaphone.noStage()}
+            </p>
+            <Select
+                id="speakerZoneSelector"
+                label={$LL.mapEditor.properties.listenerMegaphone.nameLabel()}
+                value=""
+                options={[{ value: "", label: $LL.mapEditor.properties.listenerMegaphone.noStageOption() }]}
+                disabled
+            />
+        {/if}
         <Input
             id="waitingWebLink"
             type="text"
@@ -101,6 +119,9 @@
             bind:value={property.waitingLink}
             onChange={verifyMediaLink}
         />
+        <p class="talk-help" data-testid="waitingLink-hint">
+            {$LL.mapEditor.properties.listenerMegaphone.waitingMediaLinkHint()}
+        </p>
         {#if linkError}
             <p data-testid="applicationLinkError" class="text-xs text-red-500 p-0 m-0 h-fit w-full">
                 {$LL.mapEditor.properties.listenerMegaphone.waitingMedialLinkError()}
@@ -115,6 +136,9 @@
             bind:value={property.chatEnabled}
             onChange={onValueChange}
         />
+        <p class="talk-help" data-testid="chatShared-note">
+            {$LL.mapEditor.properties.listenerMegaphone.chatShared()}
+        </p>
         <PanelSwitch
             id="allowTalking"
             label={$LL.mapEditor.properties.listenerMegaphone.allowTalking()}
@@ -145,5 +169,17 @@
         font-size: 0.8125rem;
         line-height: 1.45;
         color: rgba(255, 255, 255, 0.6);
+    }
+    .pairing-note {
+        margin: 0;
+    }
+    .no-stage {
+        margin: 0;
+        padding: 10px 12px;
+        border: 1px solid rgba(251, 191, 36, 0.4);
+        border-radius: 12px;
+        background: rgba(251, 191, 36, 0.1);
+        font-size: 0.875rem;
+        line-height: 1.45;
     }
 </style>

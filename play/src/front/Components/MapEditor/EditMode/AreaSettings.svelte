@@ -225,6 +225,20 @@
         if (opensPage) openProperty = properties.find((p) => p.id === property.id);
     }
 
+    // "Make this an Audience": the Stage just added here gives way to an Audience of the Stage that already exists.
+    function makeAudience(stagePropertyId: string, stageAreaId: string) {
+        if (!preview) return;
+        const audience = createAreaProperty($LL, "listenerMegaphone");
+        if (audience.type !== "listenerMegaphone") return;
+        audience.speakerZoneName = stageAreaId;
+        analyticsClient.removeMapEditorProperty("area", "speakerMegaphone");
+        analyticsClient.addMapEditorProperty("area", audience.type);
+        preview.deleteProperty(stagePropertyId);
+        preview.addProperty(audience);
+        refresh();
+        openProperty = properties.find((p) => p.id === audience.id);
+    }
+
     function addApp(app: ApplicationDefinitionInterface) {
         if (!preview) return;
         analyticsClient.addMapEditorProperty("area", app.name);
@@ -411,6 +425,7 @@
                         {property}
                         on:close={() => remove(property.id)}
                         on:change={() => update(property)}
+                        on:makeAudience={({ detail }) => makeAudience(property.id, detail)}
                     />
                 {:else if property.type === "listenerMegaphone"}
                     <ListenerMegaphonePropertyEditor

@@ -6,7 +6,7 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
         listenerMegaphone: {
             waitingMedialLinkError:
                 "Sembla que hi ha un problema amb l'enllaç que has proporcionat. El podries comprovar de nou? 🙏",
-            waitingMedialLinkHelp: "L'enllaç correcte hauria de ser 'https://monlienmedia.com/…'.",
+            waitingMedialLinkHelp: "L'enllaç correcte hauria de ser 'https://www.youtube.com/watch?v=…'.",
             waitingSpeaker: "Esperant el ponent 🎤✨",
         },
     },
