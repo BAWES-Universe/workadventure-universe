@@ -52,6 +52,9 @@ export function failureCode(error: unknown): string {
 }
 
 /** A line of a stack that names a source file by its full path, or a part of Node. Only the place is taken. */
+/** Where our code is checked out, read from this file's own frame: a path from anywhere else is not one of ours. */
+const ROOT = /(\/[^\s():]*?\/)libs\/shared-utils\//.exec(new Error().stack ?? "")?.[1] ?? "/usr/src/";
+
 const FRAME =
     /^\s+at (?:async )?(?:.*? \()?((?:file:\/\/)?\/[\w.\-/[\]()%]+\.[cm]?[jt]sx?:\d+:\d+|node:[\w./-]+:\d+:\d+)\)?$/;
 
@@ -72,7 +75,8 @@ function framesOf(error: unknown): string[] {
     if (!/^\n\s+at /.test(rest)) return [];
     return rest.split("\n").flatMap((line) => {
         const place = FRAME.exec(line)?.[1];
-        return place && !place.includes("/node_modules/") ? [`    at ${place}`] : [];
+        const ours = place?.startsWith("node:") || place?.replace(/^file:\/\//, "").startsWith(ROOT);
+        return ours && !place?.includes("/node_modules/") ? [`    at ${place}`] : [];
     });
 }
 

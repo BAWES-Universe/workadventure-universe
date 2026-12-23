@@ -51,12 +51,12 @@ import { UploadFileMapStorageCommand } from "./Commands/File/UploadFileMapStorag
 import { hookManager } from "./Modules/HookManager";
 import { UpdateEntityMapStorageCommand } from "./Commands/Entity/UpdateEntityMapStorageCommand";
 
+class NotAllowedToSeeUploadError extends Error {}
+
 /**
  * List of commands that can be executed even if the user does not have edit rights on the map
  * (but have local edit rights on a given area).
  */
-class NotAllowedToSeeUploadError extends Error {}
-
 // Players who can't edit the map may still place, move and delete objects inside an area that gives them write access
 // (e.g. their personal area); each of these commands checks that below. Everything else needs edit rights, including
 // custom assets, which are shared by the whole world.
