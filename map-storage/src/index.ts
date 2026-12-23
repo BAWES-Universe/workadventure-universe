@@ -143,7 +143,12 @@ new PingController(app);
 app.get(
     ["/private/files/{*splat}", "/private/sounds/{*splat}"],
     (req, res, next) => {
-        Promise.resolve(verifyJWT(req, res, next)).catch(next);
+        Promise.resolve(
+            verifyJWT(req, res, (error?: unknown) => {
+                if (!error) res.locals.mapTokenChecked = true;
+                next(error);
+            })
+        ).catch(next);
     },
     proxyFiles(fileSystem)
 );

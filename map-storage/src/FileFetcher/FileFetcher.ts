@@ -10,10 +10,19 @@ const staticFileExtensions = ["png", "css", "js", "jpg", "jpeg", "ico", "svg", "
 // the picture draws the same, and browsers ignore it where an SVG is used as a picture.
 export const SVG_NO_CODE_POLICY = "script-src 'none'; object-src 'none'";
 
+// Uploaded documents and sounds (#1626) live in these folders, under the domain's own folder where there is one.
+const PRIVATE_UPLOAD = /(^|\/)private\/(files|sounds)(\/|$)/i;
+
 export function proxyFiles(fileSystem: FileSystemInterface) {
     return (req: Request, res: Response, next: NextFunction) => {
         const unescapedPath = decodeURIComponent(req.path.replace(/\+/g, " "));
         const virtualPath = mapPath(unescapedPath, req);
+
+        // Uploaded documents and sounds need the map's token, judged by the path the file system opens.
+        if (PRIVATE_UPLOAD.test(path.posix.normalize(virtualPath)) && res.locals.mapTokenChecked !== true) {
+            next();
+            return;
+        }
 
         const fileName = req.path.split("/").pop();
 
