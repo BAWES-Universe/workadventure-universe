@@ -176,6 +176,29 @@ describe("a Brick's reply is asked about by who it is for, wherever this server 
         delete chat.replyLimits;
         await service.readyReplyLimits("brick-1", 42, "universe-ai", "dm");
         expect(service.readCharsFor("brick-1", 42)).toBe(90000);
+
+        // Words built on other limits, as a reply asked again is handed, are built on theirs
+        mockGenerateStream.mockClear();
+        await drain(service.generateBotResponseStream("brick-1", 42, "hello", "You are a bot.", "universe-ai", "!dm:matrix.test", "HISTORY-OF-20", undefined, undefined, undefined, undefined, "dm"));
+        expect(JSON.stringify(mockGenerateStream.mock.calls[0])).toContain("HISTORY-OF-200");
+
+        // With no chat remembered yet the limits are still asked for, about the person named, and given to the reader
+        memory.getMemory.mockImplementation(() => null);
+        admin.getBotAiCredentials.mockClear();
+        await expect(service.readyReplyLimits("brick-1", 42, "universe-ai", "dm", OTHER)).resolves.toMatchObject({ readChars: 90000 });
+        expect(admin.getBotAiCredentials).toHaveBeenCalledWith("brick-1", { asker: OTHER });
+    });
+
+    it("someone no longer a teammate reads on the Brick's limits from that reply", async () => {
+        const { admin, memory } = build(OTHER, () => served({ forOthers: true }));
+        const chat: any = { userUuid: OTHER, dmRoomId: "!dm:matrix.test", replyLimits: { messages: 200 } };
+        memory.getMemory.mockImplementation(() => chat);
+        memory.getConversationContext = vi.fn(() => (chat.replyLimits ? "HISTORY-OF-200" : "HISTORY-OF-20"));
+        const service = openToolGate(new AIService(memory, admin, "http://admin.local"));
+        service.noteBrick("brick-1", ownersBrick);
+        await drain(service.generateBotResponseStream("brick-1", 42, "hello", "You are a bot.", "universe-ai", "!dm:matrix.test", "HISTORY-OF-200", undefined, undefined, undefined, undefined, "dm"));
+        expect(JSON.stringify(mockGenerateStream.mock.calls[0])).not.toContain("HISTORY-OF-200");
+        expect(chat.replyLimits).toBeUndefined();
     });
 
     it("a person this server cannot name is asked about as 'unknown', and is never taken for the owner", async () => {

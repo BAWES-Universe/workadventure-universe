@@ -20,7 +20,7 @@ import { ROOM_CARD_MARK } from '../ai/AIService';
 import type { ConversationMessage, PendingMedia } from '../memory/ConversationMemory';
 import type { ArtifactCard } from '../ai/ArtifactTools';
 import { ReplySteps, type StepsField } from '../ai/ToolSteps';
-import type { ReplyLimitReached } from '../ai/types';
+import type { BotLimits, ReplyLimitReached } from '../ai/types';
 import type { KeyFailure } from '../ai/keyRefusal';
 import type { ToolSignInCard, ToolSignInDelivery } from '../mcp/ToolSignInCard';
 import type { ParsedFile } from '../services/FileParser';
@@ -585,11 +585,13 @@ export class DmReplyService extends BaseBehavior {
         }
         let images: string[] = [];
         const read = new Map<string, ParsedFile | null>();
+        // The limits a teammate's files are read and kept on: known here even in a first chat, which is remembered only below
+        let theirLimits: BotLimits | undefined;
         const [primary, ...gallery] = attachments;
         if (primary) {
             const galleryUrls = gallery.map((a) => a.url);
-            await this.aiService?.readyReplyLimits?.(botId, playerId, config.aiProviderRef, 'dm');
-            augmented = await this.formatParsedAttachment(text, primary.url, primary.mimeType, primary.mediaType, galleryUrls, botId, read, this.aiService?.readCharsFor(botId, playerId));
+            theirLimits = await this.aiService?.readyReplyLimits?.(botId, playerId, config.aiProviderRef, 'dm', person.uuid);
+            augmented = await this.formatParsedAttachment(text, primary.url, primary.mimeType, primary.mediaType, galleryUrls, botId, read, theirLimits?.readChars ?? this.aiService?.readCharsFor(botId, playerId));
             images = await this.collectImageUrls(primary.url, primary.mediaType, primary.mimeType, galleryUrls);
         }
         // The files go on the bot's list (#1508), and the history keeps a note for each in place of "[sent a file]"
@@ -608,6 +610,7 @@ export class DmReplyService extends BaseBehavior {
                   text,
                   uploads,
                   read,
+                  limits: theirLimits,
                   // A direct message is always a signed-in person, in the Matrix room the message came from
                   call: hooks.roomId
                       ? { botId, person: { signedIn: true, identifier: person.uuid, name: person.name }, chat: { kind: 'dm', ref: hooks.roomId } }

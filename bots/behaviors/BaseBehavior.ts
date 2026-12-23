@@ -8,7 +8,7 @@ import type { SpaceUser } from '@workadventure/messages';
 import { PositionMessage_Direction } from '@workadventure/messages';
 import { facingOf, resolveBehaviorModel, type BotFacing } from './behaviorModel';
 import type { AIService, InterruptionAction } from '../ai/AIService';
-import type { AIEmotionData, AIStreamChunk, ReplyLimitReached } from '../ai/types';
+import type { AIEmotionData, AIStreamChunk, BotLimits, ReplyLimitReached } from '../ai/types';
 import { withNearbySteps } from './NearbySteps';
 import type { AdminApiService } from '../server/AdminApiService';
 import type { ToolCallsSettingStore } from '../server/ToolCallsSettingStore';
@@ -2559,6 +2559,8 @@ export abstract class BaseBehavior {
         personRef: string | null;
         /** Everyone else who was in the bubble or meeting room when the files were sent (#1993). Nobody in a direct message. */
         others?: string[];
+        /** The sender's own limits, where they are someone the Brick is shared with (`readyReplyLimits`). */
+        limits?: BotLimits;
     }): { line: string; keep: () => void } {
         const files = where.uploads.map((upload) => {
             const parsed = where.read.get(upload.url) ?? null;
@@ -2572,8 +2574,8 @@ export abstract class BaseBehavior {
             if (!where.call || !admin || files.length === 0) return;
             // The line as it is in the history now: the ids go into its notes as Orbit gives them
             const entry = this.conversationMemory?.lastPersonLine?.(where.botId, where.playerId);
-            const maxTextChars = this.aiService?.botLimitsFor(where.botId, where.playerId).fileTextChars ?? 0;
-            const readChars = this.aiService?.readCharsFor(where.botId, where.playerId) ?? 0;
+            const maxTextChars = (where.limits ?? this.aiService?.botLimitsFor(where.botId, where.playerId))?.fileTextChars ?? 0;
+            const readChars = where.limits?.readChars ?? this.aiService?.readCharsFor(where.botId, where.playerId) ?? 0;
             const jobs: FileJob[] = files.map((file) => {
                 // A file with text to keep: one FileParser read as text, or a document it could not read this time
                 const textual = file.parsed ? file.parsed.type === 'text' || file.parsed.type === 'document' : file.kind === 'document';
@@ -2643,8 +2645,8 @@ export abstract class BaseBehavior {
         const arrived = { heard: this.bot?.heardIn?.(spaceName, senderId) };
         const read = new Map<string, ParsedFile | null>();
         const ofBot = this.bot?.getBotId();
-        if (ofBot) await this.aiService?.readyReplyLimits?.(ofBot, senderId, this.bot?.getFullConfig?.()?.aiProviderRef, 'world');
-        const readChars = this.aiService?.readCharsFor(ofBot, senderId);
+        const theirLimits = ofBot ? await this.aiService?.readyReplyLimits?.(ofBot, senderId, this.bot?.getFullConfig?.()?.aiProviderRef, 'world', this.userIdToUuid.get(senderId)) : undefined;
+        const readChars = theirLimits?.readChars ?? this.aiService?.readCharsFor(ofBot, senderId);
         const augmented = await this.formatParsedAttachment(message, url, mimeType, mediaType, galleryUrls, undefined, read, readChars);
         const botId = this.bot?.getBotId();
         if (!uploads?.length || !botId || !this.bot) return { augmented, line: message, keep: () => undefined, arrived };
@@ -2654,6 +2656,7 @@ export abstract class BaseBehavior {
             text: message,
             uploads,
             read,
+            limits: theirLimits,
             // The same person and chat the artifact tools name: Orbit decides who may use the file from them
             call: { botId, person: this.bot.getPersonForArtifacts(senderId), chat: { kind: 'nearby', ref: spaceName } },
             personRef: this.userIdToUuid.get(senderId) ?? null,
