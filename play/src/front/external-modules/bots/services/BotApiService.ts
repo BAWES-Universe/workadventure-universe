@@ -27,9 +27,11 @@ import {
 import {
     readBotVoice,
     readHello,
+    readSpeakingNow,
     readVoiceChoices,
     type BotVoice,
     type FullVoiceProfile,
+    type SpeakingNowAnswer,
     type TypedVoice,
     type VoiceChoice,
     type VoiceListPart,
@@ -851,6 +853,12 @@ export class BotApiService {
             const response = await this.fetch(`/api/bots/${encodeURIComponent(botId)}/voice`, { signal });
             return this.voiceAnswer(await response.json());
         });
+    }
+
+    /** What a bot speaks with right now, as the bot server hears it from Orbit. Null when it can't be read. */
+    async getBotVoiceSpeaking(botId: string): Promise<SpeakingNowAnswer | null> {
+        const response = await this.fetchBotServer(`/api/bots/${encodeURIComponent(botId)}/voice/speaking`);
+        return readSpeakingNow(await response.json());
     }
 
     /**

@@ -35,6 +35,7 @@
         payerOptions,
         pauseOf,
         providerOf,
+        replacedVoice,
         sameChoice,
         listKey,
         sourceKey,
@@ -54,6 +55,7 @@
         type FullVoiceProfile,
         type PayerChoice,
         type PayerOption,
+        type SpeakingNowAnswer,
         type VoiceChoice,
         type VoiceExpression,
         type VoiceKey,
@@ -237,21 +239,52 @@
     $: maker = makerName ?? v.makerFallback();
     $: view = voice ? viewOf(voice) : null;
     $: profile = view?.kind === "on" ? view.profile : null;
-    $: pause = view?.kind === "on" ? view.pause : null;
+    // What it really speaks with: Orbit may swap the saved voice (its company off, or Universe AI talking live). Asked again
+    // after every change; until it answers, and when it can't, the page shows the saved one
+    let speakingNow: { of: BotVoice; answer: SpeakingNowAnswer } | null = null;
+    $: if (voice) void askSpeakingNow(voice);
+    async function askSpeakingNow(of: BotVoice) {
+        const current = viewOf(of);
+        // Only a Universe AI voice is swapped. A bot with a key that is down is not asked: asking uses up that key's retry
+        if (current.kind !== "on" || current.pause || sourceOf(of, current.profile, "speech").kind !== "universe-ai")
+            return;
+        try {
+            const answer = await botApiService.getBotVoiceSpeaking(bot.id);
+            if (voice === of && answer) speakingNow = { of, answer };
+        } catch (e) {
+            console.warn("[VoiceGroup] Could not ask what it speaks with now:", e);
+        }
+    }
+    $: replaced =
+        voice && view?.kind === "on" && !view.pause && speakingNow?.of === voice
+            ? replacedVoice(voice, view.profile, speakingNow.answer)
+            : null;
+    $: shownView = view?.kind === "on" && replaced?.pause ? { ...view, pause: replaced.pause } : view;
+    $: pause = shownView?.kind === "on" ? shownView.pause : null;
+    /** For showing only: every save is made from `profile`, the saved one */
+    $: spoken = replaced?.spoken ?? profile;
+    $: talksUniverseAiLive = replaced?.live === true;
     $: speaksSource = voice && profile ? sourceOf(voice, profile, "speech") : null;
     $: listensSource = voice && profile ? sourceOf(voice, profile, "recognition") : null;
     $: speakChoice = speaksSource ? choiceOfSource(speaksSource) : null;
     // A key that speaks on its own and talks live lists its talking voices apart (#1910): the place talking live shows those
     $: speakPart = speakChoice && profile ? voiceListPart(speakChoice, profile.speech?.model) : "speech";
     $: currentList = speakChoice ? lists[listKey(speakChoice, speakPart)] : undefined;
-    $: currentVoice = currentList?.find((candidate) => candidate.voiceId === profile?.speech?.voiceId);
+    // The list is of speaking voices: the live voice is not in it, and a stand-in is only itself on its own company
+    $: currentVoice = talksUniverseAiLive
+        ? undefined
+        : currentList?.find(
+              (candidate) =>
+                  candidate.voiceId === spoken?.speech?.voiceId &&
+                  (!replaced?.spoken || !candidate.providerId || candidate.providerId === spoken?.speech?.providerId)
+          );
     $: expression = profile?.expression ?? "natural";
     $: aloud = profile?.aloud ?? "all";
     $: words = profile?.words ?? "chat";
     // "How it speaks" is offered only where the company uses it
-    $: styleShown = voice && profile ? styleReaches(voice, profile) : true;
+    $: styleShown = voice && spoken ? talksUniverseAiLive || styleReaches(voice, spoken) : true;
     $: language = profile?.language ?? { mode: "follow" as const };
-    $: voiceName = profile?.speech?.voiceName ?? currentVoice?.name ?? profile?.speech?.voiceId ?? "";
+    $: voiceName = spoken?.speech?.voiceName ?? currentVoice?.name ?? spoken?.speech?.voiceId ?? "";
     $: busyClass = saving;
 
     /** A speech server of the person's own is named as one, not as a company's key (#1874): "your speech server", "Sara’s speech server" */
@@ -367,14 +400,23 @@
                     : v.briefOnPlain({ voice: speaking, payer: payerBrief(data, now.profile) });
         }
     }
-    $: brief = briefOf(voice, view, failed, voiceName, styleShown ? expression : null, whoKey, botName, rememberedName);
+    $: brief = briefOf(
+        voice,
+        shownView,
+        failed,
+        voiceName,
+        styleShown ? expression : null,
+        whoKey,
+        botName,
+        rememberedName
+    );
 
     // The voice card's second line
     $: speaksOwn = speaksSource?.kind === "key" && isOwnServer(speaksSource.key);
     // A speech server that lists no voices has no sample either: the voice is a name that was typed
     $: speaksTyped = speaksOwn && speakChoice !== null && listTyped[listKey(speakChoice, speakPart)] === true;
     $: cardAbout = [
-        currentVoice?.talk ? v.talksLive() : "",
+        currentVoice?.talk || talksUniverseAiLive ? v.talksLive() : "",
         speaksTyped ? v.cardAboutTyped({ server: ownName(true) }) : describeVoice(currentVoice, $locale),
     ]
         .filter(Boolean)
@@ -1051,7 +1093,7 @@
                     heading={pickerHeading}
                     voices={pickerList}
                     failed={pickerFailed}
-                    currentId={view.kind === "on" ? profile?.speech?.voiceId : undefined}
+                    currentId={view.kind === "on" && !talksUniverseAiLive ? spoken?.speech?.voiceId : undefined}
                     startId={view.kind === "off" ? doorPickedId : undefined}
                     offerKeys={noSpeakingKey}
                     {brick}

@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
         getMyVoiceKeys: vi.fn(),
         sayBotHello: vi.fn(),
         checkBotVoiceName: vi.fn(),
+        getBotVoiceSpeaking: vi.fn(),
     },
     canOpenOrbit: vi.fn(() => true),
     openOrbitPage: vi.fn(),
@@ -166,6 +167,7 @@ describe("the bot page's Voice group (#1668)", () => {
         mocks.api.getBotAiOptions.mockResolvedValue(options());
         mocks.api.getBotVoices.mockResolvedValue(voices);
         mocks.api.getMyVoiceKeys.mockResolvedValue([]);
+        mocks.api.getBotVoiceSpeaking.mockResolvedValue(null);
         modalVisibilityStore.set(false);
         target = document.createElement("div");
         document.body.append(target);
@@ -1475,6 +1477,73 @@ describe("the bot page's Voice group (#1668)", () => {
             await mount();
             expect(byTestId("bot-voice-card-play")).toHaveLength(1);
             expect(text()).not.toContain("speech server");
+        });
+    });
+
+    describe("a voice Orbit swaps while it is in force", () => {
+        const offCompany = {
+            ...uaiProfile,
+            speech: { providerId: "uai-old", model: "old-model", voiceId: "v-jessica", voiceName: "Jessica" },
+        };
+        const speakingWith = (speech: Record<string, string>, recognition = uaiProfile.recognition) => ({
+            speaks: true,
+            reason: null,
+            profile: { recognition, speech },
+        });
+        const fahad = { providerId: "uai-speak", model: "eleven_v4_turbo", voiceId: "v-fahad", voiceName: "Fahad" };
+
+        it("shows the matched voice, and still saves the Brick's own", async () => {
+            mocks.api.getBotVoice.mockResolvedValue(turnedOn(offCompany, { serverProviderIds: ["uai-old"] }));
+            mocks.api.getBotVoiceSpeaking.mockResolvedValue(speakingWith(fahad));
+            mocks.api.saveBotVoice.mockResolvedValue(answer());
+            await mount();
+            expect(text()).toContain("Fahad · Natural · Universe AI");
+            expect(byTestId("bot-voice-card")[0].textContent).toContain("Fahad");
+            expect(byTestId("bot-voice-card")[0].textContent).toContain("Warm, confident");
+            expect(byTestId("bot-voice-card")[0].textContent).not.toContain("Jessica");
+            await click("bot-voice-aloud-short");
+            expect(mocks.api.saveBotVoice.mock.calls[0][1].speech).toEqual(offCompany.speech);
+        });
+
+        it("shows the live voice as talking live, with no sample from the speaking list", async () => {
+            const talk = { providerId: "uai-live", model: "live-model" };
+            mocks.api.getBotVoice.mockResolvedValue(turnedOn());
+            mocks.api.getBotVoiceSpeaking.mockResolvedValue(
+                speakingWith({ ...talk, voiceId: "v-marin", voiceName: "Marin" }, talk)
+            );
+            await mount();
+            expect(text()).toContain("Marin · Natural · Universe AI");
+            expect(byTestId("bot-voice-card")[0].textContent).toContain("Talks live");
+            expect((byTestId("bot-voice-card-play")[0] as HTMLButtonElement).disabled).toBe(true);
+        });
+
+        it("says it is paused when no voice stands in, so it answers in text", async () => {
+            mocks.api.getBotVoice.mockResolvedValue(turnedOn(offCompany, { serverProviderIds: ["uai-old"] }));
+            mocks.api.getBotVoiceSpeaking.mockResolvedValue({ speaks: false, reason: "provider", profile: null });
+            await mount();
+            expect(text()).toContain("Paused · Universe AI’s voice is off");
+            expect(byTestId("bot-voice-paused")).toHaveLength(1);
+            expect(byTestId("bot-voice-hello")).toHaveLength(0);
+        });
+
+        it("keeps the saved voice when the bot server can't say", async () => {
+            mocks.api.getBotVoice.mockResolvedValue(turnedOn());
+            mocks.api.getBotVoiceSpeaking.mockRejectedValue(new Error("no bot server"));
+            const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+            await mount();
+            expect(text()).toContain("River · Natural · Universe AI");
+            warn.mockRestore();
+        });
+
+        it("is not asked for a voice on a lent key", async () => {
+            mocks.api.getBotVoice.mockResolvedValue(
+                turnedOn(
+                    { ...uaiProfile, speech: { ...uaiProfile.speech, providerId: "key-el" } },
+                    { lentKeys: [key()] }
+                )
+            );
+            await mount();
+            expect(mocks.api.getBotVoiceSpeaking).not.toHaveBeenCalled();
         });
     });
 });

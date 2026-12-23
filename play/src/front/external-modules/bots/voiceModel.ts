@@ -452,6 +452,69 @@ export function pauseOf(voice: BotVoice, profile: VoiceProfile): VoicePause | nu
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
+// What it speaks with right now
+
+/**
+ * What the bot server says a bot speaks with now (GET <bot server>/api/bots/:id/voice/speaking, Orbit's `voice/active`).
+ * Orbit swaps the saved voice while its company is off (a matched voice) or while Universe AI talks live, and saves
+ * neither in the profile.
+ */
+export interface SpeakingNowAnswer {
+    speaks: boolean;
+    reason: string | null;
+    profile: { recognition: { providerId: string; model: string }; speech: FullVoiceProfile["speech"] } | null;
+}
+
+export function readSpeakingNow(data: unknown): SpeakingNowAnswer | null {
+    if (!isRecord(data) || typeof data.speaks !== "boolean") return null;
+    const { recognition, speech } = readProfile(data);
+    const full =
+        recognition?.providerId && recognition.model && speech?.providerId && speech.model && speech.voiceId
+            ? {
+                  recognition: { providerId: recognition.providerId, model: recognition.model },
+                  speech: {
+                      providerId: speech.providerId,
+                      model: speech.model,
+                      voiceId: speech.voiceId,
+                      ...(speech.voiceName ? { voiceName: speech.voiceName } : {}),
+                  },
+              }
+            : null;
+    return { speaks: data.speaks, reason: text(data.reason) ?? null, profile: full };
+}
+
+/**
+ * How a Universe AI voice stands against the saved one, for a bot that is on and not paused. `spoken` is for showing only,
+ * never for saving: the saved voice is the one that comes back. Null when the saved voice is what it speaks with.
+ */
+export function replacedVoice(
+    voice: BotVoice,
+    saved: VoiceProfile,
+    now: SpeakingNowAnswer
+): { spoken: VoiceProfile; live: boolean; pause: null } | { spoken: null; live: false; pause: VoicePause } | null {
+    // A lent key's voice is never swapped
+    if (sourceOf(voice, saved, "speech").kind !== "universe-ai") return null;
+    if (!now.speaks) {
+        // Its voice company is off with nothing to stand in: it answers in text. A lent listening key that no longer
+        // lists its model is another matter, and is not called Universe AI's
+        const listens = sourceOf(voice, saved, "recognition");
+        const ears =
+            listens.kind !== "key" || listens.key.models.some((model) => model.id === saved.recognition?.model);
+        return now.reason === "provider" && ears
+            ? { spoken: null, live: false, pause: { kind: "universe-ai-off", part: "speech" } }
+            : null;
+    }
+    if (!now.profile) return null;
+    const { recognition, speech } = now.profile;
+    // One talking model for both parts: Universe AI talks live
+    const live = recognition.providerId === speech.providerId && recognition.model === speech.model;
+    // A newer model of the same company with the same voice is not another voice
+    if (!live && speech.providerId === saved.speech?.providerId && speech.voiceId === saved.speech?.voiceId)
+        return null;
+    return { spoken: { ...saved, recognition, speech }, live, pause: null };
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
 // Who can pay
 
 /** A place a part can run: Universe AI or one lent key. */

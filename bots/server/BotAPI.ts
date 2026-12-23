@@ -16,6 +16,7 @@ import { MCPConnector } from '../mcp/MCPConnector';
 import { BotBusyError, BotCannotCallError, BotUnavailableError } from '../utils/summonErrors';
 import { helloSourceOf, typedVoiceName, type HelloSource, type VoiceHello } from '../voice/VoiceHello';
 import { buildVoiceHello } from '../voice/VoiceHelloWiring';
+import { voiceOrbitSettings } from '../voice/settings';
 import type { ReplyListen } from '../voice/ReplyListen';
 import { LoadMeter } from '../services/filereading/LoadMeter';
 import { GuestBrickService, GUEST_FILES_MAX, isGuestBrickId, readCarriedLines, readCarriedPart } from './GuestBrickService';
@@ -1401,6 +1402,29 @@ export class BotAPI {
             } catch (error) {
                 console.error(`[BotAPI] Error reading whether bot ${botId} hears:`, error);
                 res.status(500).json({ error: 'Could not read whether the bot hears' });
+            }
+        });
+
+        // What a bot speaks with right now, for the people who manage it: Orbit swaps the saved voice while its company is off or
+        // Universe AI talks live, and only its `voice/active` says so. Which companies, models and voice; nothing of a key.
+        this.app.get('/api/bots/:botId/voice/speaking', requireSession, requireManager, async (req: BotAPIRequest, res: Response) => {
+            try {
+                const answer = await this.adminApiService.getVoiceActive(req.params.botId as string, voiceOrbitSettings(process.env).timeoutMs);
+                if (!answer) {
+                    res.status(404).json({ error: 'unknown_bot' });
+                    return;
+                }
+                const { recognition, speech } = answer.profile ?? {};
+                res.setHeader('Cache-Control', 'no-store');
+                res.json({
+                    speaks: answer.speaks === true,
+                    reason: answer.reason ?? null,
+                    ...(recognition ? { recognition: { providerId: recognition.providerId, model: recognition.model } } : {}),
+                    ...(speech ? { speech: { providerId: speech.providerId, model: speech.model, voiceId: speech.voiceId, voiceName: speech.voiceName } } : {}),
+                });
+            } catch (error) {
+                console.error('[BotAPI] Error reading what a bot speaks with:', error instanceof Error ? error.constructor.name : 'error');
+                res.status(502).json({ error: 'failed' });
             }
         });
 

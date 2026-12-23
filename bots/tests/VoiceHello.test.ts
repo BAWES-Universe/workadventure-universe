@@ -594,3 +594,40 @@ describe('the route', () => {
         log.mockRestore();
     });
 });
+
+describe('what a bot speaks with right now, for its page', () => {
+    const SESSION = `orb_sess_v2_${'a'.repeat(64)}`;
+    const servers: http.Server[] = [];
+    afterEach(() => servers.splice(0).forEach((s) => s.close()));
+
+    async function get(answer: unknown, manager = true) {
+        const admin: any = {
+            validateSessionToken: vi.fn(async () => ({ uuid: 'maker-uuid', email: 'maker@example.com' })),
+            canSessionManageBot: vi.fn(async () => manager),
+            getVoiceActive: vi.fn(async () => answer),
+        };
+        const server = new (BotAPI as any)({} as any, admin, {} as any, [], { voiceHello: null }).app.listen(0) as http.Server;
+        servers.push(server);
+        const response = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/api/bots/hala/voice/speaking`, { headers: { Authorization: `Bearer ${SESSION}` } });
+        return { response, admin };
+    }
+
+    it('passes on the companies, models and voice it speaks with, and nothing else Orbit said', async () => {
+        const recognition = { providerId: 'live', model: 'talk' };
+        const speech = { providerId: 'live', model: 'talk', voiceId: 'v-marin', voiceName: 'Marin' };
+        const { response } = await get({ speaks: true, reason: null, limits: { turnSeconds: 30 }, profile: { recognition, speech, expression: 'natural' } });
+        expect(response.status).toBe(200);
+        expect(await response.json()).toEqual({ speaks: true, reason: null, recognition, speech });
+    });
+
+    it('says why when it does not speak', async () => {
+        const { response } = await get({ speaks: false, reason: 'provider', profile: null });
+        expect(await response.json()).toEqual({ speaks: false, reason: 'provider' });
+    });
+
+    it('is only for someone who manages the bot: Orbit is not asked for anyone else', async () => {
+        const { response, admin } = await get({ speaks: true }, false);
+        expect(response.status).toBe(403);
+        expect(admin.getVoiceActive).not.toHaveBeenCalled();
+    });
+});

@@ -25,6 +25,8 @@ import {
     talksLive,
     modelDoes,
     readHello,
+    readSpeakingNow,
+    replacedVoice,
     sourceOf,
     styleReaches,
     splitChoices,
@@ -909,5 +911,50 @@ describe("how much is said aloud, and where the words show", () => {
             aloud: "short",
             words: "above",
         });
+    });
+});
+
+describe("what Orbit swaps the saved voice for", () => {
+    const voice = readBotVoice({
+        enabled: true,
+        universeAllows: true,
+        serverProviderIds: ["ears", "old"],
+        revision: null,
+        revisions: [],
+        lentKeys: [],
+        universeAi: {
+            recognition: { providerId: "ears", adapter: "soniox", model: "stt" },
+            speech: { providerId: "voice", adapter: "cartesia", model: "sonic-3" },
+        },
+        voiceLimits: {
+            limits: { turnSeconds: 30, replyCharacters: 600, replySeconds: 60, listenMinutesPerDay: 60 },
+            window: { hours: 5, signedIn: { voiceReplies: 25 } },
+        },
+    })!;
+    const saved = {
+        recognition: { providerId: "ears", model: "stt" },
+        speech: { providerId: "voice", model: "sonic-2", voiceId: "v1" },
+    };
+    const now = (speech: Record<string, string>) =>
+        readSpeakingNow({ speaks: true, reason: null, recognition: saved.recognition, speech })!;
+
+    it("is not another voice when only the model is newer", () => {
+        expect(replacedVoice(voice, saved, now({ ...saved.speech, model: "sonic-3" }))).toBeNull();
+    });
+
+    it("is the stand-in when the voice differs", () => {
+        expect(replacedVoice(voice, saved, now({ ...saved.speech, voiceId: "v2" }))).toMatchObject({
+            live: false,
+            spoken: { speech: { voiceId: "v2" } },
+        });
+    });
+
+    it("pauses only for a provider that can't be used", () => {
+        const silent = (reason: string) => readSpeakingNow({ speaks: false, reason })!;
+        expect(replacedVoice(voice, saved, silent("provider"))?.pause).toEqual({
+            kind: "universe-ai-off",
+            part: "speech",
+        });
+        expect(replacedVoice(voice, saved, silent("off"))).toBeNull();
     });
 });
