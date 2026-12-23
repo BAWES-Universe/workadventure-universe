@@ -2890,8 +2890,10 @@ describe("a page with items, in the game's window", () => {
         ],
     };
     const make = (start: () => Promise<ArtifactPay>) => {
-        const pay = vi.fn((_id: string, _chat: unknown, request: { start?: boolean }) =>
-            request.start ? start() : Promise.resolve({ enabled: true, menu } as ArtifactPay)
+        const pay = vi.fn((_id: string, _chat: unknown, request: { start?: boolean; reach?: unknown }) =>
+            request.start
+                ? start()
+                : Promise.resolve((request.reach ? { saved: true } : { enabled: true, menu }) as ArtifactPay)
         );
         const payments = pagePayments({
             artifactId: "a1",
@@ -2907,7 +2909,8 @@ describe("a page with items, in the game's window", () => {
             await flush();
         };
         const starts = () => pay.mock.calls.filter((call) => call[2].start);
-        return { payments, say, starts };
+        const reaches = () => pay.mock.calls.filter((call) => call[2].reach);
+        return { payments, say, starts, reaches };
     };
     const last = () => toldAll().at(-1);
 
@@ -2956,6 +2959,19 @@ describe("a page with items, in the game's window", () => {
         });
         expect(last()).toMatchObject({ status: "started", request: "r1" });
         expect(get(payments.line).basket).toBeFalsy();
+        payments.destroy();
+    });
+
+    it("shows what went with the order after paying, and sends a contact cleared then as empty", async () => {
+        const { payments, say, reaches } = make(() =>
+            Promise.resolve({ orderId: "o1", checkoutUrl: "https://checkout.examplepay.com/c1", app: "Example" })
+        );
+        await say({ request: "r1", items: [{ id: "i1", qty: 1 }] });
+        payments.confirmBasket("Reception", "maya@example.test");
+        await flush();
+        expect(payments.savedWords()).toEqual({ note: "Reception", contact: "maya@example.test" });
+        expect(await payments.leaveContact("", "Reception")).toBe(true);
+        expect(reaches().map((call) => call[2].reach)).toEqual([{ contact: "", note: "Reception" }]);
         payments.destroy();
     });
 

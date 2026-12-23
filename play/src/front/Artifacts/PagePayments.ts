@@ -224,8 +224,10 @@ export interface PagePayments {
     confirmBasket: (note: string, contact: string) => void;
     /** The buyer went back from "Your order": nothing is made, and the page is told `cancelled`. */
     cancelBasket: (note?: string, contact?: string) => void;
-    /** The buyer, after paying, says how the seller can reach them. True when it was kept. */
+    /** The buyer, after paying, says how the seller can reach them. A field emptied after Orbit was given it is removed. True when it was kept. */
     leaveContact: (contact: string, note: string) => Promise<boolean>;
+    /** What Orbit was last given for the seller while this page was open, for the form to show, so it can be changed or removed. */
+    savedWords: () => { contact: string; note: string };
     /** The buyer closed a line that can be closed (a quiet offer, or "no purchase found"). A payment on its way is never hidden. */
     dismiss: () => void;
     /** The receipt link to keep, when the buyer is a guest and the page can be opened by link: the code rides in the fragment. */
@@ -276,6 +278,7 @@ export function pagePayments(options: PagePaymentsOptions): PagePayments {
     let deadline: ReturnType<typeof setTimeout> | undefined;
     let tabWatch: ReturnType<typeof setInterval> | undefined;
     let destroyed = false;
+    const given = { contact: "", note: "" };
     // The id the page gave the request that is on its way (or whose start has not ended): every status about it carries it,
     // and the opening it came from: a request of another opening is never taken for it
     let activeRequest = "";
@@ -684,6 +687,8 @@ export function pagePayments(options: PagePaymentsOptions): PagePayments {
         if (open.from !== opening() || open.session !== speaker) return cancelBasket();
         if (basket.picked.some((one) => basket.menu.items.find((item) => item.id === one.id)?.soldOut)) return;
         ordering = null;
+        // What goes with the order is what the contact form shows after paying
+        Object.assign(given, { contact: contact.trim(), note: note.trim() });
         sessions.set(open.request, open.session);
         show({ checking: true });
         begin(open.request, open.from, { line: basket, note, contact });
@@ -1162,14 +1167,23 @@ export function pagePayments(options: PagePaymentsOptions): PagePayments {
         restorePurchase: () => askAgain(true),
         confirmBasket,
         cancelBasket,
+        savedWords: () => ({ ...given }),
         async leaveContact(contact, note) {
             if (destroyed) return false;
+            // An empty field is sent only when it had words before (it was cleared); one never filled is not sent, so it replaces nothing
+            const field = (now: string, before: string) => (now.trim() ? now : before ? "" : undefined);
+            const contactSent = field(contact, given.contact);
+            const noteSent = field(note, given.note);
             try {
-                // A field left blank is not sent: the order keeps what it has for it
                 const answer = await askWithin({
-                    reach: { ...(contact.trim() ? { contact } : {}), ...(note.trim() ? { note } : {}) },
+                    reach: {
+                        ...(contactSent === undefined ? {} : { contact: contactSent }),
+                        ...(noteSent === undefined ? {} : { note: noteSent }),
+                    },
                 });
-                return answer?.saved === true;
+                if (answer?.saved !== true) return false;
+                Object.assign(given, { contact: contact.trim(), note: note.trim() });
+                return true;
             } catch {
                 return false;
             }

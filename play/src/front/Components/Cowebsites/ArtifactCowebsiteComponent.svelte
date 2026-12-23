@@ -1704,7 +1704,10 @@
                             </div>
                         {/if}
                         {#if canReach}
-                            <PayContactForm send={(contact, note) => payments.leaveContact(contact, note)} />
+                            <PayContactForm
+                                saved={() => payments.savedWords()}
+                                send={(contact, note) => payments.leaveContact(contact, note)}
+                            />
                         {/if}
                         {#if receiptByHand}
                             <p class="pay-s" role="alert">{$LL.chat.artifacts.copyFailed()}</p>
