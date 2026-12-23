@@ -2458,6 +2458,9 @@ const chat: BaseTranslation = {
                 connectApp: "Connect {app:string}",
                 connectingApp: "Connecting…",
                 signInNote: "Opens {app:string}'s own sign-in page. Universe never sees your password.",
+                ownFee: "No Universe fee · uses your own {app:string} account",
+                ownAddress: "{app:string} may charge you. Connects to {address:string}",
+                ownInsecure: "This address isn't secure. Others could read what is sent to it, including sign-ins.",
                 noSignInNote: "{app:string} needs no sign-in. Connecting it just makes it yours to use.",
                 keyNote: "{app:string} uses a key instead of a sign-in page. You paste it in the next step.",
                 waitingFor: "Waiting for you to finish signing in on {app:string}'s page…",
@@ -2543,6 +2546,8 @@ const chat: BaseTranslation = {
                 linkHelp:
                     "Find it in the App's docs, usually on a page called MCP or AI assistants. It's not the App's website.",
                 whatIsMcp: "What is MCP?",
+                notSecure: "This address isn't secure. Others could read what is sent to it, including sign-ins.",
+                useAnyway: "Use it anyway",
                 warning: "Custom Apps aren't checked by Universe. Only add ones you trust.",
                 name: "Name",
                 nameHint: "From the App. Change it any time.",

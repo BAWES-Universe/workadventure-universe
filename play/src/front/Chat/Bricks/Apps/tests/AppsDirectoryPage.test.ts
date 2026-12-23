@@ -393,6 +393,20 @@ describe("the Apps home and the page of an App that is not connected", () => {
             expect(sent.group).toBeUndefined();
         });
 
+        it("offers to add a custom App right under Search, without scrolling past the list", async () => {
+            page = new AppsPage({ target, props: { onBack: () => {} } });
+            await settle();
+            const button = byId("appsAddOwnTop");
+            expect(words(button)).toBe("Add a custom App");
+            const follows = (first: HTMLElement | null, second: HTMLElement | null) =>
+                !!first && !!second && !!(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING);
+            expect(follows(byId("appsSearch"), button)).toBe(true);
+            expect(follows(button, allById("appsListRow")[0])).toBe(true);
+            expect(byId("addAppSheet")).toBeNull();
+            await click("appsAddOwnTop");
+            expect(byId("addAppSheet")).not.toBeNull();
+        });
+
         it("says no App is called that, and offers to ask for it by name and to add a custom App", async () => {
             page = new AppsPage({ target, props: { onBack: () => {} } });
             await settle();
@@ -837,6 +851,36 @@ describe("the Apps home and the page of an App that is not connected", () => {
                 await click("appDirectoryConnect");
                 expect(game.connect).toHaveBeenCalledWith(expect.objectContaining({ kind: "listed", key: "github" }));
             });
+        });
+    });
+
+    describe("an App that uses its own sign-in", () => {
+        const open = async (ownSignIn: unknown) => {
+            game.getAppDirectoryApp.mockResolvedValue(
+                detail({ key: "sap", name: "SAP", connect: "signIn", ownSignIn })
+            );
+            page = new AppsPage({ target, props: { onBack: () => {} } });
+            await settle();
+            requestAppKey("sap");
+            await settle();
+        };
+
+        it("says there is no Universe fee, that the App may charge, and where it connects, before connecting", async () => {
+            await open({ host: "mcp.sap.com", secure: true });
+            expect(words(byId("appDirectoryOwnFee"))).toBe("No Universe fee · uses your own SAP account");
+            expect(words(byId("appDirectoryOwnAddress"))).toBe("SAP may charge you. Connects to mcp.sap.com");
+            expect(byId("appDirectoryOwnInsecure")).toBeNull();
+        });
+
+        it("warns when that address is not secure", async () => {
+            await open({ host: "mcp.sap.com", secure: false });
+            expect(words(byId("appDirectoryOwnInsecure"))).toContain("This address isn't secure.");
+        });
+
+        it("says none of it for any other App", async () => {
+            await open(undefined);
+            expect(byId("appDirectoryOwnFee")).toBeNull();
+            expect(byId("appDirectoryOwnAddress")).toBeNull();
         });
     });
 

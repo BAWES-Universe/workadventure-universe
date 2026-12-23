@@ -309,6 +309,17 @@
                     <p class="dp-small">
                         {detail.connect === "none" ? text.noSignInNote({ app: name }) : text.signInNote({ app: name })}
                     </p>
+                    {#if detail.ownSignIn}
+                        <p class="dp-small" data-testid="appDirectoryOwnFee">{text.ownFee({ app: name })}</p>
+                        <p class="dp-small" data-testid="appDirectoryOwnAddress">
+                            {text.ownAddress({ app: name, address: detail.ownSignIn.host })}
+                        </p>
+                        {#if !detail.ownSignIn.secure}
+                            <p class="dp-small dp-unsafe" data-testid="appDirectoryOwnInsecure">
+                                ⚠ {text.ownInsecure()}
+                            </p>
+                        {/if}
+                    {/if}
                 {/if}
             {:else if detail.connect !== "signIn"}
                 <button type="button" class="dp-cta dis" disabled data-testid="appDirectoryConnecting"
@@ -481,6 +492,9 @@
         line-height: 1.4;
         text-align: center;
         color: rgba(244, 242, 250, 0.6);
+    }
+    .dp-unsafe {
+        color: #f0c97a;
     }
     .dp-card {
         display: flex;

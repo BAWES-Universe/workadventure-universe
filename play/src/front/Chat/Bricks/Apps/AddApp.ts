@@ -91,6 +91,11 @@ export function looksLikeLink(link: string): boolean {
     }
 }
 
+/** A link that is sent without encryption */
+export function isNotSecure(link: string): boolean {
+    return /^http:\/\//i.test(link.trim());
+}
+
 /**
  * Where a link goes (its host and port, lower case), or "" when it is not a link. A key or header typed for one app is only for
  * that destination: when the link moves to another one, they are not carried over.

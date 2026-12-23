@@ -8,6 +8,7 @@
         NO_DISCOVERY,
         destinationOf,
         looksLikeLink,
+        isNotSecure,
         listedGuess,
         newAppBody,
         newRequestKey,
@@ -109,6 +110,10 @@
     let checkTimer: ReturnType<typeof setTimeout> | undefined;
 
     $: linkOk = looksLikeLink(link);
+    /** The not-secure address the person said to use anyway: only that exact one */
+    let usedAnyway = "";
+    $: notSecure = linkOk && isNotSecure(link);
+    $: askFirst = notSecure && usedAnyway !== link.trim();
     $: who = discovery.signsInWith ?? discovery.name ?? name;
     $: oauthDone = oauthFieldsDone(oauth, discovery.registration);
     $: canAdd = signIn === "key" ? key.trim() !== "" : signIn === "none";
@@ -197,6 +202,8 @@
 
     async function check() {
         if (!looksLikeLink(link)) return;
+        // Nothing is sent to an address that is not secure until the person has said so
+        if (isNotSecure(link) && usedAnyway !== link.trim()) return;
         forgetCheck();
         const mine = checkId;
         const controller = new AbortController();
@@ -257,6 +264,11 @@
         phase = signsInByItself(discovery) ? "found" : "pick";
         // The addresses the sign-in needs are under Advanced settings: open when the App did not say them
         if (phase === "pick" && !oauthFieldsDone(oauth, discovery.registration)) headersOpen = true;
+    }
+
+    function useAnyway() {
+        usedAnyway = link.trim();
+        void check();
     }
 
     /** Orbit's words for a refusal, when it gave some: never its generic "Invalid input data", never a long page of text */
@@ -535,6 +547,16 @@
                 <span class="hint" data-testid="addAppLinkHelp">{text.linkHelp()}</span>
             {/if}
         </label>
+        {#if notSecure && phase !== "connected"}
+            <div class="warn unsafe" data-testid="addAppNotSecure">
+                <span>⚠ {text.notSecure()}</span>
+                {#if askFirst}
+                    <button type="button" class="lnk" data-testid="addAppUseAnyway" on:click={useAnyway}
+                        >{text.useAnyway()}</button
+                    >
+                {/if}
+            </div>
+        {/if}
         {#if phase === "empty"}
             <a
                 class="what"
@@ -799,7 +821,7 @@
             <PageButton
                 tall
                 go
-                disabled={!linkOk || phase === "checking"}
+                disabled={!linkOk || askFirst || phase === "checking"}
                 testId="addAppNext"
                 on:click={() => void check()}>{trouble === "refused" ? text.tryAgain() : text.add()}</PageButton
             >
@@ -859,6 +881,10 @@
         font-size: 12.5px;
         line-height: 1.4;
         color: #f0c97a;
+    }
+    .unsafe {
+        flex-direction: column;
+        align-items: flex-start;
     }
     .lnk {
         margin: 0;

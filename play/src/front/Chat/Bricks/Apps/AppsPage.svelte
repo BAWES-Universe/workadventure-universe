@@ -513,27 +513,34 @@
     <AppsShell title={text.title()} backLabel={text.backToBricks()} {onBack} testId="appsPage">
         <div class="ap-wrap">
             <p class="ap-lead">{text.lead()}</p>
-            <label class="ap-search" data-testid="appsSearch">
-                <IconSearch font-size="18" />
-                <input
-                    type="search"
-                    bind:value={query}
-                    placeholder={total !== undefined
-                        ? words.searchCount({ count: formatCount(total, $locale) })
-                        : words.search()}
-                    aria-label={words.search()}
-                    data-testid="appsSearchInput"
-                />
-                {#if query !== ""}
-                    <button
-                        type="button"
-                        class="ap-clear"
-                        aria-label={words.clearSearch()}
-                        data-testid="appsSearchClear"
-                        on:click={clearSearch}><IconX font-size="16" /></button
+            <div class="ap-top">
+                <label class="ap-search" data-testid="appsSearch">
+                    <IconSearch font-size="18" />
+                    <input
+                        type="search"
+                        bind:value={query}
+                        placeholder={total !== undefined
+                            ? words.searchCount({ count: formatCount(total, $locale) })
+                            : words.search()}
+                        aria-label={words.search()}
+                        data-testid="appsSearchInput"
+                    />
+                    {#if query !== ""}
+                        <button
+                            type="button"
+                            class="ap-clear"
+                            aria-label={words.clearSearch()}
+                            data-testid="appsSearchClear"
+                            on:click={clearSearch}><IconX font-size="16" /></button
+                        >
+                    {/if}
+                </label>
+                <div class="ap-own">
+                    <PageButton tall testId="appsAddOwnTop" on:click={() => (addingOwn = true)}
+                        ><IconPlus font-size="18" />{words.addCustomRow()}</PageButton
                     >
-                {/if}
-            </label>
+                </div>
+            </div>
             {#if !searching && chips.length > 2}
                 <AppChips
                     {chips}
@@ -972,12 +979,36 @@
     .ap-more {
         padding: 4px;
     }
+    /* Search, and the way to add a custom App: under it on a phone, beside it where there is room */
+    .ap-top {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        margin-bottom: 6px;
+    }
+    .ap-own {
+        display: flex;
+        margin: 0 2px;
+    }
+    @container (min-width: 440px) {
+        .ap-top {
+            flex-direction: row;
+            align-items: center;
+        }
+        .ap-top .ap-search {
+            flex: 1;
+            min-width: 0;
+        }
+        .ap-own {
+            flex: none;
+        }
+    }
     .ap-search {
         display: flex;
         align-items: center;
         gap: 8px;
         min-height: 44px;
-        margin: 0 2px 6px;
+        margin: 0 2px;
         padding: 0 12px;
         border-radius: 12px;
         background: #0a0814;

@@ -177,6 +177,29 @@ describe("Add your own app (#2001, mock Part 13)", () => {
         expect(game.discoverMcpOAuthEndpoints).not.toHaveBeenCalled();
     });
 
+    it("sends nothing to an address that is not secure until the person says to use it anyway", async () => {
+        await open();
+        await paste("http://tools.example.com/mcp");
+        expect(words(byId("addAppNotSecure"))).toContain("This address isn't secure.");
+        expect(game.discoverMcpOAuthEndpoints).not.toHaveBeenCalled();
+        expect((byId("addAppNext") as HTMLButtonElement).disabled).toBe(true);
+
+        await click("addAppUseAnyway");
+        expect(game.discoverMcpOAuthEndpoints).toHaveBeenCalledTimes(1);
+        // The warning stays while the address is the one in use; the question is not asked twice
+        expect(byId("addAppNotSecure")).not.toBeNull();
+        expect(byId("addAppUseAnyway")).toBeNull();
+
+        // Another address that is not secure is asked about again
+        await paste("http://other.example.com/mcp");
+        expect(byId("addAppUseAnyway")).not.toBeNull();
+        expect(game.discoverMcpOAuthEndpoints).toHaveBeenCalledTimes(1);
+
+        await paste(ZAPIER);
+        expect(byId("addAppNotSecure")).toBeNull();
+        expect(game.discoverMcpOAuthEndpoints).toHaveBeenCalledTimes(2);
+    });
+
     it("checks a pasted link at once and, when the app says how it signs in, offers one button", async () => {
         await open();
         await paste(ZAPIER);
