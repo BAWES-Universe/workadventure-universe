@@ -8,7 +8,7 @@ const discoverShare: typeof en = {
     turnOn: "We Wótkryś nalicyś",
     question: "We Wótkryś nalicyś?",
     consent:
-        "Z tym se twój bok, kenž jano z wótkazom dostupny jo, namakajobny gótujo. Pó pśeglědanju móžo jen kuždy bźez wótkaza namakaś.",
+        "Z tym se twój bok, kenž jano z wótkazom dostupny jo, namakajobny gótujo. Pó pśeglědanju móžo jen kuždy bźez wótkaza namakaś. Pśizjawjone woglědarje mógu swóju kopiju napóraś.",
     remove: "Z Wótkryś wótpóraś",
     removeQuestion: "Z Wótkryś wótpóraś?",
     leaves: "něnto Wótkryś spušćijo.",

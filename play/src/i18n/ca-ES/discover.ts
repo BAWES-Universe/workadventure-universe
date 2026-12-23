@@ -10,7 +10,7 @@ const discover: typeof en = {
     pickedBy: "Triat per l’equip d’Universe",
     seeAll: "Mostra-ho tot",
     deniedTitle: "No es pot obrir",
-    denied: "No s’ha compartit amb tu",
+    denied: "Aquesta pàgina no està disponible. Potser s’ha eliminat o no s’ha compartit amb tu",
     askSender: "Demana a qui t’ho ha enviat que ho comparteixi.",
     myCopy: "Fes la meva còpia",
     copyHelp: "La teva còpia a les teves creacions, al principi només per a tu.",
@@ -65,6 +65,7 @@ const discover: typeof en = {
     routines: "Rutines",
     routinesOff: "Desactivades fins que les activis.",
     yourBrick: "El teu Brick, amb el teu nom. Després canvia el que vulguis.",
+    readInstructions: "Llegeix les instruccions",
     createBrick: "Crea el Brick",
     back: "Enrere",
 };

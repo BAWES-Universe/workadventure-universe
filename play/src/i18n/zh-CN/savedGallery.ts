@@ -58,6 +58,7 @@ const savedGallery: typeof en = {
     optInNote: "你的页面会显示名称、头像、简介、置顶、已列出的作品和公开合集。",
     optInVisitNote: "它还会把你的作者页名称和置顶内容加到游戏内名片上，任何人（包括访客）都能打开。",
     changed: "保存之后，这里有内容发生了变化。请移除后重新添加。",
+    reviewAgain: "你查看之后它又发生了变化。请重新查看。",
     full: "此合集已满。",
     tooMany: "合集数量已达上限。",
     versions: "已保存版本 {saved}，版本 {newer} 更新。",

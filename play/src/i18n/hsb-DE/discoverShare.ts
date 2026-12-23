@@ -8,7 +8,7 @@ const discoverShare: typeof en = {
     turnOn: "We Wotkryć nalistować",
     question: "We Wotkryć nalistować?",
     consent:
-        "Z tym so twoja strona, kiž je jenož z wotkazom přistupna, namakajomna čini. Po přepruwowanju móže ju kóždy bjez wotkaza namakać.",
+        "Z tym so twoja strona, kiž je jenož z wotkazom přistupna, namakajomna čini. Po přepruwowanju móže ju kóždy bjez wotkaza namakać. Přizjewjeni wopytowarjo móža swoju kopiju wutworić.",
     remove: "Z Wotkryć wotstronić",
     removeQuestion: "Z Wotkryć wotstronić?",
     leaves: "nětko Wotkryć wopušći.",

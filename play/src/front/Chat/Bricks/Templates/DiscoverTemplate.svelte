@@ -3,7 +3,7 @@
     import LL, { locale } from "../../../../i18n/i18n-svelte";
     import type { TemplateNeed, TemplatePreview } from "./Template";
 
-    export let preview: Pick<TemplatePreview, "name" | "firstThing" | "setupRequired" | "routines">;
+    export let preview: Pick<TemplatePreview, "name" | "instructions" | "firstThing" | "setupRequired" | "routines">;
     /** The credit as it is said here: a maker without a public name is already in the person's words. */
     export let maker: string;
     export let missing: TemplateNeed[];
@@ -11,6 +11,9 @@
     export let back: () => void;
     /** A guest who tapped Create: the button asks them to sign in. */
     export let signIn: (() => void) | undefined = undefined;
+
+    // The instructions come along to the new Brick, so they can be read before it is made
+    let reading = false;
 
     $: ar = $locale.startsWith("ar");
     $: t = $LL.chat.brick.templates;
@@ -56,6 +59,18 @@
         <p>
             <strong>{words.routines}</strong>{words.routinesOff}
         </p>
+    {/if}
+    {#if preview.instructions}
+        <button
+            type="button"
+            class="read"
+            aria-expanded={reading}
+            data-testid="templateReadInstructions"
+            on:click={() => (reading = !reading)}>{words.readInstructions}</button
+        >
+        {#if reading}
+            <p class="instructions" dir="auto" data-testid="templateInstructions">{preview.instructions}</p>
+        {/if}
     {/if}
     <small>{words.yourBrick}</small>
     <footer>
@@ -144,6 +159,19 @@
         background: #ffffff12;
         font-weight: 600;
         cursor: pointer;
+    }
+    button.read {
+        justify-self: start;
+        padding: 0 10px;
+        color: #cdb9ff;
+        border: 0;
+        background: none;
+        text-decoration: underline;
+    }
+    .instructions {
+        max-height: 30vh;
+        overflow-y: auto;
+        white-space: pre-wrap;
     }
     button.go {
         background: linear-gradient(135deg, #8629fc, #4156f6);

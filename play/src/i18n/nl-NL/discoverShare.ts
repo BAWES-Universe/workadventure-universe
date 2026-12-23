@@ -8,7 +8,7 @@ const discoverShare: typeof en = {
     turnOn: "In Ontdekken vermelden",
     question: "In Ontdekken vermelden?",
     consent:
-        "Je pagina die alleen via de link bereikbaar is, wordt vindbaar. Na de controle kan iedereen haar zonder link vinden.",
+        "Je pagina die alleen via de link bereikbaar is, wordt vindbaar. Na de controle kan iedereen haar zonder link vinden. Ingelogde bezoekers kunnen hun eigen kopie maken.",
     remove: "Uit Ontdekken halen",
     removeQuestion: "Uit Ontdekken halen?",
     leaves: "verdwijnt nu uit Ontdekken.",

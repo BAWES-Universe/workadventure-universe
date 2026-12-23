@@ -21,7 +21,7 @@ export interface TemplateCard {
     starred: boolean;
     /** The viewer made it. */
     mine: boolean;
-    /** Opened from Discover, and its maker has no public name: no account name was sent. */
+    /** Someone else's, and its maker has no public name: say "A Universe member" in the reader's language. */
     anonymousMaker?: true;
 }
 
@@ -275,6 +275,8 @@ export function parseMakerTemplate(value: unknown): MakerTemplate | undefined {
 export interface MadeFrom {
     templateName: string;
     makerName: string;
+    /** Someone else's template, and its maker has no public name. */
+    anonymousMaker?: true;
     version: number;
     /** The template is still shared. */
     shared: boolean;
@@ -333,6 +335,7 @@ function parseMadeFrom(value: unknown): MadeFrom | undefined {
     return {
         templateName,
         makerName: maker ?? "",
+        ...(isRecord(value.maker) && value.maker.anonymous === true ? { anonymousMaker: true as const } : {}),
         version: typeof value.version === "number" ? value.version : 1,
         shared: value.shared === true,
     };

@@ -10,7 +10,7 @@ const discover: typeof en = {
     pickedBy: "Scelti dal team di Universe",
     seeAll: "Vedi tutto",
     deniedTitle: "Impossibile aprire",
-    denied: "Non è condiviso con te",
+    denied: "Questa pagina non è disponibile. Potrebbe essere stata rimossa o non essere condivisa con te",
     askSender: "Chiedi a chi l’ha inviato di condividerlo.",
     myCopy: "Crea la mia copia",
     copyHelp: "La tua copia tra i tuoi, all’inizio solo per te.",
@@ -65,6 +65,7 @@ const discover: typeof en = {
     routines: "Routine",
     routinesOff: "Spente finché non le attivi.",
     yourBrick: "Il tuo Brick, il tuo nome. Poi cambia ciò che vuoi.",
+    readInstructions: "Leggi le istruzioni",
     createBrick: "Crea Brick",
     back: "Indietro",
 };

@@ -9,7 +9,7 @@ const discover = {
     pickedBy: "يختارها فريق Universe",
     seeAll: "عرض الكل",
     deniedTitle: "تعذّر فتح هذا",
-    denied: "لم تتم مشاركة هذا معك",
+    denied: "هذه الصفحة غير متاحة. ربما أُزيلت أو لم تتم مشاركتها معك",
     askSender: "اطلب من المرسل مشاركته معك.",
     myCopy: "اصنع نسختي",
     copyHelp: "نسختك في «أعمالك»، تبدأ «أنت فقط».",
@@ -64,6 +64,7 @@ const discover = {
     routines: "المهام الدورية",
     routinesOff: "متوقفة حتى تشغّلها.",
     yourBrick: "«بريك» باسمك. غيّر ما تشاء بعد ذلك.",
+    readInstructions: "اقرأ التعليمات",
     createBrick: "أنشئ «بريك»",
     back: "رجوع",
 };

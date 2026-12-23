@@ -7,7 +7,8 @@ const discoverShare: typeof en = {
     shareFirst: "Scegli prima “Chiunque abbia il link” e pubblica questa pagina.",
     turnOn: "Metti in Scopri",
     question: "Metterla in Scopri?",
-    consent: "La tua pagina solo con link diventa individuabile. Dopo il controllo chiunque potrà trovarla senza link.",
+    consent:
+        "La tua pagina solo con link diventa individuabile. Dopo il controllo chiunque potrà trovarla senza link. I visitatori che hanno effettuato l’accesso possono crearne una copia propria.",
     remove: "Togli da Scopri",
     removeQuestion: "Toglierla da Scopri?",
     leaves: "esce da Scopri ora.",

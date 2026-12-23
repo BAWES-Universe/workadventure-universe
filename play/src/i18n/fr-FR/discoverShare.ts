@@ -8,7 +8,7 @@ const discoverShare: typeof en = {
     turnOn: "Publier dans Découvrir",
     question: "La publier dans Découvrir ?",
     consent:
-        "Votre page accessible par lien devient trouvable. Tout le monde pourra la trouver sans le lien une fois la vérification réussie.",
+        "Votre page accessible par lien devient trouvable. Tout le monde pourra la trouver sans le lien une fois la vérification réussie. Les visiteurs connectés peuvent en créer leur propre copie.",
     remove: "Retirer de Découvrir",
     removeQuestion: "La retirer de Découvrir ?",
     leaves: "quitte Découvrir maintenant.",

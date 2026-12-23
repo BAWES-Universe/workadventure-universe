@@ -8,7 +8,7 @@ const discoverShare: typeof en = {
     turnOn: "Listar em Descobrir",
     question: "Listar em Descobrir?",
     consent:
-        "Sua página apenas por link passa a ser descoberta. Depois da verificação, qualquer pessoa a encontra sem o link.",
+        "Sua página apenas por link passa a ser descoberta. Depois da verificação, qualquer pessoa a encontra sem o link. Visitantes conectados podem fazer a própria cópia.",
     remove: "Tirar de Descobrir",
     removeQuestion: "Tirar de Descobrir?",
     leaves: "sai de Descobrir agora.",
