@@ -84,9 +84,11 @@ describe('every bot hears voice notes', () => {
 });
 
 describe('the unclear threshold, a server setting', () => {
-    it('starts at the cited default, takes any value below zero, and ignores the rest', () => {
-        expect(noteLimits({} as NodeJS.ProcessEnv).unclearBelow).toBe(-1);
-        expect(noteLimits({ VOICE_NOTE_UNCLEAR_LOGPROB: '-0.6' } as NodeJS.ProcessEnv).unclearBelow).toBe(-0.6);
-        for (const value of ['0', '2', 'none', '']) expect(noteLimits({ VOICE_NOTE_UNCLEAR_LOGPROB: value } as NodeJS.ProcessEnv).unclearBelow).toBe(-1);
+    it('starts at even odds, takes any confidence from 0 to 1, and ignores the rest', () => {
+        expect(noteLimits({} as NodeJS.ProcessEnv).unclearBelow).toBe(0.5);
+        expect(noteLimits({ VOICE_NOTE_UNCLEAR_CONFIDENCE: '0.3' } as NodeJS.ProcessEnv).unclearBelow).toBe(0.3);
+        // 0 acts on whatever is heard
+        expect(noteLimits({ VOICE_NOTE_UNCLEAR_CONFIDENCE: '0' } as NodeJS.ProcessEnv).unclearBelow).toBe(0);
+        for (const value of ['-1', '2', 'none', '']) expect(noteLimits({ VOICE_NOTE_UNCLEAR_CONFIDENCE: value } as NodeJS.ProcessEnv).unclearBelow).toBe(0.5);
     });
 });

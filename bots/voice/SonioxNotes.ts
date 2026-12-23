@@ -4,7 +4,7 @@
  * said; a recorded note (m4a, webm, ogg) is a file, and Soniox reads those formats itself.
  */
 import { HearingError, type ClipHearer, type HearHooks } from './NoteHearing';
-import { averageLogProbability, mainLanguage } from './NoteWords';
+import { hearingConfidence, mainLanguage } from './NoteWords';
 import type { RecognitionConfig } from './protocol';
 
 export const SONIOX_API = 'https://api.soniox.com/v1';
@@ -141,7 +141,7 @@ export class SonioxNotes implements ClipHearer {
         first: Transcription,
         started: number,
         timeoutMs: number
-    ): Promise<{ text: string; seconds?: number; waitMs: number; logProbability?: number; language?: string }> {
+    ): Promise<{ text: string; seconds?: number; waitMs: number; confidence?: number; tokens?: number; language?: string }> {
         const now = this.options.now ?? Date.now;
         const sleep = this.options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
         const waitStarted = now();
@@ -158,13 +158,13 @@ export class SonioxNotes implements ClipHearer {
         const answer = await send(call, `${api}/transcriptions/${transcriptionId}/transcript`, { headers, signal });
         const text = typeof answer.text === 'string' ? answer.text : '';
         const ms = typeof state.audio_duration_ms === 'number' ? state.audio_duration_ms : undefined;
-        const logProbability = averageLogProbability(answer.tokens);
+        const sure = hearingConfidence(answer.tokens);
         const language = mainLanguage(answer.tokens);
         return {
             text,
             ...(ms !== undefined ? { seconds: ms / 1000 } : {}),
             waitMs,
-            ...(logProbability !== undefined ? { logProbability } : {}),
+            ...sure,
             ...(language ? { language } : {}),
         };
     }

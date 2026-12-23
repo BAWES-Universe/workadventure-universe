@@ -270,9 +270,11 @@ describe('a note for a bot', () => {
             expect((clip as { expect?: string[] }).expect).toEqual(['ar']);
             await hooks?.onSubmitted?.({ file: 'f-3', transcription: 't-3' });
             await hooks?.cleanup?.({ file: 'f-3', transcription: 't-3' });
-            return { text: 'bore da', seconds: 3, uploadMs: 1, waitMs: 1, logProbability: -2.5, language: 'cy' };
+            return { text: 'bore da', seconds: 3, uploadMs: 1, waitMs: 1, confidence: 0.2, tokens: 2, language: 'cy' };
         });
-        const heard = await turns({ unclearBelow: -1 }).hear('bot-1', 'event-u', { bytes: new Uint8Array([1]), expect: ['ar'] }, SENDER);
+        const lines: string[] = [];
+        const heard = await turns({ unclearBelow: 0.5, log: (line) => void lines.push(line) }).hear('bot-1', 'event-u', { bytes: new Uint8Array([1]), expect: ['ar'] }, SENDER);
+        expect(lines).toEqual(['voice note: hearing unclear: median confidence 0.200, 2 tokens, cut-off 0.5']);
         expect(heard).toEqual({ ok: false, reason: 'unclear', language: 'cy' });
         expect(order).toEqual(['submitted', 'hearing-failed', 'cleanup transcription', 'cleanup file']);
         expect(events.at(-1)).toMatchObject({ event: 'hearing-failed', charged: 'yes' });

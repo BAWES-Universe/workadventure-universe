@@ -16,7 +16,7 @@
 import { createHash } from 'node:crypto';
 import { availableParallelism } from 'node:os';
 import { decryptApiKey } from '../ai/encryption';
-import { HearingError, isUnclear, type ClipHearer, type HeardNote, type HearHooks } from './NoteHearing';
+import { HearingError, hearingScore, isUnclear, type ClipHearer, type HeardNote, type HearHooks } from './NoteHearing';
 import type { NoteLength } from './NoteLength';
 import type { CleanupJob, NoteHearingAnswer, Reservation, TurnEvent, VoiceNoteCapabilities, VoiceNoteOrbit } from './VoiceNoteOrbit';
 import type { RecognitionConfig } from './protocol';
@@ -58,7 +58,7 @@ export interface NoteTurnsOptions {
     /** The longest voice note now (Orbit's Limits), in seconds; undefined when Orbit can't say. */
     longestSeconds: () => Promise<number | undefined>;
     maxBytes: number;
-    /** The average log probability under which words are not acted on (NoteWords.ts); none when left out. */
+    /** The median confidence under which words are not acted on (NoteWords.ts); none when left out. */
     unclearBelow?: number;
     /** How a person's key did, for its health. */
     report?: (botId: string, providerId: string, outcome: { ok: true } | { ok: false; status?: number; rejected?: boolean }) => void;
@@ -308,6 +308,7 @@ export class NoteTurns {
         try {
             const heard = lease.reconcile && hearer.reconcile ? await hearer.reconcile(settings, lease.reconcile, hooks) : await hearer.hear(settings, { bytes: measured.bytes, filename: measured.filename, ...(expect?.length ? { expect } : {}) }, hooks);
             if (owner && botId) this.options.report?.(botId, providerId, { ok: true });
+            this.log(hearingScore(heard, this.options.unclearBelow));
             // Words too unsure to act on are never kept as heard, so no later try reads them back. The provider did the work: it stays counted
             if (isUnclear(heard, this.options.unclearBelow)) {
                 await this.record(turn.id, { event: 'hearing-failed', generation: lease.generation, charged: 'yes' });

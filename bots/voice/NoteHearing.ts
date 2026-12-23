@@ -39,13 +39,14 @@ export interface HearHooks {
     cleanup?: (refs: { file?: string; transcription?: string }) => Promise<{ file?: string; transcription?: string }>;
 }
 
-/** What a provider read in a clip. `logProbability` and `language` when it says how sure it was and what it took the words for. */
+/** What a provider read in a clip. `confidence` (0 to 1), `tokens` and `language` when it says how sure it was and what it took the words for. */
 export interface HeardByProvider {
     text: string;
     seconds?: number;
     uploadMs: number;
     waitMs: number;
-    logProbability?: number;
+    confidence?: number;
+    tokens?: number;
     language?: string;
 }
 
@@ -99,7 +100,7 @@ export interface NoteHearingOptions {
     allowance?: NoteAllowance;
     /** The longest clip heard, in seconds, and the most bytes read for it. Settings, not decisions of this file. */
     limits: { maxSeconds: number; maxBytes: number };
-    /** The average log probability under which words are not acted on (NoteWords.ts); none when left out. */
+    /** The median confidence under which words are not acted on (NoteWords.ts); none when left out. */
     unclearBelow?: number;
     /** How many notes are being heard at once; one more waits no longer than it takes to say it is busy. */
     maxConcurrent?: number;
@@ -179,6 +180,7 @@ export class NoteHearing {
                 const seconds = heard.seconds ?? clip.seconds;
                 if (!found.owner && allowance && seconds) allowance.spend(seconds);
                 if (seconds !== undefined && seconds > limits.maxSeconds) return { ok: false, reason: 'too-long' };
+                this.log(hearingScore(heard, this.options.unclearBelow));
                 if (isUnclear(heard, this.options.unclearBelow)) return { ok: false, reason: 'unclear', ...(heard.language ? { language: heard.language } : {}) };
                 const totalMs = now() - started;
                 this.log(`heard a ${seconds !== undefined ? `${seconds.toFixed(1)} s ` : ''}note with ${found.recognition.adapter} in ${totalMs} ms (download ${downloadMs}, upload ${heard.uploadMs}, wait ${heard.waitMs})`);
@@ -216,8 +218,14 @@ export class NoteHearing {
 }
 
 /** Whether the provider was too unsure of what it heard for it to be acted on. A provider that does not say is taken at its word. */
-export function isUnclear(heard: { logProbability?: number }, below: number | undefined): boolean {
-    return below !== undefined && heard.logProbability !== undefined && heard.logProbability < below;
+export function isUnclear(heard: { confidence?: number }, below: number | undefined): boolean {
+    return below !== undefined && heard.confidence !== undefined && heard.confidence < below;
+}
+
+/** The log line of one hearing, for tuning the cut-off: the outcome, the score and the token count. Never a word of the note. */
+export function hearingScore(heard: { text: string; confidence?: number; tokens?: number }, below: number | undefined): string {
+    const outcome = isUnclear(heard, below) ? 'unclear' : heard.text.trim() ? 'accepted' : 'no words';
+    return `hearing ${outcome}: median confidence ${heard.confidence?.toFixed(3) ?? 'not given'}, ${heard.tokens ?? 0} tokens, cut-off ${below ?? 'none'}`;
 }
 
 /** A line about a failure that cannot carry a key or words: the status or the error's name. */

@@ -60,7 +60,7 @@ describe('Soniox note hearing', () => {
         expect((await hinted(open, ['en'])).body).not.toHaveProperty('language_hints_strict');
         const { heard } = await hinted(open);
         expect(heard.language).toBe('ar');
-        expect(heard.logProbability).toBeCloseTo(Math.log(0.9));
+        expect(heard).toMatchObject({ confidence: 0.9, tokens: 1 });
     });
 
     it('leaves the deletes to the cleanup jobs when Orbit keeps them, and deletes at once what Orbit could not keep', async () => {
@@ -158,12 +158,27 @@ describe('NoteHearing', () => {
     });
 
     it('gives no words for a note it was too unsure of, and acts on a sure one', async () => {
-        const sure = (logProbability: number): ClipHearer => ({ hear: vi.fn(async () => ({ text: 'words', uploadMs: 1, waitMs: 1, logProbability, language: 'ar' })) });
-        await expect(build(sure(-2), settings(), { unclearBelow: -1 }).hear('$u', clip)).resolves.toEqual({ ok: false, reason: 'unclear', language: 'ar' });
-        await expect(build(sure(-0.2), settings(), { unclearBelow: -1 }).hear('$s', clip)).resolves.toMatchObject({ ok: true, text: 'words' });
+        const sure = (confidence: number, text = 'secret words'): ClipHearer => ({ hear: vi.fn(async () => ({ text, uploadMs: 1, waitMs: 1, confidence, tokens: 2, language: 'ar' })) });
+        await expect(build(sure(0.2), settings(), { unclearBelow: 0.5 }).hear('$u', clip)).resolves.toEqual({ ok: false, reason: 'unclear', language: 'ar' });
+        await expect(build(sure(0.8), settings(), { unclearBelow: 0.5 }).hear('$s', clip)).resolves.toMatchObject({ ok: true, text: 'secret words' });
         // No threshold, or a provider that does not say: taken at its word
-        await expect(build(sure(-2)).hear('$n', clip)).resolves.toMatchObject({ ok: true });
-        await expect(build(hearer(), settings(), { unclearBelow: -1 }).hear('$q', clip)).resolves.toMatchObject({ ok: true });
+        await expect(build(sure(0.2)).hear('$n', clip)).resolves.toMatchObject({ ok: true });
+        await expect(build(hearer(), settings(), { unclearBelow: 0.5 }).hear('$q', clip)).resolves.toMatchObject({ ok: true });
+    });
+
+    it('logs the score, the token count and the outcome of a heard note, taken or not, and never its words', async () => {
+        const lines: string[] = [];
+        const log = (line: string) => void lines.push(line);
+        for (const [id, confidence, text] of [['$a', 0.8, 'secret words'], ['$b', 0.2, 'secret words'], ['$c', 0.8, '']] as const) {
+            const h: ClipHearer = { hear: vi.fn(async () => ({ text, uploadMs: 1, waitMs: 1, confidence, tokens: 2 })) };
+            await build(h, settings(), { unclearBelow: 0.5, log }).hear(id, clip);
+        }
+        expect(lines.filter((line) => line.includes('hearing '))).toEqual([
+            'voice note: hearing accepted: median confidence 0.800, 2 tokens, cut-off 0.5',
+            'voice note: hearing unclear: median confidence 0.200, 2 tokens, cut-off 0.5',
+            'voice note: hearing no words: median confidence 0.800, 2 tokens, cut-off 0.5',
+        ]);
+        expect(lines.join()).not.toContain('secret');
     });
 
     it('does not fetch a clip that is over the limit', async () => {

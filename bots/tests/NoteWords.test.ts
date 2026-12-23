@@ -5,7 +5,9 @@
 import { describe, expect, it } from 'vitest';
 import { answersShort, SHORT_ANSWERS_RULE } from '../ai/answerLength';
 import { buildSystemPrompt } from '../ai/systemPrompt';
-import { UNCLEAR_LOG_PROBABILITY, askAgainLine, averageLogProbability, mainLanguage, typedLanguages } from '../voice/NoteWords';
+import { inferLanguage } from '../utils/inferLanguage';
+import { isUnclear } from '../voice/NoteHearing';
+import { UNCLEAR_CONFIDENCE, askAgainLine, hearingConfidence, mainLanguage, typedLanguages } from '../voice/NoteWords';
 
 const person = (message: string) => ({ sender: 'person', message });
 const brick = (message: string) => ({ sender: 'bot', message });
@@ -28,34 +30,55 @@ describe('the languages a person writes to a bot in', () => {
     it('is empty for someone who never typed to it', () => {
         expect(typedLanguages([])).toEqual([]);
     });
+
+    it('never takes Persian or Urdu letters for Arabic, and still reads the Gulf letters as Arabic', () => {
+        for (const text of ['سلام، حالت چطوره؟ کی می‌آیی', 'آپ کیسے ہیں', 'ٹھیک', 'ڈر', 'کہاں']) expect(inferLanguage(text)).toBeUndefined();
+        for (const text of ['شلونك اليوم', 'باچر گالوا لي', 'إلى المستشفى']) expect(inferLanguage(text)).toBe('ar');
+    });
+
+    it('does not hint Arabic to someone whose lines carry Persian or Urdu letters, whatever their other lines look like', () => {
+        expect(typedLanguages([person('سلام'), person('حالت چطوره؟ کی می‌آیی')])).toEqual([]);
+        expect(askAgainLine(typedLanguages([person('آپ کیسے ہیں'), person('شكرا')]))).toBe(
+            "I didn't hear it well. Can you say it again or type it?"
+        );
+    });
+
+    it('needs two different words to take a line for a Latin-script language', () => {
+        // Turkish: "o" is also a Portuguese word
+        for (const text of ['O bizimle geliyor', 'o ne, o kim', 'hola', 'Põhjus', '¿Dónde?']) expect(inferLanguage(text)).toBeUndefined();
+        expect(inferLanguage('where is it')).toBe('en');
+        expect(inferLanguage('¿Dónde está el restaurante?')).toBe('es');
+        expect(inferLanguage('onde você está')).toBe('pt');
+    });
 });
 
 describe('how sure the hearing was', () => {
-    it("averages the log of each word token's confidence", () => {
-        expect(
-            averageLogProbability([
-                { text: 'a', confidence: 1 },
-                { text: 'b', confidence: 1 },
-            ])
-        ).toBe(0);
-        expect(
-            averageLogProbability([
-                { text: 'a', confidence: 0.2 },
-                { text: 'b', confidence: 0.2 },
-            ])!
-        ).toBeLessThan(UNCLEAR_LOG_PROBABILITY);
-        expect(
-            averageLogProbability([
-                { text: 'a', confidence: 0.9 },
-                { text: ' ', confidence: 0.01 },
-            ])!
-        ).toBeGreaterThan(UNCLEAR_LOG_PROBABILITY);
+    const heard = (...confidences: number[]) => confidences.map((confidence) => ({ text: 'a', confidence }));
+    const refused = (...confidences: number[]) => isUnclear(hearingConfidence(heard(...confidences))!, UNCLEAR_CONFIDENCE);
+
+    it('reads the median, so one odd word never turns a clear short note away', () => {
+        expect(hearingConfidence(heard(0.99, 0.000001, 0.97))).toEqual({ confidence: 0.97, tokens: 3 });
+        expect(refused(0.99, 0.000001, 0.97)).toBe(false);
+        expect(refused(0.99, 0.000001)).toBe(false);
+    });
+
+    it('refuses a note that is poor all through, and acts on one in doubt', () => {
+        expect(refused(0.45, 0.45, 0.45, 0.45)).toBe(true);
+        expect(refused(0.3, 0.4, 0.45, 0.99)).toBe(true);
+        expect(refused(0.5, 0.5, 0.5)).toBe(false);
+        expect(refused(0.3, 0.6, 0.6)).toBe(false);
+        expect(refused(0.3, 0.3, 0.6, 0.6)).toBe(false);
+    });
+
+    it('counts words and numbers, never spaces or punctuation', () => {
+        const tokens = [{ text: 'no', confidence: 0.2 }, { text: ' ', confidence: 1 }, { text: '.', confidence: 1 }, { text: '?', confidence: 1 }];
+        expect(hearingConfidence(tokens)).toEqual({ confidence: 0.2, tokens: 1 });
     });
 
     it('says nothing when the provider gave no confidence', () => {
-        expect(averageLogProbability([])).toBeUndefined();
-        expect(averageLogProbability(undefined)).toBeUndefined();
-        expect(averageLogProbability([{ text: 'a' }])).toBeUndefined();
+        expect(hearingConfidence([])).toBeUndefined();
+        expect(hearingConfidence(undefined)).toBeUndefined();
+        expect(hearingConfidence([{ text: 'a' }])).toBeUndefined();
     });
 
     it('names the language most of the words were taken for', () => {
