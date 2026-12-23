@@ -55,8 +55,7 @@ export function failureCode(error: unknown): string {
 const ROOT = /(?:file:\/\/)?(\/[^\s():]*?\/)libs\/shared-utils\//.exec(new Error().stack ?? "")?.[1] ?? "/usr/src/";
 
 /** A line of a stack that names a source file by its full path. Only the place is taken. */
-const FRAME =
-    /^\s+at (?:async )?(?:.*? \()?((?:file:\/\/)?\/[\w.\-/[\]()%]+\.[cm]?[jt]sx?:\d+:\d+)\)?$/;
+const FRAME = /^\s+at (?:async )?(?:.*? \()?((?:file:\/\/)?\/[\w.\-/[\]()%]+\.[cm]?[jt]sx?:\d+:\d+)\)?$/;
 
 /**
  * The places in our code a stack passed through. They are taken only from what follows the whole message, and only when a frame comes
