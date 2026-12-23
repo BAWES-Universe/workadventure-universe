@@ -13,6 +13,13 @@ describe("what the bot server writes down", () => {
         expect(String(withoutEmails(new Error("no account for sam@example.com")))).not.toContain("sam@");
     });
 
+    it("writes out no more of an object than console would, address or not", () => {
+        const error = { to: "sam@example.com", config: { request: { auth: { key: "DEEPSECRET" } } } };
+        const printed = String(withoutEmails(error));
+        expect(printed).not.toContain("sam@");
+        expect(printed).not.toContain("DEEPSECRET");
+    });
+
     it("takes an address out of an encoded link, another alphabet, and however deep it sits, in a copy", () => {
         expect(withoutEmails("/u?e=sam%40example.com")).not.toContain("example.com");
         expect(withoutEmails("سارة@مثال.مصر")).toBe("[email]");

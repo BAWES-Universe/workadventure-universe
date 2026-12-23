@@ -163,6 +163,16 @@ test.describe("Map editor interacting with object @oidc @nomobile", () => {
     const uploadFileA1 = request.get(fileUrlA);
     expect((await uploadFileA1).ok()).toBeTruthy();
 
+    // Whether map storage still holds a file. Once its link is gone a read is refused whether or not the file is there,
+    // so the answer comes from the download of everything stored: a zip names each of its entries in clear text.
+    const isStored = async (url: string) => {
+      const download = await request.get("/download");
+      expect(download.ok()).toBeTruthy();
+      return (await download.body()).includes(decodeURIComponent(new URL(url).pathname.split("/").pop() ?? ""));
+    };
+    expect(await isStored(fileUrlA)).toBeTruthy();
+    expect(await isStored(fileUrlE)).toBeTruthy();
+
     // The file's window floats over the right of the map, where the area's panel is: close it, as a person would, to
     // reach the panel.
     await page.getByTestId("openHereClose").click();
@@ -173,6 +183,8 @@ test.describe("Map editor interacting with object @oidc @nomobile", () => {
     // Check if the PDF file of the area is still accessible
     const uploadedFileA2 = request.get(fileUrlA);
     expect((await uploadedFileA2).ok()).toBeFalsy();
+    // And it is deleted, not only refused
+    await expect.poll(() => isStored(fileUrlA)).toBeFalsy();
 
     await Menu.closeMapEditor(page);
 
@@ -186,6 +198,7 @@ test.describe("Map editor interacting with object @oidc @nomobile", () => {
 
     // The deletion travels through the pusher and the back to map-storage; the file is gone a moment later.
     await expect.poll(async () => (await request.get(fileUrlE)).ok()).toBeFalsy();
+    await expect.poll(() => isStored(fileUrlE)).toBeFalsy();
 
 
     await page.context().close();

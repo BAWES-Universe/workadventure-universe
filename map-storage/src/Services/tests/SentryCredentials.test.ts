@@ -61,6 +61,24 @@ describe("what Sentry is sent", () => {
         expect(all).toContain("upload failed");
     });
 
+    it("is a cleaned copy: what the server is still using is left as it was", () => {
+        const body: Record<string, unknown> = { accessToken: "BODYSECRET", note: "?code=ONETIME", at: new Date(0) };
+        body.self = body;
+        const event = {
+            request: { data: body, url: "https://maps.example/back#access_token=FRAGMENTSECRET&page=2" },
+        };
+
+        const clean = withoutCredentials(event);
+
+        expect(body.accessToken).toBe("BODYSECRET");
+        expect(body.note).toBe("?code=ONETIME");
+        expect(clean.request.data).not.toBe(body);
+        expect(clean.request.data.self).toBe(clean.request.data);
+        expect(clean.request.data.at).toBe("1970-01-01T00:00:00.000Z");
+        expect(clean.request.data.accessToken).toBe("[Filtered]");
+        expect(clean.request.url).toBe("https://maps.example/back#access_token=[Filtered]&page=2");
+    });
+
     it("is cleaned the same way by the uploader's copy", () => {
         const code = (path: string) => {
             const source = readFileSync(resolve(__dirname, path), "utf8");

@@ -13,8 +13,9 @@ const EMAIL = /[\p{L}\p{N}._+%-]{1,64}(?:@|%40)[\p{L}\p{N}-]{1,63}(?:\.[\p{L}\p{
 export function withoutEmails(value: unknown): unknown {
     if (typeof value === "string") return value.replace(EMAIL, REDACTED);
     if (typeof value !== "object" || value === null) return value;
-    // An object or an error is left as it is unless what would be printed of it holds an address
-    const printed = inspect(value, { depth: 4 });
+    // An object or an error is left as it is unless what would be printed of it holds an address. Printed to the depth
+    // console itself stops at, so cleaning a line never writes out fields it would have left out
+    const printed = inspect(value);
     const clean = printed.replace(EMAIL, REDACTED);
     return clean === printed ? value : clean;
 }

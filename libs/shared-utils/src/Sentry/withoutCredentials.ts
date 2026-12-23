@@ -9,9 +9,9 @@ const FILTERED = "[Filtered]";
 /** The name of a header, field or query parameter whose value is a credential. */
 const SECRET_NAME = /authorization|cookie|password|secret|token|api[-_]?key|sec[-_]websocket[-_](key|protocol)/i;
 
-/** `token=…` in an address or a query string, encoded or not; `code` is the one-time code of a sign-in. */
+/** `token=…` in an address, its query string or its fragment, encoded or not; `code` and `session_uri` are the one-time values of a sign-in. */
 const SECRET_PARAM =
-    /((?:^|[?&;]|%3F|%26)(?:[\w.-]{0,64}(?:token|secret|password|api[-_]?key)[\w.-]{0,64}|code)(?:=|%3D))(?:(?!%26)[^&#;\s"'])+/gi;
+    /((?:^|[?&;#]|%3F|%26|%23)(?:[\w.-]{0,64}(?:token|secret|password|api[-_]?key)[\w.-]{0,64}|code|session_uri)(?:=|%3D))(?:(?!%26)[^&#;\s"'])+/gi;
 
 /** `"token":"…"` in a body that is kept as text. */
 const SECRET_JSON_FIELD =
@@ -34,25 +34,36 @@ function cleanText(value: string): string {
         .replace(BEARER, `$1${FILTERED}`);
 }
 
-function clean(holder: Record<string, unknown>, depth: number, seen: WeakSet<object>): void {
-    if (seen.has(holder)) return;
-    seen.add(holder);
-    for (const [key, value] of Object.entries(holder)) {
+/**
+ * A cleaned copy, read the way it is written out as JSON. Nothing handed in is changed: the SDK holds the very objects
+ * the server is still using, such as a request's parsed body.
+ */
+function clean(value: unknown, depth: number, seen: Map<object, unknown>): unknown {
+    if (typeof value === "string") return cleanText(value);
+    if (typeof value !== "object" || value === null) return value;
+    const done = seen.get(value);
+    if (done !== undefined) return done;
+    if (depth > MAX_DEPTH) return "[too deep to read]";
+    const written = (value as { toJSON?: () => unknown }).toJSON;
+    if (typeof written === "function") return clean(written.call(value), depth + 1, seen);
+    const copy = (Array.isArray(value) ? [] : {}) as Record<string, unknown>;
+    seen.set(value, copy);
+    for (const [key, inner] of Object.entries(value)) {
         // The SDK's own working notes: it removes them itself and never sends them
-        if (depth === 0 && key === "sdkProcessingMetadata") continue;
-        if (value === null || value === undefined) continue;
-        if (SECRET_NAME.test(key) && typeof value !== "number" && typeof value !== "boolean") {
-            holder[key] = FILTERED;
-        } else if (typeof value === "string") {
-            holder[key] = cleanText(value);
-        } else if (typeof value === "object") {
-            if (depth >= MAX_DEPTH) holder[key] = "[too deep to read]";
-            else clean(value as Record<string, unknown>, depth + 1, seen);
-        }
+        if (depth === 0 && key === "sdkProcessingMetadata") copy[key] = inner;
+        else if (
+            SECRET_NAME.test(key) &&
+            inner !== null &&
+            inner !== undefined &&
+            typeof inner !== "number" &&
+            typeof inner !== "boolean"
+        )
+            copy[key] = FILTERED;
+        else copy[key] = clean(inner, depth + 1, seen);
     }
+    return copy;
 }
 
 export function withoutCredentials<E extends object>(event: E): E {
-    clean(event as Record<string, unknown>, 0, new WeakSet());
-    return event;
+    return clean(event, 0, new Map()) as E;
 }
