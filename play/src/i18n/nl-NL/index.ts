@@ -29,6 +29,7 @@ import dailyPublishing from "./dailyPublishing";
 import discover from "./discover";
 import discoverShare from "./discoverShare";
 import savedGallery from "./savedGallery";
+import home from "./home";
 
 const nl_NL = merge(en_US, {
     savedGallery,
@@ -60,6 +61,7 @@ const nl_NL = merge(en_US, {
     form,
     say,
     locate,
+    home,
 });
 
 export default nl_NL;

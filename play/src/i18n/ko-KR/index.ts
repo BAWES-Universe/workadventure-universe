@@ -30,6 +30,7 @@ import dailyPublishing from "./dailyPublishing";
 import discover from "./discover";
 import discoverShare from "./discoverShare";
 import savedGallery from "./savedGallery";
+import home from "./home";
 
 const ko_KR = merge(en_US, {
     savedGallery,
@@ -62,6 +63,7 @@ const ko_KR = merge(en_US, {
     form,
     messageScreen,
     locate,
+    home,
 });
 
 export default ko_KR;

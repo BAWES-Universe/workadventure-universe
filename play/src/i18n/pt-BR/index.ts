@@ -30,6 +30,7 @@ import dailyPublishing from "./dailyPublishing";
 import discover from "./discover";
 import discoverShare from "./discoverShare";
 import savedGallery from "./savedGallery";
+import home from "./home";
 
 const pt_BR = merge(en_US, {
     savedGallery,
@@ -62,6 +63,7 @@ const pt_BR = merge(en_US, {
     statusModal,
     say,
     locate,
+    home,
 });
 
 export default pt_BR;

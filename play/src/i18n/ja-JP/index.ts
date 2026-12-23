@@ -27,6 +27,7 @@ import dailyPublishing from "./dailyPublishing";
 import discover from "./discover";
 import discoverShare from "./discoverShare";
 import savedGallery from "./savedGallery";
+import home from "./home";
 
 const ja_JP = merge(en_US, {
     savedGallery,
@@ -56,6 +57,7 @@ const ja_JP = merge(en_US, {
     externalModule,
     form,
     locate,
+    home,
 });
 
 export default ja_JP;

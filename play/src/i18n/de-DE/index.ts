@@ -29,6 +29,7 @@ import dailyPublishing from "./dailyPublishing";
 import discover from "./discover";
 import discoverShare from "./discoverShare";
 import savedGallery from "./savedGallery";
+import home from "./home";
 
 const de_DE = merge(en_US, {
     savedGallery,
@@ -60,6 +61,7 @@ const de_DE = merge(en_US, {
     say,
     externalModule,
     locate,
+    home,
 });
 
 export default de_DE;

@@ -23,6 +23,7 @@ import dailyPublishing from "./dailyPublishing";
 import discover from "./discover";
 import discoverShare from "./discoverShare";
 import savedGallery from "./savedGallery";
+import home from "./home";
 
 const es_ES = merge(en_US, {
     savedGallery,
@@ -48,6 +49,7 @@ const es_ES = merge(en_US, {
     form,
     say,
     locate,
+    home,
 });
 
 export default es_ES;

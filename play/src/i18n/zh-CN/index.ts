@@ -22,6 +22,7 @@ import dailyPublishing from "./dailyPublishing";
 import discover from "./discover";
 import discoverShare from "./discoverShare";
 import savedGallery from "./savedGallery";
+import home from "./home";
 
 const zh_CN = merge(en_US, {
     savedGallery,
@@ -46,6 +47,7 @@ const zh_CN = merge(en_US, {
     form,
     say,
     locate,
+    home,
 });
 
 export default zh_CN;

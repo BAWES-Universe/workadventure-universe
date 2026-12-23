@@ -25,6 +25,7 @@ import dailyPublishing from "./dailyPublishing";
 import discover from "./discover";
 import discoverShare from "./discoverShare";
 import savedGallery from "./savedGallery";
+import home from "./home";
 
 const ca_ES = merge(en_US, {
     savedGallery,
@@ -52,6 +53,7 @@ const ca_ES = merge(en_US, {
     mapEditor,
     externalModule,
     locate,
+    home,
 });
 
 export default ca_ES;
