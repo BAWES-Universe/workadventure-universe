@@ -2813,20 +2813,26 @@ export class BotClient {
      * with it as it would with any message from them. Only a person in the bubble gets here, and Orbit's chat answer for
      * them is asked again, as for a message.
      */
-    async answerFromCard(spaceName: string, playerId: number, text: string, alone = false): Promise<boolean> {
+    async answerFromCard(spaceName: string, playerId: number, text: string, alone: boolean | 'typed' = false): Promise<boolean> {
         // A card asked in a held turn brings its pick back as one: the card says so, never what the person said last
-        return inTurn(alone ? this.privateTurnFor(spaceName, playerId) : null, () => this.takeCardAnswer(spaceName, playerId, text, alone));
+        const held = alone === true;
+        return inTurn(held ? this.privateTurnFor(spaceName, playerId) : null, () => this.takeCardAnswer(spaceName, playerId, text, alone));
     }
 
-    private async takeCardAnswer(spaceName: string, playerId: number, text: string, alone: boolean): Promise<boolean> {
+    private async takeCardAnswer(spaceName: string, playerId: number, text: string, alone: boolean | 'typed'): Promise<boolean> {
         if (!this.behavior || !this.spaces.has(spaceName) || !this.inBubble(playerId)) return false;
         // The owner may have limited who can chat with the bot since the card was shown: a tap is held to it like a message
         if (this.isMeetingSpace(spaceName)) return false;
-        // Taken at the tap, as for a typed line (see arrivalTurn)
-        const arrived = alone ? null : this.arrivalTurn(spaceName, playerId);
-        if (this.accessGate && !(await this.chatAllowed(this.accessGate, spaceName, playerId))) return false;
+        // Taken at the tap, as for a typed line (see arrivalTurn). A card asked by a line typed while alone brings its pick back
+        // as theirs alone, whoever is there by now; not as held
+        const held = alone === true;
+        const arrived: PrivateTurn | null = held ? null : alone === 'typed' ? { ...this.privateTurnFor(spaceName, playerId), typed: true } : this.arrivalTurn(spaceName, playerId);
+        const gate = this.accessGate;
+        const allowed = () => this.chatAllowed(gate!, spaceName, playerId);
+        // (held: already in its turn)
+        if (gate && !(await (held ? allowed() : inArrivedTurn(arrived, allowed)))) return false;
         const behavior = this.behavior;
-        const carryOn = alone
+        const carryOn = held
             ? behavior.onChatMessage(spaceName, text, playerId, undefined, undefined, undefined, undefined, undefined, undefined, true)
             : inArrivedTurn(arrived, () => behavior.onChatMessage(spaceName, text, playerId));
         carryOn.catch((error) => {
@@ -3090,14 +3096,15 @@ export class BotClient {
 
     /**
      * Hears a voice note and tells everyone who got it, so each shows "Listening…" and then the words under the note (or that it could
-     * not be heard). Returns the words for the bot, '' when the person's replies are used up (the note goes on as before and the reply path shows the limit card), or 'unheard' when there are none to give: the bot then does not answer a file it
+     * not be heard); only its sender when they were alone with the bot as they sent it (`turn`). Returns the words for the bot, '' when the person's replies are used up (the note goes on as before and the reply path shows the limit card), or 'unheard' when there are none to give: the bot then does not answer a file it
      * cannot read.
      */
     private async hearNearbyNote(
         spaceName: string,
         senderUserId: string,
         spaceMessage: { id?: string; url?: string; fileName?: string; voiceDurationMs?: number },
-        sender: { userId?: string; isGuest?: boolean } = {}
+        sender: { userId?: string; isGuest?: boolean } = {},
+        turn: PrivateTurn | null = null
     ): Promise<string> {
         const hearing = sharedNoteHearing(adminApiService);
         const id = spaceMessage.id;
@@ -3115,28 +3122,34 @@ export class BotClient {
             },
             sender,
             // "Listening…" once the note is on its way to be heard; never for a note refused before that
-            () => this.sendTranscript(spaceName, note, 'listening')
+            () => this.sendTranscript(spaceName, turn, note, 'listening')
         );
         // The person's replies are used up: the note is read as before, and the reply path shows the usual limit card
         // Not the same as reason 'allowance' (the person's listening minutes, or the hearing provider's own limit, were used up): that one means the note could not be heard, so it shows as a failed transcript below, on purpose.
         if ('reason' in heard && heard.reason === 'reply-limit') return '';
         const words = 'text' in heard ? tidyTranscript(heard.text, hearing.limits.maxChars) : '';
         if (!words) {
-            this.sendTranscript(spaceName, note, 'failed');
+            this.sendTranscript(spaceName, turn, note, 'failed');
             return 'unheard';
         }
-        this.sendTranscript(spaceName, note, 'heard', words);
+        this.sendTranscript(spaceName, turn, note, 'heard', words);
         return `[Voice note] ${words}`;
     }
 
-    /** What the bot heard in a note, for everyone in the space: the newest state of the note wins. */
+    /**
+     * What the bot heard in a note, for everyone in the space, or for the sender alone when the note's `turn` is private
+     * (with them gone, for nobody): the newest state of the note wins.
+     */
     private sendTranscript(
         spaceName: string,
+        turn: PrivateTurn | null,
         note: { messageId: string; senderUserId: string },
         state: 'listening' | 'heard' | 'failed',
         text?: string
     ): void {
         if (!this.spaces.get(spaceName)) return;
+        const onlyFor = turn ? this.holderIn(spaceName, turn) : undefined;
+        if (turn && !onlyFor) return;
         this.send({
             message: {
                 $case: 'publicEvent',
@@ -3145,7 +3158,7 @@ export class BotClient {
                     spaceEvent: {
                         event: {
                             $case: 'spaceMessageTranscript',
-                            spaceMessageTranscript: { ...note, state, ...(text ? { text } : {}) },
+                            spaceMessageTranscript: { ...note, state, ...(text ? { text } : {}), ...(onlyFor ? { onlyFor } : {}) },
                         },
                     },
                 },
@@ -4288,7 +4301,7 @@ export class BotClient {
                         if (noteForBot) {
                             // Counted on the person as Orbit knows them (their uuid), like their replies; unknown yet: not heard
                             const talker = this.behavior?.getTalker(senderId) ?? null;
-                            const heard = await this.hearNearbyNote(spaceName, senderUserId, spaceMessage, talker ?? {});
+                            const heard = await this.hearNearbyNote(spaceName, senderUserId, spaceMessage, talker ?? {}, arrived);
                             if (heard === 'unheard') break;
                             if (heard) lineText = lineText ? `${lineText}\n${heard}` : heard;
                         }

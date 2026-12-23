@@ -92,4 +92,17 @@ describe("the nearby chat line the server passes on", () => {
         const forAll = send();
         expect(forAll.$case === "spaceMessage" && forAll.spaceMessage.onlyFor).toBeUndefined();
     });
+
+    it("passes on the one person a bot's voice note transcript is for", () => {
+        const bot = { spaceUserId: "room_12", name: "Nora", characterTextures: [] } as unknown as SpaceUser;
+        const processed = eventProcessor.processPublicEvent(
+            {
+                $case: "spaceMessageTranscript",
+                spaceMessageTranscript: { messageId: "n1", state: "heard", senderUserId: "room_7", onlyFor: "room_7" },
+            },
+            "room_12",
+            [sender, bot]
+        );
+        expect(processed.$case === "spaceMessageTranscript" && processed.spaceMessageTranscript.onlyFor).toBe("room_7");
+    });
 });

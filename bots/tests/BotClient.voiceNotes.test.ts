@@ -157,7 +157,7 @@ afterEach(() => {
 });
 
 describe('BotClient: a voice note in nearby chat', () => {
-    it('is heard when the person is alone with the bot: the words go to everyone and to the bot', async () => {
+    it('is heard when the person is alone with the bot: the words go to them and to the bot', async () => {
         const t = setup();
         await t.receive(joined(KHALID));
         await t.receive(noteFrom(KHALID));
@@ -166,10 +166,47 @@ describe('BotClient: a voice note in nearby chat', () => {
         expect(hearing.hear.mock.calls[0][1]).toBe(`${SPACE}|room_${KHALID}|note-${KHALID}`);
         expect(hearing.hear.mock.calls[0][2]).toMatchObject({ url: 'https://files.example.test/note.webm', seconds: 4 });
         expect(t.transcripts()).toEqual([
-            { messageId: `note-${KHALID}`, senderUserId: `room_${KHALID}`, state: 'listening' },
-            { messageId: `note-${KHALID}`, senderUserId: `room_${KHALID}`, state: 'heard', text: 'what is on today' },
+            { messageId: `note-${KHALID}`, senderUserId: `room_${KHALID}`, state: 'listening', onlyFor: `room_${KHALID}` },
+            { messageId: `note-${KHALID}`, senderUserId: `room_${KHALID}`, state: 'heard', text: 'what is on today', onlyFor: `room_${KHALID}` },
         ]);
         expect(t.onChatMessage.mock.calls[0][1]).toBe('[Voice note] what is on today');
+    });
+
+    /** Khalid, alone with the bot, sends a note; `meanwhile` happens while it is being heard. */
+    async function heardWhile(meanwhile: (t: ReturnType<typeof setup>) => Promise<void>, result: unknown = { ok: true, text: 'my code is 4411', provider: 'soniox', timings: {} }) {
+        const t = setup();
+        await t.receive(joined(KHALID));
+        let done: (value: unknown) => void = () => {};
+        hearing.hear.mockImplementation((_bot: string, _id: string, _clip: unknown, _sender: unknown, onStart?: () => void) => {
+            onStart?.();
+            return new Promise((resolve) => (done = resolve));
+        });
+        // Not awaited yet: the line is not done with until its note is heard
+        const taking = t.receive(noteFrom(KHALID));
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        await meanwhile(t);
+        done(result);
+        await taking;
+        return t.transcripts().map((note) => [note.state, note.onlyFor]);
+    }
+
+    it('keeps what was heard from someone who walks in after it was sent', async () => {
+        expect(await heardWhile((t) => t.receive(joined(SARA)))).toEqual([
+            ['listening', `room_${KHALID}`],
+            ['heard', `room_${KHALID}`],
+        ]);
+    });
+
+    it('keeps a note that could not be heard from them too', async () => {
+        expect((await heardWhile((t) => t.receive(joined(SARA)), { ok: false, reason: 'failed' })).at(-1)).toEqual(['failed', `room_${KHALID}`]);
+    });
+
+    it('tells nobody what was heard once its sender has left', async () => {
+        const notes = await heardWhile(async (t) => {
+            await t.receive(joined(SARA));
+            await t.receive(left(KHALID));
+        });
+        expect(notes).toEqual([['listening', `room_${KHALID}`]]);
     });
 
     it('knows a note by who sent it as well as its id: someone reusing another person\'s note id gets their own hearing', async () => {
@@ -211,6 +248,8 @@ describe('BotClient: a voice note in nearby chat', () => {
 
         expect(hearing.hear).toHaveBeenCalledTimes(1);
         expect(t.onChatMessage.mock.calls[0][1]).toBe('[Voice note] what is on today');
+        // Sent with others there: everyone is told what was heard
+        expect(t.transcripts().map((note) => note.onlyFor)).toEqual([undefined, undefined]);
     });
 
     it('is not heard when it replies to someone else\'s message', async () => {
@@ -251,8 +290,8 @@ describe('BotClient: a voice note in nearby chat', () => {
         await t.receive(noteFrom(KHALID));
 
         expect(t.transcripts()).toEqual([
-            { messageId: `note-${KHALID}`, senderUserId: `room_${KHALID}`, state: 'listening' },
-            { messageId: `note-${KHALID}`, senderUserId: `room_${KHALID}`, state: 'failed' },
+            { messageId: `note-${KHALID}`, senderUserId: `room_${KHALID}`, state: 'listening', onlyFor: `room_${KHALID}` },
+            { messageId: `note-${KHALID}`, senderUserId: `room_${KHALID}`, state: 'failed', onlyFor: `room_${KHALID}` },
         ]);
         expect(t.onChatMessage).not.toHaveBeenCalled();
     });

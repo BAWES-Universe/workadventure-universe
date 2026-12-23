@@ -227,6 +227,44 @@ describe('the card in a bubble', () => {
         expect(saidFor).toEqual([7]);
     });
 
+    it('asked by a line typed while alone, is shown and said to them under the number a reload gave them', async () => {
+        const nearby = (s.approvals as unknown as { deps: { nearby: { say: (...args: unknown[]) => Promise<void>; card: (...args: unknown[]) => Promise<void> } } }).deps.nearby;
+        await typedAlone(() => proposeSaid(input()));
+        const said: unknown[] = [];
+        const shown: unknown[] = [];
+        vi.spyOn(nearby, 'say').mockImplementation(async () => void said.push(privateTurn()));
+        vi.spyOn(nearby, 'card').mockImplementation(async () => void shown.push(privateTurn()));
+        const back = { ...KHALID, playerId: 12 };
+        await s.approvals.personBack('b1', SPACE, back);
+        shown.length = 0;
+        await s.approvals.handleTap('b1', SPACE, back, tap('act_1', 1, { action: 'decide', option: 'decline' }));
+        await settle();
+        await settle();
+        const theirs = expect.objectContaining({ playerId: 12, who: 'uuid-khalid', typed: true });
+        expect(said).toEqual([theirs]);
+        expect(shown.length).toBeGreaterThan(0);
+        for (const turn of shown) expect(turn).toEqual(theirs);
+    });
+
+    it.each([
+        ['typed while alone', true],
+        ['asked by holding the button', undefined],
+    ] as const)('%s: a reload while the tool runs still shows them how it ended', async (_how, typed) => {
+        let finish: (value: unknown) => void = () => {};
+        s = setup({ write: fits, runResult: () => new Promise((resolve) => (finish = resolve)) });
+        const nearby = (s.approvals as unknown as { deps: { nearby: { say: (...args: unknown[]) => Promise<void>; card: (...args: unknown[]) => Promise<void>; reply: (...args: unknown[]) => Promise<void> } } }).deps.nearby;
+        await inTurn({ playerId: 7, spaceName: SPACE, ...(typed ? { typed } : {}) }, () => proposeSaid(input()));
+        await s.approvals.handleTap('b1', SPACE, KHALID, tap('act_1', 1, { action: 'decide', option: 'approve' }));
+        await settle();
+        await s.approvals.personBack('b1', SPACE, { ...KHALID, playerId: 12 });
+        const turns: unknown[] = [];
+        for (const name of ['say', 'card', 'reply'] as const) vi.spyOn(nearby, name).mockImplementation(async () => void turns.push(privateTurn()?.playerId));
+        finish([{ type: 'text', text: 'Sent' }]);
+        for (let i = 0; i < 5; i++) await settle();
+        // The card as it ended, and the line about it
+        expect(turns).toEqual([12, 12]);
+    });
+
     it('asked in front of everyone, is still said to everyone after a restart', async () => {
         expect(await declinedAfterRestart({})).toEqual({ lines: ["Khalid, I didn't send the email."], told: [] });
     });

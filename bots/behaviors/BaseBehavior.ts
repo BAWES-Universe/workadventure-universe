@@ -3,7 +3,7 @@
  */
 
 import { BotClient } from '../client/BotClient';
-import { heldTurn, inTurn, inTypedTurn, privateTurn, type PrivateTurn } from '../client/PrivateTurn';
+import { heldTurn, inTurn, inTypedTurn, onTurnKept, privateTurn, type PrivateTurn } from '../client/PrivateTurn';
 import type { PositionInterface } from '../../play/src/front/Connection/ConnexionModels';
 import type { SpaceUser } from '@workadventure/messages';
 import { PositionMessage_Direction } from '@workadventure/messages';
@@ -1104,9 +1104,10 @@ export abstract class BaseBehavior {
             }
         }
         
-        // A walk asked for in a held turn ends with a line for its holder alone, wherever they are by then
-        const turn = heldTurn();
-        this.walkTurn = turn ? { playerId: turn.playerId, ...(turn.who !== undefined ? { who: turn.who } : {}) } : null;
+        // A walk asked for in a private turn (held, or typed while alone) ends with a line for that person alone, wherever
+        // they are by then
+        const turn = privateTurn();
+        this.walkTurn = turn ? { playerId: turn.playerId, ...(turn.who !== undefined ? { who: turn.who } : {}), ...(turn.typed ? { typed: true } : {}) } : null;
         this.isLeading = true;
         this.tripCount++;
         this.arrivalClaimed = false;
@@ -1143,21 +1144,12 @@ export abstract class BaseBehavior {
         }
     }
 
-    /**
-     * End leading - bot stops leading and can return to original position
-     * @param targetPersonId Optional: ID of the person we led to (for special greeting)
-     * @param followerUuid Optional: UUID of the person who was following (for special greeting)
-     */
-    /**
-     * True the first time it is asked on a trip, false after. The Brick's update runs every tick and the arrival message is a slow model
-     * reply, so without this each tick at the target started another goodbye (20 to 50 in a minute in Khalid's chats).
-     */
     /** The private turn the walk under way was asked for in (see PrivateTurn). */
     private walkTurn: PrivateTurn | null = null;
 
     /**
-     * Says the end of a walk (`say`, to the people who followed). One asked for by holding the button is told to its
-     * holder alone, about them alone, or to nobody when they did not come.
+     * Says the end of a walk (`say`, to the people who followed). One asked for in a private turn is told to that person
+     * alone, about them alone, or to nobody when they did not come.
      */
     protected sayArrival<T extends { userId: number }>(followers: T[], say: (followers: T[]) => Promise<void>): Promise<void> {
         const turn = this.walkTurn;
@@ -1171,12 +1163,21 @@ export abstract class BaseBehavior {
         this.returnAfterLeading();
     }
 
+    /**
+     * True the first time it is asked on a trip, false after. The Brick's update runs every tick and the arrival message is a slow model
+     * reply, so without this each tick at the target started another goodbye (20 to 50 in a minute in Khalid's chats).
+     */
     protected claimArrival(): boolean {
         if (this.arrivalClaimed) return false;
         this.arrivalClaimed = true;
         return true;
     }
 
+    /**
+     * End leading - bot stops leading and can return to original position
+     * @param targetPersonId Optional: ID of the person we led to (for special greeting)
+     * @param followerUuid Optional: UUID of the person who was following (for special greeting)
+     */
     endLeading(targetPersonId?: number, followerUuid?: string): void {
         if (!this.bot) return;
 
@@ -2225,6 +2226,10 @@ export abstract class BaseBehavior {
             started.turn = privateTurn();
         }
         const capturedGen = started?.generation ?? 0;
+        // A typed line may be judged to be for its person alone only as the reply starts: the answer is kept as theirs too
+        onTurnKept((turn) => {
+            if (started && started.generation === capturedGen) started.turn = turn;
+        });
         // The AbortController for THIS generation — passed to the stream so
         // cancel/update can actually stop the in-flight provider call.
         const abortSignal = this.activeConversations.get(senderId)?.abortController?.signal;
@@ -2355,9 +2360,15 @@ export abstract class BaseBehavior {
     ): Promise<'queued' | 'cancelled' | 'proceed'> {
         const state = this.activeConversations.get(senderId);
         if (!state || !state.isGenerating) return 'proceed';
-        // While either the answer or the new line is a held turn, nothing about them is said to the bubble: no
-        // acknowledgement and no quick answer. Stopping still works
-        const quiet = held || state.held === true;
+        // While either the answer or the new line is a held turn, or the answer is private and the new line is not in a
+        // private turn of the same person, nothing about them is said: no acknowledgement and no quick answer, and none is
+        // worded. Stopping still works. Asked again after each wait: the answer may be judged private meanwhile
+        const own = privateTurn();
+        const isQuiet = (running: ConversationState): boolean => {
+            const turn = running.turn;
+            return held || running.held === true || (!!turn && !(own?.playerId === turn.playerId && (turn.who === undefined || own.who === turn.who)));
+        };
+        const wordless = isQuiet(state);
 
         // Several people around a voice bot: what a person SAYS while it answers them is kept in line, and never asked about
         // (it costs a call each) nor allowed to cancel or rewrite the answer: the answer may be the one to "stop", and
@@ -2375,18 +2386,19 @@ export abstract class BaseBehavior {
 
         let result: { action: InterruptionAction; message: string };
         try {
-            result = await this.classifyInterruption(currentTask, originalMessage, senderId);
+            result = await this.classifyInterruption(currentTask, originalMessage, senderId, wordless);
         } catch {
-            await this.enqueueMessage(senderId, originalMessage, augmentedMessage, url, mediaType, mimeType, galleryUrls, undefined, quiet, heardAt, heard, held);
+            await this.enqueueMessage(senderId, originalMessage, augmentedMessage, url, mediaType, mimeType, galleryUrls, undefined, wordless || isQuiet(state), heardAt, heard, held);
             return 'queued';
         }
 
         // Guard against the generation advancing during the classifyInterruption await
         const currentState = this.activeConversations.get(senderId);
         if (!currentState || currentState.generation !== interruptedGen) {
-            await this.enqueueMessage(senderId, originalMessage, augmentedMessage, url, mediaType, mimeType, galleryUrls, undefined, quiet, heardAt, heard, held);
+            await this.enqueueMessage(senderId, originalMessage, augmentedMessage, url, mediaType, mimeType, galleryUrls, undefined, wordless || (!!currentState && isQuiet(currentState)), heardAt, heard, held);
             return 'queued';
         }
+        const quiet = wordless || isQuiet(currentState);
         // Only a stop, or a correction of one held turn by the next, acts on an answer across the two
         if (quiet && result.action !== 'cancel' && !(result.action === 'update' && held && currentState.held)) {
             await this.enqueueMessage(senderId, originalMessage, augmentedMessage, url, mediaType, mimeType, galleryUrls, 'queue', true, heardAt, heard, held);
@@ -2458,12 +2470,12 @@ export abstract class BaseBehavior {
      * Uses the bot's own configured provider so classification works for
      * bots on any provider (not just DeepSeek).
      */
-    private async classifyInterruption(currentTask: string, newMessage: string, senderId?: number): Promise<{ action: InterruptionAction; message: string }> {
+    private async classifyInterruption(currentTask: string, newMessage: string, senderId?: number, wordless = false): Promise<{ action: InterruptionAction; message: string }> {
         if (!this.aiService) return { action: 'queue', message: '' };
         const botConfig = this.bot?.getFullConfig();
         const providerId = botConfig?.aiProviderRef;
         if (!providerId) return { action: 'queue', message: '' };
-        return this.aiService.quickClassify(providerId, currentTask, newMessage, botConfig?.botId, senderId !== undefined ? (this.userIdToUuid.get(senderId) ?? 'unknown') : undefined);
+        return this.aiService.quickClassify(providerId, currentTask, newMessage, botConfig?.botId, senderId !== undefined ? (this.userIdToUuid.get(senderId) ?? 'unknown') : undefined, wordless);
     }
 
     private async enqueueMessage(

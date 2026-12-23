@@ -1727,6 +1727,7 @@ message SpaceMessageTranscript {
   string state = 2;           // "listening", "heard" or "failed"
   optional string text = 3;   // the words, once heard
   string senderUserId = 4;    // the spaceUserId of the person who sent the note
+  optional string onlyFor = 5; // a note sent to a bot while its sender was alone with it: that person. The pusher delivers it to nobody else, and only a bot's word counts. Not set: everyone in the space, as before
 }
 
 message SpaceIsTyping {

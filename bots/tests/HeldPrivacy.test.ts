@@ -43,14 +43,16 @@ async function setup() {
     const inner = bot as unknown as Internals;
     inner.spaces.set(SPACE, ME);
     inner.userId = 12;
-    const speech = { begin: vi.fn(), final: vi.fn(), arrived: vi.fn(), wantsAll: () => false, spaceLeft: vi.fn(), endFor: vi.fn() };
+    const speech = { begin: vi.fn(), final: vi.fn(), arrived: vi.fn(), wantsAll: () => false, isSpeakingTo: () => false, spaceLeft: vi.fn(), endFor: vi.fn() };
     inner.speech = speech;
 
-    const model: { write?: () => void; fail?: () => void; during: unknown[]; heldDuring: boolean[] } = { during: [], heldDuring: [] };
+    /** `judging`: holds the reply back before it is judged who it is for. */
+    const model: { write?: () => void; fail?: () => void; judging?: Promise<void>; during: unknown[]; heldDuring: boolean[] } = { during: [], heldDuring: [] };
     const ai = {
         quickClassify: vi.fn(async () => ({ action: 'cancel', message: '' })),
         isRestingLine: () => false,
         generateBotResponseStream: async function* () {
+            await model.judging;
             // As AIService does when a turn starts: a held one, or one with nobody else there, is for its person alone
             bot.replyStarts(SPACE, 7, bot.answersHeld(7) || bot.othersWith(SPACE, 7)?.length === 0);
             await new Promise<void>((resolve, reject) => {
@@ -295,6 +297,102 @@ describe('a typed line whose person was alone with the bot when it arrived, and 
     });
 });
 
+describe('a line typed with others there, while the answer under way is private', () => {
+    const WORDED = 'WORDED: about your code';
+    const sara = (t: Awaited<ReturnType<typeof setup>>) => t.receive({ $case: 'addSpaceUserMessage', addSpaceUserMessage: { spaceName: SPACE, user: SARA } });
+    const line = (text: string) => ({
+        $case: 'publicEvent',
+        publicEvent: {
+            spaceName: SPACE,
+            senderUserId: KHALID.spaceUserId,
+            spaceEvent: { event: { $case: 'spaceMessage', spaceMessage: { message: text, name: KHALID.name } } },
+        },
+    });
+    /** The last argument of the classifier: whether it was told to write no words. */
+    const wordless = (t: Awaited<ReturnType<typeof setup>>) => (t.ai.quickClassify.mock.calls as unknown[][]).map((call) => call[5]);
+
+    /** The answer under way is private to Khalid; Sara is there when he types again. */
+    async function privateRunning(how: 'alone as it arrived' | 'judged alone later') {
+        const t = await setup();
+        let judge = () => {};
+        if (how === 'judged alone later') t.model.judging = new Promise<void>((resolve) => (judge = resolve));
+        else await t.leave(SARA);
+        await t.receive(line('@Nora what is my code'));
+        await settled();
+        // Judged later: Sara was there as he typed, and has left by the time the reply starts
+        if (how === 'judged alone later') await t.leave(SARA);
+        judge();
+        await settled();
+        await sara(t);
+        t.send.mockClear();
+        return t;
+    }
+
+    for (const how of ['alone as it arrived', 'judged alone later'] as const) {
+        it.each(['queue', 'answer', 'update'])(`${how}: a "%s" queues silently, and no words are asked for`, async (action) => {
+            const t = await privateRunning(how);
+            t.ai.quickClassify.mockResolvedValueOnce({ action, message: WORDED });
+            await t.receive(line('@Nora when is the demo?'));
+            await settled();
+            expect(wordless(t)).toEqual([true]);
+            expect(t.said()).toEqual([]);
+            // The private answer goes on, to him alone; the new line is answered after it, to everyone
+            t.model.write!();
+            await settled();
+            expect(new Set(t.said().map((piece) => piece.onlyFor))).toEqual(new Set([KHALID.spaceUserId]));
+            t.send.mockClear();
+            t.model.write!();
+            await settled();
+            expect(t.said().length).toBeGreaterThan(0);
+            expect(t.said().every((piece) => piece.onlyFor === undefined)).toBe(true);
+            expect(JSON.stringify(t.events())).not.toContain('WORDED');
+        });
+
+        it(`${how}: "stop" still stops, without a worded line`, async () => {
+            const t = await privateRunning(how);
+            t.ai.quickClassify.mockResolvedValueOnce({ action: 'cancel', message: WORDED });
+            await t.receive(line('@Nora stop'));
+            await settled();
+            expect(wordless(t)).toEqual([true]);
+            const conversations = (t.behavior as unknown as { activeConversations: Map<number, { isGenerating: boolean; messageQueue: unknown[] }> }).activeConversations;
+            expect(conversations.get(7)).toMatchObject({ isGenerating: false, messageQueue: [] });
+            expect(JSON.stringify(t.events())).not.toContain('WORDED');
+        });
+    }
+
+    it('says nothing either when the answer is judged private while the new line is being classified', async () => {
+        const t = await setup();
+        let judge = () => {};
+        t.model.judging = new Promise<void>((resolve) => (judge = resolve));
+        await t.receive(line('@Nora what is my code'));
+        await settled();
+        let classified: (value: { action: string; message: string }) => void = () => {};
+        t.ai.quickClassify.mockReturnValueOnce(new Promise((resolve) => (classified = resolve)));
+        await t.receive(line('@Nora and my password?'));
+        await settled();
+        await t.leave(SARA);
+        judge();
+        await settled();
+        await sara(t);
+        classified({ action: 'queue', message: WORDED });
+        await settled();
+        expect(JSON.stringify(t.events())).not.toContain('WORDED');
+    });
+
+    it('still words it for him when he is alone as he types again', async () => {
+        const t = await setup();
+        await t.leave(SARA);
+        await t.receive(line('what is my code'));
+        await settled();
+        t.send.mockClear();
+        t.ai.quickClassify.mockResolvedValueOnce({ action: 'queue', message: WORDED });
+        await t.receive(line('and my password?'));
+        await settled();
+        expect(wordless(t)).toEqual([false]);
+        expect(t.said().map((piece) => [piece.finalContent, piece.onlyFor])).toEqual([[WORDED, KHALID.spaceUserId]]);
+    });
+});
+
 describe('a held turn whose holder stepped out while the bot was thinking', () => {
     it('sends nothing: no answer to the bubble, nothing spoken', async () => {
         const t = await setup();
@@ -415,11 +513,63 @@ describe('a card picked later', () => {
     });
 });
 
+describe('a question card asked by a line typed while alone', () => {
+    const asked = { before: 'the trip', question: 'Which day?', choices: [{ id: 'a', label: 'Sunday' }, { id: 'b', label: 'Monday' }], multiple: false };
+    const person = { uuid: KHALID.uuid, name: 'Khalid', playerId: 7 };
+    const typedAlone = { playerId: 7, spaceName: SPACE, typed: true as const };
+
+    /** The cards as the server wires them: a pick goes back to the bot with the mark the card kept. */
+    async function cardsFor() {
+        const t = await setup();
+        vi.spyOn(t.bot, 'inBubble').mockReturnValue(true);
+        const shown: string[] = [];
+        const picks: unknown[] = [];
+        const cards = new QuestionCards({
+            cards: { send: async () => '$', say: async () => undefined },
+            nearby: { card: async (_bot: string, _room: string, _person: unknown, field: { id: string }) => void shown.push(field.id), reply: async () => undefined, say: async () => undefined, write: async () => null } as never,
+            waitMinutes: async () => 10,
+            picked: async (picked) => {
+                picks.push(picked.alone);
+                return t.bot.answerFromCard(picked.roomId, picked.person.playerId!, picked.text, picked.alone);
+            },
+        });
+        const ask = () => cards.ask({ botId: 'bot-test', roomId: SPACE, person, asked: asked as never });
+        const pick = () => cards.handleTap('bot-test', SPACE, person, { ask: shown[0], revision: 1, tap: { action: 'pick', choices: ['b'] } as never });
+        return { ...t, ask, pick, picks };
+    }
+
+    async function pickedWithSaraThere(t: Awaited<ReturnType<typeof cardsFor>>) {
+        t.send.mockClear();
+        await t.pick();
+        await settled();
+        t.model.write!();
+        await settled();
+        expect(t.picks).toEqual(['typed']);
+        expect(t.said().length).toBeGreaterThan(0);
+        expect(new Set(t.said().map((piece) => piece.onlyFor))).toEqual(new Set([KHALID.spaceUserId]));
+        // As a typed line, not a held one: logged, remembered and counted like any other
+        expect(t.model.heldDuring).toEqual([false]);
+    }
+
+    it('brings the pick back to them alone, though others are there at the tap', async () => {
+        const t = await cardsFor();
+        await inTurn(typedAlone, t.ask);
+        await pickedWithSaraThere(t);
+    });
+
+    it('does so too when the card was already open and is asked for again while alone', async () => {
+        const t = await cardsFor();
+        await t.ask();
+        await inTurn(typedAlone, t.ask);
+        await pickedWithSaraThere(t);
+    });
+});
+
 describe('a walk asked for in a held turn', () => {
-    async function arrive(followers: number[]) {
+    async function arrive(followers: number[], typed?: true) {
         const t = await setup();
         const position = t.bot.getState().getPosition();
-        inTurn(t.bot.privateTurnFor(SPACE, 7), () => t.behavior.startLeading('uuid-khalid', { type: 'area', name: 'Kitchen', position: { ...position } }));
+        inTurn({ ...t.bot.privateTurnFor(SPACE, 7), ...(typed ? { typed } : {}) }, () => t.behavior.startLeading('uuid-khalid', { type: 'area', name: 'Kitchen', position: { ...position } }));
         vi.spyOn(t.bot, 'getNearbyPlayers').mockReturnValue(followers.map((userId) => ({ userId, position: { ...position } })) as never);
         vi.spyOn(t.bot, 'getIsFollowingPath').mockReturnValue(false);
         const told: Array<[number[], number | undefined]> = [];
@@ -437,6 +587,10 @@ describe('a walk asked for in a held turn', () => {
 
     it('ends with no line for anyone when the holder did not come', async () => {
         expect(await arrive([9])).toEqual([[[], 7]]);
+    });
+
+    it('asked by a line typed while alone, ends the same way', async () => {
+        expect(await arrive([9, 7], true)).toEqual([[[7], 7]]);
     });
 });
 

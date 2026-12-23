@@ -903,6 +903,15 @@ describe("AIService – finding a bot's AI by bot id", () => {
                 expect(generate).toHaveBeenCalledTimes(1);
             });
 
+            it("asks for no words, and returns none, about an answer that is private to someone", async () => {
+                const { service, generate } = slowLookup(0);
+                generate.mockResolvedValue({ content: '{"action":"queue","message":"About your code 4411"}' });
+                const pending = service.quickClassify("key-abc", "my code is 4411", "when is the demo?", "bot-1", undefined, true);
+                await vi.advanceTimersByTimeAsync(1);
+                expect(await pending).toEqual({ action: "queue", message: "" });
+                expect(`${generate.mock.calls[0][0]} ${generate.mock.calls[0][1]}`).not.toMatch(/message to|followup|and message/i);
+            });
+
             it("gives up on a lookup that takes longer than the quick deadline, without calling the provider", async () => {
                 const { service, generate } = slowLookup(10000);
                 const pending = service.quickGenerate("key-abc", "sys", "prompt", "bot-1");

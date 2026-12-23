@@ -23,7 +23,14 @@ export interface PrivateTurn {
 }
 
 /** `typedFor`: a typed line of this person's is being answered, and may still be judged to be for them alone. */
-const turns = new AsyncLocalStorage<{ turn: PrivateTurn | null; typedFor?: number }>();
+interface Running {
+    turn: PrivateTurn | null;
+    typedFor?: number;
+    /** See onTurnKept. */
+    kept?: (turn: PrivateTurn) => void;
+}
+
+const turns = new AsyncLocalStorage<Running>();
 
 /** Runs `work` as part of this private turn, or (null) as nobody's: what is queued from one turn never takes another's. */
 export function inTurn<T>(turn: PrivateTurn | null | undefined, work: () => T): T {
@@ -31,11 +38,12 @@ export function inTurn<T>(turn: PrivateTurn | null | undefined, work: () => T): 
 }
 
 /** Runs `work` in `running`, which is emptied once the work is done: what it started that lives on (a timer, a walk) is not part of it. */
-function runThenClear<T>(running: { turn: PrivateTurn | null; typedFor?: number }, work: () => Promise<T>): Promise<T> {
+function runThenClear<T>(running: Running, work: () => Promise<T>): Promise<T> {
     return turns.run(running, () =>
         work().finally(() => {
             running.turn = null;
             running.typedFor = undefined;
+            running.kept = undefined;
         })
     );
 }
@@ -60,7 +68,15 @@ export function inTypedTurn<T>(playerId: number, work: () => Promise<T>): Promis
 /** The typed line being answered was judged to be for its person alone: the rest of its turn is private to them. */
 export function keepTurnToOne(turn: PrivateTurn): void {
     const running = turns.getStore();
-    if (running && running.typedFor === turn.playerId) running.turn ??= turn;
+    if (!running || running.typedFor !== turn.playerId || running.turn) return;
+    running.turn = turn;
+    running.kept?.(turn);
+}
+
+/** Has `listener` told when the typed line being answered is judged to be for its person alone (see keepTurnToOne). */
+export function onTurnKept(listener: (turn: PrivateTurn) => void): void {
+    const running = turns.getStore();
+    if (running) running.kept = listener;
 }
 
 /** The private turn the running work belongs to, if any: whatever it sends is for its person alone. */

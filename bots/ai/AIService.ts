@@ -8423,10 +8423,22 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
      * Used by BaseBehavior.handleInterruption to route mid-stream messages.
      * Uses the bot's OWN configured provider (not a hardcoded one), so the
      * interruption feature works for bots on any provider.
-     * Returns the action and a message to say as a followup.
+     * Returns the action and a message to say as a followup. `wordless`: nothing may be said about the answer under way
+     * (it is private to someone, see BaseBehavior.handleInterruption), so no words are asked for and none are returned.
      */
-    async quickClassify(providerId: string, currentTask: string, newMessage: string, botId?: string, asker?: string): Promise<{ action: InterruptionAction; message: string }> {
-        const prompt = `Current task: "${currentTask}"
+    async quickClassify(providerId: string, currentTask: string, newMessage: string, botId?: string, asker?: string, wordless = false): Promise<{ action: InterruptionAction; message: string }> {
+        const prompt = wordless
+            ? `Current task: "${currentTask}"
+New message: "${newMessage}"
+
+Classify:
+- "update": They're correcting, refining, or changing the current request.
+- "cancel": They want to stop entirely.
+- "answer": They're asking something about the current task.
+- "queue": They're starting something unrelated.
+
+Return JSON: { "action": "..." }`
+            : `Current task: "${currentTask}"
 New message: "${newMessage}"
 
 Classify and respond:
@@ -8446,7 +8458,7 @@ Return JSON: { "action": "...", "message": "what to say as a followup" }`;
         // until this call resolves. Fall back to queue on deadline expiry.
         const result = await this.runBoundedProviderCall(providerId, (provider, config, signal) =>
             provider.generate(
-                'Classify the following message. Return JSON with action and message.',
+                wordless ? 'Classify the following message. Return JSON with the action only.' : 'Classify the following message. Return JSON with action and message.',
                 prompt,
                 config,
                 undefined,
@@ -8459,7 +8471,7 @@ Return JSON: { "action": "...", "message": "what to say as a followup" }`;
         if (!result) return { action: 'queue', message: '' };
 
         const parsed = this.parseInterruptionResult(result.content);
-        if (parsed) return parsed;
+        if (parsed) return wordless ? { action: parsed.action, message: '' } : parsed;
 
         // Fallback: try to parse from raw text response
         const trimmed = result.content.trim().toLowerCase();

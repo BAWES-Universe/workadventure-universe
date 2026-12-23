@@ -721,7 +721,7 @@ export class ToolApprovals {
             card.person = person;
             // What comes of a tap on a held turn's card is private as that turn was: what runs, what it sends, a card asked again
             const found = card;
-            const turn = found.alone && person.playerId !== undefined ? { playerId: person.playerId, spaceName: roomId } : found.typedTo ?? privateTurn();
+            const turn = this.turnOf(found) ?? privateTurn();
             await inTurn(turn, () => this.actOnTap(botId, roomId, person, found, tap));
         } catch (error) {
             console.warn(`[ToolApprovals] Could not take the tap on ${tap.ask}:`, errorText(error));
@@ -917,7 +917,7 @@ export class ToolApprovals {
             const access = pluckGitHubAccess(result);
             if (access && card.ownersCard && this.deps.gitHubCard) {
                 const place = { botId, roomId, person, nearby: card.nearby };
-                showAccess = () => this.deps.gitHubCard!(place, access).catch(() => undefined);
+                showAccess = () => inTurn(this.turnOf(card) ?? privateTurn(), () => this.deps.gitHubCard!({ ...place, person: card.person }, access)).catch(() => undefined);
             }
             // A batch of actions whose tool answered with its own error may have run some of them: not sure, never "nothing was done"
             // (a single action of an App is run through that batch tool underneath: its card names the action, its entry the batch tool)
@@ -971,7 +971,8 @@ export class ToolApprovals {
         }
         if (card.nearby) {
             if (!this.deps.nearby) throw new Error('Nearby cards are not set up');
-            await this.deps.nearby.card(card.botId, card.roomId, card.person, ask);
+            // A private card goes in its person's turn as they are now, not in that of a tap from before they reloaded
+            await inTurn(this.turnOf(card) ?? privateTurn(), async () => this.deps.nearby?.card(card.botId, card.roomId, card.person, ask));
             // The game changes the card it has by its id, so the id is all that says it was sent
             return ask.id;
         }
@@ -980,6 +981,16 @@ export class ToolApprovals {
         // The chat can answer without an event id (nothing was accepted): that is not a card shown, and nothing that waits for the card to show (a confirmation that the person was told) may go
         if (typeof sent !== 'string' || sent === '') throw new Error('The chat did not take the card');
         return sent;
+    }
+
+    /**
+     * The private turn of a card whose person it is alone (asked by holding the button, or by a line typed while alone), else
+     * undefined. Under the number that person has now, since a reload gives them another: `card.person` only ever takes the
+     * number of someone with their uuid, and the turn names that uuid, so whoever else has a number by then is sent nothing.
+     */
+    private turnOf(card: Card): PrivateTurn | undefined {
+        if ((!card.alone && !card.typedTo) || card.person.playerId === undefined) return card.typedTo;
+        return { playerId: card.person.playerId, spaceName: card.roomId, who: card.person.uuid, ...(card.alone ? {} : { typed: true }) };
     }
 
     /** A short plain line to the person alone: in a direct message in the chat, in a bubble a reply only they see. */
@@ -998,9 +1009,8 @@ export class ToolApprovals {
     /** One line everyone in the bubble reads and, from a voice bot, hears; for a held turn's card, or one typed while alone, its person alone. Never throws. */
     private async say(card: Card, line: string): Promise<void> {
         try {
-            if (card.alone) return await this.tell(card.botId, card.roomId, card.person, line);
-            // Said in the typed turn the card came from, whoever's timer or tap brings the line
-            await inTurn(card.typedTo ?? privateTurn(), async () => this.deps.nearby?.say(card.botId, card.roomId, line));
+            // Said in the private turn the card came from, whoever's timer or tap brings the line
+            await inTurn(this.turnOf(card) ?? privateTurn(), async () => (card.alone ? this.tell(card.botId, card.roomId, card.person, line) : this.deps.nearby?.say(card.botId, card.roomId, line)));
         } catch (error) {
             console.warn(`[ToolApprovals] Could not say a line in ${card.roomId}:`, errorText(error));
         }
@@ -1203,8 +1213,9 @@ export class ToolApprovals {
             try {
                 const waiting = card.waiting && Date.parse(card.facts.action.reviewExpiresAt) > this.now();
                 const ask = buildAsk(card.facts, this.now(), waiting ? undefined : card.lastAnswer ?? (card.waiting ? { expired: true } : undefined));
-                if (!waiting && !ask.answer) continue;
+                // Also for one still running, with nothing to show yet: how it ends is for them under this number
                 card.person = { ...card.person, playerId: person.playerId };
+                if (!waiting && !ask.answer) continue;
                 await this.deps.nearby?.card(botId, roomId, card.person, ask);
             } catch (error) {
                 console.warn(`[ToolApprovals] Could not show the card ${id} again:`, errorText(error));
