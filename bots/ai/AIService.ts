@@ -5403,9 +5403,9 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                     if (last && call.name !== opts.final) {
                         opts.skipped?.();
                         text = JSON.stringify({ error: `This check is out of steps: call ${opts.final}.` });
-                    } else if (!last && call.name === opts.final && results.some((result) => result.name !== opts.final)) {
-                        // The calls of a step are all written before any of them is answered: an ending after a read in the same step was
-                        // written without what it found, so it waits for the next one
+                    } else if (!last && call.name === opts.final && pending.some((other) => other.name !== opts.final)) {
+                        // The calls of a step are all written before any of them is answered: an ending beside something else, before it or
+                        // after it, was written without what that found, so it waits for the next step
                         text = JSON.stringify({ error: `You have not seen the answers to your other calls yet. Look at them, then call ${opts.final} in the next step.` });
                     } else text = await opts.runTool(call.name, args);
                 } catch (error) {

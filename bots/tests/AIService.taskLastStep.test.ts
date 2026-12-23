@@ -189,12 +189,16 @@ describe("AIService – the last step of a goal or task", () => {
         expect(ended).toEqual({ ended: "final" });
     });
 
-    it.each([
-        ["on the last step", 1],
-        ["on an earlier step", 3],
-    ])("notes a read that never happened when the ending comes before it, %s", async (_when, maxSteps) => {
+    it("holds back an ending written before a read in the same step too", async () => {
+        const { ended, ran } = await run([calls("finish_check", "read_web_page"), call("finish_check", "b")], ok);
+        expect(ran.mock.calls.map(([name]) => name)).toEqual(["read_web_page", "finish_check"]);
+        expect(sent()).toHaveLength(2);
+        expect(ended).toEqual({ ended: "final" });
+    });
+
+    it("notes a read that never happened when the ending comes before it on the last step", async () => {
         const skipped = vi.fn();
-        const { ended, ran } = await run([calls("finish_check", "read_web_page")], ok, maxSteps, skipped);
+        const { ended, ran } = await run([calls("finish_check", "read_web_page")], ok, 1, skipped);
         expect(ended).toEqual({ ended: "final" });
         expect(ran.mock.calls.map(([name]) => name)).toEqual(["finish_check"]);
         expect(skipped).toHaveBeenCalledTimes(1);

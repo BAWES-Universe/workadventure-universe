@@ -835,7 +835,6 @@ describe('each model call of a run is on the books, one row each, under the runâ
             [
                 { content: '', done: false, toolCalls: [{ id: 'c1', name: 'finish_check', arguments: '{"result":"tell_them","message":"Price dropped"}' }] },
                 { content: '', done: false, toolCalls: [{ id: 'c2', name: 'finish_check', arguments: '{"result":"nothing_new"}' }] },
-                { content: '', done: false, toolCalls: [{ id: 'c3', name: 'read_web_page', arguments: '{}' }] },
                 done(100),
             ],
         ]);
