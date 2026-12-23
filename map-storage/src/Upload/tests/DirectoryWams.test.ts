@@ -104,7 +104,8 @@ describe("folder changes and unsaved edits", () => {
     });
     /* eslint-enable no-await-in-loop */
 
-    it("never changes a recovery copy from a ZIP, and puts a missing one back", async () => {
+    // The disk store drops a "/" at the end of an entry's name.
+    it.each(["", "/", "//"])("never changes a recovery copy from a ZIP entry ending in '%s'", async (end) => {
         const [kept, missing] = ["unsaved", "replaced"].map(
             (reason) => `rooms/a/map.wam.${reason}-${"0".repeat(64)}.bak`
         );
@@ -113,8 +114,8 @@ describe("folder changes and unsaved edits", () => {
         const archive = archiver("zip");
         archive.on("data", (chunk: Buffer) => chunks.push(chunk));
         const finished = once(archive, "end");
-        archive.append("other bytes", { name: path.basename(kept) });
-        archive.append("a copy from a download", { name: path.basename(missing) });
+        archive.append("other bytes", { name: path.basename(kept) + end });
+        archive.append("a copy from a download", { name: path.basename(missing) + end });
         await archive.finalize();
         await finished;
         const body = new FormData();

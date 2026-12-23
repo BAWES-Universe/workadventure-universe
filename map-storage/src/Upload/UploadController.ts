@@ -32,7 +32,7 @@ import { overlayWam } from "../Services/WamMerge";
 import { _axios } from "../Services/axiosInstance";
 import type { FileSystemInterface } from "./FileSystemInterface";
 import { FileNotFoundError } from "./FileNotFoundError";
-import { isRecoveryCopy, RECOVERY_COPY } from "./RecoveryCopy";
+import { isRecoveryCopy } from "./RecoveryCopy";
 
 const limit = pLimit(10);
 
@@ -242,7 +242,7 @@ export class UploadController {
                             );
                             const wamUrl = `${req.protocol}://${req.hostname}${directory}/${zipEntry.path}`;
                             wamToPurge.push(wamUrl);
-                        } else if (RECOVERY_COPY.test(key)) {
+                        } else if (isRecoveryCopy(key)) {
                             // A kept copy can be the only one of an edit: a ZIP can put a missing one back, never
                             // change one.
                             promises.push(this.restoreRecoveryCopy(key, zipEntry));
