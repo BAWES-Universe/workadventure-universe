@@ -12,7 +12,7 @@ const MATCHED = [...KNOWN, 'bill', 'payment_failed'];
 /** Worse than merely owed, so news of its own: only a settlement replaces these, never "unpaid" or "due". */
 const LATE = ['overdue', 'past_due', 'outstanding', 'declined', 'payment_declined'];
 /** Row words that say where money stands. A newer row with another word ("sent", "unread") says nothing about it. */
-const MONEY = new Set([...MATCHED, ...LATE, 'open', 'pending', 'processing', 'requires_action', 'requires_payment_method', 'succeeded',
+const MONEY = new Set([...MATCHED, ...LATE, 'open', 'pending', 'processing', 'requires_action', 'requires_payment_method',
     'partially_paid', 'refund_pending', 'refunded', 'partially_refunded', 'disputed', 'in_dispute', 'chargeback', 'charged_back', 'void',
     'voided', 'canceled', 'cancelled', 'uncollectible', 'written_off']);
 type Read = { source?: string; ids: Set<string>; payments: Map<string, Payment>; lookup: string; complete: boolean };
@@ -53,11 +53,11 @@ function inspect(text: string, { ids, payments }: Read): 'ok' | 'partial' | 'fai
         const date = row.timestamp ?? row.created_at ?? row.date ?? row.at;
         const state = row.payment_status ?? row.status ?? row.state;
         if (typeof ref !== 'string' || typeof date !== 'string' || typeof state !== 'string') continue;
-        // "Paid" and "paid" are one word, and a payment that succeeded is paid
+        // "Paid" and "paid" are one word
         const word = state.trim().toLowerCase().replace(/[\s-]+/g, '_');
         if (!MONEY.has(word)) continue;
         const at = Date.parse(date);
-        if (Number.isFinite(at) && at > (payments.get(ref)?.at ?? -Infinity)) payments.set(ref, { at, state: word === 'succeeded' ? 'paid' : word });
+        if (Number.isFinite(at) && at > (payments.get(ref)?.at ?? -Infinity)) payments.set(ref, { at, state: word });
     }
     return partial ? 'partial' : 'ok';
 }
