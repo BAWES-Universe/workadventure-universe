@@ -10,7 +10,7 @@ const discover: typeof en = {
     pickedBy: "Wot Universe-teama wubrane",
     seeAll: "Wšitko pokazać",
     deniedTitle: "To njeda so wočinić",
-    denied: "To njeje so z tobu dźěliło",
+    denied: "Tuta strona k dispoziciji njesteji. Snano je so wotstroniła abo njeje so z tobu dźěliła",
     askSender: "Poproś wosobu, kiž je to pósłała, to dźělić.",
     myCopy: "Moju kopiju wutworić",
     copyHelp: "Twoja kopija pola twojich, najprjedy jenož za tebje.",
@@ -65,6 +65,7 @@ const discover: typeof en = {
     routines: "Rutiny",
     routinesOff: "Wupinjene, doniž je njezapinješ.",
     yourBrick: "Twój Brick, twoje mjeno. Potom móžeš wšitko změnić.",
+    readInstructions: "Pokiwy čitać",
     createBrick: "Brick wutworić",
     back: "Wróćo",
 };

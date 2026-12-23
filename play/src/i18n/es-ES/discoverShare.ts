@@ -8,7 +8,7 @@ const discoverShare: typeof en = {
     turnOn: "Mostrar en Descubrir",
     question: "¿Mostrarla en Descubrir?",
     consent:
-        "Esto hace que tu página de solo enlace se pueda descubrir. Cualquiera podrá encontrarla sin el enlace cuando pase la revisión.",
+        "Esto hace que tu página de solo enlace se pueda descubrir. Cualquiera podrá encontrarla sin el enlace cuando pase la revisión. Los visitantes con sesión iniciada pueden hacer su propia copia.",
     remove: "Quitar de Descubrir",
     removeQuestion: "¿Quitarla de Descubrir?",
     leaves: "sale de Descubrir ahora.",

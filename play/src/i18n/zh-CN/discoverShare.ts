@@ -7,7 +7,7 @@ const discoverShare: typeof en = {
     shareFirst: "请先选择“任何有链接的人”并发布此页面。",
     turnOn: "列入“发现”",
     question: "要列入“发现”吗？",
-    consent: "你仅限链接访问的页面将可被发现。通过审核后，任何人无需链接即可找到。",
+    consent: "你仅限链接访问的页面将可被发现。通过审核后，任何人无需链接即可找到。已登录的访客可以创建自己的副本。",
     remove: "从“发现”下架",
     removeQuestion: "要从“发现”下架吗？",
     leaves: "现在从“发现”下架。",

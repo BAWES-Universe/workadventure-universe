@@ -10,7 +10,7 @@ const discover: typeof en = {
     pickedBy: "Universe 팀이 선정",
     seeAll: "모두 보기",
     deniedTitle: "열 수 없음",
-    denied: "나에게 공유되지 않았습니다",
+    denied: "이 페이지를 사용할 수 없습니다. 삭제되었거나 나에게 공유되지 않았을 수 있습니다",
     askSender: "보낸 사람에게 공유를 요청하세요.",
     myCopy: "내 사본 만들기",
     copyHelp: "내 작품에 사본이 생기며 처음에는 나만 볼 수 있습니다.",
@@ -65,6 +65,7 @@ const discover: typeof en = {
     routines: "루틴",
     routinesOff: "켜기 전까지는 꺼져 있습니다.",
     yourBrick: "내 Brick, 내 이름. 나중에 무엇이든 바꿀 수 있습니다.",
+    readInstructions: "지침 읽기",
     createBrick: "Brick 만들기",
     back: "뒤로",
 };

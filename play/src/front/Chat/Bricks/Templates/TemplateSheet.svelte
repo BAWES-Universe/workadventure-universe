@@ -194,7 +194,13 @@
             {#if guest}
                 <!-- Only what the public card says: needs and routines are read once they are signed in -->
                 <DiscoverTemplate
-                    preview={{ name: guest.name, firstThing: null, setupRequired: false, routines: [] }}
+                    preview={{
+                        name: guest.name,
+                        instructions: null,
+                        firstThing: null,
+                        setupRequired: false,
+                        routines: [],
+                    }}
                     {maker}
                     missing={[]}
                     ready

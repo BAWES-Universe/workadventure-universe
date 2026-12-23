@@ -240,6 +240,27 @@ describe("Brick templates, the game half (#2008)", () => {
             expect(game.makeFromTemplate).toHaveBeenCalledWith("t1", "Melody", true, 2);
         });
 
+        it("lets the instructions be read on the Discover sheet, and offers nothing to read when there are none", async () => {
+            game.getTemplatePreview.mockResolvedValue({ template: template() });
+            await open({ discover: { version: 2 } });
+            expect(byId("discoverTemplate")).not.toBeNull();
+            expect(byId("templateInstructions")).toBeNull();
+            expect(byId("templateReadInstructions")?.textContent).toBe("Read instructions");
+            expect(byId("templateReadInstructions")?.getAttribute("type")).toBe("button");
+            await click("templateReadInstructions");
+            expect(byId("templateInstructions")?.textContent).toBe("You are Melody, a music companion.");
+            expect(byId("templateReadInstructions")?.getAttribute("aria-expanded")).toBe("true");
+            await click("templateReadInstructions");
+            expect(byId("templateInstructions")).toBeNull();
+            expect(game.makeFromTemplate).not.toHaveBeenCalled();
+
+            part?.$destroy();
+            game.getTemplatePreview.mockResolvedValue({ template: template({ instructions: null }) });
+            await open({ discover: { version: 2 } });
+            expect(byId("discoverTemplate")).not.toBeNull();
+            expect(byId("templateReadInstructions")).toBeNull();
+        });
+
         it("shows what the template says now, keeping the typed name, when it changed before Create", async () => {
             game.getTemplatePreview.mockResolvedValue({ template: template() });
             game.makeFromTemplate.mockRejectedValue(

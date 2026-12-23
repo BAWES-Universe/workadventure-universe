@@ -455,7 +455,7 @@ describe("Saving in Discover", () => {
     });
     it("asks for a new review when the page changed between the review and Use this version", async () => {
         current = { ...current, state: "public", entries: [{ ...page, reviewReplacement: true }] };
-        mount();
+        mountYours();
         await click("myCollections");
         await shown(w.replacement);
         document.querySelector<HTMLButtonElement>("button.row")?.click();

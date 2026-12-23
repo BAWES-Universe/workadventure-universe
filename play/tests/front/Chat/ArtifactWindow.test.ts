@@ -114,7 +114,7 @@ describe("the artifact window", () => {
     }
 
     it.each([
-        ["a link someone followed", true, "This isn’t shared with you"],
+        ["a link someone followed", true, "This page isn’t available. It may have been removed or not shared with you"],
         ["their own list or calendar", false, "cantOpen"],
     ])("says why a page does not open from %s", async (_from, fromLink, words) => {
         api.fetchArtifact.mockRejectedValue(new api.ArtifactRequestError(404, "not_found"));

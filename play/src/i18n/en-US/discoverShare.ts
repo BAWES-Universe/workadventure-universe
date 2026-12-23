@@ -7,7 +7,7 @@ export default {
     turnOn: "List on Discover",
     question: "List it on Discover?",
     consent:
-        "This makes your link-only page discoverable. Anyone can find it without the link once it passes the check.",
+        "This makes your link-only page discoverable. Anyone can find it without the link once it passes the check. Signed-in visitors can make their own copy.",
     remove: "Take off Discover",
     removeQuestion: "Take it off Discover?",
     leaves: "leaves Discover now.",

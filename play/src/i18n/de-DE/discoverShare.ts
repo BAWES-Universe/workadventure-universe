@@ -8,7 +8,7 @@ const discoverShare: typeof en = {
     turnOn: "In Entdecken listen",
     question: "In Entdecken listen?",
     consent:
-        "Deine Nur-per-Link-Seite wird auffindbar. Nach bestandener Prüfung kann jede Person sie ohne Link finden.",
+        "Deine Nur-per-Link-Seite wird auffindbar. Nach bestandener Prüfung kann jede Person sie ohne Link finden. Angemeldete Besucher können eine eigene Kopie erstellen.",
     remove: "Aus Entdecken entfernen",
     removeQuestion: "Aus Entdecken entfernen?",
     leaves: "verlässt Entdecken jetzt.",

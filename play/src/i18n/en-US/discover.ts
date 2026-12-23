@@ -9,7 +9,7 @@ const discover = {
     pickedBy: "Chosen by the Universe team",
     seeAll: "See all",
     deniedTitle: "Can’t open this",
-    denied: "This isn’t shared with you",
+    denied: "This page isn’t available. It may have been removed or not shared with you",
     askSender: "Ask the person who sent it to share it.",
     myCopy: "Make my copy",
     copyHelp: "Your own copy in Yours, starts Just you.",
@@ -64,6 +64,7 @@ const discover = {
     routines: "Routines",
     routinesOff: "Off until you turn them on.",
     yourBrick: "Your Brick, your name. Change anything after.",
+    readInstructions: "Read instructions",
     createBrick: "Create Brick",
     back: "Back",
 };

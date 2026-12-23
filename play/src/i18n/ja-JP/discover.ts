@@ -10,7 +10,7 @@ const discover: typeof en = {
     pickedBy: "Universeチームが選びました",
     seeAll: "すべて見る",
     deniedTitle: "開けません",
-    denied: "これはあなたに共有されていません",
+    denied: "このページは利用できません。削除されたか、あなたに共有されていない可能性があります",
     askSender: "送ってくれた人に共有を依頼してください。",
     myCopy: "自分用にコピー",
     copyHelp: "自分の作品に追加され、最初はあなただけに表示されます。",
@@ -65,6 +65,7 @@ const discover: typeof en = {
     routines: "ルーティン",
     routinesOff: "オンにするまで停止しています。",
     yourBrick: "あなたのBrick、あなたの名前で。後から自由に変更できます。",
+    readInstructions: "指示を読む",
     createBrick: "Brickを作成",
     back: "戻る",
 };

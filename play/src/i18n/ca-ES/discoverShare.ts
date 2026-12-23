@@ -8,7 +8,7 @@ const discoverShare: typeof en = {
     turnOn: "Mostra a Descobreix",
     question: "Vols mostrar-la a Descobreix?",
     consent:
-        "Això fa que la teva pàgina només amb enllaç es pugui descobrir. Qualsevol la podrà trobar sense l’enllaç quan superi la revisió.",
+        "Això fa que la teva pàgina només amb enllaç es pugui descobrir. Qualsevol la podrà trobar sense l’enllaç quan superi la revisió. Els visitants que hagin iniciat la sessió en poden fer una còpia pròpia.",
     remove: "Treu de Descobreix",
     removeQuestion: "Vols treure-la de Descobreix?",
     leaves: "surt de Descobreix ara.",

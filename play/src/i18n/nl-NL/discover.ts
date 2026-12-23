@@ -10,7 +10,7 @@ const discover: typeof en = {
     pickedBy: "Gekozen door het Universe-team",
     seeAll: "Alles bekijken",
     deniedTitle: "Kan niet openen",
-    denied: "Dit is niet met je gedeeld",
+    denied: "Deze pagina is niet beschikbaar. Misschien is ze verwijderd of niet met je gedeeld",
     askSender: "Vraag de afzender om het te delen.",
     myCopy: "Mijn kopie maken",
     copyHelp: "Je eigen kopie bij jouw werk, eerst alleen voor jou.",
@@ -65,6 +65,7 @@ const discover: typeof en = {
     routines: "Routines",
     routinesOff: "Uit tot je ze aanzet.",
     yourBrick: "Jouw Brick, jouw naam. Pas daarna alles aan.",
+    readInstructions: "Instructies lezen",
     createBrick: "Brick maken",
     back: "Terug",
 };
