@@ -24,7 +24,7 @@
     export let screen: UsageScreen;
 
     $: text = $LL.mapEditor.edit.bots.page.usage;
-    $: name = bot.name || "Bot";
+    $: name = bot.name || "Brick";
     $: state = $botUsageStore && $botUsageStore.botId === bot.id ? $botUsageStore : undefined;
     $: usage = state?.data;
     $: range = state?.range ?? "7d";

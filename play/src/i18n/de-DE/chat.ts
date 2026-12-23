@@ -266,7 +266,7 @@ const chat: DeepPartial<Translation["chat"]> = {
                 removeRepoKey: "Entfernen",
                 repoKeyRemoveFailed: "Der Schlüssel konnte gerade nicht entfernt werden. Versuch es noch mal.",
             },
-            lead: "Verbinde eine App einmal. Dann wähle, welche deiner Bricks und Bots sie nutzen dürfen.",
+            lead: "Verbinde eine App einmal. Dann wähle, welche deiner Bricks sie nutzen dürfen.",
             directory: {
                 searchCount: "{count} Apps durchsuchen",
                 search: "Apps durchsuchen",
@@ -368,7 +368,7 @@ const chat: DeepPartial<Translation["chat"]> = {
                 keyWhere: "Wo du ihn findest",
                 keyGuide: "Die eigene Anleitung von {app}",
                 keySafe:
-                    "Geht direkt an die sichere Anmeldung von {app} und wird von Universe nie gespeichert. Kein Brick, Bot, Chat und keine Seite sieht ihn je.",
+                    "Geht direkt an die sichere Anmeldung von {app} und wird von Universe nie gespeichert. Kein Brick, Chat und keine Seite sieht ihn je.",
                 keyRefused: "{app} hat diesen Schlüssel nicht akzeptiert. Prüfe, ob du ihn vollständig kopiert hast.",
                 keyMissing: "Fülle alles aus, was {app} verlangt.",
                 keyUnavailable: "{app} war gerade nicht erreichbar. Versuche es gleich noch einmal.",
@@ -506,7 +506,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         kindPage: "Seite",
         kindMarkdown: "Dokument",
         kindSvg: "Zeichnung",
-        kindUnknown: "Von einem Bot erstellt",
+        kindUnknown: "Von einem Brick erstellt",
         badgeApp: "APP",
         badgePage: "SEITE",
         badgeMarkdown: "DOK",
@@ -517,7 +517,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         cardAria: "{title} öffnen, Version {version}",
         by: "Von {maker}",
         yours: "Deine Artefakte",
-        yoursLine: "{count} von allen Bots und Chats",
+        yoursLine: "{count} von allen Bricks und Chats",
         opening: "Wird geöffnet…",
         cantOpen: "Kann nicht geöffnet werden",
         cantOpenHelp:
