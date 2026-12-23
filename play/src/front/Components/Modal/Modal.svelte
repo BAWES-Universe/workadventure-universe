@@ -159,7 +159,7 @@
         ? 'mobile'
         : shown?.position} {isFullScreened ? 'fullscreened' : ''} {takesSide ? 'screen-blocker' : ''} {movable
         ? 'movable'
-        : ''} {preview ? '!transition-none' : ''}"
+        : ''} {preview || place ? '!transition-none' : ''}"
     style={placedStyle}
     bind:this={mainModal}
     on:transitionend|self={reposition}

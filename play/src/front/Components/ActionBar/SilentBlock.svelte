@@ -2,6 +2,7 @@
     import { fly } from "svelte/transition";
     import { LL } from "../../../i18n/i18n-svelte";
     import { modalFullScreenStore, modalIframeStore, modalVisibilityStore } from "../../Stores/ModalStore";
+    import { orbitPlaceStore } from "../MovablePanel/PanelPlaceStore";
     import { IconMute } from "@wa-icons";
 
     /** Where the bar is: "above" it on phones (bar at the bottom), "below" it elsewhere (bar at the top). */
@@ -22,7 +23,8 @@
         !$modalFullScreenStore;
 
     function measure() {
-        const tools = document.querySelector(".modal-tools");
+        // The column of buttons beside the window, or the window itself where they are in its own top bar.
+        const tools = document.querySelector(".modal-tools") ?? document.querySelector(".menu-container.movable");
         if (!besideRightWindow || !block || !tools) {
             maxWidth = undefined;
             return;
@@ -30,7 +32,11 @@
         const toolsBox = tools.getBoundingClientRect();
         const blockBox = block.getBoundingClientRect();
         // Below 1024px the column sits at the very top of the screen, above this block: nothing to avoid.
-        if (toolsBox.bottom <= blockBox.top) {
+        // Neither does a window that was moved below the block, or to its left.
+        const movedAway =
+            tools.classList.contains("movable") &&
+            (toolsBox.top >= blockBox.bottom || toolsBox.right <= blockBox.left);
+        if (toolsBox.bottom <= blockBox.top || movedAway) {
             maxWidth = undefined;
             return;
         }
@@ -40,7 +46,7 @@
     }
 
     // The window slides in: measure again once it has settled, as it flies in.
-    $: if (besideRightWindow !== undefined) {
+    $: if (besideRightWindow !== undefined && $orbitPlaceStore !== undefined) {
         measure();
         setTimeout(measure, 450);
     }

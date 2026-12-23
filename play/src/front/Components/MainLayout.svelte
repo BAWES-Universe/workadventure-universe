@@ -204,8 +204,11 @@
     $: windowOverChat =
         $modalVisibilityStore && $chatVisibilityStore && $windowInFrontStore === "window" && !panelsApart;
     // The zoom buttons and Express stay under a chat that was moved onto them, whatever else is in front.
-    $: cornerUnderChat =
+    $: chatOnCorner =
         $chatVisibilityStore && chatRect !== undefined && overlaps(chatRect, cornerColumnRect($windowSize));
+    // Express can also be opened from the keyboard: its tray then comes in front of the chat, never open unseen.
+    $: cornerUnderChat = chatOnCorner && $expressTrayStore === "closed";
+    $: trayOverChat = chatOnCorner && $expressTrayStore !== "closed";
     // On a phone the chat is a sheet over the game: a card that asks something of you (a person's card, Block or
     // report, a follow request, a new device, a ring) comes in front of it, as it showed beside the chat before the sheet.
     // Cards come in front of a moved chat as they do of the phone's sheet.
@@ -220,7 +223,7 @@
             $incomingRingStore !== undefined ||
             $botCallStore?.state.walkUp !== undefined);
     $: menuOverMovedChat = $chatVisibilityStore && chatMoved && $openedMenuStore !== undefined;
-    $: inFrontOfChat = windowMaximised || windowOverChat || cardOverChatSheet || menuOverMovedChat;
+    $: inFrontOfChat = windowMaximised || windowOverChat || cardOverChatSheet || menuOverMovedChat || trayOverChat;
 </script>
 
 <!-- Components ordered by z-index -->

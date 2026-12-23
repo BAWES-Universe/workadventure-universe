@@ -256,13 +256,14 @@ test("CH-012 Desktop: the panel's edge handle resizes, is kept, and double-click
     const player = await alice(page, url);
     await openChat(player);
     await chatSettled(player);
-    const bar = player.locator("#resize-bar");
+    const bar = player.getByTestId("panelEdge-e");
     const start = (await chat(player).boundingBox())!.width;
     const b = (await bar.boundingBox())!;
     await player.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
     await player.mouse.down();
     await player.mouse.move(b.x + 150, b.y + b.height / 2, { steps: 5 });
-    await expect(bar).toHaveCSS("background-color", "rgb(167, 139, 250)");
+    // The dragged edge shows its violet handle.
+    await expect.poll(() => bar.evaluate((edge) => getComputedStyle(edge, "::after").opacity)).toBe("1");
     await player.mouse.up();
     await expect.poll(async () => (await chat(player).boundingBox())!.width).toBeGreaterThan(start + 100);
     const widened = Math.round((await chat(player).boundingBox())!.width);
@@ -295,7 +296,7 @@ test("CH-013 Desktop: a wide panel shows list and thread side by side, a narrow 
     await openChat(player);
     await chatSettled(player);
     await expect(player.getByTestId("chatBackward")).toHaveCount(0);
-    const bar = player.locator("#resize-bar");
+    const bar = player.getByTestId("panelEdge-e");
     const b = (await bar.boundingBox())!;
     await player.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
     await player.mouse.down();

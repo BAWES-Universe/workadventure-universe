@@ -269,6 +269,8 @@ describe("Orbit's live modal frame", () => {
             grip.dispatchEvent(left);
             await tick();
             expect(get(orbitPlaceStore)).toMatchObject({ docked: null, x: 476, y: 200 });
+            // No animation on a placed panel: a held key measures where it is, not where it is sliding from.
+            expect(panel().classList.contains("!transition-none")).toBe(true);
             expect(left.defaultPrevented).toBe(true);
 
             grip.dispatchEvent(new KeyboardEvent("keydown", { key: "Home", bubbles: true, cancelable: true }));

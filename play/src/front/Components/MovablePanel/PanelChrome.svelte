@@ -272,6 +272,8 @@
 <style>
     .panel-bar {
         cursor: move;
+        /* Or a finger on a touch screen laptop would scroll instead of dragging. */
+        touch-action: none;
         border-bottom: 1px solid rgb(255 255 255 / 0.08);
     }
     .panel-grip {
@@ -306,11 +308,12 @@
     .edge-s {
         bottom: -4px;
     }
+    /* Wholly outside the sides, clear of the scroll bars inside them. */
     .edge-e {
-        right: -4px;
+        right: -8px;
     }
     .edge-w {
-        left: -4px;
+        left: -8px;
     }
     .edge-e::after,
     .edge-w::after {

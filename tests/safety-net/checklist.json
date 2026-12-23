@@ -2668,7 +2668,7 @@
       "runs": "yes",
       "runsNote": "yes",
       "knownGap": false,
-      "hooks": "`#resize-bar` Chat/ChatSidebar.svelte:360-367 (mousedown/dblclick)"
+      "hooks": "`[data-testid=panelEdge-e]` Components/MovablePanel/PanelChrome.svelte (pointer drag/dblclick), Chat/ChatSidebar.svelte"
     },
     {
       "id": "CH-013",
