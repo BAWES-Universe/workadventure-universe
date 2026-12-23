@@ -444,7 +444,7 @@ describe("the Usage page (#1999)", () => {
             )
         );
         await open({ looks: { "11": "brick-orange" } });
-        expect(text()).toContain("By bot");
+        expect(text()).toContain("By Brick");
         expect(text()).toContain("Brick");
         expect(text()).toContain("$1.39 this month · Apps and computer");
         expect(text()).toContain("$0.18 this month · Apps");

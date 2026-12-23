@@ -12,6 +12,7 @@ vi.mock("../../../../LinkPreview/EmbeddableLinks", () => ({
 vi.mock("../../../../LinkPreview/ChatLinkKind", () => ({ classifyChatLink: vi.fn(() => ({ kind: "web" })) }));
 
 import MessageText from "../MessageText.svelte";
+import { MESSAGE_SENDER_CONTEXT } from "../messageSenderContext";
 
 describe("MessageText draws only words and what Markdown makes", () => {
     let target: HTMLDivElement;
@@ -28,10 +29,11 @@ describe("MessageText draws only words and what Markdown makes", () => {
         document.head.querySelectorAll("style[data-from-message]").forEach((style) => style.remove());
     });
 
-    const draw = async (body: string) => {
+    const draw = async (body: string, brickDirect = false) => {
         shown = new MessageText({
             target,
             props: { content: readable({ body } as ChatMessageContent), hasDepth: false },
+            context: new Map([[MESSAGE_SENDER_CONTEXT, { name: "Brick", isMine: false, brickDirect }]]),
         });
         await tick();
         // A message with code waits for its highlighter
@@ -76,5 +78,21 @@ describe("MessageText draws only words and what Markdown makes", () => {
         expect(body.querySelector(".hljs-selector-tag")?.textContent).toBe("div");
         expect(body.querySelector(".hljs-selector-class")?.textContent).toBe(".a");
         expect(body.querySelector(".hljs-selector-id")?.textContent).toBe("#b");
+    });
+
+    it("cleans a Brick's message the same way: elements only, and its links still white and in a new tab", async () => {
+        const body = await draw(
+            'Hi [page](https://example.com/a)\n\n<style>x{color:red}</style><h1 class="a-class" id="b" style="color: red">T</h1>',
+            true
+        );
+        expect(body.querySelector("style")).toBeNull();
+        expect(body.innerHTML).not.toContain("x{color:red}");
+        expect(body.querySelector("h1")?.textContent).toBe("T");
+        expect(body.querySelector("h1")?.hasAttribute("class")).toBe(false);
+        expect(body.querySelector("h1")?.hasAttribute("id")).toBe(false);
+        expect(body.querySelector("[style]")).toBeNull();
+        const link = body.querySelector("a");
+        expect(link?.getAttribute("href")).toBe("https://example.com/a");
+        expect(link?.getAttribute("target")).toBe("_blank");
     });
 });

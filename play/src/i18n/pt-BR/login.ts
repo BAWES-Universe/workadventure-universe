@@ -15,6 +15,7 @@ const login: BaseTranslation = {
     privacyPolicy: "política de privacidade",
     cookiePolicy: "política de cookies",
     continue: "Continuar",
+    hint: "Todos na sala veem este nome acima do seu avatar.",
 };
 
 export default login;
