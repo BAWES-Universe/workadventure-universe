@@ -63,8 +63,12 @@ export class PersistentMemory extends ConversationMemory {
      * made before it, and would bring back what the person asked to be gone: each load applies what it was handed.
      */
     private forgetsDuringLoad: Set<Array<{ botId: string; everyone: boolean; userUuids: ReadonlySet<string>; items: ReadonlyMap<string, { keys: Set<string>; at: Map<string, number> }> }>> = new Set();
-    /** How many times a person's memory was wiped by a Forget, by "botId_playerId": a save that waited on something sees that it was. */
-    private wipes: Map<string, number> = new Map();
+    /**
+     * When each person was last forgotten by Orbit's notice, as a count of notices applied, by "botId|<player id>" and
+     * "botId|*" for everyone: a save that waits (on Orbit, or to be tried again) sees that what it holds was forgotten.
+     */
+    private forgottenAt: Map<string, number> = new Map();
+    private forgetCount = 0;
     private forgetQueue: ForgetQueueStore | null = null;
     /** What the shared store is known to hold, by entry name (as the JSON written), so each write sends only what changed. */
     private queueSynced = { pending: new Map<string, { json: string; since: number }>(), ledger: new Map<string, { json: string; since: number }>() };
@@ -681,6 +685,9 @@ export class PersistentMemory extends ConversationMemory {
         const prefix = `${botId}_`;
         const forgotten = new Set(userUuids.map(playerIdOf));
         for (const seen of this.forgetsDuringLoad) seen.push({ botId, everyone, userUuids: forgotten, items: new Map() });
+        const at = ++this.forgetCount;
+        if (everyone) this.forgottenAt.set(`${botId}|*`, at);
+        for (const userUuid of forgotten) this.forgottenAt.set(`${botId}|${userUuid}`, at);
         const isForgotten = (userUuid: string | undefined) => everyone || (!!userUuid && forgotten.has(playerIdOf(userUuid)));
 
         for (const [key, memory] of this.getAllMemories().entries()) {
@@ -688,17 +695,15 @@ export class PersistentMemory extends ConversationMemory {
             // A memory made before the person's uuid was known still says "temp-<playerId>": the tracked uuid counts too
             if (!isForgotten(memory.userUuid) && !isForgotten(this.uuidTracking.get(key)?.userUuid)) continue;
             this.clearMemory(botId, Number(key.slice(prefix.length)));
-            this.wipes.set(key, (this.wipes.get(key) ?? 0) + 1);
             const timer = this.debounceTimers.get(key);
             if (timer) clearTimeout(timer);
             this.debounceTimers.delete(key);
             this.pendingSaves.delete(key);
         }
-        // A save that is waiting on Orbit holds its snapshot apart from the active memory, which the cleanup of old memories may have let go:
-        // the person is fenced by who they are, not only by a memory that is still there (a save started after this reads the new count)
+        // A save still to be sent holds its snapshot apart from the active memory, which the cleanup of old memories may have let go:
+        // the person is found by who they are, not only by a memory that is still there
         for (const [key, tracked] of this.uuidTracking) {
             if (!key.startsWith(prefix) || !isForgotten(tracked.userUuid) || this.getAllMemories().has(key)) continue;
-            this.wipes.set(key, (this.wipes.get(key) ?? 0) + 1);
             // A save still waiting on its timer holds the old snapshot apart too: it would be written over the Forget when the timer fires
             const waiting = this.debounceTimers.get(key);
             if (waiting) clearTimeout(waiting);
@@ -1156,6 +1161,16 @@ export class PersistentMemory extends ConversationMemory {
     }
 
     /**
+     * A check for a save about to be sent: false once a Forget of this person, or of everyone, has been applied since this
+     * was called, so what the save holds is not written back.
+     */
+    private standsFrom(botId: string, userUuid: string): () => boolean {
+        const since = this.forgetCount;
+        const last = (who: string) => this.forgottenAt.get(`${botId}|${who}`) ?? 0;
+        return () => last('*') <= since && last(playerIdOf(userUuid)) <= since;
+    }
+
+    /**
      * Schedule a debounced save for conversation history
      */
     private scheduleDebouncedSave(botId: string, playerId: number): void {
@@ -1219,11 +1234,11 @@ export class PersistentMemory extends ConversationMemory {
 
         // Save to storage (periodic save for conversation history)
         try {
-            const wiped = this.wipes.get(key) ?? 0;
+            const stands = this.standsFrom(botId, uuidInfo.userUuid);
             await this.reportUnreportedForgets(botId);
             // A Forget of the whole person that came while Orbit was being told is not written over by what this save holds
-            if ((this.wipes.get(key) ?? 0) !== wiped) return;
-            await this.memoryStorage.saveMemory(botId, memory, 'periodic');
+            if (!stands()) return;
+            await this.memoryStorage.saveMemory(botId, memory, 'periodic', stands);
             
             if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
                 console.log(`[PersistentMemory] Saved conversation history for bot ${botId}, player ${playerId}`);
@@ -1256,10 +1271,10 @@ export class PersistentMemory extends ConversationMemory {
             }
             
             // Use "immediate" saveType for emotion-only updates
-            const wiped = this.wipes.get(key) ?? 0;
+            const stands = this.standsFrom(botId, uuidInfo.userUuid);
             await this.reportUnreportedForgets(botId);
-            if ((this.wipes.get(key) ?? 0) !== wiped) return;
-            await this.memoryStorage.saveMemory(botId, memory, 'immediate');
+            if (!stands()) return;
+            await this.memoryStorage.saveMemory(botId, memory, 'immediate', stands);
             
             if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
                 console.log(`[PersistentMemory] Immediately saved emotions for bot ${botId}, player ${memory.playerId}`);

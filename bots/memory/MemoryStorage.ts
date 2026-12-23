@@ -116,8 +116,9 @@ export class MemoryStorage {
     /**
      * Save memories for a bot
      * @param saveType - "immediate" for emotion-only updates, "periodic" for full memory saves
+     * @param stands - asked before every try: false once what is being saved was forgotten, and it is not sent
      */
-    async saveMemories(botId: string, memories: BotPlayerMemory[], saveType: 'immediate' | 'periodic' = 'periodic'): Promise<void> {
+    async saveMemories(botId: string, memories: BotPlayerMemory[], saveType: 'immediate' | 'periodic' = 'periodic', stands?: () => boolean): Promise<void> {
         if (!this.isConfigured() || memories.length === 0) {
             return;
         }
@@ -134,6 +135,8 @@ export class MemoryStorage {
 
         let retries = 0;
         while (retries < this.maxRetries) {
+            // A Forget dropped and reported while this waited to try again: Orbit would take what is sent now for new
+            if (stands && !stands()) return;
             try {
                 const serializedMemories = memories.map(mem => this.serializeMemory(mem));
                 
@@ -351,8 +354,8 @@ export class MemoryStorage {
      * Save a single memory update (for immediate persistence)
      * @param saveType - "immediate" for emotion-only updates, "periodic" for full memory saves
      */
-    async saveMemory(botId: string, memory: BotPlayerMemory, saveType: 'immediate' | 'periodic' = 'periodic'): Promise<void> {
-        await this.saveMemories(botId, [memory], saveType);
+    async saveMemory(botId: string, memory: BotPlayerMemory, saveType: 'immediate' | 'periodic' = 'periodic', stands?: () => boolean): Promise<void> {
+        await this.saveMemories(botId, [memory], saveType, stands);
     }
 
     /**
