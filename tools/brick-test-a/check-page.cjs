@@ -82,7 +82,9 @@ const TYPES = { ".html": "text/html; charset=utf-8", ".mp3": "audio/mpeg", ".js"
             const labelled = await visible(page.locator("button[aria-label*=play i], button[id*=play i], button[class*=play i]").filter({ visible: true }));
             const other = (await visible(page.locator("div, span, p").filter({ hasText: words }).filter({ visible: true }))).sort((x, y) => x.area - y.area);
             const press = buttons[0] ?? labelled[0] ?? other[0];
-            if (press) await press.one.click({ timeout: 3000 }).catch(() => {});
+            // A real press at the middle of it: a pulsing button never counts as "still" for an automated click
+            const at = press && (await press.one.boundingBox().catch(() => null));
+            if (at) await (size.hasTouch ? page.touchscreen.tap(at.x + at.width / 2, at.y + at.height / 2) : page.mouse.click(at.x + at.width / 2, at.y + at.height / 2));
             else await page.mouse.click(size.viewport.width / 2, size.viewport.height / 2);
             await page.waitForTimeout(3500);
             await page.screenshot({ path: path.join(out, `${size.kind}-playing.jpg`), type: "jpeg", quality: 80 });

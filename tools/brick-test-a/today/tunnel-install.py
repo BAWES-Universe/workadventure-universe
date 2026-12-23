@@ -1,5 +1,5 @@
 # Puts the far end of the tunnel on the ONE test computer (as root, outside the home folder, so a fresh home keeps it) and starts it.
-import json, os, subprocess, sys, base64, secrets, pathlib, urllib.request
+import json, os, subprocess, sys, base64, secrets, time, pathlib, urllib.request
 here = pathlib.Path(__file__).parent
 computer = json.load(open(sys.argv[1])); keep = pathlib.Path(sys.argv[2]); keep.mkdir(parents=True, exist_ok=True)
 plain = sys.argv[3] if len(sys.argv) > 3 else ''
@@ -22,3 +22,11 @@ cmd += "grep -q universe.testa.example /etc/hosts || echo '127.0.0.1 universe.te
 cmd += "pkill -f '^node /opt/test-tunnel/far.mjs' || true; sleep 0.5; echo installed"
 print(run(cmd))
 print({k: v for k, v in run(f'PLAIN_PORTS={plain} exec node /opt/test-tunnel/far.mjs /opt/test-tunnel >/opt/test-tunnel/log 2>&1', background=True).items() if k != 'stdout'})
+# Nothing goes on before calls from the computer have really come through (any answer counts: no test site may be up yet)
+port = plain.split(',')[0] if plain else ''
+for _ in range(20 if port else 0):
+    seen = run(f"for n in 1 2 3; do curl -sS -m 15 -o /dev/null -w '%{{http_code}} ' http://marina.example:{port}/ || true; done").get('stdout', '').split()
+    if len(seen) == 3 and '000' not in seen: print('tunnel answers', seen); break
+    time.sleep(3)
+else:
+    if port: raise SystemExit('the tunnel does not answer')

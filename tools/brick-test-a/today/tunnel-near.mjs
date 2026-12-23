@@ -26,7 +26,7 @@ async function far(path, init = {}) {
 }
 async function push(callId, chunk, { end = false, status, headers } = {}) {
     for (let attempt = 0; ; attempt++) {
-        const answer = await far(`/push?id=${callId}${end ? '&end=1' : ''}`, { method: 'POST', body: chunk, headers: status ? { 'x-status': String(status), 'x-headers': Buffer.from(JSON.stringify(headers)).toString('base64') } : {} }).catch(() => null);
+        const answer = await far(`/push?id=${callId}${end ? '&end=1' : ''}`, { signal: AbortSignal.timeout(60_000), method: 'POST', body: chunk, headers: status ? { 'x-status': String(status), 'x-headers': Buffer.from(JSON.stringify(headers)).toString('base64') } : {} }).catch(() => null);
         if (answer?.ok) return true;
         if (answer?.status === 410 || attempt >= 2) return false;
     }
@@ -76,7 +76,8 @@ async function carry(call) {
 async function pull() {
     for (;;) {
         try {
-            const answer = await far('/pull');
+            // The far end answers within 25 s; a call left hanging when the computer restarted must not keep its place for ever
+            const answer = await far('/pull', { signal: AbortSignal.timeout(40_000) });
             if (!answer.ok) throw new Error(`pull ${answer.status}`);
             const call = JSON.parse(await answer.text());
             if (call) void carry(call);
