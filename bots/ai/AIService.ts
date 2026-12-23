@@ -5409,7 +5409,8 @@ ${toolsOffClosing()}`;
     async replyAllowed(botId: string, providerId: string, userId: string): Promise<boolean> {
         const resolved = await this.resolveProvider(providerId, botId, this.brickAsk(botId, userId));
         if (resolved.resting) return false;
-        const allowance = await this.adminApiService?.checkReplyAllowance?.(botId, { userId, source: resolved.source });
+        const { source } = resolved as Extract<ResolvedProvider, { resting: false }>;
+        const allowance = await this.adminApiService?.checkReplyAllowance?.(botId, { userId, source });
         return !(allowance && 'limit' in allowance);
     }
 

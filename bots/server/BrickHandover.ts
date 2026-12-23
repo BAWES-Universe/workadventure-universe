@@ -115,7 +115,7 @@ export class HandoverWriter {
         for (const [key, one] of this.drafts) if (now - one.at >= DRAFT_KEPT_MS) this.drafts.delete(key);
         // Asked every time, so a Brick that changed hands or was deleted never answers from what is kept
         const listed = await this.deps.admin.listBrickItems(brickId, userId);
-        if (!listed.ok) return listed.status === 404 ? 'not_theirs' : 'failed';
+        if ('status' in listed) return listed.status === 404 ? 'not_theirs' : 'failed';
         const key = `${brickId}:${userId}`;
         const kept = this.drafts.get(key);
         if (kept) return kept.draft;
