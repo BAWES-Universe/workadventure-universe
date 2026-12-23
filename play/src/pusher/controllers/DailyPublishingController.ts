@@ -18,7 +18,6 @@ const item = z.object({
     kind: z.string(),
     makerName: z.string(),
 });
-const progress = z.object({ streak: z.number(), points: z.number().nullable() });
 const named = z.object({ id: z.string(), name: z.string() });
 const note = z.object({ date, note: z.string().max(NOTE_MAX) });
 const day = z.object({ date, items: z.array(item.extend({ teamCopyId: z.string().optional() })) });
@@ -34,10 +33,9 @@ const local = z.object({ timeZone: z.string().min(1) });
 const routes = {
     me: {
         body: local.strict(),
-        answer: progress.merge(pins).extend({
+        answer: pins.extend({
             userId: z.string().optional(),
             today: date,
-            doneToday: z.boolean(),
             days: z.array(personalDay),
             week: z.array(date),
             teams: z.array(named),
@@ -48,7 +46,7 @@ const routes = {
         answer: z.object({
             teamId: z.string(),
             today: date,
-            members: z.array(named.merge(progress).extend({ days: z.array(day) })),
+            members: z.array(named.extend({ days: z.array(day) })),
         }),
     },
     note: { body: local.merge(note).strict(), answer: note },
@@ -65,7 +63,7 @@ const routes = {
     profile: { body: z.object({ userId: z.string().min(1) }).strict(), answer: pins },
 };
 
-/** Reads and personal edits only. A browser request cannot create a publish event or award a day. */
+/** Reads and personal edits only. A browser request cannot create a publish event. */
 export class DailyPublishingController extends BaseHttpController {
     protected routes(): void {
         for (const [action, { body, answer }] of Object.entries(routes)) {
