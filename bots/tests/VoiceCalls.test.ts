@@ -932,8 +932,11 @@ describe('VoiceCalls: what a person says to the bot', () => {
             t.say({ ...final, text: 'and what about tomorrow' });
             vi.advanceTimersByTime(10);
             attention.spoke(SPACE, 8);
+            const arrived = Date.now() - 10;
             allow(true);
             await vi.waitFor(() => expect(t.calls.acceptSpoken(SPACE, 'room_7', '1-1', 'and what about tomorrow')).toBe('new'));
+            // The second check of the posted line, in the bot's chat handling, is judged as of then too
+            expect(t.calls.spokenHeardAt(SPACE, 'room_7', '1-1')).toBe(arrived);
         } finally {
             vi.useRealTimers();
         }

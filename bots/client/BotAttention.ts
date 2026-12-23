@@ -200,8 +200,8 @@ export class BotAttention {
      * Whether what this person said is for the bot. Their name from someone who had said they were done is what brings
      * them back (asking again about the same line gives the same answer: it is already back).
      */
-    hears(spaceName: string, speakerId: number, text: string, spoken = false): boolean {
-        const attention = this.attention(spaceName, speakerId, text, spoken);
+    hears(spaceName: string, speakerId: number, text: string, spoken = false, asOf?: number): boolean {
+        const attention = this.attention(spaceName, speakerId, text, spoken, asOf);
         if (attention === 'named') this.closed.get(spaceName)?.delete(speakerId);
         return attention !== 'ignored';
     }

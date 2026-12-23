@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BotClient } from '../client/BotClient';
 import { SocialBehavior, type SocialBehaviorConfig } from '../behaviors/SocialBehavior';
 import type { BotAccessGate } from '../server/BotAccessGate';
+import { BotAttention } from '../client/BotAttention';
 
 const SPACE = 'proximity-1';
 const KHALID = 7;
@@ -417,5 +418,29 @@ describe('a person who TYPES while a voice bot answers them, with others in the 
         release();
         await answering;
         await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+});
+
+describe('a follow-up said aloud that waited before it was posted', () => {
+    it('is answered although someone else started speaking meanwhile', async () => {
+        const t = setup();
+        await bothAnswered(t);
+        const arrived = Date.now();
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        (t.bot as unknown as { attention: BotAttention }).attention.spoke(SPACE, SARA);
+        (t.bot as unknown as { voice: unknown }).voice = { acceptSpoken: () => 'new', spokenHeardAt: () => arrived, typedLineFor: () => undefined };
+        script(t, 'Tomorrow too.');
+        await t.receive(spokenFrom(KHALID, 'and what about tomorrow'));
+        expect(t.onChatMessage).toHaveBeenCalledTimes(1);
+    });
+
+    it('is still left alone when it was not judged on arrival and someone else has spoken since', async () => {
+        const t = setup();
+        await bothAnswered(t);
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        (t.bot as unknown as { attention: BotAttention }).attention.spoke(SPACE, SARA);
+        (t.bot as unknown as { voice: unknown }).voice = { acceptSpoken: () => 'new', spokenHeardAt: () => undefined, typedLineFor: () => undefined };
+        await t.receive(spokenFrom(KHALID, 'and what about tomorrow'));
+        expect(t.onChatMessage).not.toHaveBeenCalled();
     });
 });

@@ -4006,12 +4006,15 @@ export class BotClient {
                         // request, and the bot it is for answers it once, however many times it arrives
                         let verifiedSpeech = false;
                         let reviewed = false;
+                        // When what was said arrived, for a line the bot posted by itself: who it is for is judged as of then
+                        let saidAt: number | undefined;
                         if (spaceMessage.spoken) {
                             if (spaceMessage.spoken.botId !== this.config.botId) break;
                             const receipt = this.voice?.acceptSpoken(spaceName, senderUserId, spaceMessage.spoken.turnId, spaceMessage.message);
                             if (receipt === 'duplicate') break;
                             reviewed = receipt === 'reviewed';
                             verifiedSpeech = receipt === 'new' || reviewed;
+                            if (receipt === 'new') saidAt = this.voice?.spokenHeardAt(spaceName, senderUserId, spaceMessage.spoken.turnId);
                         } else {
                             // Typed: whatever was said out loud before is not what this answers (#1661)
                             this.lastSpoken.delete(`${spaceName}|${senderId}`);
@@ -4026,7 +4029,7 @@ export class BotClient {
                         const noteForBot = await this.noteIsForMe(spaceName, senderId, spaceMessage);
                         // An explicit private Send is fresh intent, bound to this exact speaker, turn and text.
                         // Expiry of the original follow-up cannot undo it. The chat access check below still applies.
-                        if (!noteForBot && !this.attention.hears(spaceName, senderId, spaceMessage.message, verifiedSpeech) && !reviewed) {
+                        if (!noteForBot && !this.attention.hears(spaceName, senderId, spaceMessage.message, verifiedSpeech, saidAt) && !reviewed) {
                             break;
                         }
                         // Before anything is done with the message (links looked up, files read, the AI asked)

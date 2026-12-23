@@ -199,7 +199,7 @@ export class VoiceCalls {
     /** The words each person is in the middle of saying, so they can be offered back if the worker goes away mid-sentence. */
     private readonly live = new Map<string, { spaceName: string; personId: string; turnId: string; text: string }>();
     /** What the bot heard each person say that they may send as their line, by space, person and turn. */
-    private readonly spoken = new Map<string, { text: string; used: boolean; reviewed: boolean }>();
+    private readonly spoken = new Map<string, { text: string; used: boolean; reviewed: boolean; heardAt?: number }>();
     /** One current decision per microphone. A resolved id cannot send twice or spend listening twice. */
     private readonly checking = new Map<string, SpeechCheck>();
     private readonly finished = new Set<string>();
@@ -1741,7 +1741,7 @@ export class VoiceCalls {
                 this.listenReasons.delete(key);
                 this.retell(spaceName, to);
             }
-            this.remember(spaceName, to, turnId, text);
+            this.remember(spaceName, to, turnId, text, false, check.heardAt);
             this.draft(spaceName, to, { turnId, state: 'final', text });
         } catch {
             denied();
@@ -1786,12 +1786,17 @@ export class VoiceCalls {
         this.game.sendDraft(spaceName, personId, draft);
     }
 
-    private remember(spaceName: string, personId: string, turnId: string, text: string, reviewed = false): void {
-        this.spoken.set(spokenKey(spaceName, personId, turnId), { text: text.trim(), used: false, reviewed });
+    private remember(spaceName: string, personId: string, turnId: string, text: string, reviewed = false, heardAt?: number): void {
+        this.spoken.set(spokenKey(spaceName, personId, turnId), { text: text.trim(), used: false, reviewed, heardAt });
         for (const oldest of this.spoken.keys()) {
             if (this.spoken.size <= MAX_SPOKEN) break;
             this.spoken.delete(oldest);
         }
+    }
+
+    /** When a line the bot posted by itself arrived: it was for the bot as of then. Unset for one offered back and sent later. */
+    spokenHeardAt(spaceName: string, personId: string, turnId: string): number | undefined {
+        return this.spoken.get(spokenKey(spaceName, personId, turnId))?.heardAt;
     }
 
     /**
