@@ -15,6 +15,7 @@ import type { VoiceActiveAnswer, VoiceCredentialsAnswer, VoiceHealthReport, Voic
 import type { CleanupJob, CleanupOutcome, Lease, NoteHearingAnswer, Reservation, ReserveInput, TurnEvent, VoiceNoteCapabilities } from '../voice/VoiceNoteOrbit';
 import { brickLimitFrom } from '../ai/BrickLimit';
 import { computerReportOf, type ComputerReport, type UndeliverableWhy } from './ComputerReports';
+import type { SharedFacts } from '../ai/SharedFactTools';
 import { dueRunOf, failedNoticeOf, heldNoticeOf, type DueRun, type FailedNotice, type HeldNotice, type ReportAnswer, type RunCheck, type RunReport } from './BrickRunner';
 import { retryJobOf, type RetryJob } from '../ai/ComputerTryAgain';
 import { computerJobsNowOf, type ComputerJobsNow } from '../ai/ComputerJobsNow';
@@ -1034,6 +1035,14 @@ export type AiHealthReport = ({ ok: true } | { ok: false; rejected: boolean; sta
     assignment?: number;
 };
 
+/** The handover note a Brick was made from, when Orbit sends one with its facts. */
+function startedFromOf(value: unknown): Pick<SharedFacts, 'startedFrom'> {
+    const { name, did, learned, open } = (value ?? {}) as Record<string, unknown>;
+    if (typeof name !== 'string' || !name.trim()) return {};
+    const lines = (list: unknown): string[] => (Array.isArray(list) ? list.filter((line): line is string => typeof line === 'string' && line.trim() !== '') : []);
+    return { startedFrom: { name, did: lines(did), learned: lines(learned), open: lines(open) } };
+}
+
 export class AdminApiService {
     private adminApiUrl: string;
     // Cache for room metadata (room URL -> metadata, cached for 5 minutes)
@@ -1630,8 +1639,8 @@ export class AdminApiService {
      * What this person saved for all their Bricks (universe-ux #135), read through the Brick they are talking to. Orbit answers only
      * for the owner of that Brick: null for anyone else and for a room bot (404). `declined` are hashes of what they said "Not now" to.
      */
-    async sharedFactsFor(viaBotId: string, userId: string): Promise<{ facts: { id: string; text: string }[]; declined: string[] } | null> {
-        const response = await this.brickCall<{ facts?: unknown; declined?: unknown }>('get', `api/bots/${encodeURIComponent(viaBotId)}/shared-facts`, undefined, { userId }).catch((error: unknown) => {
+    async sharedFactsFor(viaBotId: string, userId: string): Promise<SharedFacts | null> {
+        const response = await this.brickCall<{ facts?: unknown; declined?: unknown; startedFrom?: unknown }>('get', `api/bots/${encodeURIComponent(viaBotId)}/shared-facts`, undefined, { userId }).catch((error: unknown) => {
             if (axios.isAxiosError(error) && error.response?.status === 404) return null;
             throw error;
         });
@@ -1644,6 +1653,7 @@ export class AdminApiService {
                 return typeof id === 'string' && typeof text === 'string' && text.trim() ? [{ id, text }] : [];
             }),
             declined: declined.filter((hash: unknown): hash is string => typeof hash === 'string'),
+            ...startedFromOf(response.data?.startedFrom),
         };
     }
 

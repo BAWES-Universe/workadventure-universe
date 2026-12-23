@@ -73,4 +73,14 @@ describe('shared facts (universe-ux #135)', () => {
         expect(sharedFactsNote({ facts: [], declined: [] })).toBe('');
         expect(sharedFactsNote({ facts: [{ id: 'f1', text: 'Lina likes\nshort answers' }], declined: [] })).toContain('- Lina likes short answers [id f1]');
     });
+
+    it('tells a Brick made from a handover note what is in it, and offers again only when they ask', async () => {
+        const startedFrom = { name: 'Pip', did: ['Planned the picnic.'], learned: ['Lina likes short answers.'], open: [] };
+        const told = sharedFactsNote({ facts: [], declined: [], startedFrom });
+        expect(told).toContain('you are not Pip');
+        expect(told).toContain('- Planned the picnic.');
+        expect(told).not.toContain('Left open');
+        const no = orbit({ facts: [], declined: [sha('lina likes short answers')] });
+        expect((await run(SUGGEST_FACT_TOOL, { fact: 'Lina likes short answers.', they_asked: true }, no)).notes).toHaveLength(1);
+    });
 });

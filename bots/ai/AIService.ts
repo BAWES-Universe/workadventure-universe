@@ -212,6 +212,7 @@ import {
 } from './InstantTools';
 import { brickFollowUpRules } from './brickRules';
 import { brickAbilitiesNote } from './BrickYou';
+import { hearForOvernight, mayStartOvernight } from './overnightYes';
 import { FORGET_SHARED_FACT_TOOL, SUGGEST_FACT_TOOL, isSharedFactTool, runSharedFactTool, sharedFactToolDefinitions, sharedFactsNote, type SharedFacts } from './SharedFactTools';
 import { MAKE_BRICK_TOOL, SUGGEST_BRICK_TOOL, brickToolDefinitions, brickToolsNote, isBrickTool, runBrickTool, type BrickNote } from './BrickTools';
 import { CHANGE_TASK_TOOL, KEEP_WORKDAYS_TOOL, MY_TASKS_TOOL, SET_BRIEFING_TOOL, SET_GOAL_TOOL, SET_REMINDER_TOOL, SET_WATCH_TOOL, THINK_OVERNIGHT_TOOL, isTaskTool, runTaskTool, taskSettingsFor, taskToolDefinitions, taskToolsNote, tasksAreOn, type TaskSettings } from './BrickTasks';
@@ -1990,6 +1991,7 @@ export class AIService {
             forgetSettledStarts(memory?.computerStarts);
             // A question Brick asked before cancelling or stopping a job is answered by this message only, and only when it is a clear yes (checked in code); this turn's controls start clean
             startControlTurn(memory?.computerControls, message);
+            if (memory) hearForOvernight((memory.overnightAsk ??= { turn: 0, said: '' }), message ?? '');
             memory?.sharedUncertain?.clear();
             memory?.sharedInFlight?.clear();
             memory?.sentAgain?.clear();
@@ -2289,6 +2291,8 @@ export class AIService {
 
             // What all of their Bricks know (universe-ux #135): only in the owner's own chat with their own Brick
             const sharedFacts = brickChat && playerId !== undefined ? await this.sharedFactsOf(botId!, playerId, adminApiService) : null;
+            // Null is Orbit saying it has none (or not theirs): going over chats at night is not offered then. Unreadable (undefined) keeps it, so "stop" still works
+            const overnight = sharedFacts !== null;
 
             // Build system prompt. Order matters for provider prompt caching
             // (issue #1333): see ai/systemPrompt.ts.
@@ -2320,7 +2324,7 @@ export class AIService {
                     computerOn && !forOthers && !options?.onlyForThem && botId && playerId !== undefined ? await this.tryAgainNoteFor(botId, playerId, adminApiService) : '',
                     instantListing ? instantToolsNote(instantListing) : '',
                     // The owner, in their own Brick's direct messages: it can set reminders when they ask (#2002)
-                    taskSettings ? taskToolsNote(taskSettings, Date.now()) : '',
+                    taskSettings ? taskToolsNote(taskSettings, Date.now(), overnight) : '',
                 ].filter(Boolean).join('\n\n') || undefined,
                 channel,
                 // A direct message with a bot that lives in no room, a Brick (#1995)
@@ -2383,7 +2387,7 @@ export class AIService {
                     if (!canOffer(tools[at]?.function?.name ?? '')) tools.splice(at, 1);
                 }
             }
-            if (taskSettings && !forOthers) this.offerTaskTools(tools, toolServerMap);
+            if (taskSettings && !forOthers) this.offerTaskTools(tools, toolServerMap, overnight);
             // A tool whose sign-in expired, or that did not answer: the bot is told which, and the people who manage it get the card (#1819).
             // Never for an answer for one person alone or for a Brick standing in for others: they use none of the owner's apps (#1993, #2005)
             const toolSignIn = options?.onlyForThem || forOthers ? undefined : await this.toolSignInFor(botId, toolIssues, channel, botClient, spaceName, playerId);
@@ -5546,8 +5550,8 @@ ${toolsOffClosing()}`;
      * Adds the reminder tools to what this reply offers. An App's tool of the same name is not offered beside them, and is not
      * run for them either: only a reply that offered ours runs ours, so the schema the model sees is the one that runs.
      */
-    private offerTaskTools(tools: any[], toolServerMap: Map<string, ToolServerEntry>): void {
-        const ours = taskToolDefinitions();
+    private offerTaskTools(tools: any[], toolServerMap: Map<string, ToolServerEntry>, overnight = true): void {
+        const ours = taskToolDefinitions(overnight);
         const names = new Set<string>(ours.map((tool) => tool.function.name));
         for (let i = tools.length - 1; i >= 0; i--) if (names.has(tools[i].function.name)) tools.splice(i, 1);
         for (const name of names) toolServerMap.delete(name);
@@ -5566,7 +5570,8 @@ ${toolsOffClosing()}`;
         const admin = where.adminApiService ?? this.adminApiService;
         const memory = where.botId && where.playerId !== undefined ? this.conversationMemory?.getMemory(where.botId, where.playerId) : undefined;
         if (!admin || !where.botId || !memory?.userUuid) return { error: "That can't be done in this chat right now." };
-        return runTaskTool(name, args, { admin, botId: where.botId, userId: memory.userUuid });
+        const asked = memory.overnightAsk;
+        return runTaskTool(name, args, { admin, botId: where.botId, userId: memory.userUuid, mayStartOvernight: () => !!asked && mayStartOvernight(asked) });
     }
 
     /** Whether this reply has the two memory tools: a direct message, with a memory that can forget (one kept with Orbit). */
@@ -5588,13 +5593,13 @@ ${toolsOffClosing()}`;
      * What the owner saved for all their Bricks. Null when this person is not the Brick's owner (Orbit says), or Orbit cannot say: the
      * reply then goes out without them, and without offering to save more.
      */
-    private async sharedFactsOf(botId: string, playerId: number, adminApiService?: AdminApiService): Promise<SharedFacts | null> {
+    private async sharedFactsOf(botId: string, playerId: number, adminApiService?: AdminApiService): Promise<SharedFacts | null | undefined> {
         const admin = adminApiService ?? this.adminApiService;
         const userId = this.conversationMemory?.getMemory(botId, playerId)?.userUuid;
         if (!admin?.isConfigured?.() || !userId || userId.startsWith('temp-') || typeof admin.sharedFactsFor !== 'function') return null;
         return admin.sharedFactsFor(botId, userId).catch((error: unknown) => {
             console.warn('[SharedFacts] Could not read them from Orbit:', error instanceof Error ? error.message : error);
-            return null;
+            return undefined;
         });
     }
 

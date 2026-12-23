@@ -13,6 +13,7 @@ import { LEAVE_NOTES_TOOL, nightChat, readNightNotes, type NightLine } from '../
 import { ModelTaskRunner, type TaskModelDeps } from '../server/BrickTaskModel';
 import { BrickRunner, MODEL_KINDS, dueRunOf, type BrickRunnerApi, type BrickSpeaker, type DueRun, type RunReport } from '../server/BrickRunner';
 import { THINK_OVERNIGHT_TOOL, runTaskTool, type TaskToolContext } from '../ai/BrickTasks';
+import { hearForOvernight, isPlainStartYes, mayStartOvernight, type OvernightAsk } from '../ai/overnightYes';
 import { DmReplyService } from '../server/DmReplyService';
 
 const night = (over: Partial<DueRun> = {}): DueRun => ({
@@ -145,6 +146,22 @@ describe('what the runner does with a night', () => {
         expect(speaker.say).not.toHaveBeenCalled();
     });
 
+    it('says nothing when a night fails, even when Orbit asks for the person to be told', async () => {
+        const api = {
+            claimDue: vi.fn(async () => ({ runs: [night()], held: [] })),
+            checkRun: vi.fn(async () => ({ ok: true as const })),
+            report: vi.fn(async () => ({ tellPerson: true, askPerson: null })),
+            keepTold: vi.fn(async () => true),
+        } as unknown as BrickRunnerApi;
+        const speaker = { say: vi.fn() } as unknown as BrickSpeaker;
+        const model = { run: vi.fn(async () => ({ kind: 'failed' as const, error: 'down' })) };
+        const runner = new BrickRunner(api, speaker, { ...console, warn: vi.fn(), error: vi.fn() } as unknown as Console, model);
+        await runner.tick();
+        await vi.waitFor(() => expect(api.report).toHaveBeenCalledWith('run-n', expect.objectContaining({ state: 'failed' })));
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        expect(speaker.say).not.toHaveBeenCalled();
+    });
+
     it('still gets everything else from an Orbit that does not know nights', async () => {
         vi.stubEnv('BOT_SERVICE_TOKEN', 'token');
         const request = vi.spyOn(axios, 'request').mockImplementation(async (config) => {
@@ -166,7 +183,7 @@ describe('the chat tool', () => {
             brickItemSettings: vi.fn(async () => ({ ok: true as const, timeZone: 'Asia/Kuwait', workdays: null, limits: {} })),
             setOvernight: vi.fn(async () => answer),
         };
-        return { admin, context: { admin: admin as unknown as TaskToolContext['admin'], botId: 'brick-night', userId: 'lina-uuid' } };
+        return { admin, context: { admin: admin as unknown as TaskToolContext['admin'], botId: 'brick-night', userId: 'lina-uuid', mayStartOvernight: () => true } };
     }
 
     it('starts and stops it for the owner, on their own clock', async () => {
@@ -175,6 +192,33 @@ describe('the chat tool', () => {
         expect(on.admin.setOvernight).toHaveBeenCalledWith('brick-night', 'lina-uuid', true, 'Asia/Kuwait');
         const off = context({ ok: true, on: false });
         expect(await runTaskTool(THINK_OVERNIGHT_TOOL, { on: false }, off.context)).toMatchObject({ on: false });
+    });
+
+    it('starts only on their plain yes to the question, whatever the model calls', async () => {
+        const { admin, context: ctx } = context({ ok: true, on: true });
+        const state: OvernightAsk = { turn: 0, said: '' };
+        const say = async (message: string) => {
+            hearForOvernight(state, message);
+            return runTaskTool(THINK_OVERNIGHT_TOOL, { on: true }, { ...ctx, mayStartOvernight: () => mayStartOvernight(state) });
+        };
+        // The first call starts nothing, even twice in one answer and even when the message is itself a yes
+        expect(await say('yes')).toMatchObject({ on: false });
+        expect(await runTaskTool(THINK_OVERNIGHT_TOOL, { on: true }, { ...ctx, mayStartOvernight: () => mayStartOvernight(state) })).toMatchObject({ on: false });
+        for (const other of ['how much is it?', 'yes but only on weekends', 'no', 'stop it', 'sure, after the weekend']) expect(await say(other)).toMatchObject({ on: false });
+        expect(admin.setOvernight).not.toHaveBeenCalled();
+        expect(await say('yes please')).toMatchObject({ on: true });
+        expect(admin.setOvernight).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not take a yes that does not answer the question', async () => {
+        const state: OvernightAsk = { turn: 0, said: '' };
+        hearForOvernight(state, 'think about our chats at night');
+        expect(mayStartOvernight(state)).toBe(false);
+        hearForOvernight(state, 'what will you read?');
+        hearForOvernight(state, 'ok');
+        expect(mayStartOvernight(state)).toBe(false);
+        for (const yes of ['Yes.', 'go ahead', 'نعم', 'ايه، ابدأ', 'OK thanks']) expect(isPlainStartYes(yes)).toBe(true);
+        for (const not of ['yesterday', 'لا', 'yes and tell Omar', '', 'what is it']) expect(isPlainStartYes(not)).toBe(false);
     });
 
     it('does nothing without a clear on or off', async () => {

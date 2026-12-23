@@ -1489,6 +1489,7 @@ export class PersistentMemory extends ConversationMemory {
             computerConfirmations: undefined,
             // the turn's own state (the retry choice, and what a Stop or cancel question is answerable by) is the active chat's: another chat of the person starts with none, and never shares the object
             computerControls: undefined,
+            overnightAsk: undefined,
             computerRetry: undefined,
             sharedUncertain: undefined,
             sharedInFlight: undefined,

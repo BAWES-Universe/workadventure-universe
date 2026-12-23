@@ -709,7 +709,8 @@ export class BrickRunner {
     /** A run that did not work: reported at once, and told to the person once when Orbit says so (it keeps the count). */
     private async reportFailure(run: DueRun, error: string): Promise<void> {
         const answer = await this.api.report(run.runId, { attempt: run.attempt, state: 'failed', error: error.slice(0, ERROR_MAX) });
-        if (!answer?.tellPerson || !run.matrixUserId) return;
+        // A night says nothing to anyone, whatever Orbit answers
+        if (run.kind === 'dream' || !answer?.tellPerson || !run.matrixUserId) return;
         const spoke = await this.speaker.say(run.brickId, run.matrixUserId, failedText(run, error), transactionIdOfTold(run.runId));
         // Kept as told only after it went out: a tell that did not is asked for again with the next failure
         if ('eventId' in spoke) await this.api.keepTold(run.runId);

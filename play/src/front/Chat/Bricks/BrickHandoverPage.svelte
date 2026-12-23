@@ -3,6 +3,7 @@
     import LL from "../../../i18n/i18n-svelte";
     import PanelHeader from "../../Components/MapEditor/EditMode/PanelHeader.svelte";
     import PageButton from "../../external-modules/bots/components/page/PageButton.svelte";
+    import { botApiService } from "../../external-modules/bots/services/BotApiService";
     import { warningMessageStore } from "../../Stores/ErrorStore";
     import { HANDOVER_LINE_MAX, readHandoverDraft, saveHandover, type HandoverNote } from "./BrickHandover";
     import "./BrickGroups.css";
@@ -36,10 +37,15 @@
     };
     $: ticked = lines.filter((line) => line.ticked && line.text.trim() !== "").length;
 
+    // Another account on the same page: the note was written for the one before
+    let account = 0;
+
     function write() {
         state = "writing";
+        const asked = account;
         readHandoverDraft(botId)
             .then((answer) => {
+                if (asked !== account) return;
                 if ("refused" in answer) {
                     state = answer.refused;
                     return;
@@ -58,7 +64,14 @@
             .catch((error) => console.error(error));
     }
 
-    onMount(write);
+    onMount(() => {
+        write();
+        return botApiService.onIdentityChange(() => {
+            account++;
+            lines = [];
+            onBack();
+        });
+    });
 
     function focus(field: HTMLTextAreaElement) {
         field.focus();

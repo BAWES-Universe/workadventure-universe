@@ -1,5 +1,6 @@
 import { get, writable, type Readable } from "svelte/store";
 import { botApiService } from "../../external-modules/bots/services/BotApiService";
+import { userIsConnected } from "../../Stores/MenuStore";
 
 /**
  * What all of the person's Bricks know (universe-ux #135): the list on a Brick's page, and whether a "Let all your Bricks know?"
@@ -15,7 +16,8 @@ export interface SharedFact {
 }
 
 export interface SharedFacts {
-    state: "loading" | "ready" | "failed";
+    /** "unavailable": this Orbit keeps no such list, so nothing about it is shown. */
+    state: "loading" | "ready" | "failed" | "unavailable";
     facts: SharedFact[];
     /** The cards answered "Not now". */
     declined: string[];
@@ -47,10 +49,36 @@ let reading: Promise<void> | undefined;
 /** Counts the person's own changes: a read that started before one of them does not put the old list back. */
 let changes = 0;
 
+/** Counts accounts: an answer asked for under an earlier one is never kept. */
+let generation = 0;
+
+/** Another account, or signed out, on the same page: nothing of the list kept for the one before stays. */
+export function forgetSharedFacts(): void {
+    generation++;
+    reading = undefined;
+    store.set({ state: "loading", facts: [], declined: [] });
+}
+
+let watching = false;
+function watchAccount(): void {
+    if (watching) return;
+    watching = true;
+    botApiService.onIdentityChange(() => forgetSharedFacts());
+    let signedIn = get(userIsConnected);
+    // Lives as long as the game: never stopped
+    // eslint-disable-next-line svelte/no-ignored-unsubscribe
+    userIsConnected.subscribe((now) => {
+        if (signedIn && !now) forgetSharedFacts();
+        signedIn = now;
+    });
+}
+
 /** Reads the list from Orbit. Calls made while one is out share it. Never throws: the state says when it failed. */
 export function loadSharedFacts(): Promise<void> {
+    watchAccount();
     if (reading) return reading;
     const before = changes;
+    const asked = generation;
     if (get(store).state === "failed") store.update((now) => ({ ...now, state: "loading" }));
     // Asked inside the chain, so that anything it throws is a failed read and never breaks the page that asked
     reading = Promise.resolve()
@@ -58,14 +86,16 @@ export function loadSharedFacts(): Promise<void> {
         .then((answer) => {
             const read = parseSharedFacts(answer);
             if (!read) throw new Error("Orbit answered without a list");
-            if (before === changes) store.set({ state: "ready", ...read });
+            if (before === changes && asked === generation) store.set({ state: "ready", ...read });
         })
         .catch((error: unknown) => {
             console.warn("Could not read what all Bricks know", error);
-            if (before === changes) store.update((now) => (now.state === "ready" ? now : { ...now, state: "failed" }));
+            if (before !== changes || asked !== generation) return;
+            const state = (error as { status?: unknown } | null)?.status === 404 ? "unavailable" : "failed";
+            store.update((now) => (now.state === "ready" ? now : { ...now, state }));
         })
         .finally(() => {
-            reading = undefined;
+            if (asked === generation) reading = undefined;
         });
     return reading;
 }
@@ -89,8 +119,10 @@ function keep(answer: unknown): void {
 
 /** "Save for all my Bricks". Returns why not, or nothing when it is saved. */
 export async function saveSharedFact(text: string, offerId: string): Promise<SharedFactRefusal | undefined> {
+    const asked = generation;
     try {
         const answer = await botApiService.saveSharedFact(text, offerId);
+        if (asked !== generation) return undefined;
         changes++;
         keep(answer);
         return undefined;
@@ -101,6 +133,7 @@ export async function saveSharedFact(text: string, offerId: string): Promise<Sha
 
 /** "Not now". The card closes at once; returns false when Orbit did not keep the answer. */
 export async function dismissSharedFact(text: string, offerId: string): Promise<boolean> {
+    const asked = generation;
     changes++;
     store.update((now) => ({ ...now, declined: [...now.declined, offerId] }));
     try {
@@ -108,14 +141,17 @@ export async function dismissSharedFact(text: string, offerId: string): Promise<
         return true;
     } catch (error) {
         console.warn("Could not keep a Not now", error);
+        if (asked !== generation) return false;
         store.update((now) => ({ ...now, declined: now.declined.filter((id) => id !== offerId) }));
         return false;
     }
 }
 
 export async function editSharedFact(id: string, text: string): Promise<SharedFactRefusal | undefined> {
+    const asked = generation;
     try {
         const answer = await botApiService.editSharedFact(id, text);
+        if (asked !== generation) return undefined;
         changes++;
         keep(answer);
         return undefined;
@@ -124,21 +160,31 @@ export async function editSharedFact(id: string, text: string): Promise<SharedFa
     }
 }
 
+/** A forgotten fact leaves the list, and the card it came from stays closed. */
+function drop(id: string): void {
+    changes++;
+    store.update((now) => {
+        const offerId = now.facts.find((one) => one.id === id)?.offerId;
+        return {
+            ...now,
+            facts: now.facts.filter((one) => one.id !== id),
+            declined: offerId ? [...now.declined, offerId] : now.declined,
+        };
+    });
+}
+
 /** Forget: gone from every Brick. Returns false when it could not be done. */
 export async function forgetSharedFact(id: string): Promise<boolean> {
+    const asked = generation;
     try {
         await botApiService.forgetSharedFact(id);
-        changes++;
-        store.update((now) => ({ ...now, facts: now.facts.filter((one) => one.id !== id) }));
-        return true;
     } catch (error) {
-        // Already gone (forgotten on another device, or through a Brick)
-        if ((error as { status?: unknown } | null)?.status === 404) {
-            changes++;
-            store.update((now) => ({ ...now, facts: now.facts.filter((one) => one.id !== id) }));
-            return true;
+        // Already gone (forgotten on another device, or through a Brick) is done
+        if ((error as { status?: unknown } | null)?.status !== 404) {
+            console.warn("Could not forget a shared fact", error);
+            return false;
         }
-        console.warn("Could not forget a shared fact", error);
-        return false;
     }
+    if (asked === generation) drop(id);
+    return true;
 }

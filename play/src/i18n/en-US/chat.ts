@@ -1179,10 +1179,6 @@ const chat: BaseTranslation = {
             delete: "Delete",
             deleteSure: "Delete for good",
             deleteFailed: "Couldn't delete it. Try again.",
-            startIntro:
-                "You are a new Brick. You start from the handover note {name} wrote before it was deleted. You are not {name}.",
-            startDid: "What it did",
-            startLearned: "What it learned",
         },
         night: {
             away: "While you were away",

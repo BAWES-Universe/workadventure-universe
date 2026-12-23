@@ -1,6 +1,7 @@
 <script lang="ts">
     import { onMount } from "svelte";
     import LL from "../../../i18n/i18n-svelte";
+    import { botApiService } from "../../external-modules/bots/services/BotApiService";
     import PageButton from "../../external-modules/bots/components/page/PageButton.svelte";
     import { warningMessageStore } from "../../Stores/ErrorStore";
     import { openBrickChat } from "./BrickChat";
@@ -18,29 +19,39 @@
     let busy = false;
     let savedHere: number[] = [];
 
+    // Another account on the same page: these notes were the one before's
+    let account = 0;
+
     onMount(() => {
+        const asked = account;
         readBrickNight(botId)
             .then((read) => {
+                if (asked !== account) return undefined;
                 night = read;
                 // A Save button must know what is already saved
                 if (read?.notes.some((note) => note.kind === "save")) return loadSharedFacts();
                 return undefined;
             })
             .catch((error) => console.error(error));
+        return botApiService.onIdentityChange(() => {
+            account++;
+            night = undefined;
+            savedHere = [];
+        });
     });
 
     $: saved = (night?.notes ?? []).map(
         (note, index) =>
             savedHere.includes(index) ||
             $sharedFacts.facts.some(
-                (fact) => fact.offerId === noteOfferId(night?.notesAt ?? null, index) || fact.text === note.fact
+                (fact) => fact.offerId === noteOfferId(botId, night?.notesAt ?? null, index) || fact.text === note.fact
             )
     );
 
     function save(note: NightNote, index: number) {
         if (busy || !note.fact) return;
         busy = true;
-        saveSharedFact(note.fact, noteOfferId(night?.notesAt ?? null, index))
+        saveSharedFact(note.fact, noteOfferId(botId, night?.notesAt ?? null, index))
             .then((refused) => {
                 const words = $LL.chat.brick.shared;
                 if (!refused) savedHere = [...savedHere, index];
@@ -83,7 +94,13 @@
         <span class="bkg-cap">{$LL.chat.brick.night.away()}</span>
         {#each night.notes as note, index (index)}
             <div class="bkg-tap" data-testid="brickAwayNote">
-                <span class="bkg-mtx"><span class="bkg-t bn-note" dir="auto">{note.text}</span></span>
+                <span class="bkg-mtx">
+                    <span class="bkg-t bn-note" dir="auto">{note.text}</span>
+                    {#if note.kind === "save"}
+                        <!-- Exactly what Save keeps: the sentence above is the Brick's and may not say the same -->
+                        <span class="bn-fact" dir="auto" data-testid="brickAwayFact">“{note.fact}”</span>
+                    {/if}
+                </span>
                 {#if note.kind === "save"}
                     {#if saved[index]}
                         <span class="bn-done">{$LL.chat.brick.night.saved()}</span>
@@ -118,6 +135,12 @@
     /* A note is a whole sentence: it wraps and is never cut short */
     .bn-note {
         white-space: normal;
+        overflow-wrap: anywhere;
+    }
+    .bn-fact {
+        display: block;
+        font-size: 13px;
+        color: rgba(244, 242, 250, 0.64);
         overflow-wrap: anywhere;
     }
     .bn-done {

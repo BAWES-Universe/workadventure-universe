@@ -4,7 +4,7 @@
  * the Brick's goals and tasks and from what the two of them said with nobody else there; never a copy of a chat line, never a
  * key or a password, nothing about other people.
  */
-import { randomUUID } from 'crypto';
+import { createHash, randomUUID } from 'crypto';
 import type { AIService } from '../ai/AIService';
 import type { ToolDefinition } from './BrickTaskRun';
 import type { TaskBrick } from './BrickTaskModel';
@@ -100,7 +100,8 @@ export interface HandoverDeps {
     brick(brickId: string): Promise<TaskBrick | null>;
     ownChat(brickId: string, userId: string): Promise<NightLine[] | null>;
     /** Also how it is known to be theirs: Orbit lists a Brick's goals and tasks for its owner only. */
-    admin: Pick<AdminApiService, 'listBrickItems'>;
+    /** `sharedFactsFor` is null on an Orbit that has no routes for this yet: a note written there could never be saved. */
+    admin: Pick<AdminApiService, 'listBrickItems' | 'sharedFactsFor'>;
     now?: () => number;
 }
 
@@ -116,10 +117,19 @@ export class HandoverWriter {
         // Asked every time, so a Brick that changed hands or was deleted never answers from what is kept
         const listed = await this.deps.admin.listBrickItems(brickId, userId);
         if ('status' in listed) return listed.status === 404 ? 'not_theirs' : 'failed';
-        const key = `${brickId}:${userId}`;
+        // The routes that keep a note came to Orbit with the facts': without them nothing is written and no reply is spent
+        if (!(await this.deps.admin.sharedFactsFor(brickId, userId))) return 'not_theirs';
+        const brick = await this.deps.brick(brickId);
+        if (!brick || brick.deleted || !brick.providerId) return 'failed';
+        const lines = await this.deps.ownChat(brickId, userId);
+        if (!lines) return 'failed';
+        // Kept under what it was written from: a line forgotten or a goal removed since writes a new one, and drops the old
+        const mine = `${brickId}:${userId}:`;
+        const key = mine + createHash('sha256').update(handoverMaterial(listed.items, lines)).digest('hex');
         const kept = this.drafts.get(key);
         if (kept) return kept.draft;
-        const draft = this.write(brickId, userId, listed.items);
+        for (const other of this.drafts.keys()) if (other.startsWith(mine)) this.drafts.delete(other);
+        const draft = this.write(brick.providerId, brick.name, brickId, userId, listed.items, lines);
         this.drafts.set(key, { at: now, draft });
         const answer = await draft.catch((): HandoverAnswer => 'failed');
         // Only a written note is kept: a failure is tried afresh
@@ -127,26 +137,22 @@ export class HandoverWriter {
         return answer;
     }
 
-    private async write(brickId: string, userId: string, items: readonly BrickItemView[]): Promise<HandoverAnswer> {
-        const brick = await this.deps.brick(brickId);
-        if (!brick || brick.deleted || !brick.providerId) return 'failed';
-        const lines = await this.deps.ownChat(brickId, userId);
-        if (!lines) return 'failed';
+    private async write(providerId: string, name: string, brickId: string, userId: string, items: readonly BrickItemView[], lines: readonly NightLine[]): Promise<HandoverAnswer> {
         // Nothing to hand over: no model is asked
         if (items.length === 0 && !lines.some((line) => line.sender === 'person')) return { did: [], learned: [], open: [], goodbye: null };
         // They asked for it, so it counts as one of their chat replies does, under the same limits
-        if (!(await this.deps.ai.replyAllowed(brickId, brick.providerId, userId))) return 'limit';
+        if (!(await this.deps.ai.replyAllowed(brickId, providerId, userId))) return 'limit';
         let written: HandoverDraft | null = null;
         const ended = await this.deps.ai.runBrickTask({
             botId: brickId,
-            providerId: brick.providerId,
-            system: handoverPrompt(brick.name),
+            providerId,
+            system: handoverPrompt(name),
             user: handoverMaterial(items, lines),
             tools: handoverToolDefinitions(),
             maxSteps: MAX_STEPS,
             permit: () => Promise.resolve(true),
-            runTool: (name, args) => {
-                if (name !== WRITE_HANDOVER_TOOL) return Promise.resolve(JSON.stringify({ error: 'That is not something this can do.' }));
+            runTool: (tool, args) => {
+                if (tool !== WRITE_HANDOVER_TOOL) return Promise.resolve(JSON.stringify({ error: 'That is not something this can do.' }));
                 written = readHandover(args, lines);
                 return Promise.resolve(JSON.stringify({ ok: true }));
             },

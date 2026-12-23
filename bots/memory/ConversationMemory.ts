@@ -204,6 +204,8 @@ export interface BotPlayerMemory {
     /** Brick's controls of its computer jobs in this chat (see `ComputerControlTools`): the question it asked before cancelling or stopping, which only the person's next message can
      * answer, and this turn's controls, so a reply asked again never pauses, cancels or passes a message on twice. Runtime only. */
     computerControls?: import('../ai/ComputerControlTools').ControlState;
+    /** Whether "Shall I start?" about the night is being answered (universe-ux #135). */
+    overnightAsk?: import('../ai/overnightYes').OvernightAsk;
     /** "Try again" (piece 8): the ended job Orbit named for THIS turn, when the person asked to try it again (`ComputerTryAgain`); `use_computer` with `try_again` carries it on. Set fresh each turn. Runtime only. */
     computerRetry?: { id: string; title: string };
     /** The ended jobs the last "which job do you mean?" named, in its order, so the answer picks one by its number (see `ComputerToolContext.endedShown`). Runtime only. */

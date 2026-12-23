@@ -693,9 +693,6 @@ const chat: DeepPartial<Translation["chat"]> = {
             delete: "احذف",
             deleteSure: "احذف نهائياً",
             deleteFailed: "تعذّر الحذف. حاول مرة أخرى.",
-            startIntro: "أنت Brick جديد. تبدأ بمذكرة التسليم التي كتبها {name} قبل حذفه. أنت لست {name}.",
-            startDid: "ما أنجزه",
-            startLearned: "ما تعلّمه",
         },
         night: {
             away: "أثناء غيابك",

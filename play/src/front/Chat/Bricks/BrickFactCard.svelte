@@ -64,7 +64,7 @@
         <span dir="auto">“{offer.fact}”</span>
         <span class="done-note">{$LL.chat.brick.shared.saved()}</span>
     </p>
-{:else if !$deleted && !declined && $sharedFacts.state !== "loading"}
+{:else if !$deleted && !declined && $sharedFacts.state !== "loading" && $sharedFacts.state !== "unavailable"}
     <div class="fact" data-testid="brickFactCard">
         <span class="from">{$LL.chat.brick.suggests({ name })}</span>
         <span class="ask">{$LL.chat.brick.shared.ask()}</span>

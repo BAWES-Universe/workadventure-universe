@@ -14,6 +14,7 @@
     import BrickPicture from "./BrickPicture.svelte";
     import BrickVisitCard from "./BrickVisitCard.svelte";
     import { brickUndoDays, changeMyBrick, deleteMyBrick } from "./MyBricksStore";
+    import { loadHandovers } from "./BrickHandover";
     import BrickHandoverPage from "./BrickHandoverPage.svelte";
 
     /**
@@ -43,6 +44,8 @@
     let appsOpen = false;
     // Its handover note, open over the page while its delete question waits underneath (universe-ux #145)
     let handoverOpen = false;
+    // Offered only where a saved note can be kept: an Orbit without the list would spend a reply on a note it loses
+    let handoverKept = false;
     $: if (brick.id !== loadedFor) {
         didOpen = false;
         appsOpen = false;
@@ -55,6 +58,12 @@
         loadedFor = card.id;
         bot = undefined;
         failed = false;
+        handoverKept = false;
+        loadHandovers()
+            .then((saved) => {
+                if (loadedFor === card.id) handoverKept = saved !== undefined;
+            })
+            .catch((error) => console.error(error));
         botApiService
             .getBot(card.id)
             .then((read) => {
@@ -75,9 +84,11 @@
         openDid: () => {
             didOpen = true;
         },
-        handover: () => {
-            handoverOpen = true;
-        },
+        handover: handoverKept
+            ? () => {
+                  handoverOpen = true;
+              }
+            : undefined,
         openBrickApps: () => {
             appsOpen = true;
         },

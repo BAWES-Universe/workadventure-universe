@@ -219,7 +219,8 @@ export async function makeMyBrick(
     look: string,
     options: {
         requestKey?: string;
-        chatInstructions?: string;
+        /** The saved note a new Brick starts from (universe-ux #145). */
+        handoverId?: string;
         onLimit?: (retryAt: string | undefined) => void;
     } = {}
 ): Promise<BrickCard | undefined> {
@@ -231,7 +232,7 @@ export async function makeMyBrick(
                     name,
                     characterTextureId: look,
                     ...(options.requestKey ? { requestKey: options.requestKey } : {}),
-                    ...(options.chatInstructions ? { chatInstructions: options.chatInstructions } : {}),
+                    ...(options.handoverId ? { handoverId: options.handoverId } : {}),
                 })) as { brick?: unknown }
             )?.brick
         );

@@ -6,6 +6,11 @@ const api = vi.hoisted(() => ({
     getHandovers: vi.fn(),
     saveHandover: vi.fn(),
     deleteHandover: vi.fn(),
+    onIdentityChange: vi.fn(
+        (_listener: () => void): (() => void) =>
+            () =>
+                undefined
+    ),
 }));
 const chat = vi.hoisted(() => ({ openBrickChat: vi.fn(() => Promise.resolve(undefined)) }));
 const bricks = vi.hoisted(() => ({ makeMyBrick: vi.fn() }));
@@ -15,6 +20,10 @@ const warn = vi.hoisted(() => vi.fn());
 vi.mock("svelte", async () => await import("svelte/internal"));
 vi.mock("../../../external-modules/bots/services/BotApiService", () => ({ botApiService: api }));
 vi.mock("../BrickChat", () => chat);
+vi.mock("../../../Stores/MenuStore", async () => {
+    const store = await import("svelte/store");
+    return { userIsConnected: store.writable(true) };
+});
 vi.mock("../MyBricksStore", async () => {
     const store = await import("svelte/store");
     return { myBricksStore: store.writable([]), makeMyBrick: bricks.makeMyBrick };
@@ -25,7 +34,7 @@ import { loadLocale } from "../../../../i18n/i18n-util.sync";
 import { setLocale } from "../../../../i18n/i18n-svelte";
 import BrickHandoverPage from "../BrickHandoverPage.svelte";
 import HandoverList from "../HandoverList.svelte";
-import { handoverInstructions, parseHandoverNote } from "../BrickHandover";
+import { loadHandovers, parseHandoverNote } from "../BrickHandover";
 
 const DRAFT = {
     did: ["Planned the picnic list", "Kept the guest names"],
@@ -168,9 +177,10 @@ describe("a Brick's handover note (universe-ux #145)", () => {
         expect(target.textContent).toContain("It is not Pip");
         q("handoverMake")?.click();
         await settled();
-        const [, , options] = bricks.makeMyBrick.mock.calls[0] as [string, string, { chatInstructions: string }];
-        expect(options.chatInstructions).toContain("You are not Pip.");
-        expect(options.chatInstructions).toContain("- Which day for the picnic?");
+        const [, , options] = bricks.makeMyBrick.mock.calls[0] as [string, string, Record<string, unknown>];
+        // Only the note's id goes: none of its lines becomes instructions a visitor or a template would read
+        expect(options.handoverId).toBe("h1");
+        expect(JSON.stringify(bricks.makeMyBrick.mock.calls[0])).not.toContain("picnic");
         expect(chat.openBrickChat).toHaveBeenCalledWith("new-1");
     });
 
@@ -191,7 +201,7 @@ describe("a Brick's handover note (universe-ux #145)", () => {
         expect(q("handoverList")).toBeNull();
     });
 
-    it("reads only well formed notes, and leaves out empty parts of a new Brick's start", () => {
+    it("reads only well formed notes, and cannot tell from an Orbit that keeps none", async () => {
         expect(parseHandoverNote({ did: ["a", " ", 3], learned: [], open: [], goodbye: "" })).toEqual({
             did: ["a"],
             learned: [],
@@ -199,11 +209,19 @@ describe("a Brick's handover note (universe-ux #145)", () => {
             goodbye: null,
         });
         expect(parseHandoverNote({ did: ["a"] })).toBeUndefined();
-        expect(
-            handoverInstructions(
-                { did: ["a"], learned: [], open: [], goodbye: null },
-                { intro: "Start.", did: "Did", learned: "Learned", open: "Open" }
-            )
-        ).toBe("Start.\n\nDid:\n- a");
+        const quiet = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        api.getHandovers.mockRejectedValueOnce(Object.assign(new Error("no"), { status: 404 }));
+        expect(await loadHandovers()).toBeUndefined();
+        expect(await loadHandovers()).toEqual([]);
+        quiet.mockRestore();
+    });
+
+    it("drops the list of the account before when another takes its place", async () => {
+        api.getHandovers.mockResolvedValue({ handovers: [saved()] });
+        await list();
+        expect(q("handoverList")).not.toBeNull();
+        for (const [listener] of api.onIdentityChange.mock.calls) listener();
+        await settled();
+        expect(q("handoverList")).toBeNull();
     });
 });

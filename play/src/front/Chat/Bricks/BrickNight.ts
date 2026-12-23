@@ -56,6 +56,9 @@ export async function stopBrickNight(botId: string): Promise<boolean> {
 }
 
 /** The card id a saved note is kept under, so the same note shows as saved on every device. */
-export function noteOfferId(notesAt: string | null, index: number): string {
-    return `night_${notesAt ? Date.parse(notesAt) : 0}_${index}`;
+export function noteOfferId(botId: string, notesAt: string | null, index: number): string {
+    // Within Orbit's 64 of letters, digits, "-" and "_"
+    const brick = botId.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 36);
+    const at = notesAt ? Math.floor(Date.parse(notesAt) / 1000) || 0 : 0;
+    return `night_${brick}_${at.toString(36)}_${index}`;
 }

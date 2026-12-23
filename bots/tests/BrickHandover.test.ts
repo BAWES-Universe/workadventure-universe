@@ -16,7 +16,7 @@ const chat: NightLine[] = [
 ];
 const written = { did: ['Wrote your weekly stock list.'], learned: ['Stock lists work best sorted by shelf.'], open: ['The spring list is half done.'], goodbye: 'Thank you for the good mornings.' };
 
-function setUp(over: { items?: unknown; lines?: NightLine[] | null; allowed?: boolean; args?: Record<string, unknown> } = {}) {
+function setUp(over: { items?: unknown; lines?: NightLine[] | null; allowed?: boolean; args?: Record<string, unknown>; orbitKeepsNotes?: boolean } = {}) {
     const runBrickTask = vi.fn(async (opts: Parameters<HandoverDeps['ai']['runBrickTask']>[0]) => {
         await opts.runTool(WRITE_HANDOVER_TOOL, over.args ?? written);
         return { ended: 'final' as const };
@@ -24,14 +24,15 @@ function setUp(over: { items?: unknown; lines?: NightLine[] | null; allowed?: bo
     const replyAllowed = vi.fn(async () => over.allowed ?? true);
     const listBrickItems = vi.fn(async () => (over.items ?? { ok: true, items: [{ words: 'Sort the orders', kind: 'goal', state: 'on' }] }) as never);
     let now = 0;
+    const heard = [...chat];
     const writer = new HandoverWriter({
         ai: { runBrickTask, replyAllowed },
         brick: async () => ({ name: 'Juno', instructions: '', providerId: 'p1', deleted: false }),
-        ownChat: async () => (over.lines === undefined ? chat : over.lines),
-        admin: { listBrickItems },
+        ownChat: async () => (over.lines === undefined ? [...heard] : over.lines),
+        admin: { listBrickItems, sharedFactsFor: async () => (over.orbitKeepsNotes === false ? null : { facts: [], declined: [] }) },
         now: () => now,
     });
-    return { writer, runBrickTask, replyAllowed, listBrickItems, later: (ms: number) => (now += ms) };
+    return { writer, runBrickTask, replyAllowed, listBrickItems, heard, later: (ms: number) => (now += ms) };
 }
 
 describe('the draft a Brick writes before it goes', () => {
@@ -67,6 +68,22 @@ describe('the draft a Brick writes before it goes', () => {
         const unread = setUp({ lines: null });
         expect(await unread.writer.draft('b', 'u')).toBe('failed');
         for (const one of [limited, empty, unread]) expect(one.runBrickTask).not.toHaveBeenCalled();
+    });
+
+    it('writes afresh once a line it was written from is gone', async () => {
+        const { writer, runBrickTask, heard } = setUp();
+        await writer.draft('brick-1', 'lina-uuid');
+        heard.splice(0, 1);
+        await writer.draft('brick-1', 'lina-uuid');
+        expect(runBrickTask).toHaveBeenCalledTimes(2);
+        expect(runBrickTask.mock.calls[1][0].user).not.toContain('supplier only answers on Tuesdays');
+    });
+
+    it('spends no reply on an Orbit that could not keep the note', async () => {
+        const { writer, runBrickTask, replyAllowed } = setUp({ orbitKeepsNotes: false });
+        expect(await writer.draft('brick-1', 'lina-uuid')).toBe('not_theirs');
+        expect(replyAllowed).not.toHaveBeenCalled();
+        expect(runBrickTask).not.toHaveBeenCalled();
     });
 
     it('drops a line with a key or a password, and a line copied from the chat', () => {

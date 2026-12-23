@@ -42,8 +42,9 @@ const TEXT_MAX = 2000;
 const CONDITION_MAX = 1000;
 const HOURS_MAX = 24 * 30;
 
-export function taskToolDefinitions(): ToolDefinition[] {
-    return [
+/** `overnight` false: Orbit has no route for it yet, so it is not offered. */
+export function taskToolDefinitions(overnight = true): ToolDefinition[] {
+    const all: ToolDefinition[] = [
         {
             type: 'function',
             function: {
@@ -185,25 +186,25 @@ export function taskToolDefinitions(): ToolDefinition[] {
             function: {
                 name: THINK_OVERNIGHT_TOOL,
                 description:
-                    'Start or stop going over your chats with them at night. When they ask you to think about your chats overnight, do NOT call this yet: first tell them, in their language, that each night you have talked you will reread only your own chats with them and leave short notes on your page, ' +
-                    'that you will not message them unless you need a decision, that it uses their own AI key if they have one and otherwise the share they already have for goals and checks, and that they can say "stop" any time, then ask "Shall I start?". ' +
-                    'Call it with on true only after they answer yes to that. Call it with on false as soon as they ask you to stop.',
+                    'Start or stop going over your chats with them at night. When they ask you to think about your chats overnight, call it with on true BEFORE you answer: nothing starts, and it tells you what to tell them and ask. ' +
+                    'Do the same whenever you are about to ask "Shall I start?" again. Call it with on true once more when they answer yes; it starts only on their plain yes. Call it with on false as soon as they ask you to stop.',
                 parameters: {
                     type: 'object',
-                    properties: { on: { type: 'boolean', description: 'true to start (only after their yes), false to stop.' } },
+                    properties: { on: { type: 'boolean', description: 'true to ask and, after their yes, to start; false to stop.' } },
                     required: ['on'],
                 },
             },
         },
     ];
+    return overnight ? all : all.filter((tool) => tool.function.name !== THINK_OVERNIGHT_TOOL);
 }
 
 /** What a Brick that has these tools is told with its instructions. Pure. */
-export function taskToolsNote(settings: TaskSettings, now: number): string {
+export function taskToolsNote(settings: TaskSettings, now: number, overnight = true): string {
     const lines = [
         'What you keep for this person: when they ask, you set a reminder (set_reminder: your fixed words at a time), a briefing (set_briefing: you bring them something on a schedule), a watch (set_watch: you check something and speak only when their condition is met) or a goal (set_goal: you work toward an outcome and speak only when something changed or you need them). ' +
             'You see what you keep for them with my_tasks, and snooze, pause, resume, change or cancel one with change_task. You set nothing they did not ask for, and never set one on your own idea. ' +
-            'To go over your chats with them at night, or to stop doing that, use think_overnight: explain it and ask before you start it.',
+            (overnight ? 'To go over your chats with them at night, or to stop doing that, use think_overnight: explain it and ask before you start it.' : ''),
     ];
     lines.push(
         settings.timeZone
@@ -309,6 +310,8 @@ export interface TaskToolContext {
     botId: string;
     userId: string;
     now?: () => number;
+    /** Whether this call to start going over chats at night follows their plain yes; asked here, it is recorded as asked. */
+    mayStartOvernight?: () => boolean;
 }
 
 const text = (value: unknown, max: number): string => (typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().slice(0, max) : '');
@@ -461,6 +464,14 @@ export async function runTaskTool(name: string, args: Record<string, unknown>, c
                 return await changeTask(args, settings, context, now);
             case THINK_OVERNIGHT_TOOL: {
                 if (typeof args.on !== 'boolean') return { error: 'Say whether to start (true) or stop (false).' };
+                if (args.on && !context.mayStartOvernight?.()) {
+                    return {
+                        on: false,
+                        note:
+                            'Not started. Tell them now, in their language: each night you have talked you will reread only your own chats with them and leave short notes on your page; you will not message them unless you need a decision; ' +
+                            'it uses their own AI key if they have one and otherwise the share they already have for goals and checks; they can say "stop" any time. Then ask "Shall I start?" and end your answer there.',
+                    };
+                }
                 const answer = await context.admin.setOvernight(context.botId, context.userId, args.on, settings.timeZone);
                 if (refused(answer)) return refusal(answer);
                 return answer.on

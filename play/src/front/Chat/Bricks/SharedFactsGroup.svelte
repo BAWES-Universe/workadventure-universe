@@ -76,58 +76,60 @@
     }
 </script>
 
-<PageGroup id="shared-facts" icon={IconUsers} title={$LL.chat.brick.shared.title()} {brief} {open} {onToggle}>
-    <div class="bkg" data-testid="sharedFacts">
-        {#if $sharedFacts.state === "failed"}
-            <div class="bkg-retry">
-                <p class="bkg-lead">{$LL.chat.brick.shared.loadFailed()}</p>
-                <PageButton testId="sharedFactsRetry" on:click={() => loadSharedFacts()}
-                    >{$LL.chat.brick.shared.retry()}</PageButton
-                >
-            </div>
-        {:else if $sharedFacts.state === "ready"}
-            <p class="bkg-lead">
-                {$sharedFacts.facts.length > 0 ? $LL.chat.brick.shared.lead() : $LL.chat.brick.shared.leadNone()}
-            </p>
-            {#each $sharedFacts.facts as fact (fact.id)}
-                {#if editing === fact.id}
-                    <div class="sf-edit">
-                        <textarea
-                            class="bkg-field"
-                            rows="2"
-                            dir="auto"
-                            maxlength={FACT_MAX}
-                            aria-label={$LL.chat.brick.shared.editField()}
-                            data-testid="sharedFactField"
-                            bind:value={draft}
-                        />
-                        <div class="sf-row">
-                            <PageButton disabled={busy} on:click={() => (editing = undefined)}
-                                >{$LL.chat.brick.shared.keep()}</PageButton
+{#if $sharedFacts.state !== "unavailable"}
+    <PageGroup id="shared-facts" icon={IconUsers} title={$LL.chat.brick.shared.title()} {brief} {open} {onToggle}>
+        <div class="bkg" data-testid="sharedFacts">
+            {#if $sharedFacts.state === "failed"}
+                <div class="bkg-retry">
+                    <p class="bkg-lead">{$LL.chat.brick.shared.loadFailed()}</p>
+                    <PageButton testId="sharedFactsRetry" on:click={() => loadSharedFacts()}
+                        >{$LL.chat.brick.shared.retry()}</PageButton
+                    >
+                </div>
+            {:else if $sharedFacts.state === "ready"}
+                <p class="bkg-lead">
+                    {$sharedFacts.facts.length > 0 ? $LL.chat.brick.shared.lead() : $LL.chat.brick.shared.leadNone()}
+                </p>
+                {#each $sharedFacts.facts as fact (fact.id)}
+                    {#if editing === fact.id}
+                        <div class="sf-edit">
+                            <textarea
+                                class="bkg-field"
+                                rows="2"
+                                dir="auto"
+                                maxlength={FACT_MAX}
+                                aria-label={$LL.chat.brick.shared.editField()}
+                                data-testid="sharedFactField"
+                                bind:value={draft}
+                            />
+                            <div class="sf-row">
+                                <PageButton disabled={busy} on:click={() => (editing = undefined)}
+                                    >{$LL.chat.brick.shared.keep()}</PageButton
+                                >
+                                <PageButton go disabled={busy || !draft.trim()} testId="sharedFactSave" on:click={save}
+                                    >{$LL.chat.brick.shared.saveEdit()}</PageButton
+                                >
+                            </div>
+                        </div>
+                    {:else}
+                        <div class="bkg-tap" data-testid="sharedFactRow">
+                            <span class="bkg-mtx"><span class="bkg-t" dir="auto">{fact.text}</span></span>
+                            <PageButton disabled={busy} testId="sharedFactEdit" on:click={() => edit(fact)}
+                                >{$LL.chat.brick.shared.edit()}</PageButton
                             >
-                            <PageButton go disabled={busy || !draft.trim()} testId="sharedFactSave" on:click={save}
-                                >{$LL.chat.brick.shared.saveEdit()}</PageButton
+                            <PageButton disabled={busy} testId="sharedFactForget" on:click={() => forget(fact)}
+                                >{$LL.chat.brick.shared.forget()}</PageButton
                             >
                         </div>
-                    </div>
-                {:else}
-                    <div class="bkg-tap" data-testid="sharedFactRow">
-                        <span class="bkg-mtx"><span class="bkg-t" dir="auto">{fact.text}</span></span>
-                        <PageButton disabled={busy} testId="sharedFactEdit" on:click={() => edit(fact)}
-                            >{$LL.chat.brick.shared.edit()}</PageButton
-                        >
-                        <PageButton disabled={busy} testId="sharedFactForget" on:click={() => forget(fact)}
-                            >{$LL.chat.brick.shared.forget()}</PageButton
-                        >
-                    </div>
-                {/if}
-            {/each}
-            <p class="bkg-note">
-                <IconSparkles font-size="14" /><span>{$LL.chat.brick.shared.note()}</span>
-            </p>
-        {/if}
-    </div>
-</PageGroup>
+                    {/if}
+                {/each}
+                <p class="bkg-note">
+                    <IconSparkles font-size="14" /><span>{$LL.chat.brick.shared.note()}</span>
+                </p>
+            {/if}
+        </div>
+    </PageGroup>
+{/if}
 
 <style>
     .sf-edit {

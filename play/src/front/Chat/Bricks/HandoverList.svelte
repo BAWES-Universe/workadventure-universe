@@ -3,9 +3,10 @@
     import LL, { locale } from "../../../i18n/i18n-svelte";
     import PageButton from "../../external-modules/bots/components/page/PageButton.svelte";
     import PageGroup from "../../external-modules/bots/components/page/PageGroup.svelte";
+    import { botApiService } from "../../external-modules/bots/services/BotApiService";
     import { warningMessageStore } from "../../Stores/ErrorStore";
     import { newRequestKey } from "./Apps/AddApp";
-    import { deleteHandover, handoverInstructions, loadHandovers, type SavedHandover } from "./BrickHandover";
+    import { deleteHandover, loadHandovers, type SavedHandover } from "./BrickHandover";
     import { openBrickChat } from "./BrickChat";
     import { makeMyBrick, myBricksStore } from "./MyBricksStore";
     import { firstFreeLook, lookColour, newBricksLimitLine } from "./NewBrick";
@@ -23,12 +24,21 @@
     let left = false;
     onDestroy(() => (left = true));
 
+    // Another account on the same page: these notes were the one before's
+    let account = 0;
+
     onMount(() => {
+        const asked = account;
         loadHandovers()
             .then((saved) => {
-                notes = saved;
+                if (asked === account) notes = saved ?? [];
             })
             .catch((error) => console.error(error));
+        return botApiService.onIdentityChange(() => {
+            account++;
+            notes = [];
+            keys.clear();
+        });
     });
 
     const sections = (note: SavedHandover) =>
@@ -66,18 +76,13 @@
         if (busy) return;
         busy = true;
         const look = firstFreeLook(($myBricksStore ?? []).map((brick) => brick.characterTextureId));
-        const words = $LL.chat.brick.handover;
         const requestKey = keys.get(note.id) ?? newRequestKey();
         keys.set(note.id, requestKey);
         let limited = false;
         makeMyBrick($LL.chat.brick.lookName({ colour: lookColour(look, $LL) }), look, {
             requestKey,
-            chatInstructions: handoverInstructions(note, {
-                intro: words.startIntro({ name: note.name }),
-                did: words.startDid(),
-                learned: words.startLearned(),
-                open: words.open(),
-            }),
+            // Orbit keeps the link, and only the owner's own chat with the new Brick ever reads the note
+            handoverId: note.id,
             onLimit: (retryAt) => {
                 limited = true;
                 warningMessageStore.addWarningMessage(newBricksLimitLine(retryAt, $locale, $LL.chat.brick));

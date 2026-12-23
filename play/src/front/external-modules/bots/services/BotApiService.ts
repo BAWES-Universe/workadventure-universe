@@ -1494,8 +1494,8 @@ export class BotApiService {
         name: string;
         characterTextureId?: string;
         requestKey?: string;
-        /** What it starts with: a handover note's lines (universe-ux #145). */
-        chatInstructions?: string;
+        /** The saved note it starts from (universe-ux #145). */
+        handoverId?: string;
     }): Promise<unknown> {
         return await this.brickWrite("/api/bricks", { method: "POST", body: JSON.stringify(brick) });
     }

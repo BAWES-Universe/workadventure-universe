@@ -154,7 +154,7 @@ export function newControlState(): ControlState {
 }
 
 /** Words that end an answer being a plain yes: a no, a keep, a wait, a "but" (English and Arabic, as the people of the chat write). */
-const NEGATING = new Set([
+export const NEGATING = new Set([
     'no', 'not', 'nope', 'nah', 'dont', 'don', 'never', 'keep', 'leave', 'wait', 'hold', 'later', 'instead', 'but', 'however', 'actually', 'except', 'without', 'rather', 'undo', 'revert', 'nevermind', 'nvm',
     'لا', 'لأ', 'لاء', 'ما', 'مو', 'مش', 'بلاش', 'خله', 'خلها', 'خليه', 'خلي', 'خليها', 'استنى', 'انتظر', 'بعدين', 'لاحقا', 'بس', 'لكن', 'ابقي', 'ابقيه', 'اتركه', 'اترك',
 ]);
@@ -164,7 +164,7 @@ const YES_PAIRS = new Set(['go ahead', 'do it', 'cancel it', 'stop it', 'end it'
 const YES_MAX_WORDS = 12;
 
 /** The words of a message as plain tokens: lower case, no accents or Arabic marks, one letter for each Arabic alef, apostrophes dropped ("don't" is "dont"). */
-function tokensOf(text: string): string[] {
+export function tokensOf(text: string): string[] {
     return text
         .toLowerCase()
         .normalize('NFKD')

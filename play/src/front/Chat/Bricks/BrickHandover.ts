@@ -68,17 +68,17 @@ export async function readHandoverDraft(botId: string): Promise<DraftAnswer> {
 export type SaveRefusal = "secret" | "full" | "failed";
 
 /**
- * The notes the person saved, newest first; none when they cannot be read. Kept by the screen that asked, never here, so
- * another account on the same page never sees them.
+ * The notes the person saved, newest first. Nothing when it cannot be told (also an Orbit that keeps none): no note is then
+ * offered or listed. Kept by the screen that asked, never here, so another account on the same page never sees them.
  */
-export async function loadHandovers(): Promise<SavedHandover[]> {
+export async function loadHandovers(): Promise<SavedHandover[] | undefined> {
     try {
         const { handovers } = ((await botApiService.getHandovers()) ?? {}) as { handovers?: unknown };
-        if (!Array.isArray(handovers)) return [];
+        if (!Array.isArray(handovers)) return undefined;
         return handovers.map(parseSaved).filter((one): one is SavedHandover => one !== undefined);
     } catch (error) {
         console.warn("Could not read the handover notes", error);
-        return [];
+        return undefined;
     }
 }
 
@@ -104,16 +104,4 @@ export async function deleteHandover(id: string): Promise<boolean> {
         }
     }
     return true;
-}
-
-/** What a Brick made from a note starts with: the saved lines, under headings in the person's language. */
-export function handoverInstructions(
-    note: HandoverNote,
-    words: { intro: string; did: string; learned: string; open: string }
-): string {
-    const part = (title: string, lines: string[]) =>
-        lines.length > 0 ? `${title}:\n${lines.map((line) => `- ${line}`).join("\n")}` : "";
-    return [words.intro, part(words.did, note.did), part(words.learned, note.learned), part(words.open, note.open)]
-        .filter((text) => text !== "")
-        .join("\n\n");
 }
