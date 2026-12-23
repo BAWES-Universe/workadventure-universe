@@ -5,7 +5,7 @@
     import { wordsFor } from "../../../i18n/dailyPublishing";
     import { localUserStore } from "../../Connection/LocalUserStore";
     import { yourArtifactsList } from "../chatArtifactsList";
-    import { loadPersonal, type Personal, type Pin } from "./api";
+    import { loadPersonal, type Draft, type Personal, type Pin } from "./api";
     import { byDate, label, openProject, receipt, type ShareResult } from "./calendar";
     import DayEditor from "./DayEditor.svelte";
     import TeamActivity from "./TeamActivity.svelte";
@@ -30,6 +30,8 @@
     let signedIn = localUserStore.isLogged();
     // A note or a pin reason still being written. Only functions read it, so typing never reloads the view.
     let draft = false;
+    // Writing left on a day when the person went to another screen.
+    const drafts = new Map<string, Draft>();
 
     $: words = wordsFor($locale);
     $: hasTeam = signedIn && !!me?.teams.length;
@@ -48,6 +50,14 @@
         if (!draft || !localUserStore.isLogged()) me = undefined;
         share = undefined;
         clearTimeout(timer);
+        if (!localUserStore.isLogged()) drafts.clear();
+    }
+    function draftKey(date: string, owner: string | undefined) {
+        return JSON.stringify([owner, date]);
+    }
+    function keepDraft(date: string, owner: string | undefined, value: Draft | undefined) {
+        if (value && localUserStore.isLogged()) drafts.set(draftKey(date, owner), value);
+        else drafts.delete(draftKey(date, owner));
     }
     function setDraft(value: boolean) {
         draft = value;
@@ -188,6 +198,8 @@
             onPins={updatePins}
             onOpen={openProject}
             onDraft={setDraft}
+            kept={drafts.get(draftKey(selected.date, me.userId))}
+            onKeep={keepDraft}
         />
     {:else if profile && me?.userId}
         <button class="back" type="button" on:click={() => (profile = false)}>{words.close}</button>
