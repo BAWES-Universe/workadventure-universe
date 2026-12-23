@@ -64,10 +64,17 @@ async function main(which: string, tasks: string, songs: string, out: string) {
             note: (kind, data = {}) => record.add(kind, data),
             song: (name) => ({ name: "my-track.mp3", bytes: readFileSync(join(songs, name, "my-track.mp3")) }),
             restart: async () => {
+                const boot = async () => (await computer.exec("cat /proc/sys/kernel/random/boot_id", { timeoutMs: 15_000 }).catch(() => null))?.stdout.trim();
+                const before = await boot();
                 record.add("restart", { status: (await api(`/v1/instances/${test.id}/restart`, "POST")).status });
-                await pause(15_000);
-                await awake();
+                // The computer's road to Universe and to the sites is there from its first second in real life, so the test's own road comes back before anything else
+                for (let i = 0; i < 200; i++) {
+                    const now = await boot();
+                    if (now && now !== before) break;
+                    await pause(300);
+                }
                 await tunnel(record);
+                await awake();
                 await way.restarted?.();
             },
             sleepAndWake: async () => {
@@ -90,15 +97,20 @@ async function main(which: string, tasks: string, songs: string, out: string) {
 }
 
 /** The tunnel's far end does not live through a restart of the computer. */
-function tunnel(record: Record_): Promise<void> {
-    return new Promise((resolve, reject) => {
-        const put = spawn("python3", [join(__dirname, "today/tunnel-install.py"), process.env.TEST_COMPUTER_FILE!, process.env.TUNNEL_KEEP!, "7001"], { stdio: "ignore" });
-        put.on("close", (code) => {
-            record.add("tunnel_back", { code });
-            if (code === 0) resolve();
-            else reject(new Error("the tunnel did not come back"));
+async function tunnel(record: Record_): Promise<void> {
+    const started = Date.now();
+    for (let attempt = 1; attempt <= 4; attempt++) {
+        const { code, said } = await new Promise<{ code: number | null; said: string }>((resolve) => {
+            const put = spawn("python3", [join(__dirname, "today/tunnel-install.py"), process.env.TEST_COMPUTER_FILE!, process.env.TUNNEL_KEEP!, "7001"], { stdio: ["ignore", "ignore", "pipe"] });
+            let text = "";
+            put.stderr.on("data", (d) => (text += d));
+            put.on("close", (ended) => resolve({ code: ended, said: text.trim().split("\n").at(-1) ?? "" }));
         });
-    });
+        record.add("tunnel_back", { attempt, code, ms: Date.now() - started, ...(code ? { said } : {}) });
+        if (code === 0) return;
+        await pause(3000);
+    }
+    throw new Error("the tunnel did not come back");
 }
 
 function keep(dir: string, chat: Way["chat"]): void {
