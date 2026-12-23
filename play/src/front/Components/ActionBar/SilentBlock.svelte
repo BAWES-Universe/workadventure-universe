@@ -13,8 +13,10 @@
     // the bar, so the room left is measured: from the block's left edge to the column's.
     const MAX_WIDTH = 352; // 22rem
     const MIN_WIDTH = 144; // 9rem
+    const WINDOW_BAR = 44; // The top bar of a window that carries its own buttons (PanelChrome).
     let block: HTMLElement | undefined;
     let maxWidth: string | undefined;
+    let dropBy: string | undefined;
 
     $: besideRightWindow =
         placement === "below" &&
@@ -26,20 +28,32 @@
         // The column of buttons beside the window, or the window itself where they are in its own top bar.
         const tools = document.querySelector(".modal-tools") ?? document.querySelector(".menu-container.movable");
         if (!besideRightWindow || !block || !tools) {
-            maxWidth = undefined;
+            maxWidth = dropBy = undefined;
             return;
         }
         const toolsBox = tools.getBoundingClientRect();
         const blockBox = block.getBoundingClientRect();
+        const movable = tools.classList.contains("movable");
+        // Where the block starts when it has not been moved down.
+        const top = blockBox.top - (parseFloat(getComputedStyle(block).marginTop) || 0);
         // Below 1024px the column sits at the very top of the screen, above this block: nothing to avoid.
         // Neither does a window that was moved below the block, or to its left.
-        const movedAway =
-            tools.classList.contains("movable") && (toolsBox.top >= blockBox.bottom || toolsBox.right <= blockBox.left);
-        if (toolsBox.bottom <= blockBox.top || movedAway) {
-            maxWidth = undefined;
+        const movedAway = movable && (toolsBox.top >= top + blockBox.height || toolsBox.right <= blockBox.left);
+        if (toolsBox.bottom <= top || movedAway) {
+            maxWidth = dropBy = undefined;
             return;
         }
         const room = toolsBox.left - blockBox.left - 8;
+        // Too little room beside a window whose buttons are in its top bar: go under that bar, never over it.
+        // Right to left, the block is held by its right side, so making it narrower would not move it out of the way.
+        const rightToLeft = getComputedStyle(block).direction === "rtl";
+        const noRoom = rightToLeft ? blockBox.right + 8 > toolsBox.left : room < MIN_WIDTH;
+        if (movable && noRoom) {
+            maxWidth = undefined;
+            dropBy = `${Math.ceil(toolsBox.top + WINDOW_BAR + 8 - top)}px`;
+            return;
+        }
+        dropBy = undefined;
         // Never so narrow that the text is unreadable, and never wider than the 22rem it has without a window.
         maxWidth = `${Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, Math.floor(room)))}px`;
     }
@@ -61,6 +75,7 @@
 <div
     bind:this={block}
     style:max-width={maxWidth}
+    style:margin-top={dropBy}
     class="silent-block {placement === 'above'
         ? 'bottom-full left-0 right-[72px] mx-auto mb-10 max-w-[22rem]'
         : 'top-20 start-0 w-max max-w-[min(22rem,calc(100vw-1rem))]'} flex absolute z-0 u-surface rounded-2xl text-white text-start transition-all pointer-events-auto items-start gap-3 px-3 py-2.5"
