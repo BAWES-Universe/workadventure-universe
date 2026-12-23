@@ -217,6 +217,18 @@
       "hooks": "`firstAvatar`; localStorage characterTextures; `homeSheetBack`"
     },
     {
+      "id": "JN-101",
+      "area": "Join, profile and settings",
+      "topic": "Join: first page",
+      "action": "Type a name and press Next while the avatars are still loading (slow the avatar list request `**/woka/list*` down).",
+      "expected": "Next shows that it is busy and waits for the avatars. The camera and microphone come next, with an avatar on. If the avatars never load, the page with all of them opens.",
+      "source": "new home experiment (#2375), drawn 23 Dec",
+      "runs": "yes",
+      "runsNote": "yes",
+      "knownGap": false,
+      "hooks": "`firstAvatar`; localStorage characterTextures; `homeSheetBack`"
+    },
+    {
       "id": "JN-017",
       "area": "Join, profile and settings",
       "topic": "Build your WOKA (guests, from the profile menu)",

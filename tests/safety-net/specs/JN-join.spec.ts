@@ -158,6 +158,23 @@ test.describe("Join: name and avatar", () => {
         await expect(nameInput(page)).toHaveValue("Alice");
         await expect.poll(() => canvasPicture(page.locator(".us canvas").first())).toBe(you);
     });
+
+    test("JN-101 Next pressed before the avatars are there waits for them", async ({ page }, testInfo) => {
+        let answer = () => {};
+        const held = new Promise<void>((resolve) => (answer = resolve));
+        await page.route("**/woka/list*", async (route) => {
+            await held;
+            await route.continue();
+        });
+        await openNameScreen(page, roomUrl(testInfo));
+        await nameInput(page).fill("Alice");
+        await next(page).click();
+        await expect(next(page)).toHaveAttribute("aria-busy", "true");
+        await expect(avatars(page)).toHaveCount(0);
+        answer();
+        await expect(readyHeading(page)).toBeVisible();
+        expect(await savedAvatar(page)).toHaveLength(1);
+    });
 });
 
 // From the profile menu, where guests still have it.

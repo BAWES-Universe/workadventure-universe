@@ -19,6 +19,7 @@
     import type { LoginScene } from "../../../Phaser/Login/LoginScene";
     import { LoginSceneName } from "../../../Phaser/Login/LoginScene";
     import { windowSize } from "../../../Stores/CoWebsiteStore";
+    import { raceTimeout } from "../../../Utils/PromiseUtils";
     import JoinLegal from "../../Join/JoinLegal.svelte";
     import SheetSprite from "../../Join/SheetSprite.svelte";
     import WokaImage from "../../Woka/WokaImage.svelte";
@@ -39,6 +40,8 @@
     const chatsNext = gameManager.opensOnChats;
     const guest = !localUserStore.isLogged();
     const QUICK_COMPANIONS = 6;
+    /** How long Next waits for avatars that are still on their way, before the page with all of them takes over. */
+    const AVATARS_WAIT_MS = 10_000;
 
     let name = gameManager.getPlayerName() ?? "";
     let catalog: WokaData | null = null;
@@ -47,6 +50,7 @@
     let companions: CompanionTexture[] | undefined;
     let companion: CompanionTexture | null = null;
     let failed = false;
+    let reading: Promise<void> = Promise.resolve();
     let busy = false;
     let problem = "";
     let field: HTMLInputElement;
@@ -75,7 +79,7 @@
 
     function readAvatars() {
         failed = false;
-        read().catch((error: unknown) => {
+        reading = read().catch((error: unknown) => {
             console.warn("Could not read the avatars", error);
             failed = true;
         });
@@ -155,6 +159,8 @@
         busy = true;
         problem = "";
         try {
+            // Someone who types fast presses Next before the avatars are there.
+            await raceTimeout(reading, AVATARS_WAIT_MS).catch(() => undefined);
             // When the avatars did not load, the page with all of them comes next, as it can try again.
             if (areCharacterTexturesValid(worn)) {
                 analyticsClient.validationWoka("SelectWoka");
