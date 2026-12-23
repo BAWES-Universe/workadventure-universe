@@ -49,8 +49,10 @@
         if (saving) return;
         saving = true;
         outcome = undefined;
+        // What this page shows as Public: Orbit refuses one narrowed to link only since, so it is looked at again first
+        const seenPublic = work.filter((id) => choices?.pieces.some((one) => one.id === id && one.shared === "public"));
         botApiService
-            .saveBrickCard(brickId, { tryFirst: tryFirst.trim() || null, work })
+            .saveBrickCard(brickId, { tryFirst: tryFirst.trim() || null, work, seenPublic })
             .then(() => (outcome = "saved"))
             .catch((error: unknown) => {
                 console.warn("Could not save a Brick's card", error);
@@ -60,7 +62,7 @@
             .finally(() => (saving = false));
     }
 
-    // A piece was unpublished while this was open: read what can be picked again, keeping what was typed
+    // A piece was unpublished or narrowed while this was open: read what can be picked again, keeping what was typed
     function reread() {
         botApiService
             .getBrickCardChoices(brickId)

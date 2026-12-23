@@ -2093,7 +2093,10 @@ export class BotApiService {
         return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/card?edit=1`, {});
     }
 
-    async saveBrickCard(brickId: string, card: { tryFirst: string | null; work: string[] }): Promise<unknown> {
+    async saveBrickCard(
+        brickId: string,
+        card: { tryFirst: string | null; work: string[]; seenPublic: string[] }
+    ): Promise<unknown> {
         return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/card`, {
             method: "PUT",
             body: JSON.stringify(card),
