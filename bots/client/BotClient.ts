@@ -3178,7 +3178,7 @@ export class BotClient {
         this.speech = new BotSpeech(this.voice, voiceReplyLimits());
         // With others in the bubble, a spoken turn is the bot's only when it was said to the bot (#1220)
         // Previewing a name, and even checking a final, must not reopen a closed window. The accepted chat line can.
-        this.voice.hears = (spaceName, personId, text) => this.attention.attention(spaceName, BotClient.playerIdOf(personId), text, true) !== 'ignored';
+        this.voice.hears = (spaceName, personId, text, asOf) => this.attention.attention(spaceName, BotClient.playerIdOf(personId), text, true, asOf) !== 'ignored';
         this.voice.canPostSpeech = (spaceName, personId) => {
             const player = BotClient.playerIdOf(personId);
             return player > 0 && this.mayChat(spaceName, player, undefined, personId);

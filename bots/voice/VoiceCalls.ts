@@ -63,6 +63,8 @@ interface Call {
 interface SpeechCheck extends Call {
     turnId: string;
     speakerUuid: string;
+    /** When the finished line arrived: whether it is for the bot is judged as of then, however long it then waits. */
+    heardAt: number;
     abort: AbortController;
     /** Resolves once this turn's decision is over, sent or not: a later turn of the same person is sent after it. */
     done: Promise<void>;
@@ -226,7 +228,7 @@ export class VoiceCalls {
      * Whether what someone just said is for this bot. With several people in the bubble it is only what is said to the
      * bot (its name, a summon, or the follow-up right after an answer); without this every turn is the bot's to hear.
      */
-    hears?: (spaceName: string, personId: string, text: string) => boolean;
+    hears?: (spaceName: string, personId: string, text: string, asOf?: number) => boolean;
     /** Called when someone's audio is connected (a call or the room): what was waiting for an audience can be said. */
     onAudience?: (spaceName: string) => void;
     /** What each person's mode is, as they chose it. Missing: the default. Kept so a choice made before the audio connects still applies. */
@@ -1511,7 +1513,7 @@ export class VoiceCalls {
             const done = new Promise<void>((resolve) => { finish = resolve; });
             const check: SpeechCheck = {
                 spaceName, participantId: to, sessionId: message.sessionId, epoch: message.epoch, turnId: message.turnId,
-                speakerUuid: this.roster.get(spaceName)!.get(to)!.uuid, abort: new AbortController(), done, finish,
+                speakerUuid: this.roster.get(spaceName)!.get(to)!.uuid, heardAt: Date.now(), abort: new AbortController(), done, finish,
             };
             this.checking.set(id, check);
             void this.decide(check, message, message.text, preview);
@@ -1632,7 +1634,7 @@ export class VoiceCalls {
         const group = this.inGroup(spaceName);
         const eligible = () => {
             if (this.checking.get(id) !== check) return false;
-            if (this.currentSpeech(check) && (!this.hears || this.hears(spaceName, to, text))) return true;
+            if (this.currentSpeech(check) && (!this.hears || this.hears(spaceName, to, text, check.heardAt))) return true;
             this.cancelCheck(check);
             return false;
         };

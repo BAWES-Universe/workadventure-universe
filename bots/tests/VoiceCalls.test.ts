@@ -7,6 +7,7 @@ import type { PrivateEventPusherToFront } from '@workadventure/messages';
 import { RECONNECT_DELAYS_MS, REVIEW_TTL_MS, VoiceCalls, parseSignal, type GameSide, type LinkHandlers } from '../voice/VoiceCalls';
 import type { FromWorker, ToWorker, VoiceDraft, VoiceStatus } from '../voice/protocol';
 import type { VoiceLink } from '../voice/VoiceLink';
+import { BotAttention } from '../client/BotAttention';
 
 const SPACE = 'proximity-1';
 const BOT = 'room_9';
@@ -912,6 +913,30 @@ describe('VoiceCalls: what a person says to the bot', () => {
         await Promise.resolve();
         expect(t.calls.acceptSpoken(SPACE, 'room_7', '1-1', final.text)).toBe('unknown');
         expect(t.game.drafts.at(-1)?.[1].state).toBe('cleared');
+    });
+
+    it.each([false, true])('sends a follow-up without the name although someone else starts speaking while it waits, checked=%s', async (checks) => {
+        vi.useFakeTimers({ toFake: ['Date'] });
+        try {
+            const t = talking();
+            const attention = new BotAttention('Nora', 30);
+            attention.personJoined(SPACE, 7);
+            attention.personJoined(SPACE, 8);
+            attention.answered(SPACE, 7);
+            vi.advanceTimersByTime(1000);
+            t.calls.hears = (space, _person, text, asOf) => attention.attention(space, 7, text, true, asOf) !== 'ignored';
+            let allow!: (value: boolean) => void;
+            t.calls.canPostSpeech = vi.fn(() => true).mockImplementationOnce(() => new Promise<boolean>((resolve) => { allow = resolve; }) as never);
+            t.calls.sideTalkCheck = () => checks;
+            t.calls.checkAddressed = async () => yes;
+            t.say({ ...final, text: 'and what about tomorrow' });
+            vi.advanceTimersByTime(10);
+            attention.spoke(SPACE, 8);
+            allow(true);
+            await vi.waitFor(() => expect(t.calls.acceptSpoken(SPACE, 'room_7', '1-1', 'and what about tomorrow')).toBe('new'));
+        } finally {
+            vi.useRealTimers();
+        }
     });
 
     it.each(['confirm', 'discard', 'denied'])('binds a review to the same person and text on %s', async (choice) => {

@@ -138,9 +138,9 @@ export class BotAttention {
         at.set(speakerId, this.now());
     }
 
-    /** Whether someone other than the speaker began to speak after `since`. */
-    private othersSpokeAfter(spaceName: string, speakerId: number, since: number): boolean {
-        for (const [id, at] of this.spokeAt.get(spaceName) ?? []) if (id !== speakerId && at > since) return true;
+    /** Whether someone other than the speaker began to speak after `since` and no later than `until`. */
+    private othersSpokeAfter(spaceName: string, speakerId: number, since: number, until: number): boolean {
+        for (const [id, at] of this.spokeAt.get(spaceName) ?? []) if (id !== speakerId && at > since && at <= until) return true;
         return false;
     }
 
@@ -175,8 +175,11 @@ export class BotAttention {
         return since !== null && since < this.followUp * 2;
     }
 
-    /** Decides without changing anything: asking twice about the same line gives the same answer. */
-    attention(spaceName: string, speakerId: number, text: string, spoken = false): Attention {
+    /**
+     * Decides without changing anything: asking twice about the same line gives the same answer. With `asOf` (when a spoken line arrived),
+     * the follow-up window is judged as it stood then: waiting, or someone else starting to speak meanwhile, takes nothing from that line.
+     */
+    attention(spaceName: string, speakerId: number, text: string, spoken = false, asOf = this.now()): Attention {
         if (!this.isGroup(spaceName, speakerId)) return 'alone';
         if (this.isNamed(text) || (spoken && spokenAddress(this.name, plainWords(text), CALLING_WORDS))) return 'named';
         if (this.isSummonedBy(speakerId)) return 'summoned';
@@ -185,9 +188,9 @@ export class BotAttention {
         // A follow-up sent while the bot is still answering is part of that conversation (it may change or add to the ask)
         if (this.isBusyWith(speakerId)) return 'follow-up';
         const last = this.answeredAt.get(spaceName)?.get(speakerId);
-        if (last !== undefined && this.now() - last < this.followUp * 1000) {
+        if (last !== undefined && asOf - last < this.followUp * 1000) {
             // Said aloud, the next line may be for the person who spoke in between: only a quiet bubble keeps the window open
-            if (spoken && this.othersSpokeAfter(spaceName, speakerId, last)) return 'ignored';
+            if (spoken && this.othersSpokeAfter(spaceName, speakerId, last, asOf)) return 'ignored';
             return 'follow-up';
         }
         return 'ignored';

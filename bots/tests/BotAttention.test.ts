@@ -439,3 +439,23 @@ describe('a line the bot did not take', () => {
         expect(attention.likelyMissed(SPACE, KHALID, 'and the other one')).toBe(false);
     });
 });
+
+describe('a spoken line that waits', () => {
+    it('is judged as of when it arrived: someone speaking meanwhile, or the wait itself, takes nothing from it', () => {
+        const { attention, advance } = setup();
+        attention.personJoined(SPACE, KHALID);
+        attention.personJoined(SPACE, SARA);
+        attention.answered(SPACE, KHALID);
+        advance(1000);
+        const arrived = 1_001_000;
+        expect(attention.attention(SPACE, KHALID, 'and tomorrow', true, arrived)).toBe('follow-up');
+        advance(10);
+        attention.spoke(SPACE, SARA);
+        advance(attention.followUpSeconds * 2000);
+        expect(attention.attention(SPACE, KHALID, 'and tomorrow', true, arrived)).toBe('follow-up');
+        // What they say next is another matter
+        expect(attention.attention(SPACE, KHALID, 'and the day after', true)).toBe('ignored');
+        // Someone who had already started when it arrived still counts
+        expect(attention.attention(SPACE, KHALID, 'and tomorrow', true, arrived + 20)).toBe('ignored');
+    });
+});
