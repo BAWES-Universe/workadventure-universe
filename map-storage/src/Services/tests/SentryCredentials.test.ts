@@ -79,6 +79,25 @@ describe("what Sentry is sent", () => {
         expect(clean.request.url).toBe("https://maps.example/back#access_token=[Filtered]&page=2");
     });
 
+    it("takes out all of an encoded session address, and keeps the report when one value cannot be written out", () => {
+        const event = {
+            url: "/back?session_uri=https%3A%2F%2Fh%2Fs%3Fid%3DONEPART%26k%3DOTHERPART&layer=code",
+            extra: {
+                broken: {
+                    toJSON: () => {
+                        throw new Error("no");
+                    },
+                },
+                note: "kept",
+            },
+        };
+
+        const clean = withoutCredentials(event);
+
+        expect(clean.url).toBe("/back?session_uri=[Filtered]&layer=code");
+        expect(clean.extra).toEqual({ broken: "[could not be read]", note: "kept" });
+    });
+
     it("is cleaned the same way by the uploader's copy", () => {
         const code = (path: string) => {
             const source = readFileSync(resolve(__dirname, path), "utf8");

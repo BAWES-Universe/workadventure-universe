@@ -26,9 +26,14 @@ describe("what the bot server writes down", () => {
         const deep = { a: { b: { c: { d: { e: { f: Array.from({ length: 150 }, () => "sam@example.com") } } } } } };
         expect(JSON.stringify(withoutEmailsDeep(deep))).not.toContain("sam@");
         expect(deep.a.b.c.d.e.f[149]).toBe("sam@example.com");
-        const report = { message: "no account for sam@example.com", exception: { values: [{ value: "sam@example.com" }] } };
+        const report = {
+            message: "no account for sam@example.com",
+            exception: { values: [{ value: "sam@example.com" }] },
+        };
         expect(JSON.stringify(reportWithoutCredentials(report))).not.toContain("sam@");
-        expect(JSON.stringify(logWithoutCredentials({ level: "warn", message: "for sam@example.com" }))).not.toContain("sam@");
+        expect(JSON.stringify(logWithoutCredentials({ level: "warn", message: "for sam@example.com" }))).not.toContain(
+            "sam@"
+        );
     });
 
     it("cleans every line the console writes", () => {
@@ -39,6 +44,19 @@ describe("what the bot server writes down", () => {
         fake.log("for sam@example.com", 7);
         fake.error("failed", ["sam@example.com"]);
         expect(JSON.stringify(lines)).not.toContain("sam@");
+    });
+
+    it("finds an address a %j or %o line would write out from deep inside an object", () => {
+        const lines: unknown[][] = [];
+        const keep = (...args: unknown[]) => void lines.push(args);
+        const fake = { log: keep, info: keep, warn: keep, error: keep, debug: keep } as unknown as Console;
+        installEmailRedaction(fake);
+        const deep = { a: { b: { c: { d: "sam@example.com" } } } };
+        fake.log("answer %j", deep);
+        fake.warn("answer %o", deep, "from sam@example.com");
+        expect(lines).toHaveLength(2);
+        expect(JSON.stringify(lines)).not.toContain("sam@");
+        expect(String(lines[0][0])).toBe('answer {"a":{"b":{"c":{"d":"[email]"}}}}');
     });
 
     it("sends no credential in a Sentry log, and leaves what was logged as it was", async () => {

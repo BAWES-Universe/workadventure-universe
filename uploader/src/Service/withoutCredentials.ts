@@ -10,9 +10,12 @@ const FILTERED = "[Filtered]";
 /** The name of a header, field or query parameter whose value is a credential. */
 const SECRET_NAME = /authorization|cookie|password|secret|token|api[-_]?key|sec[-_]websocket[-_](key|protocol)/i;
 
-/** `token=…` in an address, its query string or its fragment, encoded or not; `code` and `session_uri` are the one-time values of a sign-in. */
+/** `token=…` in an address, its query string or its fragment, encoded or not; `code` is the one-time value of a sign-in. */
 const SECRET_PARAM =
-    /((?:^|[?&;#]|%3F|%26|%23)(?:[\w.-]{0,64}(?:token|secret|password|api[-_]?key)[\w.-]{0,64}|code|session_uri)(?:=|%3D))(?:(?!%26)[^&#;\s"'])+/gi;
+    /((?:^|[?&;#]|%3F|%26|%23)(?:[\w.-]{0,64}(?:token|secret|password|api[-_]?key)[\w.-]{0,64}|code)(?:=|%3D))(?:(?!%26)[^&#;\s"'])+/gi;
+
+/** A sign-in's `session_uri` is an address of its own: its encoded `&`s belong to it, so it is read on to a plain one. */
+const SESSION_PARAM = /((?:^|[?&;#]|%3F|%26|%23)session_uri(?:=|%3D))[^&#\s"']+/gi;
 
 /** `"token":"…"` in a body that is kept as text. */
 const SECRET_JSON_FIELD =
@@ -29,6 +32,7 @@ const MAX_DEPTH = 12;
 
 function cleanText(value: string): string {
     return value
+        .replace(SESSION_PARAM, `$1${FILTERED}`)
         .replace(SECRET_PARAM, `$1${FILTERED}`)
         .replace(SECRET_JSON_FIELD, `$1${FILTERED}`)
         .replace(SECRET_QUOTED, `$1${FILTERED}`)
@@ -46,7 +50,16 @@ function clean(value: unknown, depth: number, seen: Map<object, unknown>): unkno
     if (done !== undefined) return done;
     if (depth > MAX_DEPTH) return "[too deep to read]";
     const written = (value as { toJSON?: () => unknown }).toJSON;
-    if (typeof written === "function") return clean(written.call(value), depth + 1, seen);
+    if (typeof written === "function") {
+        let json: unknown;
+        try {
+            json = written.call(value);
+        } catch {
+            // One value that cannot be written out does not lose the rest of the report
+            return "[could not be read]";
+        }
+        return clean(json, depth + 1, seen);
+    }
     const copy = (Array.isArray(value) ? [] : {}) as Record<string, unknown>;
     seen.set(value, copy);
     for (const [key, inner] of Object.entries(value)) {

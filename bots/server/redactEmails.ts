@@ -3,7 +3,7 @@
  * never known by their email here (utils/playerId.ts); this covers what still quotes one: an account named by it in
  * Orbit, or an address in an error another server sent back.
  */
-import { inspect } from "util";
+import { format, inspect } from "util";
 
 const REDACTED = "[email]";
 
@@ -27,7 +27,10 @@ export function withoutEmails(value: unknown): unknown {
 export function withoutEmailsDeep<T>(value: T, seen = new Map<object, unknown>()): T {
     if (typeof value === "string") return value.replace(EMAIL, REDACTED) as T;
     if (typeof value !== "object" || value === null) return value;
-    const plain = Array.isArray(value) || Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null;
+    const plain =
+        Array.isArray(value) ||
+        Object.getPrototypeOf(value) === Object.prototype ||
+        Object.getPrototypeOf(value) === null;
     if (!plain) return value;
     const done = seen.get(value);
     if (done) return done as T;
@@ -43,6 +46,10 @@ const LEVELS = ["log", "info", "warn", "error", "debug"] as const;
 export function installEmailRedaction(target: Console = console): void {
     for (const level of LEVELS) {
         const write = target[level].bind(target);
-        target[level] = (...args: unknown[]) => write(...args.map(withoutEmails));
+        target[level] = (...args: unknown[]) => {
+            // `%j` and `%o` write an object out deeper than the check above looks, so such a line is made first and then cleaned
+            if (typeof args[0] === "string" && /%[jo]/.test(args[0])) write(withoutEmails(format(...args)));
+            else write(...args.map(withoutEmails));
+        };
     }
 }
