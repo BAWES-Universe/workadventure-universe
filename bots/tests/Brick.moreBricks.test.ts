@@ -26,7 +26,7 @@ import { BotRegistry } from '../server/BotRegistry';
 import { brickChangedEverywhere, listenForBrickChanges } from '../server/brickChanges';
 import { BRICK_NOT_MADE_TEXT, DmReplyService, brickMadeText } from '../server/DmReplyService';
 import { ConversationMemory } from '../memory/ConversationMemory';
-import { BRICK_MADE_KEY, BRICK_MAKE_KEY, BRICK_OFFER_KEY, COMPUTER_NEW_JOB_KEY, COMPUTER_NEW_JOB_OFFER_KEY, NOTICE_TXN_KEY, MatrixDmBridge } from '../matrix/MatrixDmBridge';
+import { BRICK_MADE_KEY, BRICK_MAKE_KEY, BRICK_OFFER_KEY, COMPUTER_NEW_JOB_KEY, COMPUTER_NEW_JOB_OFFER_KEY, FACT_OFFER_KEY, NOTICE_TXN_KEY, MatrixDmBridge } from '../matrix/MatrixDmBridge';
 import { AIService } from '../ai/AIService';
 import { MAKE_BRICK_TOOL, SUGGEST_BRICK_TOOL, brickToolDefinitions, brickToolsNote, isBrickTool, runBrickTool, type BrickNote } from '../ai/BrickTools';
 import type { MatrixEvent } from '../matrix/MatrixAppServiceRouter';
@@ -808,6 +808,26 @@ describe("More Bricks in a Brick's chat", () => {
         deps.reply.mockResolvedValue({ text: 'Here is the pasta recipe.', media: [], bricks: [offer], claimOffer: vi.fn(async () => null) });
         await bridge.onEvent(message('pasta?'));
         expect(client.sendMessage.mock.calls.some(([, , content]) => BRICK_OFFER_KEY in content)).toBe(false);
+    });
+
+    it('asks "let all your Bricks know?" after the answer, only when there is one (universe-ux #135)', async () => {
+        const note = { kind: 'fact', offerId: 'o1', fact: 'Alice likes short answers.' };
+        const { bridge, client, deps } = makeBridge();
+        const order: string[] = [];
+        client.sendText.mockImplementation(async () => void order.push('answer'));
+        client.sendMessage.mockImplementation(async () => void order.push('card'));
+        deps.reply.mockResolvedValue({ text: 'Got it. Short answers from now on.', media: [], bricks: [note] });
+        await bridge.onEvent(invite());
+
+        await bridge.onEvent(message('keep answers short'));
+
+        expect(order).toEqual(['answer', 'card']);
+        expect(client.sendMessage.mock.calls[0]).toEqual([BRICK_USER, ROOM, { msgtype: 'm.text', body: `“${note.fact}”`, [FACT_OFFER_KEY]: { id: 'o1', fact: note.fact } }, expect.any(String)]);
+
+        client.sendMessage.mockClear();
+        deps.reply.mockResolvedValue({ text: '', media: [], bricks: [note] });
+        await bridge.onEvent(message('again'));
+        expect(client.sendMessage.mock.calls.some(([, , content]) => FACT_OFFER_KEY in content)).toBe(false);
     });
 
     it('sends one suggestion card when two devices race it: Orbit allows the topic once', async () => {

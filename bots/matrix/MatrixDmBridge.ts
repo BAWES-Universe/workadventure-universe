@@ -83,6 +83,8 @@ export const BRICK_MADE_KEY = 'universe.brick_made';
  * `{ topic, ask, name, line, instructions }`. The game shows it as a card with "Make it" and "Not now".
  */
 export const BRICK_OFFER_KEY = 'universe.brick_offer';
+/** A Brick asks whether all their Bricks should know one thing (universe-ux #135): `{ id, fact }`. */
+export const FACT_OFFER_KEY = 'universe.fact_offer';
 /**
  * A guest's chat with the Brick for guests, brought along when they signed in (game #1997): `[{ from, text, at }]`, on one
  * message of the Brick in their own Brick's chat. The game draws each line as it was said and ends with the Brick's welcome.
@@ -3173,6 +3175,16 @@ export class MatrixDmBridge implements MatrixEventHandler {
                         // The card never reached the person, so Orbit takes the claim back
                         await reply.releaseApp?.().catch(() => undefined);
                     });
+            }
+            // "Let all your Bricks know?" (universe-ux #135), after the answer. Only the person's own tap in the game saves it: this is just the question. Never into a room someone else is in
+            const factOffer = reply.text ? reply.bricks?.find((note) => note.kind === 'fact') : undefined;
+            if (factOffer && factOffer.kind === 'fact' && this.stillTheirs(event.room_id, botUserId, person.matrixUserId)) {
+                const txnId = randomUUID();
+                const content = { msgtype: 'm.text', body: `“${factOffer.fact}”`, [FACT_OFFER_KEY]: { id: factOffer.offerId, fact: factOffer.fact } };
+                await out
+                    .sendMessage(botUserId, event.room_id, content, txnId)
+                    .catch(() => out.sendMessage(botUserId, event.room_id, content, txnId))
+                    .catch((error) => console.warn(`[MatrixDmBridge] Could not send a shared-fact question from bot ${botId}:`, error?.message ?? error));
             }
             // Once the Brick carried on after an App was connected, what it may do with it (fixed words)
             const justConnected = reply.text ? connectedApp : null;

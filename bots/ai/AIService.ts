@@ -212,6 +212,7 @@ import {
 } from './InstantTools';
 import { brickFollowUpRules } from './brickRules';
 import { brickAbilitiesNote } from './BrickYou';
+import { FORGET_SHARED_FACT_TOOL, SUGGEST_FACT_TOOL, isSharedFactTool, runSharedFactTool, sharedFactToolDefinitions, sharedFactsNote, type SharedFacts } from './SharedFactTools';
 import { MAKE_BRICK_TOOL, SUGGEST_BRICK_TOOL, brickToolDefinitions, brickToolsNote, isBrickTool, runBrickTool, type BrickNote } from './BrickTools';
 import { CHANGE_TASK_TOOL, KEEP_WORKDAYS_TOOL, MY_TASKS_TOOL, SET_BRIEFING_TOOL, SET_GOAL_TOOL, SET_REMINDER_TOOL, SET_WATCH_TOOL, isTaskTool, runTaskTool, taskSettingsFor, taskToolDefinitions, taskToolsNote, tasksAreOn, type TaskSettings } from './BrickTasks';
 import { linkOfStore } from '../services/ChatFiles';
@@ -2286,6 +2287,9 @@ export class AIService {
             // The Apps this Brick has and can offer, read once for the Apps note and for what it is told it can do
             const brickApps = channel === 'dm' && botId && playerId !== undefined ? await this.appsForBrick(botId, playerId, botClient, adminApiService) : null;
 
+            // What all of their Bricks know (universe-ux #135): only in the owner's own chat with their own Brick
+            const sharedFacts = brickChat && playerId !== undefined ? await this.sharedFactsOf(botId!, playerId, adminApiService) : null;
+
             // Build system prompt. Order matters for provider prompt caching
             // (issue #1333): see ai/systemPrompt.ts.
             // The ends of the parts that stay the same from message to message are where the Claude provider marks its cache
@@ -2306,6 +2310,7 @@ export class AIService {
                     channel === 'dm' && botId && playerId !== undefined && !forOthers ? await this.keyAppsNoteFor(botId, botClient, adminApiService) : '',
                     // Any bot, in a direct message: what it remembers about the person, and forgetting it (#2003)
                     channel === 'dm' && this.memoryToolsOn(botId, botClient) ? memoryToolsNote() : '',
+                    sharedFactsNote(sharedFacts),
                     computerOn ? computerToolsNote() : '',
                     computerOn && computerTurn.readOnly && !computerTurn.requestedArtifact ? READ_ONLY_NOTE : '',
                     computerTurn.offer ? 'They accepted your last offer for a new computer job. Call use_computer without try_again for that task only.' : '',
@@ -2344,6 +2349,7 @@ export class AIService {
                       instantListing,
                       computerOn || (channel === 'dm' && !!botId && playerId !== undefined && this.computerCouldBeOn(botId, playerId))
                   );
+            if (sharedFacts) tools.push(...sharedFactToolDefinitions(sharedFacts.facts.length > 0));
             // The bot's own tools, by name, at the moment an event is made (the list changes as tools are offered or taken away): the only names analytics may carry
             const ownToolNames = (): Set<string> => new Set<string>((tools as Array<{ function?: { name?: string } }>).map((tool) => tool.function?.name ?? '').filter((name) => name && !toolServerMap.has(name) && !isInstantTool(name)));
             // A Brick standing in a room never uses its owner's apps, files or computer for anyone else (#2005), except a job from an App
@@ -5566,6 +5572,28 @@ ${toolsOffClosing()}`;
         });
     }
 
+    /**
+     * What the owner saved for all their Bricks. Null when this person is not the Brick's owner (Orbit says), or Orbit cannot say: the
+     * reply then goes out without them, and without offering to save more.
+     */
+    private async sharedFactsOf(botId: string, playerId: number, adminApiService?: AdminApiService): Promise<SharedFacts | null> {
+        const admin = adminApiService ?? this.adminApiService;
+        const userId = this.conversationMemory?.getMemory(botId, playerId)?.userUuid;
+        if (!admin?.isConfigured?.() || !userId || userId.startsWith('temp-') || typeof admin.sharedFactsFor !== 'function') return null;
+        return admin.sharedFactsFor(botId, userId).catch((error: unknown) => {
+            console.warn('[SharedFacts] Could not read them from Orbit:', error instanceof Error ? error.message : error);
+            return null;
+        });
+    }
+
+    /** Runs suggest_shared_fact or forget_shared_fact for the owner in this direct message. Never throws. */
+    private async runSharedFactToolCall(name: string, args: Record<string, unknown>, where: { adminApiService?: AdminApiService; botId?: string; playerId?: number }): Promise<Record<string, unknown>> {
+        const admin = where.adminApiService ?? this.adminApiService;
+        const memory = where.botId && where.playerId !== undefined ? this.conversationMemory?.getMemory(where.botId, where.playerId) : undefined;
+        if (!admin || !where.botId || !memory?.userUuid || !this.ownBricks.has(where.botId)) return { error: "That can't be done in this chat right now." };
+        return runSharedFactTool(name, args, { admin, botId: where.botId, userId: memory.userUuid, notes: (memory.pendingBricks ??= []) });
+    }
+
     /** What such a Brick is told with its instructions: that it can make Bricks, and what it already suggested. */
     private async brickNoteFor(botId: string, playerId: number, adminApiService?: AdminApiService): Promise<string> {
         if (!this.brickToolsOn(botId, undefined, adminApiService)) return '';
@@ -6217,7 +6245,7 @@ ${toolsOffClosing()}`;
                 // never offered next to it (the Instant App is), so a name that is in the server map is that server's alone
                 const instantRun = isInstantTool(toolCall.name) && !toolServerMap?.has(toolCall.name);
                 // A visitor's turn never runs the owner's artifacts, files, made files, computer, Apps, Instant Apps or reminders, even if the model calls one it was not offered
-                const ownersOnly = isArtifactTool(toolCall.name) || isFileTool(toolCall.name) || isMakeFileTool(toolCall.name) || isComputerTool(toolCall.name) || isBrickTool(toolCall.name) || isAppTool(toolCall.name) || isKeyTool(toolCall.name) || isTaskTool(toolCall.name) || instantRun;
+                const ownersOnly = isArtifactTool(toolCall.name) || isFileTool(toolCall.name) || isMakeFileTool(toolCall.name) || isComputerTool(toolCall.name) || isBrickTool(toolCall.name) || isAppTool(toolCall.name) || isKeyTool(toolCall.name) || isTaskTool(toolCall.name) || isSharedFactTool(toolCall.name) || instantRun;
                 let acceptedTask: string | undefined;
                 if (!forOthers && !botClient && this.ownBricks?.has(botId ?? '') && playerId !== undefined &&
                     (isComputerTool(toolCall.name) || toolCall.name === 'make_artifact' || toolCall.name === 'change_artifact')) {
@@ -6244,7 +6272,7 @@ ${toolsOffClosing()}`;
                     acceptedTask = request.offer ?? (isComputerTool(toolCall.name) && memory?.newJobAsked?.title.trim() ? memory.newJobAsked.title.trim() : undefined);
                     if (note) return { id: toolCall.id, name: toolCall.name, result: { success: false, outcome: 'not_sent', note }, endedAt: Date.now() };
                 }
-                switch ((forOthers && ownersOnly) ? '' : instantRun ? INSTANT_RUN_CASE : (isArtifactTool(toolCall.name) && !artifactsEnabled()) || (isFileTool(toolCall.name) && !this.filesOn(botId, adminApiService)) || (isMakeFileTool(toolCall.name) && (!this.makeFileOn() || !!toolServerMap?.has(toolCall.name))) || (isBrickTool(toolCall.name) && !this.brickToolsOn(botId, botClient, adminApiService)) || (isMemoryTool(toolCall.name) && (channel !== 'dm' || !this.memoryToolsOn(botId, botClient))) || (isAppTool(toolCall.name) && !this.appToolsOn(botId, botClient, adminApiService)) || (isKeyTool(toolCall.name) && !this.appToolsOn(botId, botClient, adminApiService)) || (isComputerTool(toolCall.name) && (!!botClient || !this.ownBricks.has(botId ?? ''))) || (isTaskTool(toolCall.name) && (!taskToolsOffered || !this.taskToolsOn(botId, playerId, botClient) || !!toolServerMap?.has(toolCall.name))) || (toolCall.name === OFFER_FILE_TOOL && (!!toolServerMap?.has(toolCall.name) || !reportSources?.offered.has(OFFER_FILE_TOOL))) || (isShowCardsTool(toolCall.name) && (channel !== 'dm' || !!botClient || forOthers || !this.cardsAllowedFor(botId) || !!toolServerMap?.has(toolCall.name))) ? '' : toolCall.name) {
+                switch ((forOthers && ownersOnly) ? '' : instantRun ? INSTANT_RUN_CASE : (isArtifactTool(toolCall.name) && !artifactsEnabled()) || (isFileTool(toolCall.name) && !this.filesOn(botId, adminApiService)) || (isMakeFileTool(toolCall.name) && (!this.makeFileOn() || !!toolServerMap?.has(toolCall.name))) || (isBrickTool(toolCall.name) && !this.brickToolsOn(botId, botClient, adminApiService)) || (isMemoryTool(toolCall.name) && (channel !== 'dm' || !this.memoryToolsOn(botId, botClient))) || (isSharedFactTool(toolCall.name) && (channel !== 'dm' || !!botClient || !this.ownBricks.has(botId ?? '') || !!toolServerMap?.has(toolCall.name))) || (isAppTool(toolCall.name) && !this.appToolsOn(botId, botClient, adminApiService)) || (isKeyTool(toolCall.name) && !this.appToolsOn(botId, botClient, adminApiService)) || (isComputerTool(toolCall.name) && (!!botClient || !this.ownBricks.has(botId ?? ''))) || (isTaskTool(toolCall.name) && (!taskToolsOffered || !this.taskToolsOn(botId, playerId, botClient) || !!toolServerMap?.has(toolCall.name))) || (toolCall.name === OFFER_FILE_TOOL && (!!toolServerMap?.has(toolCall.name) || !reportSources?.offered.has(OFFER_FILE_TOOL))) || (isShowCardsTool(toolCall.name) && (channel !== 'dm' || !!botClient || forOthers || !this.cardsAllowedFor(botId) || !!toolServerMap?.has(toolCall.name))) ? '' : toolCall.name) {
                     case 'get_people_on_map':
                         if (botClient) {
                             const people = botClient.getAllPeople();
@@ -6625,6 +6653,15 @@ ${toolsOffClosing()}`;
                         result = await this.runReportToolCall(
                             typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : toolCall.arguments || {},
                             { adminApiService, botId, playerId, channel, source, turn: reportTurn }
+                        );
+                        break;
+
+                    case SUGGEST_FACT_TOOL:
+                    case FORGET_SHARED_FACT_TOOL:
+                        result = await this.runSharedFactToolCall(
+                            toolCall.name,
+                            typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : toolCall.arguments || {},
+                            { adminApiService, botId, playerId }
                         );
                         break;
 
@@ -7466,6 +7503,7 @@ ${toolsOffClosing()}`;
                 (isArtifactTool(tr.name) && artifactsEnabled()) ||
                 isFileTool(tr.name) ||
                 isMemoryTool(tr.name) ||
+                isSharedFactTool(tr.name) ||
                 isTaskTool(tr.name) ||
                 isShowCardsTool(tr.name)
             ) {
@@ -7549,6 +7587,7 @@ ${toolsOffClosing()}`;
                 (isArtifactTool(tr.name) && artifactsEnabled()) ||
                 isFileTool(tr.name) ||
                 isMemoryTool(tr.name) ||
+                isSharedFactTool(tr.name) ||
                 isTaskTool(tr.name) ||
                 isShowCardsTool(tr.name)
             ) {
@@ -7912,7 +7951,7 @@ ${toolsOffClosing()}`;
      */
     private noteMadeMedia(toolCalls: ToolCall[], toolResults: Array<{ id: string; name: string; result: any; readsData?: boolean }>): void {
         for (const tr of toolResults) {
-            if (MADE_NOTHING_TOOLS.has(tr.name) || isArtifactTool(tr.name) || isFileTool(tr.name) || isMemoryTool(tr.name) || LOOKS_UP.test(tr.name)) continue;
+            if (MADE_NOTHING_TOOLS.has(tr.name) || isArtifactTool(tr.name) || isFileTool(tr.name) || isMemoryTool(tr.name) || isSharedFactTool(tr.name) || LOOKS_UP.test(tr.name)) continue;
             let urls: string[];
             try {
                 urls = this.extractUrlsFromResult(tr.result, tr);

@@ -1626,6 +1626,33 @@ export class AdminApiService {
         return typeof response.data?.confirmed === 'number' ? response.data.confirmed : 0;
     }
 
+    /**
+     * What this person saved for all their Bricks (universe-ux #135), read through the Brick they are talking to. Orbit answers only
+     * for the owner of that Brick: null for anyone else and for a room bot (404). `declined` are hashes of what they said "Not now" to.
+     */
+    async sharedFactsFor(viaBotId: string, userId: string): Promise<{ facts: { id: string; text: string }[]; declined: string[] } | null> {
+        const response = await this.brickCall<{ facts?: unknown; declined?: unknown }>('get', `api/bots/${encodeURIComponent(viaBotId)}/shared-facts`, undefined, { userId }).catch((error: unknown) => {
+            if (axios.isAxiosError(error) && error.response?.status === 404) return null;
+            throw error;
+        });
+        if (!response) return null;
+        const facts = Array.isArray(response.data?.facts) ? response.data.facts : [];
+        const declined = Array.isArray(response.data?.declined) ? response.data.declined : [];
+        return {
+            facts: facts.flatMap((one: unknown) => {
+                const { id, text } = (one ?? {}) as { id?: unknown; text?: unknown };
+                return typeof id === 'string' && typeof text === 'string' && text.trim() ? [{ id, text }] : [];
+            }),
+            declined: declined.filter((hash: unknown): hash is string => typeof hash === 'string'),
+        };
+    }
+
+    /** The owner asked their Brick to forget one of those. False when it is not in their list. Throws when Orbit cannot be reached. */
+    async forgetSharedFact(viaBotId: string, userId: string, factId: string): Promise<boolean> {
+        const response = await this.brickCall<{ forgotten?: unknown }>('delete', `api/bots/${encodeURIComponent(viaBotId)}/shared-facts/${encodeURIComponent(factId)}`, undefined, { userId });
+        return response.data?.forgotten === true;
+    }
+
     /** May the suggestion for this topic be shown now? Orbit says yes once per person and topic, on every device (#1996). */
     async claimBrickOffer(viaBotId: string, userId: string, topic: string): Promise<{ show: boolean; topic: string }> {
         const response = await this.brickCall<{ show?: unknown; topic?: unknown }>('post', `api/bots/${encodeURIComponent(viaBotId)}/brick-offers`, { userId, topic });
