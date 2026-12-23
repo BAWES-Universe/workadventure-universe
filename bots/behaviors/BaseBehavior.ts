@@ -2572,8 +2572,8 @@ export abstract class BaseBehavior {
             if (!where.call || !admin || files.length === 0) return;
             // The line as it is in the history now: the ids go into its notes as Orbit gives them
             const entry = this.conversationMemory?.lastPersonLine?.(where.botId, where.playerId);
-            const maxTextChars = this.aiService?.botLimitsFor(where.botId).fileTextChars ?? 0;
-            const readChars = this.aiService?.readCharsFor(where.botId) ?? 0;
+            const maxTextChars = this.aiService?.botLimitsFor(where.botId, where.playerId).fileTextChars ?? 0;
+            const readChars = this.aiService?.readCharsFor(where.botId, where.playerId) ?? 0;
             const jobs: FileJob[] = files.map((file) => {
                 // A file with text to keep: one FileParser read as text, or a document it could not read this time
                 const textual = file.parsed ? file.parsed.type === 'text' || file.parsed.type === 'document' : file.kind === 'document';
@@ -2612,7 +2612,7 @@ export abstract class BaseBehavior {
         const where = {
             call: { botId, person: this.bot.getPersonForArtifacts(playerId), chat: { kind: 'nearby' as const, ref: spaceName } },
             personRef: this.userIdToUuid.get(playerId) ?? null,
-            maxTextChars: this.aiService?.botLimitsFor(botId).fileTextChars ?? 0,
+            maxTextChars: this.aiService?.botLimitsFor(botId, playerId).fileTextChars ?? 0,
             // Whoever is in the space as it goes out received it with the person (#1993). Sent with a reply written for
             // the person alone, nobody else received it, whoever has walked up meanwhile
             others: toThemAlone ? [] : namedOthers(this.bot.heardIn?.(spaceName, playerId)),
@@ -2642,7 +2642,8 @@ export abstract class BaseBehavior {
         // up meanwhile was never sent the message or its files (#1993)
         const arrived = { heard: this.bot?.heardIn?.(spaceName, senderId) };
         const read = new Map<string, ParsedFile | null>();
-        const augmented = await this.formatParsedAttachment(message, url, mimeType, mediaType, galleryUrls, undefined, read);
+        const readChars = this.aiService?.readCharsFor(this.bot?.getBotId(), senderId);
+        const augmented = await this.formatParsedAttachment(message, url, mimeType, mediaType, galleryUrls, undefined, read, readChars);
         const botId = this.bot?.getBotId();
         if (!uploads?.length || !botId || !this.bot) return { augmented, line: message, keep: () => undefined, arrived };
         const noted = this.noteSentFiles({

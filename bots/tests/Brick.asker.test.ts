@@ -145,8 +145,13 @@ describe("a Brick's reply is asked about by who it is for, wherever this server 
         const { admin, memory } = build(OTHER, () => served({ forOthers: true, member: { part: "uses" }, limits }));
         const service = openToolGate(new AIService(memory, admin, "http://admin.local"));
         service.noteBrick("brick-1", ownersBrick);
+        const chat: any = { userUuid: OTHER, dmRoomId: "!dm:matrix.test" };
+        memory.getMemory.mockImplementation(() => chat);
         await reply(service);
         expect(memory.setHistoryWindow).not.toHaveBeenCalled();
+        // Their own replies read on what was served for them, before anyone else has set a thing; nobody else's do
+        expect(service.botLimitsFor("brick-1", 42)).toMatchObject({ messages: 200, readChars: 90000 });
+        expect(service.readCharsFor("brick-1")).not.toBe(90000);
         const owner = build(OWNER, () => served({ limits }));
         const theirs = openToolGate(new AIService(owner.memory, owner.admin, "http://admin.local"));
         theirs.noteBrick("brick-1", ownersBrick);

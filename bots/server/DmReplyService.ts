@@ -588,7 +588,7 @@ export class DmReplyService extends BaseBehavior {
         const [primary, ...gallery] = attachments;
         if (primary) {
             const galleryUrls = gallery.map((a) => a.url);
-            augmented = await this.formatParsedAttachment(text, primary.url, primary.mimeType, primary.mediaType, galleryUrls, botId, read);
+            augmented = await this.formatParsedAttachment(text, primary.url, primary.mimeType, primary.mediaType, galleryUrls, botId, read, this.aiService?.readCharsFor(botId, playerId));
             images = await this.collectImageUrls(primary.url, primary.mediaType, primary.mimeType, galleryUrls);
         }
         // The files go on the bot's list (#1508), and the history keeps a note for each in place of "[sent a file]"
@@ -973,7 +973,7 @@ export class DmReplyService extends BaseBehavior {
             const where = {
                 call: { botId, person: { signedIn: true, identifier: person.uuid, name: person.name }, chat: { kind: 'dm' as const, ref: hooks.roomId } },
                 personRef: person.uuid,
-                maxTextChars: this.aiService?.botLimitsFor(botId).fileTextChars ?? 0,
+                maxTextChars: this.aiService?.botLimitsFor(botId, playerId).fileTextChars ?? 0,
             };
             const made = this.aiService?.madeFor(item.originalUrl, item.url) ?? null;
             void chatFileKeeper.keepAll(admin, [sentMediaJob({ ...item, mimeType: item.mimeType || null, caption: item.caption || null }, where, made)]);

@@ -1120,7 +1120,7 @@ export class AIService {
                 const limits = current && !resolved.resting ? resolved.config.limits : undefined;
                 if (limits) {
                     if (limits.files === true) this.orbitKeepsFiles = true;
-                    // These are read by every reply of the Brick: what is served to a teammate (their own key has its own) sets none
+                    // These are read by every reply of the Brick, so what is served to a teammate sets none: theirs are kept with their chat
                     if (!forMember) {
                         this.botLimits.set(botId, limits);
                         this.conversationMemory?.setHistoryWindow?.(botId, limits.messages);
@@ -1175,19 +1175,23 @@ export class AIService {
         return route;
     }
 
-    /** A bot's limits as Orbit last served them, the recommended ones until it has (Orbit #666). */
-    private limitsFor(botId?: string): BotLimits {
-        return (botId && this.botLimits.get(botId)) || BOT_LIMIT_DEFAULTS;
+    /**
+     * A bot's limits as Orbit last served them, the recommended ones until it has (Orbit #666). Someone a Brick is shared
+     * with is answered on limits of their own (their key's, or their allowance's), kept with their chat.
+     */
+    private limitsFor(botId?: string, playerId?: number): BotLimits {
+        const theirs = botId && playerId !== undefined ? this.conversationMemory?.getMemory?.(botId, playerId)?.replyLimits : undefined;
+        return theirs || (botId && this.botLimits.get(botId)) || BOT_LIMIT_DEFAULTS;
     }
 
     /** A bot's limits as Orbit last served them (the recommended ones until it has). */
-    botLimitsFor(botId?: string): BotLimits {
-        return this.limitsFor(botId);
+    botLimitsFor(botId?: string, playerId?: number): BotLimits {
+        return this.limitsFor(botId, playerId);
     }
 
     /** How much of a file or web page this bot reads ("Reads from a page or file", Orbit #666). */
-    readCharsFor(botId?: string): number {
-        return this.limitsFor(botId).readChars;
+    readCharsFor(botId?: string, playerId?: number): number {
+        return this.limitsFor(botId, playerId).readChars;
     }
 
     private resolvedFromAnswer(answer: BotAiCredentialsAnswer): ResolvedProvider {
@@ -2010,6 +2014,10 @@ export class AIService {
                     return;
                 }
             }
+
+            // A teammate's reply reads on the limits served for them, never on what somebody else's reply set
+            const chatOfTheirs = playerId !== undefined ? this.conversationMemory?.getMemory?.(botId, playerId) : undefined;
+            if (chatOfTheirs) chatOfTheirs.replyLimits = (resolved as { member?: TeamMember }).member ? resolved.config.limits : undefined;
 
             let config = resolved.config;
             // Where this bot's images go, read here where `resolved` is known to be a provider and not a resting bot
@@ -5763,7 +5771,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         if (!admin || !botId || playerId === undefined) return { error: "Earlier files can't be looked up right now." };
         const who = this.chatCallFor(botId, playerId, botClient, spaceName);
         if (!who) return { error: "Earlier files can't be looked up in this chat." };
-        const limits = this.limitsFor(botId);
+        const limits = this.limitsFor(botId, playerId);
         return runFileTool(name, args, {
             admin,
             // With other people reading, Orbit answers with only the files all of them were there for (#1993)
@@ -5798,8 +5806,8 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
      * and a card they replied to. For a reply other people read (#1993), only links in messages all of them were there
      * for: a link pasted in a direct message points at nothing in front of anyone else.
      */
-    private pointedFor(memory: BotPlayerMemory | undefined, botId: string, present: readonly string[] | undefined): string[] {
-        const history = this.recentHistoryOf(memory, botId);
+    private pointedFor(memory: BotPlayerMemory | undefined, botId: string, present: readonly string[] | undefined, playerId?: number): string[] {
+        const history = this.recentHistoryOf(memory, botId, playerId);
         if (!present) return pointedArtifactIds(history, memory?.pointedArtifacts);
         return pointedArtifactIds(history?.filter((line) => mayUse(line.heard, { present })));
     }
@@ -5828,7 +5836,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                 botId,
                 person: who.person,
                 chat: who.chat,
-                referencedArtifactIds: this.pointedFor(memory, botId, present),
+                referencedArtifactIds: this.pointedFor(memory, botId, present, playerId),
                 everyoneHere: present !== undefined,
             });
             if (!run.card) return run.result;
@@ -5959,7 +5967,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         /** Set when other people read the reply (#1993): only what all of them were shown is named. */
         present?: readonly string[]
     ): Promise<string> {
-        const limit = this.limitsFor(botId).recentFiles;
+        const limit = this.limitsFor(botId, playerId).recentFiles;
         const admin = adminApiService ?? this.adminApiService;
         if (limit <= 0 || !admin) return '';
         try {
@@ -5975,8 +5983,8 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
     }
 
     /** The messages the bot's replies read ("Messages it remembers"): a link older than that is out of view, so it points at nothing. */
-    private recentHistoryOf<T>(memory: { conversationHistory?: T[] } | undefined, botId: string): T[] | undefined {
-        const window = this.conversationMemory?.windowFor?.(botId);
+    private recentHistoryOf<T>(memory: { conversationHistory?: T[] } | undefined, botId: string, playerId?: number): T[] | undefined {
+        const window = this.conversationMemory?.windowFor?.(botId, playerId);
         return window && window > 0 ? memory?.conversationHistory?.slice(-window) : memory?.conversationHistory;
     }
 
@@ -6032,14 +6040,14 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
             return { ...earlier, replayed: true };
         }
 
-        const limits = this.limitsFor(botId);
+        const limits = this.limitsFor(botId, playerId);
         const run = await runArtifactTool(name, args, {
             admin,
             botId,
             person,
             chat,
             // Only what the person themselves pointed at: their messages in the recent window, and a card they replied to
-            referencedArtifactIds: this.pointedFor(memory, botId, present),
+            referencedArtifactIds: this.pointedFor(memory, botId, present, playerId),
             // With other people reading, only what the chat shares with all of them is read, listed or changed (#1993)
             everyoneHere: present !== undefined,
             saveTimeoutMs: limits.artifactSaveSeconds * 1000,
@@ -6658,7 +6666,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                         const parsedArgs = typeof toolCall.arguments === 'string'
                             ? this.safeParseToolArgs(toolCall.arguments)
                             : toolCall.arguments || {};
-                        result = await readWebPageForTool(this.toolArgString(parsedArgs.url), this.limitsFor(botId).readChars);
+                        result = await readWebPageForTool(this.toolArgString(parsedArgs.url), this.limitsFor(botId, playerId).readChars);
                         break;
                     }
 

@@ -759,7 +759,7 @@ export class PersistentMemory extends ConversationMemory {
                 loadedMemory.conversationHistory = PersistentMemory.mergeHistories(
                     loadedMemory.conversationHistory,
                     source.conversationHistory ?? [],
-                    this.historyLimit(botId)
+                    this.historyLimit(botId, playerId)
                 );
             }
         }
@@ -874,7 +874,7 @@ export class PersistentMemory extends ConversationMemory {
                     existingOrNew.conversationHistory = PersistentMemory.mergeHistories(
                         existingOrNew.conversationHistory,
                         loadedMemory.conversationHistory ?? [],
-                        Math.max(this.historyLimit(botId), existingOrNew.maxHistorySize || 0)
+                        Math.max(this.historyLimit(botId, playerId), existingOrNew.maxHistorySize || 0)
                     );
                 }
             } else {
