@@ -561,6 +561,96 @@ describe("a reply picked in one chat, when another chat is opened", () => {
         expect(get(selectedChatMessageToReply)).toBeNull();
     });
 
+    /** Two files attached and sent. */
+    async function attachAndSend(box: MessageInputBar, target: HTMLElement) {
+        vi.stubGlobal(
+            "DataTransfer",
+            class {
+                files: File[] = [];
+                items = { add: (file: File) => this.files.push(file) };
+            }
+        );
+        const picked = ["a.txt", "b.txt"].map((name) => new File(["x"], name));
+        box.handleFiles(new CustomEvent("files", { detail: picked as unknown as FileList }));
+        await settle();
+        target.querySelector<HTMLButtonElement>('[data-testid="sendMessageButton"]')?.click();
+        await settle();
+    }
+    const removeFailed = async (target: HTMLElement) => {
+        target.querySelector<HTMLButtonElement>('[aria-label*="b.txt"]')?.click();
+        await settle();
+    };
+
+    it("does not remove with a failed file a reply picked again, even to the same message", async () => {
+        const uploading = held<number[]>();
+        const room = chatA();
+        Object.assign(room, { sendFiles: () => uploading.promise });
+        const { box, target } = await openBox(room);
+        const one = message("$one");
+        selectedChatMessageToReply.set(one);
+        await settle();
+        await attachAndSend(box, target);
+        selectedChatMessageToReply.set(one);
+        uploading.resolve([1]);
+        await settle();
+
+        await removeFailed(target);
+
+        expect(replyShown(target)).toContain("words of $one");
+    });
+
+    it("does not keep in the draft the reply of failed files that went with the box", async () => {
+        const uploading = held<number[]>();
+        const room = chatA();
+        Object.assign(room, { sendFiles: () => uploading.promise });
+        const { box, target } = await openBox(room);
+        selectedChatMessageToReply.set(message("$one"));
+        await settle();
+        await attachAndSend(box, target);
+        uploading.resolve([1]);
+        await settle();
+
+        closeBox(box);
+
+        expect(drafts.get("!a-0")?.replyingToMessageId).toBeNull();
+    });
+
+    it("still ends the reply with the files after a retry of them fails altogether", async () => {
+        vi.spyOn(console, "error").mockImplementation(() => {});
+        const room = chatA();
+        const sendFiles = vi.fn(() => Promise.resolve<number[]>([1]));
+        sendFiles.mockResolvedValueOnce([1]).mockRejectedValueOnce(new Error("no"));
+        Object.assign(room, { sendFiles });
+        const { box, target } = await openBox(room);
+        selectedChatMessageToReply.set(message("$one"));
+        await settle();
+        await attachAndSend(box, target);
+        target.querySelector<HTMLButtonElement>('[data-testid="sendMessageButton"]')?.click();
+        await settle();
+        expect(replyShown(target)).toContain("words of $one");
+
+        await removeFailed(target);
+
+        expect(replyShown(target)).toBeUndefined();
+    });
+
+    it("keeps what was typed while the draft was being read", async () => {
+        const reading = held<unknown>();
+        vi.spyOn(draftMessageService, "loadDraft").mockReturnValueOnce(reading.promise as never);
+        const room = chatA();
+        const { box, target } = await openBox(room);
+        const field = target.querySelector<HTMLElement>('[data-testid="messageInput"]')!;
+        field.innerHTML = "new words";
+        field.dispatchEvent(new Event("input"));
+        await settle();
+
+        reading.resolve({ id: "!a-0", message: "old words", replyingToMessageId: null });
+        await settle();
+        closeBox(box);
+
+        expect(drafts.get("!a-0")?.message).toBe("new words");
+    });
+
     it("does not restore from a draft read that began before the sending box closed", async () => {
         drafts.set("!a-0", { id: "!a-0", message: "look at this", replyingToMessageId: "$one" });
         const room = chatA();

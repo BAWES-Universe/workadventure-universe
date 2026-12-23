@@ -181,8 +181,9 @@
         reportUploadFailure([failure], failed.length);
     }
 
-    // Files left to send again after the rest went with this reply: once all are removed, the reply ends with them
-    let keptFilesReply: { ids: Set<string>; reply: ChatMessage } | undefined;
+    // Files left to send again after the rest went with a reply, and the touches count as that reply was picked again: until
+    // something else is picked, the reply ends with them (removed, or gone with this box)
+    let keptFilesReply: { ids: Set<string>; touches: number | undefined } | undefined;
 
     function keepReplyForFiles(
         kept: typeof files,
@@ -191,8 +192,10 @@
     ) {
         // Not once the box is gone: the files went with it, so there is nothing left to send again
         if (destroyed || !reply) return;
+        const before = touches.get(draftRoomId);
         giveReplyBack(reply, sentAt);
-        keptFilesReply = { ids: new Set(kept.map(({ id }) => id)), reply };
+        const after = touches.get(draftRoomId);
+        if (after !== before) keptFilesReply = { ids: new Set(kept.map(({ id }) => id)), touches: after };
     }
 
     /** One line: what wasn't sent, then the reason the user can act on. */
@@ -695,8 +698,12 @@
         if (typeof reply === "string" && now.sends !== sentAt.sends) return;
         if (destroyed) keepReplyInDraft(typeof reply === "string" ? reply : reply.id);
         else if (get(selectedChatMessageToReply) !== null) return;
-        else if (typeof reply !== "string") selectedChatMessageToReply.set(reply);
-        else restoreReply(reply).catch((error) => console.error(error));
+        else if (typeof reply !== "string") {
+            selectedChatMessageToReply.set(reply);
+            // A retry of the kept files that failed altogether: the reply is still theirs
+            if (keptFilesReply && keptFilesReply.touches === sentAt.touches)
+                keptFilesReply.touches = touches.get(draftRoomId);
+        } else restoreReply(reply).catch((error) => console.error(error));
     }
 
     /** Puts the reply into the draft this box saved as it was left, unless that was saved over or deleted since. */
@@ -803,6 +810,7 @@
         // The reply a draft names is over if something was sent since it was written: before this read, or during it
         const sentBeforeRead = sentSinceSaved.has(draftRoomId);
         const sendsBeforeRead = sends.get(draftRoomId);
+        const typedBeforeRead = message;
         const draft = !keepsDraft
             ? undefined
             : hasSpaceDrafts
@@ -813,13 +821,18 @@
             // A key is never kept as a draft: one saved by an earlier version is written over at once, not when the chat closes
             const draftHoldsAKey = keysHeldHere && looksLikeAKeyPastedWords(draft.message);
             if (draftHoldsAKey) forgetSavedDraft();
-            message = isEmptyMessage(draft.message) || draftHoldsAKey ? "" : draft.message;
+            // Never over something typed while the draft was being read
+            if (message === typedBeforeRead) {
+                message = isEmptyMessage(draft.message) || draftHoldsAKey ? "" : draft.message;
+            }
             const replyIsOver = sentBeforeRead || sends.get(draftRoomId) !== sendsBeforeRead;
             if (draft.replyingToMessageId && !destroyed && !replyIsOver) await restoreReply(draft.replyingToMessageId);
         }
         // The screen of a Brick's chat being made, shown again: what was typed and not sent when it was left comes back
         if (room instanceof PendingBrickChatRoom) {
             const kept = room.takeLeftTyped();
+            // Not worked out from the message as it was before the wait
+            // eslint-disable-next-line require-atomic-updates
             if (kept) message = kept;
         }
         draftLoaded = true;
@@ -866,7 +879,10 @@
         }
         // A reply still unshown is over once something was sent without it, also from the other box of this chat
         const stillHeld = get(selectedChatMessageToReply) !== null || sends.get(draftRoomId) === heldAtSends;
-        const savedReply = stillHeld ? replyMessageId : null;
+        // A reply picked again for files left to send goes with them, and they go with this box
+        const goesWithFiles =
+            keptFilesReply?.touches === touches.get(draftRoomId) && files.some(({ id }) => keptFilesReply?.ids.has(id));
+        const savedReply = stillHeld && !goesWithFiles ? replyMessageId : null;
         sentSinceSaved.delete(draftRoomId);
         // A key held in the box is never kept as a draft, on screen or on this device (game #2044)
         const draftText = keyHeld ? "" : message;
@@ -1106,7 +1122,7 @@
         files = files.filter((file) => file.id !== id);
         filesPreview = filesPreview.filter((filePreview) => filePreview.id !== id);
         if (keptFilesReply?.ids.delete(id) && keptFilesReply.ids.size === 0) {
-            if (get(selectedChatMessageToReply) === keptFilesReply.reply) unselectChatMessageToReply();
+            if (keptFilesReply.touches === touches.get(draftRoomId)) unselectChatMessageToReply();
             keptFilesReply = undefined;
         }
         if (failedFiles.has(id)) {
