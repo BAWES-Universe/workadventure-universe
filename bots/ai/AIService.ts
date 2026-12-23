@@ -4286,8 +4286,8 @@ ${toolsOffClosing()}`;
 
             let stillTruncated = false;
             // The person already has words of this answer: a call that fails while finishing it takes nothing away from them
-            // (An emotion block alone is not words: the chat strips it.)
-            const answered = !!parseEmotionsFromResponse(content).cleanedResponse.trim();
+            // (An emotion block alone is not words, whole or cut off: the chat strips it.)
+            const answered = !!parseEmotionsFromResponse(content).cleanedResponse.split(/\[EMOTION_UPDATE/i)[0].trim();
             try {
                 for await (const chunk of this.meteredStream(
                     ledger,
