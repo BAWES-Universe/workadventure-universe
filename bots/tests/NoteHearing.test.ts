@@ -32,6 +32,17 @@ describe('Soniox note hearing', () => {
     const run = (fake: ReturnType<typeof fakeSoniox>) =>
         new SonioxNotes({ fetch: fake.fetcher, sleep: async () => undefined }).hear(soniox, { bytes: new Uint8Array([1, 2, 3]), filename: 'Voice message.m4a' });
 
+    it('hints what the chat has shown only when no language is fixed for the bot', async () => {
+        const hinted = async (settings: object) => {
+            const fake = fakeSoniox();
+            await new SonioxNotes({ fetch: fake.fetcher, sleep: async () => undefined }).hear({ ...soniox, ...settings }, { bytes: new Uint8Array([1]), filename: 'Voice message.m4a' });
+            return (fake.calls.find((c) => c.method === 'POST' && c.url === '/transcriptions')?.body as { language_hints?: string[] }).language_hints;
+        };
+        expect(await hinted({ language: undefined, languages: ['ar', 'en'] })).toEqual(['ar', 'en']);
+        expect(await hinted({ language: 'fr-FR', languages: ['ar', 'en'] })).toEqual(['fr']);
+        expect(await hinted({ language: undefined })).toBeUndefined();
+    });
+
     it('uploads the clip, reads the words, and deletes both from Soniox', async () => {
         const fake = fakeSoniox();
         const heard = await run(fake);

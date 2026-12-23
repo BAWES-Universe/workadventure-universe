@@ -3226,6 +3226,16 @@ describe('MatrixDmBridge', () => {
             expect(deps.reply.mock.calls.at(-1)[2]).toBe('[Voice note] Remind me about the meeting');
         });
 
+        it('leans the hearing to Arabic and English when the chat shows Arabic, and not at all when it cannot be read', async () => {
+            client.getRecentMessages.mockResolvedValueOnce([message('صباح الخير')]);
+            await bridge.onEvent(note);
+            expect(deps.noteHearing.hear.mock.calls.at(-1)[3]).toEqual({ userId: 'uuid-alice', isGuest: false, languages: ['ar', 'en'] });
+
+            client.getRecentMessages.mockRejectedValueOnce(new Error('down'));
+            await bridge.onEvent({ ...note, event_id: '$note2' });
+            expect(deps.noteHearing.hear.mock.calls.at(-1)[3]).toEqual({ userId: 'uuid-alice', isGuest: false });
+        });
+
         it('holds back a key read out in a note: no words shown, nothing given to the bot, and it says where keys go (game #2044)', async () => {
             const spoken = ['sk_', 'live_51Habcdefghijklmnop12345'].join('');
             deps.noteHearing.hear.mockImplementation(async (_bot: string, _id: string, _clip: unknown, _sender: unknown, onStart?: () => void) => {
