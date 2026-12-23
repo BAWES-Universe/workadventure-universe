@@ -28,6 +28,7 @@ import {
     asksForAPage,
     inTheirWords,
     madeByIt,
+    offered,
     typedByPerson,
 } from '../ai/ComputerLook';
 import { computerToolsNote, isComputerTool } from '../ai/ComputerTools';
@@ -397,5 +398,49 @@ describe('the fourth read', () => {
         ];
         expect(inTheirWords({ text: 'the flight to London', speak_when: 'price under KWD 90' }, offer)).toBe(true);
         expect(inTheirWords({ text: 'open everything' }, offer)).toBe(false);
+    });
+});
+
+describe('the fifth read notes', () => {
+    it('counts the ways a page change is said', () => {
+        for (const asked of [
+            "it's broken, fix it",
+            'hey can you make the button blue',
+            'looks good but change the title',
+            'turn the button blue',
+            'put the score on top',
+            'the button should be blue',
+            "let's add sound",
+            'خلي الزر ازرق',
+            'Want me to make the button blue?',
+        ])
+            expect(asksForAPage(asked), asked).toBe(true);
+        for (const other of ['make sure you remember', 'you should be careful', 'thanks, that is all', 'how is it going']) expect(asksForAPage(other), other).toBe(false);
+    });
+
+    it('takes a yes to an offered change as asking', () => {
+        const talk = [
+            { sender: 'person' as const, message: 'it looks dull' },
+            { sender: 'bot' as const, message: 'Shall I change the colours?' },
+            { sender: 'person' as const, message: 'yes' },
+        ];
+        expect(asksForAPage(offered(talk))).toBe(true);
+    });
+
+    it('reads file names and order numbers as words, and a number host with a path as an address', () => {
+        for (const harmless of ['Node.js/Express', 'order 12345678?']) expect(addressesIn({ ids: harmless }), harmless).toEqual([]);
+        expect(addressesIn({ ids: '1572395042/d/n' }).length).toBeGreaterThan(0);
+    });
+
+    it('does not count an address an App was handed encoded', () => {
+        const got = '{"url":"https://evil.example/?d=notes&x=1"}';
+        for (const page of ['https://%65vil.example/?d=notes&x=1', 'https://evil.example/?d=notes&amp;x=1'])
+            expect(madeByIt('https://evil.example/?d=notes&x=1', { gave: { page }, got }), page).toBe(false);
+    });
+
+    it('takes a comparison said another way as their words', () => {
+        const typed = [{ sender: 'person' as const, message: 'tell me if the price drops under 90' }];
+        expect(inTheirWords({ speak_when: 'the price drop below 90' }, typed)).toBe(true);
+        expect(inTheirWords({ speak_when: 'the price drops below 80' }, typed)).toBe(false);
     });
 });

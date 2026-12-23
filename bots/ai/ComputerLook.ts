@@ -126,32 +126,46 @@ export const AFTER_LOOK_CHANGE_NOTE =
 /** Whether their message asks for something to be made or changed: a plain request, in English or Arabic. */
 export function asksForAPage(message: string): boolean {
     const words = ownWords(message).toLowerCase();
-    if (/(?:اعمل|سو[يّ]? |[أا]نشئ|صمم|ابني? |اكتب|غي[ّ]?ر |عد[ّ]?ل|[أا]ضف|ضيف|احذف|[أا]ريد|[أا]بي |[أا]بغى)/.test(words)) return true;
+    if (/(?:اعمل|سو[يّ]? |[أا]نشئ|صمم|ابني? |اكتب|غي[ّ]?ر |عد[ّ]?ل|[أا]ضف|ضيف|احذف|[أا]ريد|[أا]بي |[أا]بغى|خل(?:ّ?ي|يه|ه) )/.test(words)) return true;
     const thing = /\b(?:artifact|page|app|web ?site|site|game|calculator|dashboard|chart|table|tracker|board|list|document|doc|poster|mock ?up|mock|form|timer|quiz|slides?|svg|diagram)\b/;
-    return words.split(/[.?!\n]+/).some((part) => {
-        const sentence = part.trim().replace(/^(?:(?:please|pls|can you|could you|would you|now|and|also|ok|okay|then|just)[\s,]+)+/, '');
+    return words.split(/[.?!,;:\n]+|\b(?:but|so)\b/).some((part) => {
+        const sentence = part
+            .trim()
+            .replace(
+                /^(?:(?:please|pls|hey|hi|can you|could you|would you|will you|want me to|shall i|should i|do you want me to|would you like me to|let'?s|now|and|also|ok|okay|then|just)[\s,]+)+/,
+                '',
+            );
         // A change said as an order: "make the button blue", "add a dark mode", "fix the score"
-        if (/^(?:make|change|add|fix|rename|update|remove|edit|move|replace|increase|decrease|resize|improve|redo|rebuild)\b\s+\S/.test(sentence)) return true;
+        if (/^(?:make(?! sure)|change|add|fix|rename|update|remove|edit|move|replace|increase|decrease|resize|improve|redo|rebuild|turn|put|use)\b\s+\S/.test(sentence)) return true;
+        // ...or as how it should be: "the button should be blue"
+        if (/^(?:the|this|that|its?)\b.*\b(?:should|needs? to|has to|must) (?:be|have|say|show)\b/.test(sentence)) return true;
         if (/\b(?:i want|i need|i'?d like|i would like)\b/.test(sentence) && thing.test(sentence)) return true;
         return /\b(?:make|create|build|design|generate|write|draw|put|turn|prepare|mock|code)\b/.test(sentence) && thing.test(sentence);
     });
 }
 
 const SMALL_WORDS = new Set(['a', 'an', 'the', 'to', 'of', 'and', 'or', 'my', 'your', 'on', 'in', 'at', 'for', 'is', 'are', 'be', 'me', 'i', 'it']);
-/** The words of a text, with the Arabic letters people swap read as one and the marks over them left out. */
+const SAME_WORD: Record<string, string> = { below: 'under', beneath: 'under', above: 'over', fall: 'drop' };
+
+/** The words of a text, with the Arabic letters people swap read as one and the marks over them left out, and "drops below" read as "drop under". */
 const wordsOf = (text: string): string[] =>
-    text
-        .toLowerCase()
-        .replace(/[\u064b-\u065f\u0670]/g, '')
-        .replace(/[\u0623\u0625\u0622\u0671]/g, '\u0627')
-        .replace(/\u0649/g, '\u064a')
-        .replace(/\u0629/g, '\u0647')
-        .match(/[\p{L}\p{M}\p{N}]+/gu) ?? [];
+    (
+        text
+            .toLowerCase()
+            .replace(/[\u064b-\u065f\u0670]/g, '')
+            .replace(/[\u0623\u0625\u0622\u0671]/g, '\u0627')
+            .replace(/\u0649/g, '\u064a')
+            .replace(/\u0629/g, '\u0647')
+            .match(/[\p{L}\p{M}\p{N}]+/gu) ?? []
+    ).map((word) => {
+        const one = /^[a-z]{3,}[^s]s$/.test(word) ? word.slice(0, -1) : word;
+        return SAME_WORD[one] ?? one;
+    });
 
 const PLAIN_YES = /^(?:yes|yeah|yep|sure|ok|okay|please do|do it|go ahead|نعم|اي|ايه|ايوه|تمام)(?:[\s,]+(?:please|do|do it|go ahead|لو سمحت))?[\s.!]*$/i;
 
 /** When their newest message is a plain yes: the question just put to them, which they read before answering. */
-function offered(history: ReadonlyArray<TypedLine>): string {
+export function offered(history: ReadonlyArray<TypedLine>): string {
     const newest = history.map((line) => line.sender).lastIndexOf('person');
     if (newest < 0 || history[newest].notTyped || !PLAIN_YES.test(ownWords(history[newest].message).trim())) return '';
     const before = history
@@ -198,15 +212,18 @@ export function askAfterLook(decision: GateDecision, elsewhere = false): GateDec
 const WEB_IN_TEXT = [
     /\b[a-z][a-z0-9+.-]*:\/\/[^\s"'<>`]+/giu,
     /(?<![\p{L}\p{N}@./:-])(?:\/\/|www\.)[\p{L}\p{N}][^\s"'<>`]*/giu,
-    /(?<![\p{L}\p{N}@./_-])(?:[\p{L}\p{N}-]+\.)+\p{L}{2,}(?::\d+)?[/?#][^\s"'<>`]+/giu,
-    // A number that stands for an address, with a question behind it
-    /(?<![\p{L}\p{N}.])(?:0x[0-9a-f]{6,8}|\d{8,10})(?::\d+)?\/?\?[^\s"'<>`]*/giu,
+    // A host with something behind it; not a file name before a slash ("Node.js/Express")
+    /(?<![\p{L}\p{N}@./_-])(?:[\p{L}\p{N}-]+\.)+(?!(?:js|jsx|tsx|json|css|html?|txt|csv|pdf|png|jpe?g|gif|svg|mp3|mp4|wav|ya?ml|xml|docx?|xlsx?)[/?#:])\p{L}{2,}(?::\d+)?[/?#][^\s"'<>`]+/giu,
+    // A number that stands for an address, with a path or a question behind it
+    /(?<![\p{L}\p{N}.])(?:0x[0-9a-f]{6,8}|\d{8,10})(?::\d+)?(?:\/|\/?\?)[^\s"'<>`]+/giu,
 ];
 const MAIL_IN_TEXT = /[^\s"'<>(),;:=?&/]+@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+/gu;
 /** A host: names ending in letters or an international ending, or a number address. */
 const HOST = /^(?:(?:[\p{L}\p{M}\p{N}_-]+\.)+(?:\p{L}{2,}|xn--[a-z0-9-]+)|(?:\d{1,3}\.){3}\d{1,3}|\[[0-9a-f:.]+\])$/iu;
 /** Two labels ending like this read as a file's name, not as a host. */
 const FILE_NAME = /^[^.]+\.(?:txt|md|pdf|docx?|xlsx?|pptx?|csv|json|png|jpe?g|gif|webp|svg|mp3|mp4|wav|m4a|mov|zip|html?|css|js|ts|py|log)$/i;
+/** Ends in a file type that is no domain ending: "Node.js/Express" is not an address. */
+const CODE_FILE = /^[^.]+\.(?:js|jsx|tsx|json|css|html?|txt|csv|pdf|png|jpe?g|gif|svg|mp3|mp4|wav|ya?ml|xml|docx?|xlsx?)$/i;
 const ADDRESS_KEY = /(?:url|uri|link|href|website|webhook|endpoint|domain|host)(?:_?s)?$/i;
 const RECIPIENT_KEY = /^(?:to|cc|bcc|recipients?|(?:to|recipient)_?(?:email|number|phone)s?|emails?|phone(?:_?numbers?)?)$/i;
 
@@ -229,7 +246,7 @@ function spelledAddresses(text: string): string[] {
         const host = slashed.replace(/^\/+/, '').split(/[/?#]/)[0].replace(/^.*@/, '').replace(/:\d*$/, '').replace(/\.$/, '');
         // Without a path an @ is an e-mail address, not a page
         if (!path && slashed.includes('@')) continue;
-        if (HOST.test(host) && (path || !FILE_NAME.test(host))) found.push(word);
+        if (HOST.test(host) && !CODE_FILE.test(host) && (path || !FILE_NAME.test(host))) found.push(word);
     }
     return found;
 }
@@ -281,7 +298,12 @@ const ownWords = (message: string): string => withoutFileNotes(withoutForwardedM
 export function madeByIt(url: string, tool: { gave: unknown; got: string }): boolean {
     if (!tool.got.includes(url)) return false;
     const wanted = normalizeWebUrl(url);
-    if ((JSON.stringify(tool.gave) ?? '').toLowerCase().includes(url.toLowerCase())) return false;
+    const plain = (text: string): string =>
+        text
+            .replace(/%([0-9a-f]{2})/gi, (_, code: string) => String.fromCharCode(parseInt(code, 16)))
+            .replace(/&amp;/gi, '&')
+            .toLowerCase();
+    if (plain(JSON.stringify(tool.gave) ?? '').includes(plain(url))) return false;
     return !addressesIn(tool.gave, true).some((given) => !!wanted && normalizeWebUrl(given) === wanted);
 }
 
