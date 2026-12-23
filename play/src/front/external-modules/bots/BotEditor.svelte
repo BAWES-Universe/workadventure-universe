@@ -893,6 +893,12 @@
     let usageScreen: UsageScreen | null = null;
     // And Tools' screens: a server, one of its headings, Asking for approvals. Back from a heading returns to its server.
     let toolsScreen: ToolsScreen | null = null;
+    // And the files on a Brick's computer: the folder shown ("" is home). Back goes up a folder, then to the page.
+    let computerFolder: string | null = null;
+    const folderAbove = (folder: string) => folder.slice(0, Math.max(0, folder.lastIndexOf("/")));
+    // A folder's path reads left to right in every language, so its names keep their order
+    const folderTitle = (folder: string, home: string) =>
+        folder === "" ? home : `\u2066${folder.split("/").join(" / ")}\u2069`;
     // The store is passed in (not read inside) so the panel title is worked out again when a server is renamed
     function toolsScreenTitle(screen: ToolsScreen, botId: string, store: BotToolsState | undefined): string {
         const tools = $LL.mapEditor.edit.bots.page.tools;
@@ -954,6 +960,17 @@
                   label: $LL.mapEditor.edit.bots.page.companion.back({ name: selectedBot.name ?? "" }),
                   title: selectedBot.name || undefined,
                   subtitle: $LL.mapEditor.edit.bots.page.body.title(),
+              }
+            : currentMode === "detail" && selectedBot && computerFolder !== null
+            ? {
+                  onBack: () => (computerFolder = computerFolder ? folderAbove(computerFolder) : null),
+                  label: $LL.mapEditor.edit.bots.page.companion.back({
+                      name: computerFolder
+                          ? folderAbove(computerFolder) || $LL.chat.brick.computerFiles.home()
+                          : selectedBot.name ?? "",
+                  }),
+                  title: $LL.chat.brick.computerFiles.title({ name: selectedBot.name || "Brick" }),
+                  subtitle: folderTitle(computerFolder, $LL.chat.brick.computerFiles.home()),
               }
             : currentMode === "detail" && selectedBot && usageScreen
             ? {
@@ -1142,6 +1159,7 @@
                 bind:editingAdvanced
                 bind:usageScreen
                 bind:toolsScreen
+                bind:computerFolder
                 bot={selectedBot}
                 onSave={handleSave}
                 onDelete={handleDelete}

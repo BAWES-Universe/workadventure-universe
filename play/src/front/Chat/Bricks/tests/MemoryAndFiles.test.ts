@@ -409,6 +409,16 @@ describe("Memory and Files on a Brick's page (#2003)", () => {
             expect(byId("filesLastCopy")?.textContent).toContain("9 Nov · 1.2 GB");
             expect(text()).toContain("Looking here never turns the computer on.");
             expect(byId("filesBrowse")).toBeNull();
+            expect(byId("filesLastCopyDownload")?.textContent).toContain("Download");
+            expect(text()).toContain("3 files · 1.2 GB kept from its computer");
+        });
+
+        it("says on the closed group how much is on its computer", async () => {
+            game.getBrickFiles.mockResolvedValue(
+                answer({ computer: { state: "on", files: 9, bytes: 1.2 * 1024 ** 3, savedAt: null }, count: 9 })
+            );
+            await openGroup({ open: false, onBrowse: () => undefined });
+            expect(text()).toContain("9 files · 1.2 GB on its computer");
         });
 
         it("with the computer on, browses its files only where the page can open them", async () => {
@@ -420,6 +430,8 @@ describe("Memory and Files on a Brick's page (#2003)", () => {
             part?.$destroy();
             const onBrowse = vi.fn();
             await openGroup({ onBrowse });
+            expect(byId("filesBrowse")?.textContent).toContain("Browse its computer's files");
+            expect(byId("filesBrowse")?.textContent).toContain("1.2 GB · your code, downloads and work in progress");
             byId("filesBrowse")?.click();
             expect(onBrowse).toHaveBeenCalledTimes(1);
         });

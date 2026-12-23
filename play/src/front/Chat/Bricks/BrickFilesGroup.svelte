@@ -13,12 +13,22 @@
         downloadFile,
         fileIconKind,
         fileSize,
+        type BrickComputerFiles,
         type BrickFile,
         type BrickResult,
         type FileSection,
     } from "./BrickFiles";
     import { shortDay } from "./Brick";
-    import { IconChevronRight, IconFile, IconFileText, IconFolder, IconPhoto, IconSearch } from "@wa-icons";
+    import ComputerDownloadButton from "./Computer/ComputerDownloadButton.svelte";
+    import {
+        IconChevronRight,
+        IconDeviceDesktop,
+        IconFile,
+        IconFileText,
+        IconFolder,
+        IconPhoto,
+        IconSearch,
+    } from "@wa-icons";
     import "./BrickGroups.css";
 
     /**
@@ -50,6 +60,8 @@
     $: brief =
         $state !== "ready"
             ? ""
+            : $files.computer
+            ? computerBrief($files.count, $files.computer, $LL)
             : $files.count === 0
             ? $LL.chat.brick.files.briefNone()
             : $files.bytes > 0
@@ -83,6 +95,14 @@
                 if (!done) warningMessageStore.addWarningMessage($LL.chat.brick.files.moreFailed());
             })
             .catch((error) => console.error(error));
+    }
+
+    // The closed group also says how much is on its computer, or is kept from it once Computer is off
+    function computerBrief(count: number, kept: BrickComputerFiles, words: TranslationFunctions): string {
+        const t = words.chat.brick.files;
+        const held = { count, size: size(kept.bytes) };
+        if (kept.state === "off") return count === 0 ? t.briefOnlyKept(held) : t.briefFromComputer(held);
+        return count === 0 ? t.briefOnlyComputer(held) : t.briefOnComputer(held);
     }
 
     function day(at: number): string {
@@ -319,14 +339,16 @@
                 {/if}
 
                 {#if computer && !searching}
-                    {#if computer.state === "on"}
+                    {#if computer.state !== "off"}
                         {#if onBrowse}
                             <div class="bkg-cap gap">{$LL.chat.brick.files.onItsComputer()}</div>
                             <button type="button" class="bkg-tap" data-testid="filesBrowse" on:click={onBrowse}>
-                                <span class="bkg-ico"><IconFolder font-size="20" /></span>
+                                <span class="bkg-ico"><IconDeviceDesktop font-size="20" /></span>
                                 <span class="bkg-mtx">
                                     <span class="bkg-t">{$LL.chat.brick.files.browse()}</span>
-                                    <span class="bkg-cn">{size(computer.bytes)}</span>
+                                    <span class="bkg-cn"
+                                        >{$LL.chat.brick.files.browseLine({ size: size(computer.bytes) })}</span
+                                    >
                                 </span>
                                 <IconChevronRight class="bkg-go" font-size="18" />
                             </button>
@@ -334,7 +356,7 @@
                     {:else}
                         <div class="bkg-cap gap">{$LL.chat.brick.files.fromItsComputerOff()}</div>
                         <div class="bkg-tap" data-testid="filesLastCopy">
-                            <span class="bkg-ico"><IconFolder font-size="20" /></span>
+                            <span class="bkg-ico"><IconDeviceDesktop font-size="20" /></span>
                             <span class="bkg-mtx">
                                 <span class="bkg-t">{$LL.chat.brick.files.lastCopy()}</span>
                                 <span class="bkg-cn"
@@ -344,6 +366,12 @@
                                     })}</span
                                 >
                             </span>
+                            <ComputerDownloadButton
+                                {brickId}
+                                kind="folder"
+                                label={$LL.chat.brick.files.download()}
+                                testId="filesLastCopyDownload"
+                            />
                         </div>
                         <p class="bkg-note"><span>{$LL.chat.brick.files.looking()}</span></p>
                     {/if}

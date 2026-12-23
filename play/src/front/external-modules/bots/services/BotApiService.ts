@@ -1500,6 +1500,37 @@ export class BotApiService {
         return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/computer`, {});
     }
 
+    /**
+     * One folder of the files on a Brick's computer (`path` from its home folder, "" for home), for the person who holds the Brick. Orbit reads them from
+     * the last saved copy: asking never turns the computer on. Sign-ins, keys and hidden files are not in the answer.
+     */
+    async getBrickComputerFiles(brickId: string, path: string, cursor?: string | null): Promise<unknown> {
+        const query = new URLSearchParams({ path });
+        if (cursor) query.set("cursor", cursor);
+        return await this.brickWrite(
+            `/api/bricks/${encodeURIComponent(brickId)}/computer/files?${query.toString()}`,
+            {}
+        );
+    }
+
+    /** A ticket for one download of a file or a folder of a Brick computer's files: `{ state: "ready", ticket }`, or "preparing". */
+    async getBrickComputerFileTicket(brickId: string, kind: "file" | "folder", path: string): Promise<unknown> {
+        return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/computer/files/link`, {
+            method: "POST",
+            body: JSON.stringify({ kind, path }),
+        });
+    }
+
+    /**
+     * Where the browser posts a ticket to fetch the bytes itself (a form, so a big download streams to the person's disk and nothing of their
+     * sign-in is in an address). Undefined before the game is connected to Orbit.
+     */
+    brickComputerDownloadUrl(brickId: string): string | undefined {
+        return this.adminUrl
+            ? `${this.adminUrl}/api/bricks/${encodeURIComponent(brickId)}/computer/files/download`
+            : undefined;
+    }
+
     /** One of the owner's calls on a Brick's computer (give, turn off, stop, take over, take over anyway, restart first, hand back, fill in details). */
     async brickComputerAction(
         brickId: string,
