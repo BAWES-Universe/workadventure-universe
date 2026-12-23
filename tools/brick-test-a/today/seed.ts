@@ -4,6 +4,7 @@ import { prisma } from "@/lib/db";
 import { createBrick } from "@/lib/brick-create";
 import { saveMeterSettings } from "@/lib/meter";
 import { giveComputer } from "@/lib/computer";
+import { sessionStore } from "@/lib/session-store";
 import { encryptApiKey } from "@/lib/encryption";
 import { imageContext } from "@/lib/agent37/image";
 
@@ -26,6 +27,10 @@ import { imageContext } from "@/lib/agent37/image";
     const brick = await createBrick({ ownerId: user.id, name: "Brick" });
     writeFileSync(process.env.TEST_BRICK_FILE!, brick.id);
     const given = await giveComputer(brick.id, user.id);
+    // The person's sign-in, for the buttons on the computer's panel
+    const { sessionId } = await sessionStore.createSession({ userId: user.id, uuid: user.uuid, email: user.email, name: user.name, tags: [] });
+    writeFileSync(process.env.TEST_SESSION_FILE!, sessionId, { mode: 0o600 });
     console.log(JSON.stringify({ brick: brick.id, given: given.ok, image: value.hash }));
     await prisma.$disconnect();
+    process.exit(0);
 })().catch((error) => { console.error(error); process.exit(1); });

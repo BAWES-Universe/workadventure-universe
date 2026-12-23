@@ -85,6 +85,32 @@ async function main() {
     assert.ok(!t.brick.sent.some((s) => s.text === "long"));
     assert.match(JSON.stringify(seen.at(-1)), /Mark these messages before you finish/);
 
+    // 4. A computer that is slow to answer does not hold up the first word, and the Brick is told when the file really is there
+    const home = mkdtempSync(join(tmpdir(), "brick-"));
+    const slow = new LocalComputer(home);
+    const awakeAt = Date.now() + 8000;
+    const exec = slow.exec.bind(slow);
+    slow.exec = async (command, options) => {
+        while (Date.now() < awakeAt) await sleep(100);
+        return exec(command, options);
+    };
+    let fails = true;
+    const brick = new Brick({ computer: slow, config, record: new Record_(join(home, "record.jsonl")), failNextCopy: () => fails && !(fails = false) });
+    script = [() => ({ content: "Starting now." }), () => ({ content: "Got it." })];
+    const from = seen.length;
+    brick.say("analyse this", [{ name: "a.bin", bytes: Buffer.from("hello") }]);
+    await brick.idle();
+    assert.ok(brick.sent[0].at < awakeAt, "the first word comes before the computer is up");
+    assert.match(JSON.stringify(seen[from]), /NOT on your computer yet/);
+    assert.match(JSON.stringify(seen[from + 1].at(-1)), /and checked/);
+    assert.equal(seen.length, from + 2, "no model call is spent on waiting");
+
+    // 5. A later session knows what was said and where files came from
+    const again = new Brick({ computer: new LocalComputer(home), config, record: (brick as unknown as { options: { record: Record_ } }).options.record, remembers: true });
+    again.say("what is there?");
+    await again.idle();
+    assert.match(JSON.stringify(seen.at(-1)), /the person: analyse this.*a\.bin.*from message m/);
+
     console.log("steering checks passed");
     server.close();
     process.exit(0);

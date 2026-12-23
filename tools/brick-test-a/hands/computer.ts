@@ -82,6 +82,8 @@ export class LocalComputer implements Computer {
  */
 export class Agent37Computer implements Computer {
     readonly home = "/home/node";
+    /** A slow wake, for the test: nothing is answered before this time. */
+    silentUntil = 0;
 
     constructor(
         private readonly id: string,
@@ -92,6 +94,7 @@ export class Agent37Computer implements Computer {
     }
 
     private async call(command: string, timeoutMs: number): Promise<CommandResult> {
+        while (Date.now() < this.silentUntil) await new Promise((r) => setTimeout(r, 250));
         const response = await fetch(`https://sandbox.agent37.app/v1/instances/${encodeURIComponent(this.id)}/exec`, {
             method: "POST",
             headers: { "X-Agent37-Key": this.key, "content-type": "application/json" },

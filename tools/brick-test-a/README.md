@@ -1,13 +1,14 @@
-# Test A: one seamless Brick (trial only, never merge)
+# Test A: one Brick, three ways (trial only, never merged)
 
-Side-by-side test of three ways a Brick can do computer work. Nothing here ships.
-Songs and test websites are made by these scripts; no real accounts, files or chats are used.
+Compares three ways a Brick does computer work, for the plan "One seamless Brick". Nothing here is part of the product.
 
-## State on 23 December
+- `tasks.ts` the eight tasks, the same for every way. `run.ts` does one run: `run.ts <today|hands|hermes> <tasks> <songs> <out>`.
+- `ways/` how the made-up person's words and buttons reach each way: today's chat, Hermes directly, the Brick with hands.
+- `hands/` the trial loop (the Brick's own tools for terminal, files, browser and screen). `fake-model.test.ts` checks its steering without a model.
+- `today/` plumbing for a local copy of Universe and Orbit, both unchanged: a fence so Orbit can only touch the one test computer, a tunnel so that
+  computer reaches the local copy, local file store and AI gateway, a seed for a made-up person and Brick, a chat client.
+- `setup/` makes the one test computer (once) and gives it a fresh home folder before every run.
+- `make_songs.py` the two made-up songs with known tempo and sections. `sites.mjs` the test websites; their log is the proof of what was done.
+- `check-page.cjs` opens a delivered page on a phone and a desktop size and writes down which song really plays.
 
-- `hands/` the Brick with hands (our provider and step shapes). `npx tsx hands/fake-model.test.ts` checks steering with no key.
-- `round.ts hands|hermes <inputs> <out>` runs tasks 1 and 2. Both ways ran end to end on the test computer and were refused at a zero budget (402), as they should be.
-- `setup/make-computer.py` built the image copy `universe-brick-testa` and made the one computer. Its id is in the project folder, `one-brick-23-dec/test-a/build/test-computer.json`. Do not run it again.
-- Test songs: make them fresh with `make_songs.py` (the shared folder adds a tag to mp3 files, which changes their fingerprint).
-- Still to do before the round: today's way. It needs Orbit, its database and the bot server run here; the computer must reach the bot server's model relay through a forwarder; and every Agent37 call from that local Orbit must go through a filter that only allows the test computer (its sweeps can delete other computers marked as throwaway). Orbit also refuses a computer whose AI budget is not zero, so the harness has to allow that for the test computer and say so in the results.
-- Then: tasks 3 to 8 (test websites need a forwarder to the computer), random order, three repeats, blind result codes.
+Every run uses the test computer's own AI token, whose budget is the hard limit. Only the computer named in `TEST_COMPUTER_FILE` can be reached.

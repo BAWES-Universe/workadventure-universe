@@ -18,7 +18,7 @@ def run(command, **more):
 files = {'far.mjs': here/'tunnel-far.mjs', 'key.pem': keep/'key.pem', 'cert.pem': keep/'cert.pem', 'secret': keep/'secret'}
 cmd = 'set -e; mkdir -p /opt/test-tunnel; chmod 700 /opt/test-tunnel; ' + ''.join(f"echo {b(p)} | base64 -d > /opt/test-tunnel/{n}; " for n, p in files.items())
 cmd += f"echo {b(keep/'ca.pem')} | base64 -d > /usr/local/share/ca-certificates/test-a.crt; update-ca-certificates >/dev/null 2>&1; "
-cmd += "grep -q universe.test-a.internal /etc/hosts || echo '127.0.0.1 universe.test-a.internal' >> /etc/hosts; "
+cmd += "grep -q universe.test-a.internal /etc/hosts || echo '127.0.0.1 universe.test-a.internal' >> /etc/hosts; grep -q marina.example /etc/hosts || echo '127.0.0.1 marina.example' >> /etc/hosts; "
 cmd += "pkill -f '^node /opt/test-tunnel/far.mjs' || true; sleep 0.5; echo installed"
 print(run(cmd))
 print({k: v for k, v in run(f'PLAIN_PORTS={plain} exec node /opt/test-tunnel/far.mjs /opt/test-tunnel >/opt/test-tunnel/log 2>&1', background=True).items() if k != 'stdout'})

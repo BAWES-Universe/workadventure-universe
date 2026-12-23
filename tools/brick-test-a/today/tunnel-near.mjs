@@ -6,6 +6,8 @@ const [, , computerFile, secretFile, routesFile] = process.argv;
 const { id } = JSON.parse(fs.readFileSync(computerFile, 'utf8'));
 const secret = fs.readFileSync(secretFile, 'utf8').trim();
 const routes = JSON.parse(fs.readFileSync(routesFile, 'utf8'));
+// While this file exists, the next file the computer fetches fails once (task 6)
+const CUT = process.env.TEST_CUT_FILE;
 const DROP = new Set(['host', 'connection', 'keep-alive', 'transfer-encoding', 'content-length', 'content-encoding']);
 let base = null, madeAt = 0;
 async function address() {
@@ -34,6 +36,12 @@ async function carry(call) {
     const started = Date.now();
     if (!route) return push(call.id, 'no route', { end: true, status: 502, headers: { 'content-type': 'text/plain' } });
     const headers = Object.fromEntries(Object.entries(call.headers).filter(([name]) => !DROP.has(name)));
+    if (call.headers.host) headers['x-forwarded-host'] = call.headers.host;
+    if (CUT && call.path.startsWith('/files/') && call.method === 'GET' && fs.existsSync(CUT)) {
+        fs.rmSync(CUT);
+        console.log(JSON.stringify({ at: new Date().toISOString(), path: call.path, failed_on_purpose: true }));
+        return push(call.id, 'try again', { end: true, status: 502, headers: { 'content-type': 'text/plain' } });
+    }
     const abort = new AbortController();
     try {
         const answer = await fetch(`${route[1]}${call.path}`, { method: call.method, headers, redirect: 'manual', signal: abort.signal, ...(call.body && !['GET', 'HEAD'].includes(call.method) ? { body: Buffer.from(call.body, 'base64') } : {}) });

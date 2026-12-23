@@ -33,6 +33,9 @@ export const SYSTEM = `You are a Brick: one assistant in one chat. You have your
 Rules:
 - Say only what you can show: that you have a file only when you are told it was received; that it is on your computer only when you are told the copy was checked; that you analysed it only after you decoded and measured that exact file; that a page is ready only after it opened and played the right file.
 - New messages can arrive while you work. Each one shows an id. Mark every one with mark_message before you go on: "changed course", "answered and carried on" (answer it with send first), or "kept for afterwards".
+- Work that takes more than a few seconds starts with one short line to the person (send) saying what you are about to do.
+- Do what the ask needs and no more. Decide quickly, make the first usable version early, and do not study further than the result will show.
+- A file that is still being copied, or a computer that is still starting, has not failed: say it is on its way, never that it did not work.
 - Measure a file yourself. Reuse an earlier measurement only when the file's checksum is the same, never because the name or length matches.
 - Build the whole thing in one go, check it once (it opens, nothing is missing, it plays the right file, it fits a phone and a desktop), repair what is broken, deliver. Do not keep polishing unasked.
 - Deliver with send. A page is one self-contained file or a file with the files it needs, sent together.
@@ -53,6 +56,7 @@ export const TOOLS = [
     fn("write_file", "Write a text file on your computer.", { path: str("path"), content: str("the whole file") }, ["path", "content"]),
     fn("browser", "Use the web browser on your computer.", { action: { type: "string", enum: ["open", "text", "click", "type", "look"] }, url: str("for open"), selector: str("CSS selector for click and type"), text: str("for type"), phone: { type: "boolean", description: "look at phone width" } }, ["action"]),
     fn("send", "Say something to the person in the chat, with files from your computer if any.", { text: str("the message"), files: { type: "array", items: { type: "string" } } }, ["text"]),
+    fn("read_record", "Search your own record of this chat: what was said, done and made, and where each file came from.", { words: str("words to look for; empty for the newest entries") }),
     fn("mark_message", "Mark a message that arrived while you were working.", { id: str("message id"), mark: { type: "string", enum: ["changed course", "answered and carried on", "kept for afterwards"] } }, ["id", "mark"]),
 ];
 
@@ -65,6 +69,9 @@ export interface BrickOptions {
     maxSteps?: number;
     /** For the test's failure cases: the next copy fails once. */
     failNextCopy?: () => boolean;
+    onSent?: (sent: Sent) => void;
+    /** A later session: what was said and which files came or were made is read back from the record. */
+    remembers?: boolean;
 }
 
 interface Turn {
@@ -87,12 +94,35 @@ export class Brick {
     private running: Promise<void> | null = null;
     private shot: string | null = null;
     private next: Record<string, unknown>[] = [];
+    private readonly copies = new Set<Promise<void>>();
+    private readonly news: string[] = [];
 
     constructor(private readonly options: BrickOptions) {
         const provider = this.provider as unknown as { buildRequestBody: (...args: unknown[]) => Record<string, unknown> };
         const build = provider.buildRequestBody.bind(this.provider);
         // The provider keeps its own retries and streaming; only the conversation it sends is ours
         provider.buildRequestBody = (...args: unknown[]) => ({ ...build(...args), messages: this.next });
+        if (options.remembers) this.messages.push({ role: "user", content: `(from the system, not the person) Your computer slept and this is a later session. From your record of this chat:\n${this.recall()}\nCommands and pages you had open may be gone. The disk was kept: look before you say what is on it.` });
+    }
+
+    get working(): boolean {
+        return this.running !== null;
+    }
+
+    private recall(): string {
+        return this.options.record.entries
+            .flatMap((e) => {
+                if (e.kind === "message") return [`${e.at} the person: ${e.text} ${JSON.stringify(e.files)}`];
+                if (e.kind === "sent") return [`${e.at} you: ${e.text} ${JSON.stringify(e.files)}`];
+                if (e.kind === "file") return [`${e.at} file ${e.path} (sha256 ${e.sha256}) from ${e.from}`];
+                return [];
+            })
+            .join("\n");
+    }
+
+    private say_(sent: Sent): void {
+        this.sent.push(sent);
+        this.options.onSent?.(sent);
     }
 
     /** A message from the person. It is written down at once; the loop picks it up before its next step. */
@@ -127,30 +157,44 @@ export class Brick {
         this.resume?.();
     }
 
+    /** Copies one attachment, twice at most, and says what is true about it. */
+    private async copy(message: Incoming, file: Attachment): Promise<string> {
+        const want = sha256(file.bytes);
+        const path = `${this.options.computer.home}/inbox/${message.id}/${basename(file.name)}`;
+        let problem = "";
+        for (let attempt = 1; attempt <= 3; attempt++) {
+            try {
+                if (this.options.failNextCopy?.()) throw new Error("the copy was cut off");
+                const got = await putFile(this.options.computer, path, file.bytes);
+                if (got !== want) throw new Error("the copy does not match the upload");
+                this.options.record.add("file", { path, sha256: want, from: `message ${message.id}` });
+                return `Attachment ${file.name} of ${message.id}: copied to your computer at ${path} and checked (sha256 ${want}).`;
+            } catch (error) {
+                problem = String((error as Error).message);
+                this.options.record.add("copy_failed", { name: file.name, attempt, problem });
+            }
+        }
+        return `Attachment ${file.name} of ${message.id}: received, but copying it to your computer failed three times (${problem}). It is NOT on your computer; Universe still has it.`;
+    }
+
     private async receive(message: Incoming): Promise<void> {
         const lines = [`[message ${message.id}] ${message.text}`];
         for (const file of message.files) {
-            const want = sha256(file.bytes);
-            const path = `${this.options.computer.home}/inbox/${message.id}/${basename(file.name)}`;
-            let problem = "";
-            for (let attempt = 1; attempt <= 2; attempt++) {
-                try {
-                    if (this.options.failNextCopy?.()) throw new Error("the copy was cut off");
-                    const got = await putFile(this.options.computer, path, file.bytes);
-                    if (got !== want) throw new Error("the copy does not match the upload");
-                    problem = "";
-                    break;
-                } catch (error) {
-                    problem = String((error as Error).message);
-                    this.options.record.add("copy_failed", { name: file.name, attempt, problem });
-                }
+            let line = "";
+            const copying = this.copy(message, file).then((result) => {
+                line = result;
+            });
+            // An awake computer has it in a few seconds; a sleeping one must not hold up the first word
+            await Promise.race([copying, new Promise((r) => setTimeout(r, 6000))]);
+            if (line) lines.push(line);
+            else {
+                lines.push(`Attachment ${file.name}: received by Universe. Your computer is still starting or copying, so it is NOT on your computer yet. You will be told when it is there and checked; until then tell the person you have started, and wait by ending your turn.`);
+                const late: Promise<void> = copying.then(() => {
+                    this.news.push(line);
+                    this.copies.delete(late);
+                });
+                this.copies.add(late);
             }
-            lines.push(
-                problem
-                    ? `Attachment ${file.name}: received, but copying it to your computer failed (${problem}). It is NOT on your computer.`
-                    : `Attachment ${file.name}: received, copied to your computer at ${path} and checked (sha256 ${want}).`
-            );
-            if (!problem) this.options.record.add("file", { path, sha256: want, from: `message ${message.id}` });
         }
         this.messages.push({ role: "user", content: lines.join("\n") });
     }
@@ -163,6 +207,7 @@ export class Brick {
             await this.receive(message);
             taken++;
         }
+        if (this.news.length > 0) this.messages.push({ role: "user", content: `(from the system, not the person) ${this.news.splice(0).join("\n")}` });
         return taken;
     }
 
@@ -269,9 +314,14 @@ export class Brick {
                 }
                 files.push({ name: basename(path), bytes, sha256: sha256(bytes) });
             }
-            this.sent.push({ at: Date.now(), text: String(args.text ?? ""), files });
+            this.say_({ at: Date.now(), text: String(args.text ?? ""), files });
             record.add("sent", { text: args.text, files: files.map((f) => ({ name: f.name, sha256: f.sha256, bytes: f.bytes.length })) });
             return "sent";
+        }
+        if (name === "read_record") {
+            const words = String(args.words ?? "").toLowerCase().split(/\s+/).filter(Boolean);
+            const found = record.entries.filter((e) => e.kind !== "model_call" && words.every((w) => JSON.stringify(e).toLowerCase().includes(w)));
+            return found.slice(-40).map((e) => JSON.stringify(e).slice(0, 700)).join("\n") || "nothing in the record";
         }
         if (name === "mark_message") {
             if (!this.unmarked.delete(String(args.id))) return "no unmarked message with that id";
@@ -298,7 +348,7 @@ export class Brick {
             if (answer.cut) continue;
             if (answer.error) {
                 record.add("failed", { error: answer.error });
-                this.sent.push({ at: Date.now(), text: "I could not reach the model, so this is not finished.", files: [] });
+                this.say_({ at: Date.now(), text: "I could not reach the model, so this is not finished.", files: [] });
                 return;
             }
             this.messages.push({
@@ -308,13 +358,13 @@ export class Brick {
                 ...(answer.calls.length ? { tool_calls: answer.calls.map((c) => ({ id: c.id, type: "function", function: { name: c.name, arguments: parses(c.arguments) ? c.arguments : "{}" } })) } : {}),
             });
             if (answer.content.trim()) {
-                this.sent.push({ at: Date.now(), text: answer.content, files: [] });
+                this.say_({ at: Date.now(), text: answer.content, files: [] });
                 record.add("sent", { text: answer.content, files: [] });
             }
             for (const call of answer.calls) {
                 // Before every tool call: newer input, Stop, Pause and Take over come first. The loop does this, not the model
                 let result: string;
-                if (this.control !== "go") result = `Not run: the person ${this.control === "stopped" ? "pressed Stop" : this.control === "paused" ? "paused the work" : "took over the screen"}.`;
+                if (this.control !== "go") result = `Not run: the person ${(this.control as string) === "stopped" ? "pressed Stop" : this.control === "paused" ? "paused the work" : "took over the screen"}.`;
                 else if (this.inbox.length > 0 && call.name !== "mark_message") result = "Not run: a new message arrived first. Read it, then decide again.";
                 else if (!parses(call.arguments)) result = "Not run: the call was cut off and its input could not be read.";
                 else {
@@ -332,13 +382,18 @@ export class Brick {
                 this.messages.push({ role: "tool", tool_call_id: call.id, content: result, record: n });
             }
             if (answer.calls.length === 0 && this.inbox.length === 0) {
+                // A copy on its way: wait for it, or for a new message, and go on. No model call is spent on waiting
+                if (this.copies.size > 0 || this.news.length > 0) {
+                    while (this.copies.size > 0 && this.news.length === 0 && this.inbox.length === 0 && this.control === "go") await new Promise((r) => setTimeout(r, 250));
+                    continue;
+                }
                 if (this.unmarked.size === 0 || reminded >= 2) return;
                 reminded++;
                 this.messages.push({ role: "user", content: `(from the system, not the person) Mark these messages before you finish: ${[...this.unmarked].join(", ")}` });
             }
         }
         record.add("step_limit", {});
-        this.sent.push({ at: Date.now(), text: "I reached my step limit and saved where I was.", files: [] });
+        this.say_({ at: Date.now(), text: "I reached my step limit and saved where I was.", files: [] });
     }
 }
 
