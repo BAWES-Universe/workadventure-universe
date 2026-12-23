@@ -1312,6 +1312,27 @@ const chat: DeepPartial<Translation["chat"]> = {
         onlyYou: "أنت وحدك ترى هذه البطاقة. {bot} لك.",
         close: "إغلاق",
     },
+    // House rules of a universe, world or room, and the quiet room notice
+    houseRules: {
+        notice: "غرفة هادئة · لا دعوات هنا",
+        close: "إغلاق",
+        title: "قواعد هذا المكان",
+        setByWorld: "{room} · وضعها مشرفو العالم {name}",
+        setByUniverse: "{room} · وضعها مشرفو الكون {name}",
+        ringsOff: "الدعوات لا تصل في هذه الغرفة",
+        ringsMembers: "الدعوات: من أعضاء {name} فقط",
+        requestsOff: "طلبات الصداقة: متوقفة في هذه الغرفة",
+        requestsMembers: "طلبات الصداقة: من أعضاء {name} فقط",
+        findByNameOff: "البحث بالاسم: متوقف في هذه الغرفة",
+        hideRoomName: "يرى أصدقاؤك العالم الذي أنت فيه، لا هذه الغرفة",
+        elsewhereFriends: "في بقية {name}: دعوات من الأصدقاء",
+        elsewhereFriendsAndMembers: "في بقية {name}: دعوات من الأصدقاء وأعضاء عوالمك",
+        footer: "تبقى إعداداتك الخاصة سارية أيضًا. يمكن للمكان أن يجعل الأمور أهدأ فقط، لا أعلى صوتًا.",
+        quietRoom: "غرفة هادئة",
+        friendIn:
+            "{userName} في {room}، وهي غرفة هادئة. الدعوات لا تصل هناك. يمكنك إرسال رسالة أو الانتظار حتى المغادرة.",
+        friendQuiet: "{userName} في غرفة هادئة. الدعوات لا تصل هناك. يمكنك إرسال رسالة أو الانتظار حتى المغادرة.",
+    },
 };
 
 export default chat;
