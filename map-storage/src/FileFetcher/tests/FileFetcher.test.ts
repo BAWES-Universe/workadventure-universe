@@ -46,6 +46,19 @@ describe("proxyFiles", () => {
         expect(serve("/maps/office.tmj", true, false).served).toEqual(["maps/office.tmj"]);
     });
 
+    it("treats a folder of the same name inside a map pack as an ordinary folder", () => {
+        const { headers, served } = serve("/maps/office/private/files/tiles.png", true, false);
+        expect(served).toEqual(["maps/office/private/files/tiles.png"]);
+        expect(headers["cache-control"]).not.toContain("private");
+    });
+
+    it.each(["/private/files/photo-0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0.png", "/private/sounds/bell.mp3"])(
+        "keeps %s out of shared caches",
+        (path) => {
+            expect(serve(path).headers["cache-control"]).toBe("private, no-cache");
+        }
+    );
+
     it("serves an SVG with a rule that stops its code", () => {
         const { headers, served } = serve("/private/files/logo-0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0.svg");
         expect(headers["content-security-policy"]).toBe(SVG_NO_CODE_POLICY);
