@@ -150,3 +150,35 @@ export async function deliverReports(
         if (done) await work({ action: 'notice', key: notice.key }).catch(() => undefined);
     }
 }
+
+/** A budget warning Orbit has waiting for a super admin: already worded, to be said by their own Brick in their direct chat with it. */
+export interface BudgetWarningMessage {
+    key: string;
+    botId: string;
+    address: string;
+    text: string;
+}
+
+const BUDGET_KEY = /^budget-[0-9a-f]{40}$/;
+
+/**
+ * Says the budget warnings Orbit has waiting, on the same recovery tick and by the same rules as a report notice: the chat keeps one
+ * message per key, and a warning the chat already took is only reported sent, never said again. Orbit offers one that could not be said
+ * (the person has no chat with the Brick yet, the chat did not answer) again later.
+ */
+export async function deliverBudgetWarnings(
+    work: (body: object) => Promise<{ messages?: BudgetWarningMessage[] }>,
+    say: (botId: string, address: string, text: string, key: string) => Promise<boolean>,
+    said: SaidNotices = saidHere
+): Promise<void> {
+    const batch = await work({ action: 'claim' }).catch(() => undefined);
+    for (const message of Array.isArray(batch?.messages) ? batch.messages : []) {
+        if (!BUDGET_KEY.test(message?.key) || !message.botId || !message.address || !message.text) continue;
+        let done = await said.has(message.key).catch(() => false);
+        if (!done && (await say(message.botId, message.address, message.text, message.key).catch(() => false))) {
+            await said.add(message.key);
+            done = true;
+        }
+        if (done) await work({ action: 'sent', key: message.key }).catch(() => undefined);
+    }
+}
