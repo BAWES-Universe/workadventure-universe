@@ -1991,7 +1991,7 @@ export class AIService {
             forgetSettledStarts(memory?.computerStarts);
             // A question Brick asked before cancelling or stopping a job is answered by this message only, and only when it is a clear yes (checked in code); this turn's controls start clean
             startControlTurn(memory?.computerControls, message);
-            if (memory) hearForOvernight((memory.overnightAsk ??= { turn: 0, said: '' }), message ?? '');
+            if (memory) hearForOvernight((memory.overnightAsk ??= { turn: 0, said: '' }), message ?? '', memory.dmArrivedAt);
             memory?.sharedUncertain?.clear();
             memory?.sharedInFlight?.clear();
             memory?.sentAgain?.clear();

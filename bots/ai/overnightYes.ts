@@ -1,7 +1,8 @@
 /**
  * The yes that starts "go over our chats at night" (universe-ux #135). It spends on their key or share every night they talked, so
  * it is decided here, in code, never by the model: the Brick's first call puts a fixed question under its reply, and only the
- * person's next message after that reply reached them, read as a plain yes, lets a second call start it.
+ * person's first message sent after that reply reached them, read as a plain yes, lets a second call start it. Messages wait
+ * behind the reply being made, so the order they are read in says nothing: the bot server's clock at each decides.
  */
 import { tokensOf, NEGATING } from './ComputerControlTools';
 
@@ -10,9 +11,9 @@ export interface OvernightAsk {
     turn: number;
     /** What they said this turn. */
     said: string;
-    /** The turn whose reply carried "Shall I start?" to them: set only once that reply was delivered. */
-    asked?: number;
-    /** This message is the first one after the question reached them. */
+    /** When the reply carrying "Shall I start?" reached them (bot server clock), until a message answers it. */
+    toldAt?: number;
+    /** This message is the first one they sent after the question reached them. */
     answering?: boolean;
     /** The turn a yes started nights in: the same call again in it says so without asking Orbit again. */
     startedTurn?: number;
@@ -35,10 +36,13 @@ export function isPlainStartYes(message: string): boolean {
     return FIRST.has(tokens[0]) && tokens.every((word) => FILLER.has(word));
 }
 
-/** A new message from the person. It answers the question only when that was delivered in the turn before. */
-export function hearForOvernight(state: OvernightAsk, message: string): void {
-    state.answering = state.asked !== undefined && state.asked === state.turn;
-    state.asked = undefined;
+/**
+ * A new message from the person, and when it reached the bot server. It answers the question only when it arrived after the
+ * question did; one typed while the Brick was still answering leaves the question standing. Without a time it never answers.
+ */
+export function hearForOvernight(state: OvernightAsk, message: string, arrivedAt?: number): void {
+    state.answering = state.toldAt !== undefined && arrivedAt !== undefined && arrivedAt > state.toldAt;
+    if (state.answering) state.toldAt = undefined;
     state.turn += 1;
     state.said = message;
 }

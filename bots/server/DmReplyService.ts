@@ -145,6 +145,8 @@ export interface DmReplyHooks {
     eventId?: string;
     /** When the person wrote it (the event's own `origin_server_ts`): the moment of their consent, which the key of a computer start made for it carries. */
     eventTs?: number;
+    /** When the message reached the bot server, by its own clock. Unset when that is not known: then it answers no question that asks for a yes. */
+    arrivedAt?: number;
     /** The artifacts the person pointed at by replying to a card (game #1781): the bot may open those even when another bot made them. */
     pointedArtifactIds?: string[];
     /** A line from the system about something the person did (a card they tapped), not words they typed: nothing is learned about them from it. */
@@ -252,7 +254,7 @@ const MAX_LAST_FILES = 500;
 export class DmReplyService extends BaseBehavior {
     private queues = new Map<string, Promise<unknown>>();
     /** Per chat, the words that wait behind the answer in progress, to be answered together once it is done. */
-    private waiting = new Map<string, { texts: string[]; pointed: string[]; note: boolean; starter: boolean; answer: Promise<DmReply | null> }>();
+    private waiting = new Map<string, { texts: string[]; arrivedAt?: number; pointed: string[]; note: boolean; starter: boolean; answer: Promise<DmReply | null> }>();
     /**
      * What a model reads of the files a guest sent the Brick for guests (plan v3 section 5): the same reading every bot does (the
      * text of each file, then the pictures for a model that sees them), from bytes the caller already read and checked. Nothing
@@ -367,6 +369,8 @@ export class DmReplyService extends BaseBehavior {
         // Nor a "Start a new job" they tapped: its title, its event and its fresh start belong to that one reply, and words typed beside it are answered on their own
         if (waiting && attachments.length === 0 && waiting.note === !!hooks.note && !hooks.namesFile && !waiting.starter && !hooks.starter && !hooks.makeOffered && !hooks.connectedApp && !hooks.newJobAsked) {
             waiting.texts.push(text);
+            // Answered together, they count as sent when the first of them was
+            waiting.arrivedAt = waiting.arrivedAt === undefined || hooks.arrivedAt === undefined ? undefined : Math.min(waiting.arrivedAt, hooks.arrivedAt);
             // A card replied to in a message that waits is pointed at by the one answer that covers it (game #1781)
             waiting.pointed.push(...(hooks.pointedArtifactIds ?? []));
             return waiting.answer.then((reply) => ({
@@ -376,8 +380,9 @@ export class DmReplyService extends BaseBehavior {
             }));
         }
         const previous = this.queues.get(key);
-        const batch = { texts: [text], pointed: [...(hooks.pointedArtifactIds ?? [])], note: !!hooks.note, starter: !!hooks.starter || !!hooks.makeOffered || !!hooks.connectedApp || !!hooks.newJobAsked } as {
+        const batch = { texts: [text], arrivedAt: hooks.arrivedAt, pointed: [...(hooks.pointedArtifactIds ?? [])], note: !!hooks.note, starter: !!hooks.starter || !!hooks.makeOffered || !!hooks.connectedApp || !!hooks.newJobAsked } as {
             texts: string[];
+            arrivedAt?: number;
             pointed: string[];
             note: boolean;
             starter: boolean;
@@ -388,7 +393,8 @@ export class DmReplyService extends BaseBehavior {
             .then(() => {
                 if (this.waiting.get(key) === batch) this.waiting.delete(key);
                 const pointedArtifactIds = [...new Set(batch.pointed)];
-                return this.replyNow(botId, person, batch.texts.join('\n'), attachments, pointedArtifactIds.length ? { ...hooks, pointedArtifactIds } : hooks);
+                const together = { ...hooks, arrivedAt: batch.arrivedAt, ...(pointedArtifactIds.length ? { pointedArtifactIds } : {}) };
+                return this.replyNow(botId, person, batch.texts.join('\n'), attachments, together);
             });
         batch.answer = next.catch(() => null);
         // Words that come after a file wait behind the file, never in a batch from before it
@@ -675,6 +681,7 @@ export class DmReplyService extends BaseBehavior {
             turnMemory.dmRoomId = hooks.roomId;
             turnMemory.dmEventId = hooks.eventId;
             turnMemory.dmEventTs = hooks.eventTs;
+            turnMemory.dmArrivedAt = hooks.note ? undefined : hooks.arrivedAt;
             // Only this turn's reply: a card pointed at earlier is not pointed at again by the next message
             turnMemory.pointedArtifacts = hooks.pointedArtifactIds ?? [];
             turnMemory.pendingArtifacts = [];

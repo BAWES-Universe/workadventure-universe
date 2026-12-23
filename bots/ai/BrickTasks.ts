@@ -447,8 +447,8 @@ const RUN_KEY_MS = 120_000;
 function askToStart(overnight: OvernightControl | undefined): Record<string, unknown> {
     if (!overnight?.say) return { on: false, asking: true, note: 'Not started, and it cannot be asked for in this reply. Tell them it is not on and to ask again in a moment.' };
     const { state } = overnight;
-    const turn = state.turn;
-    overnight.say(startQuestion(state.said), () => void (state.asked = turn));
+    // The first time it reached them counts: asking again while it stands does not move it past a yes already on its way
+    overnight.say(startQuestion(state.said), () => void (state.toldAt ??= Date.now()));
     return {
         on: false,
         asking: true,

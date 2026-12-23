@@ -200,15 +200,20 @@ describe('the chat tool', () => {
         const { admin, context: ctx } = context(answer);
         const state: OvernightAsk = { turn: 0, said: '' };
         let lines: Array<{ line: string; onTold: () => void }> = [];
+        let now = 1_000;
+        vi.spyOn(Date, 'now').mockImplementation(() => now);
         const call = () => runTaskTool(THINK_OVERNIGHT_TOOL, { on: true }, { ...ctx, overnight: { state, say: (line, onTold) => void lines.push({ line, onTold }) } });
         return {
             admin,
             state,
             call,
-            hear: (message: string) => hearForOvernight(state, message),
+            /** `sentAt`: when it reached the server; left out, it was sent just now. */
+            hear: (message: string, sentAt?: number) => hearForOvernight(state, message, sentAt ?? ++now),
+            at: () => now,
             /** The reply reaches them (or never does): the lines it carried. */
             deliver: () => {
                 const sent = lines.map((one) => one.line);
+                ++now;
                 for (const one of lines) one.onTold();
                 lines = [];
                 return sent;
@@ -236,21 +241,48 @@ describe('the chat tool', () => {
     });
 
     it('takes no yes when the question never reached them', async () => {
-        const { admin, call, hear, lose, deliver, state } = chat();
+        const { admin, call, hear, lose, state } = chat();
         hear('read this page for me');
         await call();
         lose();
         hear('ok thank you');
         expect(await call()).toMatchObject({ on: false });
-        // Delivered only after they had already written again: that message did not answer it
-        hear('and another thing');
-        await call();
-        hearForOvernight(state, 'ok');
-        deliver();
-        expect(await call()).toMatchObject({ on: false });
-        hear('hmm');
-        expect(mayStartOvernight(state)).toBe(false);
+        expect(state.toldAt).toBeUndefined();
         expect(admin.setOvernight).not.toHaveBeenCalled();
+    });
+
+    it('does not take a message typed before the question arrived, even when it is read after it', async () => {
+        const { admin, call, hear, deliver, at } = chat();
+        hear('think about our chats at night');
+        await call();
+        const typedWhileAnswering = at();
+        deliver();
+        hear('ok thank you', typedWhileAnswering);
+        expect(await call()).toMatchObject({ on: false });
+        expect(admin.setOvernight).not.toHaveBeenCalled();
+        // The question still stands for what they send after it, even though it was put again and that one is not delivered yet
+        hear('yes');
+        expect(await call()).toMatchObject({ on: true });
+    });
+
+    it('takes no message whose time is not known as the answer', async () => {
+        const { call, hear, deliver, state } = chat();
+        hear('think about our chats at night');
+        await call();
+        deliver();
+        hearForOvernight(state, 'yes');
+        expect(mayStartOvernight(state)).toBe(false);
+    });
+
+    it('asks again after anything but a plain yes, and only the next one answers that', async () => {
+        const { call, hear, deliver, state } = chat();
+        hear('think about our chats at night');
+        await call();
+        deliver();
+        hear('what will you read?');
+        expect(mayStartOvernight(state)).toBe(false);
+        hear('ok');
+        expect(mayStartOvernight(state)).toBe(false);
     });
 
     it('says started again for a second call after one yes, without asking Orbit again', async () => {
@@ -273,12 +305,34 @@ describe('the chat tool', () => {
         const state: OvernightAsk = { turn: 0, said: '' };
         hearForOvernight(state, 'think at night');
         expect(await runTaskTool(THINK_OVERNIGHT_TOOL, { on: true }, { ...ctx, overnight: { state } })).toMatchObject({ on: false });
-        expect(state.asked).toBeUndefined();
+        expect(state.toldAt).toBeUndefined();
     });
 
     it('does not read as started when it only asked', () => {
         expect(resultOf('1', { on: false, asking: true }, THINK_OVERNIGHT_TOOL)).toMatchObject({ noChange: true, done: 'Asked before starting' });
         expect(resultOf('1', { on: true }, THINK_OVERNIGHT_TOOL)).toEqual({ id: '1', ok: true });
+    });
+
+    it('counts messages answered together as sent when the first of them was', async () => {
+        let release: () => void = () => undefined;
+        const gate = new Promise<void>((resolve) => (release = resolve));
+        const replyNow = vi.fn(async (..._args: unknown[]) => {
+            await gate;
+            return { text: 'ok', media: [] };
+        });
+        const service = Object.assign(Object.create(DmReplyService.prototype), { waiting: new Map(), queues: new Map(), replyNow }) as DmReplyService;
+        const person = { matrixUserId: '@lina:x', uuid: 'lina-uuid', name: 'Lina', isGuest: false };
+        const answers = [
+            service.reply('brick-night', person, 'think at night', [], { arrivedAt: 10 }),
+            service.reply('brick-night', person, 'ok thank you', [], { arrivedAt: 20 }),
+            service.reply('brick-night', person, 'yes', [], { arrivedAt: 90 }),
+        ];
+        release();
+        await Promise.all(answers);
+        expect(replyNow.mock.calls.map((call) => [call[2], (call[4] as { arrivedAt?: number }).arrivedAt])).toEqual([
+            ['think at night', 10],
+            ['ok thank you\nyes', 20],
+        ]);
     });
 
     it('reads the usual ways of saying yes', () => {

@@ -199,6 +199,8 @@ export interface DmAccessResult {
     user: { uuid: string; name: string | null; isGuest: boolean } | null;
 }
 
+const arrivalOf = (at: number | undefined): { arrivedAt?: number } => (at === undefined ? {} : { arrivedAt: at });
+
 /** Orbit could not be asked (down, erroring or not set up), as opposed to saying the person may not chat. */
 function accessCheckFailed(result: DmAccessResult): boolean {
     return !result.allowed && (result.reason ?? '').startsWith('admin_api_');
@@ -2259,12 +2261,16 @@ export class MatrixDmBridge implements MatrixEventHandler {
         return result;
     }
 
+    /** When each message reached this server (the router shows it here before it waits its turn). */
+    private readonly seenAt = new WeakMap<MatrixEvent, number>();
+
     /**
      * An event as the router takes it in, before it waits behind the earlier events of its room (CodeRabbit on db226c08): a join counts at once for who is in the room, so a
      * card meant for one person alone is not sent into a room someone has joined whose join is still queued. A leave counts only in its order (`onMembership`): until then the
      * one leaving is still taken as there, which can only keep a card back. Never throws.
      */
     seen(event: MatrixEvent): void {
+        if (event.type === 'm.room.message') this.seenAt.set(event, Date.now());
         if (event.type !== 'm.room.member' || typeof event.state_key !== 'string' || event.content?.membership !== 'join') return;
         this.roomMembers.get(event.room_id)?.add(event.state_key);
         for (const look of this.memberLooks.get(event.room_id) ?? []) look.set(event.state_key, true);
@@ -2918,6 +2924,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 // The moment of consent a start key carries (GPT's seventh and eighth notes, A2): the event's own time, and nothing else. An event with no time of its own, or one kept for a
                 // resting Brick that had none (`universe_no_ts`), has none: no clock (this try's, the inbox's arrival) may stand in for it, so a redelivery can never gain new spending permission
                 ...(typeof event.origin_server_ts === 'number' && event.unsigned?.universe_no_ts !== true ? { eventTs: event.origin_server_ts } : {}),
+                // When it was sent as far as this server knows (the inbox's intake, else the router's look): never a time made up later, so a "yes" typed before a question arrived is not its answer
+                ...arrivalOf(hooks?.arrived ?? this.seenAt.get(event)),
                 pointedArtifactIds,
                 // A starter tapped under a Brick's hello (#1995); a message that waited for a resting Brick is answered as typed
                 ...(content[STARTER_KEY] === STARTER_IDEAS && !catchUp ? { starter: STARTER_IDEAS } : {}),

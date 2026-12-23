@@ -167,6 +167,8 @@ export interface BotPlayerMemory {
     dmEventId?: string;
     /** When that message was written (its `origin_server_ts`). Runtime only. */
     dmEventTs?: number;
+    /** When that message reached the bot server, on its own clock (the earliest of those answered together). Unset for a line from the system. Runtime only. */
+    dmArrivedAt?: number;
     /** What a direct-message turn did about Bricks (game #1996): one it made, a suggestion to show. Goes out with the reply. Runtime only. */
     pendingBricks?: import('../ai/BrickTools').BrickNote[];
     /**
