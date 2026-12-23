@@ -416,13 +416,35 @@ export interface BotConfiguration {
 export interface BrickCompany {
     ownerUuid: string;
     ownerName: string | null;
+    /**
+     * Set when this is a room's Brick on a visit (Orbit lib/room-brick-visit.ts): the person it walks beside is not its
+     * owner. `from` is the universe it lives in; `orders` is its manager's setting for whom it listens to here.
+     */
+    roomBrick?: RoomBrickVisit;
+}
+
+export interface RoomBrickVisit {
+    from: string;
+    orders: 'nobody' | 'walker';
+}
+
+/** What Orbit gives to draft a room Brick's words for another place: from its home instructions and nothing else of home. */
+export interface VisitDraftSource {
+    recordId: string;
+    name: string;
+    place: string;
+    instructions: string;
 }
 
 function companyOf(value: unknown): BrickCompany | undefined {
     if (!value || typeof value !== 'object') return undefined;
-    const { ownerUuid, ownerName } = value as { ownerUuid?: unknown; ownerName?: unknown };
+    const { ownerUuid, ownerName, roomBrickFrom, orders } = value as { ownerUuid?: unknown; ownerName?: unknown; roomBrickFrom?: unknown; orders?: unknown };
     if (typeof ownerUuid !== 'string' || !ownerUuid) return undefined;
-    return { ownerUuid, ownerName: typeof ownerName === 'string' && ownerName.trim() ? ownerName.trim().slice(0, 100) : null };
+    return {
+        ownerUuid,
+        ownerName: typeof ownerName === 'string' && ownerName.trim() ? ownerName.trim().slice(0, 100) : null,
+        ...(typeof roomBrickFrom === 'string' ? { roomBrick: { from: roomBrickFrom.trim().slice(0, 100), orders: orders === 'walker' ? ('walker' as const) : ('nobody' as const) } } : {}),
+    };
 }
 
 /** Whose Brick a configuration from Orbit is (#1995), or null for a room bot and for anything that isn't shaped like one. */
@@ -1258,6 +1280,24 @@ export class AdminApiService {
             configs.push({ ...config, brick, createdAt: new Date(config.createdAt), updatedAt: new Date(config.updatedAt) });
         }
         return configs;
+    }
+
+    /**
+     * What to draft a room Brick's words for this room's place from. Orbit answers only for someone who may take it out;
+     * null for anyone else, at home, or where there is no such place.
+     */
+    async getVisitDraftSource(brickId: string, userUuid: string, roomUrl: string): Promise<VisitDraftSource | null> {
+        if (!this.isConfigured()) return null;
+        try {
+            const response = await this.brickCall<Partial<VisitDraftSource>>('post', 'api/room-bricks/draft-source', { brickId, userUuid, roomUrl });
+            const { recordId, name, place, instructions } = response.data ?? {};
+            if (typeof recordId !== 'string' || typeof name !== 'string' || typeof place !== 'string' || typeof instructions !== 'string') return null;
+            return { recordId, name, place, instructions };
+        } catch (error) {
+            const status = axios.isAxiosError(error) ? error.response?.status : undefined;
+            if (status === 404 || status === 409) return null;
+            throw error;
+        }
     }
 
     /**

@@ -144,6 +144,17 @@ export interface VisitSince {
 }
 
 /** What a visit sync answers: the Brick now on the map, or why none was put there. */
+/** What "Ask to draft" for a visiting room Brick ends in. */
+export interface VisitDraftAnswer {
+    ok: boolean;
+    /** The draft, when ok. */
+    text?: string;
+    reason?: 'not_found' | 'nothing' | 'failed' | 'limit';
+    /** With `limit`: which limit, and when it opens again. */
+    limit?: string;
+    resetsAt?: string;
+}
+
 export interface VisitSyncAnswer {
     botId: string | null;
     /**
@@ -427,7 +438,7 @@ export class BotManager {
         // Whose it is is told to the AI service before the bot can hear anyone: a message in the moment between connecting and
         // being noted would otherwise be answered as for nobody in particular (#2005)
         const company = visiting ?? home;
-        if (company) this.aiService.noteRoomBrick(botId, { ownerUuid: company.ownerUuid, ownerName: company.ownerName, roomUrl: config.roomUrl });
+        if (company) this.aiService.noteRoomBrick(botId, { ownerUuid: company.ownerUuid, ownerName: company.ownerName, roomUrl: config.roomUrl, ...(company.roomBrick ? { roomBrick: company.roomBrick } : {}) });
         const client = await this.buildClient(botId, config, { position: options.position }).catch((error: unknown) => {
             if (company && !this.bots.has(botId)) this.aiService.noteRoomBrick(botId, undefined);
             throw error;
@@ -1036,6 +1047,23 @@ export class BotManager {
      * room, brings a Brick along, or ends the visit. The Brick of an earlier room, or a Brick they swapped it for, is
      * taken off the map first. Never throws for a person Orbit has nothing for: it only takes the Brick off.
      */
+    /**
+     * "Ask to draft": words a room's Brick may tell people in this room's place, from its home instructions. Orbit says who
+     * may ask; the reply is one of their own (their allowance, and the same limit card at its end). Nothing is saved.
+     */
+    async draftVisitText(brickId: string, userUuid: string, roomUrl: string): Promise<VisitDraftAnswer> {
+        const source = await this.adminApiService.getVisitDraftSource(brickId, userUuid, roomUrl);
+        if (!source) return { ok: false, reason: 'not_found' };
+        if (!source.instructions.trim()) return { ok: false, reason: 'nothing' };
+        const allowance = await this.adminApiService.checkReplyAllowance(source.recordId, { userId: userUuid, isGuest: false, source: 'universe-ai' });
+        if ('limit' in allowance) {
+            const { limit, resetsAt } = allowance;
+            return { ok: false, reason: 'limit', limit, resetsAt };
+        }
+        const text = await this.aiService.draftVisitText({ ...source, userId: userUuid });
+        return text ? { ok: true, text } : { ok: false, reason: 'failed' };
+    }
+
     async syncVisitingBrick(roomUrl: string, person: { uuid: string }, position?: { x: number; y: number }, mayPlace = true, since?: VisitSince): Promise<VisitSyncAnswer> {
         return this.inVisitLine(person.uuid, () => this.runVisitSync(roomUrl, person.uuid, position, mayPlace, since));
     }
@@ -1150,6 +1178,9 @@ export class BotManager {
         if (running && running.status === 'connected' && this.visitors.get(uuid)?.botId === mine.botId) {
             running.config = { ...running.config, ...mine };
             running.client.setFullConfig(running.config);
+            // Its manager may have changed whom a visiting room Brick listens to while it stands here
+            const company = mine.brick?.visiting;
+            if (company?.roomBrick && running.config.roomUrl) this.aiService.noteRoomBrick(mine.botId, { ownerUuid: company.ownerUuid, ownerName: company.ownerName, roomUrl: running.config.roomUrl, roomBrick: company.roomBrick });
             const standing = this.visitors.get(uuid);
             if (standing && since && standing.roomUrl === roomUrl) standing.since = since;
             return { botId: mine.botId };

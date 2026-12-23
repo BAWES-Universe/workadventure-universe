@@ -137,3 +137,49 @@ describe('POST /api/bricks/visit/sync', () => {
         expect(botManager.syncVisitingBrick).not.toHaveBeenCalled();
     });
 });
+
+describe('POST /api/bricks/visit/draft', () => {
+    const adminApiService = { validateSessionToken: vi.fn() };
+    const botManager = { getAccessGate: vi.fn(), draftVisitText: vi.fn() };
+    let server: Server;
+    let base: string;
+
+    beforeAll(async () => {
+        vi.spyOn(console, 'log').mockImplementation(() => undefined);
+        const api = new BotAPI(botManager as never, adminApiService as never, {} as never, []);
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const app = (api as any).app;
+        server = await new Promise<Server>((resolve) => {
+            const started = app.listen(0, () => resolve(started));
+        });
+        base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    });
+    afterAll(async () => {
+        await new Promise<void>((resolve) => server.close(() => resolve()));
+    });
+
+    const draft = (body: unknown, headers: Record<string, string> = { Authorization: `Bearer ${SESSION}` }) =>
+        fetch(`${base}/api/bricks/visit/draft`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) });
+
+    it('drafts for the person the session names, whoever the body names, and says why when it cannot', async () => {
+        adminApiService.validateSessionToken.mockResolvedValue({ userId: 'u1', uuid: 'uuid-alice', email: 'a@b.c' });
+        botManager.draftVisitText.mockResolvedValue({ ok: true, text: 'We bake.' });
+        const answer = await draft({ brickId: 'home-1', roomId: ROOM, userUuid: 'uuid-bob' });
+        expect(await answer.json()).toEqual({ text: 'We bake.' });
+        expect(botManager.draftVisitText).toHaveBeenCalledWith('home-1', 'uuid-alice', ROOM);
+
+        for (const [reason, status] of [['not_found', 404], ['nothing', 409], ['failed', 502]] as const) {
+            botManager.draftVisitText.mockResolvedValueOnce({ ok: false, reason });
+            const refused = await draft({ brickId: 'home-1', roomId: ROOM });
+            expect([refused.status, await refused.json()]).toEqual([status, { reason }]);
+        }
+        botManager.draftVisitText.mockResolvedValueOnce({ ok: false, reason: 'limit', limit: 'day', resetsAt: 'soon' });
+        const limited = await draft({ brickId: 'home-1', roomId: ROOM });
+        expect([limited.status, await limited.json()]).toEqual([402, { reason: 'limit', limit: 'day', resetsAt: 'soon' }]);
+
+        botManager.draftVisitText.mockClear();
+        expect((await draft({ roomId: ROOM })).status).toBe(400);
+        expect((await draft({ brickId: 'home-1', roomId: ROOM }, {})).status).toBe(401);
+        expect(botManager.draftVisitText).not.toHaveBeenCalled();
+    });
+});

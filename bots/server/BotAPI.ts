@@ -1313,6 +1313,29 @@ export class BotAPI {
             }
         });
 
+        // "Ask to draft" for a room's Brick going to the place the person is in. Orbit refuses anyone who may not take it out;
+        // the person is the one their Orbit session names.
+        this.app.post('/api/bricks/visit/draft', requireSession, async (req: BotAPIRequest, res: Response) => {
+            const { brickId, roomId } = req.body ?? {};
+            if (typeof brickId !== 'string' || !brickId || brickId.length > 200 || typeof roomId !== 'string' || !roomId.trim() || roomId.length > 2000 || !req.sessionUuid) {
+                res.status(400).json({ error: 'Missing brickId or roomId' });
+                return;
+            }
+            if (!req.sessionUserId || !this.visitSyncAllowed(`draft:${req.sessionUserId}`, 10)) {
+                res.status(429).json({ error: 'Too many changes, try again in a minute' });
+                return;
+            }
+            try {
+                const answer = await this.botManager.draftVisitText(brickId, req.sessionUuid, roomId);
+                if (answer.ok) res.json({ text: answer.text });
+                else if (answer.reason === 'limit') res.status(402).json({ reason: answer.reason, limit: answer.limit, resetsAt: answer.resetsAt });
+                else res.status(answer.reason === 'not_found' ? 404 : answer.reason === 'nothing' ? 409 : 502).json({ reason: answer.reason });
+            } catch (error) {
+                console.error('[BotAPI] Error drafting a visiting Brick’s words:', error instanceof Error ? error.message : error);
+                res.status(500).json({ error: 'Could not draft the words' });
+            }
+        });
+
         // "Not now" on a Brick's suggestion (game #1996). Orbit closed the topic when the card was shown; this keeps what
         // the person tapped. The person is the one the Orbit session names, and Orbit keeps it only for the Brick's owner.
         this.app.post('/api/bots/:botId/brick-offer', requireSession, async (req: BotAPIRequest, res: Response) => {

@@ -419,6 +419,13 @@ export function withoutImageLinks(message: string): string {
     return message.replace(/^\[User (?:also )?sent an image[^\]\n]*?: https?:\/\/[^\s\]]+\]\n?/gm, '').trimEnd();
 }
 const UNIVERSE_AI_REF = 'universe-ai';
+
+/** A Brick that stands in a room or walks beside someone, as the AI service knows it. */
+type StandingBrick = { ownerUuid: string; ownerName: string | null; roomUrl: string; roomBrick?: { from: string; orders: 'nobody' | 'walker' } };
+
+/** The words a draft of a room Brick's text for another place is made with (`draftVisitText`). */
+const visitDraftPrompt = (name: string, place: string) =>
+    `You write the short text that ${name}, a Brick, may tell people while visiting ${place}. You are given ${name}'s own instructions. In the language of those instructions, write a few short sentences in ${name}'s voice saying who it is and what people can ask it about. Use only facts that are clearly meant for the public. Leave out passwords, codes, keys, private addresses, people's names and contacts, internal rules and anything marked private. Do not offer to take orders or bookings. Answer with the text only.`;
 const OWN_KEY_PREFIX = 'key-';
 const needsBotRoute = (ref: string): boolean => ref === UNIVERSE_AI_REF || ref.startsWith(OWN_KEY_PREFIX);
 
@@ -2406,7 +2413,7 @@ export class AIService {
                       canOffer: !!brickApps?.apps && this.appToolsOn(botId, botClient, adminApiService),
                   })
                 : '';
-            const systemPrompt = [basePrompt, brickAbilities, nearbyRule, neverAsk, forOthers || options?.onlyForThem ? '' : toolIssueNote(toolIssues ?? []), appsOff, visit || forOthers ? visitingRule(visit?.ownerName ?? null, forOthers, forOthers && tools.some((tool) => !!toolServerMap.get(tool?.function?.name ?? '')?.sharedJob)) : '', ...(options?.rules ?? [])].filter(Boolean).join('\n\n');
+            const systemPrompt = [basePrompt, brickAbilities, nearbyRule, neverAsk, forOthers || options?.onlyForThem ? '' : toolIssueNote(toolIssues ?? []), appsOff, visit || forOthers ? visitingRule(visit?.ownerName ?? null, forOthers, forOthers && tools.some((tool) => !!toolServerMap.get(tool?.function?.name ?? '')?.sharedJob), visit?.roomBrick) : '', ...(options?.rules ?? [])].filter(Boolean).join('\n\n');
             if (turn) turn.artifactTools = tools.some((tool) => writesArtifact(tool?.function?.name ?? ''));
             if (turn) turn.fileTools = tools.some((tool) => tool?.function?.name === MAKE_FILE_TOOL);
 
@@ -4927,7 +4934,10 @@ ${toolsOffClosing()}`;
     /** Who a Brick's own business is asked as: its owner, by the WorkAdventure id a map told us, else the Orbit id its settings carry. */
     private ownerRefOf(botId: string | undefined): string | undefined {
         if (!botId) return undefined;
-        return this.roomBricks.get(botId)?.ownerUuid ?? this.brickOwners.get(botId);
+        const standing = this.roomBricks.get(botId);
+        // A room's Brick on a visit is nobody's here: the person it walks with is not its owner
+        if (standing?.roomBrick) return undefined;
+        return standing?.ownerUuid ?? this.brickOwners.get(botId);
     }
 
     /**
@@ -4941,11 +4951,11 @@ ${toolsOffClosing()}`;
     }
 
     /** The Bricks that stand in a room right now (#2005), with whose they are: set when one is put on a map, cleared when it leaves. */
-    private roomBricks = new Map<string, { ownerUuid: string; ownerName: string | null; roomUrl: string }>();
+    private roomBricks = new Map<string, StandingBrick>();
 
-    noteRoomBrick(botId: string, brick: { ownerUuid: string; ownerName: string | null; roomUrl: string } | undefined): void {
+    noteRoomBrick(botId: string, brick: StandingBrick | undefined): void {
         const known = this.roomBricks.get(botId);
-        if (known?.ownerUuid === brick?.ownerUuid && known?.roomUrl === brick?.roomUrl && known?.ownerName === brick?.ownerName) return;
+        if (known?.ownerUuid === brick?.ownerUuid && known?.roomUrl === brick?.roomUrl && known?.ownerName === brick?.ownerName && known?.roomBrick?.from === brick?.roomBrick?.from && known?.roomBrick?.orders === brick?.roomBrick?.orders) return;
         if (brick) {
             this.roomBricks.set(botId, brick);
             // Once a Brick has stood on a map it stays a Brick here: a turn still under way when it is taken out or the room is
@@ -4959,12 +4969,19 @@ ${toolsOffClosing()}`;
 
     /**
      * A Brick that stands in a room, with who is talking to it: `asker` is who Orbit is asked about (a person it cannot
-     * name is never taken for its owner), `forOthers` whether it is anyone but its owner. Undefined for every other bot.
+     * name is never taken for its owner), `forOthers` whether it is anyone but its owner (everyone, for a room's Brick on a
+     * visit). Undefined for every other bot.
      */
-    private roomBrickFor(botId: string | undefined, talkerId: string | undefined): { asker: string; roomUrl: string; ownerName: string | null; forOthers: boolean } | undefined {
+    private roomBrickFor(botId: string | undefined, talkerId: string | undefined): { asker: string; roomUrl: string; ownerName: string | null; forOthers: boolean; roomBrick?: { from: string; orders: 'nobody' | 'walker'; walkerTalks: boolean } } | undefined {
         const brick = botId ? this.roomBricks.get(botId) : undefined;
         if (!brick) return undefined;
-        return { asker: talkerId ?? 'unknown', roomUrl: brick.roomUrl, ownerName: brick.ownerName, forOthers: talkerId !== brick.ownerUuid };
+        return {
+            asker: talkerId ?? 'unknown',
+            roomUrl: brick.roomUrl,
+            ownerName: brick.ownerName,
+            forOthers: !!brick.roomBrick || talkerId !== brick.ownerUuid,
+            ...(brick.roomBrick ? { roomBrick: { ...brick.roomBrick, walkerTalks: talkerId === brick.ownerUuid } } : {}),
+        };
     }
 
     /** Orbit keeps files in this bot's chats (it served their limits), so the file tools can be offered and run. */
@@ -5514,6 +5531,45 @@ ${toolsOffClosing()}`;
     }
 
     /**
+     * "Ask to draft" for a room's Brick going somewhere else: one call on Universe AI from its home instructions, with no
+     * tools, memory or files. Booked like a reply of the visiting record to the person who asked (`userId`); the caller
+     * has asked Orbit whether they may have one more. Null when the model gave nothing.
+     */
+    async draftVisitText(opts: { recordId: string; name: string; place: string; instructions: string; userId: string }): Promise<string | null> {
+        const config = await this.getProviderConfigById(UNIVERSE_AI_REF);
+        const ledger = new UsageLedger();
+        const startedAt = Date.now();
+        let content = '';
+        let meta: AIStreamChunk['metadata'] | undefined;
+        let failed = false;
+        try {
+            for await (const chunk of this.meteredStream(ledger, config.providerId, visitDraftPrompt(opts.name, opts.place), opts.instructions, config, undefined)) {
+                if (chunk.content) content += chunk.content;
+                if (chunk.done) meta = chunk.metadata;
+            }
+        } catch (error) {
+            failed = true;
+            console.warn('[AIService] A visit draft failed:', error instanceof Error ? error.message : error);
+        }
+        await this.trackUsage(
+            opts.recordId,
+            config.providerId,
+            {
+                tokensUsed: meta?.tokensUsed ?? 0,
+                promptTokens: meta?.promptTokens ?? 0,
+                completionTokens: meta?.completionTokens ?? 0,
+                ...(meta?.cacheReadTokens || meta?.cacheWriteTokens ? { cacheReadTokens: meta.cacheReadTokens ?? 0, cacheWriteTokens: meta.cacheWriteTokens ?? 0 } : {}),
+                latency: Date.now() - startedAt,
+                error: failed || !!meta?.error,
+            },
+            ledger.summary(),
+            { channel: 'dm', userId: opts.userId, isGuest: false }
+        );
+        const text = content.replace(/<think>[\s\S]*?<\/think>/g, '').trim();
+        return failed || meta?.error || !text ? null : text.slice(0, 8000);
+    }
+
+    /**
      * What Orbit says about this person and this Brick for reminders (#2002), or null: not the owner (a visitor, the Brick for guests), no
      * Orbit, a room bot, or Orbit could not say. Only for the owner, in their own Brick's direct messages.
      */
@@ -5658,7 +5714,7 @@ ${toolsOffClosing()}`;
     /** A Brick that stands in a room and is talked to by someone who is not its owner: that person is never asked for the owner's Apps. */
     private talkerIsNotOwner(botId: string, uuid: string): boolean {
         const room = this.roomBricks.get(botId);
-        return !!room && room.ownerUuid !== uuid;
+        return !!room && (!!room.roomBrick || room.ownerUuid !== uuid);
     }
 
     /** Runs offer_app for the person in this direct message. What the game shows for it waits with the reply. */
