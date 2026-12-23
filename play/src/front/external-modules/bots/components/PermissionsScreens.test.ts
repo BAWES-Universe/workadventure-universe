@@ -424,9 +424,9 @@ describe("the Permissions screens", () => {
         });
         destroy = () => component.$destroy();
         await settle();
-        expect(text()).toContain("Talk to this bot out loud, from anywhere. Needs sign-in, and a bot with a voice");
+        expect(text()).toContain("Talk to this Brick out loud, from anywhere. Needs sign-in, and a Brick with a voice");
         expect(byTestId("bot-rule-default-line")[2].textContent).toBe(
-            "Default here means No, so only you and this bot's managers can call. Voice, access and usage settings still apply"
+            "Default here means No, so only you and this Brick's managers can call. Voice, access and usage settings still apply"
         );
         byTestId("bot-rule-yes")[2].click();
         await settle();
