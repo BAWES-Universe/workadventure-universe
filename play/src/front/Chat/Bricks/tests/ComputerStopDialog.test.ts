@@ -942,6 +942,23 @@ describe("Stop inside the Watch dialog (#2252)", () => {
                 expect(document.activeElement).toBe(stop);
             });
 
+            it("uses the phone touch screen over the chat and the plain mouse screen beside it", async () => {
+                game.getBrickComputer.mockResolvedValue(working);
+                await loadBrickComputer(BRICK);
+                width(600);
+                piece = new BrickScreenHost({ target });
+                await settle();
+                openBrickScreen(brick);
+                await settle();
+                const host = document.querySelector('[data-testid="brickScreenHost"]');
+                expect(host?.querySelector(".bs")?.classList.contains("touch")).toBe(true);
+                width(1400);
+                await frame();
+                await settle();
+                expect(host?.classList.contains("beside")).toBe(true);
+                expect(host?.querySelector(".bs")?.classList.contains("touch")).toBe(false);
+            });
+
             it("still ignores the old result when the person closed Watch and opened it again", async () => {
                 const slow = await startSlowStop();
                 closeBrickScreen();
