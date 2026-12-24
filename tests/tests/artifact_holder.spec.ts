@@ -106,7 +106,7 @@ test.describe('Artifact holder page', () => {
         });
     }
 
-    test('lets a link go to a part of the page, or open in a new tab, and says nothing', async ({ page }) => {
+    test('lets a link go to a part of the page, or open in a new tab, and never says it left', async ({ page }) => {
         await page
             .context()
             .route(`${OTHER}/**`, (route) => route.fulfill({ contentType: 'text/html', body: 'Another website' }));
@@ -120,7 +120,8 @@ test.describe('Artifact holder page', () => {
         await artifact.getByRole('link', { name: 'New tab' }).click();
         await expect((await opened).getByText('Another website')).toBeVisible();
         await expect(artifact.getByText('Down here')).toBeVisible();
-        expect(await heard(page)).toEqual([]);
+        // WebKit calls a jump within the page another load, so "loaded again" may be said, as a directly framed page would
+        expect(await heard(page)).not.toContainEqual(expect.objectContaining({ universe: 'universe-artifact-left' }));
     });
 
     for (const [what, body, button, shows] of [
