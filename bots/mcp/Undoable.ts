@@ -21,7 +21,22 @@ const HAS_A_WAY_BACK: Readonly<Record<string, readonly string[]>> = {
     GMAIL_CREATE_EMAIL_DRAFT: ['recipient_email', 'extra_recipients', 'cc', 'bcc', 'subject', 'body', 'is_html', 'user_id', 'thread_id'],
     GOOGLETASKS_INSERT_TASK: ['tasklist_id', 'title', 'notes', 'due', 'status'],
     TODOIST_CREATE_TASK: ['content', 'description', 'project_id', 'section_id', 'parent_id', 'due_string', 'due_date', 'due_datetime', 'due_lang', 'priority', 'labels'],
+    // A new page, row, issue, note or playlist entry can be deleted again; music paused or played is put back
+    NOTION_CREATE_NOTION_PAGE: ['parent_id', 'title', 'icon', 'cover'],
+    NOTION_CREATE_PAGE: ['parent_id', 'title', 'icon', 'cover', 'content', 'markdown'],
+    GOOGLESHEETS_SPREADSHEETS_VALUES_APPEND: ['spreadsheetId', 'spreadsheet_id', 'range', 'values', 'majorDimension', 'valueInputOption', 'value_input_option', 'insertDataOption', 'insert_data_option', 'includeValuesInResponse'],
+    SPOTIFY_ADD_ITEMS_TO_PLAYLIST: ['playlist_id', 'uris', 'position'],
+    SPOTIFY_ADD_TRACKS_TO_PLAYLIST: ['playlist_id', 'uris', 'position'],
+    SPOTIFY_PAUSE_PLAYBACK: ['device_id'],
+    SPOTIFY_START_RESUME_PLAYBACK: ['device_id', 'context_uri', 'uris', 'offset', 'position_ms'],
+    GOOGLEKEEP_CREATE_NOTE: ['title', 'body', 'text', 'content'],
+    EVERNOTE_CREATE_NOTE: ['title', 'content', 'body', 'notebook_guid', 'tag_names'],
+    // With no assignee: with one, somebody is told
+    LINEAR_CREATE_LINEAR_ISSUE: ['team_id', 'title', 'description', 'project_id', 'priority', 'state_id', 'label_ids', 'estimate', 'due_date', 'parent_id', 'cycle_id'],
+    LINEAR_CREATE_ISSUE: ['team_id', 'title', 'description', 'project_id', 'priority', 'state_id', 'label_ids', 'estimate', 'due_date', 'parent_id', 'cycle_id'],
     // On their own calendar with no guests: with guests it sends invitations
+    OUTLOOK_CREATE_EVENT: ['subject', 'body', 'is_html', 'start_datetime', 'end_datetime', 'time_zone', 'location', 'is_online_meeting', 'show_as', 'categories', 'user_id'],
+    OUTLOOK_CALENDAR_CREATE_EVENT: ['subject', 'body', 'is_html', 'start_datetime', 'end_datetime', 'time_zone', 'location', 'is_online_meeting', 'show_as', 'categories', 'user_id'],
     GOOGLECALENDAR_CREATE_EVENT: ['summary', 'description', 'location', 'start_datetime', 'end_datetime', 'timezone', 'event_duration_hour', 'event_duration_minutes', 'calendar_id', 'create_meeting_room', 'send_updates'],
 };
 
@@ -34,6 +49,8 @@ export function hasWayBack(slug: string, args: unknown): boolean {
     if (!allowed || !args || typeof args !== 'object' || Array.isArray(args)) return false;
     const given = args as Record<string, unknown>;
     if (key === 'GOOGLECALENDAR_CREATE_EVENT' && !saysNothing(given.calendar_id) && given.calendar_id !== 'primary') return false;
+    // Another person's calendar is not their own
+    if (key.startsWith('OUTLOOK_') && !saysNothing(given.user_id) && given.user_id !== 'me') return false;
     return Object.entries(given).every(([name, value]) => saysNothing(value) || allowed.includes(name));
 }
 

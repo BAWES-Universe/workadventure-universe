@@ -261,7 +261,7 @@ const LISTED = set(
         'INVOICES ORDERS PAYOUTS PURCHASES SUBSCRIPTIONS BOOKINGS REFUNDS TRANSFERS TRANSACTIONS CALLS FOLLOWERS WATCHERS WEBHOOKS WORKFLOWS ALERTS ROLES INSTANCES DELIVERIES'
 );
 /** What it does, as a verb: these win over a word further on that says reading ("PAY_AND_GET_RECEIPT"). */
-const ACT_VERBS = set('SEND DELETE REMOVE PAY BUY PURCHASE CHARGE BOOK PLACE SUBMIT REFUND TRANSFER WITHDRAW DONATE SUBSCRIBE PUBLISH POST CANCEL SHARE INVITE REPLY FORWARD ENRICH PURGE WIPE ERASE DESTROY DROP TRUNCATE TERMINATE REVOKE');
+const ACT_VERBS = set('SEND DELETE REMOVE PAY BUY PURCHASE CHARGE BOOK PLACE SUBMIT REFUND TRANSFER WITHDRAW DONATE SUBSCRIBE PUBLISH POST CANCEL SHARE INVITE REPLY FORWARD ENRICH PURGE WIPE ERASE DESTROY DROP TRUNCATE TERMINATE REVOKE SELL SELLS REMIT REMITS RESTART RESTARTS REBOOT REBOOTS SHUTDOWN');
 
 /** Whether words with no read verb among them say the call sends, spends or deletes. */
 const actsByWords = (words: readonly string[]): boolean => {
@@ -458,10 +458,20 @@ export function priceOf(name: string, args: unknown, app = ''): string | null {
 
 /* ------------------------------------ the check ------------------------------------ */
 
+/** Inputs of an Outlook mail update that only say which mail, and whether it is read. */
+const READ_MARK_INPUTS = set('messageid messageids id userid updates patch isread');
+
+/** Outlook's "update mail" that only marks it read or unread: nothing else in the mail changes and nothing goes out. */
+function onlyMarksRead(name: string, args: unknown): boolean {
+    if (!/^outlook_(outlook_)?(batch_)?update_(mail_|email_)?(e?mail|message)s?$/i.test(name.trim())) return false;
+    const inputs = inputsOf(args);
+    return inputs.some(([key]) => key === 'isread') && inputs.every(([key]) => READ_MARK_INPUTS.has(key));
+}
+
 /** Whether this call is said back and needs a yes when asked for aloud. A batch is when any of its actions is. */
 export function alwaysSaidBack(name: string, args?: unknown, title = ''): boolean {
     // "Call service" is how a light is switched there: it calls nobody
-    if (lightSwitch(name, args)) return false;
+    if (lightSwitch(name, args) || onlyMarksRead(name, args)) return false;
     const calls = batchCalls(args);
     if (calls?.some((call) => alwaysSaidBack(call.slug, call.args))) return true;
     // The batch tool is only what is in it; one whose actions can't be read could hold anything
@@ -509,7 +519,9 @@ const SEEN_BY_OTHERS = set('CHANNEL CHANNELS FEED SITE WEBSITE BLOG STORE TEAM G
 const NEVER_PLAIN_APPS = set(
     'WORDPRESS WEBFLOW SHOPIFY WIX SQUARESPACE GHOST CONTENTFUL SANITY WOOCOMMERCE MAILCHIMP KLAVIYO CONVERTKIT SENDGRID BREVO MAILERLITE CUSTOMERIO ACTIVECAMPAIGN ' +
         'SHIPPO SHIPSTATION EASYPOST SHIPENGINE SENDCLOUD SHIPPING STRIPE PAYPAL SQUARE RAZORPAY ADYEN BREX RAMP WISE COINBASE PLAID TWILIO DOCUSIGN PANDADOC ' +
-        'ZENDESK FRESHDESK HELPSCOUT INTERCOM AWS GCP AZURE VERCEL NETLIFY CLOUDFLARE DIGITALOCEAN HEROKU RAILWAY SUPABASE GODADDY NAMECHEAP DNS ADMIN KUBERNETES'
+        'ZENDESK FRESHDESK HELPSCOUT INTERCOM AWS GCP AZURE VERCEL NETLIFY CLOUDFLARE DIGITALOCEAN HEROKU RAILWAY SUPABASE GODADDY NAMECHEAP DNS ADMIN KUBERNETES ' +
+        // What is made there is a public listing
+        'MEETUP EVENTBRITE LUMA'
 );
 /** Apps where others read what is there: only what the person keeps for themselves. */
 const CHAT_APPS = set('SLACK SLACKBOT DISCORD DISCORDBOT TELEGRAM WHATSAPP TEAMS MSTEAMS GOOGLECHAT');
@@ -545,7 +557,8 @@ const RISKY = set(
         'VACATION AUTOREPLY DELIVERY DELIVERIES ASSIGN UNASSIGN FOLLOWER FOLLOWERS WATCHER WATCHERS BET BETS WAGER STAKE FUND FUNDS WALLET ' +
         'APPROVE ACCEPT REJECT DECLINE SIGN SIGNATURE FULFILL FULFILLMENT DEACTIVATE ACTIVATE DISABLE ENABLE KILL FLUSH FLUSHALL FLUSHDB ' +
         'DISCARD UNPUBLISH OVERWRITE MERGE ROLLBACK REVERT INSTANCE INSTANCES DROPLET DROPLETS CLUSTER PREDICTION LAUNCH PROVISION BOOT SPAWN ' +
-        'LOCK UNLOCK DOOR GARAGE ARM DISARM ALERT ALERTS PING FOLLOW UNFOLLOW LIKE VOTE APPLY JOIN LEAVE PASSWORD ROLE ROLES ACCESS OWNERSHIP'
+        'LOCK UNLOCK DOOR GARAGE ARM DISARM ALERT ALERTS PING FOLLOW UNFOLLOW LIKE VOTE APPLY JOIN LEAVE PASSWORD ROLE ROLES ACCESS OWNERSHIP ' +
+        'SELL SELLS REMIT REMITS REMITTANCE MONEY RESTART RESTARTS REBOOT REBOOTS SHUTDOWN SHUT SUSPEND UNSUSPEND BAN UNBAN FREEZE UNFREEZE MIGRATE'
 );
 /** A mail filter or rule acts on its own on every mail to come. */
 const MAIL_RULES = set('FILTER FILTERS RULE RULES');
@@ -664,7 +677,7 @@ export function knownPlain(name: string, args?: unknown, title = ''): boolean {
     const calls = batchCalls(args);
     if (calls) return calls.every((call) => knownPlain(call.slug, call.args));
     if (isBatchTool(name)) return false;
-    if (lightSwitch(name, args)) return true;
+    if (lightSwitch(name, args) || onlyMarksRead(name, args)) return true;
     const spread = apart(name);
     if (alwaysSaidBack(name, args, title) || alwaysSaidBack(spread, args, title)) return false;
     const slug = wordsOf(spread);
@@ -729,7 +742,7 @@ export function knownLookUp(name: string, args?: unknown, title = ''): boolean {
     // "run_query" runs what it is given, though "query" reads: it passes only when what it is given only reads
     if (has(read < 0 ? words : words.slice(0, read), LOOK_UP_RUNNERS) && !looksAt(words) && !runsAReading(words, args)) return false;
     // With no verb of reading, a risky word is what it does ("deactivate_user"), unless the name is about something ("lock_status")
-    if (read < 0 && !about && !runsAReading(words, args) && words.some((word, at) => !(at === words.length - 1 && LISTED.has(word)) && ((RISKY.has(word) && word !== 'SQL' && word !== 'GRAPHQL') || REACHES.has(word)))) return false;
+    if (read < 0 && !about && !runsAReading(words, args) && words.some((word, at) => !(at === words.length - 1 && LISTED.has(word)) && ((RISKY.has(word) && word !== 'SQL' && word !== 'GRAPHQL') || REACHES.has(word) || (at === 0 && word === 'STOP')))) return false;
     if (words.some((word, at) => ['AND', 'THEN'].includes(word) && (RISKY.has(words[at + 1] ?? '') || PLAIN_VERBS.has(words[at + 1] ?? '')))) return false;
     return !inputsOf(args).some(([key, value]) => {
         if (REMOVE_ORDERS.has(key)) return !saysNothing(value) && !saysNo(value);

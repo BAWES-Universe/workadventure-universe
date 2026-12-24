@@ -48,16 +48,20 @@ interface NamedIds {
     someone: boolean;
 }
 
+const argsOf = (facts: QuestionFacts): Record<string, unknown> =>
+    facts.args && typeof facts.args === 'object' && !Array.isArray(facts.args) ? (facts.args as Record<string, unknown>) : {};
+
 /** The call's ids, each said by its name. Null when any of them has none that can be said: then the card is tapped. */
 function nameIds(facts: QuestionFacts, arabic: boolean): NamedIds | null {
     const found: NamedIds = { replaced: [], lines: [], someone: false };
-    const args = facts.args && typeof facts.args === 'object' && !Array.isArray(facts.args) ? (facts.args as Record<string, unknown>) : {};
+    const args = argsOf(facts);
     for (const [key, value] of Object.entries(args)) {
         if (!isIdInput(key, value)) continue;
         const values = [value].flat();
         const kind = kindOfInput(key, facts.toolName);
         if (!facts.known || !kind || !values.every((one) => typeof one === 'number' || (typeof one === 'string' && !/^\s*[[{]/.test(one)))) return null;
         const said: string[] = [];
+        let folders = 0;
         for (const one of values as Array<string | number>) {
             // A word beside the ids ("STARRED") is said as it is
             if (!isIdInput(key, one)) {
@@ -70,12 +74,14 @@ function nameIds(facts: QuestionFacts, arabic: boolean): NamedIds | null {
             // A reply that names nobody goes to who wrote: their address is said, and only for mail shown to have reached the person
             const name = `${facts.toolName} ${facts.title}`;
             const answering = (kind === 'thread' || kind === 'message') && /reply/i.test(name) && !/reply[_ -]?(to[_ -]?)?all/i.test(name);
-            const address = answering && !facts.lines.some((line) => WHO_LABEL.test(line.label ?? '')) && item.who?.from && item.who.received ? item.who.address : undefined;
-            if (address || kind === 'channel' || kind === 'chat' || kind === 'user' || kind === 'contact') found.someone = true;
+            const named = othersLines(facts.lines.map((line) => ({ label: line.label ?? '', text: line.text })), facts.toolName, args).some((line) => WHO_LABEL.test(line.label));
+            const address = answering && !named && item.who?.from && item.who.received ? item.who.address : undefined;
+            if (address || (!isOwnSide(key, facts.toolName, true) && (kind === 'channel' || kind === 'chat' || kind === 'user' || kind === 'contact'))) found.someone = true;
+            if (item.folder) folders++;
             said.push(saidItem(item, arabic, Date.now(), { address, timeZone: facts.timeZone }));
         }
         found.replaced.push(...argumentLines({ [key]: value }));
-        found.lines.push({ label: kindLabel(kind, values.length > 1, arabic), text: said.join(arabic ? ' و ' : ' and ') });
+        found.lines.push({ label: kindLabel(folders === said.length ? 'folder' : kind, values.length > 1, arabic), text: said.join(arabic ? ' و ' : ' and ') });
     }
     return found;
 }
@@ -94,12 +100,36 @@ const WHO_LABEL = /\b(to|recipients?|attendees?|channel|e-?mails?|phone|users?|c
 /** Who is paid. */
 const PAID_LABEL = /\b(merchant|payee|vendor|seller|store|shop|customer|beneficiary|receiver)\b/i;
 
+/** Words that mean the person themselves: they name nobody else. */
+const THEMSELVES = /^@?(me|my|myself|self|default|primary)$/i;
+/** Labels and inputs of the person's own side: what it is sent from, never who it goes to. */
+const OWN_SIDE = /^(from|sender|reply[ _-]?to|my)(?![a-z])|^(from|sender|replyto)/i;
+
+/** A mail App's `user_id` is whose mailbox it is, whatever it says; elsewhere an id there may be who it goes to. */
+const isOwnSide = (key: string, toolName: string, isId: boolean): boolean => OWN_SIDE.test(key) || (/^user_?id$/i.test(key) && (!isId || /^(gmail|outlook)_/i.test(toolName)));
+
+/**
+ * The lines that can say who something goes to, or who is paid: not the person themselves ("me", "primary"), and nothing of
+ * their own side of it (their mailbox, the address it is from).
+ */
+function othersLines<T extends { label: string; text: string }>(lines: readonly T[], toolName: string, args: Record<string, unknown>): T[] {
+    const own = Object.entries(args)
+        .filter(([key, value]) => isOwnSide(key, toolName, isIdInput(key, value)))
+        .flatMap(([key, value]) => argumentLines({ [key]: value }));
+    return lines.filter(
+        (line) =>
+            !OWN_SIDE.test(line.label) &&
+            !own.some((one) => one.label === line.label && one.text === line.text) &&
+            !line.text.replace(/[.!؟?]+$/, '').split(',').every((value) => THEMSELVES.test(value.trim()))
+    );
+}
+
 /** Whether a line says who in words a person can know by ear: a name, an address, a phone number. Not a number or a code. */
 function namesSomeone(line: { label: string; text: string }): boolean {
     if (!WHO_LABEL.test(line.label) && !PAID_LABEL.test(line.label)) return false;
     const text = line.text.replace(/[.!؟?]+$/, '');
     if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(text) || /^\+\d[\d\s-]{6,}$/.test(text) || (/phone/i.test(line.label) && /^\d[\d\s-]{6,}$/.test(text))) return true;
-    if (/^(me|my|self|default|primary)$/i.test(text) || !/\p{L}{2}/u.test(text)) return false;
+    if (!/\p{L}{2}/u.test(text)) return false;
     // "acct_1NvXy", "KW81CBKU00000000" and the like are codes
     return !/^[a-z]+_(?=[A-Za-z0-9]*[A-Z0-9])[A-Za-z0-9]{4,}$|^(?=.*\d)[A-Z0-9]{8,}$|^(?=.*\d)[0-9a-f-]{8,}$/.test(text);
 }
@@ -111,6 +141,7 @@ const ARABIC_LABELS: Readonly<Record<string, string>> = {
     body: 'النص',
     message: 'النص',
     text: 'النص',
+    commentary: 'النص',
     title: 'العنوان',
     summary: 'العنوان',
     name: 'الاسم',
@@ -146,6 +177,25 @@ export function takesBack(toolName: string, title: string): boolean {
     return (!!first && UNDOING.has(first)) || (!name.includes('and') && ['cancel', 'delete', 'remove'].includes(name[name.length - 1] ?? ''));
 }
 
+/** Words of a tool's name that say a post goes to somebody, not to everyone. */
+const NOT_FOR_EVERYONE = /(^|_)(dm|message|messages|direct|send|invite|invitation|comment|reply|retweet|schedule|scheduled)(_|$)/i;
+/** Inputs that say the same. */
+const TO_SOME_ONLY = /^(to$|recipient|participant|dm|conversation|reply_?in|quote|community|group|share_?with|container)/i;
+
+/**
+ * A new post on X or LinkedIn for everyone to read, with its words among the inputs: it goes to no one person, so the question
+ * that names the App and the whole text says where it goes.
+ */
+function publicPost(toolName: string, args: Record<string, unknown>): boolean {
+    const name = toolName.toLowerCase();
+    if (!/^(twitter|linkedin)_/.test(name) || !/(^|_)(post|tweet)(_|$)/.test(name) || !/(^|_)(create|creation|publish|new)(_|$)|^twitter_(post|tweet)/.test(name)) return false;
+    if (NOT_FOR_EVERYONE.test(name) || Object.keys(args).some((key) => TO_SOME_ONLY.test(key))) return false;
+    // LinkedIn says who posts as a code: the person themselves is left unsaid, a company's page is for a tap
+    if (typeof args.author === 'string' && !args.author.startsWith('urn:li:person:')) return false;
+    return POST_WORDS.some((key) => typeof args[key] === 'string' && !!(args[key] as string).trim());
+}
+const POST_WORDS = ['text', 'commentary'];
+
 /**
  * The question for a card, or null when it can't be said from the card's own facts: a tool nobody reviewed, a line too long or
  * not sayable, an id whose App has not named it in this chat (KnownItems.ts), a send with no one named, a payment whose call holds no one price with its currency or does not say who is
@@ -157,25 +207,31 @@ export function composeQuestion(facts: QuestionFacts, arabic: boolean): string |
     const ids = nameIds(facts, arabic);
     if (!ids) return null;
     const oneLine = (value: string) => value.replace(/\s+/g, ' ').trim();
+    const app = oneLine(facts.actsAs ?? '');
+    const post = !!app && publicPost(facts.toolName, argsOf(facts));
+    const unsaid = [...ids.replaced, ...(post && typeof argsOf(facts).author === 'string' ? argumentLines({ author: argsOf(facts).author }) : [])];
+    const postText = post ? POST_WORDS.flatMap((key) => (typeof argsOf(facts)[key] === 'string' ? argumentLines({ [key]: argsOf(facts)[key] }) : [])) : [];
     const lines = facts.lines
-        .filter((line) => !ids.replaced.some((id) => id.label === line.label && id.text === line.text))
+        .filter((line) => !unsaid.some((id) => id.label === line.label && id.text === line.text))
         .map((line) => ({ label: oneLine(line.label ?? ''), text: oneLine(line.text) }));
     for (const line of [...lines, ...ids.lines]) {
-        if (/\bids?\b/i.test(line.label ?? '') || (line.label ?? '').length + line.text.length > MAX_LINE_CHARS) return null;
+        // A post's words are said whole, as long as the question itself can hold them
+        const longest = postText.some((one) => one.label === line.label) ? MAX_QUESTION_CHARS : MAX_LINE_CHARS;
+        if (/\bids?\b/i.test(line.label ?? '') || (line.label ?? '').length + line.text.length > longest) return null;
         if (UNSAYABLE.test(line.label ?? '') || UNSAYABLE.test(line.text)) return null;
     }
     const words = `${facts.toolName} ${facts.title}`.toLowerCase().split(/[^a-z]+/);
     const sends = words.some((word) => SENDS.includes(word)) && !takesBack(facts.toolName, facts.title);
-    if (sends && !ids.someone && !lines.some((line) => WHO_LABEL.test(line.label))) return null;
+    const others = othersLines(lines, facts.toolName, argsOf(facts));
+    if (sends && !post && !ids.someone && !others.some((line) => WHO_LABEL.test(line.label))) return null;
     const title = oneLine(facts.title);
     if (!title || UNSAYABLE.test(title)) return null;
-    const app = oneLine(facts.actsAs ?? '');
     const spend = facts.priceSaid ? null : spendKind(facts.toolName, facts.title);
     const price = spend ? priceOf(facts.toolName, facts.args, app) : null;
     const atAShop = buysAtAShop(facts.toolName, facts.title);
     // Money moved to someone: who gets it is in words of the call itself, never a name looked up for an id
     if (spend === 'money' && ids.lines.length > 0 && !atAShop) return null;
-    if (spend === 'money' && (!price || (!lines.some(namesSomeone) && !(app && atAShop)))) return null;
+    if (spend === 'money' && (!price || (!others.some(namesSomeone) && !(app && atAShop)))) return null;
     const details = [
         ...ids.lines.map((line) => `${line.label}: ${line.text}.`),
         ...lines.map((line) => {

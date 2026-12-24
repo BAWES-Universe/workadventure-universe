@@ -42,6 +42,10 @@ export interface KnownItem {
     zone?: string;
     /** Who it is from, or to. `received`: mail shown to have reached the person, so a reply goes to this address. */
     who?: { from: boolean; name: string; address?: string; received?: boolean };
+    /** The whole of a repeating event, not one time of it. */
+    repeats?: boolean;
+    /** A folder, with everything in it. */
+    folder?: boolean;
 }
 
 interface Kept extends KnownItem {
@@ -240,6 +244,15 @@ function whenOf(item: Record<string, unknown>): { when: string; zone?: string } 
     return undefined;
 }
 
+/** What an item is beyond its name, that changes what deleting or changing it does. */
+function wholeOf(item: Record<string, unknown>, kind: string): Pick<KnownItem, 'repeats' | 'folder'> {
+    const rule = item.recurrence;
+    // A repeating event itself (Google's rules, Outlook's series master), not one time of it
+    const repeats = kind === 'event' && (item.type === 'seriesMaster' || (Array.isArray(rule) ? rule.length > 0 : !!rule));
+    const folder = (item.mimeType ?? item.mime_type) === 'application/vnd.google-apps.folder';
+    return { ...(repeats ? { repeats } : {}), ...(folder ? { folder } : {}) };
+}
+
 const ADDRESS = /^[^\s@<>"',;:()[\]]+@[^\s@<>"',;:()[\]]+\.[^\s@<>"',;:()[\].]+$/;
 /** What ends a sentence: a name its sender chose must not be able to say a second one inside the question. */
 const SENTENCE_MARKS = /[.!?;:…。؟۔]/;
@@ -308,6 +321,8 @@ interface Seen {
     when?: string;
     zone?: string;
     who?: KnownItem['who'];
+    repeats?: boolean;
+    folder?: boolean;
     gone?: boolean;
 }
 
@@ -335,7 +350,7 @@ function itemsIn(data: unknown, toolName: string, person: string, found: Seen[])
             const when = whenOf(value);
             const who = whoOf(value, person);
             if (id && deleted) found.push({ id, kind: own, gone: true });
-            else if (id && name) found.push({ id, kind: own, name, ...when, ...(who ? { who } : {}) });
+            else if (id && name) found.push({ id, kind: own, name, ...when, ...(who ? { who } : {}), ...wholeOf(value, own) });
             // A message's thread goes by its subject
             const thread = idText(value.threadId ?? value.thread_id);
             const subject = own === 'message' ? cleanName(value.subject)?.replace(/^((re|fwd?|fw)\s*:\s*)+/i, '') : undefined;
@@ -470,8 +485,12 @@ export class KnownItems {
                 }
                 // An answer that only repeats the id and the name it was given says nothing of its own
                 if (given.has(one.id.toLowerCase()) && given.has(one.name.toLowerCase())) continue;
-                const before = inThis.has(at) ? items.get(at) : undefined;
+                const earlier = items.get(at);
+                const before = inThis.has(at) ? earlier : undefined;
                 const kept: Kept = { id: one.id, kind: one.kind, box, name: one.name, at: this.now(), ...(one.when ? { when: one.when } : {}), ...(one.zone ? { zone: one.zone } : {}), ...(one.who ? { who: one.who } : {}) };
+                // A later answer that says less never makes a series one event, or a folder a file
+                if (one.repeats || earlier?.repeats) kept.repeats = true;
+                if (one.folder || earlier?.folder) kept.folder = true;
                 if (before) {
                     if (before.name !== kept.name) kept.ambiguous = true;
                     if (before.ambiguous) kept.ambiguous = true;
@@ -504,7 +523,14 @@ export class KnownItems {
         const kept = items?.get(`${kind}\n${id}`);
         if (!items || !kept || kept.ambiguous || kept.box !== boxOf(args) || this.now() - kept.at > ITEM_NAME_MINUTES * 60_000 || !canSay(kept.name)) return null;
         for (const other of items.values()) if (other.kind === kind && other.id !== id && !toldApart(kept, other)) return null;
-        return { name: kept.name, ...(kept.when ? { when: kept.when } : {}), ...(kept.zone ? { zone: kept.zone } : {}), ...(kept.who ? { who: kept.who } : {}) };
+        return {
+            name: kept.name,
+            ...(kept.when ? { when: kept.when } : {}),
+            ...(kept.zone ? { zone: kept.zone } : {}),
+            ...(kept.who ? { who: kept.who } : {}),
+            ...(kept.repeats ? { repeats: true } : {}),
+            ...(kept.folder ? { folder: true } : {}),
+        };
     }
 }
 
@@ -572,7 +598,10 @@ export function saidItem(item: KnownItem, arabic: boolean, now: number, { addres
     const when = item.when ? saidWhen(item, arabic, now, timeZone) : null;
     const where = address && address !== item.who?.name ? ` (${address})` : '';
     const who = item.who ? `${arabic ? (item.who.from ? 'من' : 'إلى') : item.who.from ? 'from' : 'to'} "${item.who.name}"${where}` : null;
-    return [`"${item.name}"`, when, who].filter(Boolean).join(`${comma} `);
+    const series = item.repeats ? (arabic ? 'الموعد المتكرر كله' : 'the whole repeating event') : null;
+    const first = when && series ? `${arabic ? 'أول مرة' : 'first on'} ${when}` : when;
+    const contents = item.folder ? (arabic ? 'وكل ما فيه' : 'and everything in it') : null;
+    return [`"${item.name}"`, contents, series, first, who].filter(Boolean).join(`${comma} `);
 }
 
 /** The label of a line that names items of one kind. */
