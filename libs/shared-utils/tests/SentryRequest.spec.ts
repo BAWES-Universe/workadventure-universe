@@ -195,6 +195,18 @@ describe("who a person is", () => {
         expect(withoutPeople(text)).toBe(expected);
     });
 
+    // An encoded letter takes three characters or more (six for an Arabic one), so a name can be long in an address
+    const arabic = encodeURIComponent("سارة.عبدالرحمن.المنصوري");
+    it.each([
+        ["a plain name", "sara.".repeat(30) + "al@example.test", "[email]"],
+        ["an encoded name", "/m/" + "sara%2B".repeat(30) + "%40example.test/x", "/m/[email]/x"],
+        ["an Arabic name", `/m/${arabic}%40example.test:443/x`, "/m/[email]/x"],
+        ["a name encoded twice", `/m/${encodeURIComponent(arabic)}%2540example.test`, "/m/[email]"],
+        ["a long chat id", "/u/@" + "sara_".repeat(60) + "example.test:chat.test/x", "/u/[chat id]/x"],
+    ])("masks all of %s", (_what, text, expected) => {
+        expect(withoutPeople(text)).toBe(expected);
+    });
+
     it("is masked in addresses too: the request, the trace's name, a span and a breadcrumb", () => {
         const address = "https://o.test/api/members/sara%40example.test/chatId";
         const event = cleanSentryRequest({
@@ -208,15 +220,29 @@ describe("who a person is", () => {
         expect(event.request.url).toBe("https://o.test/api/members/[email]/chatId");
     });
 
-    it.each(["a", "a@", "@a:", "@a.", "a.", "a@a.", "@a:a.", ".%40", "@a:[", "%41", "@%2B", "%40%2B", "@%2540"])(
-        "reads a long run of %s quickly",
-        (part) => {
-            const text = part.repeat(Math.ceil(100_000 / part.length));
-            const started = performance.now();
-            withoutPeople(text);
-            expect(performance.now() - started).toBeLessThan(250);
-        }
-    );
+    it.each([
+        "a",
+        "a@",
+        "@a:",
+        "@a.",
+        "a.",
+        "a@a.",
+        "@a:a.",
+        ".%40",
+        "@a:[",
+        "%41",
+        "@%2B",
+        "%40%2B",
+        "@%2540",
+        "a@a.co",
+        "%2B",
+        "a%40a.co",
+    ])("reads a long run of %s quickly", (part) => {
+        const text = part.repeat(Math.ceil(100_000 / part.length));
+        const started = performance.now();
+        withoutPeople(text);
+        expect(performance.now() - started).toBeLessThan(250);
+    });
 });
 
 describe("withoutConsoleLines", () => {

@@ -32,11 +32,16 @@ const NAMED_VALUE = /[?#][^?#=]*=/;
 // (@sara_example.test:chat.example.test), plain, encoded or encoded twice. A chat id is made from the email; its server is
 // a host name, an IPv4 address or a bracketed IPv6 address. An email needs a domain that ends in letters, so pkg@1.2.3 is
 // left alone. The name in front may hold any letter and signs like ' (o'neil), but nothing that ends a word in an address
-// or a log line. Every part has a longest length, so a long text stays cheap
+// or a log line. Every part has a longest length, so a long text stays cheap. The chat id's name can be long: each try
+// stops at the next @, so no letter is read twice
 const CHAT_ID =
-    /(?:@|%(?:25){0,3}40)(?:[^\s:@%"<>()[\]{}\\,;?#/]|%(?!(?:25){0,3}(?:3A|40))[0-9A-F]{2}){1,128}(?::|%(?:25){0,3}3A)(?:(?:\[|%(?:25){0,3}5B)(?:[0-9A-F.:]|%(?:25){0,3}3A){2,45}(?:\]|%(?:25){0,3}5D)|[A-Z0-9-]{1,63}(?:\.[A-Z0-9-]{1,63}){0,8})(?:(?::|%(?:25){0,3}3A)\d{1,5})?/gi;
+    /(?:@|%(?:25){0,3}40)(?:[^\s:@%"<>()[\]{}\\,;?#/]|%(?!(?:25){0,3}(?:3A|40))[0-9A-F]{2}){1,1024}(?::|%(?:25){0,3}3A)(?:(?:\[|%(?:25){0,3}5B)(?:[0-9A-F.:]|%(?:25){0,3}3A){2,45}(?:\]|%(?:25){0,3}5D)|[A-Z0-9-]{1,63}(?:\.[A-Z0-9-]{1,63}){0,8})(?:(?::|%(?:25){0,3}3A)\d{1,5})?/gi;
 const EMAIL =
     /[^\s:@"<>()[\]{}\\,;?#/=]{1,64}(?:@|%(?:25){0,3}40)(?:[\p{L}\p{N}-]|%[89A-F][0-9A-F]){1,63}(?:\.(?:[\p{L}\p{N}-]|%[89A-F][0-9A-F]){1,63}){0,8}\.\p{L}{2,24}/giu;
+
+// What the name in front of an email may hold. An encoded letter takes three characters or more, so a name can be longer
+// than EMAIL reads at once, and the rest of it is picked up from here
+const NAME_CHAR = /[^\s:@"<>()[\]{}\\,;?#/=]/;
 
 // An escaped letter, digit, - . _ or ~ means the same written out, so sara%40%65xample.test is an email too
 const PLAIN_ESCAPE = /%(?:2[DE]|3[0-9]|4[1-9A-F]|5[0-9AF]|6[1-9A-F]|7[0-9AE])/gi;
@@ -74,12 +79,18 @@ export function withoutQueries(value: string): string {
 function masked(text: string): string {
     // Objects, not tuples: the uploader lints with a parser too old for a tuple type
     const found: { start: number; end: number; mask: string }[] = [];
-    for (const [pattern, mask] of [
-        [CHAT_ID, "[chat id]"],
-        [EMAIL, "[email]"],
-    ] as const) {
-        for (const match of text.matchAll(pattern))
-            found.push({ start: match.index ?? 0, end: (match.index ?? 0) + match[0].length, mask });
+    for (const match of text.matchAll(CHAT_ID)) {
+        const at = match.index ?? 0;
+        found.push({ start: at, end: at + match[0].length, mask: "[chat id]" });
+    }
+    let read = 0;
+    for (const match of text.matchAll(EMAIL)) {
+        let start = match.index ?? 0;
+        const end = start + match[0].length;
+        // Back to where the name begins, never past the address before, so the text is walked once
+        while (start > read && NAME_CHAR.test(text[start - 1])) start--;
+        found.push({ start, end, mask: "[email]" });
+        read = end;
     }
     if (found.length === 0) return text;
     found.sort((a, b) => a.start - b.start);
