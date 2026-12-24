@@ -2048,6 +2048,8 @@ const chat: BaseTranslation = {
                 whyWindowGoals: "No room is left for goals and tasks in this window.",
                 held: "Runs going now hold {count:number} more {{step|steps}}.",
                 couldntLoad: "Couldn’t load",
+                whyNow: "Goals and tasks have used their part of your usage for now.",
+                viewUsage: "View usage",
                 whyDaily: "Goals and tasks have run {used:number} of {max:number} times in the last day.",
                 chatStill: "You still have {count:number} Universe AI {{reply|replies}} for chat.",
                 nextRun: "Eligible to check again at {when:string}",

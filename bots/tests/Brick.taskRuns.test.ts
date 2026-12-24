@@ -516,7 +516,9 @@ describe('what waits for usage is said once', () => {
     it('says it under its own id for that wait, and keeps it only after it went out', async () => {
         const { runner, say, api } = setUp([], result({ kind: 'unsure' }), { held: [heldNotice()] });
         await runner.tick();
-        expect(say).toHaveBeenCalledWith('brick-1', '@sara:matrix.test', heldText(heldNotice()), 'brick-held:item-9:wait-1');
+        expect(say).toHaveBeenCalledWith('brick-1', '@sara:matrix.test', heldText(heldNotice()), 'brick-held:item-9:wait-1', {
+            fields: { 'universe.held': { v: 1, kind: 'goal', resumesAt: '2026-11-15T08:20:00.000Z', words: 'Visa in hand before 12 Dec' } },
+        });
         expect(api.keepHeldTold).toHaveBeenCalledWith('item-9', 'wait-1');
     });
 
@@ -526,6 +528,16 @@ describe('what waits for usage is said once', () => {
         expect(text).toContain('Nothing is lost');
         expect(text).toContain('carries on at 11:20 AM');
         expect(text).toContain('You can still chat with me as usual');
+        // The task's own words are never pasted in: the card holds them behind "See the task"
+        expect(text).not.toContain('Visa in hand');
+    });
+
+    it('promises no chat when the replies are used up, and sends the card its figures', async () => {
+        const facts = { reason: 'window_full' as const, used: 4, share: 18, held: 0, chatLeft: 0 };
+        expect(heldText(heldNotice({ facts }))).toContain('your replies for this window are used up');
+        expect(heldText(heldNotice({ facts }))).not.toContain('still chat');
+        expect(heldNoticeOf({ ...heldNotice(), facts })?.facts).toEqual(facts);
+        expect(heldNoticeOf({ ...heldNotice(), facts: { ...facts, share: undefined } })?.facts).toBeUndefined();
     });
 
     it('does not keep it as told when it could not be said just now, so it is handed out again', async () => {

@@ -107,6 +107,34 @@ export interface HeldNotice {
     resumesAt: string;
     timeZone: string | null;
     waitId: string;
+    /** The figures the card shows; an Orbit from before sends none. */
+    facts?: HeldFacts;
+}
+
+export interface HeldFacts {
+    reason: 'window_full' | 'share_full';
+    used: number;
+    share: number;
+    held: number;
+    chatLeft: number;
+}
+
+/** The field of a held notice's message that the game draws as its card (universe-ux #71). */
+export const HELD_KEY = 'universe.held';
+/** The task's own words ride along for "See the task", up to this many characters. */
+const HELD_WORDS_MAX = 4000;
+
+export function heldFieldOf(notice: HeldNotice): Record<string, unknown> {
+    return { v: 1, kind: notice.kind, resumesAt: notice.resumesAt, words: notice.words.trim().slice(0, HELD_WORDS_MAX), ...(notice.facts ?? {}) };
+}
+
+function heldFactsOf(raw: unknown): HeldFacts | undefined {
+    if (typeof raw !== 'object' || raw === null) return undefined;
+    const { reason, used, share, held, chatLeft } = raw as Record<string, unknown>;
+    const figure = (value: unknown): value is number => typeof value === 'number' && Number.isInteger(value) && value >= 0;
+    if (reason !== 'window_full' && reason !== 'share_full') return undefined;
+    if (!figure(used) || !figure(share) || !figure(held) || !figure(chatLeft)) return undefined;
+    return { reason, used, share, held, chatLeft };
 }
 
 /** A run Orbit gave up on without a report (a one-off reminder that failed every try): its person is told once, then Orbit is told they were. */
@@ -155,7 +183,7 @@ export type SpokeAnswer = { ok: true; eventId: string } | { ok: false; reason: '
 
 /** Says something in a person's own chat with a Brick. */
 export interface BrickSpeaker {
-    say(brickId: string, matrixUserId: string, text: string, transactionId: string, extra?: { check?: CheckMessage; steps?: { field: StepsField; text: string } }): Promise<SpokeAnswer>;
+    say(brickId: string, matrixUserId: string, text: string, transactionId: string, extra?: { check?: CheckMessage; steps?: { field: StepsField; text: string }; fields?: Record<string, unknown> }): Promise<SpokeAnswer>;
 }
 
 /** The kinds of run this server can run, asked of Orbit's due list so it never hands out (and burns) what nothing here will try. Without a model, only reminders. */
@@ -231,6 +259,7 @@ export function heldNoticeOf(raw: unknown): HeldNotice | null {
         resumesAt: one.resumesAt,
         timeZone: typeof one.timeZone === 'string' && one.timeZone ? one.timeZone : null,
         waitId: one.waitId,
+        ...(heldFactsOf(one.facts) ? { facts: heldFactsOf(one.facts) } : {}),
     };
 }
 
@@ -301,9 +330,17 @@ const FAILED_WORDS: Record<'no_chat' | 'not_allowed', string> = {
     not_allowed: 'The person may not message this Brick now',
 };
 
-/** A goal or task that waits for usage, said once: the check waits, nothing is lost, and when it carries on. */
-export function heldText(notice: Pick<HeldNotice, 'words' | 'resumesAt' | 'timeZone'>): string {
-    return `"${notice.words.trim()}" has to wait: goals and tasks have used their part of your usage for now. Nothing is lost, and it carries on at ${clockTime(notice.resumesAt, notice.timeZone ?? 'UTC')}. You can still chat with me as usual.`;
+const HELD_WHAT: Record<DueRun['kind'], string> = { reminder: 'task', schedule: 'scheduled task', watch: 'check', goal: 'goal' };
+
+/**
+ * A goal or task that waits for usage, said once and short: what waits, why, and when it carries on. The task's own words are
+ * never pasted in; the card holds them behind "See the task". Chat is only promised while the person has replies left for it.
+ */
+export function heldText(notice: Pick<HeldNotice, 'kind' | 'resumesAt' | 'timeZone' | 'facts'>): string {
+    const out = notice.facts?.chatLeft === 0;
+    const why = out ? 'your replies for this window are used up' : 'goals and tasks have used their part of your usage for now';
+    const chat = out ? '' : ' You can still chat with me as usual.';
+    return `A ${HELD_WHAT[notice.kind]} has to wait: ${why}. Nothing is lost, and it carries on at ${clockTime(notice.resumesAt, notice.timeZone ?? 'UTC')}.${chat}`;
 }
 
 /**
@@ -736,7 +773,9 @@ export class BrickRunner {
             await this.api.keepHeldTold(notice.itemId, notice.waitId);
             return;
         }
-        const spoke = await this.speaker.say(notice.brickId, notice.matrixUserId, heldText(notice), transactionIdOfHeld(notice.itemId, notice.waitId));
+        const spoke = await this.speaker.say(notice.brickId, notice.matrixUserId, heldText(notice), transactionIdOfHeld(notice.itemId, notice.waitId), {
+            fields: { [HELD_KEY]: heldFieldOf(notice) },
+        });
         if ('eventId' in spoke) {
             await this.api.keepHeldTold(notice.itemId, notice.waitId);
         } else if (spoke.reason !== 'unsure') {

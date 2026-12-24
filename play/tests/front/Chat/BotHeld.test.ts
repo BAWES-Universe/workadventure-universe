@@ -1,0 +1,104 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { tick } from "svelte";
+import { readable } from "svelte/store";
+
+const open = vi.hoisted(() => ({ usage: vi.fn(), mind: vi.fn() }));
+vi.mock("../../../src/front/Chat/Bricks/OpenUsage", () => ({ openUsagePage: open.usage }));
+vi.mock("../../../src/front/Chat/Bricks/Templates/OpenBrick", () => ({ openBrickMind: open.mind }));
+vi.mock("../../../src/i18n/i18n-svelte", () => {
+    // Each words key says its own name and figures, so what the card asks for is what is read here
+    const words = (path: string): unknown =>
+        new Proxy((args?: object) => `${path}${args ? JSON.stringify(args) : ""} `, {
+            get: (_, key) => words(String(key)),
+        });
+    return { default: readable(words("LL")), locale: readable("en-US") };
+});
+
+import { readBotHeld } from "../../../src/front/Chat/Bots/BotHeld";
+import BotHeldCard from "../../../src/front/Chat/Components/Bots/BotHeldCard.svelte";
+
+const SENDER = "@bot_b1:matrix.example";
+const later = new Date(Date.now() + 3_600_000).toISOString();
+const field = (over: Record<string, unknown> = {}) => ({
+    v: 1,
+    kind: "watch",
+    resumesAt: later,
+    words: "Check my inbox",
+    reason: "share_full",
+    used: 18,
+    share: 18,
+    held: 0,
+    chatLeft: 26,
+    ...over,
+});
+const content = (over: Record<string, unknown> = {}) => ({
+    msgtype: "m.text",
+    body: "A check has to wait.",
+    "universe.held": field(over),
+});
+
+describe("the card for a check that waits for usage", () => {
+    let target: HTMLElement;
+    let card: { $destroy(): void } | undefined;
+
+    beforeEach(() => {
+        vi.clearAllMocks();
+        // Only the game's own Matrix server holds Bricks
+        vi.stubGlobal("window", Object.assign(window, { env: { MATRIX_DOMAIN: "matrix.example" } }));
+        target = document.createElement("div");
+        document.body.appendChild(target);
+    });
+    afterEach(() => {
+        card?.$destroy();
+        card = undefined;
+        target.remove();
+    });
+
+    const byId = (id: string) => target.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+    function show(over: Record<string, unknown> = {}) {
+        const held = readBotHeld(SENDER, content(over), "Email Brick");
+        if (!held) throw new Error("not read");
+        card = new BotHeldCard({ target, props: { held } });
+    }
+
+    it("is read only from a Brick's own message with a field it knows", () => {
+        expect(readBotHeld(SENDER, content(), "Email Brick")).toMatchObject({
+            botId: "b1",
+            kind: "watch",
+            figures: { reason: "share_full", used: 18, chatLeft: 26 },
+        });
+        expect(readBotHeld("@sara:matrix.example", content(), "Sara")).toBeUndefined();
+        expect(readBotHeld(SENDER, { ...content(), msgtype: "m.notice" }, "B")).toBeUndefined();
+        expect(readBotHeld(SENDER, content({ v: 2 }), "B")).toBeUndefined();
+        expect(readBotHeld(SENDER, content({ resumesAt: "soon" }), "B")).toBeUndefined();
+        // A figure that is missing is never read as 0: the card says only that it waits
+        expect(readBotHeld(SENDER, content({ share: undefined }), "B")?.figures).toBeUndefined();
+    });
+
+    it("says what waits, why and what chat still has, with the task only when asked", async () => {
+        show();
+        expect(target.textContent).toContain('waitingWatch{"brick":"Email Brick"}');
+        expect(target.textContent).toContain('whyShare{"used":18,"share":18}');
+        expect(byId("botHeldChat")?.textContent).toContain('chatStill{"count":26}');
+        expect(target.textContent).toContain("nextRun");
+        expect(target.textContent).not.toContain("Check my inbox");
+        byId("botHeldSee")?.click();
+        await tick();
+        expect(byId("botHeldTask")?.textContent).toBe("Check my inbox");
+    });
+
+    it("opens the Brick's AI and the Usage page from its buttons", () => {
+        show();
+        byId("botHeldKey")?.click();
+        expect(open.mind).toHaveBeenCalledWith("b1", "pick-model");
+        byId("botHeldUsage")?.click();
+        expect(open.usage).toHaveBeenCalled();
+    });
+
+    it("promises no chat when the replies are used up, and no time once it has passed", () => {
+        show({ reason: "window_full", chatLeft: 0, resumesAt: new Date(Date.now() - 1000).toISOString() });
+        expect(target.textContent).toContain("whyWindow");
+        expect(byId("botHeldChat")).toBeNull();
+        expect(target.textContent).not.toContain("nextRun");
+    });
+});
