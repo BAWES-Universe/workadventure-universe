@@ -515,8 +515,7 @@
                             {#each shownLines(item) as line, index (index)}
                                 <div class="rl">
                                     <span
-                                        >{line.label}{#if hasPayers(item)}
-                                            · {line.paidBy
+                                        >{line.label}{#if hasPayers(item)}&nbsp;· {line.paidBy
                                                 ? text.paidLine({ payer: line.paidBy })
                                                 : $LL.chat.brick.appCard.unknownPayer()}
                                             {#if line.status} · {line.status}{/if}
