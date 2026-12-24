@@ -4,7 +4,7 @@
     import { coWebsites } from "../Stores/CoWebsiteStore";
     import { ArtifactCoWebsite } from "../WebRtc/CoWebsite/ArtifactCoWebsite";
     import type { ArtifactChat } from "./ArtifactApi";
-    import { artifactBadge, artifactKindName } from "./artifactBadge";
+    import { artifactBadge } from "./artifactBadge";
     import type { ArtifactCard } from "./artifactCard";
     import { ARTIFACT_CHAT_CONTEXT, type ArtifactChatOf } from "./artifactChatContext";
     import { refreshLinkedArtifactCard } from "./artifactLinkCard";
@@ -14,7 +14,8 @@
     export let card: ArtifactCard;
     /** The name of the bot that sent the message, when the card itself does not say. */
     export let makerName: string | undefined = undefined;
-    /** A card for a pasted share link (game #1582): it names its maker instead of a version, and says when it is open. */
+    /** A card for a pasted share link (game #1582): it names its maker instead of a version, and says when it is open.
+        The second line never names the kind: the badge already says it (game #1494). */
     export let fromLink = false;
 
     const chatOf: ArtifactChatOf | undefined = hasContext(ARTIFACT_CHAT_CONTEXT)
@@ -31,15 +32,11 @@
     $: shownCard = tapped?.id === card.id ? tapped : card;
     $: isOpen = openWindow !== undefined && $shownVersion === shownCard.version;
     $: badge = artifactBadge(card.kind, $LL);
-    $: kindName = artifactKindName(card.kind, $LL);
     $: linkMaker = card.maker ?? makerName;
     $: sub =
         fromLink && linkMaker
-            ? (isOpen ? $LL.chat.artifacts.linkCardLineOpen : $LL.chat.artifacts.linkCardLine)({
-                  kind: kindName,
-                  maker: linkMaker,
-              })
-            : $LL.chat.artifacts.cardLine({ kind: kindName, version: shownCard.version });
+            ? (isOpen ? $LL.chat.artifacts.linkCardLineOpen : $LL.chat.artifacts.linkCardLine)({ maker: linkMaker })
+            : $LL.chat.artifacts.cardLine({ version: shownCard.version });
 
     async function open() {
         const chat: ArtifactChat | undefined = chatOf?.();
@@ -72,18 +69,20 @@
 </button>
 
 <style>
-    /* The same card as a link's preview, so it reads as part of the message; soft violet when it is the one that is open. */
+    /* The same frame as a link's preview and the Visit card (game #1494): a bordered card inside the message, so it
+       never reads as the message itself; soft violet when it is the one that is open. Its holder sets the width. */
     .artifact-card {
         display: flex;
         align-items: center;
-        gap: 12px;
+        gap: 10px;
         width: 100%;
         min-width: 230px;
         min-height: 56px;
         box-sizing: border-box;
-        padding: 8px;
-        border: 0;
-        border-radius: 8px;
+        margin: 0;
+        padding: 8px 10px 8px 8px;
+        border: 1px solid rgba(255, 255, 255, 0.1);
+        border-radius: 10px;
         background: rgba(255, 255, 255, 0.05);
         color: #fff;
         font: inherit;
