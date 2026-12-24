@@ -5,7 +5,10 @@ import type { ChatServerCall } from "../../src/pusher/services/ChatAccounts";
 /** A small stand-in for the chat server. The steps were also run against a real Synapse 1.140.0. */
 function chatServer(users: Record<string, Record<string, unknown>>) {
     const calls: { method: string; path: string; body?: unknown; token?: string }[] = [];
-    const rooms: Record<string, { members: string[]; events: Record<string, unknown>[]; openToAll?: boolean }> = {};
+    const rooms: Record<
+        string,
+        { members: string[]; events: Record<string, unknown>[]; openToAll?: boolean; runners?: string[] }
+    > = {};
     const joined = new Map<string, Set<string>>();
     const call: ChatServerCall = (method, path, body, token) => {
         calls.push({ method, path, body, token });
@@ -19,6 +22,8 @@ function chatServer(users: Record<string, Record<string, unknown>>) {
             );
             return found ? ok({ user_id: found[0] }) : no(404);
         }
+        if (url.endsWith("/devices")) return ok({ devices: [{ device_id: "OLD" }] });
+        if (url.endsWith("/delete_devices")) return ok({});
         if ((match = url.match(/admin\/v2\/users\/(.+)$/))) {
             const user = users[match[1]];
             if (!user) return no(404);
@@ -27,6 +32,15 @@ function chatServer(users: Record<string, Record<string, unknown>>) {
         }
         if (url.endsWith("/redact")) return ok({ redact_id: "r1" });
         if (url.includes("redact_status")) return ok({ status: "complete", failed_redactions: {} });
+        if (url === "_matrix/client/v3/login") {
+            return ok({ flows: [{ type: "m.login.sso", identity_providers: [{ id: "oidc" }] }] });
+        }
+        if ((match = url.match(/admin\/v1\/auth_providers\/oidc\/users\/(.+)$/))) {
+            const found = Object.entries(users).find(([, user]) =>
+                (user.external_ids as { external_id: string }[]).some((link) => link.external_id === match?.[1])
+            );
+            return found ? ok({ user_id: found[0] }) : no(404);
+        }
         if (url.endsWith("/login")) return ok({ access_token: `token of ${url.split("/").at(-2)}` });
         if (url.endsWith("account/whoami")) return ok({ user_id: "@admin:chat" });
         if (url.endsWith("joined_rooms")) return ok({ joined_rooms: [...(joined.get(token ?? "admin") ?? [])] });
@@ -40,6 +54,10 @@ function chatServer(users: Record<string, Record<string, unknown>>) {
             });
         }
         if ((match = url.match(/admin\/v1\/rooms\/([^/]+)\/members$/))) return ok({ members: rooms[match[1]].members });
+        if ((match = url.match(/admin\/v1\/rooms\/([^/]+)\/state$/))) {
+            const users = Object.fromEntries((rooms[match[1]].runners ?? []).map((runner) => [runner, 100]));
+            return ok({ state: [{ type: "m.room.power_levels", content: { users } }] });
+        }
         if ((match = url.match(/admin\/v1\/rooms\/([^/]+)\/messages$/))) return ok({ chunk: rooms[match[1]].events });
         if ((match = url.match(/v3\/join\/(.+)$/))) {
             const room = rooms[match[1]];
@@ -105,6 +123,47 @@ describe("the chat side of deleting an account", () => {
         );
     });
 
+    it("signs out their open chats before the account is unlocked for the last steps", async () => {
+        const { chat, calls } = chatServer({ "@sam:chat": me() });
+        await chat.remove(person, true);
+        const steps = calls.map((c) => (c.path.includes("delete_devices") ? c.body : JSON.stringify(c.body)));
+        const out = calls.findIndex((c) => c.path.includes("delete_devices"));
+        expect(calls[out].body).toEqual({ devices: ["OLD"] });
+        expect(out).toBeLessThan(steps.indexOf('{"locked":false}'));
+    });
+
+    it("leaves alone an account of another sign-in that still carries their address", async () => {
+        const { chat, calls } = chatServer({
+            "@old:chat": { ...me(), external_ids: [{ auth_provider: "oidc", external_id: "somebody-else" }] },
+        });
+        await chat.remove({ ...person, chatId: null }, true);
+        expect(calls.every((c) => c.method === "get")).toBe(true);
+    });
+
+    it("finds an account by its sign-in when it has no address and was never written down", async () => {
+        const { chat, did } = chatServer({
+            "@sam:chat": {
+                ...me(),
+                threepids: [],
+                external_ids: [{ auth_provider: "oidc", external_id: person.subject }],
+            },
+        });
+        await chat.remove({ ...person, chatId: null, email: null }, true);
+        expect(did("deactivate/@sam:chat")).toHaveLength(1);
+    });
+
+    it("closes their own account when the one written down is somebody else's, which is not touched", async () => {
+        const { chat, did } = chatServer({
+            "@sam:chat": me(),
+            "@kim:chat": { ...me(), external_ids: [], threepids: [{ medium: "email", address: "kim@corp.com" }] },
+        });
+        await chat.remove({ ...person, chatId: "@kim:chat" }, true);
+        expect(did("deactivate/").map((c) => decodeURIComponent(c.path))).toEqual([
+            expect.stringContaining("@sam:chat"),
+        ]);
+        expect(did("admin/v2/users/@kim:chat").every((c) => c.method === "get")).toBe(true);
+    });
+
     it("keeps messages when asked to", async () => {
         const { chat, did } = chatServer({ "@sam:chat": me() });
         await chat.remove(person, false);
@@ -112,13 +171,57 @@ describe("the chat side of deleting an account", () => {
         expect(did("deactivate")[0]?.body).toEqual({ erase: false });
     });
 
-    it("goes back into a room they left to take their name off it, invited by somebody still there", async () => {
+    const lines = [
+        {
+            event_id: "$invite",
+            type: "m.room.member",
+            state_key: "@sam:chat",
+            content: { membership: "invite", displayname: "Sam" },
+        },
+        {
+            event_id: "$join",
+            type: "m.room.member",
+            state_key: "@sam:chat",
+            content: { membership: "join", displayname: "Sam" },
+        },
+        {
+            event_id: "$kim",
+            type: "m.room.member",
+            state_key: "@kim:chat",
+            content: { membership: "join", displayname: "Kim" },
+        },
+        { event_id: "$leave", type: "m.room.member", state_key: "@sam:chat", content: { membership: "leave" } },
+    ];
+
+    it("has somebody who runs the room take their name off its lines, the invitation too, without coming back", async () => {
+        const { chat, did, rooms } = chatServer({ "@sam:chat": me() });
+        rooms["!left:chat"] = { members: ["@lee:chat", "@kim:chat"], runners: ["@kim:chat"], events: lines };
+        await chat.remove(person, false);
+        expect(
+            did("rooms/!left:chat/redact/").map((c) => [
+                decodeURIComponent(c.path).match(/redact\/(\$\w+)/)?.[1],
+                c.token,
+            ])
+        ).toEqual([
+            ["$invite", "token of @kim:chat"],
+            ["$join", "token of @kim:chat"],
+        ]);
+        expect(did("/invite")).toEqual([]);
+        // The other person's token is given up straight away
+        expect(did("logout").map((c) => c.token)).toContain("token of @kim:chat");
+    });
+
+    it("goes back into a room nobody runs to take their name off it, invited by somebody still there", async () => {
         const { chat, did, rooms } = chatServer({ "@sam:chat": me() });
         rooms["!left:chat"] = {
             members: ["@kim:chat"],
             events: [
-                { event_id: "$join", type: "m.room.member", content: { membership: "join", displayname: "Sam" } },
-                { event_id: "$leave", type: "m.room.member", content: { membership: "leave" } },
+                {
+                    event_id: "$join",
+                    type: "m.room.member",
+                    state_key: "@sam:chat",
+                    content: { membership: "join", displayname: "Sam" },
+                },
             ],
         };
         await chat.remove(person, false);
@@ -157,6 +260,22 @@ describe("the chat part of Download my data", () => {
         ]);
         const asked = calls.find((c) => c.path.includes("/messages"))?.path ?? "";
         expect(decodeURIComponent(asked)).toContain('"senders":["@sam:chat"]');
+    });
+
+    it("leaves out the words of the message they answered", async () => {
+        const { chat, rooms } = chatServer({ "@sam:chat": me() });
+        const answer = { "m.relates_to": { "m.in_reply_to": { event_id: "$k" } } };
+        rooms["!a:chat"] = {
+            members: ["@kim:chat"],
+            events: [
+                { type: "m.room.message", content: { body: "> <@kim:chat> hers\n> more\n\nmine", ...answer } },
+                { type: "m.room.message", content: { body: "> a quote of mine" } },
+            ],
+        };
+        expect((await chat.messages(person)).chats[0].messages.map((m) => m.text)).toEqual([
+            "mine",
+            "> a quote of mine",
+        ]);
     });
 
     it("stops after so many rooms and says where to go on", async () => {

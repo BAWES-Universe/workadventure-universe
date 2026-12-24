@@ -4,8 +4,8 @@
  * close it on the chat server. Orbit asks, the game server does it, because the chat server's admin sign-in lives here.
  *
  * "Erase" takes what they sent, in every room, with its files. "Keep" leaves what they sent and takes their name and
- * picture. Both take their name off the lines that say they joined, also in rooms they had left, close the account, and
- * cut the link to their sign-in, so signing in later starts a new, empty chat account.
+ * picture. Both take their name off the lines that say they were invited or joined, also in rooms they had left, close the account,
+ * and cut the link to their sign-in, so signing in later starts a new, empty chat account.
  *
  * Every step can be run again: a run that stops half way is finished by the next one.
  */
@@ -44,13 +44,14 @@ interface Room {
 interface ChatEvent {
     event_id: string;
     type: string;
+    state_key?: string;
     content: {
         membership?: string;
         displayname?: string;
         avatar_url?: string;
         body?: unknown;
         url?: unknown;
-        "m.relates_to"?: { key?: unknown };
+        "m.relates_to"?: { key?: unknown; "m.in_reply_to"?: unknown };
     };
     unsigned?: { redacted_because?: unknown };
 }
@@ -104,7 +105,7 @@ const sameEmail = (a: unknown, b: string | null | undefined): boolean =>
 function sentMessage(event: {
     type: string;
     origin_server_ts?: number;
-    content: { body?: unknown; url?: unknown; "m.relates_to"?: { key?: unknown } };
+    content: { body?: unknown; url?: unknown; "m.relates_to"?: { key?: unknown; "m.in_reply_to"?: unknown } };
 }): SentMessage {
     const at = new Date(event.origin_server_ts ?? 0).toISOString();
     if (event.type === "m.room.encrypted") return { at, kind: "encrypted" };
@@ -112,7 +113,9 @@ function sentMessage(event: {
         const key = event.content["m.relates_to"]?.key;
         return { at, kind: "reaction", text: typeof key === "string" ? key : "" };
     }
-    const text = typeof event.content.body === "string" ? event.content.body : "";
+    const body = typeof event.content.body === "string" ? event.content.body : "";
+    // Some chat apps put the message being answered, in somebody else's words, on top of the answer
+    const text = event.content["m.relates_to"]?.["m.in_reply_to"] ? body.replace(/^> <@.*\n(?:>.*\n)*\n?/, "") : body;
     const url = event.content.url;
     const link = typeof url === "string" && url.startsWith("https://") ? { link: url } : {};
     return { at, kind: event.type === "m.sticker" ? "sticker" : "message", text, ...link };
@@ -231,8 +234,11 @@ export class ChatAccounts {
             if (found.status === 200 && typeof userId === "string") ids.add(userId);
             else if (found.status !== 404) throw new Error(`Looking up the address answered ${found.status}`);
         }
+        // Also by the sign-in itself: an account can have neither an address nor been written down for them
+        for (const id of await this.signedInWith(person)) ids.add(id);
 
         const accounts: Account[] = [];
+        let refused = false;
         for (const id of ids) {
             const answer = await this.call("get", `_synapse/admin/v2/users/${encode(id)}`);
             if (answer.status === 404) continue;
@@ -242,10 +248,13 @@ export class ChatAccounts {
             if (person.createdBefore && Number(user.creation_ts) * 1000 > person.createdBefore) continue;
             const externalIds = list(user.external_ids) as Account["externalIds"];
             const threepids = list(user.threepids).map(record);
+            // An account tied to a sign-in is that sign-in's, also when it still carries an address that is now somebody else's
             const theirs =
-                externalIds.some(
-                    (link) => link.external_id === person.subject || sameEmail(link.external_id, person.email)
-                ) || threepids.some((threepid) => sameEmail(threepid.address, person.email));
+                externalIds.length > 0
+                    ? externalIds.some(
+                          (link) => link.external_id === person.subject || sameEmail(link.external_id, person.email)
+                      )
+                    : threepids.some((threepid) => sameEmail(threepid.address, person.email));
             const deactivated = user.deactivated === true || user.deactivated === 1;
             if (theirs) {
                 // Never the server's own admin or a Brick's account
@@ -253,10 +262,32 @@ export class ChatAccounts {
                 accounts.push({ name: id, deactivated, externalIds });
             } else if (id === recorded && !(deactivated && externalIds.length === 0 && threepids.length === 0)) {
                 // (A closed account with no links left is one an earlier run finished)
-                throw new NotTheirChatAccount();
+                refused = true;
             }
         }
+        // What was written down is somebody else's: never touched, and only a reason to stop when nothing is shown to be theirs
+        if (refused && accounts.length === 0) throw new NotTheirChatAccount();
         return accounts;
+    }
+
+    /** The accounts the chat server ties to this sign-in, whichever sign-in service it came through. */
+    private async signedInWith(person: ChatPerson): Promise<string[]> {
+        const flows = list((await this.expect("get", "_matrix/client/v3/login")).flows).map(record);
+        const services = flows.flatMap((flow) => list(flow.identity_providers).map((service) => record(service).id));
+        const found: string[] = [];
+        for (const service of services) {
+            for (const subject of [person.subject, person.email]) {
+                if (typeof service !== "string" || !subject) continue;
+                const answer = await this.call(
+                    "get",
+                    `_synapse/admin/v1/auth_providers/${encode(service)}/users/${encode(subject)}`
+                );
+                const userId = record(answer.data).user_id;
+                if (answer.status === 200 && typeof userId === "string") found.push(userId);
+                else if (answer.status !== 404) throw new Error(`Looking up the sign-in answered ${answer.status}`);
+            }
+        }
+        return found;
     }
 
     private async expect(
@@ -280,6 +311,12 @@ export class ChatAccounts {
     private async close(userId: string, erase: boolean): Promise<void> {
         await this.setLocked(userId, true);
         const failed = erase ? await this.redactEverything(userId) : 0;
+
+        // Unlocking would wake their open chats, and what those send now would stay: they are signed out first
+        const devices = await this.expect("get", `_synapse/admin/v2/users/${encode(userId)}/devices`);
+        await this.expect("post", `_synapse/admin/v2/users/${encode(userId)}/delete_devices`, {
+            devices: list(devices.devices).map((device) => record(device).device_id),
+        });
 
         // A locked account cannot act, and the last steps are taken as the account itself
         await this.setLocked(userId, false);
@@ -358,8 +395,10 @@ export class ChatAccounts {
     }
 
     /**
-     * What "redact everything" leaves: their name and picture on join lines, and (for "erase") reactions and stickers.
-     * Only they, or somebody running the room, can take those back, so in a room they left they go back in for a moment.
+     * What "redact everything" leaves: their name and picture on join lines and on the invitations others sent them, and (for
+     * "erase") reactions and stickers. What they cannot take back themselves (somebody else's invitation, a room they left or
+     * were put out of, one where they may only read) somebody running the room does, so nobody sees them come and go. Only in a
+     * room nobody runs do they go back in for a moment.
      */
     private async sweep(userId: string, token: string, erase: boolean, pictures: Set<string>): Promise<void> {
         const own = await this.expect("get", "_matrix/client/v3/joined_rooms", undefined, token);
@@ -367,30 +406,75 @@ export class ChatAccounts {
         let unreachable = 0;
 
         for (const room of await this.rooms()) {
-            const events = await this.leftovers(room.id, userId, erase, pictures);
-            if (events.length === 0) continue;
-            if (stillIn.has(room.id)) {
-                await this.redact(room.id, events, token);
-                continue;
-            }
+            let events = await this.leftovers(room.id, userId, erase, pictures);
+            if (events.length > 0 && stillIn.has(room.id)) events = await this.redact(room.id, events, token);
             // Nobody left to see it
-            if (room.localMembers === 0) continue;
+            if (events.length === 0 || (room.localMembers === 0 && !stillIn.has(room.id))) continue;
 
-            if (!(await this.comeBack(room.id, userId, token))) {
-                unreachable += 1;
-                continue;
+            events = await this.redactAsRunner(room.id, userId, events);
+            if (events.length > 0 && !stillIn.has(room.id) && (await this.comeBack(room.id, userId, token))) {
+                try {
+                    events = await this.redact(room.id, events, token);
+                } finally {
+                    await this.call("post", `_matrix/client/v3/rooms/${encode(room.id)}/leave`, {}, token);
+                }
             }
-            const path = encode(room.id);
-            try {
-                await this.redact(room.id, events, token);
-            } finally {
-                await this.call("post", `_matrix/client/v3/rooms/${path}/leave`, {}, token);
-            }
+            if (events.length > 0) unreachable += 1;
         }
         if (unreachable > 0) {
             console.warn(
-                `Closing a chat account: ${unreachable} room(s) they had left could not be entered to clean up`
+                `Closing a chat account: their name could not be taken off some lines in ${unreachable} room(s)`
             );
+        }
+    }
+
+    /** Takes lines back as somebody who runs the room: the server's own admin first. Gives back what is left. */
+    private async redactAsRunner(roomId: string, userId: string, events: ChatEvent[]): Promise<ChatEvent[]> {
+        const path = `_synapse/admin/v1/rooms/${encode(roomId)}`;
+        const state = list((await this.expect("get", `${path}/state`)).state).map(record);
+        const powers = record(state.find((event) => event.type === "m.room.power_levels")?.content);
+        const creator = state.find((event) => event.type === "m.room.create")?.sender;
+        const users = record(powers.users);
+        const level = (value: unknown, otherwise: number) => (typeof value === "number" ? value : otherwise);
+        const needed = Math.max(
+            level(powers.redact, 50),
+            level(record(powers.events)["m.room.redaction"], level(powers.events_default, 0))
+        );
+        const power = (member: string) =>
+            // In the newest rooms whoever made the room is not listed, and can do everything
+            level(users[member], member === creator ? 100 : level(powers.users_default, 0));
+
+        const admin = await this.adminId();
+        const runners = list((await this.expect("get", `${path}/members`)).members)
+            .map(String)
+            .filter((member) => member !== userId && member.endsWith(`:${this.domain}`) && power(member) >= needed)
+            .sort((a, b) => Number(b === admin) - Number(a === admin) || power(b) - power(a))
+            .slice(0, 5);
+        let left = events;
+        for (const runner of runners) {
+            const asked = left;
+            left = await this.as(runner, admin, asked, (token) => this.redact(roomId, asked, token));
+            if (left.length === 0) break;
+        }
+        return left;
+    }
+
+    private async adminId(): Promise<string> {
+        return String((await this.expect("get", "_matrix/client/v3/account/whoami")).user_id);
+    }
+
+    /** Does one thing with a short sign-in as this member, given up straight away. */
+    private async as<T>(member: string, admin: string, refused: T, act: (token?: string) => Promise<T>): Promise<T> {
+        if (member === admin) return act();
+        const login = await this.call("post", `_synapse/admin/v1/users/${encode(member)}/login`, {
+            valid_until_ms: this.options.now() + 5 * 60_000,
+        });
+        if (login.status !== 200) return refused;
+        const token = String(record(login.data).access_token);
+        try {
+            return await act(token);
+        } finally {
+            await this.call("post", "_matrix/client/v3/logout", {}, token);
         }
     }
 
@@ -400,33 +484,30 @@ export class ChatAccounts {
         const join = async () => (await this.call("post", `_matrix/client/v3/join/${path}`, {}, token)).status === 200;
         if (await join()) return true;
 
+        // Put out for good: nobody can invite them
+        const state = list((await this.expect("get", `_synapse/admin/v1/rooms/${path}/state`)).state).map(record);
+        const mine = state.find((event) => event.type === "m.room.member" && event.state_key === userId);
+        if (record(mine?.content).membership === "ban") return false;
+
         const answer = await this.expect("get", `_synapse/admin/v1/rooms/${path}/members`);
-        const admin = String((await this.expect("get", "_matrix/client/v3/account/whoami")).user_id);
+        const admin = await this.adminId();
         const members = list(answer.members)
             .map(String)
             .filter((member) => member !== userId && member.endsWith(`:${this.domain}`))
             // The server's own admin first: nobody else is acted for
-            .sort((a, b) => Number(b === admin) - Number(a === admin));
+            .sort((a, b) => Number(b === admin) - Number(a === admin))
+            .slice(0, 5);
         for (const member of members) {
-            let theirs: string | undefined;
-            if (member !== admin) {
-                const login = await this.call("post", `_synapse/admin/v1/users/${encode(member)}/login`, {
-                    valid_until_ms: this.options.now() + 5 * 60_000,
-                });
-                if (login.status !== 200) continue;
-                theirs = String(record(login.data).access_token);
-            }
-            try {
-                const invited = await this.call(
+            const invited = await this.as(member, admin, false, async (theirs) => {
+                const answered = await this.call(
                     "post",
                     `_matrix/client/v3/rooms/${path}/invite`,
                     { user_id: userId },
                     theirs
                 );
-                if (invited.status === 200) return join();
-            } finally {
-                if (theirs) await this.call("post", "_matrix/client/v3/logout", {}, theirs);
-            }
+                return answered.status === 200;
+            });
+            if (invited) return join();
         }
         return false;
     }
@@ -437,12 +518,22 @@ export class ChatAccounts {
         erase: boolean,
         pictures: Set<string>
     ): Promise<ChatEvent[]> {
-        const filter = encode(
-            JSON.stringify({
-                senders: [userId],
-                types: erase ? ["m.room.member", "m.reaction", "m.sticker"] : ["m.room.member"],
-            })
-        );
+        // The invitations others sent them carry their name and picture too, so member lines are looked at whoever wrote them
+        const members = await this.linesOf(roomId, { types: ["m.room.member"] });
+        const found: ChatEvent[] = [];
+        for (const event of members) {
+            if (event.state_key !== userId) continue;
+            if (event.content.avatar_url) pictures.add(event.content.avatar_url);
+            if (event.unsigned?.redacted_because) continue;
+            if (event.content.displayname || event.content.avatar_url) found.push(event);
+        }
+        if (!erase) return found;
+        const sent = await this.linesOf(roomId, { senders: [userId], types: ["m.reaction", "m.sticker"] });
+        return [...found, ...sent.filter((event) => !event.unsigned?.redacted_because)];
+    }
+
+    private async linesOf(roomId: string, only: { senders?: string[]; types: string[] }): Promise<ChatEvent[]> {
+        const filter = encode(JSON.stringify(only));
         const found: ChatEvent[] = [];
         let from: string | undefined;
         for (;;) {
@@ -452,30 +543,33 @@ export class ChatAccounts {
                     (from ? `&from=${encode(from)}` : "")
             );
             const chunk = list(page.chunk) as ChatEvent[];
-            for (const event of chunk) {
-                const member = event.type === "m.room.member";
-                if (member && event.content.avatar_url) pictures.add(event.content.avatar_url);
-                if (event.unsigned?.redacted_because) continue;
-                if (member && !(event.content.displayname || event.content.avatar_url)) continue;
-                found.push(event);
-            }
+            found.push(...chunk);
             if (chunk.length === 0 || typeof page.end !== "string" || page.end === from) return found;
             from = page.end;
         }
     }
 
-    private async redact(roomId: string, events: ChatEvent[], token?: string): Promise<void> {
+    /** Gives back the ones that this account may not take back. */
+    private async redact(roomId: string, events: ChatEvent[], token?: string): Promise<ChatEvent[]> {
+        const refused: ChatEvent[] = [];
         for (const event of events) {
             this.transaction += 1;
-            await this.expect(
-                "put",
-                `_matrix/client/v3/rooms/${encode(roomId)}/redact/${encode(
-                    event.event_id
-                )}/leaving-${this.options.now()}-${this.transaction}`,
-                {},
-                token
-            );
+            const path = `_matrix/client/v3/rooms/${encode(roomId)}/redact/${encode(
+                event.event_id
+            )}/leaving-${this.options.now()}-${this.transaction}`;
+            let answer = await this.call("put", path, {}, token);
+            // Somebody running the room is held to the chat server's pace like anyone
+            for (let tries = 0; answer.status === 429 && tries < 5; tries++) {
+                const wait = Number(record(answer.data).retry_after_ms) || 5000;
+                await new Promise<void>((resolve) => {
+                    setTimeout(resolve, Math.min(wait, 30_000));
+                });
+                answer = await this.call("put", path, {}, token);
+            }
+            if (answer.status === 403) refused.push(event);
+            else if (answer.status !== 200) throw new Error(`The chat server answered ${answer.status} to put redact`);
         }
+        return refused;
     }
 
     /** "Erase": every file they uploaded. "Keep": only their pictures. */
