@@ -6,11 +6,11 @@ API_URL="${BOT_API_URL:-http://bot-server.workadventure.localhost}"
 # The token only travels encrypted, or to this machine. The whole host is matched, so a lookalike name or a
 # "user@host" address does not pass as this machine.
 LOCAL_FLAGS=()
-if [[ "$API_URL" =~ ^http://(([A-Za-z0-9-]+\.)*localhost|127\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}|\[::1\])(:[0-9]+)?(/.*)?$ ]]; then
+if [[ "$API_URL" =~ ^http://(([A-Za-z0-9-]+\.)*localhost|127\.0\.0\.1|\[::1\])(:[0-9]+)?(/.*)?$ ]]; then
     # A proxy would carry a plain request off this machine
     LOCAL_FLAGS=(--noproxy '*')
-    # curl before 7.85 asks DNS for a *.localhost name, so send it to loopback ourselves (same port and Host)
-    if [[ "${BASH_REMATCH[1]}" == *.localhost ]]; then LOCAL_FLAGS+=(--connect-to '::127.0.0.1:'); fi
+    # A name can be looked up elsewhere (curl before 7.85 asks DNS), so connect it to loopback ourselves
+    if [[ "${BASH_REMATCH[1]}" == *localhost ]]; then LOCAL_FLAGS+=(--connect-to '::127.0.0.1:'); fi
 elif [[ ! "$API_URL" =~ ^https:// ]]; then
     echo "❌ BOT_API_URL must start with https:// unless it is this machine (localhost)"
     exit 1
