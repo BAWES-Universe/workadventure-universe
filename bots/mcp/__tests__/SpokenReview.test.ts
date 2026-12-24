@@ -105,10 +105,23 @@ describe('never mind, and thanks, are no yes', () => {
         expect(parseSpokenAnswer(words, false, forget)).toBe('yes');
     });
 
-    it('a weak yes does not delete or remove', () => {
-        expect(parseSpokenAnswer('ok delete it', false, askVerbs('X_DELETE_FILE'))).not.toBe('yes');
-        expect(parseSpokenAnswer('sure, remove it', false, askVerbs('X_REMOVE_FILE'))).not.toBe('yes');
-        expect(parseSpokenAnswer('yes, delete it', false, askVerbs('X_DELETE_FILE'))).toBe('yes');
+    it.each(['ok, delete it', 'sure, delete it', 'go ahead and delete it', 'okay go ahead delete it', 'sure, remove it', 'yes, delete it'])('"%s" is a yes to a delete question', (words) => {
+        expect(parseSpokenAnswer(words, false, askVerbs('X_DELETE_FILE'))).toBe('yes');
+    });
+
+    it.each([
+        ['ok cancel it', 'X_CANCEL_ORDER'],
+        ['sure, stop it', 'X_STOP_SERVER'],
+        ['go ahead and forget it', 'forget'],
+        ['go ahead and', 'X_DELETE_FILE'],
+        ['and delete it', 'X_DELETE_FILE'],
+        ['delete it', 'X_DELETE_FILE'],
+    ])('"%s" is no yes: calling off needs a plain "yes"', (words, tool) => {
+        expect(parseSpokenAnswer(words, false, askVerbs(tool))).not.toBe('yes');
+    });
+
+    it.each(['yes, send the email', "yes that's fine", 'yes, send the message'])('"%s" is a yes to a send', (words) => {
+        expect(parseSpokenAnswer(words, true, askVerbs('GMAIL_SEND_EMAIL'))).toBe('yes');
     });
 
     it.each(['ok thanks', 'okay thank you', 'Okay, thanks.', 'طيب شكرا', 'تمام شكرا', 'اوكي شكرا'])('"%s" is asked again', (words) => {
@@ -247,8 +260,8 @@ describe('a look-up gets the same checks', () => {
     const looks = (name: string) => gate('tools', name, { heading: 'looksUp' });
 
     it.each<Case>([
-        ['run_query', { query: 'SELECT 1' }],
-        ['execute_sql', { sql: 'SELECT 1' }],
+        ['run_query', { query: 'UPDATE users SET admin = true' }],
+        ['execute_sql', { sql: 'SELECT 1; DELETE FROM users' }],
         ['postgres_query', { query: 'UPDATE users SET admin = true' }],
         ['search_database', { statement: 'INSERT INTO t VALUES (1)' }],
         ['get_data', { query: 'DROP TABLE users' }],
@@ -274,6 +287,8 @@ describe('a look-up gets the same checks', () => {
         ['GITHUB_LIST_WORKFLOW_RUNS_FOR_A_REPOSITORY', {}],
         ['GITHUB_ISSUE_COMMENTS', {}],
         ['current_weather', {}],
+        ['run_query', { query: 'SELECT 1' }],
+        ['execute_sql', { sql: 'SELECT 1' }],
         ['get_url', { url: 'https://x.co', method: 'GET' }],
     ])('%s %o runs', async (name, args) => {
         expect(await looks(name).decide(call(name, args))).toMatchObject({ kind: 'run' });

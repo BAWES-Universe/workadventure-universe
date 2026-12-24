@@ -276,15 +276,52 @@ const actsByWords = (words: readonly string[]): boolean => {
     );
 };
 
+/** Things that are looked at ("CALL_TRANSCRIPT", "SHIPPING_RATES", "WORKFLOW_RUNS"), last in a name; "TRACK_ORDER" starts with one. */
+const LOOKED_AT = set('TRACK TRACKING TRANSCRIPT TRANSCRIPTS REPORT REPORTS STATS STATISTICS RATES NOTES PDF PHOTO PHOTOS RUNS METRICS ETA');
+/** Verbs that do something, beside ACT_VERBS and PLAIN_VERBS: with one of them, a name is not only of a thing looked at. */
+const ALSO_DOES = set(
+    'APPROVE ACCEPT REJECT DECLINE SIGN DEACTIVATE ACTIVATE DISABLE ENABLE KILL FLUSH DISCARD UNPUBLISH OVERWRITE MERGE ROLLBACK REVERT LAUNCH PROVISION BOOT SPAWN ' +
+        'LOCK UNLOCK ARM DISARM PING FOLLOW UNFOLLOW LIKE VOTE APPLY JOIN LEAVE ENROLL ASSIGN UNASSIGN FULFILL STOP START GENERATE SUBMIT RESOLVE CLOSE OPEN CHANGE TURN PAUSE PLAY RESUME SKIP ' +
+        'TRIGGER RUN EXECUTE EXEC INVOKE EVAL'
+);
+
+/** "PLACE_DETAILS" and "PLACE_PHOTO" are about a place: nothing is placed. */
+const placeless = (words: readonly string[]) => words.map((word, at) => (word === 'PLACE' && /^(DETAILS?|PHOTOS?|INFO)$/.test(words[at + 1] ?? '') ? 'PLACES' : word));
+
+/** Words of sending that in such a name say what is looked at ("CALL_TRANSCRIPT", "RELEASE_NOTES"), before a thing made of words or numbers. */
+const SENT_THINGS = set('CALL CALLS RELEASE RELEASES REVIEW REVIEWS MEMBER MEMBERS COMMENT COMMENTS DEPLOYMENT DEPLOYMENTS');
+const WORDS_OR_NUMBERS = set('TRANSCRIPT TRANSCRIPTS REPORT REPORTS STATS STATISTICS NOTES METRICS RATES');
+
+/** Whether a name is of something looked at, with no verb of doing, sending or deleting in it. */
+function looksAt(words: readonly string[]): boolean {
+    const last = words[words.length - 1] ?? '';
+    const tracks = words.indexOf('TRACK');
+    if (!LOOKED_AT.has(last) && !(tracks === 0 || tracks === 1)) return false;
+    // "ORDER_PHOTOS" buys prints
+    if (words.includes('ORDER') && /^PHOTOS?$/.test(last)) return false;
+    if (deletesByWords(words)) return false;
+    return !words.some(
+        (word) =>
+            ACT_VERBS.has(word) ||
+            PLAIN_VERBS.has(word) ||
+            ALSO_DOES.has(word) ||
+            REACHES.has(word) ||
+            word === 'SMS' ||
+            word === 'DM' ||
+            word === 'DIAL' ||
+            ((SENDING.has(word) || SENDING_INSIDE.test(word)) && !(SENT_THINGS.has(word) && WORDS_OR_NUMBERS.has(last)))
+    );
+}
+
 function namesAnAct(text: string): boolean {
-    const words = wordsOf(text);
+    const words = placeless(wordsOf(text));
     if (!words.length) return false;
     const read = words.findIndex((word) => READS.has(word) || READS_AT_THE_START.test(word));
     if (read >= 0) {
         // Acting before the reading, or "and" then an act ("FIND_AND_DELETE")
         return has(words.slice(0, read), ACT_VERBS) || words.some((word, at) => ['AND', 'THEN', 'OR'].includes(word) && ACT_VERBS.has(words[at + 1] ?? ''));
     }
-    if (ABOUT.has(words[words.length - 1]) && !ACT_VERBS.has(words[0])) return false;
+    if (looksAt(words) || (ABOUT.has(words[words.length - 1]) && !ACT_VERBS.has(words[0]))) return false;
     return actsByWords(words);
 }
 
@@ -445,21 +482,57 @@ export function alwaysSaidBack(name: string, args?: unknown, title = ''): boolea
 
 /*
  * The guard the other way round: word lists of what sends, spends or deletes will always miss something. So a spoken request runs
- * with no question only when it is known to be plain: a plain verb of making or changing (or of looking up, for a look-up), no
- * word and no input that says more, and no tool that runs whatever it is given. Anything else is asked about.
+ * with no question only when it is known to be plain: a verb of making or changing on a thing that can really be undone (both
+ * from the short lists here), with no word and no input that says more. Anything else is asked about: a miss costs one question.
  */
 
-/** Verbs that plainly make or change something a person can see and change back. */
+/** Verbs that make or change something a person can see and change back. */
 const PLAIN_VERBS = set(
     'CREATE ADD APPEND UPDATE EDIT SET RENAME LABEL MARK MOVE COMPLETE DRAFT SAVE PIN UNPIN STAR UNSTAR ARCHIVE UNARCHIVE INSERT MAKE PATCH MODIFY ' +
         'UPSERT TAG UNTAG DUPLICATE COPY SNOOZE REORDER SORT BOOKMARK LOG REOPEN UNCOMPLETE UPLOAD'
 );
+/** What can really be undone. The verb must act on one of these and on nothing else. */
+const THINGS = set(
+    'EVENT EVENTS TASK TASKS SUBTASK SUBTASKS TASKLIST TODO TODOS NOTE NOTES MEMO MEMOS DRAFT DRAFTS REMINDER REMINDERS TAG TAGS LABEL LABELS ' +
+        'DOCUMENT DOCUMENTS DOC DOCS PAGE PAGES BLOCK BLOCKS PARAGRAPH ROW ROWS CELL CELLS RANGE COLUMN COLUMNS SHEET SHEETS SPREADSHEET SPREADSHEETS WORKSHEET ' +
+        'FILE FILES FOLDER FOLDERS LIST LISTS CHECKLIST CARD CARDS PLAYLIST PLAYLISTS TRACK TRACKS SONG SONGS ALBUM ALBUMS BOOKMARK BOOKMARKS ' +
+        'CONTACT CONTACTS RECORD RECORDS ENTRY ENTRIES ITEM ITEMS ISSUE ISSUES PROJECT PROJECTS BOARD BOARDS SECTION SECTIONS TIMER'
+);
+/** Words that may stand between the verb and the thing, saying which one. */
+const WHICH_ONE = set('A AN THE NEW MY OWN EXISTING ALL BATCH BULK MULTIPLE SINGLE EMPTY ONE OR AND NOTION GOOGLE CALENDAR DRIVE TRELLO EMAIL MAIL REPLY QUICK TIME');
+/** Words that may follow the thing and name a part of it. */
+const PARTS_OF = set('TEXT MARKDOWN CONTENT CONTENTS CHILDREN TITLE NAME DESCRIPTION DUE DATE PRIORITY STATUS COLOR PROPERTIES PROPERTY METADATA DETAILS BODY VALUE VALUES DATABASE ID V2 ACTION');
+const PREPOSITIONS = set('TO IN INTO FOR FROM ON AT OF WITH BY AS UNDER');
+/** Places where others see what is put there ("add a file to a channel"). */
+const SEEN_BY_OTHERS = set('CHANNEL CHANNELS FEED SITE WEBSITE BLOG STORE TEAM GROUP ORGANIZATION FORM CAMPAIGN AUDIENCE PUBLIC');
+/** Apps where what is made is public, moves money, posts a parcel, reaches a company's customers or runs its servers. */
+const NEVER_PLAIN_APPS = set(
+    'WORDPRESS WEBFLOW SHOPIFY WIX SQUARESPACE GHOST CONTENTFUL SANITY WOOCOMMERCE MAILCHIMP KLAVIYO CONVERTKIT SENDGRID BREVO MAILERLITE CUSTOMERIO ACTIVECAMPAIGN ' +
+        'SHIPPO SHIPSTATION EASYPOST SHIPENGINE SENDCLOUD SHIPPING STRIPE PAYPAL SQUARE RAZORPAY ADYEN BREX RAMP WISE COINBASE PLAID TWILIO DOCUSIGN PANDADOC ' +
+        'ZENDESK FRESHDESK HELPSCOUT INTERCOM AWS GCP AZURE VERCEL NETLIFY CLOUDFLARE DIGITALOCEAN HEROKU RAILWAY SUPABASE GODADDY NAMECHEAP DNS ADMIN KUBERNETES'
+);
+/** Apps where others read what is there: only what the person keeps for themselves. */
+const CHAT_APPS = set('SLACK SLACKBOT DISCORD DISCORDBOT TELEGRAM WHATSAPP TEAMS MSTEAMS GOOGLECHAT');
+const KEPT_IN_CHAT = set('REMINDER REMINDERS DRAFT DRAFTS');
+/** On a code host, what is written is read by others; only its labels are plain. */
+const CODE_APPS = set('GITHUB GITLAB BITBUCKET');
+/** "Label" is also what goes on a parcel, which is bought: plain only where it is a tag. */
+const TAGS_THINGS = set('GMAIL OUTLOOK MAIL EMAIL MESSAGE THREAD TODOIST TRELLO LINEAR JIRA GITHUB GITLAB ASANA CLICKUP NOTION KEEP GOOGLEKEEP ISSUE TASK CARD');
+/** Mail that is only tidied: read, starred, filed. */
+const MAIL_APPS = set('GMAIL OUTLOOK MAIL');
+const MAIL_THINGS = set('EMAIL EMAILS MESSAGE MESSAGES THREAD THREADS CONVERSATION CONVERSATIONS MAIL');
+const TIDY_VERBS = set('MARK STAR UNSTAR ARCHIVE UNARCHIVE LABEL MODIFY MOVE PIN UNPIN SNOOZE ADD');
+const MARKED_AS = set('AS READ UNREAD DONE COMPLETE COMPLETED IMPORTANT UNIMPORTANT');
+/** Apps that are nothing but documents or the person's calendar: a verb with no thing named acts on one of those. */
+const ONLY_DOCUMENTS = set('GOOGLESHEETS GOOGLEDOCS GOOGLESLIDES EXCEL');
 /** Verbs that are plain only with what they act on: a task is closed, music is paused, a light is turned on. */
 const PLAIN_WITH: ReadonlyArray<readonly [ReadonlySet<string>, ReadonlySet<string>]> = [
     [set('CLOSE'), set('TASK TASKS')],
-    [set('PLAY PAUSE RESUME SKIP START STOP'), set('PLAYBACK PLAYER TIMER TRACK TRACKS MUSIC SONG SONGS VOLUME NEXT PREVIOUS')],
+    [set('PLAY PAUSE RESUME SKIP START STOP'), set('PLAYBACK PLAYER TIMER TRACK TRACKS MUSIC SONG SONGS VOLUME')],
+    [set('SKIP'), set('NEXT PREVIOUS')],
     [set('SEEK TOGGLE'), set('PLAYBACK SHUFFLE REPEAT POSITION')],
-    [set('TURN TOGGLE DIM'), set('LIGHT LIGHTS')],
+    [set('TURN TOGGLE DIM SET'), set('LIGHT LIGHTS LAMP TV FAN SPEAKER AC THERMOSTAT')],
+    [set('SET CHANGE ADJUST'), set('VOLUME BRIGHTNESS TEMPERATURE THERMOSTAT')],
     [set('FORMAT'), set('CELL CELLS TEXT PARAGRAPH RANGE')],
 ];
 /** Tools that run whatever they are given. */
@@ -511,8 +584,6 @@ function lightSwitch(name: string, args: unknown): boolean {
     );
 }
 
-/** Verbs that are never also the name of a thing: they may stand anywhere in a name ("onedrive_drive_item_create_folder"). */
-const PLAIN_ANYWHERE = set('CREATE ADD APPEND UPDATE EDIT RENAME INSERT UPSERT DUPLICATE');
 /** A plain verb run together with a plain thing ("createcontact", "addnote"). Only these things: "createorder" is not one. */
 const RUN_TOGETHER_PLAIN =
     /^(CREATE|ADD|APPEND|UPDATE|EDIT|RENAME|INSERT|UPSERT|SAVE)(?:NEW|A|AN)?((?:CONTACT|NOTE|TASK|TODO|EVENT|PAGE|FILE|FOLDER|RECORD|ITEM|CARD|ISSUE|TICKET|ROW|ENTRY|REMINDER|DOCUMENT|DOC|LIST|PLAYLIST|LABEL|TAG|PROJECT|BOARD|COLUMN|CELL|SHEET|SPREADSHEET|LEAD|DEAL|BOOKMARK|DRAFT|MEMO)S?)$/;
@@ -522,17 +593,65 @@ const apart = (name: string) =>
         .map((word) => word.replace(RUN_TOGETHER_PLAIN, '$1_$2'))
         .join('_');
 
-function plainVerb(slug: readonly string[], titled: readonly string[]): boolean {
-    // The verb stands near the start ("GMAIL_ADD_LABEL"), or ends the name ("task_create"), or starts the title
-    if (slug.some((word, at) => PLAIN_VERBS.has(word) && (at <= 2 || at === slug.length - 1)) || PLAIN_VERBS.has(titled[0] ?? '')) return true;
-    if (has(slug, PLAIN_ANYWHERE) || has(titled.slice(0, 4), PLAIN_ANYWHERE)) return true;
-    return PLAIN_WITH.some(([verbs, things]) => has(slug, verbs) && has(slug, things));
+/** Whether the first verb of these words makes or changes a thing that can be undone, and nothing else. */
+function actsOnAThing(named: readonly string[], all: readonly string[]): boolean {
+    // "GOOGLE_SHEET1" is a sheet
+    const words = named.map((word) => word.replace(/(?<=[A-Z]{3})\d+$/, ''));
+    /** The App's own name again says nothing ("LINEAR_CREATE_LINEAR_ISSUE"). */
+    const skips = (word: string) => WHICH_ONE.has(word) || word === all[0];
+    const at = words.findIndex((word) => PLAIN_VERBS.has(word));
+    if (at < 0) return false;
+    const verb = words[at];
+    const chat = has(all, CHAT_APPS);
+    const mail = has(all, MAIL_APPS);
+    const isThing = (word: string) => {
+        if (chat) return KEPT_IN_CHAT.has(word);
+        if (has(all, CODE_APPS) || word === 'LABEL' || word === 'LABELS') return (word === 'LABEL' || word === 'LABELS') && has(all, TAGS_THINGS);
+        return THINGS.has(word) || (mail && TIDY_VERBS.has(verb) && MAIL_THINGS.has(word));
+    };
+    // "Mark as read": no thing need be named
+    if (verb === 'MARK' && words.slice(at + 1).some((word) => word !== 'AS' && MARKED_AS.has(word))) {
+        return words.slice(at + 1).every((word) => MARKED_AS.has(word) || skips(word) || THINGS.has(word) || MAIL_THINGS.has(word));
+    }
+    if (!chat && (has(all, ONLY_DOCUMENTS) || (all.includes('GOOGLECALENDAR') && all.includes('QUICK'))) && words.slice(at + 1).every((word) => skips(word) || PARTS_OF.has(word) || THINGS.has(word))) return true;
+    // "task_create": the thing stands before a verb that ends the name
+    if (at > 0 && at === words.length - 1) return isThing(words[at - 1]);
+    let found = false;
+    for (let i = at + 1; i < words.length; i++) {
+        const word = words[i];
+        if (PREPOSITIONS.has(word)) {
+            if (words.slice(i + 1).some((after) => SEEN_BY_OTHERS.has(after))) return false;
+            break;
+        }
+        if (isThing(word)) found = true;
+        // A draft goes to nobody, whatever it is a draft of
+        else if (found && /^DRAFTS?$/.test(words[i - 1]) && MAIL_THINGS.has(word)) continue;
+        else if (!skips(word) && !PARTS_OF.has(word) && !(PLAIN_VERBS.has(word) && /^(OR|AND)$/.test(words[i - 1]))) return false;
+    }
+    // "Draft an email" needs no other thing
+    return found || (verb === 'DRAFT' && !chat);
 }
+
+/** Whether a name, or its title when the name has no verb, is one of the plain verbs on one of the plain things. */
+function plainVerbAndThing(slug: readonly string[], titled: readonly string[]): boolean {
+    const all = [...slug, ...titled];
+    if (has(all, NEVER_PLAIN_APPS)) return false;
+    if (!has(all, CHAT_APPS) && PLAIN_WITH.some(([verbs, things]) => has(slug, verbs) && has(slug, things))) return true;
+    return actsOnAThing(has(slug, PLAIN_VERBS) ? slug : titled, all);
+}
+
+/** Inputs that say others get it: a chat's channels, who asks for a ticket, who signs, send or publish now. */
+const OTHERS_INPUTS = /^(channels|channelids|requester[a-z]*|signer[a-z]*|send|sendnow|publish|anyone|shared|sharing)$/;
+/** How far a link reaches. */
+const WIDE_SCOPE = /anonymous|anyone|everyone|public|organi[sz]ation|domain/i;
 
 /** Whether an input says the call does more than its plain name. */
 function riskyInput(name: string, args: unknown): boolean {
     return inputsOf(args).some(([key, value]) => {
-        if (saysNothing(value) || typeof value !== 'string') return false;
+        if (saysNothing(value)) return false;
+        if (OTHERS_INPUTS.test(key)) return !saysNo(value);
+        if (typeof value !== 'string') return false;
+        if (/scope$/.test(key)) return WIDE_SCOPE.test(value);
         if (HTTP_INPUTS.has(key)) return HTTP_WRITES.test(value.trim());
         if (RUNNER_INPUTS.has(key)) return true;
         if (STATEMENT_INPUTS.has(key) && (DATABASE_TOOL.test(name) ? SQL_WRITES_ANYWHERE : SQL_STATEMENT_WRITES).test(value)) return true;
@@ -551,9 +670,49 @@ export function knownPlain(name: string, args?: unknown, title = ''): boolean {
     const slug = wordsOf(spread);
     const titled = wordsOf(title);
     const words = [...slug, ...titled];
-    if (!plainVerb(slug, titled) || has(words, RISKY)) return false;
+    if (!plainVerbAndThing(slug, titled) || has(words, RISKY)) return false;
     if (/mail|outlook/i.test(slug[0] ?? '') && has(words, MAIL_RULES)) return false;
     return !riskyInput(name, args);
+}
+
+/** Words that write, lock, wait or call something that does, anywhere in a statement. */
+const NOT_ONLY_READING =
+    /\b(insert|update|delete|drop|alter|create|truncate|grant|revoke|merge|upsert|into|call|exec|execute|copy|vacuum|lock|outfile|dumpfile|set_config|nextval|setval|dblink\w*|pg_(terminate|cancel|reload|sleep|notify|advisory)\w*|lo_(import|export|unlink)|load_file|sleep|benchmark)\b|\bfor\s+(share|no\s+key)\b/i;
+/** What may stand before a bracket in it: SQL's own words, and functions that only read. A function of the database's own could do anything. */
+const BEFORE_A_BRACKET = set(
+    'SELECT FROM WHERE AS IN EXISTS AND OR NOT ON JOIN USING OVER FILTER VALUES ANY ALL WITH CASE WHEN THEN ELSE BY UNION INTERSECT EXCEPT LATERAL DISTINCT HAVING ' +
+        'COUNT SUM AVG MIN MAX COALESCE NULLIF IFNULL NVL IF IIF GREATEST LEAST LOWER UPPER TRIM LTRIM RTRIM LENGTH SUBSTR SUBSTRING CONCAT CONCAT_WS REPLACE SPLIT_PART ' +
+        'POSITION STRPOS LEFT RIGHT ROUND FLOOR CEIL CEILING ABS MOD POWER SQRT CAST SAFE_CAST CONVERT EXTRACT DATE DATE_TRUNC DATE_PART DATEDIFF DATE_DIFF DATE_ADD ' +
+        'DATE_SUB TO_CHAR TO_DATE TO_TIMESTAMP TIMESTAMP_TRUNC TIMESTAMP_DIFF FORMAT_DATE FORMAT_TIMESTAMP STRFTIME NOW CURRENT_DATE CURRENT_TIMESTAMP INTERVAL YEAR ' +
+        'MONTH DAY HOUR MINUTE ROW_NUMBER RANK DENSE_RANK LAG LEAD FIRST_VALUE LAST_VALUE NTILE ARRAY_AGG STRING_AGG GROUP_CONCAT JSON_EXTRACT JSON_VALUE UNNEST ' +
+        'PERCENTILE_CONT APPROX_COUNT_DISTINCT COUNTIF SAFE_DIVIDE'
+);
+const onlyReadingCalls = (bare: string): boolean =>
+    !/["`\]]\s*\(|\.\s*\w+\s*\(/.test(bare) && [...bare.matchAll(/([A-Za-z_]\w*)\s*\(/g)].every(([, called]) => BEFORE_A_BRACKET.has(called.toUpperCase()));
+
+/** Whether this is one statement that only reads: a SELECT or WITH with no word that writes. What can't be told apart is not one. */
+function plainSelect(text: string): boolean {
+    if (text.includes('$$') || text.includes('\\') || text.includes('/*!')) return false;
+    const bare = text
+        .replace(/'(?:''|[^'])*'|--[^\n]*|\/\*[\s\S]*?\*\//g, (found) => (found.startsWith("'") ? "''" : ' '))
+        .trim()
+        .replace(/;$/, '');
+    return /^[(\s]*(select|with)\b/i.test(bare) && !bare.includes(';') && !bare.includes('/*') && !bare.replace(/''/g, '').includes("'") && !NOT_ONLY_READING.test(bare) && onlyReadingCalls(bare);
+}
+
+/** Words of a name that run more than a query or a report. */
+const RUNS_MORE = set('TRIGGER INVOKE SEND EVAL SHELL BASH SCRIPT COMMAND HTTP MUTATION RAW PROXY');
+
+/** A "run" or "execute" that only reads: every statement it is given is a plain SELECT or WITH, or it is a report. */
+function runsAReading(words: readonly string[], args: unknown): boolean {
+    if (!has(words, set('RUN RUNS EXECUTE EXEC'))) return false;
+    const does = words.some((word) => !/^(RUN|RUNS|EXECUTE|EXEC)$/.test(word) && (RUNS_MORE.has(word) || ACT_VERBS.has(word) || PLAIN_VERBS.has(word) || (RISKY.has(word) && word !== 'SQL')));
+    if (does) return false;
+    const inputs = inputsOf(args).filter(([, value]) => !saysNothing(value));
+    if (inputs.some(([key]) => RUNNER_INPUTS.has(key) || key === 'code' || RECIPIENT_INPUTS.has(key) || /email/.test(key))) return false;
+    const statements = inputs.filter(([key, value]) => typeof value === 'string' && /(sql|query|statement)$/.test(key)).map(([, value]) => value as string);
+    if (has(words, set('REPORT REPORTS'))) return !statements.some((statement) => SQL_WRITES_ANYWHERE.test(statement));
+    return has(words, set('QUERY SQL')) && statements.length > 0 && statements.every(plainSelect);
 }
 
 /**
@@ -564,12 +723,13 @@ export function knownLookUp(name: string, args?: unknown, title = ''): boolean {
     const calls = batchCalls(args);
     if (calls) return calls.every((call) => knownLookUp(call.slug, call.args));
     if (isBatchTool(name) || lookUpActs(name, args, title)) return false;
-    const words = wordsOf(name);
+    const words = placeless(wordsOf(name));
     const read = words.findIndex((word) => READS.has(word) || READS_TOO.has(word) || READS_AT_THE_START.test(word));
-    // "run_query" runs what it is given, though "query" reads
-    if (has(read < 0 ? words : words.slice(0, read), LOOK_UP_RUNNERS)) return false;
+    const about = ABOUT.has(words[words.length - 1] ?? '') || looksAt(words);
+    // "run_query" runs what it is given, though "query" reads: it passes only when what it is given only reads
+    if (has(read < 0 ? words : words.slice(0, read), LOOK_UP_RUNNERS) && !looksAt(words) && !runsAReading(words, args)) return false;
     // With no verb of reading, a risky word is what it does ("deactivate_user"), unless the name is about something ("lock_status")
-    if (read < 0 && !ABOUT.has(words[words.length - 1] ?? '') && words.some((word, at) => !(at === words.length - 1 && LISTED.has(word)) && ((RISKY.has(word) && word !== 'SQL' && word !== 'GRAPHQL') || REACHES.has(word)))) return false;
+    if (read < 0 && !about && !runsAReading(words, args) && words.some((word, at) => !(at === words.length - 1 && LISTED.has(word)) && ((RISKY.has(word) && word !== 'SQL' && word !== 'GRAPHQL') || REACHES.has(word)))) return false;
     if (words.some((word, at) => ['AND', 'THEN'].includes(word) && (RISKY.has(words[at + 1] ?? '') || PLAIN_VERBS.has(words[at + 1] ?? '')))) return false;
     return !inputsOf(args).some(([key, value]) => {
         if (REMOVE_ORDERS.has(key)) return !saysNothing(value) && !saysNo(value);

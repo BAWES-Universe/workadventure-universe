@@ -3262,6 +3262,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
             if (newJob) {
                 const content = { msgtype: 'm.text', body: newJob.title, [COMPUTER_NEW_JOB_OFFER_KEY]: { title: newJob.title, ...(newJob.ask ? { ask: true } : {}), ...(newJob.running ? { running: newJob.running } : {}), ...(newJob.sayYes ? { sayYes: true } : {}) } };
                 const txnId = randomUUID();
+                reply.newJobSending?.();
                 await out
                     .sendMessage(botUserId, event.room_id, content, txnId)
                     .catch(() => out.sendMessage(botUserId, event.room_id, content, txnId))

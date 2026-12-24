@@ -214,6 +214,8 @@ export interface DmReply {
     keyFailure?: KeyFailure;
     /** Remembers the text as said. Call it once the text reached the person, so an answer that never arrived isn't. */
     keep?: (eventId?: string) => void;
+    /** Called right before the “Start a new job?” card is sent: its key is kept from then, so a tap can't land ahead of it. */
+    newJobSending?: () => void;
     /** Called once the “Start a new job?” card (`newJob.ask`) reached the chat: only then does a typed yes accept it. */
     newJobDelivered?: () => void;
     /** Kept in the history INSTEAD of the reply's own words when a held-back reply was replaced by a fixed line (`keep` is then not called). Confirms nothing the held-back reply named. */
@@ -1116,8 +1118,10 @@ export class DmReplyService extends BaseBehavior {
             ...(replyMood ? { mood: replyMood } : {}),
             ...(readItAll ? { readItAll: true } : {}),
             media,
-            newJobDelivered: () => {
+            newJobSending: () => {
                 if (newJob) rememberNewJobCard(hooks.roomId, newJob.title);
+            },
+            newJobDelivered: () => {
                 if (newJob?.ask && askedLine) rememberAskedNewJob(askedLine, hooks.roomId, newJob.title);
             },
             keep: (...args: Parameters<typeof keep>) => {

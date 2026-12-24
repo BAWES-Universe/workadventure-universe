@@ -228,6 +228,9 @@ const keyOf = (botId: string, userId: string) => `${botId}|${userId}`;
 /** Whether the tools are on for this Brick and person right now: Orbit said they are the owner, not long ago. */
 export const tasksAreOn = (botId: string, userId: string): boolean => owners.has(keyOf(botId, userId));
 
+/** The owner's own time zone, when Orbit has said it for this Brick: read from what is kept, never asked for. */
+export const keptTimeZone = (botId: string, userId: string): string | undefined => kept.get(keyOf(botId, userId))?.settings?.timeZone ?? undefined;
+
 /** Forgets what is kept (after the person's workdays changed, or in a test). */
 export function forgetTaskSettings(botId?: string, userId?: string): void {
     if (botId && userId) {

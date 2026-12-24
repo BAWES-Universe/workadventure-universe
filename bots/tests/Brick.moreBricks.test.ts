@@ -17,7 +17,7 @@ vi.mock('@sentry/node', () => ({ captureException: vi.fn() }));
 vi.mock('../mcp/MCPConnector', () => ({ MCPConnector: { clearCache: vi.fn() } }));
 vi.mock('../utils/MovementLogger', () => ({ movementLogger: {} }));
 
-import { computerRequest, unavailableForRequest } from '../ai/ComputerRequest';
+import { computerRequest, unavailableForRequest, newJobCard } from '../ai/ComputerRequest';
 import { BrickLimitReached } from '../ai/BrickLimit';
 import { AdminApiService } from '../server/AdminApiService';
 import { BotAPI } from '../server/BotAPI';
@@ -436,6 +436,9 @@ describe('A reply that made a Brick, or suggests one', () => {
             return service.reply(BRICK, person, 'Also book the hotel', [], { roomId: ROOM });
         })();
         again!.keep!('$delivered2');
+        // Its key is kept from right before the card is sent, so a tap can't land ahead of it
+        again!.newJobSending!();
+        expect(newJobCard(ROOM, 'Book the hotel')).toBeDefined();
         again!.newJobDelivered!();
         await service.reply(BRICK, person, 'yes', [], { roomId: ROOM, eventId: '$first', eventTs: later + 1000 });
         expect(request('yes').offer).toBe('Book the hotel');
@@ -1296,10 +1299,12 @@ describe('the card that starts a job afresh when Orbit would not carry it on', (
         vi.spyOn(console, 'warn').mockImplementation(() => undefined);
         client.sendText.mockImplementation(async () => '$evt');
         const delivered = vi.fn();
-        deps.reply.mockResolvedValue({ text: '“Preview” is still running.', media: [], newJob: { title: 'Book the hotel', ask: true, running: 'Preview' }, newJobDelivered: delivered });
+        const sending = vi.fn();
+        deps.reply.mockResolvedValue({ text: '“Preview” is still running.', media: [], newJob: { title: 'Book the hotel', ask: true, running: 'Preview' }, newJobSending: sending, newJobDelivered: delivered });
         await bridge.onEvent(invite());
         await bridge.onEvent(message('Also book the hotel'));
         expect(delivered).toHaveBeenCalledTimes(1);
+        expect(sending.mock.invocationCallOrder[0]).toBeLessThan(client.sendMessage.mock.invocationCallOrder[0]);
         delivered.mockClear();
         client.sendMessage.mockRejectedValue(new Error('down'));
         await bridge.onEvent(message('And the flights'));

@@ -29,9 +29,10 @@ import { isBatchTool, toolErrorMayHaveRun } from './AppActions';
 import { COMPUTER_FILE_JOB_FINGERPRINT, COMPUTER_FILE_OFF_FINGERPRINT, fileQuestion } from './ComputerFileCard';
 import { OWN_ACTION_FINGERPRINT, ownArgsOf } from './OwnActionCard';
 import { PRIVATE_WORDS_KEY, PrivateWords, stillShowsLine, type PrivateWordsChat, type PrivateWordsStore } from './PrivateWords';
-import { askVerbs, cannotSayLine, closesAsk, composeQuestion, notRecordedLine, refusesOrChanges, refusesSoFar, sayable, SpokenAsks, type AskVerb, type ComputerYes, type Heard, type SpokenVerdict } from './SpokenAsk';
+import { askVerbs, cannotSayLine, closesAsk, composeQuestion, notRecordedLine, refusesOrChanges, refusesSoFar, sayable, SpokenAsks, takesBack, type AskVerb, type ComputerYes, type Heard, type SpokenVerdict } from './SpokenAsk';
 import { batchCalls } from './AppBatch';
 import { KnownItems } from './KnownItems';
+import { keptTimeZone } from '../ai/BrickTasks';
 import type { ToolServerEntry } from './MCPConnector';
 import type { ToolHeading } from './ToolCatalog';
 import { DEFAULT_CARD_SETTINGS, OrbitActionsUnavailable, type CardSettings, type OrbitActions, type SavedAction } from './OrbitActions';
@@ -696,7 +697,9 @@ export class ToolApprovals {
         const { arabic } = input.askAloud;
         const question = this.questionFor(card, input, arabic);
         if (!question) return { result: WAITING_RESULT, line: cannotSayLine(arabic), kept: false };
-        const sends = /send|reply|forward|share|publish|invite|post/i.test(`${facts.action.toolName} ${facts.title}`);
+        const [first, second] = batchCalls(facts.action.arguments) ?? [];
+        const acting = first && !second ? first.slug : facts.action.toolName;
+        const sends = /send|reply|forward|share|publish|invite|post/i.test(`${acting} ${facts.title}`) && !takesBack(acting, facts.title);
         const own = facts.action.toolFingerprint === OWN_ACTION_FINGERPRINT ? ownArgsOf(facts.action.arguments) : null;
         const verbs = askVerbs(facts.action.toolName, facts.title, own?.approve ?? '', ...(batchCalls(facts.action.arguments)?.map((call) => call.slug) ?? []));
         const kept = this.spokenAsks.prepare(SpokenAsks.key(card.botId, card.roomId, card.person.uuid), { cardId: facts.action.id, revision: facts.action.revision, question, sends, verbs, arabic });
@@ -721,7 +724,16 @@ export class ToolApprovals {
         const [only] = calls ?? [{ slug: facts.action.toolName, args: facts.action.arguments }];
         const scope = { botId: card.botId, roomId: card.roomId, person: card.person.uuid, serverId: input.entry.serverId, connectionId: input.entry.connectionId };
         return composeQuestion(
-            { toolName: only.slug, title: facts.title, ...(facts.actsAs ? { actsAs: facts.actsAs } : {}), lines: facts.lines, notReviewed: facts.notReviewed, args: only.args, known: (kind, id) => this.items.find(scope, kind, id) },
+            {
+                toolName: only.slug,
+                title: facts.title,
+                ...(facts.actsAs ? { actsAs: facts.actsAs } : {}),
+                lines: facts.lines,
+                notReviewed: facts.notReviewed,
+                args: only.args,
+                known: (kind, id) => this.items.find(scope, kind, id, only.args),
+                timeZone: keptTimeZone(card.botId, card.person.uuid),
+            },
             arabic
         );
     }

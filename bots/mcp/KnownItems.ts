@@ -10,6 +10,7 @@
  * Nothing is named (and the card is tapped) when the name is unknown or old, holds a secret or is too long, or when another
  * item of the same kind would sound the same. Kept in memory alone: a restart forgets them.
  */
+import { isTimeZone, localToInstant } from '../ai/BrickTime';
 import { hideSecrets } from '../server/hideSecretsInChat';
 import { batchCalls } from './AppBatch';
 import { structuredOf } from './AppUse';
@@ -37,13 +38,17 @@ export interface KnownItem {
     name: string;
     /** When it is, as the App wrote it (an ISO date or time). */
     when?: string;
-    /** Who it is from, or to. */
-    who?: { from: boolean; name: string };
+    /** The zone the App gave beside a time that carries none (Outlook's {dateTime, timeZone}). */
+    zone?: string;
+    /** Who it is from, or to. `received`: mail shown to have reached the person, so a reply goes to this address. */
+    who?: { from: boolean; name: string; address?: string; received?: boolean };
 }
 
 interface Kept extends KnownItem {
     id: string;
     kind: string;
+    /** Which table, base or repository the call that listed it named (`boxOf`): record 1 of one is not record 1 of another. */
+    box: string;
     at: number;
     /** One answer gave this id two names. */
     ambiguous?: boolean;
@@ -128,18 +133,35 @@ const VERBS = new Set(
 /** The same at the start of a run-together name ("listtasks"). */
 const KIND_INSIDE = /(event|meeting|message|email|thread|draft|task|order|invoice|contact|channel|comment|file|folder|page|note|issue|ticket|card|project|label|deal|booking|calendar)s?$/;
 
-/** The kind of thing a tool is about, by its name: the noun after its verb ("REPLY_TO_THREAD"), else its last noun. */
+/** Words after the thing that only say how ("GET_EVENT_BY_ID", "MARK_TASK_AS_DONE"). */
+const TAIL = new Set('by id ids uid all details detail info as done complete completed unread permanently v2 v3'.split(' '));
+const EVERY_KIND_INSIDE = new RegExp(KIND_INSIDE.source.replace(/s\?\$$/, ''), 'g');
+
+/**
+ * The kind of thing a tool is about, by its name, or null. Only a name that holds one kind, and ends in it, says one: in
+ * "LIST_PROJECT_TASKS" or "DELETE_TASK_COMMENT" the other noun is where the thing is, and in "LIST_PROJECT_MILESTONES" what is
+ * listed is no project.
+ */
 function kindOfTool(toolName: string): string | null {
     const words = wordsOf(toolName);
-    // "list" is mostly the verb ("EVENTS_LIST"); it is the thing only at the end of a name that has another verb
-    const kinds = words.map((word, at) => (word === 'list' && !(at === words.length - 1 && words.slice(0, at).some((other) => VERBS.has(other))) ? null : kindOfWord(word)));
     const verb = words.findIndex((word) => VERBS.has(word));
-    const after = verb >= 0 ? kinds.slice(verb + 1).find((kind) => kind) : undefined;
-    if (after) return after;
-    const last = [...kinds].reverse().find((kind) => kind);
-    if (last) return last;
-    const inside = words.map((word) => KIND_INSIDE.exec(word)?.[1]).find((kind) => kind);
-    return inside ? kindOfWord(inside) : null;
+    const kinds = words.map((word, at) => {
+        // "post" in "POST_MESSAGE" is what is done, not a thing
+        if (at === verb && at < words.length - 1 && word !== 'list') return null;
+        // "list" is mostly the verb ("EVENTS_LIST"); after another verb it is a thing ("DELETE_TASK_LIST"), unless it follows many ("GET_ORDERS_LIST")
+        if (word === 'list' && (!words.slice(0, at).some((other) => VERBS.has(other)) || (at === words.length - 1 && /s$/.test(words[at - 1] ?? '') && !!kindOfWord(words[at - 1])))) return null;
+        return kindOfWord(word);
+    });
+    const named = new Set(kinds.filter((kind): kind is string => !!kind));
+    if (named.size > 1) return null;
+    if (named.size === 0) {
+        const inside = new Set(words.flatMap((word) => word.match(EVERY_KIND_INSIDE) ?? []).map((found) => kindOfWord(found)));
+        const last = words.map((word) => KIND_INSIDE.exec(word)?.[1]).find((kind) => kind);
+        return inside.size === 1 && last ? kindOfWord(last) : null;
+    }
+    let end = words.length - 1;
+    while (end > 0 && !kinds[end] && (VERBS.has(words[end]) || TAIL.has(words[end]))) end--;
+    return kinds[end] ?? null;
 }
 
 /** The kind of thing an id input points at, by its name ("event_id"), or for a bare "id" by the action's. Null: not known. */
@@ -199,24 +221,71 @@ function nameOf(item: Record<string, unknown>, kind: string): string | undefined
 const WHEN_KEYS = ['start', 'start_time', 'startTime', 'start_datetime', 'startDateTime', 'due', 'dueDate', 'due_date', 'messageTimestamp', 'date', 'timestamp', 'sentAt', 'created_at', 'createdAt'];
 const ISO = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::\d{2}(?:\.\d+)?)?\s?(Z|[+-]\d{2}:?\d{2})?)?$/;
 
-function whenOf(item: Record<string, unknown>): string | undefined {
+function whenOf(item: Record<string, unknown>): { when: string; zone?: string } | undefined {
     for (const key of WHEN_KEYS) {
         let value = item[key];
-        if (isObject(value)) value = value.dateTime ?? value.datetime ?? value.date_time ?? value.date;
+        let zone: unknown;
+        if (isObject(value)) {
+            zone = value.timeZone ?? value.time_zone ?? value.timezone;
+            value = value.dateTime ?? value.datetime ?? value.date_time ?? value.date;
+        }
+        const found = typeof value === 'string' ? ISO.exec(value.trim()) : null;
+        if (!found) continue;
         // A due "date" written as midnight UTC (Google Tasks) is a day, not a time
-        if (typeof value === 'string' && ISO.test(value.trim())) return key.startsWith('due') ? value.trim().replace(/T00:00(:00(\.0+)?)?Z$/, '') : value.trim();
+        const when = (value as string).trim();
+        if (key.startsWith('due')) return { when: when.replace(/T00:00(:00(\.0+)?)?Z$/, '') };
+        // A time with no offset of its own means nothing without the zone beside it
+        return { when, ...(found[4] !== undefined && !found[6] && typeof zone === 'string' && zone.trim() ? { zone: zone.trim() } : {}) };
     }
     return undefined;
 }
 
-function whoOf(item: Record<string, unknown>): KnownItem['who'] {
+const ADDRESS = /^[^\s@<>"',;:()[\]]+@[^\s@<>"',;:()[\]]+\.[^\s@<>"',;:()[\].]+$/;
+/** What ends a sentence: a name its sender chose must not be able to say a second one inside the question. */
+const SENTENCE_MARKS = /[.!?;:…。؟۔]/;
+
+const addressIn = (value: unknown): string | undefined => {
+    if (isObject(value)) return addressIn(value.email ?? value.address ?? value.emailAddress);
+    if (Array.isArray(value)) return value.length === 1 ? addressIn(value[0]) : undefined;
+    if (typeof value !== 'string') return undefined;
+    const found = (/<([^<>]*)>\s*$/.exec(value)?.[1] ?? value).trim();
+    return found.length <= MAX_NAME_CHARS && ADDRESS.test(found) ? found : undefined;
+};
+
+/** Where a reply goes when the mail says it goes elsewhere than to its sender. */
+function replyToOf(item: Record<string, unknown>): unknown {
+    const headers = isObject(item.payload) && Array.isArray(item.payload.headers) ? item.payload.headers : [];
+    const header = headers.find((one) => isObject(one) && String(one.name).toLowerCase() === 'reply-to') as Record<string, unknown> | undefined;
+    const given = item.replyTo ?? item.reply_to ?? header?.value;
+    return Array.isArray(given) && given.length === 0 ? undefined : given || undefined;
+}
+
+/** Whether a mail is shown to have reached this person: their own names nobody a reply would go to. Not shown is not received. */
+function receivedBy(item: Record<string, unknown>, address: string | undefined, person: string): boolean {
+    const labels = [item.labelIds, item.labels].flatMap((list) => (Array.isArray(list) ? list : [])).map((label) => String(label).toUpperCase());
+    const flags = [item.isFromMe, item.is_from_me, item.fromMe, item.from_me, item.isSent, item.is_sent, item.isDraft];
+    if (labels.includes('SENT') || labels.includes('DRAFT') || flags.includes(true)) return false;
+    if (address && address.toLowerCase() === person.toLowerCase()) return false;
+    return labels.includes('INBOX') || [item.isFromMe, item.is_from_me, item.fromMe, item.from_me].includes(false);
+}
+
+function whoOf(item: Record<string, unknown>, person: string): KnownItem['who'] {
     for (const [key, from] of [['from', true], ['sender', true], ['to', false], ['recipient', false]] as const) {
-        let value: unknown = item[key];
+        const given: unknown = item[key];
+        let value: unknown = given;
         if (isObject(value)) value = value.name ?? value.displayName ?? value.email ?? value.emailAddress;
         if (isObject(value)) value = value.name ?? value.address;
         // "Sara Ali <sara@x.co>" is said by the name
-        const name = cleanName(typeof value === 'string' ? value.replace(/^(.*\S)\s*<[^<>]*>\s*$/, '$1').replace(/^['"]+|['"]+$/g, '') : value);
-        if (name && canSay(name.replace(/[<>]/g, ''))) return { from, name: name.replace(/[<>]/g, '') };
+        const written = cleanName(typeof value === 'string' ? value.replace(/^(.*\S)\s*<[^<>]*>\s*$/, '$1').replace(/^['"]+|['"]+$/g, '') : value)?.replace(/[<>]/g, '');
+        const address = addressIn(given);
+        // A name that reads as a sentence, or as somebody else's address, is not said: the address is, when there is one
+        const fits = !!written && canSay(written) && (written === address || (!SENTENCE_MARKS.test(written) && !written.includes('@')));
+        const name = fits ? written : address;
+        if (!name) continue;
+        if (!from) return { from, name };
+        const replyTo = replyToOf(item);
+        const goesTo = replyTo === undefined ? address : addressIn(replyTo);
+        return { from, name, ...(goesTo ? { address: goesTo } : {}), ...(receivedBy(item, address, person) ? { received: true } : {}) };
     }
     return undefined;
 }
@@ -237,12 +306,13 @@ interface Seen {
     kind: string;
     name?: string;
     when?: string;
+    zone?: string;
     who?: KnownItem['who'];
     gone?: boolean;
 }
 
 /** The items an answer holds: each object with an id of its own and a name. */
-function itemsIn(data: unknown, toolName: string, found: Seen[]): void {
+function itemsIn(data: unknown, toolName: string, person: string, found: Seen[]): void {
     let nodes = 0;
     const walk = (value: unknown, kind: string | null, depth: number): void => {
         if (depth > MAX_DEPTH || ++nodes > MAX_NODES) return;
@@ -263,9 +333,9 @@ function itemsIn(data: unknown, toolName: string, found: Seen[]): void {
             const deleted = value.deleted === true || value.trashed === true || /^(deleted|trashed)$/i.test(String(value.status ?? ''));
             const name = nameOf(value, own);
             const when = whenOf(value);
-            const who = whoOf(value);
+            const who = whoOf(value, person);
             if (id && deleted) found.push({ id, kind: own, gone: true });
-            else if (id && name) found.push({ id, kind: own, name, ...(when ? { when } : {}), ...(who ? { who } : {}) });
+            else if (id && name) found.push({ id, kind: own, name, ...when, ...(who ? { who } : {}) });
             // A message's thread goes by its subject
             const thread = idText(value.threadId ?? value.thread_id);
             const subject = own === 'message' ? cleanName(value.subject)?.replace(/^((re|fwd?|fw)\s*:\s*)+/i, '') : undefined;
@@ -311,13 +381,49 @@ function valuesOf(value: unknown, found = new Set<string>(), depth = 0): Set<str
     return found;
 }
 
-/** Actions that rename or remove what their ids point at: the old name is not believed after one. */
-const CHANGES = new Set(['update', 'patch', 'edit', 'rename', 'modify', 'set', 'delete', 'deletes', 'remove', 'trash', 'destroy', 'purge', 'erase']);
+/** Actions that change or remove what their ids point at: the old name and time are not believed after one. */
+const CHANGES = new Set(
+    'update patch edit rename modify set delete deletes remove trash destroy purge erase move moves reschedule postpone snooze complete completes uncomplete close reopen'.split(' ')
+);
+
+/** Inputs that say where an id belongs. */
+const BOXES = new Set('table tables base object sobject repo repository database db collection module entity doctype dataset'.split(' '));
+
+/** The table, base, object, repository or database a call names, as one string. Empty: it names none. */
+function boxOf(args: unknown): string {
+    const found: Array<[string, string]> = [];
+    const owners: Array<[string, string]> = [];
+    const walk = (value: unknown, depth: number): void => {
+        if (depth > 3 || !isObject(value)) return;
+        for (const [key, inner] of Object.entries(value)) {
+            if (isObject(inner)) walk(inner, depth + 1);
+            else if (inner !== undefined && inner !== null && inner !== '') {
+                const words = wordsOf(key);
+                const one: [string, string] = [words.join(''), String(inner).toLowerCase()];
+                if (words.some((word) => BOXES.has(word))) found.push(one);
+                else if (words.join('') === 'owner') owners.push(one);
+            }
+        }
+    };
+    walk(args, 0);
+    // A repository is its owner's
+    if (found.some(([key]) => key.startsWith('repo'))) found.push(...owners);
+    return found.length ? JSON.stringify(found.sort()) : '';
+}
+
+/** Tools whose answer says what they were asked to say: the model writes the statement or the job, so no name in it is the App's own. */
+function answersAsTold(slug: string, args: unknown): boolean {
+    if (/universe_code_job|sql/i.test(slug)) return true;
+    return isObject(args)
+        && Object.entries(args).some(
+            ([key, value]) => typeof value === 'string' && !!value.trim() && (/^(sql|statement|code|script|command)$/i.test(key) || (/query$/i.test(key) && /^\s*(select\s|with\s+\w+[\s\S]*\bas\s*\()/i.test(value)))
+        );
+}
 
 /** Two items a person could tell apart by ear: a part both are said with differs. */
 const toldApart = (one: KnownItem, other: KnownItem): boolean =>
     one.name.toLowerCase() !== other.name.toLowerCase() ||
-    (!!one.when && !!other.when && one.when.slice(0, 16) !== other.when.slice(0, 16)) ||
+    (!!one.when && !!other.when && (one.when.slice(0, 16) !== other.when.slice(0, 16) || one.zone !== other.zone)) ||
     (!!one.who && !!other.who && one.who.name.toLowerCase() !== other.who.name.toLowerCase());
 
 export class KnownItems {
@@ -334,18 +440,26 @@ export class KnownItems {
         try {
             const key = KnownItems.scopeKey(scope);
             const items = this.scopes.get(key) ?? new Map<string, Kept>();
-            for (const call of batchCalls(args) ?? [{ slug: toolName, args: (args ?? {}) as Record<string, unknown> }]) {
+            const calls = batchCalls(args) ?? [{ slug: toolName, args: (args ?? {}) as Record<string, unknown> }];
+            for (const call of calls) {
                 if (!wordsOf(call.slug).some((word) => CHANGES.has(word))) continue;
                 for (const [input, value] of Object.entries(call.args ?? {})) {
                     if (!isIdInput(input, value)) continue;
                     const kind = kindOfInput(input, call.slug);
-                    for (const id of [value].flat()) if (kind) items.delete(`${kind}\n${String(id)}`);
+                    // A name that says no kind forgets the id as every kind
+                    for (const id of [value].flat()) {
+                        for (const [at, kept] of items) if (kept.id === String(id) && (!kind || kept.kind === kind)) items.delete(at);
+                    }
                 }
             }
             // An error is not an item list
             if (isObject(result) && typeof result.error === 'string') return;
+            if (calls.some((call) => answersAsTold(call.slug, call.args))) return;
+            // One answer for several actions names no one table: when they differ, nothing is learnt from it
+            const [box = '', ...others] = [...new Set(calls.map((call) => boxOf(call.args)))];
+            if (others.length) return;
             const found: Seen[] = [];
-            for (const data of dataOf(result)) itemsIn(data, batchCalls(args)?.[0]?.slug ?? toolName, found);
+            for (const data of dataOf(result)) itemsIn(data, batchCalls(args)?.[0]?.slug ?? toolName, scope.person, found);
             const given = valuesOf(args);
             const inThis = new Set<string>();
             for (const one of found) {
@@ -357,12 +471,15 @@ export class KnownItems {
                 // An answer that only repeats the id and the name it was given says nothing of its own
                 if (given.has(one.id.toLowerCase()) && given.has(one.name.toLowerCase())) continue;
                 const before = inThis.has(at) ? items.get(at) : undefined;
-                const kept: Kept = { id: one.id, kind: one.kind, name: one.name, at: this.now(), ...(one.when ? { when: one.when } : {}), ...(one.who ? { who: one.who } : {}) };
+                const kept: Kept = { id: one.id, kind: one.kind, box, name: one.name, at: this.now(), ...(one.when ? { when: one.when } : {}), ...(one.zone ? { zone: one.zone } : {}), ...(one.who ? { who: one.who } : {}) };
                 if (before) {
                     if (before.name !== kept.name) kept.ambiguous = true;
                     if (before.ambiguous) kept.ambiguous = true;
-                    if (before.when !== kept.when) delete kept.when;
-                    if (before.who?.name !== kept.who?.name) delete kept.who;
+                    if (before.when !== kept.when || before.zone !== kept.zone) {
+                        delete kept.when;
+                        delete kept.zone;
+                    }
+                    if (JSON.stringify(before.who) !== JSON.stringify(kept.who)) delete kept.who;
                 }
                 inThis.add(at);
                 items.delete(at);
@@ -378,13 +495,16 @@ export class KnownItems {
         }
     }
 
-    /** What this id is called, or null when it can't be said so that the person knows which thing is meant. */
-    find(scope: ItemScope, kind: string, id: string): KnownItem | null {
+    /**
+     * What this id is called, or null when it can't be said so that the person knows which thing is meant. `args`: the call that
+     * acts on it, which must name the same table, base or repository as the one that listed it.
+     */
+    find(scope: ItemScope, kind: string, id: string, args?: unknown): KnownItem | null {
         const items = this.scopes.get(KnownItems.scopeKey(scope));
         const kept = items?.get(`${kind}\n${id}`);
-        if (!items || !kept || kept.ambiguous || this.now() - kept.at > ITEM_NAME_MINUTES * 60_000 || !canSay(kept.name)) return null;
+        if (!items || !kept || kept.ambiguous || kept.box !== boxOf(args) || this.now() - kept.at > ITEM_NAME_MINUTES * 60_000 || !canSay(kept.name)) return null;
         for (const other of items.values()) if (other.kind === kind && other.id !== id && !toldApart(kept, other)) return null;
-        return { name: kept.name, ...(kept.when ? { when: kept.when } : {}), ...(kept.who ? { who: kept.who } : {}) };
+        return { name: kept.name, ...(kept.when ? { when: kept.when } : {}), ...(kept.zone ? { zone: kept.zone } : {}), ...(kept.who ? { who: kept.who } : {}) };
     }
 }
 
@@ -399,26 +519,59 @@ const MONTHS = [
     ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'],
 ];
 
-/** The App's own date and time, as written there (no zone is guessed): "Tue 29 Dec, 3 pm". */
-function saidWhen(when: string, arabic: boolean, now: number): string | null {
-    const found = ISO.exec(when);
+/** A zone's name as it can be said ("Europe/London", "Arab Standard Time"). */
+const ZONE_NAME = /^[A-Za-z][A-Za-z_ /-]{1,40}$/;
+const UTC_ZONE = /^(utc|gmt|z|etc\/utc|coordinated universal time|tzone:\/\/microsoft\/utc)$/i;
+
+/** The wall clock of a moment in a zone, as the parts `ISO` reads. */
+function wallIn(at: number, timeZone: string): string[] {
+    const parts: Record<string, string> = {};
+    for (const part of new Intl.DateTimeFormat('en-US', { timeZone, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }).formatToParts(new Date(at))) {
+        parts[part.type] = part.value;
+    }
+    return [parts.year, parts.month, parts.day, parts.hour === '24' ? '00' : parts.hour, parts.minute];
+}
+
+/**
+ * A date and time as it is said: "Tue 29 Dec, 3 pm". A time in UTC, or in a zone the App named beside it, is said on the person's
+ * own clock when that is known (`theirs`), else with its zone, and left out when its zone can't be said. One with an offset of its
+ * own is said as written.
+ */
+function saidWhen(item: Pick<KnownItem, 'when' | 'zone'>, arabic: boolean, now: number, theirs?: string): string | null {
+    const found = ISO.exec(item.when ?? '');
     if (!found) return null;
-    const [, year, month, day, hour, minute, zone] = found;
+    let [, year, month, day, hour, minute] = found;
+    const offset = found[6];
+    let suffix = '';
+    let timed = hour !== undefined;
+    const utc = offset ? /^(Z|[+-]00:?00)$/.test(offset) : !!item.zone && UTC_ZONE.test(item.zone);
+    if (timed && (utc || (!offset && item.zone))) {
+        const local = `${year}-${month}-${day} ${hour}:${minute}`;
+        const zone = utc ? 'UTC' : item.zone!;
+        const instant = isTimeZone(zone) ? localToInstant(local, zone) : null;
+        if (instant && theirs && isTimeZone(theirs)) [year, month, day, hour, minute] = wallIn(Date.parse(instant), theirs);
+        else if (utc) suffix = ' UTC';
+        else if (ZONE_NAME.test(zone)) suffix = arabic ? ` (بتوقيت ${zone})` : / time$/i.test(zone) ? ` (${zone})` : ` (${zone} time)`;
+        else timed = false;
+    }
     const date = new Date(Date.UTC(Number(year), Number(month) - 1, Number(day)));
     const language = arabic ? 1 : 0;
     const said = [DAYS[language][date.getUTCDay()], Number(day), MONTHS[language][Number(month) - 1], ...(Number(year) === new Date(now).getUTCFullYear() ? [] : [year])].join(' ');
-    if (hour === undefined) return said;
+    if (!timed) return said;
     const late = Number(hour) >= 12;
     const clock = `${Number(hour) % 12 || 12}${minute === '00' ? '' : `:${minute}`} ${arabic ? (late ? 'م' : 'ص') : late ? 'pm' : 'am'}`;
-    const utc = zone && /^(Z|[+-]00:?00)$/.test(zone) ? ' UTC' : '';
-    return `${said}${arabic ? '،' : ','} ${clock}${utc}`;
+    return `${said}${arabic ? '،' : ','} ${clock}${suffix}`;
 }
 
-/** One item as it is said: its name in quotes, then when it is and who it is from. */
-export function saidItem(item: KnownItem, arabic: boolean, now: number): string {
+/**
+ * One item as it is said: its name in quotes, then when it is and who it is from, that name in quotes too (its sender chose it).
+ * `address`: where a reply goes, said when the call names nobody. `timeZone`: the person's own.
+ */
+export function saidItem(item: KnownItem, arabic: boolean, now: number, { address, timeZone }: { address?: string; timeZone?: string } = {}): string {
     const comma = arabic ? '،' : ',';
-    const when = item.when ? saidWhen(item.when, arabic, now) : null;
-    const who = item.who ? `${arabic ? (item.who.from ? 'من' : 'إلى') : item.who.from ? 'from' : 'to'} ${item.who.name}` : null;
+    const when = item.when ? saidWhen(item, arabic, now, timeZone) : null;
+    const where = address && address !== item.who?.name ? ` (${address})` : '';
+    const who = item.who ? `${arabic ? (item.who.from ? 'من' : 'إلى') : item.who.from ? 'from' : 'to'} "${item.who.name}"${where}` : null;
     return [`"${item.name}"`, when, who].filter(Boolean).join(`${comma} `);
 }
 

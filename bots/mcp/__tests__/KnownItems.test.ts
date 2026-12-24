@@ -44,8 +44,8 @@ describe('an id is named from what the App answered', () => {
     });
 
     it.each([
-        ['GMAIL_FETCH_EMAILS', { messages: [{ messageId: '18c9fa', threadId: '18c9fb', subject: 'Invoice 12', sender: 'Sara Ali <sara@x.co>' }] }, 'GMAIL_DELETE_MESSAGE', { message_id: '18c9fa' }, 'Message: "Invoice 12", from Sara Ali.'],
-        ['GMAIL_FETCH_EMAILS', { messages: [{ messageId: '18c9fa', threadId: '18c9fb', subject: 'Re: Lunch', sender: 'Sara' }] }, 'GMAIL_REPLY_TO_THREAD', { thread_id: '18c9fb', message_body: 'See you' }, 'Thread: "Lunch", from Sara. Message body: See you.'],
+        ['GMAIL_FETCH_EMAILS', { messages: [{ messageId: '18c9fa', threadId: '18c9fb', subject: 'Invoice 12', sender: 'Sara Ali <sara@x.co>' }] }, 'GMAIL_DELETE_MESSAGE', { message_id: '18c9fa' }, 'Message: "Invoice 12", from "Sara Ali".'],
+        ['GMAIL_FETCH_EMAILS', { messages: [{ messageId: '18c9fa', threadId: '18c9fb', subject: 'Re: Lunch', sender: 'Sara <sara@x.co>', labelIds: ['INBOX'] }] }, 'GMAIL_REPLY_TO_THREAD', { thread_id: '18c9fb', message_body: 'See you' }, 'Thread: "Lunch", from "Sara" (sara@x.co). Message body: See you.'],
         ['TODOIST_LIST_TASKS', [{ id: 7001, content: 'Buy milk' }], 'TODOIST_DELETE_TASK', { task_id: '7001' }, 'Task: "Buy milk".'],
         ['SHOPIFY_GET_ORDERS', { orders: [{ id: 55, name: '#1001', created_at: '2026-12-20T09:30:00+03:00' }] }, 'SHOPIFY_CANCEL_ORDER', { order_id: 55 }, 'Order: "#1001", Sun 20 Dec, 9:30 am.'],
         ['CRM_SEARCH_CONTACTS', { results: [{ id: 11, name: 'Ali' }, { id: 12, name: 'Omar' }] }, 'CRM_DELETE_CONTACT', { contact_ids: [11, 12] }, 'Contacts: "Ali" and "Omar".'],
@@ -203,6 +203,7 @@ describe('look-ups run by voice unless something says they write', () => {
         ['wolfram_alpha', { input: 'x^2' }],
         ['lock_status', {}],
         ['graphql_query', { query: '{ viewer { login } }' }],
+        ['run_query', { query: 'SELECT 1' }],
     ])('%s %o runs', (name, args) => {
         expect(knownLookUp(name, args)).toBe(true);
     });
@@ -213,7 +214,7 @@ describe('look-ups run by voice unless something says they write', () => {
         ['search_api', { url: 'x', method: 'PUT' }],
         ['door_unlock', {}],
         ['email_client', {}],
-        ['run_query', { query: 'SELECT 1' }],
+        ['run_query', { query: 'DELETE FROM users' }],
     ])('%s %o asks', (name, args) => {
         expect(knownLookUp(name, args)).toBe(false);
     });

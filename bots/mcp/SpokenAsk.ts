@@ -36,6 +36,8 @@ export interface QuestionFacts {
     priceSaid?: boolean;
     /** What an id of the call is called, by what its App itself answered in this chat (KnownItems.ts). Absent: ids are tapped. */
     known?: (kind: string, id: string) => KnownItem | null;
+    /** The person's own time zone, when the bot knows it: an App's time in UTC or a named zone is then said on their clock. */
+    timeZone?: string;
 }
 
 interface NamedIds {
@@ -65,9 +67,12 @@ function nameIds(facts: QuestionFacts, arabic: boolean): NamedIds | null {
             const thread = kind === 'thread' && /ts$/i.test(key);
             const item = facts.known(kind, String(one)) ?? (thread ? facts.known('message', String(one)) : null);
             if (!item) return null;
-            const answered = (kind === 'thread' || kind === 'message') && item.who?.from === true && /reply/i.test(`${facts.toolName} ${facts.title}`);
-            if (answered || kind === 'channel' || kind === 'chat' || kind === 'user' || kind === 'contact') found.someone = true;
-            said.push(saidItem(item, arabic, Date.now()));
+            // A reply that names nobody goes to who wrote: their address is said, and only for mail shown to have reached the person
+            const name = `${facts.toolName} ${facts.title}`;
+            const answering = (kind === 'thread' || kind === 'message') && /reply/i.test(name) && !/reply[_ -]?(to[_ -]?)?all/i.test(name);
+            const address = answering && !facts.lines.some((line) => WHO_LABEL.test(line.label ?? '')) && item.who?.from && item.who.received ? item.who.address : undefined;
+            if (address || kind === 'channel' || kind === 'chat' || kind === 'user' || kind === 'contact') found.someone = true;
+            said.push(saidItem(item, arabic, Date.now(), { address, timeZone: facts.timeZone }));
         }
         found.replaced.push(...argumentLines({ [key]: value }));
         found.lines.push({ label: kindLabel(kind, values.length > 1, arabic), text: said.join(arabic ? ' و ' : ' and ') });
@@ -130,6 +135,18 @@ const ARABIC_LABELS: Readonly<Record<string, string>> = {
 const UNSAYABLE = /https?:\/\/|www\.|[{}[\]…]|(?=[A-Za-z0-9_-]*\d)[A-Za-z0-9_-]{16,}/;
 
 /**
+ * Whether an action takes back what was to be sent ("cancel the scheduled send", "delete message") rather than sending: the first
+ * of its words of either is one of undoing, or its name ends in one. "Send it" is then no yes to it.
+ */
+export function takesBack(toolName: string, title: string): boolean {
+    const words = `${toolName} ${title}`.toLowerCase().split(/[^a-z]+/);
+    const first = words.find((word) => UNDOING.has(word) || SENDS.includes(word) || /send|publish/.test(word));
+    const name = toolName.toLowerCase().split(/[^a-z]+/).filter(Boolean);
+    // "SCHEDULED_SEND_CANCEL" takes back; "REPLY_AND_DELETE" still sends
+    return (!!first && UNDOING.has(first)) || (!name.includes('and') && ['cancel', 'delete', 'remove'].includes(name[name.length - 1] ?? ''));
+}
+
+/**
  * The question for a card, or null when it can't be said from the card's own facts: a tool nobody reviewed, a line too long or
  * not sayable, an id whose App has not named it in this chat (KnownItems.ts), a send with no one named, a payment whose call holds no one price with its currency or does not say who is
  * paid (a purchase at a shop may name the App alone), or words the voice would not say exactly as written. A spend whose price
@@ -148,8 +165,7 @@ export function composeQuestion(facts: QuestionFacts, arabic: boolean): string |
         if (UNSAYABLE.test(line.label ?? '') || UNSAYABLE.test(line.text)) return null;
     }
     const words = `${facts.toolName} ${facts.title}`.toLowerCase().split(/[^a-z]+/);
-    // "Delete message" takes one away and sends nothing
-    const sends = words.some((word) => SENDS.includes(word)) && !(words.some((word) => UNDOING.has(word)) && !words.some((word) => ['send', 'reply', 'forward'].includes(word)));
+    const sends = words.some((word) => SENDS.includes(word)) && !takesBack(facts.toolName, facts.title);
     if (sends && !ids.someone && !lines.some((line) => WHO_LABEL.test(line.label))) return null;
     const title = oneLine(facts.title);
     if (!title || UNSAYABLE.test(title)) return null;
@@ -209,14 +225,15 @@ export const refusesOrChanges = (words: string): boolean => REFUSING_OR_CHANGING
 const YES = ['yes', 'yeah', 'yep', 'yup', 'sure', 'ok', 'okay', 'go ahead', 'do it', 'please do', 'please do it', 'go for it', 'of course', 'yes i do', 'yes do that', 'confirm', 'confirmed', 'approved', 'absolutely', 'نعم', 'ايه', 'اي', 'ايوه', 'ايوا', 'ايوة', 'يب', 'اوكي', 'اوك', 'تمام', 'يلا', 'موافق', 'موافقه', 'موافقة', 'اكيد', 'طيب', 'زين', 'ماشي', 'سوها', 'سويها', 'سوه'];
 /** A plain "yes", which alone may be followed by a verb of calling off or taking away. */
 const STRONG_YES = new Set(['yes', 'yeah', 'yep', 'نعم', 'اي', 'ايه', 'ايوه', 'ايوا', 'ايوة'].map((word) => plainWords(word).trim()));
-const AFTER_A_STRONG_YES: readonly AskVerb[] = ['cancel', 'stop', 'forget', 'delete', 'remove'];
+/** Verbs that alone would call the whole thing off. Delete and remove are what their question asks to do, so any yes may repeat them. */
+const AFTER_A_STRONG_YES: readonly AskVerb[] = ['cancel', 'stop', 'forget'];
 /** Words that only take note. With thanks beside them they are as likely "leave it" as a yes, so it is asked again. */
 const WEAK_YES = new Set(['ok', 'okay', 'طيب', 'تمام', 'اوكي', 'اوك', 'زين', 'ماشي'].map((word) => plainWords(word).trim()));
 const THANKS = new Set(['thanks', 'thank you', 'شكرا'].map((words) => plainWords(words).trim()));
 /** A yes only to a question about sending something. */
 const YES_SEND = ['send it', 'ارسلها', 'ارسله', 'ارسل'];
 /** Words that may stand beside a yes and change nothing. Alone they are not one. */
-const POLITE = ['please', 'thanks', 'thank you', 'now', 'sir', 'لو سمحت', 'من فضلك', 'شكرا', 'الحين'];
+const POLITE = ['please', 'thanks', 'thank you', 'now', 'sir', "that's fine", 'thats fine', 'that is fine', 'لو سمحت', 'من فضلك', 'شكرا', 'الحين'];
 const MAX_YES_WORDS = 6;
 /** Whole ways of saying yes that hold a word of refusing. Nothing shorter of them is taken from them. */
 const YES_WHOLE = [
@@ -234,7 +251,7 @@ const VERB_PHRASES: Readonly<Record<AskVerb, readonly string[]>> = {
     forget: ['forget it', 'forget that', 'forget them', 'انسي', 'انسه', 'انسها', 'انساه', 'انساها'],
     delete: ['delete', 'delete it', 'delete that', 'delete them', 'احذف', 'احذفه', 'احذفها', 'امسح', 'امسحه', 'امسحها'],
     remove: ['remove it', 'remove that', 'remove them', 'شيل', 'شيله', 'شيلها'],
-    send: ['send it', 'send that', 'send them', 'ارسل', 'ارسله', 'ارسلها'],
+    send: ['send it', 'send that', 'send them', 'send the email', 'send the message', 'send the mail', 'send the reply', 'ارسل', 'ارسله', 'ارسلها'],
     pay: ['pay', 'pay it', 'pay for it', 'transfer it', 'ادفع', 'ادفعه', 'ادفعها', 'حول', 'حوله', 'حولها'],
     buy: ['buy it', 'buy that', 'اشتري', 'اشتره', 'اشترها', 'اشتريه', 'اشتريها'],
     order: ['order it', 'order that', 'اطلب', 'اطلبه', 'اطلبها'],
@@ -301,12 +318,14 @@ export function askVerbs(...named: string[]): AskVerb[] {
 function wholeYes(words: string, sends: boolean, verbs: readonly AskVerb[]): boolean {
     const said = plainWords(words).trim().split(' ').filter(Boolean);
     if (said.length === 0 || said.length > MAX_YES_WORDS) return false;
-    const phrases = (list: readonly string[], kind: 'yes' | 'verb' | 'guarded' | 'polite') => list.map((phrase) => ({ kind, words: plainWords(phrase).trim().split(' ') }));
+    const phrases = (list: readonly string[], kind: 'yes' | 'verb' | 'guarded' | 'polite' | 'link') => list.map((phrase) => ({ kind, words: plainWords(phrase).trim().split(' ') }));
     const known = [
         ...phrases([...YES_WHOLE, ...YES, ...(sends ? YES_SEND : [])], 'yes'),
         ...phrases(verbs.filter((verb) => !AFTER_A_STRONG_YES.includes(verb)).flatMap((verb) => VERB_PHRASES[verb]), 'verb'),
         ...phrases(verbs.filter((verb) => AFTER_A_STRONG_YES.includes(verb)).flatMap((verb) => VERB_PHRASES[verb]), 'guarded'),
         ...phrases(POLITE, 'polite'),
+        // "go ahead and delete it": counts only between a yes and the verb
+        ...phrases(['and'], 'link'),
     ].sort((a, b) => b.words.length - a.words.length);
     let agreed = false;
     let strong = false;
@@ -316,6 +335,7 @@ function wholeYes(words: string, sends: boolean, verbs: readonly AskVerb[]): boo
         // A verb counts only after a yes, and one that calls off or takes away only after a plain "yes"
         const found = known.find((one) => (one.kind !== 'verb' || agreed) && (one.kind !== 'guarded' || strong) && one.words.every((word, i) => said[at + i] === word));
         if (!found) return false;
+        if (found.kind === 'link' && (!agreed || at === said.length - 1)) return false;
         if (found.kind === 'yes') {
             agreed = true;
             if (found.words.some((word) => STRONG_YES.has(word))) strong = true;
