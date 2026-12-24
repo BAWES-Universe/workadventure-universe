@@ -16,8 +16,11 @@ const code = (character: string): string => `%${character.charCodeAt(0).toString
  */
 function quiet(link: string | undefined): string | undefined {
     if (!link) return undefined;
-    const safe = link.replace(/[\s<>"'`()]/g, code);
-    return `<${/[.,!?;:*_~]$/.test(safe) ? `${safe}#` : safe}>`;
+    // `&lt;` and its like end a link too: the chat reads them as the characters they stand for
+    const safe = link.replace(/[\s<>"'`()]/g, code).replace(/&(lt|gt|nbsp);/gi, "&$1%3B");
+    if (!/[.,!?;:*_~]$/.test(safe)) return `<${safe}>`;
+    // An empty "#" asks for the same page. A link that has a part after "#" already keeps it: its last character is coded
+    return safe.includes("#") ? `<${safe.slice(0, -1)}${code(safe.slice(-1))}>` : `<${safe}#>`;
 }
 
 /**

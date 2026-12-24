@@ -61,6 +61,8 @@ describe("plainText: destinations", () => {
         // The chat leaves final punctuation out of a link, which would put the preview back
         ["https://a.example/wiki/Inc.", "<https://a.example/wiki/Inc.#>"],
         ["https://a.example/?", "<https://a.example/?#>"],
+        ["https://a.example/#top.", "<https://a.example/#top%2E>"],
+        ["https://a.example/?q=1&lt;2", "<https://a.example/?q=1&lt%3B2>"],
     ])("writes %s so that no preview is drawn for it", (link, words) => {
         expect(sent(link)).toBe(`Go · ${words}`);
     });
