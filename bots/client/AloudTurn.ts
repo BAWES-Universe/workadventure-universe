@@ -9,6 +9,10 @@ import type { SpeechHeard } from '../voice/SpokenSpeech';
 /** How the line being answered was heard, when the voice path knows it (see SpokenAsk). Lost for a line that waited in line. */
 export interface HeardLine extends SpeechHeard {
     startedAt?: number;
+    /** A held clip: the latest it can have begun, where `startedAt` is the earliest. Absent: they are the same. */
+    latestAt?: number;
+    /** A held clip from a game that does not say when it began: no spoken yes is taken from it. */
+    untimed?: boolean;
 }
 
 const turns = new AsyncLocalStorage<{ aloud: boolean; heard?: HeardLine }>();

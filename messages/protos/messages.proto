@@ -1549,6 +1549,12 @@ message PrivateSpaceEvent {
 message VoiceHeldMessage {
   bytes audio = 1;       // 16 kHz mono, G.711 mu-law
   string turnId = 2;     // "Send" on words that were offered back: the bot takes what it heard for this turn; no audio
+  // How long before this message was sent the recording began, measured on the sender. It only ever makes the clip's start
+  // earlier than the bot's own estimate from when it arrived. 0 (an older game): no spoken yes is taken from the clip
+  uint32 startAgeMs = 3;
+  // One clip's number. A message with it and no audio goes ahead of the clip, the moment the button is let go: it is small,
+  // so a slow upload of the audio does not make the clip look newer than it is
+  string clipId = 4;
 }
 
 /**

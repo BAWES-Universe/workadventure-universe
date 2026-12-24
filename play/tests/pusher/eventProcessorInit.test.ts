@@ -248,7 +248,10 @@ describe("eventProcessorInit", () => {
     });
 
     describe("voiceHeld", () => {
-        const held = { $case: "voiceHeld" as const, voiceHeld: { audio: new Uint8Array([1, 2, 3]), turnId: "" } };
+        const held = {
+            $case: "voiceHeld" as const,
+            voiceHeld: { audio: new Uint8Array([1, 2, 3]), turnId: "", startAgeMs: 1200, clipId: "c1" },
+        };
         const person = spaceUser("room_7", []);
 
         it("goes to a bot, by its tag or its uuid", () => {

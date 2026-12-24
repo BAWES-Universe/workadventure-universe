@@ -258,11 +258,19 @@ describe("hold to talk", () => {
         click();
         await settle(10);
 
-        expect(t.sends.emitPrivateMessage).toHaveBeenCalledTimes(1);
-        const [message, to] = t.sends.emitPrivateMessage.mock.calls[0];
-        expect(to).toBe("b1");
+        // First a small message with no audio, so a slow upload cannot make the clip look newer; then the clip
+        expect(t.sends.emitPrivateMessage).toHaveBeenCalledTimes(2);
+        const [[ahead, aheadTo], [message, to]] = t.sends.emitPrivateMessage.mock.calls;
+        expect([aheadTo, to]).toEqual(["b1", "b1"]);
+        expect(ahead.$case).toBe("voiceHeld");
         expect(message.$case).toBe("voiceHeld");
+        expect([...ahead.voiceHeld.audio]).toEqual([]);
         expect([...message.voiceHeld.audio]).toEqual([0xff, 0x80, 0x00, 0xff]);
+        // How long ago the recording began, on this device's own steady clock
+        expect(ahead.voiceHeld.clipId).toBeTruthy();
+        expect(message.voiceHeld.clipId).toBe(ahead.voiceHeld.clipId);
+        expect(ahead.voiceHeld.startAgeMs).toBeGreaterThanOrEqual(5000);
+        expect(message.voiceHeld.startAgeMs).toBeGreaterThanOrEqual(ahead.voiceHeld.startAgeMs);
         // Never the bubble, the meeting or a broadcast: no public message, no stream, no connection, the call mic untouched
         expect(t.sends.emitPublicMessage).not.toHaveBeenCalled();
         expect(t.sends.startStreaming).not.toHaveBeenCalled();
@@ -296,7 +304,7 @@ describe("hold to talk", () => {
         pointer("pointermove", -10, 0);
         pointer("pointerup", -10, 0);
         await settle(10);
-        expect(sentHeld()).toHaveLength(1);
+        expect(sentHeld()).toHaveLength(2);
     });
 
     it.each([

@@ -241,7 +241,13 @@ describe("ProximityChatRoom: what a voice bot hears this person say (#1664)", ()
 
         room.sendVoiceDraft("held-1");
         expect(toBot()).toEqual([
-            [{ $case: "voiceHeld", voiceHeld: { audio: new Uint8Array(), turnId: "held-1" } }, "room_9"],
+            [
+                {
+                    $case: "voiceHeld",
+                    voiceHeld: { audio: new Uint8Array(), turnId: "held-1", startAgeMs: 0, clipId: "" },
+                },
+                "room_9",
+            ],
         ]);
         expect(fake.space.emitPublicMessage).not.toHaveBeenCalled();
         // The line appears once the Brick says it has taken it

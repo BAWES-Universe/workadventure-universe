@@ -114,6 +114,39 @@ describe('MatrixDmBridge', () => {
         expect(client.sendText).toHaveBeenCalledWith(BOT_USER, ROOM, 'Typed back.');
     });
 
+    it('marks a question that names what would be forgotten, apart from what else the reply says', async () => {
+        await bridge.onEvent(invite());
+        const question = 'I will forget this for good: that you like tea. Shall I go ahead?';
+        const mark = { 'universe.private_words': 'act_1' };
+        const sentLines = vi.fn();
+        deps.approvals = {
+            handleTap: vi.fn(), onPersonMessage: vi.fn(async () => undefined), privateLineSent: sentLines,
+            privateQuestionIn: (_bot: string, _room: string, text: string) => (text.includes(question) ? { id: 'act_1', question, mark } : undefined),
+        };
+        const bodies = () => [...client.sendMessage.mock.calls.map((call: any[]) => call[2]), ...client.sendText.mock.calls.map((call: any[]) => ({ body: call[2] }))];
+
+        deps.reply.mockResolvedValue({ text: question, media: [] });
+        await bridge.onEvent(message('forget that I like tea'));
+        expect(bodies()).toEqual([{ msgtype: 'm.text', body: question, ...mark }]);
+        expect(sentLines).toHaveBeenCalledWith('act_1');
+
+        client.sendMessage.mockClear();
+        deps.reply.mockResolvedValue({ text: `Saved your note.\n${question}`, media: [] });
+        await bridge.onEvent(message('save it, and forget that I like tea'));
+        expect(bodies()).toEqual([{ msgtype: 'm.text', body: question, ...mark }, { body: 'Saved your note.' }]);
+    });
+
+    it('finds the Brick\'s own marked messages that are not redacted, changes to a notice among them', async () => {
+        const event = (event_id: string, content: Record<string, unknown>, extra: Record<string, unknown> = {}) => ({ type: 'm.room.message', room_id: ROOM, sender: BOT_USER, event_id, origin_server_ts: 1_000_000, content, ...extra });
+        const mark = { 'universe.private_words': 'act_1' };
+        client.getMessagesPage
+            .mockResolvedValueOnce({ events: [event('$q', { ...mark }), event('$other', { 'universe.private_words': 'act_2' }), event('$theirs', { ...mark }, { sender: ALICE })], end: 'p2' })
+            .mockResolvedValueOnce({ events: [event('$edit', { 'm.new_content': mark }), event('$gone', { ...mark }, { unsigned: { redacted_because: {} } })] });
+        expect(await bridge.privateWordsIn(BOT, ROOM, 'act_1', 1_000_000)).toEqual(['$q', '$edit']);
+        await bridge.redactPrivateWords(BOT, ROOM, '$q');
+        expect(client.redactEvent).toHaveBeenCalledWith(BOT_USER, ROOM, '$q', 'private-words-$q');
+    });
+
     it('names what waits for an OK on the answer also when it carries no mic mark (#2004)', async () => {
         await bridge.onEvent(invite());
         deps.reply.mockResolvedValue({ text: 'It needs your OK.', media: [], callAsk: 'Gmail: Send Email' });

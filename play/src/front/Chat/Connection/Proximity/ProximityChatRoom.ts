@@ -1211,7 +1211,7 @@ export class ProximityChatRoom implements ChatRoom {
         const bot = this.voiceDraftBots.get(change.send.botId);
         if (bot) {
             this._space?.emitPrivateMessage(
-                { $case: "voiceHeld", voiceHeld: { audio: new Uint8Array(), turnId } },
+                { $case: "voiceHeld", voiceHeld: { audio: new Uint8Array(), turnId, startAgeMs: 0, clipId: "" } },
                 bot
             );
         }

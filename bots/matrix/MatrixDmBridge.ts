@@ -1,6 +1,7 @@
 import { createHash } from 'crypto';
 import { CALL_SPOKEN_KEY, callSpokenOf } from '../../libs/shared-utils/src/Space/callSpaceName';
 import { CALL_ASK_KEY } from '../server/CallReplies';
+import { PRIVATE_WORDS_KEY } from '../mcp/PrivateWords';
 import { isOurFileAddress, ourFetch } from '../services/OurAddresses';
 import axios from 'axios';
 import * as Sentry from '@sentry/node';
@@ -193,6 +194,9 @@ function offeredBrickOf(value: unknown): OfferedBrick | null {
     };
 }
 
+/** As far back in a chat as PrivateWords looks, in pages of a hundred. */
+const PRIVATE_WORDS_PAGES = 30;
+
 /** The device told to make a chat has this long to make it before another device may (game #1995). */
 const DIRECT_CHAT_CLAIM_MS = 20_000;
 
@@ -230,6 +234,9 @@ export interface MatrixDmApprovals {
     handleTap(botId: string, roomId: string, person: Asker, tap: ParsedTap): Promise<void>;
     /** The person wrote to the bot: remembered approvals last longer and cards still waiting for them close. Never throws. */
     onPersonMessage(botId: string, roomId: string, person: Asker, spoken?: string): Promise<void>;
+    /** A reply that holds a question whose words must not stay in the chat: the mark it goes with (PrivateWords). */
+    privateQuestionIn?(botId: string, roomId: string, text: string): { mark: Record<string, unknown>; question: string; id: string } | undefined;
+    privateLineSent?(id: string): void;
     /** The words of a typed line: a no in it also holds back what their last spoken yes has not started yet. */
     typedWords?(botId: string, roomId: string, person: Asker, words: string): void;
     /** The person's message starts a new request: what the last one made no longer counts against it (#1662). Never throws. */
@@ -999,6 +1006,29 @@ export class MatrixDmBridge implements MatrixEventHandler {
         // The tap is about to run what it approves (the card says what that is, and it can cost): this event is never handled a second time
         await hooks?.paid();
         await this.deps.approvals.handleTap(botId, event.room_id, { uuid: user.uuid, name: user.name, matrixUserId: event.sender, isGuest: user.isGuest }, tap);
+    }
+
+    /** The Brick's own messages in a chat since then that carry this PrivateWords mark and are not redacted. Throws when the history cannot say. */
+    async privateWordsIn(botId: string, roomId: string, mark: string, since: number): Promise<string[]> {
+        const userId = this.botUserId(botId);
+        const found: string[] = [];
+        let from: string | undefined;
+        for (let page = 0; page < PRIVATE_WORDS_PAGES; page++) {
+            const { events, end } = await this.client.getMessagesPage(userId, roomId, from);
+            for (const event of events) {
+                if (event.sender !== userId || !event.event_id || event.unsigned?.redacted_because) continue;
+                const content = event.content as Record<string, any> | undefined;
+                if (content?.[PRIVATE_WORDS_KEY] === mark || content?.['m.new_content']?.[PRIVATE_WORDS_KEY] === mark) found.push(event.event_id);
+            }
+            // Newest first: a few minutes before the first one went (the two clocks may differ) there is nothing to find
+            if (!end || !events.length || events.some((event) => typeof event.origin_server_ts === 'number' && event.origin_server_ts < since - 5 * 60_000)) return found;
+            from = end;
+        }
+        throw new Error(`The history of ${roomId} is too long to look through`);
+    }
+
+    async redactPrivateWords(botId: string, roomId: string, eventId: string): Promise<void> {
+        await this.client.redactEvent(this.botUserId(botId), roomId, eventId, `private-words-${eventId}`);
     }
 
     /**
@@ -3146,8 +3176,17 @@ export class MatrixDmBridge implements MatrixEventHandler {
             // carries only picture references, never a word or a note field
             const reportsHere = reports.length > 0 && this.stillTheirs(event.room_id, botUserId, person.matrixUserId) ? reports : [];
             const reportField = reportsHere.length > 0 ? { [BRICK_REPORTS_KEY]: reportsHere } : {};
+            // A question that names what would be forgotten is marked, to be redacted once answered. What else the reply says goes apart, and stays
+            const asked = reply.text ? this.deps.approvals?.privateQuestionIn?.(botId, event.room_id, reply.text) : undefined;
+            const rest = asked ? reply.text.split(asked.question).join('').trim() : '';
+            if (asked && rest) {
+                await out.sendMessage(botUserId, event.room_id, { msgtype: 'm.text', body: asked.question, ...asked.mark });
+                this.deps.approvals?.privateLineSent?.(asked.id);
+                reply.text = rest;
+            }
             // Said in the person's call: the mic mark shows beside it (#2004). What waits for their OK is named for their locked phone, said in time or not
             const spokenField: Record<string, unknown> = {
+                ...(asked && !rest ? asked.mark : {}),
                 ...callFieldsOf(reply.spokenInCall, reply.callAsk),
                 ...(heardNote && reply.text && (await this.deps.canSpeakReply?.(botId).catch(() => false)) ? { [LISTEN_KEY]: { v: 1 } } : {}),
             };
@@ -3177,6 +3216,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
             // of that. A send that was suppressed (the chat was cleared meanwhile), or that gave no id, keeps and confirms nothing: the person was told nothing, so no line of that reply (a job's
             // status, say) is in the history as something they were told. The words of every job the reply names are in this one event
             if (reply.text && wordsEvent) reply.keep?.(wordsEvent);
+            if (asked && !rest && wordsEvent) this.deps.approvals?.privateLineSent?.(asked.id);
             // The pictures of a reply's cards, after the words are in the chat and never before: looked for in the background and sent as one event of their own that
             // carries no word. A reply made from someone's files (its words are for who they were meant for) gets none, as before: the tiles are enough. None either when
             // no item wants one

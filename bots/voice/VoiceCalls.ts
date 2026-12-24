@@ -181,6 +181,10 @@ export class VoiceCalls {
     private readonly live = new Map<string, { spaceName: string; personId: string; turnId: string; text: string }>();
     /** What the bot heard each person say that they may send as their line, by space, person and turn. */
     private readonly spoken = new Map<string, { text: string; used: boolean; held?: boolean }>();
+    /** For a held turn: the latest its clip can have begun, or that the game did not say when it did (no spoken yes from it). */
+    private readonly heldStarts = new Map<string, { latestAt: number } | { untimed: true }>();
+    /** By space, person and clip: the earliest start told by the small message that goes ahead of a held clip. */
+    private readonly heldAhead = new Map<string, number>();
     /** When each stretch of speech began, kept as `spoken` is. */
     private readonly speechStarts = new Map<string, number>();
     /** Whether a voice was heard in each spoken line, by person and turn: read it for a line `acceptSpoken` takes. */
@@ -390,7 +394,8 @@ export class VoiceCalls {
             case 'voiceHeld':
                 if (!this.fromAPerson(event, sender)) break;
                 if (inner.voiceHeld.turnId) void this.personSentHeld(event.spaceName, sender!.spaceUserId, inner.voiceHeld.turnId);
-                else this.personHeld(event.spaceName, sender!, inner.voiceHeld.audio);
+                else if (!inner.voiceHeld.audio.length && inner.voiceHeld.clipId) this.holdEnded(event.spaceName, sender!.spaceUserId, inner.voiceHeld.clipId, inner.voiceHeld.startAgeMs);
+                else this.personHeld(event.spaceName, sender!, inner.voiceHeld.audio, inner.voiceHeld.startAgeMs, inner.voiceHeld.clipId);
                 break;
             case 'livekitInvitationMessage':
                 if (this.fromMyself(event)) this.joinRoom(event.spaceName, inner.livekitInvitationMessage.serverUrl, inner.livekitInvitationMessage.token);
@@ -436,7 +441,7 @@ export class VoiceCalls {
      * their asking it to listen, so the group's keep-listening ask and the name are not needed. Everything else that keeps the
      * bot from taking their microphone still does, and then they are told nothing was sent.
      */
-    private personHeld(spaceName: string, person: SpaceUser, audio: Uint8Array): void {
+    private personHeld(spaceName: string, person: SpaceUser, audio: Uint8Array, startAgeMs = 0, clipId = ''): void {
         const personId = person.spaceUserId;
         if (!audio.length || !this.roster.get(spaceName)?.has(personId)) {
             this.stats.rejectedFromGame++;
@@ -457,8 +462,17 @@ export class VoiceCalls {
             this.notHeard(spaceName, personId, turnId);
             return;
         }
-        // The hold just ended, so it began as long ago as its audio lasts
-        this.noteStart(spaceName, personId, turnId, now - ms);
+        // The clip began at least as long ago as its audio lasts, counted from now. A slow upload makes that too late, and a
+        // yes said during a question would pass for one said after it: what the game says of its age can only move it earlier
+        const latestAt = now - ms;
+        const ahead = heldAheadKey(spaceName, personId, clipId);
+        if (startAgeMs > 0) this.noteStart(spaceName, personId, turnId, Math.min(latestAt, now - startAgeMs, this.heldAhead.get(ahead) ?? latestAt));
+        this.heldAhead.delete(ahead);
+        this.heldStarts.set(spokenKey(spaceName, personId, turnId), startAgeMs > 0 ? { latestAt } : { untimed: true });
+        for (const oldest of this.heldStarts.keys()) {
+            if (this.heldStarts.size <= MAX_SPOKEN) break;
+            this.heldStarts.delete(oldest);
+        }
         this.heldClock.delete(person.uuid);
         this.heldClock.set(person.uuid, clock);
         for (const oldest of this.heldClock.keys()) {
@@ -475,6 +489,16 @@ export class VoiceCalls {
         this.holding.set(key, next);
     }
 
+    /** The message that goes ahead of a held clip: when the hold began, told before the audio has crossed the network. */
+    private holdEnded(spaceName: string, personId: string, clipId: string, startAgeMs: number): void {
+        if (clipId.length > MAX_ID_CHARS || startAgeMs <= 0 || !this.roster.get(spaceName)?.has(personId)) return;
+        this.heldAhead.set(heldAheadKey(spaceName, personId, clipId), Date.now() - startAgeMs);
+        for (const oldest of this.heldAhead.keys()) {
+            if (this.heldAhead.size <= MAX_SPOKEN) break;
+            this.heldAhead.delete(oldest);
+        }
+    }
+
     private notHeard(spaceName: string, personId: string, turnId: string): void {
         this.draft(spaceName, personId, { turnId, state: 'lost', text: '', reason: 'provider', onlyYou: true });
     }
@@ -488,7 +512,7 @@ export class VoiceCalls {
         if (!heard?.held || heard.used) return;
         heard.used = true;
         this.draft(spaceName, personId, { turnId, state: 'final', text: heard.text, onlyYou: true });
-        this.onHeldTurn?.(spaceName, personId, heard.text, { startedAt: this.startedAt(spaceName, personId, turnId), ...this.speech.heard(personId, turnId) });
+        this.onHeldTurn?.(spaceName, personId, heard.text, { startedAt: this.startedAt(spaceName, personId, turnId), ...this.heldStarts.get(spokenKey(spaceName, personId, turnId)), ...this.speech.heard(personId, turnId) });
     }
 
     /** "Send" on words a held turn offered back: they are taken as they were heard, if this person may still ask. */
@@ -2132,6 +2156,9 @@ export class VoiceCalls {
 const PAUSING_REASONS: ReadonlySet<string> = new Set(['key-down', 'provider']);
 
 const callKey = (spaceName: string, personId: string): string => `${spaceName}\n${personId}`;
+/** A held clip before it has a turn: by the sender's own number for it. */
+const heldAheadKey = (spaceName: string, personId: string, clipId: string): string => JSON.stringify([spaceName, personId, clipId]);
+
 const spokenKey = (spaceName: string, personId: string, turnId: string): string => `${spaceName}\n${personId}\n${turnId}`;
 
 /** Bots are known by the tag or by the uuid prefix their token gives them (the same test the game server uses). */

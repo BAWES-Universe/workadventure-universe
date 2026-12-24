@@ -855,7 +855,8 @@ export class DmReplyService extends BaseBehavior {
                         showSteps ??= await this.shouldShowToolCalls(botId);
                         if (showSteps) {
                             steps ??= new ReplySteps();
-                            steps.start(chunk.toolSteps);
+                            // What they asked out loud to have forgotten is not written under the step: it would stay in the chat
+                            steps.start(turnMemory?.dmSpoken ? chunk.toolSteps.map((step) => (step.group === 'forget_memory' ? { ...step, detail: undefined } : step)) : chunk.toolSteps);
                             await showStepsNow();
                         }
                     }

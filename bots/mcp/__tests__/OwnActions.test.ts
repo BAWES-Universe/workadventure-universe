@@ -12,6 +12,7 @@ import { AIService } from '../../ai/AIService';
 import { newControlState, startControlTurn } from '../../ai/ComputerControlTools';
 import { ConfirmationQueue } from '../../ai/ComputerTools';
 import { rememberingAsks, sayingCallReplies } from '../../server/CallReplies';
+import { PRIVATE_WORDS_KEY, privateWordsStore, stillShowsLine } from '../PrivateWords';
 
 vi.mock('../../client/BotClient', () => ({ BotClient: vi.fn() }));
 const keyApps = vi.hoisted(() => ({ list: [] as Array<Record<string, unknown>> }));
@@ -20,10 +21,29 @@ vi.mock('../KeyApps', async (original) => ({ ...(await original<Record<string, u
 const ROOM = '!dm:matrix.test';
 const SARA = { uuid: 'uuid-sara', name: 'Sara', matrixUserId: '@sara:matrix.test', isGuest: false };
 
-function setup({ inCall = true, spoken = true } = {}) {
+/** The shared store's one hash, kept across a restart. */
+const hashStore = () => {
+    const kept = new Map<string, string>();
+    return { kept, hGetAll: async () => Object.fromEntries(kept), hSet: async (_key: string, field: string, value: string) => void kept.set(field, value), hDel: async (_key: string, field: string) => void kept.delete(field) };
+};
+
+function setup({ inCall = true, spoken = true, shared = hashStore(), history = [] as Array<Record<string, any>> } = {}) {
     const orbit = new FakeOrbit();
-    const sent: Array<Record<string, any>> = [];
+    const sent: Array<Record<string, any>> = history;
     const clock = { now: 10_000 };
+    const said: string[] = [];
+    const redacted = new Set<string>();
+    const chat = {
+        fail: false,
+        find: async (_bot: string, _room: string, mark: string) =>
+            sent.flatMap((content, i) => (!redacted.has(`$card${i + 1}`) && content[PRIVATE_WORDS_KEY] === mark ? [`$card${i + 1}`] : [])),
+        redact: async (_bot: string, _room: string, eventId: string) => {
+            if (chat.fail) throw new Error('429');
+            redacted.add(eventId);
+        },
+    };
+    /** Every message still readable in the chat. */
+    const left = () => sent.filter((_content, i) => !redacted.has(`$card${i + 1}`));
     const memory: Record<string, any> = {
         userUuid: SARA.uuid,
         dmRoomId: ROOM,
@@ -53,8 +73,9 @@ function setup({ inCall = true, spoken = true } = {}) {
                 sent.push(content);
                 return `$card${sent.length}`;
             },
-            say: async () => undefined,
+            say: async (_bot, _room, text) => void said.push(text),
         },
+        privateWords: { chat, store: privateWordsStore(() => shared, () => true) },
         gate: { decide: async (call: { toolName: string; serverId?: string }) => (isBuiltInFileAction(call.toolName, call.serverId!) ? fileJobVerdict(call.toolName) : ownVerdict()) } as never,
         tools: {
             find: async (botId, toolName, serverId) => (isOwnAction(toolName, serverId) ? ownEntry(botId, toolName) : fileJobEntry(botId, toolName)),
@@ -77,7 +98,14 @@ function setup({ inCall = true, spoken = true } = {}) {
         await new Promise((resolve) => setTimeout(resolve, 0));
         return verdict;
     };
-    return { service, approvals, orbit, sent, clock, memory, forget, changed, admin, call, heard, say, setItems: (next: typeof items) => (items = next) };
+    const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+    /** A look for words to take out, this much later. */
+    const later = async (ms: number) => {
+        clock.now += ms;
+        await approvals['words']!.sweep();
+        await flush();
+    };
+    return { service, approvals, orbit, sent, said, chat, redacted, left, shared, flush, later, clock, memory, forget, changed, admin, call, heard, say, setItems: (next: typeof items) => (items = next) };
 }
 
 const CANCEL = ['change_task', { id: 'i1', action: 'cancel' }] as const;
@@ -186,10 +214,13 @@ describe('what is being forgotten is not kept anywhere', () => {
         const s = setup();
         await s.call('forget_memory', { about: 'tea' });
         expect(saved(s)).not.toContain('tea');
-        expect(drawn(s.sent[0])).toContain('that you like tea');
+        // The notice itself never holds the words: they are in a marked change to it, which can be redacted
+        expect(JSON.stringify(s.sent[0])).not.toContain('tea');
+        expect(drawn(s.sent[1])).toContain('that you like tea');
         // Nor are they copied into the call's line for a locked phone
         const remembered = rememberingAsks({ send: async () => '$x', say: async () => undefined });
         await remembered.cards.send('b1', ROOM, { ...s.sent[0] });
+        await remembered.cards.send('b1', ROOM, { ...s.sent[1] });
         expect(remembered.since(ROOM, 0)).toBe('Forget for good');
         s.heard();
         await s.say('yes');
@@ -228,6 +259,109 @@ describe('what is being forgotten is not kept anywhere', () => {
         await s.approvals.handleTap('b1', ROOM, SARA, { ask: 'act_1', revision: 2, tap: { action: 'reviewAgain' } as never });
         expect(said).toEqual(['Ask me again, so I can say what would be forgotten.']);
         expect(s.orbit.actions.size).toBe(1);
+    });
+});
+
+describe('the words being forgotten do not stay in the chat', () => {
+    const QUESTION = "I'll forget this for good: that you like tea. Shall I go ahead?";
+    const asked = async (options: Parameters<typeof setup>[0] = {}) => {
+        const s = setup(options);
+        await s.call('forget_memory', { about: 'tea' });
+        return s;
+    };
+    const readable = (s: ReturnType<typeof setup>) => JSON.stringify(s.left());
+    const drawnNow = (s: ReturnType<typeof setup>) => ((s.left().at(-1)!['m.new_content'] ?? s.left().at(-1)!)[ASK_KEY] as AskField);
+
+    it('redacts them once answered yes, and the notice stays and says it was done', async () => {
+        const s = await asked();
+        s.heard();
+        await s.say('yes');
+        await s.flush();
+        expect([...s.redacted]).toEqual(['$card2']);
+        expect(readable(s)).not.toContain('tea');
+        expect(drawnNow(s)).toMatchObject({ answer: { option: 'approve' }, lines: [{ text: '1 thing I remember about you' }] });
+    });
+
+    it.each([
+        ['a spoken no', (s: ReturnType<typeof setup>) => s.approvals.onPersonMessage('b1', ROOM, SARA, 'no')],
+        ['something typed instead', (s: ReturnType<typeof setup>) => s.approvals.onPersonMessage('b1', ROOM, SARA)],
+        ['the decline button', (s: ReturnType<typeof setup>) => s.approvals.handleTap('b1', ROOM, SARA, { ask: 'act_1', revision: 1, tap: { action: 'decide', option: 'decline' } })],
+    ])('redacts them when cancelled by %s', async (_how, end) => {
+        const s = await asked();
+        await end(s);
+        await s.flush();
+        expect(readable(s)).not.toContain('tea');
+        expect(s.left()[0]).toBe(s.sent[0]);
+        expect(drawnNow(s).answer).toBeTruthy();
+        expect(s.forget).not.toHaveBeenCalled();
+    });
+
+    it('redacts them when nobody answers in time', async () => {
+        const s = await asked();
+        s.clock.now = Date.parse('2026-11-04T12:11:00.000Z');
+        await s.approvals['expire']('act_1', s.approvals['cards'].get('act_1')!);
+        await s.flush();
+        expect(readable(s)).not.toContain('tea');
+        expect(drawnNow(s).answer).toEqual({ expired: true });
+    });
+
+    it('takes them out after a restart once the card expires, and at once when it is cancelled', async () => {
+        const before = await asked();
+        const after = setup({ shared: before.shared, history: before.sent });
+        await after.later(60_000);
+        // Still open: it may be answered
+        expect(readable(after)).toContain('tea');
+        await after.later(Date.parse('2026-11-04T12:11:00.000Z'));
+        expect(readable(after)).not.toContain('tea');
+        await after.later(120_000);
+        expect(after.shared.kept.size).toBe(0);
+
+        const cancelled = await asked();
+        const restarted = setup({ shared: cancelled.shared, history: cancelled.sent });
+        restarted.orbit.actions = cancelled.orbit.actions;
+        await restarted.approvals.handleTap('b1', ROOM, SARA, { ask: 'act_1', revision: 1, tap: { action: 'decide', option: 'decline' } });
+        await restarted.flush();
+        expect(readable(restarted)).not.toContain('tea');
+        // The notice is changed where it is, not sent again
+        expect(restarted.sent.at(-1)!['m.relates_to']).toEqual({ rel_type: 'm.replace', event_id: '$card1' });
+    });
+
+    it('tries a failed redaction again, and says the words still show rather than that they are gone', async () => {
+        const s = await asked();
+        s.chat.fail = true;
+        await s.approvals.onPersonMessage('b1', ROOM, SARA);
+        await s.flush();
+        expect(s.said).toEqual([]);
+        await s.later(20_000);
+        await s.later(40_000);
+        await s.later(80_000);
+        expect(s.said).toEqual([stillShowsLine(false)]);
+        expect(readable(s)).toContain('tea');
+        expect(s.shared.kept.size).toBe(1);
+        s.chat.fail = false;
+        await s.later(600_000);
+        expect(readable(s)).not.toContain('tea');
+    });
+
+    it('marks a chat line that holds the question, and takes one that landed after the end', async () => {
+        const s = await asked();
+        const found = s.approvals.privateQuestionIn('b1', ROOM, `Saved it. ${QUESTION}`);
+        expect(found).toEqual({ id: 'act_1', question: QUESTION, mark: { [PRIVATE_WORDS_KEY]: 'act_1' } });
+        expect(s.approvals.privateQuestionIn('b1', ROOM, 'Something else')).toBeUndefined();
+        await s.approvals.onPersonMessage('b1', ROOM, SARA);
+        await s.flush();
+        s.sent.push({ msgtype: 'm.text', body: QUESTION, ...found!.mark });
+        s.approvals.privateLineSent('act_1');
+        await s.flush();
+        expect(readable(s)).not.toContain('tea');
+    });
+
+    it('sends the words nowhere when they cannot be written down to take out later', async () => {
+        const s = setup({ shared: null as never });
+        await s.call('forget_memory', { about: 'tea' });
+        expect(JSON.stringify(s.sent)).not.toContain('tea');
+        expect(s.memory.askedAloud).toBeUndefined();
+        expect(s.forget).not.toHaveBeenCalled();
     });
 });
 

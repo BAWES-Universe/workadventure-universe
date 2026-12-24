@@ -22,6 +22,7 @@ import { BrickRunner } from './BrickRunner';
 import { ComputerReports } from './ComputerReports';
 import { movementLogger } from '../utils/MovementLogger';
 import { rememberingAsks, sayingCallReplies } from './CallReplies';
+import { privateWordsStore } from '../mcp/PrivateWords';
 import { DmReplyService, instructionsFor, type DmRoomLink } from './DmReplyService';
 import { ModelTaskRunner } from './BrickTaskModel';
 import { TaskApps } from './BrickTaskApps';
@@ -235,6 +236,15 @@ const approvals = new ToolApprovals({
         keep: (actionId, audience) => botRegistry.keepCardAudience(actionId, audience),
         read: (actionId) => botRegistry.cardAudience(actionId),
     },
+    // A memory's words on a card and in the spoken question are redacted once it ends (PrivateWords). What is still to take out
+    // is kept in the shared store, so a restart does not leave them; with a store expected and away, the words are not sent
+    privateWords: {
+        chat: {
+            find: (botId, roomId, mark, since) => (matrixBridge ? matrixBridge.privateWordsIn(botId, roomId, mark, since) : Promise.reject(new Error('Direct messages are off'))),
+            redact: (botId, roomId, eventId) => (matrixBridge ? matrixBridge.redactPrivateWords(botId, roomId, eventId) : Promise.reject(new Error('Direct messages are off'))),
+        },
+        store: privateWordsStore(() => botRegistry.evidenceClient(), () => botRegistry.sharedStoreExpected()),
+    },
     followUp: (outcome) => matrixBridge?.sayHowItEnded(outcome) ?? Promise.resolve(),
     // GitHub said no to a call the owner approved: their card, where the card that asked was
     gitHubCard: async ({ botId, roomId, person, nearby }, card) => {
@@ -245,6 +255,7 @@ const approvals = new ToolApprovals({
 // A call waiting on a card is not a quiet one (#2004): the server's own quiet end asks before it hangs up
 botManager.setCallCards((botId, roomId, account, since) => approvals.shownSince(botId, roomId, { uuid: account } as Parameters<typeof approvals.shownSince>[2], since));
 aiService.useApprovals(approvals);
+approvals.clearPrivateWords();
 aiService.useNearbyAsks(nearbyAsks);
 let dmRoom: ((botId: string) => Promise<DmRoomLink | undefined>) | undefined;
 let directChat: ((botId: string, chatId: string) => Promise<DirectChatAnswer>) | undefined;

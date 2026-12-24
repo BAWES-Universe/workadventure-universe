@@ -275,6 +275,10 @@ export type ComputerYes = { kind: 'newJob'; title: string } | { kind: 'retry'; i
 /** How a spoken line reached the bot: when it began, and what the worker heard of it being speech. */
 export interface Heard {
     startedAt?: number;
+    /** Where the start is only known to lie between two times (a held clip): the later one. Absent: `startedAt`. */
+    latestAt?: number;
+    /** When it began can't be known (a held clip from an older game): no yes of it counts. */
+    untimed?: boolean;
     /** True where the worker reports `speech` at all: a line of its without the value is then not taken as heard. An older worker never does. */
     speechReported?: boolean;
     speech?: string;
@@ -376,7 +380,13 @@ export class SpokenAsks {
             this.asks.delete(key);
             return { kind: 'no' };
         }
-        const inTime = ask.heardAt !== undefined && heard.startedAt !== undefined && heard.startedAt >= ask.heardAt && heard.startedAt - ask.heardAt <= waitMs;
+        // After the question by the earliest it can have begun, and soon enough by the latest
+        const inTime = ask.heardAt !== undefined && heard.startedAt !== undefined && heard.startedAt >= ask.heardAt && (heard.latestAt ?? heard.startedAt) - ask.heardAt <= waitMs;
+        // Asking again would bring no better clip from the same game: the card is tapped
+        if (answer === 'yes' && heard.untimed) {
+            this.asks.delete(key);
+            return ask.then && ask.then.kind !== 'newJob' ? { kind: 'dropped' } : { kind: 'tap', line: cannotSayLine(ask.arabic === true) };
+        }
         if (answer === 'yes' && inTime) {
             // The one place what the worker heard of the voice holds a spoken yes back
             const isSpeech = !heard.speechReported || heard.speech === 'heard';

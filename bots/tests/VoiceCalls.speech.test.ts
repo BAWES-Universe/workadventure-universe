@@ -142,7 +142,7 @@ describe('a held clip', () => {
     });
 
     const hold = async (t: ReturnType<typeof setup>) => {
-        t.calls.handlePrivateEvent(from({ $case: 'voiceHeld', voiceHeld: { audio: new Uint8Array(16_000).fill(1) } }));
+        t.calls.handlePrivateEvent(from({ $case: 'voiceHeld', voiceHeld: { audio: new Uint8Array(16_000).fill(1), startAgeMs: 1_100 } }));
         await new Promise((resolve) => setTimeout(resolve, 10));
     };
 
@@ -155,7 +155,7 @@ describe('a held clip', () => {
         t.calls.onHeldTurn = taken;
         t.calls.hearClip = vi.fn(async (): Promise<HeldAnswer> => ({ ok: true, text: 'yes', ...(speech ? { speech } : {}) }));
         await hold(t);
-        expect(taken).toHaveBeenCalledWith(SPACE, 'room_7', 'yes', { startedAt: expect.any(Number), ...expected });
+        expect(taken).toHaveBeenCalledWith(SPACE, 'room_7', 'yes', { startedAt: expect.any(Number), latestAt: expect.any(Number), ...expected });
     });
 
     it('does not take words whose hearing failed for an older worker’s, once the worker has said what it heard', async () => {

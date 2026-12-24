@@ -52,7 +52,7 @@ function setup() {
         approvals.questionHeard('b1', ROOM, SARA, question);
         clock.now += 1_000;
     };
-    const say = async (words: string, extra: { startedAt?: number; speech?: string; speechReported?: boolean } = {}, person = SARA) => {
+    const say = async (words: string, extra: { startedAt?: number; latestAt?: number; untimed?: boolean; speech?: string; speechReported?: boolean } = {}, person = SARA) => {
         const verdict = await approvals.spokenAnswer('b1', ROOM, person, words, { startedAt: clock.now, ...extra });
         await new Promise((resolve) => setTimeout(resolve, 0));
         return verdict;
@@ -136,6 +136,32 @@ describe('asked out loud', () => {
         const question = (proposed as { line: string }).line;
         s.heard(question);
         expect(await s.say('اي', { speechReported: true, speech: 'unknown' })).toEqual({ again: cannotSayLine(true) });
+    });
+
+    it('takes no yes from a held clip whose start is not known, and says to tap', async () => {
+        const s = setup();
+        await s.propose();
+        s.heard();
+        expect(await s.say('yes', { startedAt: undefined, untimed: true })).toEqual({ again: cannotSayLine(false) });
+        expect(await s.say('yes')).toBe('none');
+        expect(s.run).not.toHaveBeenCalled();
+    });
+
+    it('holds a held clip to the question by the earliest it can have begun, and to the wait by the latest', async () => {
+        const over = setup();
+        await over.propose();
+        const heardAt = over.clock.now;
+        over.heard();
+        // It arrived after the question, but the game says the recording began during it
+        expect(await over.say('yes', { startedAt: heardAt - 1, latestAt: over.clock.now })).toMatchObject({ again: expect.any(String) });
+
+        const late = setup();
+        await late.propose();
+        const lateHeardAt = late.clock.now;
+        late.heard();
+        expect(await late.say('yes', { startedAt: lateHeardAt + 1, latestAt: lateHeardAt + 31_000 })).toMatchObject({ again: expect.any(String) });
+        expect(over.run).not.toHaveBeenCalled();
+        expect(late.run).not.toHaveBeenCalled();
     });
 
     it('takes a yes from a worker that never says what it heard, or that heard a voice', async () => {

@@ -28,6 +28,7 @@ import type { AskLine } from './ApprovalCard';
 import { isBatchTool, toolErrorMayHaveRun } from './AppActions';
 import { COMPUTER_FILE_JOB_FINGERPRINT, COMPUTER_FILE_OFF_FINGERPRINT, fileQuestion } from './ComputerFileCard';
 import { OWN_ACTION_FINGERPRINT, ownArgsOf } from './OwnActionCard';
+import { PRIVATE_WORDS_KEY, PrivateWords, stillShowsLine, type PrivateWordsChat, type PrivateWordsStore } from './PrivateWords';
 import { askVerbs, cannotSayLine, closesAsk, composeQuestion, notRecordedLine, refusesOrChanges, refusesSoFar, sayable, SpokenAsks, type AskVerb, type ComputerYes, type Heard, type SpokenVerdict } from './SpokenAsk';
 import { batchCalls } from './AppBatch';
 import type { ToolServerEntry } from './MCPConnector';
@@ -145,6 +146,8 @@ export interface ApprovalDeps {
      * forget it. A card with nothing kept (or no store that answers) is its person's alone.
      */
     cardAudience?: { keep(actionId: string, audience: CardAudience): Promise<void>; read(actionId: string): Promise<string | null> };
+    /** Where a direct chat's words that must not stay (ProposeInput.unsaved) are taken out again (PrivateWords). */
+    privateWords?: { chat: PrivateWordsChat; store?: PrivateWordsStore };
     now?: () => number;
 }
 
@@ -222,6 +225,9 @@ interface Card {
     saidYes?: boolean;
     /** The question in words saved nowhere (ProposeInput.unsaved). */
     unsavedSay?: { en: string | null; ar: string | null };
+    /** That question as it is asked, and its language: a chat line that holds it is marked, and redacted when the card ends. */
+    privateQuestion?: string;
+    arabic?: boolean;
     /** See Outcome.askedAt. */
     askedAt?: number;
     /** See ProposeInput.alone. */
@@ -333,6 +339,7 @@ export class ToolApprovals {
     private readonly spokenAsks: SpokenAsks;
     /** Who said no or wait after their last spoken yes (by SpokenAsks.key): what that yes has not started yet is not started. */
     private readonly calledOffSince = new Set<string>();
+    private readonly words?: PrivateWords;
     /** How long after the question a yes may begin. */
     private readonly yesWaitMs: number;
     private readonly now: () => number;
@@ -342,6 +349,27 @@ export class ToolApprovals {
         this.made = new MakeCounts(this.now);
         this.spokenAsks = new SpokenAsks(this.now);
         this.yesWaitMs = voiceYesWaitSeconds() * 1000;
+        const words = deps.privateWords;
+        if (words) this.words = new PrivateWords(words.chat, words.store, (record) => deps.cards.say(record.botId, record.roomId, stillShowsLine(record.arabic)), this.now);
+    }
+
+    /** At start-up: the words a card from before a restart left in a chat are taken out once it has expired. */
+    clearPrivateWords(): void {
+        this.words?.start();
+    }
+
+    /** A line about to go into this chat holds a question whose words must not stay: the mark it is sent with, and that question. */
+    privateQuestionIn(botId: string, roomId: string, text: string): { mark: Record<string, unknown>; question: string; id: string } | undefined {
+        if (!this.words) return undefined;
+        const holding = [...this.cards].filter(([, card]) => card.botId === botId && card.roomId === roomId && !!card.privateQuestion && text.includes(card.privateQuestion));
+        // The same words can have been asked before: the card that waits now, else the newest
+        const found = holding.find(([, card]) => card.waiting) ?? holding.at(-1);
+        return found ? { mark: { [PRIVATE_WORDS_KEY]: found[0] }, question: found[1].privateQuestion!, id: found[0] } : undefined;
+    }
+
+    /** That line reached the chat: when its card has ended meanwhile, it is taken out now. */
+    privateLineSent(id: string): void {
+        void this.words?.sent(id);
     }
 
     /* ------------------------------------ the card ------------------------------------ */
@@ -432,6 +460,7 @@ export class ToolApprovals {
             const sameCard = this.findWaiting(botId, roomId, person.uuid, entry.serverId, toolName, args, decision, base.conversationKey);
             if (sameCard) {
                 if (input.unsaved) sameCard.unsavedSay = input.unsaved.say;
+                if (input.askAloud) sameCard.arabic = input.askAloud.arabic;
                 // Asked out loud again, or for the first time: the card says a yes answers it
                 const again = task ? undefined : this.askAloud(sameCard, input);
                 const newlySaid = again?.kept === true && !sameCard.facts.sayYes;
@@ -509,6 +538,7 @@ export class ToolApprovals {
                 waiting: true,
                 nearby,
                 ...(input.unsaved ? { unsavedSay: input.unsaved.say } : {}),
+                ...(input.askAloud ? { arabic: input.askAloud.arabic } : {}),
                 ...(nearby && !task && typed?.typed && typed.playerId === person.playerId ? { typedTo: typed } : {}),
                 ...(input.ownersCard ? { ownersCard: true } : {}),
                 ...(input.spoken !== undefined ? { spoken: input.spoken } : {}),
@@ -553,9 +583,13 @@ export class ToolApprovals {
                 // Still waiting at Orbit with no card: the same step asked again must show it, not join it
                 if (task && !closed) await this.cardNotShown(action.id);
                 else if (task) await this.cardShown(action.id);
+                // The words may have reached the chat all the same
+                void this.words?.end(action.id);
                 return { kind: 'failed', result: NO_CARD_RESULT };
             }
             const asked = aloud ? { result: aloud.result, line: aloud.line } : undefined;
+            // A card with words that must not stay ends on its own too, so they are taken out
+            if (!nearby && card.facts.endedLines) this.scheduleExpiry(action.id, card);
             if (!nearby) return asked ? { kind: 'waiting', ...asked, lineId: action.id } : { kind: 'waiting', result: task ? WAITING_TASK_RESULT : WAITING_RESULT };
             this.scheduleExpiry(action.id, card);
             // One line for everyone: the bot needs an OK, or it changed what it asks (the person said something else)
@@ -657,6 +691,7 @@ export class ToolApprovals {
         const own = facts.action.toolFingerprint === OWN_ACTION_FINGERPRINT ? ownArgsOf(facts.action.arguments) : null;
         const verbs = askVerbs(facts.action.toolName, facts.title, own?.approve ?? '', ...(batchCalls(facts.action.arguments)?.map((call) => call.slug) ?? []));
         const kept = this.spokenAsks.prepare(SpokenAsks.key(card.botId, card.roomId, card.person.uuid), { cardId: facts.action.id, revision: facts.action.revision, question, sends, verbs, arabic });
+        if (kept && card.unsavedSay) card.privateQuestion = question;
         return kept ? { result: ASKED_ALOUD_RESULT, line: question, kept } : undefined;
     }
 
@@ -806,6 +841,13 @@ export class ToolApprovals {
     /** Redraws the card at the action's revision with how it ended (or none, while it waits). */
     /** True when the card now shows its words (sent or changed); false when it could not be sent. */
     private async redraw(id: string, card: Card, action: SavedAction | undefined, answer?: AskAnswer): Promise<boolean> {
+        const shown = await this.draw(id, card, action, answer);
+        // It ended: what must not stay in the chat is taken out, and an ending that did not get there is drawn again
+        if (answer && card.facts.action.toolFingerprint === OWN_ACTION_FINGERPRINT) void this.words?.end(id, shown ? undefined : () => this.draw(id, card, undefined, answer));
+        return shown;
+    }
+
+    private async draw(id: string, card: Card, action: SavedAction | undefined, answer?: AskAnswer): Promise<boolean> {
         if (action) card.facts = { ...card.facts, action };
         // What it ended with, for a person who comes back to the bubble (#1658)
         card.lastAnswer = answer;
@@ -874,7 +916,9 @@ export class ToolApprovals {
         const audience = nearby ? await this.deps.cardAudience?.read(id).catch(() => null) : null;
         const alone = nearby && audience !== 'everyone' && audience !== 'typed';
         const typedTo: PrivateTurn | undefined = audience === 'typed' && person.playerId !== undefined ? { playerId: person.playerId, spaceName: roomId, typed: true } : undefined;
-        const card: Card = { botId, roomId, person, facts, waiting: action.status === 'waiting', nearby, ...(alone ? { alone: true } : {}), ...(typedTo ? { typedTo } : {}) };
+        // A card whose words were taken out of the chat since keeps its place there
+        const eventId = !nearby && action.toolFingerprint === OWN_ACTION_FINGERPRINT ? await this.words?.cardEvent(id) : undefined;
+        const card: Card = { botId, roomId, person, facts, waiting: action.status === 'waiting', nearby, ...(eventId ? { eventId } : {}), ...(alone ? { alone: true } : {}), ...(typedTo ? { typedTo } : {}) };
         this.keep(id, card);
         return { card, action };
     }
@@ -1173,11 +1217,31 @@ export class ToolApprovals {
             // The game changes the card it has by its id, so the id is all that says it was sent
             return ask.id;
         }
-        const content = edit && card.eventId ? askEdit(card.eventId, ask) : askNotice(ask);
+        // Words that must not stay (ask.lines while it waits) never go in the notice itself, only in a change to it: the
+        // notice stays in its place when they are redacted
+        const { endedLines } = card.facts;
+        if (endedLines && ask.lines !== endedLines) return this.sendPrivate(card, ask, edit ? card.eventId : undefined);
+        return this.sendNotice(card, edit && card.eventId ? askEdit(card.eventId, ask) : askNotice(ask));
+    }
+
+    private async sendNotice(card: Card, content: Record<string, unknown>): Promise<string> {
         const sent = await this.deps.cards.send(card.botId, card.roomId, content);
         // The chat can answer without an event id (nothing was accepted): that is not a card shown, and nothing that waits for the card to show (a confirmation that the person was told) may go
         if (typeof sent !== 'string' || sent === '') throw new Error('The chat did not take the card');
         return sent;
+    }
+
+    /** Sends a waiting card's words as a marked change to the notice `eventId`, made first when there is none. Answers the notice's id. */
+    private async sendPrivate(card: Card, ask: AskField, eventId: string | undefined): Promise<string> {
+        const notice = eventId ?? (await this.sendNotice(card, askNotice({ ...ask, lines: card.facts.endedLines! })));
+        card.eventId = notice;
+        const id = card.facts.action.id;
+        await this.words?.open({ id, botId: card.botId, roomId: card.roomId, cardEvent: notice, arabic: card.arabic === true, until: ask.expiresAt });
+        const change = askEdit(notice, ask);
+        const content = change['m.new_content'] as Record<string, unknown>;
+        await this.sendNotice(card, { ...change, [PRIVATE_WORDS_KEY]: id, 'm.new_content': { ...content, [PRIVATE_WORDS_KEY]: id } });
+        this.privateLineSent(id);
+        return notice;
     }
 
     /**
@@ -1271,7 +1335,7 @@ export class ToolApprovals {
 
     /** A card nobody answers in a bubble ends on its own: the card says so, and everyone reads one line. */
     private scheduleExpiry(id: string, card: Card): void {
-        if (!card.nearby) return;
+        if (!card.nearby && !card.facts.endedLines) return;
         clearTimeout(card.timer);
         const wait = Date.parse(card.facts.action.reviewExpiresAt) - this.now() + 1500;
         const timer = setTimeout(() => void this.expire(id, card), Math.min(Math.max(wait, 1000), 2 ** 31 - 1));
@@ -1486,6 +1550,7 @@ export class ToolApprovals {
         try {
             // Orbit closes every card of theirs still waiting here, also ones this server no longer holds (after a restart)
             const closed = new Set(await this.deps.orbit.supersede(botId, { requesterKey: person.uuid, conversationKey }));
+            for (const id of closed) if (!waiting.some(([held]) => held === id)) void this.words?.end(id);
             for (const [id, card] of waiting) {
                 if (!closed.has(id)) {
                     card.closing = false;
