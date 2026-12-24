@@ -71,6 +71,25 @@ class DraftMessageService {
         });
     }
 
+    /** Writes the draft worked out from the saved one, reading and writing in ONE transaction. */
+    public updateDraft(id: string, next: (saved: DraftMessage | undefined) => DraftMessage): Promise<void> {
+        return new Promise((resolve, reject) => {
+            if (!this.db) {
+                resolve();
+                return;
+            }
+            const transaction = this.db.transaction("drafts", "readwrite");
+            const store = transaction.objectStore("drafts");
+            const request = store.get(id);
+            request.onsuccess = (event) => {
+                store.put(next((event.target as IDBRequest).result as DraftMessage | undefined));
+            };
+            transaction.oncomplete = () => resolve();
+            transaction.onerror = (event) => reject(asError(event));
+            transaction.onabort = (event) => reject(asError(event));
+        });
+    }
+
     /**
      * Deletes the saved draft only while it still says `message`, comparing and deleting in ONE transaction: a draft saved
      * meanwhile by another box (words typed after a send) is never taken with it.
