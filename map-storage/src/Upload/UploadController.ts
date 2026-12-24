@@ -44,6 +44,15 @@ function applyDirtyWamToStored(stored: string, dirty: WAMFileFormat): WAMFileFor
     return overlayWam(known, dirty, raw);
 }
 
+function isJson(content: string): boolean {
+    try {
+        JSON.parse(content);
+        return true;
+    } catch {
+        return false;
+    }
+}
+
 function directoryRoot(key: string) {
     return hasS3Bucket() ? key : path.posix.normalize("/" + key).slice(1);
 }
@@ -551,7 +560,8 @@ export class UploadController {
             // Not there, but the request can still land. Marked first: reconciling can throw.
             if (current !== content) {
                 mapsManager.distrustFile(key);
-                this.queueMapListCheck(domain, key);
+                // A half written file cannot be listed: checking it would fail until someone replaces it.
+                if (isJson(current)) this.queueMapListCheck(domain, key);
             }
             if (resident) mapsManager.reconcilePendingPatch(key, current);
             if (current !== content) throw writeError;
