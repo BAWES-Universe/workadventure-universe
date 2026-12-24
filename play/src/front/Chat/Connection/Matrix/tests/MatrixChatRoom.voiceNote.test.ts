@@ -165,6 +165,15 @@ describe("MatrixChatRoom.sendVoiceNote", () => {
         expect(get(selectedChatMessageToReply)).toEqual({ id: "$elsewhere" });
     });
 
+    it("keeps a refused note in the chat with its reply, so the composer does not keep it too", async () => {
+        sendMessage.mockImplementationOnce(() => Promise.reject(new Error("refused")));
+        selectedChatMessageToReply.set({ id: "$question" } as never);
+
+        await expect(build().sendVoiceNote(note(), { duration: 1, waveform: [1] })).resolves.toBeUndefined();
+
+        expect(sendMessage.mock.calls[0][1]["m.relates_to"]).toEqual({ "m.in_reply_to": { event_id: "$question" } });
+    });
+
     it("fails when the upload fails, so the recorder keeps the note to send again", async () => {
         uploadContent.mockImplementationOnce(() => Promise.reject(new Error("offline")));
 

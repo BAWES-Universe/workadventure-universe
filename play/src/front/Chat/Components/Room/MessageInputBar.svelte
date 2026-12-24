@@ -3,7 +3,7 @@
 
     // The chats that have a message box right now, one entry per box: there are two for one chat while the layout slides
     // between phone and desktop, and the box that goes must not take the reply from the one that stays.
-    const openBoxes: string[] = [];
+    const openBoxes: { roomId: string; holdsWords: () => boolean }[] = [];
 
     // Per chat, two counts that say whether a reply waited for (a lookup, an upload) is still wanted: `touches` goes up
     // when a message is picked to reply to and when a box opens, `sends` when anything is sent.
@@ -12,8 +12,7 @@
     const countUp = (counts: Map<string, number>, chat: string) => counts.set(chat, (counts.get(chat) ?? 0) + 1);
     // Chats that sent something since their draft was last written: the reply that draft still names is over
     const sentSinceSaved = new Set<string>();
-    // Every time a message is picked to reply to, also the same one again, and every input that leaves words in a box:
-    // the reply showing is then meant for them. Unlike `touches`, a box opening is not counted
+    // Every time a message is picked to reply to, also the same one again. Unlike `touches`, a box opening is not counted
     let picks = 0;
     // Kept for as long as the page: there is nothing to let go of
     // eslint-disable-next-line svelte/no-ignored-unsubscribe
@@ -248,7 +247,11 @@
     // - The proximity chat: in this tab's memory only (ComposerDraftStore), tied to the space it was written in,
     //   so clones never share it and it never shows up in a later bubble.
     const draftRoomId = room.id;
-    openBoxes.push(draftRoomId);
+    // Asked for as it is needed, so it covers every way words get into or out of a box. A held key is not words to answer
+    const thisBox = { roomId: draftRoomId, holdsWords: () => !keyHeld && !isEmptyMessage(message) };
+    openBoxes.push(thisBox);
+    // Words in any box of this chat (two are open while the layout slides): the reply showing is then for them
+    const chatHoldsWords = () => openBoxes.some((box) => box.roomId === draftRoomId && box.holdsWords());
     countUp(touches, draftRoomId);
     // Marks the draft this box saves as it goes
     const boxId = uuid();
@@ -752,10 +755,7 @@
     function onInputHandler() {
         // The field itself: the bound message can still hold what was there before this key.
         if (isEmptyMessage(messageInput?.innerHTML ?? message)) typingSignal.stop();
-        else {
-            typingSignal.keyTyped();
-            picks += 1;
-        }
+        else typingSignal.keyTyped();
     }
 
     // Something (the Picture in Picture chat button) asked for the cursor to go in the message box.
@@ -899,9 +899,7 @@
         const draftText = keyHeld ? "" : message;
         // A reply picked again for files left to send goes with them, and they go with this box, unless a line stays
         goesWithFiles =
-            isEmptyMessage(draftText) &&
-            keptFilesReply?.pick === picks &&
-            files.some(({ id }) => keptFilesReply?.ids.has(id));
+            !chatHoldsWords() && keptFilesReply?.pick === picks && files.some(({ id }) => keptFilesReply?.ids.has(id));
         const savedReply = stillHeld && !goesWithFiles ? replyMessageId : null;
         sentSinceSaved.delete(draftRoomId);
         if (
@@ -936,9 +934,9 @@
         emojiPicker = undefined;
         destroyed = true;
         selectedChatChatMessageToReplyUnsubscriber();
-        openBoxes.splice(openBoxes.indexOf(draftRoomId), 1);
+        openBoxes.splice(openBoxes.indexOf(thisBox), 1);
         // A reply that goes with this box's files is not left to another box of the chat either
-        if (goesWithFiles || !openBoxes.includes(draftRoomId)) selectedChatMessageToReply.set(null);
+        if (goesWithFiles || !openBoxes.some((box) => box.roomId === draftRoomId)) selectedChatMessageToReply.set(null);
     });
 
     // The picker is built once and then shown and hidden. Built again on each open, a new picker could find its
@@ -1141,7 +1139,7 @@
         files = files.filter((file) => file.id !== id);
         filesPreview = filesPreview.filter((filePreview) => filePreview.id !== id);
         if (keptFilesReply?.ids.delete(id) && keptFilesReply.ids.size === 0) {
-            if (keptFilesReply.pick === picks) unselectChatMessageToReply();
+            if (keptFilesReply.pick === picks && !chatHoldsWords()) unselectChatMessageToReply();
             keptFilesReply = undefined;
         }
         if (failedFiles.has(id)) {

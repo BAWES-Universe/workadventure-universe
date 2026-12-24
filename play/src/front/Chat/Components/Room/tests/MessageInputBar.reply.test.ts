@@ -729,6 +729,47 @@ describe("a reply picked in one chat, when another chat is opened", () => {
         expect(get(selectedChatMessageToReply)?.id).toBe("$one");
     });
 
+    it("keeps the reply for words put in without typing, as the box with the failed files leaves", async () => {
+        const uploading = held<number[]>();
+        const room = chatA();
+        Object.assign(room, { sendFiles: () => uploading.promise });
+        const { box, target } = await openBox(room);
+        selectedChatMessageToReply.set(message("$one"));
+        await settle();
+        await attachAndSend(box, target);
+        uploading.resolve([1]);
+        await settle();
+        const second = await openBox(room);
+        await second.box.putText("words from the voice bot");
+        await settle();
+
+        closeBox(box);
+
+        expect(get(selectedChatMessageToReply)?.id).toBe("$one");
+    });
+
+    it("saves no reply when words typed beside the failed files were erased before leaving", async () => {
+        const room = chatA();
+        Object.assign(room, { sendFiles: () => Promise.resolve([1]) });
+        const { box, target } = await openBox(room);
+        selectedChatMessageToReply.set(message("$one"));
+        await settle();
+        await attachAndSend(box, target);
+        const field = target.querySelector<HTMLElement>('[data-testid="messageInput"]')!;
+        const type = async (words: string) => {
+            field.innerHTML = words;
+            field.dispatchEvent(new Event("input"));
+            await settle();
+        };
+        await type("new words");
+        await type("");
+
+        closeBox(box);
+
+        expect(drafts.get("!a-0")?.replyingToMessageId).toBeNull();
+        expect(get(selectedChatMessageToReply)).toBeNull();
+    });
+
     it("adds no reply when a retry of the kept files fails after their box left", async () => {
         vi.spyOn(console, "error").mockImplementation(() => {});
         const retrying = held<number[]>();

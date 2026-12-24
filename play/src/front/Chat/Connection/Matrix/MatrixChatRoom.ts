@@ -1612,7 +1612,8 @@ export class MatrixChatRoom
 
     /**
      * Sends a recorded voice note as an audio message with Element's voice flag, so Element shows it as a voice message
-     * (and draws its shape) as it does ours. Unlike `sendFiles` it fails loudly: the composer keeps the note to retry.
+     * (and draws its shape) as it does ours. A failed UPLOAD rejects: the composer keeps the note to retry. A message the chat
+     * server refuses stays in the chat as not sent, with its reply and its retry, so the composer must not keep it too.
      */
     async sendVoiceNote(file: File, details: VoiceNoteDetails): Promise<void> {
         // Taken now, before the upload: the composer's reply target is global, and may be gone or another chat's after it
@@ -1620,7 +1621,7 @@ export class MatrixChatRoom
         const content = await this.fileContent(file, details, undefined, true);
         if (replyTo !== undefined)
             Object.assign(content, { "m.relates_to": { "m.in_reply_to": { event_id: replyTo } } });
-        await this.matrixRoom.client.sendMessage(this.matrixRoom.roomId, content);
+        await this.sendInOrder([content]);
     }
 
     private async postFile(file: File, voice?: VoiceNoteDetails, plain = false) {
