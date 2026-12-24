@@ -606,6 +606,16 @@ describe('what counts as data, and as one link', () => {
         expect([tab.rows, tab.addressCells, tab.clickable]).toEqual([2, 1, 1]);
     });
 
+    it('finds no difference in a copy of a linked formula that shows nothing, its link on the cell or in the formula', async () => {
+        for (const [formula, link] of [['IF(A1="","",A1)', true], ['HYPERLINK("https://a.example.test/","")', false]] as const) {
+            const target = { Target: 'https://a.example.test/' };
+            const made = workbook([{ name: 'S', rows: [['a', '']], with: (s) => (s.B1 = { t: 's', v: '', ...(link ? { l: target } : {}) }) }]);
+            const source = await patched(made, (parts) => swap(parts, 'xl/worksheets/sheet1.xml', /<c r="B1"[^>]*?(\/>|>.*?<\/c>)/, `<c r="B1" t="str"><f>${formula.replace(/"/g, '&quot;')}</f><v></v></c>`));
+            const copy = workbook([{ name: 'S', rows: [['a', '']], with: (s) => (s.B1 = { t: 's', v: '', l: target }) }]);
+            expect((await against(copy, source)).result.verdict).toBe('matched');
+        }
+    });
+
     it('matches rows by a column without leaving out an unnamed formula whose result was not saved', async () => {
         const source = workbook([{ name: 'S', rows: [['Id'], ['1'], ['2']] }]);
         const made = workbook([{ name: 'S', rows: [['Id'], ['1', 'x'], ['2']] }]);
