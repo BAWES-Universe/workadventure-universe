@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 
 const DIR = process.argv[2];
+const START = randomUUID(); // tells the near end that this is a new start, so that it stops waiting on the old one
 const SECRET = fs.readFileSync(`${DIR}/secret`, 'utf8').trim();
 const CONTROL_PORT = Number(process.env.CONTROL_PORT || 9700);
 const plainPorts = (process.env.PLAIN_PORTS || '').split(',').filter(Boolean).map(Number);
@@ -67,7 +68,7 @@ http.createServer(async (req, res) => {
         if (url.searchParams.get('end')) out.end();
         return res.writeHead(200).end('ok');
     }
-    if (url.pathname === '/up') return res.end('up');
+    if (url.pathname === '/up') return res.end(START);
     res.writeHead(404).end();
 }).listen(CONTROL_PORT, '0.0.0.0');
 https.createServer({ key: fs.readFileSync(`${DIR}/key.pem`), cert: fs.readFileSync(`${DIR}/cert.pem`) }, intake(8443)).listen(8443, '127.0.0.1');

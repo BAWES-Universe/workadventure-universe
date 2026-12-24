@@ -73,19 +73,34 @@ async function carry(call) {
         console.log(JSON.stringify({ at: new Date().toISOString(), port: call.port, path: call.path.split('?')[0], error: String(error).slice(0, 120) }));
     }
 }
+// A restart of the computer leaves the waiting calls hanging on a far end that is gone. So the far end is asked once a second who it is, and a new
+// answer lets go of all of them at once (40 s is the last resort)
+let renewed = new AbortController(), start = null;
+async function watch() {
+    for (;;) {
+        const now = await far('/up', { signal: AbortSignal.timeout(3_000) }).then((answer) => (answer.ok ? answer.text() : null)).catch(() => null);
+        if (now && now !== start) {
+            if (start) console.log(JSON.stringify({ at: new Date().toISOString(), new_start_of_the_far_end: true }));
+            start = now;
+            renewed.abort(new Error('the far end is new'));
+            renewed = new AbortController();
+        }
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+    }
+}
 async function pull() {
     for (;;) {
         try {
-            // The far end answers within 25 s; a call left hanging when the computer restarted must not keep its place for ever
-            const answer = await far('/pull', { signal: AbortSignal.timeout(40_000) });
+            const answer = await far('/pull', { signal: AbortSignal.any([AbortSignal.timeout(40_000), renewed.signal]) });
             if (!answer.ok) throw new Error(`pull ${answer.status}`);
             const call = JSON.parse(await answer.text());
             if (call) void carry(call);
         } catch (error) {
             console.error(new Date().toISOString(), String(error).slice(0, 160));
-            await new Promise((resolve) => setTimeout(resolve, 2000));
+            await new Promise((resolve) => setTimeout(resolve, 500));
         }
     }
 }
 process.on('unhandledRejection', (error) => console.error(new Date().toISOString(), 'unhandled', String(error).slice(0, 160)));
 for (let n = 0; n < 6; n++) void pull();
+void watch();
