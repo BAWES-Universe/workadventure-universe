@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 /**
  * Reminders, on the bot server (game #2002). Orbit is the only scheduler: it hands out what fell due, once for each due time. A
  * reminder is fixed text with no model: it is said once in its owner's own chat with their Brick, under the run's own id as its
@@ -633,5 +635,13 @@ describe('the bot server asks Orbit only for what it can run', () => {
         expect((await service.claimDueItems(RUNNABLE_KINDS)).failed).toEqual([]);
         request.mockRestore();
         vi.unstubAllEnvs();
+    });
+});
+
+describe('the server’s speaker for reminders and checks', () => {
+    it('hands the chat what a message carries, the check it came from among it (the server cannot be started in a test, so its source is read)', () => {
+        const source = readFileSync(join(__dirname, '..', 'server', 'index.ts'), 'utf8');
+        expect(source).toContain('say: async (brickId, matrixUserId, text, transactionId, extra) => {');
+        expect(source).toContain('bridge.speakInDirectChat(brickId, matrixUserId, text, transactionId, extra)');
     });
 });

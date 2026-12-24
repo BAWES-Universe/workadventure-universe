@@ -18,7 +18,7 @@ export const FINISH_CHECK_TOOL = 'finish_check';
 
 /** Most model calls (rounds of tool calls) one run may take: a run is a check, not a conversation. */
 export const TASK_MAX_STEPS = 8;
-const MESSAGE_MAX = 1200;
+export const MESSAGE_MAX = 1200;
 const LINE_MAX = 300;
 const STEP_MAX = 200;
 const STEPS_MAX = 30;
@@ -64,7 +64,7 @@ export function taskToolDefinitions(): ToolDefinition[] {
                     type: 'object',
                     properties: {
                         result: { type: 'string', enum: ['nothing_new', 'tell_them', 'reached', 'ask_them', 'cannot'] },
-                        message: { type: 'string', description: 'What they will read, in your own voice, short and plain. For tell_them, reached and ask_them (what you found and why you ask; the three answers are added for you).' },
+                        message: { type: 'string', description: 'What they will read, in your own voice, short and plain, at most 1200 characters. For tell_them, reached and ask_them (what you found and why you ask; the three answers are added for you).' },
                         ask: { type: 'string', enum: ['unsure', 'date_passed'], description: 'ask_them: unsure (you cannot tell if the outcome is reached) or date_passed (the date they cared about has passed).' },
                         needs_you: { type: 'boolean', description: 'tell_them: true when you need them to do or decide something.' },
                         evidence: { type: 'string', description: 'reached: what shows the outcome is reached (the thing itself, not that something was submitted).' },

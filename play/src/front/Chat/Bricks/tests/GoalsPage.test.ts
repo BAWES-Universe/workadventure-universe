@@ -117,6 +117,28 @@ describe("Goals and tasks across all Bricks (#2002, mock t-7-all)", () => {
         await settle();
     }
 
+    it("says on the row of a watch or briefing that waits that it waits, where it says when it runs", async () => {
+        const since = "2026-11-15T13:00:00.000Z";
+        await show([
+            row({ id: "w", kind: "watch", words: "flight prices", cadence: daily, heldSince: since, nextDueAt: null }),
+            row({
+                id: "s",
+                kind: "schedule",
+                words: "Briefing",
+                cadence: daily,
+                heldSince: since,
+                noUsage: true,
+                nextDueAt: null,
+            }),
+        ]);
+        const rows = all("goalsPageRow").map((one) => text(one));
+        expect(rows.find((one) => one.startsWith("flight prices"))).toContain("Brick · Waiting until your usage");
+        expect(rows.find((one) => one.startsWith("Briefing"))).toContain(
+            "Brick · Waiting. Your account has no Universe AI usage right now"
+        );
+        for (const one of rows) expect(one).not.toContain("8:00 AM");
+    });
+
     it("lists every Brick's goals and tasks in three parts, each row saying its Brick", async () => {
         await show([
             row({

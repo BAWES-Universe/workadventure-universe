@@ -319,6 +319,8 @@ export type ItemAnswer<T extends object> = ({ ok: true } & T) | ItemRefused;
 /** A reminder, schedule, watch or goal as Orbit shows it (the fields a Brick reads). */
 export interface BrickItemView {
     id: string;
+    /** It waits and its person has no Universe AI usage at all: Orbit then gives no next time. */
+    noUsage?: true;
     kind: 'reminder' | 'schedule' | 'watch' | 'goal';
     words: string;
     /** A watch: when it speaks. A goal: the outcome that counts as reached. */

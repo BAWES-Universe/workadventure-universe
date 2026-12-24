@@ -9,9 +9,8 @@ import type { TaskApps, TaskAppsSession } from './BrickTaskApps';
 import { cutWithNote } from './BrickAppAnswer';
 import { NO_TOOLS_REFUSAL } from '../ai/replyProblem';
 import { CheckReads } from './BrickCheckReads';
-import { contradictedBy, decideCheck } from './BrickCheckDecision';
-import { keyOf } from './BrickCheckRecords';
-import { FINISH_CHECK_TOOL, NO_FINISH_REASON, READ_PAGE_TOOL, TASK_MAX_STEPS, readFinish, taskPrompt, taskToolDefinitions, type TaskResult } from './BrickTaskRun';
+import { decideCheck } from './BrickCheckDecision';
+import { FINISH_CHECK_TOOL, MESSAGE_MAX, NO_FINISH_REASON, READ_PAGE_TOOL, TASK_MAX_STEPS, readFinish, taskPrompt, taskToolDefinitions, type TaskResult } from './BrickTaskRun';
 
 /** What the model of a Brick is told about the Brick itself. */
 export interface TaskBrick {
@@ -58,10 +57,11 @@ export class ModelTaskRunner implements BrickTaskModel {
         let result: TaskResult | null = null;
         const reads = new CheckReads();
         let finish: Record<string, unknown> = {};
-        // A goal that says it reached its outcome against a later receipt is shown the receipt once; the state it must then give is kept here
-        const disputes = new Map<string, string | undefined>();
+        // A goal that says it reached its outcome against a later receipt is shown the receipt once; the things it was shown are kept here
+        const disputes = new Set<string>();
         let disputed = false;
         let askedToShow = false;
+        let askedShorter = false;
         const runTool = async (name: string, args: Record<string, unknown>): Promise<string> => {
             if (name === READ_PAGE_TOOL) {
                 try {
@@ -77,19 +77,27 @@ export class ModelTaskRunner implements BrickTaskModel {
                 if (read.result.kind !== 'cannot' && !apps?.waiting() && reads.needsReceiptLookup([...(read.result.records?.raised ?? []), ...(read.result.records?.held ?? [])])) {
                     return JSON.stringify({ error: 'Look again in that App for a later receipt or reversal for the same reference before reporting a bill. If you cannot check, use cannot.' });
                 }
+                // Asked once for a message that fits, so no end is cut off (decideCheck handles one that still does not)
+                if (!askedShorter && read.result.kind !== 'cannot' && read.result.kind !== 'nothing_new' && typeof args.message === 'string' && args.message.trim().length > MESSAGE_MAX) {
+                    askedShorter = true;
+                    return JSON.stringify({ error: `The message is longer than ${MESSAGE_MAX} characters, so its end would be lost. Call finish_check again with a shorter one that keeps every item.` });
+                }
                 if (read.result.kind === 'reached' && !apps?.waiting()) {
                     const cited = [...(read.result.records?.raised ?? []), ...(read.result.records?.held ?? [])];
-                    const seen = reads.verify(cited);
-                    const later = seen.filter((one) => contradictedBy(one) && !disputes.has(keyOf(one.actual)));
-                    if (later.length) {
-                        for (const one of later) disputes.set(keyOf(one.actual), one.actual.state);
-                        return JSON.stringify({ error: `A later receipt says otherwise: ${later.map((one) => `${one.actual.ref} is now ${one.actual.state}`).join(', ')}. If the outcome is not reached after all, do not use reached. If it still is, keep each of these listed with its latest state.` });
+                    const stands = reads.against(cited, `${String(args.message ?? '')}\n${String(args.evidence ?? '')}`);
+                    const fresh = stands.filter((one) => !disputes.has(one.ref));
+                    if (fresh.length) {
+                        for (const one of fresh) disputes.add(one.ref);
+                        const found = fresh.map((one) => (one.state ? `${one.ref} is now ${one.state}` : `${one.ref} has receipts from the same time that disagree`)).join(', ');
+                        return JSON.stringify({ error: `A later receipt says otherwise: ${found}. If the outcome is not reached after all, do not use reached. If it still is, keep each of these listed with its latest state.` });
                     }
-                    if (seen.length < cited.length && !askedToShow) {
+                    if (!askedToShow && cited.some((one) => !reads.mentions(one.ref))) {
                         askedToShow = true;
                         return JSON.stringify({ error: 'A reference you listed is not in anything you read. Look again, or leave it out.' });
                     }
-                    disputed = [...disputes].some(([key, state]) => !seen.some((one) => keyOf(one.actual) === key && one.original.state === state));
+                    // Each thing it was shown is listed now, with the state the receipts give it
+                    const listed = new Set(reads.verify(cited).map((one) => one.original.ref));
+                    disputed = [...disputes].some((ref) => !listed.has(ref) || stands.some((one) => one.ref === ref && one.state !== null));
                 }
                 finish = args;
                 result = read.result;

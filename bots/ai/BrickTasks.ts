@@ -393,6 +393,7 @@ function view(item: BrickItemView, now: number, workdays: number[] | null, zone:
         ...(item.condition ? { speaks_when: item.condition } : {}),
         ...(item.outcome ? { done_when: item.outcome } : {}),
         state: item.state,
+        ...(item.noUsage ? { waiting: 'Their account has no Universe AI usage right now, so this is not running. Say so plainly, with no time it comes back. They can switch you to their own AI key.' } : {}),
         ...(item.nextDueAt ? { next: sayMoment(item.nextDueAt, zone, now) } : {}),
         // A snoozed run moves that one run only: the schedule goes on at its own time after it
         // (a one-off has no schedule after it, and a regular time that is not after the snooze is no "then": the same rule as the line on the screen)

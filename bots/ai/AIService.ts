@@ -5422,7 +5422,9 @@ ${toolsOffClosing()}`;
         // A model that answers in words instead of calling a tool is asked once more, then it is a no
         let user = opts.user;
         let nudged = false;
-        for (let round = 1; round <= opts.maxSteps; round++) {
+        // A finish that was sent back on the last round gets one more, so a run that had its answer is not lost to the correction
+        let allowed = opts.maxSteps;
+        for (let round = 1; round <= allowed; round++) {
             if (opts.signal?.aborted) return { ended: 'failed', error: 'stopped' };
             if (!(await opts.permit())) return { ended: 'not_permitted' };
             // One ledger for each call: each is a usage row of its own
@@ -5483,7 +5485,7 @@ ${toolsOffClosing()}`;
             }
             const pending = Array.from(calls.values()).filter((call) => call.name.trim() !== '');
             if (pending.length === 0) {
-                if (nudged || round >= opts.maxSteps) return { ended: 'no_tool' };
+                if (nudged || round >= allowed) return { ended: 'no_tool' };
                 nudged = true;
                 user = `${opts.user}\n\nAnswer by calling a tool this time: end the check by calling ${opts.final}, not with plain words.`;
                 continue;
@@ -5506,6 +5508,7 @@ ${toolsOffClosing()}`;
                     finished = true;
                     break;
                 }
+                if (call.name === opts.final && round === opts.maxSteps) allowed = opts.maxSteps + 1;
             }
             if (finished) return { ended: 'final' };
             room.add(stepOf(round, content, pending, results, reasoning));

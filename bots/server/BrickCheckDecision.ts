@@ -76,7 +76,7 @@ export function itemReminder(run: DueRun): TaskResult | null {
 }
 
 /** Whether a later receipt says something else than the state the model gave for a thing. */
-export const contradictedBy = ({ original, actual }: { original: RaisedRef; actual: RaisedRef }): boolean => actual.state !== original.state;
+const contradictedBy = ({ original, actual }: { original: RaisedRef; actual: RaisedRef }): boolean => actual.state !== original.state;
 
 /** `disputed`: the run was shown a later receipt against something it cited, and its final word did not take that state on. */
 export function decideCheck(run: DueRun, result: TaskResult, reads: CheckReads, args: Record<string, unknown>, waiting: boolean, disputed = false): TaskResult {
@@ -133,13 +133,26 @@ export function decideCheck(run: DueRun, result: TaskResult, reads: CheckReads, 
     if (!schedule && result.kind === 'tell' && quiet) return { kind: 'nothing_new', progress: result.progress, ...facts };
     if (result.kind === 'nothing_new' && !raised.length) return { ...bare, ...facts };
     const names = raised.map((one) => labels.get(keyOf(one))?.name ?? null);
+    // What can be said of each thing in a line of its own; none has nothing to say but that it is new
+    const said = raised.map((one) => labels.get(keyOf(one))?.detail || labels.get(keyOf(one))?.name || '');
     const extras = raised.length ? { names } : {};
     // The model's own message can be longer than a chat message holds; it was cut when its finish was read
     const cut = typeof args.message === 'string' && hideSecrets(args.message).trim().length > MESSAGE_MAX;
     if (result.kind === 'ask' || result.kind === 'reached') {
         // What was cut off may have carried an item: nothing is recorded as told, so a later check can say it again
-        if (cut && raised.length) return { ...result, records: { ...records, raised: [], complete: false } };
-        return { ...result, ...facts, ...extras };
+        if (!cut || !raised.length) return { ...result, ...facts, ...extras };
+        // A goal that reached its outcome ends here, with no later check: the things are written as whole lines under the words
+        let message = result.message;
+        if (result.kind === 'reached') {
+            const lines: string[] = [];
+            for (const text of said.filter(Boolean)) {
+                if ([...lines, text].join('\n').length > MESSAGE_MAX / 2) break;
+                lines.push(text);
+            }
+            const under = lines.join('\n');
+            if (under) message = hideSecrets(`${message.slice(0, MESSAGE_MAX - under.length - 1)}\n${under}`).slice(0, MESSAGE_MAX);
+        }
+        return { ...result, message, records: { ...records, raised: [], complete: false } };
     }
 
     // Mixed news cannot safely reuse prose about both old and new items. Compose from the fresh lines only.
@@ -159,10 +172,15 @@ export function decideCheck(run: DueRun, result: TaskResult, reads: CheckReads, 
         }
     }
     // The model's own words would lose their end here (to the chat limit or to the footer), and with it news that would then count as told.
-    // With new items, whole item lines are written instead; with none, the words are kept and the footer goes.
+    // Words that fit by themselves are kept and the footer goes. Words over the chat limit give way to whole item lines when every new
+    // item has something to say; otherwise they are kept as far as they fit, and nothing is recorded as told.
+    let untold = false;
     if (!rebuild && (cut || (still && clean(result.kind === 'tell' ? result.message : '').length + still.length + 1 > MESSAGE_MAX))) {
-        if (raised.length) rebuild = true;
-        else still = '';
+        if (cut && raised.length && said.every(Boolean)) rebuild = true;
+        else {
+            still = '';
+            untold = cut;
+        }
     }
     const head = rebuild && schedule && !partial ? [clean(line(args.briefing, LINE_MAX))].filter(Boolean) : [];
     const tail = rebuild ? [...(partial ? [INCOMPLETE] : []), ...(still ? [still] : [])] : [];
@@ -186,7 +204,7 @@ export function decideCheck(run: DueRun, result: TaskResult, reads: CheckReads, 
     let message = compose(fit);
     // Hiding a secret that crosses two lines can make the text longer: fewer whole lines go out, never a line cut in the middle
     while (rebuild && fit > 0 && message.length > MESSAGE_MAX) message = compose(--fit);
-    const carried = rebuild ? raised.slice(0, fit) : raised;
+    const carried = untold ? [] : rebuild ? raised.slice(0, fit) : raised;
     if (carried.length < raised.length) {
         records.raised = carried;
         records.complete = false;

@@ -532,7 +532,7 @@ describe('what waits for usage is said once', () => {
         const notice = heldNoticeOf({ ...heldNotice(), noUsage: true })!;
         expect(notice.noUsage).toBe(true);
         expect(heldText(notice)).toBe(
-            '"Watch the flight price to London" can\'t run: your account has no Universe AI usage right now. Nothing is lost. To run it, switch me to your own AI key.'.replace('Watch the flight price to London', heldNotice().words.trim())
+            '"Visa in hand before 12 Dec" can\'t run: your account has no Universe AI usage right now. Nothing is lost. To run it, switch me to your own AI key.'
         );
         expect(heldText(notice)).not.toMatch(/carries on|11:20/);
     });
@@ -719,6 +719,17 @@ describe('each model call of a run is on the books, one row each, under the runâ
         expect(seen[2][1].content).toContain('Only the first');
         expect(seen[2][1].content.startsWith('B'.repeat(100))).toBe(true);
         expect(seen[2][1].content.length).toBeLessThan(700);
+    });
+
+    it.each([
+        ['accepted', ['{"error":"Look again."}', '{"ok":true}'], 'final'],
+        ['sent back again', ['{"error":"Look again."}', '{"error":"Look again."}'], 'steps'],
+    ])('gives a finish sent back on the last round one more, and only one (%s)', async (_name, answers, ended) => {
+        const finish = [{ content: '', done: false, toolCalls: [{ id: 'f', name: 'finish_check', arguments: '{"result":"nothing_new"}' }] }, done(50)];
+        const { ai, tracked } = service([finish, finish, finish]);
+        let n = 0;
+        expect(await ai.runBrickTask({ ...base, maxSteps: 1, permit: async () => true, runTool: async () => answers[n++] })).toEqual({ ended });
+        expect(tracked).toHaveLength(2);
     });
 
     it('goes on after a tool, ends after finish_check ran, and books each call on the task channel with its own id', async () => {

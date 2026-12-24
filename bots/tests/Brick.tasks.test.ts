@@ -595,6 +595,14 @@ describe('setting a briefing, a watch or a goal', () => {
         expect(items[1]).toMatchObject({ kind: 'goal', done_when: 'the visa is issued', repeats: 'every day' });
     });
 
+    it('says why an item is waiting when its owner has no Universe AI usage at all, with no time it comes back', async () => {
+        const { context } = setUp({ items: [item({ id: 'w', kind: 'watch', words: 'flight prices', noUsage: true, nextDueAt: null })] });
+        const { items } = (await runTaskTool(MY_TASKS_TOOL, {}, context)) as { items: Record<string, unknown>[] };
+        expect(items[0]).toMatchObject({ waiting: expect.stringContaining('no Universe AI usage') });
+        expect(items[0].waiting).toContain('switch you to their own AI key');
+        expect(items[0]).not.toHaveProperty('next');
+    });
+
     it('changes a watch’s condition, a goal’s outcome and how often it checks', async () => {
         const { admin, context } = setUp();
         await runTaskTool(CHANGE_TASK_TOOL, { id: 'w', action: 'change', speak_when: 'it drops under KWD 80' }, context);
