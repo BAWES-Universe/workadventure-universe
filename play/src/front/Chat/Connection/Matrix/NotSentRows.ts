@@ -11,7 +11,10 @@ export class NotSentRows {
     private readonly made = new Map<string, MatrixChatMessage>();
     readonly messages: Readable<readonly ChatMessage[]>;
 
+    private readonly stopFollowing: () => void;
+
     constructor(outbox: NotSentOutbox, build: (event: MatrixEvent) => MatrixChatMessage) {
+        this.stopFollowing = outbox.followOtherTabs();
         this.messages = derived(outbox.entries, (entries) => {
             const kept = new Set(entries.map((entry) => entry.txnId));
             this.made.forEach((message, txnId) => {
@@ -46,6 +49,7 @@ export class NotSentRows {
     }
 
     destroy(): void {
+        this.stopFollowing();
         this.made.forEach((message) => message.destroy());
         this.made.clear();
     }

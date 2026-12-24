@@ -202,6 +202,10 @@ export class MatrixChatRoom
     /** What the chat server did not take (see NotSentOutbox): it outlives this object, the rows drawn for it do not. */
     private readonly outbox: NotSentOutbox;
     private readonly notSentRows: NotSentRows;
+    /** What `sendOrDrop` could not send, by its content, for when the caller tries the same again. */
+    private readonly refusedSends = new Map<string, MatrixEvent>();
+    /** The uploaded content of recordings: one tried again is the same message, not a new upload. */
+    private readonly uploadedNotes = new WeakMap<File, Awaited<ReturnType<MatrixChatRoom["fileContent"]>>>();
     /** My messages that were not sent, drawn among `messages` at the place they were sent. */
     readonly notSentMessages: NotSentRows["messages"];
 
@@ -1139,28 +1143,34 @@ export class MatrixChatRoom
     }
 
     /**
-     * Sends one message and rejects when the chat server did not take it, leaving no copy behind: the caller tells the person,
-     * so it is not also kept as a not-sent message.
+     * Sends one message and rejects when the chat server did not take it: the caller tells the person, so it is not also shown as a
+     * not-sent message. When the caller sends the very same thing again it goes as the same event under the same transaction id, so
+     * one whose answer was lost does not arrive twice. `once`: the content is of one thing (a recording), never sent a second time on
+     * purpose, so it is not sent again either when it turned out to have arrived.
      */
-    private async sendOrDrop(content: RoomMessageEventContent): Promise<void> {
-        // The send's own transaction id: the event the chat keeps for it is found by this, never by its words
-        const txnId = this.matrixRoom.client.makeTxnId();
-        this.outbox?.own(txnId, "drop");
+    private async sendOrDrop(content: RoomMessageEventContent, once = false): Promise<void> {
+        const { client, roomId } = this.matrixRoom;
+        const key = JSON.stringify(content);
+        const earlier = this.refusedSends.get(key);
+        this.refusedSends.delete(key);
+        const again = earlier?.status === EventStatus.NOT_SENT ? earlier : undefined;
+        if (earlier && !again && once) return;
+        const txnId = again?.getTxnId() ?? client.makeTxnId();
+        this.outbox?.own(txnId, "keep");
         // The local copy, seen while the request is out: the server can take it (its copy comes back by sync) before the
         // request itself fails, and then it was sent, not lost
-        let local: MatrixEvent | undefined;
+        let local = again;
         const onEcho = (event: MatrixEvent) => {
             if (event.getTxnId() === txnId) local = event;
         };
         this.matrixRoom.on(RoomEvent.LocalEchoUpdated, onEcho);
         try {
-            await this.matrixRoom.client.sendMessage(this.matrixRoom.roomId, content, txnId);
+            if (again) await client.resendEvent(again, this.matrixRoom);
+            else await client.sendMessage(roomId, content, txnId);
         } catch (error) {
-            // Left as is, on purpose: when the answer was lost and sync has not shown the copy yet, a new try is a new transaction and the message can
-            // arrive twice. The SDK (32.4.0, Room.addPendingEvent) refuses a transaction id it has seen, even after the event was cancelled, so the old one cannot be used
-            // again; keeping the unsent copy would show a second, not-sent message.
             // The server's copy replaced the local one (or says sent): it went, so this is not a failure
             if (local && (local.status === null || local.status === EventStatus.SENT)) return;
+            if (local) this.refusedSends.set(key, local);
             throw error;
         } finally {
             this.matrixRoom.off(RoomEvent.LocalEchoUpdated, onEcho);
@@ -1600,15 +1610,18 @@ export class MatrixChatRoom
     /**
      * Sends a recorded voice note as an audio message with Element's voice flag, so Element shows it as a voice message
      * (and draws its shape) as it does ours. Unlike `sendFiles` it fails loudly, also when the chat server refuses the message:
-     * the composer keeps the note, the only copy, to retry.
+     * the composer keeps the note, the only copy, to retry, and the retry is the same message (see `sendOrDrop`).
      */
     async sendVoiceNote(file: File, details: VoiceNoteDetails): Promise<void> {
         // Taken now, before the upload: the composer's reply target is global, and may be gone or another chat's after it
         const replyTo = get(selectedChatMessageToReply)?.id;
-        const content = await this.fileContent(file, details, undefined, true);
-        if (replyTo !== undefined)
-            Object.assign(content, { "m.relates_to": { "m.in_reply_to": { event_id: replyTo } } });
-        await this.sendOrDrop(content as unknown as RoomMessageEventContent);
+        const uploaded = this.uploadedNotes.get(file) ?? (await this.fileContent(file, details, undefined, true));
+        this.uploadedNotes.set(file, uploaded);
+        const content =
+            replyTo === undefined
+                ? uploaded
+                : { ...uploaded, "m.relates_to": { "m.in_reply_to": { event_id: replyTo } } };
+        await this.sendOrDrop(content as unknown as RoomMessageEventContent, true);
     }
 
     private async postFile(file: File, voice?: VoiceNoteDetails, plain = false) {

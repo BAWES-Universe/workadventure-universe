@@ -19,7 +19,14 @@ import { EventStatus, EventType, RelationType, RoomEvent } from "matrix-js-sdk";
 import type { IEvent, MatrixClient, MatrixEvent, Room } from "matrix-js-sdk";
 import type { Readable } from "svelte/store";
 import { writable } from "svelte/store";
-import { notSentGeneration, readNotSent, removeNotSent, writeNotSent } from "./notSentStorage";
+import {
+    endNotSent,
+    isNotSentOver,
+    notSentGeneration,
+    onNotSentElsewhere,
+    readNotSent,
+    writeNotSent,
+} from "./notSentStorage";
 
 export interface NotSentEntry {
     txnId: string;
@@ -89,7 +96,22 @@ export class NotSentOutbox {
     retry(txnId: string): void {
         const event = this.records.get(txnId);
         if (event?.status !== EventStatus.NOT_SENT) return;
-        this.resend(event);
+        if (this.isOver(txnId)) this.discard(txnId);
+        else this.resend(event);
+    }
+
+    /** Lets go what another tab deleted or saw go, now and whenever one does. Returns how to stop. */
+    followOtherTabs(): () => void {
+        const letGo = () => {
+            // One on its way is left to its outcome
+            for (const txnId of Array.from(this.records.keys())) if (this.isOver(txnId)) this.discard(txnId);
+        };
+        letGo();
+        return onNotSentElsewhere(this.userId, this.room.roomId, letGo);
+    }
+
+    private isOver(txnId: string): boolean {
+        return isNotSentOver(this.userId, this.room.roomId, txnId);
     }
 
     /** Lets a kept message go, on this device only: nothing is asked of the server. */
@@ -108,6 +130,11 @@ export class NotSentOutbox {
     recover(event: MatrixEvent): boolean {
         const txnId = event.getTxnId();
         if (!txnId || !isMessage(event)) return false;
+        // Another tab let it go since
+        if (this.isOver(txnId)) {
+            this.client.cancelPendingEvent(event);
+            return true;
+        }
         this.keep(txnId, event);
         this.resend(event);
         return true;
@@ -142,7 +169,7 @@ export class NotSentOutbox {
                 if (event.status === null || event.status === EventStatus.CANCELLED) this.forget(txnId);
                 else {
                     // Taken, only waiting for its copy to come back: nothing to bring back after a reload
-                    if (event.status === EventStatus.SENT) removeNotSent(this.userId, this.room.roomId, txnId);
+                    if (event.status === EventStatus.SENT) endNotSent(this.userId, this.room.roomId, txnId);
                     this.changed();
                 }
             } else if (oldStatus === undefined && isMessage(event) && !this.owned.has(txnId)) {
@@ -168,6 +195,11 @@ export class NotSentOutbox {
     private onNotSent(txnId: string, event: MatrixEvent, readBack: boolean): void {
         if (this.restoring.has(txnId)) return;
         if (this.records.has(txnId)) {
+            // Deleted in another tab while this one tried again
+            if (this.isOver(txnId)) {
+                this.discard(txnId);
+                return;
+            }
             // Kept before, or shown as slow until now
             this.save(txnId, event);
             this.unlist(event);
@@ -202,7 +234,7 @@ export class NotSentOutbox {
     }
 
     private forget(txnId: string): void {
-        removeNotSent(this.userId, this.room.roomId, txnId);
+        endNotSent(this.userId, this.room.roomId, txnId);
         if (this.records.delete(txnId)) this.changed();
     }
 
@@ -231,7 +263,7 @@ export class NotSentOutbox {
             try {
                 // The server had it after all, and the chat shows it already
                 if (arrived.has(txnId)) {
-                    removeNotSent(this.userId, this.room.roomId, txnId);
+                    endNotSent(this.userId, this.room.roomId, txnId);
                     continue;
                 }
                 if (this.room.getEventForTxnId(txnId)) continue;
@@ -239,6 +271,8 @@ export class NotSentOutbox {
                 // One at a time, so they keep the order they were sent in
                 // eslint-disable-next-line no-await-in-loop
                 await this.client.decryptEventIfNeeded(event).catch((error) => console.warn(error));
+                // Deleted in another tab meanwhile, or the chat got it
+                if (this.isOver(txnId) || this.room.getEventForTxnId(txnId)) continue;
                 event.setTxnId(txnId);
                 event.setStatus(EventStatus.NOT_SENT);
                 this.restoring.add(txnId);

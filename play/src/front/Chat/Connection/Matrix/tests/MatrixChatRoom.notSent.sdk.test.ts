@@ -148,6 +148,12 @@ async function echo(room: Room, request: Sent) {
     );
 }
 
+/** Everything the device keeps. */
+const onDevice = () =>
+    Object.keys(localStorage)
+        .map((key) => `${key} ${localStorage.getItem(key)}`)
+        .join();
+
 /** Lets the sends under way (and what follows them) finish. */
 const settle = () =>
     new Promise<void>((resolve) => {
@@ -328,7 +334,10 @@ describe("a message the chat server does not take", () => {
         await settle();
         expect(requests[1].txnId).toBe(requests[0].txnId);
         // Taken by the server: nothing is left to come back at the next load
-        expect(Object.keys(localStorage)).toEqual([]);
+        expect(onDevice()).not.toContain("hello");
+        const after = open();
+        await settle();
+        expect(rows(after.chat)).toEqual([]);
     });
 
     it("is kept when the page was closed on it mid-send and sending it again on load fails", async () => {
@@ -368,6 +377,91 @@ describe("a message the chat server does not take", () => {
         expect(words(chat)).toEqual(["from one", "also from one", "last from one"]);
     });
 
+    describe("kept in two tabs", () => {
+        /** One refused message, seen in two tabs. */
+        async function inTwoTabs() {
+            answer = () => "refuse";
+            const one = open();
+            one.chat.sendMessage("hello");
+            await settle();
+            const two = open();
+            await settle();
+            expect(words(two.chat)).toEqual(["hello"]);
+            return { one, two };
+        }
+        async function afterReload() {
+            const { chat } = open();
+            await settle();
+            return words(chat);
+        }
+
+        it("does not come back when one deletes it while the other tries again and is refused", async () => {
+            const { one, two } = await inTwoTabs();
+            rows(two.chat)[0].unsent!.retry();
+            rows(one.chat)[0].unsent!.discard();
+            await settle();
+            expect(requests).toHaveLength(2);
+            expect(rows(two.chat)).toEqual([]);
+            expect(await afterReload()).toEqual([]);
+        });
+
+        it("is not sent by Try again in one after the other deleted it", async () => {
+            const { one, two } = await inTwoTabs();
+            const row = rows(two.chat)[0];
+            rows(one.chat)[0].unsent!.discard();
+            row.unsent!.retry();
+            await settle();
+            expect(requests).toHaveLength(1);
+            expect(rows(two.chat)).toEqual([]);
+        });
+
+        it("leaves the other tab as soon as one deletes it", async () => {
+            const { one, two } = await inTwoTabs();
+            const [key] = Object.keys(localStorage);
+            rows(one.chat)[0].unsent!.discard();
+            window.dispatchEvent(new StorageEvent("storage", { key }));
+            expect(rows(two.chat)).toEqual([]);
+        });
+
+        it("is not sent twice: once one tab's went, the other lets it go", async () => {
+            const { one, two } = await inTwoTabs();
+            const row = rows(two.chat)[0];
+            answer = () => "take";
+            rows(one.chat)[0].unsent!.retry();
+            await settle();
+            row.unsent!.retry();
+            await settle();
+            expect(requests).toHaveLength(2);
+            expect(rows(two.chat)).toEqual([]);
+        });
+
+        it("is not read back when it is deleted while another tab is still opening it", async () => {
+            const { one } = await inTwoTabs();
+            const opening = open({
+                prepare: (client) => {
+                    client.decryptEventIfNeeded = () => {
+                        rows(one.chat)[0]?.unsent!.discard();
+                        return Promise.resolve();
+                    };
+                },
+            });
+            await settle();
+            expect(rows(opening.chat)).toEqual([]);
+            expect(await afterReload()).toEqual([]);
+        });
+
+        it("leaves only a mark without words, which goes after a week", async () => {
+            const { one } = await inTwoTabs();
+            rows(one.chat)[0].unsent!.discard();
+            expect(onDevice()).not.toContain("hello");
+            expect(Object.keys(localStorage)).toHaveLength(1);
+            vi.spyOn(Date, "now").mockReturnValue(Date.now() + 8 * 24 * 60 * 60 * 1000);
+            await afterReload();
+            expect(Object.keys(localStorage)).toHaveLength(0);
+            vi.restoreAllMocks();
+        });
+    });
+
     it("leaves the SDK's send queue alone when it is not built as expected", () => {
         const scheduler = createClient({ baseUrl: "https://hs.test" }).scheduler as unknown as Record<string, unknown>;
         const { client } = open({ prepare: (made) => Object.assign(made.scheduler!, { removeNextEvent: undefined }) });
@@ -402,11 +496,23 @@ describe("a message the chat server does not take", () => {
         chat.sendMessage("hello");
         await settle();
         forgetNotSentMessages();
-        expect(Object.keys(localStorage)).toEqual([]);
+        expect(onDevice()).not.toContain("hello");
         // Nor does a send that fails while signing out
         chat.sendMessage("late");
         await settle();
-        expect(Object.keys(localStorage)).toEqual([]);
+        expect(onDevice()).not.toContain("late");
+        expect(onDevice()).not.toContain(USER_ID);
+    });
+
+    it("keeps nothing more in a tab whose person signed out in another", async () => {
+        const { chat } = open();
+        answer = () => "refuse";
+        // What the other tab's sign-out leaves
+        localStorage.setItem("universe-chat-not-sent-signed-out", "elsewhere");
+        chat.sendMessage("late");
+        await settle();
+        expect(words(chat)).toEqual(["late"]);
+        expect(onDevice()).not.toContain("late");
     });
 
     it("keeps chatting when the device's storage is full", async () => {
@@ -464,6 +570,40 @@ describe("a message the chat server does not take", () => {
         await chat.sendForwardOrThrow(material, "");
         expect(requests).toHaveLength(2);
         expect(requests[1].txnId).toBe(requests[0].txnId);
+    });
+
+    it("tries a voice note again as the same event, without a second upload, once the answer was lost", async () => {
+        const { chat, client } = open();
+        const upload = vi.spyOn(client, "uploadContent");
+        const send = () => chat.sendVoiceNote(note, { duration: 1, waveform: [1] });
+        answer = () => "offline";
+        await expect(send()).rejects.toThrow();
+        await expect(send()).rejects.toThrow();
+        answer = () => "take";
+        await send();
+        expect(requests).toHaveLength(3);
+        expect(new Set(requests.map((request) => request.txnId)).size).toBe(1);
+        expect(upload).toHaveBeenCalledTimes(1);
+    });
+
+    it("does not send a voice note again when its copy came back after the failure", async () => {
+        const { chat, room } = open();
+        const send = () => chat.sendVoiceNote(note, { duration: 1, waveform: [1] });
+        answer = () => "offline";
+        await expect(send()).rejects.toThrow();
+        await echo(room, requests[0]);
+        await settle();
+        answer = () => "take";
+        await send();
+        expect(requests).toHaveLength(1);
+        expect(listed(chat)).toEqual(["Voice message"]);
+    });
+
+    it("sends the same confirmed words again as a new message once the first went", async () => {
+        const { chat } = open();
+        await chat.sendMessageConfirmed("yes");
+        await chat.sendMessageConfirmed("yes");
+        expect(new Set(requests.map((request) => request.txnId)).size).toBe(2);
     });
 
     it.each([
