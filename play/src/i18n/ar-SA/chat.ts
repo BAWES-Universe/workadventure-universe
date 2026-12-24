@@ -1216,6 +1216,10 @@ const chat: DeepPartial<Translation["chat"]> = {
         payContinueDefault: "المتابعة إلى صفحة الدفع",
     },
     details: {
+        sections: {
+            thisWeek: "هذا الأسبوع",
+            lastWeek: "الأسبوع الماضي",
+        },
         artifacts: "الأعمال",
         artifactsOpen: "عرض كل الأعمال ({count})",
         artifactsBotHint: "اطلب من {name} صفحة أو تطبيقًا مصغّرًا أو مستندًا أو رسمًا، وستجده هنا في أي وقت.",

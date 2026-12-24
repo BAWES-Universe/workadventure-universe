@@ -52,6 +52,7 @@ vi.mock(
 );
 vi.mock("../../../Stores/ErrorStore", () => ({ warningMessageStore: { addWarningMessage: game.warn } }));
 
+import { discoverWords } from "../../../../i18n/discover";
 import { loadLocale } from "../../../../i18n/i18n-util.sync";
 import { setLocale } from "../../../../i18n/i18n-svelte";
 import BrickMadeFrom from "../Templates/BrickMadeFrom.svelte";
@@ -205,6 +206,40 @@ describe("Brick templates, the game half (#2008)", () => {
             expect(all("templateNeed").map((row) => row.textContent)).toEqual([expect.stringContaining("ACE-Step")]);
         });
 
+        it("shows a guest the listed template and asks them to sign in on Create", async () => {
+            const signIn = vi.fn();
+            await open({
+                discover: { version: 2, guest: { name: "Melody", maker: "Sara", anonymous: false, signIn } },
+            });
+            expect(game.getTemplatePreview).not.toHaveBeenCalled();
+            expect(target.textContent).toContain("Melody");
+            expect(target.textContent).toContain("Sara");
+            expect(byId("templateSignIn")).toBeNull();
+            await click("templateCreate");
+            expect(signIn).not.toHaveBeenCalled();
+            await click("templateSignIn");
+            expect(signIn).toHaveBeenCalledOnce();
+            expect(game.makeFromTemplate).not.toHaveBeenCalled();
+        });
+
+        it("asks Orbit for the public credit when the template was opened from Discover", async () => {
+            game.getTemplatePreview.mockResolvedValue({
+                template: template({ maker: { name: "A Universe member", anonymous: true } }),
+            });
+            game.makeFromTemplate.mockResolvedValue(undefined);
+            await open({ discover: { version: 2 } });
+            expect(game.getTemplatePreview).toHaveBeenCalledWith("t1", true);
+            expect(target.textContent).toContain("A Universe member");
+            expect(target.textContent).not.toContain("Omar");
+            byId("templateCreate")?.click();
+            await settle();
+            byId("templateCreate")
+                ?.closest("form")
+                ?.dispatchEvent(new Event("submit", { cancelable: true }));
+            await settle();
+            expect(game.makeFromTemplate).toHaveBeenCalledWith("t1", "Melody", true);
+        });
+
         it("says nothing about setup when nothing is missing", async () => {
             game.getTemplatePreview.mockResolvedValue({
                 template: template({ needs: [{ ...APP_NEED, ready: true }], setupRequired: false }),
@@ -324,6 +359,29 @@ describe("Brick templates, the game half (#2008)", () => {
             expect(text()).not.toMatch(/Popular|Trending/);
             all("templateRow")[1].click();
             expect(game.openModal).toHaveBeenCalledWith(TemplateSheet, { templateId: "t2" });
+        });
+
+        it("says a maker with no public name is a Universe member, in the reader's language", async () => {
+            game.getTemplateLists.mockResolvedValue({
+                starred: [
+                    card("t1", "Music companion", "A Universe member", {
+                        maker: { name: "A Universe member", anonymous: true },
+                        starred: true,
+                    }),
+                ],
+                picks: [],
+                met: [],
+            });
+            loadLocale("fr-FR");
+            setLocale("fr-FR");
+            try {
+                part = new TemplateList({ target, props: { isOpen: true } });
+                await settle();
+                expect(all("templateRow")[0].textContent).toContain(discoverWords("fr-FR").member);
+                expect(all("templateRow")[0].textContent).not.toContain("A Universe member");
+            } finally {
+                setLocale("en-US");
+            }
         });
 
         it("reads the list again when a star was saved under the preview, even one saved after the preview closed", async () => {
@@ -669,6 +727,29 @@ describe("Brick templates, the game half (#2008)", () => {
             expect(byId("brickMadeFromLine")?.textContent).toContain("Omar");
             await click("brickSetupConnect");
             expect(given.onConnect).toHaveBeenCalledWith("ACE-Step");
+        });
+
+        it("names a maker with no public name as a Universe member, in the reader's language", async () => {
+            game.getMadeFrom.mockResolvedValue(
+                madeFrom({
+                    madeFrom: {
+                        templateName: "Music companion",
+                        maker: { name: "A Universe member", anonymous: true },
+                        version: 1,
+                        shared: true,
+                    },
+                })
+            );
+            loadLocale("fr-FR");
+            setLocale("fr-FR");
+            try {
+                part = new BrickMadeFrom({ target, props: props() });
+                await settle();
+                expect(byId("brickMadeFromLine")?.textContent).toContain(discoverWords("fr-FR").member);
+                expect(byId("brickMadeFromLine")?.textContent).not.toContain("A Universe member");
+            } finally {
+                setLocale("en-US");
+            }
         });
 
         it("says nothing about setup once everything is connected, and says routines are switched off", async () => {

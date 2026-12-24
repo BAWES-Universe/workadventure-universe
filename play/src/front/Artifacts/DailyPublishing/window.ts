@@ -1,5 +1,5 @@
+import GalleryWindow from "../Discover/GalleryWindow.svelte";
 import type { ShareResult } from "./calendar";
-import DailyPublishing from "./DailyPublishing.svelte";
 
 type Listener = (result: ShareResult) => Promise<void>;
 let onShare: Listener | undefined;
@@ -14,7 +14,7 @@ export function mount(panel: HTMLElement) {
     const visible = () => !panel.classList.contains("hidden");
     const target = panel.querySelector<HTMLElement>(":scope > .list");
     if (!target) return;
-    const shell = new DailyPublishing({
+    const shell = new GalleryWindow({
         target,
         anchor: target.firstElementChild ?? undefined,
         props: { visible: visible() },
