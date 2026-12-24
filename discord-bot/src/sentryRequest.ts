@@ -31,13 +31,14 @@ const NAMED_VALUE = /[?#][^?#=]*=/;
 // Who a person is, written into any text, addresses included: an email address, or a chat id
 // (@sara_example.test:chat.example.test), plain, encoded or encoded twice. A chat id is made from the email; its server is
 // a host name, an IPv4 address or a bracketed IPv6 address. An email needs a domain that ends in letters, so pkg@1.2.3 is
-// left alone. The name in front may hold any letter and signs like ' (o'neil), but nothing that ends a word in an address
-// or a log line. Every part has a longest length, so a long text stays cheap. The chat id's name can be long: each try
-// stops at the next @, so no letter is read twice
+// left alone. The domain and its ending may be in any script (مثال.موقع), encoded more than once too. The name in front may
+// hold any letter and signs like ' (o'neil), but nothing that ends a word in an address or a log line. Every part has a
+// longest length, so a long text stays cheap. The chat id's name can be long: each try stops at the next @, so no letter
+// is read twice
 const CHAT_ID =
-    /(?:@|%(?:25){0,3}40)(?:[^\s:@%"<>()[\]{}\\,;?#/]|%(?!(?:25){0,3}(?:3A|40))[0-9A-F]{2}){1,1024}(?::|%(?:25){0,3}3A)(?:(?:\[|%(?:25){0,3}5B)(?:[0-9A-F.:]|%(?:25){0,3}3A){2,45}(?:\]|%(?:25){0,3}5D)|[A-Z0-9-]{1,63}(?:\.[A-Z0-9-]{1,63}){0,8})(?:(?::|%(?:25){0,3}3A)\d{1,5})?/gi;
+    /(?:@|%(?:25){0,3}40)(?:[^\s:@%"<>()[\]{}\\,;?#/]|%(?!(?:25){0,3}(?:3A|40))[0-9A-F]{2}){1,2048}(?::|%(?:25){0,3}3A)(?:(?:\[|%(?:25){0,3}5B)(?:[0-9A-F.:]|%(?:25){0,3}3A){2,45}(?:\]|%(?:25){0,3}5D)|[A-Z0-9-]{1,63}(?:\.[A-Z0-9-]{1,63}){0,8})(?:(?::|%(?:25){0,3}3A)\d{1,5})?/gi;
 const EMAIL =
-    /[^\s:@"<>()[\]{}\\,;?#/=]{1,64}(?:@|%(?:25){0,3}40)(?:[\p{L}\p{N}-]|%[89A-F][0-9A-F]){1,63}(?:\.(?:[\p{L}\p{N}-]|%[89A-F][0-9A-F]){1,63}){0,8}\.\p{L}{2,24}/giu;
+    /[^\s:@"<>()[\]{}\\,;?#/=]{1,64}(?:@|%(?:25){0,3}40)(?:[\p{L}\p{M}\p{N}-]|%(?:25){0,3}[89A-F][0-9A-F]){1,63}(?:\.(?:[\p{L}\p{M}\p{N}-]|%(?:25){0,3}[89A-F][0-9A-F]){1,63}){0,8}\.(?:[\p{L}\p{M}]|%(?:25){0,3}[89A-F][0-9A-F]){2,72}/giu;
 
 // What the name in front of an email may hold. An encoded letter takes three characters or more, so a name can be longer
 // than EMAIL reads at once, and the rest of it is picked up from here
