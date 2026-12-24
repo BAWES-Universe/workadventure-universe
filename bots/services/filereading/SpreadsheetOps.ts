@@ -184,7 +184,7 @@ function readsAgree(raw: RawSheet, tab: Tab): boolean {
 }
 
 /** An empty cell a link lies on: nothing and an empty text read as the same thing, as the writer turns one into the other. */
-const linkedBlank = (cell: Cell): boolean => !!cell.link && (cell.t === 'z' || (cell.t === 's' && cell.v === ''));
+export const linkedBlank = (cell: Cell): boolean => !!cell.link && !cell.f && (cell.t === 'z' || (cell.t === 's' && cell.v === ''));
 
 /** One tab written as one comparable text: every cell's type, value, number format, link target and note, and what is merged or hidden. */
 function canonical(tab: Tab): string {
@@ -269,13 +269,16 @@ function write(XLSX: XLSXModule, book: Book, font: DefaultFont | undefined, form
     return tooSpread(XLSX, workbook) ? null : writeBytes(XLSX, workbook, font, formats);
 }
 
-/** The library drops a link from a cell that holds nothing (a linked title spread over empty cells), so such a cell is written with an empty text. */
+/**
+ * The library leaves out a cell that holds nothing and has no number format, and its link with it (a linked title spread over empty
+ * cells), so such a cell is written with an empty text. A cell it writes anyway is left as it is.
+ */
 function keepLinksOnEmptyCells(workbook: XLSXTypes.WorkBook): void {
     for (const name of workbook.SheetNames) {
         const sheet: any = workbook.Sheets[name];
         for (const key of Object.keys(sheet)) {
             const cell = key.startsWith('!') ? undefined : sheet[key];
-            if (cell?.l && !cell.f && (cell.t === 'z' || cell.v === undefined || cell.v === null)) Object.assign(cell, { t: 's', v: '' });
+            if (cell?.l && typeof cell.f !== 'string' && cell.z === undefined && (cell.t === 'z' || cell.v === undefined || cell.v === null)) Object.assign(cell, { t: 's', v: '' });
         }
     }
 }
@@ -324,16 +327,28 @@ function writeBytes(XLSX: XLSXModule, workbook: XLSXTypes.WorkBook, font: Defaul
 const linkedCells = (tab: Tab) => [...tab.cells].flatMap(([ref, cell]) => (cell.link ? [{ ref, target: cell.link.target, shows: !!cell.f || (cell.t !== 'z' && String(cell.v ?? '').trim() !== '') }] : []));
 
 /**
- * Linked cells that show nothing and only repeat a link counted elsewhere: a link over several cells (a linked, merged title) is one link,
- * and a made copy holds it on each of them. Where no cell with that link shows anything, the first one is counted.
+ * Linked cells that show nothing and only repeat a link counted beside them: a link over several cells (a linked, merged title) is one
+ * link, and a made copy holds it on each of them. Cells touching each other with the same link are one such block: where none of a
+ * block shows anything, its first cell is counted.
  */
 export function blankRepeats(linked: ReadonlyArray<{ ref: string; target: string; shows: boolean }>): Set<string> {
-    const counted = new Set(linked.filter((one) => one.shows).map((one) => one.target));
+    const left = new Map(linked.map((one) => [one.ref, one]));
     const out = new Set<string>();
-    for (const one of linked) {
-        if (one.shows) continue;
-        if (counted.has(one.target)) out.add(one.ref);
-        else counted.add(one.target);
+    for (const first of linked) {
+        if (!left.delete(first.ref)) continue;
+        const block = [first];
+        for (let i = 0; i < block.length; i++) {
+            const { r, c } = position(block[i].ref);
+            for (const beside of [r > 0 && address(r - 1, c), address(r + 1, c), c > 0 && address(r, c - 1), address(r, c + 1)]) {
+                const one = beside ? left.get(beside) : undefined;
+                if (one && one.target === first.target) {
+                    left.delete(one.ref);
+                    block.push(one);
+                }
+            }
+        }
+        const blank = block.filter((one) => !one.shows);
+        for (const one of blank.length === block.length ? blank.slice(1) : blank) out.add(one.ref);
     }
     return out;
 }
@@ -362,7 +377,12 @@ async function reopen(XLSX: XLSXModule, bytes: Buffer, names: readonly string[],
     }
     return book.tabs
         .filter((tab) => !tab.hidden)
-        .map((tab) => ({ ...receiptOfSheet(XLSX, tab.name, workbook.Sheets[tab.name]), addressCells: addressCells(tab) }));
+        .map((tab) => {
+            // The receipt's rows and clickable cells are counted without the cells that only repeat a link
+            const repeated = blankRepeats(linkedCells(tab));
+            const sheet = Object.fromEntries(Object.entries(workbook.Sheets[tab.name]).filter(([ref]) => !repeated.has(ref)));
+            return { ...receiptOfSheet(XLSX, tab.name, sheet), addressCells: addressCells(tab) };
+        });
 }
 
 /** Makes one file of these tabs, or says why not. */
