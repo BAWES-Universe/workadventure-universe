@@ -13,12 +13,15 @@ const NUMBER = 7;
 describe('PersistentMemory: a player number that was let go', () => {
     let memory: PersistentMemory;
     let saved: Array<{ userUuid?: string; lines: string[] }>;
+    let guests: Array<[string | undefined, boolean | undefined]>;
 
     beforeEach(() => {
         vi.useFakeTimers();
         memory = new PersistentMemory({ adminApiUrl: 'http://orbit.local', immediateSaveEnabled: false });
         saved = [];
+        guests = [];
         vi.spyOn(memory.getMemoryStorage(), 'saveMemory').mockImplementation(async (_bot: string, one: BotPlayerMemory) => {
+            guests.push([one.userUuid, one.isGuest]);
             saved.push({ userUuid: one.userUuid, lines: one.conversationHistory.map((m) => m.message) });
             return true;
         });
@@ -78,6 +81,7 @@ describe('PersistentMemory: a player number that was let go', () => {
             { userUuid: 'anna', lines: ['and here is the plan'] },
             { userUuid: 'ben', lines: ['hello'] },
         ]);
+        expect(guests[0]).toEqual(['anna', false]);
     });
 
     it('keeps what a person said when their file is only read after the connection ended', async () => {
@@ -208,6 +212,8 @@ describe('PersistentMemory: a player number that was let go', () => {
 
         expect(lines()).toEqual(['hello']);
         expect(saved.filter((one) => one.userUuid === 'anna').at(-1)?.lines).toEqual(['here is the plan']);
+        // A signed-in person's row, not a guest's
+        expect(guests.filter(([who]) => who === 'anna').at(-1)).toEqual(['anna', false]);
         memory.setUserUuid(BOT, NUMBER + 1, 'anna', true);
         expect(memory.getMemory(BOT, NUMBER + 1)?.conversationHistory.map((m) => m.message)).toEqual(['here is the plan']);
     });

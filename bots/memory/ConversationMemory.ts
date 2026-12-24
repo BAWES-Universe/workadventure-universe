@@ -14,6 +14,12 @@ import { STAND_CLOSE, STAND_OPEN, hiddenBetweenDifferences, hiddenWhere, maybeHi
 import { withoutFileNotes } from '../services/ChatFiles';
 import { birthdayDateIn, birthdayIsToday, DISLIKE_LABEL, dislikeLabel, nameIn, plainThing, stateIn, tastesIn, visionNoteOf } from './PersonalInfoRules';
 
+/** Who holds a number, as far as is known, and whether they are signed in. */
+export interface Holder {
+    owner?: string;
+    isLogged?: boolean;
+}
+
 /**
  * A turn being worked on: the number it started on, how often that number had been let go by then, what the number held
  * and whose it was. A turn belongs to that person: once the number is let go, it never reads or writes the next one's.
@@ -24,7 +30,7 @@ export interface MemoryTurn {
     letGo: number;
     held?: BotPlayerMemory;
     /** Whose the number is, shared by the turns of one holding of it: that may only be learnt after a turn began. */
-    holder: { owner?: string };
+    holder: Holder;
     /** How many Forgets had been applied when it began. */
     forgets: number;
 }
@@ -320,7 +326,7 @@ function hiddenByEither(text: string, outs: (string | Uint8Array)[]): string | n
 export class ConversationMemory {
     private memories: Map<string, BotPlayerMemory> = new Map(); // key: "botId_playerId"
     private readonly letGoCounts: Map<string, number> = new Map(); // key: "botId_playerId"
-    private readonly holders: Map<string, { owner?: string }> = new Map(); // key: "botId_playerId"
+    private readonly holders: Map<string, Holder> = new Map(); // key: "botId_playerId"
     private maxHistorySize: number = 50; // Keep last 50 messages per player
     /** "Messages it remembers" for each bot (Orbit #666): how many recent messages a reply reads. */
     private historyWindow: Map<string, number> = new Map();
@@ -891,16 +897,21 @@ export class ConversationMemory {
         this.holders.delete(key);
     }
 
-    private holderOf(key: string): { owner?: string } {
-        const holder = this.holders.get(key) ?? { owner: this.ownerOf(key) };
+    private holderOf(key: string): Holder {
+        const holder = this.holders.get(key) ?? { owner: this.ownerOf(key), isLogged: this.loggedOf(key) };
         this.holders.set(key, holder);
         return holder;
     }
 
     /** The number is this person's, now that it is known: turns under way on it are theirs too. */
-    protected noteOwner(key: string, owner: string): void {
+    protected noteOwner(key: string, owner: string, isLogged: boolean): void {
         const holder = this.holders.get(key);
-        if (holder) holder.owner = owner;
+        if (holder) Object.assign(holder, { owner, isLogged });
+    }
+
+    /** Whether the one holding this number is signed in, where that is known (PersistentMemory). */
+    protected loggedOf(_key: string): boolean | undefined {
+        return undefined;
     }
 
     /** The turn this work is part of, when the number has been let go since it began. */
@@ -947,10 +958,12 @@ export class ConversationMemory {
     /**
      * Get or create memory (internal use)
      */
-    private blankMemory(playerId: number, owner?: string): BotPlayerMemory {
+    private blankMemory(playerId: number, holder?: Holder): BotPlayerMemory {
         const now = Date.now();
         return {
-            userUuid: owner ?? `temp-${playerId}`, // Temporary UUID - will be set by PersistentMemory if available
+            userUuid: holder?.owner ?? `temp-${playerId}`, // Temporary UUID - will be set by PersistentMemory if available
+            // A turn's own copy is saved without ever being on a number again, so it says this itself
+            ...(holder?.isLogged === undefined ? {} : { isGuest: !holder.isLogged }),
             playerId,
             conversationHistory: [],
             maxHistorySize: this.maxHistorySize,
@@ -992,7 +1005,7 @@ export class ConversationMemory {
         const key = `${botId}_${playerId}`;
         const past = this.pastTurn(key);
         // A turn whose number has been let go writes into a copy of its own, never into the next holder's
-        if (past) return (past.held ??= this.blankMemory(playerId, past.holder.owner));
+        if (past) return (past.held ??= this.blankMemory(playerId, past.holder));
 
         if (!this.memories.has(key)) {
             this.memories.set(key, this.blankMemory(playerId));

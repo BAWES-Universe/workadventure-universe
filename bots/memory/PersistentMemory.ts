@@ -543,6 +543,10 @@ export class PersistentMemory extends ConversationMemory {
         return this.uuidTracking.get(key)?.userUuid ?? super.ownerOf(key);
     }
 
+    protected override loggedOf(key: string): boolean | undefined {
+        return this.uuidTracking.get(key)?.isLogged;
+    }
+
     /** The connection that gave this number has ended: what the person said is kept with them, and the number is nobody's. */
     override release(botId: string, playerId: number): void {
         // Whatever led here, it is the number as it is now that is let go
@@ -825,7 +829,7 @@ export class PersistentMemory extends ConversationMemory {
         const before = this.uuidTracking.get(key);
         if (before && !samePerson(before.userUuid, userUuid)) this.releaseSlot(botId, playerId);
         this.uuidTracking.set(key, { userUuid, isLogged });
-        this.noteOwner(key, userUuid);
+        this.noteOwner(key, userUuid, isLogged);
         
         // Check if we have a loaded memory for this userUuid (lazy restoration)
         const loadedMemoryKey = savedKey(botId, userUuid);
