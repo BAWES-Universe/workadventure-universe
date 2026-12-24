@@ -22,7 +22,7 @@
     /** The server was removed from its own page: go back to the list */
     export let onRemoved: (() => void) | undefined = undefined;
     /** The bot's name, for the lines that say what a lost sign-in means for it (#1819) */
-    export let botName = "This bot";
+    export let botName = "This Brick";
 
     // ─── State ─────────────────────────────────────────────────────────────────────
 

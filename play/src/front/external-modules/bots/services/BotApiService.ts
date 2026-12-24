@@ -632,7 +632,7 @@ export class BotApiService {
             if (refusal.isSessionExpired || response.status === 401) {
                 const authError = new Error(
                     sessionToken
-                        ? "Your session has expired. Please re-authenticate to continue managing bots."
+                        ? "Your session has expired. Please re-authenticate to continue managing Bricks."
                         : "Authentication failed. Please ensure you are logged in."
                 ) as AuthError;
                 authError.isAuthError = true;
@@ -2353,7 +2353,7 @@ export class BotApiService {
             // With a deadline over the request and the body, like Orbit's visit calls: the Brick page's buttons wait for this,
             // so a bot server that never answers must not leave them disabled
             const answer = await this.withDeadline<{ present?: unknown; reason?: unknown } | null>(
-                "The bot server did not answer in time",
+                "The Brick server did not answer in time",
                 BRICK_WRITE_TIMEOUT_MS,
                 async (signal) => {
                     const response = await this.fetchBotServer("/api/bricks/visit/sync", {
@@ -2743,7 +2743,7 @@ export class BotApiService {
             if (isSessionExpired || response.status === 401) {
                 const authError = new Error(
                     sessionToken
-                        ? "Your session has expired. Please re-authenticate to continue managing bots."
+                        ? "Your session has expired. Please re-authenticate to continue managing Bricks."
                         : "Authentication failed. Please ensure you are logged in."
                 ) as AuthError;
                 authError.isAuthError = true;

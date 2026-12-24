@@ -146,6 +146,12 @@ Universe started as a fork of [WorkAdventure](https://github.com/workadventure/w
 
 WorkAdventure also offers a [hosted version](https://workadventu.re/?utm_source=github) of their own platform.
 
+## License
+
+Universe is licensed the same way WorkAdventure is: the **GNU Affero General Public License v3.0 with the Commons Clause**. See [`LICENSE.txt`](LICENSE.txt). The Commons Clause is an added condition from WorkAdventure's authors: the software may be read, run, changed and shared under the AGPL, but may not be sold, including as a paid hosted service whose value comes substantially from the software.
+
+The original WorkAdventure copyright and license notices are kept as they are, in this file and in the `LICENSE.txt` of each package. Pieces that carry their own license (for example `libs/room-api-clients/room-api-client-js`, MIT) keep it.
+
 ## Community
 
 - **Universe questions and ideas:** [our Discord](https://discord.gg/CXceJWnwNT)

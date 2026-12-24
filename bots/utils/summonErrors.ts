@@ -9,7 +9,7 @@
 export class BotBusyError extends Error {
     constructor(
         readonly withYou = false,
-        message = 'Bot is currently engaged with another player and cannot be summoned'
+        message = 'Brick is currently engaged with another player and cannot be summoned'
     ) {
         super(message);
         this.name = 'BotBusyError';
@@ -26,7 +26,7 @@ export class BotUnavailableError extends Error {
 
 /** The bot has no voice, so there is nothing to call: a call is a voice call. */
 export class BotCannotCallError extends Error {
-    constructor(message = 'This bot cannot take calls') {
+    constructor(message = 'This Brick cannot take calls') {
         super(message);
         this.name = 'BotCannotCallError';
     }
