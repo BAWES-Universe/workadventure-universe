@@ -247,11 +247,12 @@ describe('copy', () => {
         }
     });
 
-    it('never drops a link that sits on an empty cell: the made file is refused instead', async () => {
+    it('keeps a link that sits on an empty cell', async () => {
         const book = await patched(workbook([{ name: 'S', rows: [['a']] }]), (parts) =>
             swap(parts, 'xl/worksheets/sheet1.xml', '</sheetData>', '</sheetData><hyperlinks><hyperlink ref="C9" location="S!A1"/></hyperlinks>')
         );
-        expect(await run(book, { op: 'copy' })).toMatchObject({ status: 'declined', problems: [{ reason: 'mismatch' }] });
+        const result = made(await run(book, { op: 'copy' }));
+        expect(XLSX.read(bytesOf(result.files[0]), { type: 'array', sheetStubs: true }).Sheets.S.C9?.l?.Target).toBe('#S!A1');
     });
 
     it('refuses the old format and a file that is not a workbook', async () => {
@@ -409,6 +410,20 @@ describe('change cells in a copy', () => {
             expect(result, value).toMatchObject({ status: 'declined', problems: [{ reason }] });
         }
         for (const value of ['0', '0.50', '-1', '1000000000000000000', '3.14', '1e3', '33.333333333333336', '0.30000000000000004', '0.000']) expect((await run(book, edit([{ cell: 'A1', type: 'number', value }]))).status, value).toBe('ok');
+    });
+
+    it('edits a file whose linked title lies over empty cells, keeping the link on each', async () => {
+        const made_ = workbook([{ name: 'S', rows: [['Title'], ['Desk', 2]], with: (s) => (s.A1.l = { Target: 'https://a.example.test/' }) }]);
+        const book = await patched(made_, (parts) => swap(parts, 'xl/worksheets/sheet1.xml', /(<hyperlink[^>]*ref=")A1(")/, '$1A1:C1$2'));
+        const result = made(await run(book, edit([{ cell: 'B2', type: 'number', value: '3' }])));
+        const sheet = XLSX.read(bytesOf(result.files[0]), { type: 'array', sheetStubs: true }).Sheets.S;
+        expect(['A1', 'B1', 'C1'].map((ref) => sheet[ref]?.l?.Target)).toEqual(Array(3).fill('https://a.example.test/'));
+        expect([sheet.B1.v, sheet.B2.v]).toEqual(['', 3]);
+        // One link over the title is one cell with a web address, on a copy as on the edit
+        expect(result.files[0].tabs[0].addressCells).toBe(1);
+        const copied = made(await run(book, { op: 'copy' }));
+        expect(copied.files[0].tabs[0].addressCells).toBe(1);
+        expect([result.facts.links, copied.facts.links]).toEqual([1, 1]);
     });
 
     it('makes all the changes or none: a duplicate, a wrong tab, an address that is none, or a bad value refuses the lot', async () => {
