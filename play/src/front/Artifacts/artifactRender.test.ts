@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fetchArtifact, reportArtifactRender, type OpenedArtifact } from "./ArtifactApi";
-import { observeArtifactRender } from "./artifactRender";
+import { ARTIFACT_DRAWN, observeArtifactRender } from "./artifactRender";
 
 vi.mock("../Enum/ComputedConst", () => ({ ABSOLUTE_PUSHER_URL: "https://pusher.test/" }));
 vi.mock("../Connection/LocalUserStore", () => ({ localUserStore: { getAuthToken: () => "session" } }));
@@ -9,7 +9,6 @@ vi.mock("../Enum/EnvironmentVariable", () => ({ ADMIN_URL: "https://orbit.test" 
 const id = "11111111-1111-4111-8111-111111111111";
 const renderToken = "test_receipt.signature";
 const url = "https://files.test/example.html";
-const success = { initiatorType: "iframe", startTime: 100, responseStatus: 200 };
 const opened: OpenedArtifact = {
     artifact: {
         id,
@@ -28,13 +27,16 @@ const opened: OpenedArtifact = {
 };
 
 const send = vi.fn();
-const entries = vi.fn();
 let paints: FrameRequestCallback[] = [];
 function paint() {
     paints.splice(0).forEach((fn) => fn(100));
 }
 function load(element: HTMLElement, isTrusted = true): Event {
     return { currentTarget: element, isTrusted } as unknown as Event;
+}
+/** What the page (or its holder) posts to the window. */
+function drawn(source: HTMLIFrameElement, data: unknown = { universe: ARTIFACT_DRAWN }): MessageEvent {
+    return { source: source.contentWindow, data } as unknown as MessageEvent;
 }
 function frame() {
     const node = document.createElement("iframe");
@@ -46,10 +48,6 @@ function frame() {
 describe("a receipt stays in the host", () => {
     beforeEach(() => {
         vi.stubGlobal("fetch", send.mockReset().mockResolvedValue({ status: 204 }));
-        vi.stubGlobal("performance", {
-            now: () => 100,
-            getEntriesByName: entries.mockReset().mockReturnValue([success]),
-        });
         vi.stubGlobal("requestAnimationFrame", (fn: FrameRequestCallback) => paints.push(fn));
         vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({
             width: 100,
@@ -67,15 +65,14 @@ describe("a receipt stays in the host", () => {
         vi.unstubAllGlobals();
     });
 
-    it("sends only the receipt to pusher, once, after a successful navigation and visible paint", () => {
+    it("sends only the receipt to pusher, once, after the page says it was drawn and a visible paint", () => {
         const receipt = observeArtifactRender(id, opened, () => true);
         const element = frame();
-        receipt?.loaded(load(element));
-        expect(entries).toHaveBeenCalledWith(url, "resource");
+        receipt?.said(drawn(element), element);
         paint();
         expect(send).not.toHaveBeenCalled();
         paint();
-        receipt?.loaded(load(element));
+        receipt?.said(drawn(element), element);
         paint();
         paint();
         expect(send).toHaveBeenCalledTimes(1);
@@ -89,36 +86,47 @@ describe("a receipt stays in the host", () => {
         });
     });
 
-    it.each([
-        { reason: "an error page", timings: [{ ...success, responseStatus: 500 }] },
-        { reason: "a partial response", timings: [{ ...success, responseStatus: 206 }] },
-        { reason: "an opaque response", timings: [{ ...success, responseStatus: 0 }] },
-        { reason: "a stale entry", timings: [{ ...success, startTime: 99 }] },
-        { reason: "a preload", timings: [{ ...success, initiatorType: "link" }] },
-        { reason: "a retry", timings: [success, success] },
-        { reason: "missing evidence", timings: [] },
-    ])("cannot count $reason, even on a later load", ({ timings }) => {
-        const receipt = observeArtifactRender(id, opened, () => true);
-        const element = frame();
-        entries.mockReturnValueOnce(timings);
-        receipt?.loaded(load(element));
+    it("counts a page held one level down, whose holder's frame has no address", () => {
+        const holder = document.createElement("iframe");
+        holder.srcdoc = "<p>holder</p>";
+        document.body.appendChild(holder);
+        observeArtifactRender(id, opened, () => true)?.said(drawn(holder), holder);
         paint();
         paint();
-        expect(send).not.toHaveBeenCalled();
-        receipt?.loaded(load(element));
-        paint();
-        paint();
-        expect(send).not.toHaveBeenCalled();
+        expect(send).toHaveBeenCalledTimes(1);
     });
 
-    it("does not accept a synthetic load or a different frame address", () => {
+    it("never counts a frame's load, which an error page fires too", () => {
+        const receipt = observeArtifactRender(id, opened, () => true);
         const element = frame();
-        observeArtifactRender(id, opened, () => true)?.loaded(load(element, false));
-        element.src = "https://files.test/other.html";
-        observeArtifactRender(id, opened, () => true)?.loaded(load(element));
+        receipt?.loaded(load(element));
         paint();
         paint();
         expect(send).not.toHaveBeenCalled();
+        // The load does not use up the opening: the page may still say it was drawn
+        receipt?.said(drawn(element), element);
+        paint();
+        paint();
+        expect(send).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+        { reason: "another frame", say: (own: HTMLIFrameElement) => drawn(frame()), own: true },
+        { reason: "other words", say: (own: HTMLIFrameElement) => drawn(own, { universe: "use-app" }), own: true },
+        { reason: "a bare string", say: (own: HTMLIFrameElement) => drawn(own, ARTIFACT_DRAWN), own: true },
+        { reason: "nothing", say: (own: HTMLIFrameElement) => drawn(own, null), own: true },
+        { reason: "a window with no frame", say: (own: HTMLIFrameElement) => drawn(own), own: false },
+    ])("ignores $reason, and still counts the page on show afterwards", ({ say, own }) => {
+        const receipt = observeArtifactRender(id, opened, () => true);
+        const element = frame();
+        receipt?.said(say(element), own ? element : undefined);
+        paint();
+        paint();
+        expect(send).not.toHaveBeenCalled();
+        receipt?.said(drawn(element), element);
+        paint();
+        paint();
+        expect(send).toHaveBeenCalledTimes(1);
     });
 
     it("drops owners, mismatched Apps, hidden tabs and answers without a receipt", () => {
@@ -131,22 +139,34 @@ describe("a receipt stays in the host", () => {
         expect(observeArtifactRender(id, opened, () => true)).toBeUndefined();
     });
 
+    const say = (receipt: ReturnType<typeof observeArtifactRender>, element: HTMLIFrameElement) =>
+        receipt?.said(drawn(element), element);
+
     it("drops a superseded opening between frames", () => {
         let current = true;
-        observeArtifactRender(id, opened, () => current)?.loaded(load(frame()));
+        say(
+            observeArtifactRender(id, opened, () => current),
+            frame()
+        );
         paint();
         current = false;
         paint();
         expect(send).not.toHaveBeenCalled();
     });
 
-    it("drops a hidden tab or zero-size window even after load", () => {
+    it("drops a hidden tab or zero-size window", () => {
         const zero = frame();
         vi.spyOn(zero, "getBoundingClientRect").mockReturnValue({ width: 0, height: 0 } as DOMRect);
-        observeArtifactRender(id, opened, () => true)?.loaded(load(zero));
+        say(
+            observeArtifactRender(id, opened, () => true),
+            zero
+        );
         paint();
         paint();
-        observeArtifactRender(id, opened, () => true)?.loaded(load(frame()));
+        say(
+            observeArtifactRender(id, opened, () => true),
+            frame()
+        );
         vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
         paint();
         paint();
@@ -156,41 +176,39 @@ describe("a receipt stays in the host", () => {
     it("drops a redraw or background transition before paint", () => {
         const element = frame();
         const observation = observeArtifactRender(id, opened, () => true);
-        observation?.loaded(load(element));
+        say(observation, element);
         paint();
-        observation?.loaded(load(element));
+        say(observation, element);
         paint();
-        observeArtifactRender(id, opened, () => true)?.loaded(load(element));
+        say(
+            observeArtifactRender(id, opened, () => true),
+            element
+        );
         paint();
         document.dispatchEvent(new Event("visibilitychange"));
         paint();
         expect(send).not.toHaveBeenCalled();
     });
 
-    it("waits for a decoded drawing", () => {
+    it("waits for a decoded drawing from the version's own address", () => {
         const node = document.createElement("img");
         node.src = url;
         document.body.appendChild(node);
         const drawing = { ...opened, artifact: { ...opened.artifact, kind: "svg" } };
-        const image = { ...success, initiatorType: "img" };
-        entries.mockReturnValue([image]);
         vi.spyOn(node, "complete", "get").mockReturnValue(true);
-        observeArtifactRender(id, drawing, () => true)?.loaded(load(node));
-        paint();
-        paint();
-        expect(send).not.toHaveBeenCalled();
+        const see = (event: Event) => {
+            observeArtifactRender(id, drawing, () => true)?.loaded(event);
+            paint();
+            paint();
+        };
+        see(load(node));
         vi.spyOn(node, "naturalWidth", "get").mockReturnValue(32);
-        // Even an HTTP error can contain a valid drawing. A successful decode alone proves too little.
-        for (const responseStatus of [0, 404]) {
-            entries.mockReturnValueOnce([{ ...image, responseStatus }]);
-            observeArtifactRender(id, drawing, () => true)?.loaded(load(node));
-            paint();
-            paint();
-            expect(send).not.toHaveBeenCalled();
-        }
-        observeArtifactRender(id, drawing, () => true)?.loaded(load(node));
-        paint();
-        paint();
+        see(load(node, false));
+        node.src = "https://files.test/other.svg";
+        see(load(node));
+        expect(send).not.toHaveBeenCalled();
+        node.src = url;
+        see(load(node));
         expect(send).toHaveBeenCalledTimes(1);
     });
 

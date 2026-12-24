@@ -2,16 +2,11 @@ import type { OpenedArtifact } from "./ArtifactApi";
 import { reportArtifactRender } from "./ArtifactApi";
 
 /**
- * Frames fire load even for error pages. A valid drawing sent with an error status also decodes.
- * Require a single, fresh HTTP success for this file. Opaque and evicted results stay unknown.
- * Never ask the box to confirm its own load, or send it the receipt.
+ * What a page served as an artifact says once it has loaded. A frame fires load for an error page too, and the browser
+ * hides the status of a file on another origin, so only the page itself can say it was drawn. It is given no token, and
+ * one that can say so is running. A page without the line stays unknown.
  */
-function succeeded(element: HTMLIFrameElement | HTMLImageElement, started: number): boolean {
-    const entries = performance.getEntriesByName?.(element.src, "resource") as PerformanceResourceTiming[] | undefined;
-    const type = element instanceof HTMLImageElement ? "img" : "iframe";
-    const loads = entries?.filter((entry) => entry.initiatorType === type && entry.startTime >= started);
-    return loads?.length === 1 && loads[0].responseStatus === 200;
-}
+export const ARTIFACT_DRAWN = "universe-artifact-drawn";
 
 function onScreen(element: HTMLElement): boolean {
     if (!element.isConnected || element.checkVisibility?.({ checkOpacity: true, checkVisibilityCSS: true }) === false)
@@ -31,7 +26,6 @@ function onScreen(element: HTMLElement): boolean {
 export function observeArtifactRender(id: string, answer: OpenedArtifact, current: () => boolean) {
     const { renderToken, artifact, version, you } = answer;
     if (!renderToken || you.owner || artifact.id !== id || document.visibilityState !== "visible") return;
-    const started = performance.now();
     let draws = 0;
 
     const observe = (element: HTMLElement | undefined, success: boolean) => {
@@ -57,16 +51,21 @@ export function observeArtifactRender(id: string, answer: OpenedArtifact, curren
     };
 
     return {
+        /** A picture, which says it was drawn by having decoded. */
         loaded(event: Event) {
             const element = event.currentTarget;
-            if (!(element instanceof HTMLIFrameElement || element instanceof HTMLImageElement)) return;
+            if (!(element instanceof HTMLImageElement)) return;
             observe(
                 element,
-                event.isTrusted &&
-                    element.src === version.url &&
-                    succeeded(element, started) &&
-                    (!(element instanceof HTMLImageElement) || (element.complete && element.naturalWidth > 0))
+                event.isTrusted && element.src === version.url && element.complete && element.naturalWidth > 0
             );
+        },
+        /** A message the window heard: only the one from its own frame counts, whether that is the page or its holder. */
+        said(event: MessageEvent, frame: HTMLIFrameElement | null | undefined) {
+            if (!frame || event.source !== frame.contentWindow) return;
+            const data: unknown = event.data;
+            if (typeof data !== "object" || !data || !("universe" in data) || data.universe !== ARTIFACT_DRAWN) return;
+            observe(frame, true);
         },
         document(element: HTMLElement | undefined) {
             observe(element, artifact.kind === "markdown" && !!element?.hasChildNodes());

@@ -213,9 +213,10 @@ describe("the artifact window", () => {
 
     it.each(["app", "svg"])("reporting a render for %s listens only to its host element", async (kind) => {
         const loaded = vi.fn();
+        const said = vi.fn();
         const observe = vi
             .spyOn(renderObserver, "observeArtifactRender")
-            .mockReturnValue({ loaded, document: vi.fn() });
+            .mockReturnValue({ loaded, said, document: vi.fn() });
         try {
             const renderToken = "test_receipt.signature";
             api.fetchArtifact.mockResolvedValue({ ...opened(1, 1, kind, false), renderToken });
@@ -229,10 +230,13 @@ describe("the artifact window", () => {
             });
             expect(observe).toHaveBeenCalledOnce();
             expect(target.innerHTML).not.toContain(renderToken);
-            window.dispatchEvent(new MessageEvent("message", { data: { type: "render", renderToken } }));
+            const message = new MessageEvent("message", { data: { type: "render", renderToken } });
+            window.dispatchEvent(message);
             expect(loaded).not.toHaveBeenCalled();
             node.dispatchEvent(new Event("load"));
-            expect(loaded).toHaveBeenCalledTimes(1);
+            // A picture's load is its drawing. A page says so itself, and the window hands on what it hears
+            expect(loaded).toHaveBeenCalledTimes(kind === "svg" ? 1 : 0);
+            expect(said).toHaveBeenCalledWith(message, kind === "app" ? node : undefined);
         } finally {
             observe.mockRestore();
         }

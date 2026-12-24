@@ -298,9 +298,15 @@
             }
         );
     }
+    /** The page on show saying it was drawn (artifactRender). */
+    const onDrawn = (event: MessageEvent) => render?.said(event, frameElement);
     onMount(() => {
         window.addEventListener("message", payments.onMessage);
-        return () => window.removeEventListener("message", payments.onMessage);
+        window.addEventListener("message", onDrawn);
+        return () => {
+            window.removeEventListener("message", payments.onMessage);
+            window.removeEventListener("message", onDrawn);
+        };
     });
 
     onDestroy(() => {
@@ -795,12 +801,11 @@
 
     // The frame has loaded: what a checkout ended with while the buyer was in Code view (it has no frame then) is told to it now.
     // From an address that has stopped it shows nothing, so it waits for the frame of the new one.
-    function onFrameLoad(event: Event) {
+    function onFrameLoad() {
         // From an address that has stopped it shows nothing: it is not a page that can hear anything
         frameLoaded = !addressStopped();
         if (frameLoaded) payments.frameReady();
         redrawIfStopped();
-        if (frameLoaded) render?.loaded(event);
     }
 
     // The list drops down from the button. On a phone the window sits behind the chat, so the list ends above the chat,
