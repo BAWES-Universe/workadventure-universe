@@ -10,7 +10,7 @@
 import type { RawData, WebSocket } from "ws";
 import type { Counts } from "./log.ts";
 import { cleanBricks, cleanName, cleanSeats, type DeviceMessage, frame, readDeviceMessage } from "./messages.ts";
-import type { Orbit, OrbitAnswer } from "./orbit.ts";
+import type { Orbit, OrbitAnswer, Route } from "./orbit.ts";
 import type { DevicePort, Turns } from "./turns.ts";
 
 export interface Timings {
@@ -51,8 +51,11 @@ export interface Host {
     readonly counts: Counts;
     readonly timings: Timings;
     readonly turns: Turns;
-    /** This connection now holds this device: an older one for the same key is closed. */
-    hold(publicKey: string, connection: Connection): void;
+    /**
+     * This connection now holds this device: an older one for the same key is closed. False when a newer one already
+     * holds it; then this one is closed instead.
+     */
+    hold(publicKey: string, connection: Connection): boolean;
     release(publicKey: string, connection: Connection): void;
 }
 
@@ -89,7 +92,13 @@ export class Connection {
     /** This connection as a spoken turn sees it. */
     private readonly port: DevicePort;
 
-    constructor(private readonly host: Host, private readonly ws: WebSocket, private readonly address: string | null) {
+    constructor(
+        private readonly host: Host,
+        private readonly ws: WebSocket,
+        private readonly address: string | null,
+        /** Later connections count higher. */
+        readonly order: number
+    ) {
         this.port = {
             address,
             publicKey: () => this.publicKey ?? "",
@@ -188,10 +197,19 @@ export class Connection {
             try {
                 await work();
             } catch {
+                // Also how work ends whose connection closed while Orbit was answering
+                if (this.closed) return;
                 this.host.counts.add("failed");
                 this.close(1011);
             }
         });
+    }
+
+    /** Asks Orbit. An answer for a connection that has closed meanwhile is dropped: nothing more is done with it. */
+    private async ask(route: Route, body: Record<string, unknown>): Promise<OrbitAnswer> {
+        const answer = await this.host.orbit.call(route, body);
+        if (this.closed) throw new Error("closed");
+        return answer;
     }
 
     private async handle(message: DeviceMessage): Promise<void> {
@@ -232,7 +250,7 @@ export class Connection {
 
     /** `quiet`: the gateway's own idea, so the device hears nothing of trouble and it is tried again later. */
     private async challenge(quiet = false): Promise<void> {
-        const answer = await this.host.orbit.call("challenge", {
+        const answer = await this.ask("challenge", {
             publicKey: this.publicKey,
             address: this.address,
         });
@@ -279,7 +297,7 @@ export class Connection {
 
     private async start(message: Extract<DeviceMessage, { t: "start" }>): Promise<void> {
         const { algorithm, model, firmwareVersion, challenge, signature } = message;
-        const answer = await this.host.orbit.call("start", {
+        const answer = await this.ask("start", {
             publicKey: this.publicKey,
             algorithm,
             model,
@@ -306,7 +324,7 @@ export class Connection {
 
     /** After a drop while pairing. */
     private async again(deviceCode: string): Promise<void> {
-        const answer = await this.host.orbit.call("state", { deviceCode });
+        const answer = await this.ask("state", { deviceCode });
         if (answer.kind !== "ok") return this.busy(answer.kind === "busy" ? answer.retryIn : undefined);
         const state = answer.data.state;
         if (state !== "show_code" && state !== "confirm" && state !== "linked" && state !== "ended") return this.busy();
@@ -338,7 +356,7 @@ export class Connection {
     }
 
     private async pollPairing(pairing: Pairing): Promise<void> {
-        const answer = await this.host.orbit.call("state", {
+        const answer = await this.ask("state", {
             deviceCode: pairing.deviceCode,
         });
         if (answer.kind !== "ok") return;
@@ -381,7 +399,7 @@ export class Connection {
         // Sent again, or across the end of the pairing
         if (!this.pairing) return this.notTaken(deviceCode);
         if (deviceCode !== this.pairing.deviceCode) return this.reject();
-        const answer = await this.host.orbit.call("confirm", {
+        const answer = await this.ask("confirm", {
             deviceCode,
             answer: pressed,
             approval,
@@ -398,7 +416,7 @@ export class Connection {
 
     /** Orbit did not take the press. It may have taken it before, and the answer was lost. */
     private async notTaken(deviceCode: string): Promise<void> {
-        const state = await this.host.orbit.call("state", { deviceCode });
+        const state = await this.ask("state", { deviceCode });
         if (state.kind !== "ok") return this.busy();
         if (state.data.state !== "linked") return this.ended();
         this.stopPairing();
@@ -408,7 +426,7 @@ export class Connection {
 
     private async signIn(message: Extract<DeviceMessage, { t: "signin" }>): Promise<void> {
         const { firmwareVersion, challenge, secret, nextDigest, signature } = message;
-        const answer = await this.host.orbit.call("signin", {
+        const answer = await this.ask("signin", {
             publicKey: this.publicKey,
             firmwareVersion,
             challenge,
@@ -436,7 +454,7 @@ export class Connection {
         this.greeted = true;
         clearTimeout(this.deadline);
         this.settle();
-        this.host.hold(this.publicKey!, this);
+        if (!this.host.hold(this.publicKey!, this)) return;
         this.host.counts.add(event);
         this.send({ t: "linked", ...shown });
         this.pollLinkedLater(this.linked);
@@ -464,7 +482,7 @@ export class Connection {
 
     private async pollLinked(linked: Linked): Promise<void> {
         if (Date.now() > linked.tokenEnds - this.host.timings.renewBeforeMs) await this.askToSignIn(linked);
-        const answer = await this.host.orbit.call("device", {
+        const answer = await this.ask("device", {
             token: linked.token,
         });
         // A refused token is not the end of the link (a Brick taken off ends it too): only a refused sign-in is

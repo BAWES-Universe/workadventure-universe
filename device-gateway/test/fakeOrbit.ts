@@ -13,6 +13,10 @@ export interface Fault {
     error?: string;
     /** Never answers. */
     hang?: boolean;
+    /** Does what was asked and answers as usual, this much later. */
+    delayMs?: number;
+    /** Answers without end. */
+    flood?: boolean;
     /** Does what was asked, then answers with the status. */
     after?: boolean;
     /** How many calls it lasts; for ever when absent. */
@@ -22,6 +26,8 @@ export interface Fault {
 export class FakeOrbit {
     readonly calls: Call[] = [];
     readonly faults = new Map<string, Fault>();
+    /** Endless answers the caller has not yet hung up on. */
+    flooding = 0;
     pairing: "show_code" | "confirm" | "linked" | "ended" = "show_code";
     approval = "approval-1";
     owner = "Amal";
@@ -78,6 +84,12 @@ export class FakeOrbit {
         if (fault) {
             if (fault.times !== undefined && --fault.times <= 0) this.faults.delete(route);
             if (fault.hang) return;
+            if (fault.flood) return this.flood(res);
+            if (fault.delayMs !== undefined) {
+                const [status, data] = this.act(route, body);
+                setTimeout(() => reply(status, data), fault.delayMs);
+                return;
+            }
             if (fault.after) this.act(route, body);
             return reply(fault.status ?? 500, {
                 error: fault.error ?? (fault.status === 401 ? "Refused" : "trouble"),
@@ -85,6 +97,17 @@ export class FakeOrbit {
         }
         const [status, data] = this.act(route, body);
         reply(status, data);
+    }
+
+    private flood(res: http.ServerResponse): void {
+        this.flooding++;
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.write('{"challenge":"');
+        const more = setInterval(() => res.write("a".repeat(16 * 1024)), 1);
+        res.on("close", () => {
+            clearInterval(more);
+            this.flooding--;
+        });
     }
 
     private act(route: string, body: Record<string, unknown>): [number, unknown] {

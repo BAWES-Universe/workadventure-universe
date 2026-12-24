@@ -281,6 +281,54 @@ describe("when Orbit can not answer", () => {
     });
 });
 
+describe("an answer that comes late", () => {
+    /** `who` asks to sign in; Orbit does it, and answers only after a while. */
+    async function signingInSlowly(): Promise<TestDevice> {
+        await startGateway({ orbitTimeoutMs: 2000 });
+        const who = device();
+        const challenge = await who.hello();
+        orbit.faults.set("signin", { delayMs: 300, times: 1 });
+        who.signIn(challenge);
+        while (orbit.of("signin").length === 0) await new Promise((resolve) => setTimeout(resolve, 5));
+        return who;
+    }
+
+    it("does nothing for a connection that has dropped, and leaves the one made after it alone", async () => {
+        const old = await signingInSlowly();
+        old.drop();
+        const fresh = await linked();
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        await fresh.quiet();
+        expect(fresh.closeCode).toBeUndefined();
+        // Still the one that holds the device: the next sign-in closes it
+        await linked();
+        expect(await fresh.closed()).toBe(4000);
+    });
+
+    it("never takes a device back from a newer connection", async () => {
+        const old = await signingInSlowly();
+        const fresh = await linked();
+        expect(await old.closed()).toBe(4000);
+        expect(old.heard.map((message) => message.t)).toEqual(["challenge"]);
+        await fresh.quiet();
+        expect(fresh.closeCode).toBeUndefined();
+    });
+});
+
+describe("an answer from Orbit that is too long", () => {
+    it("is given up on as soon as it passes the limit, not after it has all arrived", async () => {
+        await startGateway({ orbitTimeoutMs: 5000 });
+        orbit.faults.set("challenge", { flood: true, times: 1 });
+        const who = device();
+        await who.opened;
+        who.send({ t: "hello", v: 1, publicKey: "public-key-of-the-test-device" });
+        await who.next("busy", 2000);
+        const until = Date.now() + 2000;
+        while (orbit.flooding > 0 && Date.now() < until) await new Promise((resolve) => setTimeout(resolve, 10));
+        expect(orbit.flooding).toBe(0);
+    });
+});
+
 describe("connections and limits", () => {
     it("keeps one connection per device: the newer sign-in closes the older", async () => {
         const first = await linked("the-same-device-key");

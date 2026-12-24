@@ -40,8 +40,8 @@ export class Orbit {
                 redirect: "error",
                 signal: AbortSignal.timeout(this.timeoutMs),
             });
-            const text = await response.text();
-            const data = text.length <= MAX_ANSWER_BYTES ? parseObject(text) : null;
+            const text = await readLimited(response);
+            const data = text === null ? null : parseObject(text);
             if (response.ok) return data ? { kind: "ok", data } : { kind: "busy", retryIn: RETRY_SECONDS };
             // Orbit's own words as well as the status: a proxy or a login page answering 401 must not unlink anything
             if (response.status === 401 && data?.error === "Refused") return { kind: "refused" };
@@ -54,6 +54,24 @@ export class Orbit {
         } catch {
             return { kind: "busy", retryIn: RETRY_SECONDS };
         }
+    }
+}
+
+/** The answer's text, or null once it passes the limit: the rest of it is not read. */
+async function readLimited(response: Response): Promise<string | null> {
+    const reader = response.body?.getReader();
+    if (!reader) return "";
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+    for (;;) {
+        const { done, value } = await reader.read();
+        if (done) return Buffer.concat(chunks).toString("utf8");
+        size += value.byteLength;
+        if (size > MAX_ANSWER_BYTES) {
+            await reader.cancel().catch(() => undefined);
+            return null;
+        }
+        chunks.push(value);
     }
 }
 
