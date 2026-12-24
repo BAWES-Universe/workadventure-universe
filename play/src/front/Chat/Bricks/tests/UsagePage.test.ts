@@ -774,8 +774,8 @@ describe("the Usage page (#1999)", () => {
                     ],
                 })
             );
-            expect(receiptText()).toContain("Paid by Universe");
-            expect(receiptText()).toContain("Paid by Workspace");
+            expect(receiptText()).toMatch(/Quick connect\s· Paid by Universe · Settled/);
+            expect(receiptText()).toMatch(/Own account\s· Paid by Workspace/);
             expect(receiptText()).toContain("Pending");
             expect(receiptText()).not.toContain("Nothing taken");
         });
