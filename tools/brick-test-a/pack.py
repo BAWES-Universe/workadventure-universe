@@ -68,7 +68,7 @@ for folder in sorted(run.glob('task-*')):
         for other in sorted(run.glob('task-*')):
             for line in json.loads((other / 'chat.json').read_text()):
                 for file in line['files']: known.setdefault(file['sha256'], f"the same bytes as {file['name']}, {'sent by the person' if line['from'] == 'person' else 'delivered by the Brick'} in task {other.name[5:]}")
-        (out / 'what-was-on-the-computer.txt').write_text('\n'.join(f"{pathlib.Path(f['path']).name}  {known.get(f['sha256'], '')}" for f in there))
+        (out / 'what-was-on-the-computer.txt').write_text('\n'.join(f"{pathlib.Path(f['path']).name}  {known.get(f['sha256'], '')}" for f in there if not re.match(r'\.|openbox\.log$', pathlib.Path(f['path']).name)))
     done = next((row for row in rows if row['kind'] == 'task_done' and row['id'] == folder.name[5:]), {})
     key[code] = {'way': head['way'], 'task': folder.name[5:], 'raw': raw_run.name, 'first_word_s': done.get('first_word_s'), 'last_word_s': done.get('last_word_s'), 'taps': done.get('taps')}
     print(code, 'task', folder.name[5:])
