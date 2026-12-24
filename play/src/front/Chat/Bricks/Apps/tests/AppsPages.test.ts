@@ -524,6 +524,19 @@ describe("the Apps pages (#2001)", () => {
             expect(words(byId("teamAppRow"))).toBe("Notion Used by Guide");
         });
 
+        it("closes an open universe page, so the run-out notice still leads to Add a custom App", async () => {
+            game.getMyAppUniverses.mockResolvedValue({ universes: [{ id: "u1", name: "BAWES Universe", apps: 2 }] });
+            game.getUniverseApps.mockResolvedValue({ apps: [teamApp()] });
+            page = new AppsPage({ target, props: { onBack: () => {} } });
+            await settle();
+            await click("appsUniverseRow");
+            expect(byId("teamAppsPage")).not.toBeNull();
+            appsOwnStart.set(true);
+            await settle();
+            expect(byId("teamAppsPage")).toBeNull();
+            expect(byId("appsOwnFirst")).not.toBeNull();
+        });
+
         it("says it could not read the apps, and tries again", async () => {
             game.getMyApps.mockRejectedValueOnce(new Error("down"));
             const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
