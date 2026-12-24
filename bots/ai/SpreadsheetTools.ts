@@ -93,7 +93,7 @@ export function spreadsheetToolDefinitions(): Array<{ type: 'function'; function
                                 properties: {
                                     tab: { type: 'string', description: 'The tab name. Leave out when the file has one tab with data.' },
                                     cell: { type: 'string', description: 'The cell address, like B7.' },
-                                    type: { type: 'string', enum: ['text', 'number', 'yes_no', 'clear'], description: '"clear" empties the cell. "text" with an empty value is an empty text.' },
+                                    type: { type: 'string', enum: ['text', 'number', 'yes_no', 'date', 'clear'], description: '"clear" empties the cell. "text" with an empty value is an empty text. "date" takes YYYY-MM-DD, or YYYY-MM-DD HH:MM. An ID, a phone number or a number with a zero in front is "text".' },
                                     value: { type: 'string', description: 'The new value, written as text. Not used with "clear". Never a formula.' },
                                 },
                                 required: ['cell', 'type'],
@@ -254,7 +254,7 @@ function requestOf(name: string, args: Record<string, unknown>): Request | { err
         if (!one || typeof one !== 'object') return { error: 'Each change needs a cell and a type.' };
         const change = one as Record<string, unknown>;
         const type = change.type;
-        if (!text(change.cell) || (type !== 'text' && type !== 'number' && type !== 'yes_no' && type !== 'clear')) return { error: 'Each change needs a cell and a type: text, number, yes_no or clear.' };
+        if (!text(change.cell) || (type !== 'text' && type !== 'number' && type !== 'yes_no' && type !== 'date' && type !== 'clear')) return { error: 'Each change needs a cell and a type: text, number, yes_no, date or clear.' };
         // A new value is written as it is given: spaces at its ends are part of it
         const value = typeof change.value === 'string' ? change.value : typeof change.value === 'number' || typeof change.value === 'boolean' ? String(change.value) : undefined;
         if (type !== 'clear' && value === undefined) return { error: `Give the new value for ${text(change.cell)}.` };

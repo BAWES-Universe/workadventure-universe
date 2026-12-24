@@ -11,7 +11,7 @@ export type CellChange = {
     /** The address, like B7. */
     cell: string;
     /** What the new value is. `clear` removes it; `text` with an empty value is an empty text. */
-    type: 'text' | 'number' | 'yes_no' | 'clear';
+    type: 'text' | 'number' | 'yes_no' | 'date' | 'clear';
     value?: string;
 };
 
@@ -63,6 +63,7 @@ export type DeclineReason =
     | 'duplicate_cell'
     | 'merged_cell'
     | 'bad_value'
+    | 'number_would_change'
     | 'mismatch';
 
 export interface Problem {
