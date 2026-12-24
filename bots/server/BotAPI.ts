@@ -263,11 +263,23 @@ export interface BotAPIOptions {
      * only when Matrix DMs are on. `chatId` is the person's chat address, already checked to be theirs.
      */
     directChat?: (botId: string, chatId: string) => Promise<{ roomId: string } | { create: true } | { wait: true }>;
+    /** Save the first words in the owner's empty DM. The bridge verifies the actual room and its history. */
+    saveBrickHello?: (botId: string, chatId: string, roomId: string, words: string, ownerUuid: string) => Promise<'saved' | 'existing' | 'wait' | 'unavailable'>;
     /**
      * Brings a guest's chat with the Brick for guests into the signed-in person's own Brick (game #1997): `chatId` is the
      * person's chat address, already checked to be theirs, and `botId` already checked to be their own Brick.
      */
-    carryGuestChat?: (botId: string, chatId: string, carryId: string, lines: GuestChatNote[], part?: CarriedPart | null) => Promise<'sent' | 'already' | 'wait' | 'not_brick'>;
+    carryGuestChat?: (
+        botId: string,
+        chatId: string,
+        carryId: string,
+        lines: GuestChatNote[],
+        part?: CarriedPart | null,
+        /** Whether Orbit handed this guest's chat to this person: a saved greeting is taken back only then. */
+        handed?: () => Promise<boolean>
+    ) => Promise<'sent' | 'already' | 'wait' | 'not_brick'>;
+    /** Whether this hand-over (or part) is already in the chat, so only its clean-up is left and no media is copied for it. */
+    carryWritten?: (botId: string, chatId: string, carryId: string, part?: CarriedPart | null) => Promise<boolean>;
     /** Whether a guest's chat may be brought into this bot (the one Brick everyone gets, not deleted): asked before anything is copied. */
     carryBrick?: (botId: string) => Promise<boolean>;
     /**
@@ -324,9 +336,11 @@ export class BotAPI {
     private noteHearing: BotAPIOptions['noteHearing'];
     private dmRoom: BotAPIOptions['dmRoom'];
     private directChat: BotAPIOptions['directChat'];
+    private saveBrickHello: BotAPIOptions['saveBrickHello'];
     private brickChanged: BotAPIOptions['brickChanged'];
     private carryGuestChat: BotAPIOptions['carryGuestChat'];
     private carryBrick: BotAPIOptions['carryBrick'];
+    private carryWritten: BotAPIOptions['carryWritten'];
     /** Per person, how many Brick changes they told in the current minute. */
     private brickChangedCounts = new Map<string, { count: number; since: number }>();
     private voiceHelloOption: BotAPIOptions['voiceHello'];
@@ -349,9 +363,11 @@ export class BotAPI {
         this.noteHearing = options.noteHearing;
         this.dmRoom = options.dmRoom;
         this.directChat = options.directChat;
+        this.saveBrickHello = options.saveBrickHello;
         this.brickChanged = options.brickChanged;
         this.carryGuestChat = options.carryGuestChat;
         this.carryBrick = options.carryBrick;
+        this.carryWritten = options.carryWritten;
         this.voiceHelloOption = options.voiceHello;
         this.guestBrickOption = options.guestBrick;
         this.carryCopyOption = options.carryCopy;
@@ -1099,6 +1115,46 @@ export class BotAPI {
             }
         });
 
+        // The device names only the DM. Orbit verifies both the chat account and ownership, and supplies the words.
+        this.app.post('/api/bots/:botId/brick-hello', requireSession, async (req: BotAPIRequest, res: Response) => {
+            if (!this.saveBrickHello) {
+                res.status(404).json({ status: 'unavailable' });
+                return;
+            }
+            const { botId } = req.params;
+            const { chatId, roomId } = req.body ?? {};
+            if (
+                !/^[A-Za-z0-9_-]{1,64}$/.test(botId) ||
+                typeof chatId !== 'string' || !/^@[^\s:]{1,255}:[^\s]{1,255}$/.test(chatId) || chatId.length > 255 ||
+                typeof roomId !== 'string' || !/^![^\s]{1,254}$/.test(roomId) ||
+                Object.keys(req.body).some((key) => key !== 'chatId' && key !== 'roomId')
+            ) {
+                res.status(400).json({ status: 'unavailable' });
+                return;
+            }
+            try {
+                const access = await this.adminApiService.checkDmAccess(botId, chatId);
+                if (!access.allowed && (access.reason ?? '').startsWith('admin_api_')) {
+                    res.status(503).json({ status: 'wait' });
+                    return;
+                }
+                if (!access.allowed || !access.user || !req.sessionUuid || access.user.uuid !== req.sessionUuid || !req.sessionToken) {
+                    res.status(403).json({ status: 'unavailable' });
+                    return;
+                }
+                const words = await this.adminApiService.brickHelloForSession(req.sessionToken, botId, access.user.name);
+                if (!words) {
+                    res.status(403).json({ status: 'unavailable' });
+                    return;
+                }
+                const status = await this.saveBrickHello(botId, chatId, roomId, words, req.sessionUuid);
+                res.json({ status });
+            } catch {
+                // Never log the session, the response body or the first message.
+                res.status(503).json({ status: 'wait' });
+            }
+        });
+
         // The Brick for guests answers a guest who writes to it (game #1997). The guest is the one the game token names, never
         // one the request names, and only a guest's own id counts: a member has their own Brick. The chat lives on the
         // guest's device, which sends the lines it holds with each message; nothing of it is kept here.
@@ -1229,10 +1285,15 @@ export class BotAPI {
                 // The guest's pictures, files and notes are copied into this person's own storage, only when Orbit handed that
                 // guest's chat (`carryId` is the guest id) to them; without a way to copy, they come as words and "gone" bubbles
                 const copy = this.carryCopy(carryId, req.sessionUuid);
-                const kept = copy
+                // A part already in the chat is not said again, so a retry of its clean-up never waits on a copy of its media
+                const written = await this.carryWritten?.(botId, chatId, carryId, part);
+                const kept = copy && !written
                     ? await copyCarriedMedia(carryId, read, copy)
                     : read.map((line) => (line.media ? { ...line, media: line.media.map(({ receipt: _r, ...one }) => ({ ...one, gone: true as const })) } : line));
-                const result = await this.carryGuestChat(botId, chatId, carryId, kept, part);
+                // The words are taken on the session alone; taking a saved greeting back for them needs Orbit's hand-over too
+                const userUuid = req.sessionUuid;
+                const handed = copy ? copy.handed : () => this.adminApiService.guestChatHandedTo(carryId, userUuid);
+                const result = await this.carryGuestChat(botId, chatId, carryId, kept, part, handed);
                 if (result === 'not_brick') {
                     res.status(403).json({ error: 'Not your Brick', code: 'not_allowed' });
                     return;

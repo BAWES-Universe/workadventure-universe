@@ -8,7 +8,7 @@
  * - AI-driven emotion updates (unified in AI response, not separate EmotionAnalyzer)
  */
 
-import { ConversationMemory, type BotPlayerMemory, type ConversationMessage, type EmotionalState, type PersonalInfo } from './ConversationMemory';
+import { ConversationMemory, type BotPlayerMemory, type ConversationMessage, type EmotionalState, type PersonalInfo, joinOpenings } from './ConversationMemory';
 import { copyHeard, type Heard } from './Heard';
 import { MemoryStorage } from './MemoryStorage';
 import type { ItemForgetNotice, MemoryForgetNotice } from './ForgetNotice';
@@ -730,6 +730,29 @@ export class PersistentMemory extends ConversationMemory {
     }
 
     /**
+     * What a look at a chat's saved greeting came to is written to every copy of this person's memory held here (the snapshot
+     * kept for them, and their other active chats): whichever of them is saved or restored next knows it. A copy without the
+     * greeting line this one holds is not told it is settled, so restoring from that copy looks the greeting up again.
+     */
+    setOpening(botId: string, playerId: number, roomId: string, state: 'settled' | 'owed', after?: number): void {
+        super.setOpening(botId, playerId, roomId, state, after);
+        const memory = this.getMemory(botId, playerId);
+        if (!memory) return;
+        const userUuid = this.personOf(`${botId}_${playerId}`, memory);
+        const snapshot = this.loadedMemoriesByUuid.get(`${botId}_${userUuid}`);
+        const greeted = (of: BotPlayerMemory) => new Set(of.conversationHistory.map((line) => line.openingOf));
+        const mine = greeted(memory);
+        for (const copy of [snapshot, ...this.otherMemories(botId, playerId, userUuid)]) {
+            if (!copy) continue;
+            const theirs = greeted(copy);
+            const told = Object.entries(memory.relationship.openings ?? {}).map(
+                ([room, one]) => [room, mine.has(room) && !theirs.has(room) ? { after: one.after } : one] as const
+            );
+            copy.relationship.openings = joinOpenings(copy.relationship.openings, Object.fromEntries(told));
+        }
+    }
+
+    /**
      * Set UUID tracking info for a user (called by behaviors when user joins)
      * This allows memory saves to include userUuid and isGuest
      * NOW ALSO: Restores memory if it was loaded for this userUuid (lazy restoration)
@@ -747,6 +770,8 @@ export class PersistentMemory extends ConversationMemory {
         // cached snapshot. Also when there is no snapshot: someone who first met the bot in this process has none, and
         // their chat on the map must still be there when they send it a direct message.
         const others = this.otherMemories(botId, playerId, userUuid);
+        // Known by any copy, known afterwards: the merge below takes one copy's relationship, which must not forget the rest
+        let openings = joinOpenings(loadedMemory?.relationship.openings, ...others.map((other) => other.relationship.openings));
         if (others.length > 0) {
             const snapshot = loadedMemory;
             const freshest = others.reduce((a, b) => (b.lastUpdated > a.lastUpdated ? b : a));
@@ -792,6 +817,7 @@ export class PersistentMemory extends ConversationMemory {
 
             // Restore memory to current playerId
             const existingOrNew = this.getMemory(botId, playerId);
+            openings = joinOpenings(openings, existingOrNew?.relationship.openings);
             if (process.env.ENABLE_BOT_DEBUG === 'true') {
                 const livePM = existingOrNew?.pendingMedia ?? [];
                 const snapPM = loadedMemory.pendingMedia ?? [];
@@ -896,6 +922,7 @@ export class PersistentMemory extends ConversationMemory {
             // within the same bot session get the latest data, without sharing mutable state
             const restoredMemory = this.getMemory(botId, playerId);
             if (restoredMemory) {
+                if (openings) restoredMemory.relationship.openings = openings;
                 this.loadedMemoriesByUuid.set(loadedMemoryKey, this.cloneMemory(restoredMemory));
             }
             if (process.env.ENABLE_BOT_DEBUG === 'true') {

@@ -11,7 +11,7 @@ import { showRoom } from "../Utils";
 import { brickEntry, type OneListEntry } from "../Components/OneList/OneListStore";
 import { guestBrickCard, parseGuestChat, serializeGuestChat } from "./GuestBrick";
 import { GuestBrickChatRoom } from "./GuestBrickChatRoom";
-import { bringGuestChat } from "./GuestBrickCarry";
+import { bringGuestChat, type CarryOutcome } from "./GuestBrickCarry";
 import { myBricksStore } from "./MyBricksStore";
 
 /**
@@ -28,6 +28,8 @@ export function guestBrickRoom(): GuestBrickChatRoom {
         ask: (request) => botApiService.guestBrickReply(request),
         readSaved: () => localUserStore.getGuestBrickChat(),
         save: (raw) => localUserStore.setGuestBrickChat(raw),
+        readHello: () => localUserStore.getGuestBrickHello(),
+        saveHello: (raw) => localUserStore.setGuestBrickHello(raw),
         drop: () => localUserStore.dropGuestBrickChat(),
         now: () => Date.now(),
         newTurnId: () => uuidv4(),
@@ -105,15 +107,21 @@ const takenMark = (guestId: string, myChatId: string): string => `${guestId}|${m
  * A guest signed in with a chat they had with the Brick for guests (#1997): the first time the chat with their own Brick
  * is open (from its row or from its chat, whichever the person opens), that chat is brought into it. Never for a guest, and only into the one Brick everyone gets.
  */
-export function bringGuestChatInto(brickId: string): void {
+export function bringGuestChatInto(brickId: string): Promise<CarryOutcome> {
     const myChatId = localUserStore.getChatId();
     const own = get(myBricksStore)?.find((brick) => brick.id === brickId);
-    if (!get(userIsConnected) || !myChatId || !own?.isDefault) return;
-    bringGuestChat(
+    if (!get(userIsConnected) || !myChatId || !own?.isDefault) return Promise.resolve("none");
+    return bringGuestChat(
         {
             current: () => get(userIsConnected) && localUserStore.getChatId() === myChatId,
             read: () => {
-                const chat = parseGuestChat(localUserStore.getGuestBrickChat(), null, Date.now());
+                const chat = parseGuestChat(
+                    localUserStore.getGuestBrickChat(),
+                    null,
+                    Date.now(),
+                    undefined,
+                    localUserStore.getGuestBrickHello()
+                );
                 if (!chat) return chat;
                 // Taken only when Orbit handed it to this very account: a mark left by an earlier account on this device is not theirs
                 const mark = takenMark(chat.guestId, myChatId);
@@ -152,5 +160,8 @@ export function bringGuestChatInto(brickId: string): void {
             now: () => Date.now(),
         },
         myChatId
-    ).catch((error) => console.error(error));
+    ).catch((error) => {
+        console.error(error);
+        return "later" as const;
+    });
 }

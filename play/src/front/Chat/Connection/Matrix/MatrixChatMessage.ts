@@ -27,6 +27,7 @@ import {
     type GuestChatLine,
     type MadeBrick,
 } from "../../Bricks/Brick";
+import { brickHelloSender } from "../../Bricks/BrickFirstOpen";
 import { readBrickReports, type BrickReport } from "../../Bricks/BrickReport";
 import { LL } from "../../../../i18n/i18n-svelte";
 import { readArtifactField, type ArtifactCard } from "../../../Artifacts/artifactCard";
@@ -231,6 +232,7 @@ export class MatrixChatMessage implements ChatMessage {
     /** The cards of a Brick's reply (reply cards), read against its words; undefined when there is nothing to draw. */
     replyCards: ParsedReply | undefined;
     answeredNearby: boolean;
+    brickHelloFrom: string | undefined;
     /** A Brick's fixed "what I can do" answer (#1995): shown in the person's language, with its ideas under it. */
     brickIdeas: boolean;
     /** The Bricks a Brick made while writing this answer (#1996). */
@@ -287,6 +289,7 @@ export class MatrixChatMessage implements ChatMessage {
         this.githubAccess = cards.githubAccess;
         this.artifact = cards.artifact;
         this.answeredNearby = cards.answeredNearby;
+        this.brickHelloFrom = cards.brickHelloFrom;
         this.brickIdeas = cards.brickIdeas;
         this.brickMade = cards.brickMade;
         this.brickReports = cards.brickReports;
@@ -622,6 +625,7 @@ export class MatrixChatMessage implements ChatMessage {
             githubAccess: readBotGitHubAccess(sender, content, this.room.getMember(sender ?? "")?.name ?? ""),
             artifact: readArtifactField(sender, content),
             answeredNearby: readAnsweredNearby(sender, content),
+            brickHelloFrom: brickHelloSender(sender, content),
             brickIdeas: readBrickIdeas(sender, content),
             brickMade: readBrickMade(sender, content),
             brickReports: readBrickReports(sender, content),
@@ -671,6 +675,7 @@ export class MatrixChatMessage implements ChatMessage {
             githubAccess: this.githubAccess,
             artifact: this.artifact,
             answeredNearby: this.answeredNearby,
+            brickHelloFrom: this.brickHelloFrom,
             brickIdeas: this.brickIdeas,
             brickMade: this.brickMade,
             brickReports: this.brickReports,

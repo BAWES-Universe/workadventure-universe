@@ -44,6 +44,7 @@ export const GUEST_TOKEN_ASIDE_MS = 30 * 60 * 1000;
 /** Where a guest's chat with the Brick is kept, on this device only (#1997). */
 const guestBrickChatKey = "guestBrickChat";
 const guestBrickChatTakenKey = "guestBrickChatTaken";
+const guestBrickHelloKey = "guestBrickHello";
 const notification = "notificationPermission";
 const allowPictureInPicture = "allowPictureInPicture";
 const chatSounds = "chatSounds";
@@ -575,9 +576,23 @@ class LocalUserStore {
         }
     }
 
+    /** The first words a guest saw, under their own key: a build that rewrites the saved chat without knowing them leaves them alone. */
+    getGuestBrickHello(): string | null {
+        return localStorage.getItem(guestBrickHelloKey);
+    }
+
+    setGuestBrickHello(value: string): void {
+        try {
+            localStorage.setItem(guestBrickHelloKey, value);
+        } catch {
+            // No room to keep it: it is shown until the page reloads
+        }
+    }
+
     dropGuestBrickChat(): void {
         localStorage.removeItem(guestBrickChatKey);
         localStorage.removeItem(guestBrickChatTakenKey);
+        localStorage.removeItem(guestBrickHelloKey);
     }
 
     isLogged(): boolean {

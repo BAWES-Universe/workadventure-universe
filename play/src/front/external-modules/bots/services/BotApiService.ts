@@ -1,3 +1,4 @@
+import type { BrickHelloStatus } from "../../../Chat/Bricks/BrickFirstOpen";
 import { savedNearbyPage, type SavedNearbyItem } from "../../../Chat/Components/Room/Details/NearbySaved";
 import type { BotAiOptions, BotData, BrickChange } from "../types";
 import {
@@ -2563,6 +2564,30 @@ export class BotApiService {
         const result = ((await response.json()) as { result?: unknown } | null)?.result;
         if (result === "sent" || result === "already" || result === "wait") return result;
         throw new Error("The bot server answered with something the game does not understand");
+    }
+
+    /** The server chooses and persists the Brick's own first words, never text from a device. */
+    async saveBrickHello(
+        botId: string,
+        chatId: string,
+        roomId: string,
+        signal: AbortSignal
+    ): Promise<BrickHelloStatus> {
+        let response: Response;
+        try {
+            response = await this.fetchBotServer(`/api/bots/${encodeURIComponent(botId)}/brick-hello`, {
+                method: "POST",
+                body: JSON.stringify({ chatId, roomId }),
+                signal,
+            });
+        } catch (error) {
+            // The server answers 503 {"status":"wait"} while its look-up is down for a moment: that is "ask again", not "unavailable"
+            const refusal = error as { status?: number; body?: { status?: unknown } | null } | null;
+            if (refusal?.status === 503 && refusal.body?.status === "wait") return "wait";
+            throw error;
+        }
+        const status = ((await response.json()) as { status?: unknown } | null)?.status;
+        return status === "saved" || status === "existing" || status === "wait" ? status : "unavailable";
     }
 
     /**

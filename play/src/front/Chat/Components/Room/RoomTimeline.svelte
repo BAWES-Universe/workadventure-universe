@@ -129,8 +129,10 @@
         guestStartersCard,
     } from "../../Bricks/GuestBrick";
     import { guestChatCarrying } from "../../Bricks/GuestBrickCarry";
-    import { drawnGuestChats } from "../../Bricks/GuestBrickMessages";
+    import { drawnGuestChats, localMessage } from "../../Bricks/GuestBrickMessages";
     import { bringGuestChatInto, guestBrickShownAt } from "../../Bricks/GuestBrickStore";
+    import { prepareBrickHello } from "../../Bricks/BrickChat";
+    import { heldBrickWords } from "../../Bricks/BrickFirstOpen";
     import { brickChatLinks } from "../../Bricks/BrickChatLink";
     import KeySheetHost from "../../Bricks/Apps/KeySheetHost.svelte";
     import { botApiService } from "../../../external-modules/bots/services/BotApiService";
@@ -664,10 +666,21 @@
     }
     // The person's own Brick (#1995). While its chat is empty the game shows its hello as its first words, with the
     // ways to start on the question card above the message box. Its fixed "what I can do" answer has its ideas there
-    // while it is the newest message. All of it is the game's own words: nothing is sent until the person taps or writes.
+    // while it is the newest message. Only a tap or typed words send a message from the person.
     $: ownBrick = partner ? $myBricksByChatId.get(partner.id) : pendingRoom ? $pendingBrick : guestBrick;
     $: brickAnswers = botState !== "resting" && botState !== "unready" && !botClosed;
-    // A chat that is being brought along from the guest's time says its own words: the hello waits for them
+    // A direct link can bypass BrickChat.reveal. Start the same bounded wait before the first send, even while the other
+    // member, the owner's Brick list or Matrix history is still arriving (a chat can be sendable before its member list is).
+    $: if (matrixRoom && room.type === "direct" && $members && !$messages.length && !$guestChatCarrying) {
+        void prepareBrickHello(matrixRoom);
+    }
+    // What the person says during that wait is shown as being sent, like any message on its way
+    $: heldWords = matrixRoom ? heldBrickWords(matrixRoom) : readable([]);
+    $: heldMessages = $heldWords.map((line) => ({
+        ...localMessage({ id: line.id, sender: undefined, mine: true, text: line.words, at: line.at }),
+        sending: readable(true),
+    }));
+    // Keep the preview and starters while the server joins or is unavailable. The first Matrix event replaces it.
     $: brickChatEmpty =
         ownBrick !== undefined &&
         (matrixRoom !== undefined || guestRoom !== undefined || pendingRoom !== undefined) &&
@@ -676,7 +689,7 @@
         ($messages.length === 0 || pendingRoom !== undefined) &&
         !$guestChatCarrying;
     // The first time the chat with the person's own Brick is open, the chat they had as a guest is brought into it (#1997)
-    $: if (partner && ownBrick && matrixRoom && !showLoading) bringGuestChatInto(ownBrick.id);
+    $: if (partner && ownBrick && matrixRoom && !showLoading) void bringGuestChatInto(ownBrick.id);
     let shownHello: { key: string; message: ChatMessage } | undefined;
     $: showBrickHello(
         brickChatEmpty && ownBrick && (partner || guestRoom || pendingRoom)
@@ -697,11 +710,17 @@
               }
             : undefined
     );
+    $: if (guestRoom && shownHello?.message.date) {
+        guestRoom.rememberHello(get(shownHello.message.content).body, shownHello.message.date);
+    }
     // The hello keeps the time the chat was opened at: it is made once for a chat, a Brick and a language
     function showBrickHello(hello: { key: string; make: () => ChatMessage } | undefined) {
         if (!hello) shownHello = undefined;
         else if (shownHello?.key !== hello.key) shownHello = { key: hello.key, message: hello.make() };
     }
+    // Continue using the same starter card after the saved hello syncs, only for our own exact DM partner.
+    $: savedHello =
+        matrixRoom && ownBrick && partner && partnerBotId === ownBrick.id && newestLive?.brickHelloFrom === partner.id;
     const noneDeleted = readable(false);
     $: newestMessage = $messages.length > 0 ? $messages[$messages.length - 1] : undefined;
     // A deleted message drives no card: its ideas or suggestion went with it
@@ -710,7 +729,7 @@
     $: brickCardKey =
         !ownBrick || (pendingRoom && $messages.length > 0)
             ? undefined
-            : shownHello
+            : shownHello || savedHello
             ? // A guest's chat is empty again after it expires: its starters come back with each visit to the page, not for good
               startersCardKey(guestRoom ? `${room.id}:${guestBrickShownAt}` : room.id)
             : guestRoom
@@ -736,7 +755,7 @@
     $: brickCard =
         brickCardKey === undefined || !brickAnswers || shownAsk || $closedBrickCards.has(brickCardKey)
             ? undefined
-            : shownHello
+            : shownHello || savedHello
             ? guestRoom
                 ? guestStartersCard($LL)
                 : brickStartersCard($LL)
@@ -1714,8 +1733,7 @@
                             </div>
                         </li>
                     {:else if shownHello}
-                        <!-- A person's own Brick says hello in a chat with nothing in it yet (#1995): fixed words, as
-                             its first message. They give way to the conversation once anything is written. -->
+                        <!-- Until the real event arrives, an empty chat shows one local preview. -->
                         {#key shownHello.key}
                             <li class="run-start last:pb-3" data-testid="brickHello">
                                 {#if shownHello.message.date}
@@ -1875,6 +1893,11 @@
                                 </div>
                             {/if}
                         {/if}
+                    </li>
+                {/each}
+                {#each heldMessages as message (message.id)}
+                    <li class="last:pb-3" data-testid="brickHeld">
+                        <Message {message} plain />
                     </li>
                 {/each}
                 {#if botLeftLine}
