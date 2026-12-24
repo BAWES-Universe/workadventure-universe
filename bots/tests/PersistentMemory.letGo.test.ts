@@ -181,4 +181,69 @@ describe('PersistentMemory: a player number that was let go', () => {
 
         expect(memory.getMemory(BOT, NUMBER + 1)?.conversationHistory.map((m) => m.message)).toEqual(['hello']);
     });
+
+    it('keeps a first line that is only read after the connection ended', async () => {
+        memory.setUserUuid(BOT, NUMBER, 'anna', true);
+        const annasTurn = memory.turnOf(BOT, NUMBER);
+        memory.release(BOT, NUMBER);
+        benArrives();
+
+        annasTurn(() => ConversationMemory.ofTurn(BOT, NUMBER)!.addMessage(BOT, NUMBER, 'here is the plan', 'person', 'bubble'));
+        await vi.advanceTimersByTimeAsync(120_000);
+
+        expect(lines()).toEqual(['hello']);
+        expect(saved.filter((one) => one.userUuid === 'anna').at(-1)?.lines).toEqual(['here is the plan']);
+        memory.setUserUuid(BOT, NUMBER + 1, 'anna', true);
+        expect(memory.getMemory(BOT, NUMBER + 1)?.conversationHistory.map((m) => m.message)).toEqual(['here is the plan']);
+    });
+
+    it('saves a late line when its person is back under the same number', async () => {
+        annaSpeaks();
+        const annasTurn = memory.turnOf(BOT, NUMBER);
+        memory.release(BOT, NUMBER);
+        memory.setUserUuid(BOT, NUMBER, 'anna', true);
+        await vi.advanceTimersByTimeAsync(120_000);
+        saved.length = 0;
+
+        annasTurn(() => ConversationMemory.ofTurn(BOT, NUMBER)!.addMessage(BOT, NUMBER, 'and here is the plan', 'person', 'bubble'));
+        await vi.advanceTimersByTimeAsync(120_000);
+
+        expect(saved.at(-1)?.lines).toEqual(['my door code is 4711', 'and here is the plan']);
+    });
+
+    it('keeps a late line when it was somebody else who was forgotten meanwhile', async () => {
+        annaSpeaks();
+        const annasTurn = memory.turnOf(BOT, NUMBER);
+        memory.release(BOT, NUMBER);
+        memory.forget(BOT, { everyone: false, userUuids: ['ben'], rows: [{ id: 'r1', userUuid: 'ben' }] });
+        memory.forgetItems(BOT, [{ id: 'f1', userUuid: 'ben', itemKey: memoryItemKey('fact', 'allergy', 'nuts'), at: 0 }] as never);
+
+        annasTurn(() => ConversationMemory.ofTurn(BOT, NUMBER)!.addMessage(BOT, NUMBER, 'and here is the plan', 'person', 'bubble'));
+        memory.setUserUuid(BOT, NUMBER + 1, 'anna', true);
+
+        expect(memory.getMemory(BOT, NUMBER + 1)?.conversationHistory.map((m) => m.message)).toEqual(['my door code is 4711', 'and here is the plan']);
+    });
+
+    it('drops a late line said before everyone was forgotten', () => {
+        annaSpeaks();
+        const annasTurn = memory.turnOf(BOT, NUMBER);
+        memory.release(BOT, NUMBER);
+        memory.forget(BOT, { everyone: true, userUuids: [], rows: [{ id: 'r1', userUuid: null }] });
+
+        annasTurn(() => ConversationMemory.ofTurn(BOT, NUMBER)!.addMessage(BOT, NUMBER, 'and here is the plan', 'person', 'bubble'));
+        memory.setUserUuid(BOT, NUMBER + 1, 'anna', true);
+
+        expect(memory.getMemory(BOT, NUMBER + 1)).toBeNull();
+    });
+
+    it('keeps the copies held for a return within their limit as people come and go', () => {
+        const kept = (memory as unknown as { loadedMemoriesByUuid: Map<string, unknown> }).loadedMemoriesByUuid;
+        for (let person = 0; person < 2100; person++) {
+            memory.setUserUuid(BOT, NUMBER, `person-${person}`, true);
+            memory.addMessage(BOT, NUMBER, 'hello', 'person', 'bubble');
+            memory.release(BOT, NUMBER);
+        }
+
+        expect(kept.size).toBeLessThanOrEqual(2000);
+    });
 });

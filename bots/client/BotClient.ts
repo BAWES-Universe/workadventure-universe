@@ -646,8 +646,8 @@ export class BotClient {
             if (this.behavior.constructor === behavior.constructor) behavior.carryLookFrom(this.behavior);
         }
         if (this.behavior && this.behavior !== behavior) {
+            // Every one of them: one that is still answering has to hear that the connection ended (leaveMemory)
             this.pastBehaviors.push(this.behavior);
-            if (this.pastBehaviors.length > 5) this.pastBehaviors.shift();
         }
         this.behavior = behavior;
         behavior.setBot(this);
@@ -4110,11 +4110,14 @@ export class BotClient {
                 }
                 break;
 
-            case 'removeSpaceUserMessage':
+            case 'removeSpaceUserMessage': {
+                // Asked once, before anything here can end the connection (a caller leaving does): after that the same
+                // person would be given another number
+                const goneId = this.personNumber(message.removeSpaceUserMessage.spaceUserId);
                 this.audience.left(message.removeSpaceUserMessage.spaceName, message.removeSpaceUserMessage.spaceUserId);
                 // Gone from the world: their number may be given to someone else
-                if (message.removeSpaceUserMessage.spaceName === WORLD_SPACE) this.chatIds.delete(this.personNumber(message.removeSpaceUserMessage.spaceUserId));
-                this.readers.personLeft(message.removeSpaceUserMessage.spaceName, this.personNumber(message.removeSpaceUserMessage.spaceUserId));
+                if (message.removeSpaceUserMessage.spaceName === WORLD_SPACE) this.chatIds.delete(goneId);
+                this.readers.personLeft(message.removeSpaceUserMessage.spaceName, goneId);
                 this.voice?.spaceUserLeft(message.removeSpaceUserMessage.spaceName, message.removeSpaceUserMessage.spaceUserId);
                 // A call has two members, the bot and the caller: the caller leaving is the call ending
                 if (
@@ -4127,17 +4130,17 @@ export class BotClient {
                 if (this.isMeetingSpace(message.removeSpaceUserMessage.spaceName)) {
                     this.attention.personLeft(
                         message.removeSpaceUserMessage.spaceName,
-                        this.personNumber(message.removeSpaceUserMessage.spaceUserId) || (message.removeSpaceUserMessage.userId ?? 0)
+                        goneId || (message.removeSpaceUserMessage.userId ?? 0)
                     );
                 }
                 if (this.behavior && !this.isMeetingSpace(message.removeSpaceUserMessage.spaceName)) {
                     // The message names the person by their space user id only, so the number comes from that
-                    const leftPlayerId =
-                        this.personNumber(message.removeSpaceUserMessage.spaceUserId) || (message.removeSpaceUserMessage.userId ?? 0);
+                    const leftPlayerId = goneId || (message.removeSpaceUserMessage.userId ?? 0);
                     this.attention.personLeft(message.removeSpaceUserMessage.spaceName, leftPlayerId);
                     this.behavior.onSpaceUserLeft(message.removeSpaceUserMessage.spaceName, leftPlayerId);
                 }
                 break;
+            }
 
             case 'areaPropertyVariableMessage':
                 // How many people are inside a room and whether it is locked: a voice bot waits at the door of a closed one

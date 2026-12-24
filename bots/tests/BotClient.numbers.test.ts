@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { BotClient } from '../client/BotClient';
 import { ConversationMemory } from '../memory/ConversationMemory';
 import { IdleBehavior } from '../behaviors/IdleBehavior';
+import { callSpaceName } from '../../libs/shared-utils/src/Space/callSpaceName';
 
 const ROOM = 'http://play.example.test/_/global/maps.example.test/lobby.tmj';
 const OTHER_ROOM = 'http://play.example.test/_/global/maps.example.test/office.tmj';
@@ -111,5 +112,33 @@ describe('BotClient: the number a connection knows a person by', () => {
         next.client.disconnect();
 
         expect(next.memory.getMemory('b1', 7)).toBeNull();
+    });
+
+    it('tells every replaced behaviour that the connection ended, however many edits there were', () => {
+        const one = bot(false);
+        one.behavior.setBot(one.client);
+        for (let edit = 0; edit < 8; edit++) {
+            const next = new IdleBehavior({ type: 'idle' } as never);
+            next.setConversationMemory(one.memory);
+            next.setBot(one.client);
+            one.client.setBehavior(next);
+        }
+
+        one.client.disconnect();
+
+        expect(kept(one.behavior)).not.toBe(one.memory);
+    });
+
+    it('knows a caller from another room by one number while their leaving ends the call', async () => {
+        const call = bot(true);
+        const space = callSpaceName({ botId: 'b1', callerUuid: 'uuid-1', callId: 'c1' });
+        const anna = call.number(`${OTHER_ROOM}_7`);
+        const left = vi.spyOn(call.behavior, 'onSpaceUserLeft').mockImplementation(() => undefined);
+        call.client.onCallOver = () => call.client.disconnect();
+        const internals = call.client as unknown as { handleSubMessage(message: unknown): Promise<void> };
+
+        await internals.handleSubMessage({ $case: 'removeSpaceUserMessage', removeSpaceUserMessage: { spaceName: space, spaceUserId: `${OTHER_ROOM}_7` } });
+
+        expect(left).toHaveBeenCalledWith(space, anna);
     });
 });

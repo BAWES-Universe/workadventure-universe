@@ -83,6 +83,21 @@ describe('the forget queue in the shared store', () => {
         expect([...redis.hash('bots:forgets:pending').keys()].sort()).toEqual(['bot-1|uuid-sara|b', 'bot-2|uuid-x|z']);
     });
 
+    it('lets go of what it knows of though the store cannot be read, and fails so it is tried again', async () => {
+        const redis = fakeRedis();
+        const queue = new RedisForgetQueue(() => redis.client);
+        await queue.write({ pending: { put: [pending('a')], del: [] }, ledger: { put: [], del: [] } });
+        redis.client.hGetAll = async () => {
+            throw new Error('Redis did not answer');
+        };
+
+        await expect(
+            queue.write({ pending: { put: [], del: [{ key: forgetKeyOf(pending('a')), since: 10 }] }, ledger: { put: [], del: [] } })
+        ).rejects.toThrow('did not answer');
+
+        expect([...redis.hash('bots:forgets:pending').keys()]).toEqual([]);
+    });
+
     it('writes a change as one transaction, so a forget is never in the ledger without being owed', async () => {
         const redis = fakeRedis();
         const queue = new RedisForgetQueue(() => redis.client);

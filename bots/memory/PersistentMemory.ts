@@ -71,6 +71,8 @@ export class PersistentMemory extends ConversationMemory {
      */
     private forgottenAt: Map<string, number> = new Map();
     private forgetCount = 0;
+    /** The forgetCount at which each person ("botId|saved id", or "botId|*" for everyone) was last forgotten, whole or one thing. */
+    private readonly lastForgetOf = new Map<string, number>();
     /** Saves that may still ask whether a Forget came after they began: once there is none, the notes above are dropped. */
     private savesAsking = 0;
     private forgetQueue: ForgetQueueStore | null = null;
@@ -494,7 +496,8 @@ export class PersistentMemory extends ConversationMemory {
         }
         if (fresh.length > 0) void this.persistUnreported();
         if (byPerson.size > 0) {
-            this.forgetCount++;
+            const at = ++this.forgetCount;
+            for (const person of byPerson.keys()) this.lastForgetOf.set(`${botId}|${person}`, at);
             for (const seen of this.forgetsDuringLoad) seen.push({ botId, everyone: false, userUuids: new Set(), items: byPerson });
             const prefix = `${botId}_`;
             for (const [key, memory] of this.getAllMemories().entries()) {
@@ -529,6 +532,11 @@ export class PersistentMemory extends ConversationMemory {
 
     protected override forgetsSoFar(): number {
         return this.forgetCount;
+    }
+
+    /** Whether this person, or everyone, has been forgotten (whole or one thing) since forgetsSoFar() answered `since`. */
+    private forgottenSince(botId: string, userUuid: string, since: number): boolean {
+        return ['*', playerIdOf(userUuid)].some((who) => (this.lastForgetOf.get(`${botId}|${who}`) ?? 0) > since);
     }
 
     protected override ownerOf(key: string): string | undefined {
@@ -584,7 +592,7 @@ export class PersistentMemory extends ConversationMemory {
         // Their saved id, so what waits for Orbit is never kept under an email
         const userUuid = playerIdOf(this.personOf(`${botId}_${playerId}`, memory));
         const removed = dropItems(memory, keys);
-        this.forgetCount++;
+        this.lastForgetOf.set(`${botId}|${userUuid}`, ++this.forgetCount);
         // The snapshots of this person are dropped from too, so joining again does not bring a thing back
         const snapshot = this.loadedMemoriesByUuid.get(savedKey(botId, userUuid));
         if (snapshot) dropItems(snapshot, keys);
@@ -745,6 +753,7 @@ export class PersistentMemory extends ConversationMemory {
         const forgotten = new Set(userUuids.map(playerIdOf));
         for (const seen of this.forgetsDuringLoad) seen.push({ botId, everyone, userUuids: forgotten, items: new Map() });
         const at = ++this.forgetCount;
+        for (const who of everyone ? ['*', ...forgotten] : forgotten) this.lastForgetOf.set(`${botId}|${who}`, at);
         // Noted only for a save that is under way: one that begins later already comes after this Forget
         if (this.savesAsking > 0) {
             if (everyone) this.forgottenAt.set(`${botId}|*`, at);
@@ -983,15 +992,7 @@ export class PersistentMemory extends ConversationMemory {
                 console.log(`[PM-TRACE] after restore: pendingMediaLen=${afterPM.length} urls=[${afterPM.map(p => p.url.substring(0, 60)).join(', ')}] existingIsNew=${afterRestore?.conversationHistory?.length === 0} snapshotStored=${!!restoredMemory}`);
             }
             
-            // Keep cache bounded — prevent unbounded growth from orphaned entries
-            // that were evicted from active memories by LRU cleanupOldMemories()
-            if (this.loadedMemoriesByUuid.size > 2000) {
-                const toRemove = Math.ceil(this.loadedMemoriesByUuid.size * 0.1);
-                const keys = Array.from(this.loadedMemoriesByUuid.keys());
-                for (let i = 0; i < toRemove; i++) {
-                    this.loadedMemoriesByUuid.delete(keys[i]);
-                }
-            }
+            this.boundSnapshots();
             
             if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
                 console.log(`[PersistentMemory] ✅ Restored memory for userUuid ${userUuid} to playerId ${playerId}`);
@@ -1047,27 +1048,41 @@ export class PersistentMemory extends ConversationMemory {
         // Never over a newer copy, nor an empty one over what they had
         if (kept && (kept.lastUpdated > memory.lastUpdated || memory.conversationHistory.length === 0)) return;
         this.loadedMemoriesByUuid.set(key, { ...this.cloneMemory(memory), userUuid: owner });
+        this.boundSnapshots();
+    }
+
+    /** Keep cache bounded — prevent unbounded growth from orphaned entries that were evicted from active memories by LRU cleanupOldMemories() */
+    private boundSnapshots(): void {
+        if (this.loadedMemoriesByUuid.size <= 2000) return;
+        const toRemove = Math.ceil(this.loadedMemoriesByUuid.size * 0.1);
+        const keys = Array.from(this.loadedMemoriesByUuid.keys());
+        for (let i = 0; i < toRemove; i++) {
+            this.loadedMemoriesByUuid.delete(keys[i]);
+        }
     }
 
     /**
      * A line a person said before their number was let go, which only now reaches memory (a file of theirs was still being
-     * read): it goes with them, wherever they are kept now. Nothing is kept of someone who has been forgotten meanwhile.
+     * read): it goes with them, wherever they are kept now. `held` is the turn's own copy, all there is of someone whose
+     * first line this was. Nothing is kept of someone who has been forgotten meanwhile.
      */
-    private keepLateLine(botId: string, owner: string, line: ConversationMessage): void {
+    private keepLateLine(botId: string, owner: string, line: ConversationMessage, held: BotPlayerMemory): void {
         const add = (memory: BotPlayerMemory) => {
             memory.conversationHistory = PersistentMemory.mergeHistories(memory.conversationHistory, [line], Math.max(this.historyLimit(botId), memory.maxHistorySize || 0));
             memory.lastUpdated = Date.now();
         };
-        const snapshot = this.loadedMemoriesByUuid.get(savedKey(botId, owner));
+        const key = savedKey(botId, owner);
+        const snapshot = this.loadedMemoriesByUuid.get(key);
         if (snapshot) add(snapshot);
-        const active = [...this.getAllMemories()].filter(([key, memory]) => key.startsWith(`${botId}_`) && samePerson(this.personOf(key, memory), owner)).map(([, memory]) => memory);
+        const active = [...this.getAllMemories()].filter(([name, memory]) => name.startsWith(`${botId}_`) && samePerson(this.personOf(name, memory), owner)).map(([, memory]) => memory);
         active.forEach(add);
         if (active.length > 0) {
             this.scheduleDebouncedSave(botId, active.reduce((a, b) => (b.lastUpdated > a.lastUpdated ? b : a)).playerId);
             return;
         }
-        if (!snapshot) return;
-        void this.send(botId, owner, { ...this.cloneMemory(snapshot), userUuid: owner }, 'periodic').catch(() => undefined);
+        if (!snapshot) this.keepForReturn(botId, owner, held);
+        const kept = this.loadedMemoriesByUuid.get(key);
+        if (kept) void this.send(botId, owner, { ...this.cloneMemory(kept), userUuid: owner }, 'periodic').catch(() => undefined);
     }
 
     /** One save to Orbit, held to every Forget: the copy stays within a Forget's reach until it has gone. */
@@ -1117,7 +1132,11 @@ export class PersistentMemory extends ConversationMemory {
             super.addMessage(botId, playerId, message, sender, spaceName, learn, arrived, fromReview);
             const line = past.held?.conversationHistory.at(-1);
             // A Forget since the turn began takes this line too: it was said before it
-            if (sender === 'person' && line && past.owner && !past.owner.startsWith('temp-') && past.forgets === this.forgetsSoFar()) this.keepLateLine(botId, past.owner, line);
+            const { held, owner } = past;
+            if (sender === 'person' && line && held && owner && !owner.startsWith('temp-') && !this.forgottenSince(botId, owner, past.forgets)) {
+                // This is the memory's own work: the number the turn began on may be theirs again, and is saved as usual then
+                ConversationMemory.outsideTurns(() => this.keepLateLine(botId, owner, line, held));
+            }
             return;
         }
 
