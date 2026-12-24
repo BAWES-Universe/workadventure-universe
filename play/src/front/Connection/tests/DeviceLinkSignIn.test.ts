@@ -12,7 +12,7 @@ const mocks = vi.hoisted(() => {
 vi.mock("../AxiosUtils", () => ({ axiosToPusher: {}, axiosWithRetry: { post: mocks.anonymLogin } }));
 vi.mock("../Capabilities", () => ({ hasCapability: () => true }));
 vi.mock("../../Phaser/Game/GameManager", () => ({
-    gameManager: { setCharacterTextureIds: vi.fn(), setPlayerName: vi.fn() },
+    gameManager: { setCharacterTextureIds: vi.fn(), setPlayerName: vi.fn(), logout: vi.fn() },
 }));
 vi.mock("../../Administration/AnalyticsClient", () => ({
     analyticsClient: { identifyUser: vi.fn(), forgetPerson: vi.fn(), loggedWithSso: vi.fn(), loggedWithToken: vi.fn() },
@@ -33,7 +33,7 @@ vi.mock("../Room", () => ({
 vi.mock("../ConnectAttemptWatch", () => ({ watchConnectAttempt: vi.fn() }));
 vi.mock("../../WebRtc/HtmlUtils", () => ({ HtmlUtils: { getElementByIdOrFail: () => ({ value: "" }) } }));
 
-import { captureDeviceLink } from "../../Url/deviceLink";
+import { captureDeviceLink, pendingDeviceLink } from "../../Url/deviceLink";
 import { connectionManager } from "../ConnectionManager";
 import { localUserStore } from "../LocalUserStore";
 
@@ -43,6 +43,7 @@ describe("arriving from a device's square", () => {
     beforeEach(() => {
         vi.clearAllMocks();
         localStorage.clear();
+        sessionStorage.clear();
         const authToken = `header.${window.btoa(JSON.stringify({ identifier: "guest-uuid" }))}.signature`;
         mocks.anonymLogin.mockResolvedValue({ data: { userUuid: "guest-uuid", email: null, authToken } });
         window.history.replaceState(null, "", `/@/u/w/r#device=${SECRET}`);
@@ -60,5 +61,11 @@ describe("arriving from a device's square", () => {
 
         const second = await connectionManager.initGameConnexion();
         expect(second).not.toBeInstanceOf(URL);
+    });
+
+    it("forgets the square when the person signs out", () => {
+        expect(pendingDeviceLink()).toBe(SECRET);
+        connectionManager.logout();
+        expect(pendingDeviceLink()).toBeNull();
     });
 });

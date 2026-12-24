@@ -46,7 +46,7 @@ import LL from "../../i18n/i18n-svelte";
 import { errorScreenStore } from "../Stores/ErrorScreenStore";
 import { refusedOnLoad } from "../Stores/WokaRefusedStore";
 import { gameTokenToJoinWith } from "../external-modules/admin-api/orbitAccessToken";
-import { pendingDeviceLink, takeDeviceLinkSignIn } from "../Url/deviceLink";
+import { forgetDeviceLink, pendingDeviceLink, takeDeviceLinkSignIn } from "../Url/deviceLink";
 import { axiosToPusher, axiosWithRetry } from "./AxiosUtils";
 import { Room } from "./Room";
 import { LocalUser } from "./LocalUser";
@@ -237,6 +237,8 @@ class ConnectionManager {
         localUserStore.dropGuestTokenAside();
         // A chat a guest had with the Brick does not stay on the device for the next person
         localUserStore.dropGuestBrickChat();
+        // A device's square scanned by this person is not opened for whoever signs in next
+        forgetDeviceLink();
         // Read before the token goes: a guest whose token was refused is not an account that signs out.
         const wasSignedIn = localUserStore.isLogged();
         //remove token in localstorage

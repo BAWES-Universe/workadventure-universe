@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { captureDeviceLink, forgetDeviceLink, pendingDeviceLink, takeDeviceLinkSignIn } from "../deviceLink";
 
 const SECRET = "q3Jr8vK1nB7yTzWm4cHs9dLp2aXe6fGu0oIiYyRrTt_";
@@ -7,6 +7,7 @@ const SECRET = "q3Jr8vK1nB7yTzWm4cHs9dLp2aXe6fGu0oIiYyRrTt_";
 describe("the address in a device's square", () => {
     beforeEach(() => {
         localStorage.clear();
+        sessionStorage.clear();
         window.history.replaceState(null, "", "/");
     });
 
@@ -51,5 +52,38 @@ describe("the address in a device's square", () => {
         window.history.replaceState(null, "", `/#device=${SECRET}`);
         captureDeviceLink(Date.now() - 11 * 60 * 1000);
         expect(pendingDeviceLink()).toBeNull();
+    });
+
+    it("keeps it in this tab only, so another tab has nothing and a second scan there is its own", () => {
+        window.history.replaceState(null, "", `/#device=${SECRET}`);
+        captureDeviceLink();
+        expect(sessionStorage.getItem("deviceLink")).toContain(SECRET);
+        expect(JSON.stringify(localStorage)).not.toContain(SECRET);
+    });
+
+    it("is still there when the same tab loads again, as after a sign-in that was interrupted", () => {
+        window.history.replaceState(null, "", `/#device=${SECRET}`);
+        captureDeviceLink();
+        takeDeviceLinkSignIn();
+        window.history.replaceState(null, "", "/");
+        captureDeviceLink();
+        expect(pendingDeviceLink()).toBe(SECRET);
+        expect(takeDeviceLinkSignIn()).toBe(false);
+    });
+
+    it("is dropped when its time runs out while the page sits open, or at the next load", () => {
+        vi.useFakeTimers();
+        try {
+            window.history.replaceState(null, "", `/#device=${SECRET}`);
+            captureDeviceLink();
+            vi.advanceTimersByTime(10 * 60 * 1000);
+            expect(sessionStorage.getItem("deviceLink")).toBeNull();
+
+            sessionStorage.setItem("deviceLink", JSON.stringify({ secret: SECRET, at: Date.now() - 11 * 60 * 1000 }));
+            captureDeviceLink();
+            expect(sessionStorage.getItem("deviceLink")).toBeNull();
+        } finally {
+            vi.useRealTimers();
+        }
     });
 });

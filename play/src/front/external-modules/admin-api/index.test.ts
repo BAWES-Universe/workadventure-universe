@@ -470,7 +470,7 @@ describe("Opening Orbit on one of its pages", () => {
 
     it("opens the link page for a device's square a signed-in player arrived with, once", async () => {
         const stored = new Map([["deviceLink", JSON.stringify({ secret: "s".repeat(43), at: Date.now() })]]);
-        vi.stubGlobal("localStorage", {
+        vi.stubGlobal("sessionStorage", {
             getItem: (key: string) => stored.get(key) ?? null,
             setItem: (key: string, value: string) => stored.set(key, value),
             removeItem: (key: string) => stored.delete(key),

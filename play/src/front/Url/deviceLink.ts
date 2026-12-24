@@ -1,7 +1,8 @@
 /**
  * The square a small device shows: the game's address with `#device=<secret>`. The secret is taken out of the address at
- * once and kept on this device until the player is signed in, then the link page opens in Orbit. It gives nothing by
- * itself: Orbit still asks for the digits on the device's screen and for a press on the device.
+ * once and kept in this tab until the player is signed in, then the link page opens in Orbit. The sign-in page comes
+ * back to the same tab; another tab, or this one once closed, has nothing. It gives nothing by itself: Orbit still asks
+ * for the digits on the device's screen and for a press on the device.
  */
 const KEY = "deviceLink";
 const PARAMETER = "device";
@@ -15,12 +16,14 @@ interface Waiting {
     askedToSignIn?: boolean;
 }
 
+let expiry: ReturnType<typeof setTimeout> | undefined;
+
 function read(now = Date.now()): Waiting | null {
     try {
-        const stored = JSON.parse(localStorage.getItem(KEY) ?? "null") as Partial<Waiting> | null;
+        const stored = JSON.parse(sessionStorage.getItem(KEY) ?? "null") as Partial<Waiting> | null;
         if (!stored || typeof stored.secret !== "string" || typeof stored.at !== "number") return null;
         if (now - stored.at > KEPT_MS) {
-            localStorage.removeItem(KEY);
+            sessionStorage.removeItem(KEY);
             return null;
         }
         return { secret: stored.secret, at: stored.at, askedToSignIn: stored.askedToSignIn === true };
@@ -31,14 +34,30 @@ function read(now = Date.now()): Waiting | null {
 
 function write(waiting: Waiting): void {
     try {
-        localStorage.setItem(KEY, JSON.stringify(waiting));
+        sessionStorage.setItem(KEY, JSON.stringify(waiting));
     } catch {
         // Storage blocked: the link can't wait through a sign-in, and the square is scanned again after it.
     }
 }
 
-/** Takes the secret out of the address, if it carries one, and keeps it. */
+/** Drops it when its ten minutes are over, also while the page just sits open. */
+function dropWhenOver(now: number): void {
+    const waiting = read(now);
+    if (!waiting) return;
+    clearTimeout(expiry);
+    expiry = setTimeout(forgetDeviceLink, waiting.at + KEPT_MS - now);
+}
+
+/**
+ * Takes the secret out of the address, if it carries one, and keeps it. Called on every load: one kept from before is
+ * dropped here if its time is over.
+ */
 export function captureDeviceLink(now = Date.now()): void {
+    takeFromAddress(now);
+    dropWhenOver(now);
+}
+
+function takeFromAddress(now: number): void {
     const parts = window.location.hash.slice(1).split("&");
     const found = parts.find((part) => part.startsWith(`${PARAMETER}=`));
     if (!found) return;
@@ -66,7 +85,7 @@ export function takeDeviceLinkSignIn(): boolean {
 
 export function forgetDeviceLink(): void {
     try {
-        localStorage.removeItem(KEY);
+        sessionStorage.removeItem(KEY);
     } catch {
         // Nothing kept, then.
     }
