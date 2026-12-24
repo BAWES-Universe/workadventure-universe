@@ -92,8 +92,12 @@ const PublishBody = z
     .object({
         chat: Chat.optional(),
         version: z.number().int().min(1).optional(),
-        // Orbit judges the zone; one that is no string of a sane length is left out, never a reason to refuse
-        timeZone: z.string().max(100).optional().catch(undefined),
+        // Orbit judges the zone. It goes on in a header, so anything that is not shaped like a zone is left out, never a reason to refuse
+        timeZone: z
+            .string()
+            .regex(/^[A-Za-z0-9_+/-]{1,100}$/)
+            .optional()
+            .catch(undefined),
     })
     .strict();
 const ShareBody = z

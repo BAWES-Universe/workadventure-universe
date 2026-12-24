@@ -98,9 +98,20 @@ describe("the pusher vouches for the viewer", () => {
     it("passes the browser's time zone with a publish, and leaves out one that is no sane string", async () => {
         const publish = vi.spyOn(artifactsService, "publish").mockResolvedValue({} as never);
         await route("publish")({ version: 2, timeZone: "Asia/Kuwait" });
-        await route("publish")({ version: 2, timeZone: "x".repeat(101) });
+        await route("publish")({ version: 2, timeZone: "Asia/Kuwait\r\nX-Other: 1" });
         expect(publish.mock.calls[0]).toEqual([id, 2, viewer, true, "Asia/Kuwait"]);
         expect(publish.mock.calls[1]).toEqual([id, 2, viewer, true, undefined]);
+    });
+
+    it("sends the zone to Orbit beside the publish, not in it, so an older Orbit still publishes", async () => {
+        const http = { post: vi.fn().mockResolvedValue({ data: {} }), put: vi.fn() };
+        const service = new ArtifactsService("https://orbit.test", "service-token", http);
+        await service.publish(id, 2, viewer, false, "Asia/Kuwait").catch(() => undefined);
+        expect(http.post).toHaveBeenCalledWith(
+            `https://orbit.test/api/artifacts/${id}/publish`,
+            { viewer, version: 2 },
+            { headers: { "X-Time-Zone": "Asia/Kuwait", Authorization: "service-token" } }
+        );
     });
 
     it("drops extra data, invalid tokens, invalid ids and absent identity", async () => {

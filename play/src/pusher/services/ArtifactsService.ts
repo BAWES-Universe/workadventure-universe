@@ -337,16 +337,13 @@ export class ArtifactsService {
         version: number | undefined,
         viewer: ArtifactViewer,
         measure = false,
-        /** The browser's time zone: the day a publish counts on. */
+        /** The browser's time zone, the day a publish counts on. A header, so an older Orbit ignores it. */
         timeZone?: string
     ): Promise<SharedArtifact> {
-        return this.call(
-            `/api/artifacts/${encodeURIComponent(id)}/publish`,
-            { viewer, version, timeZone },
-            Shared,
-            "post",
-            measuredHeaders(measure)
-        );
+        return this.call(`/api/artifacts/${encodeURIComponent(id)}/publish`, { viewer, version }, Shared, "post", {
+            ...measuredHeaders(measure),
+            ...(timeZone ? { "X-Time-Zone": timeZone } : {}),
+        });
     }
 
     /**
