@@ -226,7 +226,9 @@ const approvals = new ToolApprovals({
         marked: (actionId) => botRegistry.taskCardUnshown(actionId),
         clear: (actionId) => botRegistry.clearTaskCardUnshown(actionId),
     },
-    followUp: (outcome) => matrixBridge?.sayHowItEnded(outcome) ?? Promise.resolve(),
+    followUp: async (outcome) => {
+        await matrixBridge?.sayHowItEnded(outcome);
+    },
     followUpPrivately: (outcome) => matrixBridge?.sayHowItEndedPrivately(outcome) ?? Promise.resolve(false),
     // GitHub said no to a call the owner approved: their card, where the card that asked was
     gitHubCard: async ({ botId, roomId, person, nearby }, card) => {

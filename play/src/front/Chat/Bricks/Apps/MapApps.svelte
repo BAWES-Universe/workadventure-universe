@@ -84,10 +84,16 @@
         botName={shares.botName}
         connectionId={sharing.connectionId}
         appName={sharing.name}
+        share={shares.shares.find((one) => one.mine && one.connectionId === sharing?.connectionId)}
         roles={shares.roles}
         onClose={() => (sharing = undefined)}
         onSaved={onDone}
     />
+{:else if sharing}
+    <AppSheet title={sharing.name} onClose={() => (sharing = undefined)} closeLabel={form.close()}>
+        <p role="alert">{words.failed()}</p>
+        <PageButton on:click={() => void loadShares()}>{form.tryAgain()}</PageButton>
+    </AppSheet>
 {:else if opened}
     <AppSheet title={opened.name} hideTitle fill testId="map-app-page" onClose={() => (opened = undefined)}>
         {#key opened.key}

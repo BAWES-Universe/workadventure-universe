@@ -12,6 +12,7 @@
 import { keyAppTools, loadKeyApps, type KeyApp } from './KeyApps';
 import { GITHUB_ACCESS_META, GITHUB_FORK_TOOL, readGitHubAccess } from './GitHubAccessCard';
 import { withStructured } from './AppUse';
+import { isOwnerOnlyLinkTool } from './AppActions';
 import axios from 'axios';
 import * as Sentry from '@sentry/node';
 import { decryptApiKey } from '../ai/encryption';
@@ -1015,6 +1016,7 @@ export class MCPConnector {
 
         // Helper to push a tool def only if its name is unique
         function addUniqueTool(tool: McpToolDefinition, server: McpServerConfig, title: string | undefined, raw: RawTool | undefined) {
+            if (server.sharedByOwner === true && isOwnerOnlyLinkTool(tool.function.name)) return;
             if (!seenToolNames.has(tool.function.name)) {
                 seenToolNames.add(tool.function.name);
                 allTools.push(tool);

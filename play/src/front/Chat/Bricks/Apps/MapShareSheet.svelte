@@ -4,6 +4,7 @@
     import PageSegment from "../../../external-modules/bots/components/page/PageSegment.svelte";
     import { botApiService } from "../../../external-modules/bots/services/BotApiService";
     import AppSheet from "./AppSheet.svelte";
+    import { refusalWords } from "./AppWords";
     import {
         ALL_ASK,
         SHARE_HEADINGS,
@@ -34,8 +35,10 @@
     let audience: Audience = share?.audience ?? "onlyMe";
     let chosen = new Set(share?.roleIds ?? []);
     let settings: ShareSettings = { ...(share?.settings ?? ALL_ASK) };
+    /** Sent for a share that is there already only when the person picked something here: otherwise it stays as it is */
+    let picked = false;
     let saving = false;
-    let failed = false;
+    let failed = "";
 
     $: roleIds = roles.filter((role) => chosen.has(role.id)).map((role) => role.id);
     $: ready = audience !== "roles" || roleIds.length > 0;
@@ -54,12 +57,12 @@
     async function save() {
         if (saving || !ready) return;
         saving = true;
-        failed = false;
+        failed = "";
         try {
             const serverId = await botApiService.setSharedApp(botId, connectionId, {
                 audience,
                 roleIds: audience === "roles" ? roleIds : [],
-                settings,
+                ...(!share || picked ? { settings } : {}),
             });
             // Others will ask them for their OK in their own chat with this Brick
             // (Loaded here: the chat client is heavy and nothing else in this sheet needs it)
@@ -70,7 +73,7 @@
             onSaved(serverId);
         } catch (error) {
             console.warn("Could not share the App", error);
-            failed = true;
+            failed = refusalWords(error, $LL.chat.brick.apps.mapBot.failed());
         } finally {
             // eslint-disable-next-line require-atomic-updates
             saving = false;
@@ -132,14 +135,17 @@
                             { value: "rightAway", label: words.doIt(), testId: `map-share-${heading}-do` },
                             { value: "off", label: words.off(), testId: `map-share-${heading}-off` },
                         ]}
-                        onPick={(value) => (settings = { ...settings, [heading]: value })}
+                        onPick={(value) => {
+                            picked = true;
+                            settings = { ...settings, [heading]: value };
+                        }}
                     />
                 </div>
             </div>
         {/each}
     </div>
     <p class="note">{words.askNote()}</p>
-    {#if failed}<p role="alert" class="bad">{$LL.chat.brick.apps.mapBot.failed()}</p>{/if}
+    {#if failed}<p role="alert" class="bad">{failed}</p>{/if}
 
     <svelte:fragment slot="buttons">
         <PageButton tall on:click={onClose}>{form.cancel()}</PageButton>

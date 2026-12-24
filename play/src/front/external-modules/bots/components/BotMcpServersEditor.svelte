@@ -101,6 +101,22 @@
         onYourApps?.(read?.mine.map((app) => app.connectionId) ?? []);
     }
 
+    let changing = false;
+
+    /** What the sheet starts from is read again, so it never puts back a choice made on the App's page since */
+    async function changeWho(server: McpServer) {
+        if (changing) return;
+        changing = true;
+        try {
+            await loadShares();
+            const share = shareOf(server, sharesRead?.botId === botId ? sharesRead.read : undefined);
+            if (share?.mine) sharing = { connectionId: share.connectionId, name: server.name, share };
+        } finally {
+            // eslint-disable-next-line require-atomic-updates
+            changing = false;
+        }
+    }
+
     async function loadServers() {
         if (!botApiService.isInitialized()) {
             loadError = words.checkFailed();
@@ -328,9 +344,8 @@
                         {#if share.mine}
                             <PageButton
                                 testId="bot-tools-share-change"
-                                on:click={() =>
-                                    (sharing = { connectionId: share.connectionId, name: server.name, share })}
-                                >{words.changeWho()}</PageButton
+                                disabled={changing}
+                                on:click={() => changeWho(server)}>{words.changeWho()}</PageButton
                             >
                         {/if}
                     </div>

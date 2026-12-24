@@ -979,7 +979,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
      * The bot says how an approved action ended (#1657): one short reply in its own words, through the same path as any
      * answer. What came back is passed as data. Never throws; a lost line costs nothing, since the card already says it.
      */
-    async sayHowItEnded(outcome: Outcome): Promise<void> {
+    async sayHowItEnded(outcome: Outcome): Promise<boolean> {
         const { botId, roomId } = outcome;
         let { person } = outcome;
         try {
@@ -988,7 +988,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 const found = await this.askerIn(botId, roomId, person.uuid);
                 if (found) person = { ...person, matrixUserId: found };
             }
-            if (!person.matrixUserId) return;
+            if (!person.matrixUserId) return false;
             const botUserId = this.botUserId(botId);
             const how =
                 outcome.state === 'done'
@@ -1009,7 +1009,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
             );
             if (reply?.text && !reply.failed) {
                 // The reply was written from a card title that names the person's file: asked again right before it goes (the check before it was written is not enough, someone may have joined while it was)
-                if (outcome.namesFile && !this.stillTheirs(roomId, botUserId, person.matrixUserId)) return;
+                if (outcome.namesFile && !this.stillTheirs(roomId, botUserId, person.matrixUserId)) return false;
                 // A reply made from a file review's notes (the person's own file material) is checked right before it goes, as in an ordinary reply: someone who joined while the Brick
                 // wrote must not read it. One fixed line goes instead, and what was kept for the held-back words is not kept
                 let words = reply.text;
@@ -1019,18 +1019,20 @@ export class MatrixDmBridge implements MatrixEventHandler {
                     keep = reply.keepWarning ? (eventId?: string) => reply.keepWarning?.(SOMEONE_JOINED_REVIEW_LINE, eventId) : undefined;
                 }
                 const sent = await this.say(botId, () => this.client.sendText(botUserId, roomId, words));
-                if (!sent) return;
+                if (!sent) return false;
                 // The id Matrix gave the event: the job this reply names is confirmed (and a control question counted as asked) by that event, as in an ordinary reply
                 keep?.(typeof sent === 'string' ? sent : undefined);
+                return true;
             }
         } catch (error: any) {
             console.warn(`[MatrixDmBridge] Could not say how an approved action ended in ${roomId}:`, error?.message ?? error);
         }
+        return false;
     }
 
     /**
      * The same, for someone who asked in a bubble: said in their own chat with the Brick. The chat ID came from the game, so
-     * it counts only when Orbit says it is that person's. False when there is no such chat to say it in.
+     * it counts only when Orbit says it is that person's. False when there is no such chat to say it in, or nothing was sent.
      */
     async sayHowItEndedPrivately(outcome: Outcome): Promise<boolean> {
         const { botId, person } = outcome;
@@ -1040,8 +1042,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
             if (accessCheckFailed(access) || !mayChat(access) || access.user?.uuid !== person.uuid) return false;
             const room = await this.roomToSpeakIn(botId, person.matrixUserId);
             if (!room.ok) return false;
-            await this.sayHowItEnded({ ...outcome, roomId: room.roomId, person: { ...person, playerId: undefined } });
-            return true;
+            return await this.sayHowItEnded({ ...outcome, roomId: room.roomId, person: { ...person, playerId: undefined } });
         } catch (error: any) {
             console.warn(`[MatrixDmBridge] Could not say how an approved action ended for someone who asked in a bubble:`, error?.message ?? error);
             return false;

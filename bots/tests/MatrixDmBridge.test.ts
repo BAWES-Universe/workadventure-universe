@@ -5256,7 +5256,7 @@ describe('MatrixDmBridge cards for tools that ask first (#1657)', () => {
         expect(deps.reply.mock.calls.length).toBe(calls);
         deps.reply.mockRejectedValue(new Error('provider down'));
         vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-        await expect(bridge.sayHowItEnded({ botId: BOT, roomId: ROOM, title: 'x', state: 'done', person: { uuid: 'u', matrixUserId: ALICE } })).resolves.toBeUndefined();
+        await expect(bridge.sayHowItEnded({ botId: BOT, roomId: ROOM, title: 'x', state: 'done', person: { uuid: 'u', matrixUserId: ALICE } })).resolves.toBe(false);
     });
 
     it('ignores taps when no cards are set up', async () => {
