@@ -274,6 +274,22 @@ describe('offer_computer_for_file', () => {
         }
     });
 
+    it('uses the current computer input limit for a fresh offer', async () => {
+        const { applyFileLimits, BOT_FILE_DEFAULTS } = await import('../services/FileLimits');
+        applyFileLimits({ ...BOT_FILE_DEFAULTS, computerInputMb: 1 });
+        try {
+            const edge = offerDeps({ file: { sizeBytes: 1024 * 1024 } });
+            const over = offerDeps({ file: { sizeBytes: 1024 * 1024 + 1 } });
+            const request = { file: 'f12', job: 'Read the sample' };
+            await runOfferFileTool(request, edge.deps);
+            expect(edge.proposed).toHaveLength(1);
+            expect(await runOfferFileTool(request, over.deps)).toMatchObject({ offered: false, error: expect.stringContaining('1 MB') });
+            expect(over.proposed).toHaveLength(0);
+        } finally {
+            applyFileLimits(BOT_FILE_DEFAULTS);
+        }
+    });
+
     it('takes the largest allowed size and nothing more', async () => {
         const { deps, proposed } = offerDeps({ file: { sizeBytes: HANDOFF_MAX_BYTES } });
         await runOfferFileTool({ file: 'f12', job: 'Review budget' }, deps);

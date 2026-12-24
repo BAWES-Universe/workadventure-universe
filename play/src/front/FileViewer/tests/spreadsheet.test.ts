@@ -1,6 +1,7 @@
 import * as XLSX from "xlsx";
 import JSZip from "jszip";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { refreshFileLimits } from "../FileLimits";
 import { bytesMatchKind, badgeOfKind, fileKindOf } from "../fileKinds";
 import { columnLetters, readSpreadsheet } from "../spreadsheet";
 import { MAX_TABLE_COLUMNS, MAX_TABLE_ROWS } from "../textFiles";
@@ -8,7 +9,7 @@ import { MAX_TABLE_COLUMNS, MAX_TABLE_ROWS } from "../textFiles";
 function workbookBytes(
     sheets: Record<string, unknown[][]>,
     bookType: XLSX.BookType = "xlsx",
-    hidden: string[] = []
+    hidden: string[] = [],
 ): ArrayBuffer {
     const workbook = XLSX.utils.book_new();
     for (const [name, rows] of Object.entries(sheets)) {
@@ -24,6 +25,29 @@ function workbookBytes(
 }
 
 describe("the spreadsheet reader", () => {
+    it("applies a lower cell and grid setting even to short labels", async () => {
+        vi.stubGlobal(
+            "fetch",
+            vi.fn().mockResolvedValue(Response.json({ values: { cellChars: 2, tableRows: 1, tableColumns: 1 } })),
+        );
+        try {
+            await refreshFileLimits("https://example.test");
+            const [sheet] = await readSpreadsheet(
+                workbookBytes({
+                    Grid: [
+                        ["sample", "b"],
+                        ["c", "d"],
+                    ],
+                }),
+            );
+            expect(sheet.rows).toHaveLength(1);
+            expect(sheet.rows[0].map((cell) => cell.text)).toEqual(["sa…"]);
+        } finally {
+            vi.unstubAllGlobals();
+            await refreshFileLimits("");
+        }
+    });
+
     it("names the columns like Excel does", () => {
         expect([0, 1, 25, 26, 27, 51, 52, 701, 702].map(columnLetters)).toEqual([
             "A",
@@ -46,7 +70,7 @@ describe("the spreadsheet reader", () => {
                     ["Jan", 1240],
                 ],
                 Rooms: [["Name"], ["Lobby"]],
-            })
+            }),
         );
         expect(sheets.map((sheet) => sheet.name)).toEqual(["Growth", "Rooms"]);
         expect(sheets[0].rows[0].map((cell) => cell.text)).toEqual(["Month", "Visitors"]);
@@ -58,7 +82,7 @@ describe("the spreadsheet reader", () => {
 
     it("keeps a cell with markup as text", async () => {
         const [sheet] = await readSpreadsheet(
-            workbookBytes({ A: [['<img src=x onerror="alert(1)"><script>x</script>']] })
+            workbookBytes({ A: [['<img src=x onerror="alert(1)"><script>x</script>']] }),
         );
         expect(sheet.rows[0][0].text).toBe('<img src=x onerror="alert(1)"><script>x</script>');
     });
@@ -74,7 +98,7 @@ describe("the spreadsheet reader", () => {
 
     it("shows the first 100 columns", async () => {
         const [sheet] = await readSpreadsheet(
-            workbookBytes({ Wide: [Array.from({ length: 150 }, (_, index) => index)] })
+            workbookBytes({ Wide: [Array.from({ length: 150 }, (_, index) => index)] }),
         );
         expect(sheet.columnCount).toBe(100);
         expect(sheet.rows[0]).toHaveLength(100);
@@ -101,7 +125,7 @@ describe("the spreadsheet reader", () => {
                     ["c", "d"],
                     ["e", "f"],
                 ],
-            })
+            }),
         );
         const sheetXml = await zip.file("xl/worksheets/sheet1.xml")?.async("string");
         expect(sheetXml).toContain("<dimension");
@@ -149,12 +173,12 @@ describe("the spreadsheet reader", () => {
                     ["a", "b"],
                     ["c", "d"],
                 ],
-            })
+            }),
         );
         const sheetXml = (await zip.file("xl/worksheets/sheet1.xml")?.async("string")) ?? "";
         zip.file(
             "xl/worksheets/sheet1.xml",
-            sheetXml.replace(/<dimension[^>]*\/>/, '<dimension ref="A1:XFD1048576"/>')
+            sheetXml.replace(/<dimension[^>]*\/>/, '<dimension ref="A1:XFD1048576"/>'),
         );
         const [sheet] = await readSpreadsheet(await zip.generateAsync({ type: "arraybuffer" }));
         expect(sheet.rows).toHaveLength(2);
@@ -182,7 +206,7 @@ describe("the spreadsheet reader", () => {
             expect(sheet.rows).toHaveLength(MAX_TABLE_ROWS);
             expect(sheet.rowsCut).toBe(true);
             expect(sheet.totalRows).toBe(MAX_TABLE_ROWS + 1);
-        }
+        },
     );
 
     it.each(["xlsx", "biff8", "ods"] as const)(
@@ -192,7 +216,7 @@ describe("the spreadsheet reader", () => {
             const [sheet] = await readSpreadsheet(workbookBytes({ S: rows }, bookType));
             expect(sheet.rows).toHaveLength(MAX_TABLE_ROWS);
             expect(sheet.totalRows).toBe(5240);
-        }
+        },
     );
 
     it("does not call a long sheet short when the file claims no size", async () => {
@@ -258,19 +282,19 @@ describe("the spreadsheet reader", () => {
             "xl/workbook.xml",
             (await zip.file("xl/workbook.xml")!.async("string")).replace(
                 "</sheets>",
-                '<sheet name="Chart" sheetId="9" r:id="rIdChart"/></sheets>'
-            )
+                '<sheet name="Chart" sheetId="9" r:id="rIdChart"/></sheets>',
+            ),
         );
         zip.file(
             "xl/_rels/workbook.xml.rels",
             (await zip.file("xl/_rels/workbook.xml.rels")!.async("string")).replace(
                 "</Relationships>",
-                '<Relationship Id="rIdChart" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chartsheet" Target="chartsheets/sheet1.xml"/></Relationships>'
-            )
+                '<Relationship Id="rIdChart" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chartsheet" Target="chartsheets/sheet1.xml"/></Relationships>',
+            ),
         );
         zip.file(
             "xl/chartsheets/sheet1.xml",
-            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><chartsheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0"/></sheetViews></chartsheet>'
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><chartsheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0"/></sheetViews></chartsheet>',
         );
         return zip.generateAsync({ type: "arraybuffer" });
     }
@@ -356,13 +380,13 @@ describe("the spreadsheet reader", () => {
             const longRows = (): XLSX.WorkSheet =>
                 XLSX.utils.aoa_to_sheet(
                     Array.from({ length: 1000 }, (_, row) =>
-                        row === 999 ? ["42", "43", "44"] : [1, 2, 3].map(() => "x".repeat(1000))
-                    )
+                        row === 999 ? ["42", "43", "44"] : [1, 2, 3].map(() => "x".repeat(1000)),
+                    ),
                 );
             const sheets = await readSpreadsheet(workbookOf(Array.from({ length: 7 }, longRows)));
             const drawn = sheets.reduce(
                 (sum, sheet) => sum + sheet.rows.flat().reduce((n, c) => n + c.text.length, 0),
-                0
+                0,
             );
             expect(drawn).toBeLessThan(10_100_000);
             expect(sheets[0].textCut).toBe(true);
@@ -420,7 +444,7 @@ describe("the spreadsheet reader", () => {
 
         it("counts a repeated row too: a row of 150,000 cells repeated a thousand times is refused", async () => {
             const bytes = await odsWithRows(
-                `<table:table-row table:number-rows-repeated="1000">${valueCell(101).repeat(1500)}</table:table-row>`
+                `<table:table-row table:number-rows-repeated="1000">${valueCell(101).repeat(1500)}</table:table-row>`,
             );
             await expect(readSpreadsheet(bytes)).rejects.toThrow("too big");
         });
@@ -435,7 +459,7 @@ describe("the spreadsheet reader", () => {
         it("does not count empty repeated cells, such as the blank tail LibreOffice writes on every row", async () => {
             const tail = `<table:table-cell table:number-columns-repeated="1024"/>`;
             const row = `<table:table-row table:number-rows-repeated="1000">${tail.repeat(5000)}${valueCell(
-                1
+                1,
             )}</table:table-row>`;
             const [sheet] = await readSpreadsheet(await odsWithRows(row));
             expect(sheet.rowsCut).toBe(false);
@@ -447,12 +471,12 @@ describe("the spreadsheet reader", () => {
                 const started = Date.now();
                 const [sheet] = await readSpreadsheet(
                     await odsWithRows(
-                        `<table:table-row><table:table-cell table:number-columns-repeated="${written}" office:value-type="float" office:value="7"><text:p>7</text:p></table:table-cell></table:table-row>`
-                    )
+                        `<table:table-row><table:table-cell table:number-columns-repeated="${written}" office:value-type="float" office:value="7"><text:p>7</text:p></table:table-cell></table:table-row>`,
+                    ),
                 );
                 expect(Date.now() - started).toBeLessThan(5000);
                 expect(sheet.columnCount).toBe(MAX_TABLE_COLUMNS);
-            }
+            },
         );
 
         it("cuts a row repeat the reader reads as a number, such as 1e6", async () => {
@@ -471,7 +495,7 @@ describe("the spreadsheet reader", () => {
 
         it("does not add empty rows at the end of a sheet to its length when they are cut", async () => {
             const data = Array.from({ length: 1001 }, () => `<table:table-row>${valueCell(1)}</table:table-row>`).join(
-                ""
+                "",
             );
             const tail = `<table:table-row table:number-rows-repeated="5000"><table:table-cell table:number-columns-repeated="1024"/></table:table-row>`;
             const [sheet] = await readSpreadsheet(await odsWithRows(data + tail));
@@ -489,7 +513,7 @@ describe("the spreadsheet reader", () => {
             const bytes = await odsWithRows(
                 `<table:table-row table:number-rows-repeated="5000"><table:table-cell/></table:table-row>` +
                     `<table:table-row table:number-rows-repeated="3000">${valueCell(1)}</table:table-row>` +
-                    `<table:table-row table:number-rows-repeated="4000">${valueCell(1)}</table:table-row>`
+                    `<table:table-row table:number-rows-repeated="4000">${valueCell(1)}</table:table-row>`,
             );
             const [sheet] = await readSpreadsheet(bytes);
             expect(sheet.rowsCut).toBe(true);
@@ -498,7 +522,7 @@ describe("the spreadsheet reader", () => {
 
         it("cuts a run of billions of spaces in a cell's text, which the reader would build one by one", async () => {
             const bytes = await odsWithRows(
-                `<table:table-row><table:table-cell office:value-type="string"><text:p>a<text:s text:c="2000000000"/>b</text:p></table:table-cell></table:table-row>`
+                `<table:table-row><table:table-cell office:value-type="string"><text:p>a<text:s text:c="2000000000"/>b</text:p></table:table-cell></table:table-row>`,
             );
             const started = Date.now();
             const [sheet] = await readSpreadsheet(bytes);
@@ -514,7 +538,7 @@ describe("the spreadsheet reader", () => {
             `<text:s text:style-name="a" text:c="2000000000"/>`,
         ])("does not build spaces for a run written as %s, which the reader does not expand", async (run) => {
             const bytes = await odsWithRows(
-                `<table:table-row><table:table-cell office:value-type="string"><text:p>a${run}b</text:p></table:table-cell></table:table-row>`
+                `<table:table-row><table:table-cell office:value-type="string"><text:p>a${run}b</text:p></table:table-cell></table:table-row>`,
             );
             const started = Date.now();
             const [sheet] = await readSpreadsheet(bytes);
@@ -528,7 +552,7 @@ describe("the spreadsheet reader", () => {
             `<text:s\n text:c="2000000000"/>`,
         ])("cuts a run of billions of spaces written as %j, which the reader reads the same way", async (run) => {
             const bytes = await odsWithRows(
-                `<table:table-row><table:table-cell office:value-type="string"><text:p>a${run}b</text:p></table:table-cell></table:table-row>`
+                `<table:table-row><table:table-cell office:value-type="string"><text:p>a${run}b</text:p></table:table-cell></table:table-row>`,
             );
             const [sheet] = await readSpreadsheet(bytes);
             expect(sheet.rows[0][0].text).toBe(`a${" ".repeat(32)}b`);
@@ -538,8 +562,8 @@ describe("the spreadsheet reader", () => {
             const covered = `<table:covered-table-cell table:number-columns-repeated="2000000000"/>`;
             const bytes = await odsWithRows(
                 `<table:table-row table:number-rows-repeated="1000"><table:table-cell office:value-type="string"><text:p>a</text:p></table:table-cell>${covered.repeat(
-                    20_000
-                )}</table:table-row>`
+                    20_000,
+                )}</table:table-row>`,
             );
             const started = Date.now();
             const [sheet] = await readSpreadsheet(bytes);
@@ -550,14 +574,14 @@ describe("the spreadsheet reader", () => {
         it("keeps the cell limit after rows written as one tag, which the reader does not move on past", async () => {
             const bytes = await odsWithRows(
                 `<table:table-row table:number-rows-repeated="5000"/>` +
-                    `<table:table-row>${valueCell(101).repeat(40_000)}</table:table-row>`
+                    `<table:table-row>${valueCell(101).repeat(40_000)}</table:table-row>`,
             );
             await expect(readSpreadsheet(bytes)).rejects.toThrow("too big");
         });
 
         it("keeps the cell limit when a sheet's name holds a '>'", async () => {
             const zip = await JSZip.loadAsync(
-                await odsWithRows(`<table:table-row>${valueCell(101).repeat(40_000)}</table:table-row>`)
+                await odsWithRows(`<table:table-row>${valueCell(101).repeat(40_000)}</table:table-row>`),
             );
             const xml = await zip.file("content.xml")!.async("string");
             zip.file("content.xml", xml.replace(/table:name="S"/, 'table:name="a>b"'));
@@ -567,7 +591,7 @@ describe("the spreadsheet reader", () => {
 
         it("does not let a comment stand in for a sheet", async () => {
             const bytes = await odsWithRows(
-                `<!-- <table:table> --><table:table-row>${valueCell(101).repeat(40_000)}</table:table-row>`
+                `<!-- <table:table> --><table:table-row>${valueCell(101).repeat(40_000)}</table:table-row>`,
             );
             await expect(readSpreadsheet(bytes)).rejects.toThrow("too big");
         });
@@ -592,7 +616,7 @@ describe("the spreadsheet reader", () => {
             const escaped = hiddenName.replace(/&/g, "&amp;");
             xml = xml.replace(
                 `table:name="${escaped}" table:style-name="ta1"`,
-                `table:name="${escaped}" table:style-name="ta9"`
+                `table:name="${escaped}" table:style-name="ta9"`,
             );
             zip.file("content.xml", xml);
             return zip.generateAsync({ type: "arraybuffer" });
@@ -610,8 +634,8 @@ describe("the spreadsheet reader", () => {
                 "content.xml",
                 xml.replace(
                     "<office:automatic-styles>",
-                    `<office:automatic-styles>${"<style:style ".repeat(1_000_000)}`
-                )
+                    `<office:automatic-styles>${"<style:style ".repeat(1_000_000)}`,
+                ),
             );
             const started = Date.now();
             const sheets = await readSpreadsheet(await zip.generateAsync({ type: "arraybuffer" }));

@@ -31,7 +31,7 @@ function roomSending(
         sendMessage?: ReturnType<typeof vi.fn>;
         uploadContent?: ReturnType<typeof vi.fn>;
         pending?: unknown[];
-    } = {}
+    } = {},
 ) {
     const sendMessage = overrides.sendMessage ?? vi.fn(() => Promise.resolve({ event_id: "$sent" }));
     const resendEvent = vi.fn((_event: unknown, _room: unknown) => Promise.resolve({ event_id: "$again" }));
@@ -54,7 +54,7 @@ function stubFiles(types: Record<string, string> = {}) {
         Promise.resolve({
             ok: true,
             blob: () => Promise.resolve(new Blob(["data"], { type: types[url] ?? "image/png" })),
-        })
+        }),
     );
     vi.stubGlobal("fetch", fetched);
     return fetched;
@@ -101,12 +101,35 @@ describe("Forward into a Matrix chat", () => {
         expect(content["universe.forwarded"]).toEqual({ v: 1, note: "", words: "Just words" });
     });
 
+    it("rechecks a pending forward against the destination before retrying its stored upload", async () => {
+        stubFiles();
+        const send = vi.fn().mockRejectedValueOnce(new Error("retry"));
+        const { room, uploadContent } = roomSending({ sendMessage: send });
+        const limit = vi.spyOn(room, "mediaUploadCeiling").mockResolvedValue(4);
+        const files = { kind: "files" as const, words: "", files: [{ url: "blob:one", name: "sample.png" }] };
+        await expect(room.sendForwardOrThrow(files, "")).rejects.toBeDefined();
+        limit.mockResolvedValue(3);
+        await expect(room.sendForwardOrThrow(files, "")).rejects.toMatchObject({ reason: "tooBig" });
+        expect(uploadContent).toHaveBeenCalledOnce();
+        expect(send).toHaveBeenCalledOnce();
+    });
+
+    it("refuses an oversized forward before uploading a copy to the destination", async () => {
+        stubFiles();
+        const { room, uploadContent } = roomSending();
+        vi.spyOn(room, "mediaUploadCeiling").mockResolvedValue(3);
+        await expect(
+            room.sendForwardOrThrow({ kind: "files", words: "", files: [{ url: "blob:one", name: "sample.png" }] }, ""),
+        ).rejects.toMatchObject({ reason: "tooBig", maxFileSize: 3 });
+        expect(uploadContent).not.toHaveBeenCalled();
+    });
+
     it("sends a picture as a fresh upload (a copy, not a link back), the note as its caption and the field on it", async () => {
         const fetched = stubFiles();
         const { room, sendMessage, uploadContent } = roomSending();
         await room.sendForwardOrThrow(
             { kind: "photos", words: "Look at this", files: [{ url: "blob:one", name: "a.png" }] },
-            "For Sara"
+            "For Sara",
         );
         expect(fetched).toHaveBeenCalledWith("blob:one", { mode: "cors", credentials: "omit" });
         expect(uploadContent).toHaveBeenCalledTimes(1);
@@ -184,7 +207,7 @@ describe("Forward into a Matrix chat", () => {
         // The same second event, under the same id, in the same send
         expect(sendMessage.mock.calls[2][2]).toBe(sendMessage.mock.calls[1][2]);
         const groups = new Set(
-            sendMessage.mock.calls.map((call) => (call[1] as Record<string, unknown>)["universe.send_group"])
+            sendMessage.mock.calls.map((call) => (call[1] as Record<string, unknown>)["universe.send_group"]),
         );
         expect(groups.size).toBe(1);
     });
@@ -217,7 +240,7 @@ describe("Forward into a Matrix chat", () => {
     it("refuses at send time a forward that fits with no note but not with the note it was given", async () => {
         const { room, sendMessage } = roomSending();
         await expect(
-            room.sendForwardOrThrow({ kind: "text", words: "a".repeat(22_000), files: [] }, '"'.repeat(1_000))
+            room.sendForwardOrThrow({ kind: "text", words: "a".repeat(22_000), files: [] }, '"'.repeat(1_000)),
         ).rejects.toThrow("too long");
         expect(sendMessage).not.toHaveBeenCalled();
     });
@@ -228,11 +251,11 @@ describe("Forward into a Matrix chat", () => {
         const voice = { duration: 3, waveform: [0.1, 0.5] };
         await room.sendForwardOrThrow(
             { kind: "voice", words: "", files: [{ url: "blob:v", name: "voice.ogg" }], voice },
-            "Listen"
+            "Listen",
         );
         await room.sendForwardOrThrow(
             { kind: "voice", words: "", files: [{ url: "blob:v", name: "voice.ogg" }], voice },
-            ""
+            "",
         );
         const [withNote, without] = sendMessage.mock.calls.map((call) => call[1] as Record<string, unknown>);
         expect(withNote.body).toBe("Listen");
@@ -326,7 +349,7 @@ describe("Forward into a Matrix chat", () => {
         const { room, sendMessage } = roomSending();
         await room.sendForwardOrThrow(
             { kind: "photos", words: "Alice, @room now", files: [{ url: "blob:1", name: "a.png" }] },
-            ""
+            "",
         );
         expect((sendMessage.mock.calls[0][1] as Record<string, unknown>)["m.mentions"]).toEqual({});
     });
@@ -378,7 +401,7 @@ describe("Forward into a Matrix chat", () => {
                 files: [{ url: "blob:voice", name: "Voice message" }],
                 voice: { duration: 4.2, waveform: [0.1, 0.9, 0.4] },
             },
-            "Listen"
+            "Listen",
         );
         const content = sendMessage.mock.calls[0][1] as Record<string, unknown> & {
             "org.matrix.msc1767.audio": { duration: number };
@@ -401,7 +424,7 @@ describe("Forward into a Matrix chat", () => {
                     { url: "blob:two", name: "b.png" },
                 ],
             },
-            "Both"
+            "Both",
         );
         expect(sendMessage).toHaveBeenCalledTimes(2);
         const [first, second] = sendMessage.mock.calls.map((call) => call[1] as Record<string, unknown>);
@@ -415,11 +438,11 @@ describe("Forward into a Matrix chat", () => {
     it("sends nothing at all when a file cannot be read, and says so", async () => {
         vi.stubGlobal(
             "fetch",
-            vi.fn(() => Promise.resolve({ ok: false, status: 404 }))
+            vi.fn(() => Promise.resolve({ ok: false, status: 404 })),
         );
         const { room, sendMessage } = roomSending();
         await expect(
-            room.sendForwardOrThrow({ kind: "photos", words: "", files: [{ url: "blob:gone", name: "a.png" }] }, "")
+            room.sendForwardOrThrow({ kind: "photos", words: "", files: [{ url: "blob:gone", name: "a.png" }] }, ""),
         ).rejects.toThrow("HTTP 404");
         expect(sendMessage).not.toHaveBeenCalled();
     });
@@ -432,7 +455,7 @@ describe("Forward into a Matrix chat", () => {
     it("does not send words that are too long to travel", async () => {
         const { room, sendMessage } = roomSending();
         await expect(
-            room.sendForwardOrThrow({ kind: "text", words: "é".repeat(13_000), files: [] }, "")
+            room.sendForwardOrThrow({ kind: "text", words: "é".repeat(13_000), files: [] }, ""),
         ).rejects.toThrow("too long");
         expect(sendMessage).not.toHaveBeenCalled();
     });

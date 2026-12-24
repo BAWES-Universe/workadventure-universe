@@ -4,10 +4,11 @@
  * providers keep getting links: they fetch them themselves.
  */
 
+import { BOT_FILE_DEFAULTS, botFileLimits, MiB } from '../../services/FileLimits';
 import { FileParser } from '../../services/FileParser';
 
 /** The most one picture may be: the chat's limit for a file a bot fetches (BotClient, FileParser). */
-export const MAX_INLINE_IMAGE_BYTES = 25 * 1024 * 1024;
+export const MAX_INLINE_IMAGE_BYTES = BOT_FILE_DEFAULTS.brickImageMb * MiB;
 const FETCH_TIMEOUT_MS = 30_000;
 const MAX_REDIRECTS = 5;
 
@@ -22,7 +23,7 @@ export function sniffedType(bytes: Uint8Array): string | null {
 }
 
 /** The body, or null when it is bigger than one picture may be. */
-async function readCapped(response: Response): Promise<Uint8Array | null> {
+async function readCapped(response: Response, maxBytes: number): Promise<Uint8Array | null> {
     const reader = response.body?.getReader();
     if (!reader) return null;
     const chunks: Uint8Array[] = [];
@@ -31,7 +32,7 @@ async function readCapped(response: Response): Promise<Uint8Array | null> {
         const { done, value } = await reader.read();
         if (done) break;
         total += value.byteLength;
-        if (total > MAX_INLINE_IMAGE_BYTES) {
+        if (total > maxBytes) {
             await reader.cancel().catch(() => {});
             return null;
         }
@@ -47,6 +48,7 @@ async function readCapped(response: Response): Promise<Uint8Array | null> {
 export async function inlineImage(url: string): Promise<string> {
     if (url.startsWith('data:')) return url;
     try {
+        const maxBytes = botFileLimits().brickImageMb * MiB;
         let current = url;
         for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
             await FileParser.validateUrl(current);
@@ -59,11 +61,11 @@ export async function inlineImage(url: string): Promise<string> {
             }
             const labelled = (response.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();
             const declared = Number(response.headers.get('content-length'));
-            if (!response.ok || (labelled && !labelled.startsWith('image/') && labelled !== 'application/octet-stream') || declared > MAX_INLINE_IMAGE_BYTES) {
+            if (!response.ok || (labelled && !labelled.startsWith('image/') && labelled !== 'application/octet-stream') || declared > maxBytes) {
                 await response.body?.cancel().catch(() => {});
                 return url;
             }
-            const bytes = await readCapped(response);
+            const bytes = await readCapped(response, maxBytes);
             const type = bytes && (labelled.startsWith('image/') ? labelled : sniffedType(bytes));
             if (!bytes || !type) return url;
             return `data:${type};base64,${Buffer.from(bytes).toString('base64')}`;
