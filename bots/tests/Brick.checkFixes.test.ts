@@ -352,9 +352,25 @@ describe('a long message', () => {
         const first = said((await ends(page, finish)).outcome);
         expect(first.records?.raised).toEqual([]);
         expect(first.more).toBe(true);
-        // The run before reads as partial: it was that cut message
-        const history = { lastRun: { at: '2026-12-07T08:00:00.000Z', outcome: 'partial' as const, complete: false }, lastMessage: null };
+        // An ordinary run before that read only part of things is no reason to end it: it has said nothing yet
+        const partly = { lastRun: { at: '2026-12-07T07:00:00.000Z', outcome: 'partial' as const, complete: false }, lastMessage: null };
+        expect(said((await ends(page, finish, { history: partly })).outcome).more).toBe(true);
+        const history = { lastRun: partly.lastRun, lastMessage: { at: '2026-12-07T08:00:00.000Z', result: 'x' } };
         expect(said((await ends(page, finish, { history })).outcome)).not.toHaveProperty('more');
+    });
+
+    const spoken = { lastRun: { at: '2026-12-07T08:00:00.000Z', outcome: 'partial' as const, complete: false }, lastMessage: { at: '2026-12-07T08:00:00.000Z', result: 'One shipment arrived.' } };
+
+    it('does not keep a watch on twice over an App that always answers in pages', async () => {
+        const read = { ...page, has_more: true };
+        const second = said((await ends(read, [tell('Another shipment arrived.', [fresh])], { history: spoken })).outcome);
+        expect(second).not.toHaveProperty('more');
+    });
+
+    it('takes a look that found nothing new as the one more look, not as a check that failed', async () => {
+        const read = { ...page, has_more: true };
+        const { outcome } = await ends(read, [{ result: 'nothing_new', held: [thing('shp_00001', 'seen')], complete: false }], { history: spoken, checkpoint: open });
+        expect(outcome).toMatchObject({ kind: 'result', result: { kind: 'nothing_new' } });
     });
 
     it.each([

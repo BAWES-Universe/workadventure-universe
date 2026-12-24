@@ -178,6 +178,10 @@ export function decideCheck(run: DueRun, result: TaskResult, reads: CheckReads, 
     const unverified = named.length !== verified.length || droppedRows(args.raised) || droppedRows(args.held);
     const quiet = !raised.length && !unverified && (named.length || held.size);
     const uncertain = partial && !raised.length;
+    // A watch that has spoken and is still on gets one more look for the rest. Something was read and nothing is new: that is its look,
+    // not a failed check (Orbit then ends it), so an App that always answers in pages never keeps it on for good
+    const spokeBefore = !!run.history?.lastMessage;
+    if (run.kind === 'watch' && spokeBefore && uncertain && reads.readAnything && !named.length) return { kind: 'nothing_new', progress: result.progress, ...facts };
     if (!schedule && (uncertain || (partial && result.kind === 'reached'))) return { kind: 'cannot', reason: INCOMPLETE };
     let doubted: string[] = [];
     if (result.kind === 'reached') {
@@ -281,12 +285,11 @@ export function decideCheck(run: DueRun, result: TaskResult, reads: CheckReads, 
         records.raised = carried;
         records.complete = false;
     }
-    // A watch speaks once: when its news did not go out whole, or not everything could be checked, Orbit keeps it on for the rest. What
-    // was told is on record, so it is not said again. A cut message that could record nothing keeps it on one time only (the run before
-    // then reads as partial), so the same words are never sent at every check
-    const left = carried.length > 0 && (partial || carried.length < raised.length || overflowed(args.raised));
-    const unrecordedCut = untold && carried.length === 0 && run.history?.lastRun?.outcome !== 'partial';
-    const more = run.kind === 'watch' && (left || unrecordedCut);
+    // A watch speaks once. News known to be left keeps it on until it is said; what was told is on record, so it is not said again. A look
+    // that was not whole, or a cut message that could record nothing, keeps it on for one more check only: not once it has spoken before
+    const left = carried.length > 0 && (carried.length < raised.length || overflowed(args.raised));
+    const once = !spokeBefore && (partial || (untold && carried.length === 0));
+    const more = run.kind === 'watch' && (left || once);
     return {
         kind: 'tell', progress: result.progress, needsYou: result.kind === 'tell' && result.needsYou, ...(more ? { more: true } : {}),
         message: message.slice(0, MESSAGE_MAX), ...facts, ...(carried.length ? { names: at.map((index) => names[index]) } : {}),
