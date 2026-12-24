@@ -103,6 +103,10 @@ describe("keeping the player's language in Orbit", () => {
             { key: "language", value: "ar-SA" },
             { key: "language", value: "en-US" },
         ]);
+        // The lost send may still be on its way: the next ask sends the language once more, and then leaves it alone
+        await api.keepLanguage("en-US");
+        await api.keepLanguage("en-US");
+        expect(fetchMock.mock.calls.slice(3).map(sent)).toEqual([{ key: "language", value: "en-US" }]);
     });
 
     it("sends a change back made while the send that lost its reply was on its way", async () => {

@@ -667,6 +667,7 @@ export class BotApiService {
         this.languageKept = null;
         this.languageTries = 0;
         this.languageSending = false;
+        this.languageSendFailed = false;
     }
 
     /** The language Orbit is known to hold, the one the game is in now and how often it has been sent. */
@@ -674,6 +675,8 @@ export class BotApiService {
     private languageWanted: string | null = null;
     private languageTries = 0;
     private languageSending = false;
+    /** A send failed: it may still reach Orbit after a later one, so the next one Orbit takes is sent once more. */
+    private languageSendFailed = false;
 
     /**
      * Tells Orbit the language this player's game is in (preference `language`), so what Orbit writes for them where the
@@ -702,9 +705,13 @@ export class BotApiService {
                     signal,
                 })
             );
-            if (this.timeZoneGeneration === generation) this.languageKept = language;
+            if (this.timeZoneGeneration === generation) {
+                if (!this.languageSendFailed) this.languageKept = language;
+                this.languageSendFailed = false;
+            }
         } catch {
             // Not kept this time
+            if (this.timeZoneGeneration === generation) this.languageSendFailed = true;
         }
         if (this.timeZoneGeneration !== generation) return;
         this.languageSending = false;
