@@ -4,18 +4,24 @@
  *
  * 1. Orbit says whose turn the ticket is (one use). The sound must be the bytes that ticket was made for.
  * 2. It is heard as a voice note to the Brick: the same turn at Orbit, reserved and counted once, however often it is sent.
- * 3. The words go the way a typed direct message goes (memory, Apps, limits, approvals), with the owner as the person. What the
- *    answer brings beyond words goes to the owner's own chat with the Brick.
+ * 3. The words get an answer that is talk only (`AIService.talkOnly`): no tool, so nothing can be run, changed or bought by what
+ *    was said, and nothing is read from or added to the Brick's memory. The Brick's answer goes to the owner's own chat.
  * 4. The board gets the first sentences, as a caption and as sound.
  *
- * Nobody else sees a turn: nothing is written to the Brick's conversation log and nothing is said in any room. The words and the
- * sound are held in memory only while the turn runs or its answer waits, and are never logged.
+ * A stop, a disconnect or the deadline ends the work, not only what reaches the board: it is asked about before every step that
+ * costs something or leaves something behind. What was already bought stays counted.
+ *
+ * Nobody else sees a turn: nothing is written to the Brick's conversation log and nothing is said in any room but the owner's own.
+ * The words and the sound are held in memory only while the turn runs or its answer waits, and are never logged.
  */
 import { createHash } from 'node:crypto';
-import type { DmPerson, DmReply, DmReplyHooks } from '../server/DmReplyService';
+import type { TalkAnswer } from '../ai/AIService';
+import { parseEmotionsFromResponse } from '../ai/EmotionParser';
+import { SPOKEN_TURN } from '../ai/brickRules';
+import { instructionsFor, type DmReply } from '../server/DmReplyService';
 import type { BotConfiguration } from '../server/AdminApiService';
+import { hideSecrets } from '../server/hideSecretsInChat';
 import type { SpokenNotes, SpokenTurn } from '../voice/NoteTurns';
-import type { Asker } from '../mcp/ToolApprovals';
 import { detectLanguage } from '../matrix/BotStatusNotes';
 import { holdsAKey, keyInChatReply } from '../matrix/KeyInChat';
 import { spokenFrom } from './spokenText';
@@ -28,24 +34,18 @@ export type { RedeemedTurn };
 export interface SpokenChat {
     mayTalk(botId: string, matrixUserId: string): Promise<boolean | null>;
     roomToSpeakIn(botId: string, matrixUserId: string): Promise<{ ok: true; roomId: string } | { ok: false; reason: string }>;
-    spokenProgress(botId: string, roomId: string, person: DmPerson, working: () => void): Required<Pick<DmReplyHooks, 'onInterimMessage' | 'onSteps'>>;
-    deliverSpokenReply(botId: string, roomId: string, person: DmPerson, config: BotConfiguration, reply: DmReply): Promise<void>;
-}
-
-export interface SpokenApprovals {
-    newRequest(botId: string, roomId: string, person: Asker): void;
-    onPersonMessage(botId: string, roomId: string, person: Asker): Promise<void>;
-    shownSince(botId: string, roomId: string, person: Asker, at: number): boolean;
+    deliverSpokenReply(botId: string, roomId: string, config: BotConfiguration, reply: Pick<DmReply, 'text' | 'replyLimit'>): Promise<void>;
 }
 
 export interface DeviceTurnsPorts {
     /** Null when the ticket is no good. Throws when Orbit can't be asked. */
     redeem(ticket: string): Promise<RedeemedTurn | null>;
+    /** Whether the link and the Brick are still as the turn began. Null when Orbit can't be asked. */
+    live(turnId: string): Promise<boolean | null>;
     botConfig(botId: string): Promise<BotConfiguration | null>;
     notes: SpokenNotes;
-    reply(botId: string, person: DmPerson, text: string, hooks: DmReplyHooks): Promise<DmReply | null>;
+    talk(input: { botId: string; providerId: string; instructions: string; words: string; userId: string; signal: AbortSignal }): Promise<TalkAnswer>;
     chat?: SpokenChat;
-    approvals?: SpokenApprovals;
     speak(input: SpeakInput): Promise<Buffer | null>;
     now?: () => number;
     log?(message: string): void;
@@ -56,10 +56,6 @@ export type TurnReason = 'too-long' | 'limit' | 'busy' | 'no-hearing' | 'no-bric
 export interface SpokenAnswer {
     caption: string;
     more: boolean;
-    /** The kind of thing the answer put in the chat, never its title. */
-    made?: 'page' | 'picture' | 'file' | 'brick';
-    /** Something waits for the person's OK in their chat. */
-    needsOk?: boolean;
 }
 
 /** What the gateway reads of a turn. `rev` goes up with every change. */
@@ -79,19 +75,35 @@ interface Turn {
     view: TurnView;
     sound?: Buffer;
     noteTurnId?: string;
-    /** The person touched the screen or held again: the work may finish, nothing is made for the board any more. */
-    stopped: boolean;
+    /** Aborted by a stop or the deadline: nothing more is done for this turn. */
+    stop: AbortController;
+    running: boolean;
     waiting: Set<() => void>;
     changedAt: number;
 }
 
+export interface DeviceTurnsLimits {
+    /** Turns being read or worked on at once; one more is busy, before a byte of it is read. */
+    atOnce: number;
+    /** Turns held, their answers waiting included. Over it the oldest finished one is let go. */
+    held: number;
+    /** All the answers' sound held at once. Over it the oldest is let go: that turn keeps its caption. */
+    soundBytes: number;
+    /** The longest a turn is worked on. */
+    deadlineMs: number;
+}
+
+export const DEFAULT_LIMITS: DeviceTurnsLimits = { atOnce: 32, held: 200, soundBytes: 32 * 1024 * 1024, deadlineMs: 3 * 60_000 };
+
 /** A turn's answer waits this long for a board that dropped, as long as Orbit keeps a note's answer. */
 const KEPT_MS = 15 * 60_000;
-/** Turns held at once; one more is busy. */
-export const MAX_TURNS = 200;
-const APPROVALS_WAIT_MS = 2000;
+const SWEEP_MS = 60_000;
 /** A recording's bytes for each second of it: 64 kbit/s, far above what the board records at, and the file's own headers. */
 export const maxBytesFor = (seconds: number): number => seconds * 8000 + 16 * 1024;
+
+/** Said to the model with every turn spoken on a device. */
+const TALK_ONLY =
+    '\n\nHere you can only talk. You cannot use Apps or your computer, look anything up, make, send, change or set anything, and you cannot see what you know or remember about them or any earlier message. When what they ask needs one of those, say in one short sentence that they can ask you for it in chat.';
 
 const digestOf = (value: string | Uint8Array): string => createHash('sha256').update(value).digest('hex');
 const finished = (turn: Turn): boolean => turn.view.state === 'done' || turn.view.state === 'failed';
@@ -102,8 +114,26 @@ export class DeviceTurns {
     private readonly turns = new Map<string, Turn>();
     /** Which turn each ticket seen opens. A ticket is kept only as its digest. */
     private readonly byTicket = new Map<string, Turn>();
+    /** Recordings being read now. */
+    private reading = 0;
+    private readonly sweeper: NodeJS.Timeout;
 
-    constructor(private readonly ports: DeviceTurnsPorts) {}
+    constructor(
+        private readonly ports: DeviceTurnsPorts,
+        private readonly limits: DeviceTurnsLimits = DEFAULT_LIMITS
+    ) {
+        // Answers are let go when their time is over, whether or not another turn ever comes
+        this.sweeper = setInterval(() => this.sweep(), SWEEP_MS);
+        this.sweeper.unref?.();
+    }
+
+    close(): void {
+        clearInterval(this.sweeper);
+        for (const [id, turn] of this.turns) {
+            turn.stop.abort();
+            this.drop(id, turn);
+        }
+    }
 
     private now(): number {
         return (this.ports.now ?? Date.now)();
@@ -118,10 +148,10 @@ export class DeviceTurns {
         return this.byTicket.get(digestOf(ticket));
     }
 
-    private sweep(): void {
+    sweep(): void {
         const now = this.now();
         for (const [id, turn] of this.turns) {
-            if (finished(turn) && now - turn.changedAt > KEPT_MS) this.drop(id, turn);
+            if (finished(turn) && !turn.running && now - turn.changedAt > KEPT_MS) this.drop(id, turn);
         }
     }
 
@@ -130,9 +160,26 @@ export class DeviceTurns {
         for (const ticket of turn.tickets) this.byTicket.delete(ticket);
     }
 
+    private busy(): boolean {
+        let running = this.reading;
+        for (const turn of this.turns.values()) if (turn.running) running++;
+        return running >= this.limits.atOnce;
+    }
+
+    /** Lets the oldest finished turn go when the store is full. False when every one held is still being worked on. */
+    private roomForOne(): boolean {
+        if (this.turns.size < this.limits.held) return true;
+        for (const [id, turn] of this.turns) {
+            if (!finished(turn) || turn.running) continue;
+            this.drop(id, turn);
+            return true;
+        }
+        return false;
+    }
+
     /**
-     * Takes a turn: the ticket is used at Orbit first, so nobody without one gets a byte read. `read` gives the sound, at most
-     * `maxBytes` of it, or null when there is more.
+     * Takes a turn: the ticket is used at Orbit first, so nobody without one gets a byte read, and there has to be room for
+     * the turn before its sound is read. `read` gives the sound, at most `maxBytes` of it, or null when there is more.
      */
     async submit(ticket: string, read: (maxBytes: number) => Promise<Uint8Array | null>): Promise<Submitted> {
         this.sweep();
@@ -143,13 +190,21 @@ export class DeviceTurns {
             return { ok: false, status: 503, reason: 'failed' };
         }
         if (!redeemed) return { ok: false, status: 404, reason: 'unknown' };
-        const bytes = await read(maxBytesFor(redeemed.seconds));
+        if (this.busy()) return { ok: false, status: 429, reason: 'busy' };
+        this.reading++;
+        let bytes: Uint8Array | null;
+        try {
+            bytes = await read(maxBytesFor(redeemed.seconds));
+        } finally {
+            this.reading--;
+        }
         if (!bytes) return { ok: false, status: 413, reason: 'too-long' };
         if (digestOf(bytes) !== redeemed.contentHash) return { ok: false, status: 400, reason: 'failed' };
 
         let turn = this.turns.get(redeemed.turnId);
         // A turn that ended in a passing trouble may be sent again; Orbit still counts it once
         if (turn && turn.view.state === 'failed' && (turn.view.reason === 'busy' || turn.view.reason === 'failed')) {
+            turn.stop.abort();
             this.drop(redeemed.turnId, turn);
             turn = undefined;
         }
@@ -160,13 +215,14 @@ export class DeviceTurns {
             this.byTicket.set(digest, turn);
             return { ok: true };
         }
-        if (this.turns.size >= MAX_TURNS) return { ok: false, status: 429, reason: 'busy' };
+        if (!this.roomForOne()) return { ok: false, status: 429, reason: 'busy' };
         turn = {
             turnId: redeemed.turnId,
             contentHash: redeemed.contentHash,
             tickets: new Set([digest]),
             view: { rev: 1, state: 'hearing' },
-            stopped: false,
+            stop: new AbortController(),
+            running: true,
             waiting: new Set(),
             changedAt: this.now(),
         };
@@ -174,10 +230,25 @@ export class DeviceTurns {
         this.byTicket.set(digest, turn);
         const taken = turn;
         const held = redeemed;
-        void this.run(taken, held, bytes).catch((error) => {
-            this.log(`a spoken turn failed (${error instanceof Error ? error.name : 'unknown'})`);
-            this.fail(taken, 'failed');
+        let deadline: NodeJS.Timeout | undefined;
+        // Over the deadline the turn is over and its place is free, whether or not something it asked for ever answers
+        const overdue = new Promise<void>((resolve) => {
+            deadline = setTimeout(() => {
+                this.fail(taken, 'failed');
+                taken.stop.abort();
+                resolve();
+            }, this.limits.deadlineMs);
+            deadline.unref?.();
         });
+        void Promise.race([this.run(taken, held, bytes), overdue])
+            .catch((error) => {
+                this.log(`a spoken turn failed (${error instanceof Error ? error.name : 'unknown'})`);
+                this.fail(taken, 'failed');
+            })
+            .finally(() => {
+                clearTimeout(deadline);
+                taken.running = false;
+            });
         return { ok: true };
     }
 
@@ -197,9 +268,11 @@ export class DeviceTurns {
         return turn.view;
     }
 
+    /** Nothing more is done for this turn. A turn already answered only lets its sound go. */
     stop(turn: Turn): void {
-        turn.stopped = true;
+        turn.stop.abort();
         turn.sound = undefined;
+        this.fail(turn, 'unknown');
     }
 
     /** The board showed and played the answer: Orbit lets go of what it kept, and so does this server. */
@@ -209,31 +282,53 @@ export class DeviceTurns {
     }
 
     private set(turn: Turn, change: Partial<Omit<TurnView, 'rev'>>): void {
+        // Over is over: a late step of stopped work changes nothing
+        if (finished(turn)) return;
         turn.view = { ...turn.view, ...change, rev: turn.view.rev + 1 };
         turn.changedAt = this.now();
         for (const waiter of [...turn.waiting]) waiter();
     }
 
     private fail(turn: Turn, reason: TurnReason, resetsAt?: string): void {
-        if (finished(turn)) return;
         this.set(turn, { state: 'failed', reason, ...(resetsAt ? { resetsAt } : {}) });
+    }
+
+    /** Asked before every step that costs something or leaves something behind. False ends the turn. */
+    private async goOn(turn: Turn): Promise<boolean> {
+        if (turn.stop.signal.aborted) return false;
+        const live = await this.ports.live(turn.turnId);
+        if (turn.stop.signal.aborted) return false;
+        if (live) return true;
+        // Disconnected, or the Brick is not theirs on that seat any more: over. Orbit not answering: may be sent again
+        this.fail(turn, live === false ? 'unknown' : 'failed');
+        turn.stop.abort();
+        return false;
     }
 
     private async run(turn: Turn, held: RedeemedTurn, bytes: Uint8Array): Promise<void> {
         const { botId } = held;
         const config = await this.ports.botConfig(botId);
         if (!config || config.brick?.deleted || config.enabled === false) return this.fail(turn, 'no-brick');
-        if (!config.aiProviderRef) return this.fail(turn, 'failed');
+        const providerId = config.aiProviderRef;
+        if (!providerId) return this.fail(turn, 'failed');
         const chatId = held.person.matrixUserId;
-        // Whose chat it is: an account that never opened chat has none, and is remembered by their uuid
-        const person: DmPerson = { matrixUserId: chatId ?? `device:${held.person.uuid}`, uuid: held.person.uuid, name: held.person.name || null, isGuest: false };
         const chat = chatId ? this.ports.chat : undefined;
         if (chat && chatId) {
             const may = await chat.mayTalk(botId, chatId);
             if (may === false) return this.fail(turn, 'no-brick');
             if (may === null) return this.fail(turn, 'failed');
         }
+        /** The person's own chat with the Brick, asked each time: making an answer takes a while, and someone may have joined it. */
+        const post = async (reply: Pick<DmReply, 'text' | 'replyLimit'>): Promise<void> => {
+            if (!chat || !chatId || !(await this.goOn(turn))) return;
+            const room = await chat.roomToSpeakIn(botId, chatId);
+            if (!room.ok || turn.stop.signal.aborted) return;
+            await chat
+                .deliverSpokenReply(botId, room.roomId, config, reply)
+                .catch((error) => this.log(`could not put a spoken answer in the chat (${error instanceof Error ? error.name : 'unknown'})`));
+        };
 
+        if (!(await this.goOn(turn))) return;
         const heard: SpokenTurn = await this.ports.notes.spokenNote({
             botId,
             userId: held.person.uuid,
@@ -242,106 +337,88 @@ export class DeviceTurns {
             bytes,
             contentHash: held.contentHash,
         });
-        const roomOf = async (): Promise<string | undefined> => {
-            if (!chat || !chatId) return undefined;
-            const room = await chat.roomToSpeakIn(botId, chatId);
-            return room.ok ? room.roomId : undefined;
-        };
 
         if (heard.kind === 'refused') {
             // Used up: the usual limit card is in their chat, as for a typed message
-            if (heard.replyLimit) {
-                const room = await roomOf();
-                if (room && chat) await chat.deliverSpokenReply(botId, room, person, config, { text: '', media: [], replyLimit: heard.replyLimit as DmReply['replyLimit'] }).catch(() => undefined);
-            }
+            if (heard.replyLimit) await post({ text: '', replyLimit: heard.replyLimit as DmReply['replyLimit'] });
             return this.fail(turn, heard.why, heard.resetsAt);
         }
         if (heard.kind === 'expired') return this.fail(turn, 'unknown');
         if (heard.kind === 'uncertain') return this.fail(turn, 'failed');
         if (heard.kind === 'answered') {
             turn.noteTurnId = heard.turnId;
-            // Answered before (this server restarted): the kept answer again, without running or sending anything twice
-            return this.answer(turn, held, heard.answer, {});
+            // Answered before (this server restarted): the kept answer again, without asking the model or posting anything twice
+            // Nothing kept: it was stopped then, and it stays stopped
+            return heard.answer ? this.answer(turn, held, heard.answer) : this.fail(turn, 'unknown');
         }
 
         turn.noteTurnId = heard.turnId;
         const words = heard.transcript;
-        if (!words.trim()) {
-            await this.ports.notes.answerFailed(heard.turnId, heard.generation);
+        const giveUp = () => this.ports.notes.answerFailed(heard.turnId, heard.generation);
+        if (!words.trim() || !(await this.goOn(turn))) {
+            await giveUp();
             return this.fail(turn, 'failed');
         }
         this.set(turn, { state: 'heard' });
-        const room = await roomOf();
-        const asker: Asker = { uuid: person.uuid, name: person.name, matrixUserId: person.matrixUserId, isGuest: false };
-        const startedAt = this.now();
 
-        let reply: DmReply | null;
+        let answer: TalkAnswer;
         // A key said aloud is treated like one typed: never given to the model
         if (holdsAKey(words)) {
-            reply = { text: keyInChatReply(detectLanguage(words)), media: [] };
+            answer = { text: keyInChatReply(detectLanguage(words)) };
         } else {
             this.set(turn, { state: 'thinking' });
-            if (room && this.ports.approvals) {
-                this.ports.approvals.newRequest(botId, room, asker);
-                // As when they type: a card still waiting closes, and a spoken yes never approves it
-                await Promise.race([this.ports.approvals.onPersonMessage(botId, room, asker), new Promise((resolve) => setTimeout(resolve, APPROVALS_WAIT_MS).unref?.())]);
-            }
-            const working = () => {
-                if (turn.view.state === 'thinking') this.set(turn, { state: 'working' });
-            };
-            const progress = room && chat ? chat.spokenProgress(botId, room, person, working) : { onInterimMessage: async () => working(), onSteps: async () => working() };
-            // No event time: nothing said aloud can accept a paid job offered in the chat
-            reply = await this.ports.reply(botId, person, words, { spoken: true, eventId: held.turnId, ...(room ? { roomId: room } : {}), ...progress });
+            answer = await this.ports.talk({
+                botId,
+                providerId,
+                instructions: `${instructionsFor(config)}${SPOKEN_TURN}${TALK_ONLY}`,
+                words,
+                userId: held.person.uuid,
+                signal: turn.stop.signal,
+            });
         }
 
-        if (reply?.replyLimit) {
-            await this.ports.notes.answerFailed(heard.turnId, heard.generation);
-            const still = await roomOf();
-            if (still && chat) await chat.deliverSpokenReply(botId, still, person, config, reply).catch(() => undefined);
-            return this.fail(turn, 'limit', (reply.replyLimit as { resetsAt?: string }).resetsAt);
+        if ('replyLimit' in answer) {
+            await giveUp();
+            await post({ text: '', replyLimit: answer.replyLimit });
+            return this.fail(turn, 'limit', answer.replyLimit.resetsAt);
         }
-        if (!reply || reply.failed || (!reply.text && !reply.media?.length && !reply.artifacts?.length)) {
-            await this.ports.notes.answerFailed(heard.turnId, heard.generation);
+        const text = 'text' in answer ? hideSecrets(parseEmotionsFromResponse(answer.text).cleanedResponse).trim() : '';
+        if (!text) {
+            // Stopped after the model was asked: that reply is bought, so it is never asked for again
+            if (turn.stop.signal.aborted) await this.ports.notes.answered(heard.turnId, heard.generation, '').catch(() => undefined);
+            else await giveUp();
             return this.fail(turn, 'failed');
         }
-
-        // The kinds are read before the send, which may hold parts back
-        const made = madeKind(reply);
-        let sent = false;
-        // Asked again: making an answer takes a while, and someone else may have joined that chat since
-        const still = room ? await roomOf() : undefined;
-        if (still && chat) {
-            try {
-                await chat.deliverSpokenReply(botId, still, person, config, reply);
-                sent = true;
-            } catch (error) {
-                this.log(`could not put a spoken answer in the chat (${error instanceof Error ? error.name : 'unknown'})`);
-            }
-        } else {
-            // No chat to put it in: the person still hears it, and it is remembered as said
-            reply.keep?.();
-        }
-        const needsOk = !!room && !!this.ports.approvals?.shownSince(botId, room, asker, startedAt);
-        await this.ports.notes.answered(heard.turnId, heard.generation, reply.text).catch(() => this.log('could not keep a spoken answer at Orbit'));
-        await this.answer(turn, held, reply.text, { ...(sent && made ? { made } : {}), ...(needsOk ? { needsOk } : {}) });
+        await post({ text });
+        // Stopped by now: the answer's words are not kept either
+        await this.ports.notes.answered(heard.turnId, heard.generation, turn.stop.signal.aborted ? '' : text).catch(() => this.log('could not keep a spoken answer at Orbit'));
+        await this.answer(turn, held, text);
     }
 
-    private async answer(turn: Turn, held: RedeemedTurn, text: string, extra: Pick<SpokenAnswer, 'made' | 'needsOk'>): Promise<void> {
+    private async answer(turn: Turn, held: RedeemedTurn, text: string): Promise<void> {
+        if (!(await this.goOn(turn))) return;
         const spoken = spokenFrom(text);
-        const sound = turn.stopped ? null : await this.ports.speak({ botId: held.botId, userId: held.person.uuid, turnId: held.turnId, text: spoken.said, defaultVoice: held.defaultVoice });
-        if (sound && !turn.stopped) turn.sound = sound;
+        const sound = spoken.said
+            ? await this.ports.speak({ botId: held.botId, userId: held.person.uuid, turnId: held.turnId, text: spoken.said, defaultVoice: held.defaultVoice, signal: turn.stop.signal })
+            : null;
+        if (turn.stop.signal.aborted) return;
+        if (sound) this.keepSound(turn, sound);
         this.set(turn, {
             state: 'done',
-            answer: { caption: spoken.caption, more: spoken.more, ...extra },
+            answer: { caption: spoken.caption, more: spoken.more },
             ...(turn.sound ? { sound: { bytes: turn.sound.byteLength, sha256: digestOf(turn.sound) } } : {}),
         });
     }
-}
 
-/** What an answer put in the chat besides its words: the first that applies. */
-export function madeKind(reply: DmReply): SpokenAnswer['made'] {
-    if (reply.artifacts?.length) return 'page';
-    if (reply.bricks?.some((note) => note.kind === 'made' && note.made)) return 'brick';
-    if (reply.media?.length) return reply.media.every((item) => item.mediaType === 'image') ? 'picture' : 'file';
-    return undefined;
+    private keepSound(turn: Turn, sound: Buffer): void {
+        let total = sound.byteLength;
+        for (const other of this.turns.values()) total += other === turn ? 0 : (other.sound?.byteLength ?? 0);
+        for (const other of this.turns.values()) {
+            if (total <= this.limits.soundBytes) break;
+            if (other === turn || !other.sound) continue;
+            total -= other.sound.byteLength;
+            other.sound = undefined;
+        }
+        if (total <= this.limits.soundBytes) turn.sound = sound;
+    }
 }

@@ -6,9 +6,10 @@ import { createHash } from 'node:crypto';
 import { createServer, type Server } from 'node:http';
 import express from 'express';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { DeviceTurns, MAX_TURNS, maxBytesFor, type DeviceTurnsPorts, type RedeemedTurn, type TurnView } from '../devices/DeviceTurns';
-import { createDeviceTurnRoutes } from '../devices/deviceRoutes';
-import type { DmReply, DmReplyHooks } from '../server/DmReplyService';
+import { DEFAULT_LIMITS, DeviceTurns, maxBytesFor, type DeviceTurnsLimits, type DeviceTurnsPorts, type RedeemedTurn, type TurnView } from '../devices/DeviceTurns';
+import { PassThrough } from 'node:stream';
+import type { TalkAnswer } from '../ai/AIService';
+import { createDeviceTurnRoutes, readUpTo } from '../devices/deviceRoutes';
 import type { SpokenTurn } from '../voice/NoteTurns';
 
 const BOT = 'bot-1';
@@ -16,6 +17,7 @@ const CHAT = '@sara:matrix.test';
 const ROOM = '!sara-brick:matrix.test';
 const SOUND = Buffer.from('OggS-not-real-sound');
 const MP3 = Buffer.from('ID3-not-real-mp3');
+const ANSWER = 'It is noon. Have a good day. Anything else?';
 const sha = (value: Uint8Array) => createHash('sha256').update(value).digest('hex');
 
 const redeemed = (over: Partial<RedeemedTurn> = {}): RedeemedTurn => ({
@@ -29,7 +31,12 @@ const redeemed = (over: Partial<RedeemedTurn> = {}): RedeemedTurn => ({
     ...over,
 });
 
-function harness(over: { transcript?: string; reply?: DmReply | null; heard?: SpokenTurn } = {}) {
+const made: DeviceTurns[] = [];
+afterEach(() => {
+    for (const turns of made.splice(0)) turns.close();
+});
+
+function harness(over: { transcript?: string; answer?: TalkAnswer; heard?: SpokenTurn; limits?: Partial<DeviceTurnsLimits>; now?: () => number } = {}) {
     const tickets = new Map<string, RedeemedTurn>();
     const logs: string[] = [];
     const config = { botId: BOT, name: 'Guide', aiProviderRef: 'p' };
@@ -39,39 +46,38 @@ function harness(over: { transcript?: string; reply?: DmReply | null; heard?: Sp
         answerFailed: vi.fn(async () => undefined),
         delivered: vi.fn(async () => undefined),
     };
-    const reply = vi.fn(async (_bot: string, _person: unknown, _text: string, _hooks: DmReplyHooks): Promise<DmReply | null> =>
-        over.reply === undefined ? { text: 'It is noon. Have a good day. Anything else?', media: [], keep: vi.fn() } : over.reply
-    );
+    const talk = vi.fn(async (_input: Parameters<DeviceTurnsPorts['talk']>[0]): Promise<TalkAnswer> => over.answer ?? { text: ANSWER });
     const chat = {
         mayTalk: vi.fn(async (): Promise<boolean | null> => true),
         roomToSpeakIn: vi.fn(async () => ({ ok: true as const, roomId: ROOM })),
-        spokenProgress: vi.fn((_bot: string, _room: string, _person: unknown, working: () => void) => ({ onInterimMessage: async () => working(), onSteps: async () => working() })),
         deliverSpokenReply: vi.fn(async () => undefined),
     };
-    const approvals = { newRequest: vi.fn(), onPersonMessage: vi.fn(async () => undefined), shownSince: vi.fn(() => false) };
     const speak = vi.fn(async (): Promise<Buffer | null> => MP3);
+    const live = vi.fn(async (): Promise<boolean | null> => true);
     const ports: DeviceTurnsPorts = {
         redeem: vi.fn(async (ticket: string) => {
             const found = tickets.get(ticket) ?? null;
             tickets.delete(ticket);
             return found;
         }),
+        live,
         botConfig: vi.fn(async () => config as never),
         notes,
-        reply,
+        talk,
         chat,
-        approvals,
         speak,
+        now: over.now,
         log: (message) => logs.push(message),
     };
-    const turns = new DeviceTurns(ports);
+    const turns = new DeviceTurns(ports, { ...DEFAULT_LIMITS, ...over.limits });
+    made.push(turns);
     let count = 0;
     const ticket = (over: Partial<RedeemedTurn> = {}) => {
         const value = `bdu_${++count}`;
         tickets.set(value, redeemed(over));
         return value;
     };
-    return { turns, ports, notes, reply, chat, approvals, speak, ticket, logs, config };
+    return { turns, ports, notes, talk, chat, speak, live, ticket, logs, config };
 }
 
 const read = (bytes: Buffer = SOUND) => vi.fn(async (max: number) => (bytes.byteLength > max ? null : bytes));
@@ -86,76 +92,51 @@ async function ended(h: ReturnType<typeof harness>, ticket: string): Promise<Tur
     const turn = h.turns.find(ticket)!;
     let view = turn.view;
     while (view.state !== 'done' && view.state !== 'failed') view = await h.turns.wait(turn, view.rev, 1000);
+    // The last steps of the run are over too
+    await vi.waitFor(() => expect(turn.running).toBe(false));
     return view;
 }
 
+/** A call that answers when the test says so. */
+function gate<T>() {
+    let release!: (value: T) => void;
+    const promise = new Promise<T>((resolve) => (release = resolve));
+    return { promise, release };
+}
+
 describe('a turn spoken on a linked device', () => {
-    it('is heard, answered like a direct message, put in the owner chat and said back in its first sentences', async () => {
+    it('is heard, answered by talk alone, put in the owner chat and said back in its first sentences', async () => {
         const h = harness();
         const view = await run(h);
         expect(view).toMatchObject({ state: 'done', answer: { caption: 'It is noon. Have a good day.', more: true }, sound: { bytes: MP3.byteLength, sha256: sha(MP3) } });
         expect(view.answer).not.toHaveProperty('made');
         expect(view.answer).not.toHaveProperty('needsOk');
         expect(h.notes.spokenNote).toHaveBeenCalledWith(expect.objectContaining({ botId: BOT, userId: 'uuid-sara', deviceId: 'd1', contentHash: sha(SOUND) }));
-        const [bot, person, text, hooks] = h.reply.mock.calls[0];
-        expect([bot, text]).toEqual([BOT, 'what is the time in Kuwait']);
-        expect(person).toEqual({ matrixUserId: CHAT, uuid: 'uuid-sara', name: 'Sara', isGuest: false });
-        expect(hooks).toMatchObject({ spoken: true, roomId: ROOM, eventId: redeemed().turnId });
-        // No event time: nothing said aloud accepts a paid job offered in the chat
-        expect(hooks.eventTs).toBeUndefined();
-        expect(h.chat.deliverSpokenReply).toHaveBeenCalledTimes(1);
-        expect(h.approvals.onPersonMessage).toHaveBeenCalledTimes(1);
-        expect(h.notes.answered).toHaveBeenCalledExactlyOnceWith('note-1', 1, 'It is noon. Have a good day. Anything else?');
+        expect(h.talk).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ botId: BOT, providerId: 'p', words: 'what is the time in Kuwait', userId: 'uuid-sara' }));
+        expect(h.talk.mock.calls[0][0].instructions).toContain('Here you can only talk');
+        expect(h.chat.deliverSpokenReply).toHaveBeenCalledExactlyOnceWith(BOT, ROOM, h.config, { text: ANSWER });
+        expect(h.notes.answered).toHaveBeenCalledExactlyOnceWith('note-1', 1, ANSWER);
         expect(h.speak).toHaveBeenCalledWith(expect.objectContaining({ text: 'It is noon. Have a good day.', userId: 'uuid-sara' }));
         expect(h.logs.join('\n')).not.toContain('Kuwait');
     });
 
-    it.each(['كم الساعة في الكويت؟', 'what time is it in Kuwait?', 'قولي لي the time in Kuwait'])('passes "%s" to the reply unchanged', async (words) => {
+    it.each(['كم الساعة في الكويت؟', 'what time is it in Kuwait?', 'قولي لي the time in Kuwait'])('passes "%s" to the model unchanged', async (words) => {
         const h = harness({ transcript: words });
         await run(h);
-        expect(h.reply.mock.calls[0][2]).toBe(words);
-    });
-
-    it('says a page was made when one is asked for, without its title', async () => {
-        const h = harness({ transcript: 'make a quiz about space', reply: { text: 'Here is your space quiz.', media: [], artifacts: [{ title: 'Space quiz' } as never] } });
-        const view = await run(h);
-        expect(view.answer).toEqual({ caption: 'Here is your space quiz.', more: false, made: 'page' });
-        expect(JSON.stringify(view)).not.toContain('Space quiz"');
-    });
-
-    it('says nothing was made when the answer could not be put in the chat', async () => {
-        const h = harness({ reply: { text: 'Here you go.', media: [], artifacts: [{} as never] } });
-        h.chat.deliverSpokenReply.mockRejectedValue(new Error('chat down'));
-        const view = await run(h);
-        expect(view.state).toBe('done');
-        expect(view.answer).not.toHaveProperty('made');
+        expect(h.talk.mock.calls[0][0].words).toBe(words);
     });
 
     it('puts nothing in a chat that is no longer theirs alone when the answer is ready', async () => {
-        const keep = vi.fn();
-        const h = harness({ reply: { text: 'Here you go.', media: [], artifacts: [{} as never], keep } });
-        h.chat.roomToSpeakIn.mockResolvedValueOnce({ ok: true, roomId: ROOM }).mockResolvedValue({ ok: false, reason: 'unsure' } as never);
-        const view = await run(h);
-        expect(view).toMatchObject({ state: 'done', answer: { caption: 'Here you go.' } });
-        expect(view.answer).not.toHaveProperty('made');
-        expect(h.chat.deliverSpokenReply).not.toHaveBeenCalled();
-        expect(keep).toHaveBeenCalledTimes(1);
-    });
-
-    it('still answers an account with no chat, and claims nothing was put there', async () => {
-        const keep = vi.fn();
-        const h = harness({ reply: { text: 'Here you go.', media: [], artifacts: [{} as never], keep } });
-        const view = await run(h, h.ticket({ person: { uuid: 'uuid-sara', name: 'Sara', matrixUserId: null } }));
-        expect(view).toMatchObject({ state: 'done', answer: { caption: 'Here you go.' } });
-        expect(view.answer).not.toHaveProperty('made');
-        expect(h.chat.deliverSpokenReply).not.toHaveBeenCalled();
-        expect(keep).toHaveBeenCalledTimes(1);
-    });
-
-    it('says something waits for an OK, with none of the card', async () => {
         const h = harness();
-        h.approvals.shownSince.mockReturnValue(true);
-        expect((await run(h)).answer).toMatchObject({ needsOk: true });
+        h.chat.roomToSpeakIn.mockResolvedValue({ ok: false, reason: 'unsure' } as never);
+        expect(await run(h)).toMatchObject({ state: 'done' });
+        expect(h.chat.deliverSpokenReply).not.toHaveBeenCalled();
+    });
+
+    it('still answers an account with no chat', async () => {
+        const h = harness();
+        expect(await run(h, h.ticket({ person: { uuid: 'uuid-sara', name: 'Sara', matrixUserId: null } }))).toMatchObject({ state: 'done' });
+        expect(h.chat.deliverSpokenReply).not.toHaveBeenCalled();
     });
 
     it('never gives a key said aloud to the model', async () => {
@@ -163,40 +144,39 @@ describe('a turn spoken on a linked device', () => {
         const h = harness({ transcript: ['my key is sk-', 'proj-abcdefghijklmnopqrstuvwxyz0123456789ABCD'].join('') });
         const view = await run(h);
         expect(view.state).toBe('done');
-        expect(h.reply).not.toHaveBeenCalled();
+        expect(h.talk).not.toHaveBeenCalled();
         expect(view.answer!.caption).not.toContain('sk-proj');
     });
 
     it('runs one turn once, however often it is sent, and keeps the answer for a board that dropped', async () => {
         const h = harness();
-        let release!: () => void;
-        const held = new Promise<void>((resolve) => (release = resolve));
-        h.reply.mockImplementation(async () => {
-            await held;
-            return { text: 'Done.', media: [] };
-        });
+        const held = gate<TalkAnswer>();
+        h.talk.mockImplementation(() => held.promise);
         const first = h.ticket();
         const second = h.ticket();
         expect(await h.turns.submit(first, read())).toEqual({ ok: true });
         // Dropped after receipt, and again during work: the same turn is taken up, not started
         expect(await h.turns.submit(second, read())).toEqual({ ok: true });
-        release();
+        held.release({ text: 'Done.' });
         expect(await ended(h, second)).toMatchObject({ state: 'done' });
         // Dropped with the answer ready
         const third = h.ticket();
         expect(await h.turns.submit(third, read())).toEqual({ ok: true });
         expect(await ended(h, third)).toMatchObject({ state: 'done', answer: { caption: 'Done.' } });
         expect(h.notes.spokenNote).toHaveBeenCalledTimes(1);
-        expect(h.reply).toHaveBeenCalledTimes(1);
+        expect(h.talk).toHaveBeenCalledTimes(1);
         expect(h.speak).toHaveBeenCalledTimes(1);
         expect(h.chat.deliverSpokenReply).toHaveBeenCalledTimes(1);
     });
 
-    it('says a kept answer again without running or sending anything', async () => {
-        const h = harness({ heard: { kind: 'answered', turnId: 'note-1', transcript: 'hi', answer: 'Hello Sara.' } });
-        expect(await run(h)).toMatchObject({ state: 'done', answer: { caption: 'Hello Sara.' } });
-        expect(h.reply).not.toHaveBeenCalled();
-        expect(h.chat.deliverSpokenReply).not.toHaveBeenCalled();
+    it('says a kept answer again without running or sending anything, and stays stopped when none was kept', async () => {
+        const kept = harness({ heard: { kind: 'answered', turnId: 'note-1', transcript: '', answer: 'Hello Sara.' } });
+        expect(await run(kept)).toMatchObject({ state: 'done', answer: { caption: 'Hello Sara.' } });
+        expect(kept.talk).not.toHaveBeenCalled();
+        expect(kept.chat.deliverSpokenReply).not.toHaveBeenCalled();
+        const stopped = harness({ heard: { kind: 'answered', turnId: 'note-1', transcript: '', answer: '' } });
+        expect(await run(stopped)).toMatchObject({ state: 'failed', reason: 'unknown' });
+        expect(stopped.speak).not.toHaveBeenCalled();
     });
 
     it('refuses a ticket used before, late or unknown, without reading a byte', async () => {
@@ -219,29 +199,125 @@ describe('a turn spoken on a linked device', () => {
         expect(await h.turns.submit(h.ticket({ contentHash: sha(other) }), read(other))).toMatchObject({ status: 409 });
     });
 
-    it('answers busy past the turns it holds', async () => {
-        const h = harness();
-        h.notes.spokenNote.mockImplementation(() => new Promise<SpokenTurn>(() => undefined));
-        for (let i = 0; i < MAX_TURNS; i++) expect(await h.turns.submit(h.ticket({ turnId: `dev:d1:s1:${i}` }), read())).toEqual({ ok: true });
-        expect(await h.turns.submit(h.ticket({ turnId: 'dev:d1:s1:over' }), read())).toEqual({ ok: false, status: 429, reason: 'busy' });
+    it('reads no more recordings than it has places for, those still arriving included', async () => {
+        const h = harness({ limits: { atOnce: 1 } });
+        const arriving = gate<Buffer>();
+        const first = h.turns.submit(h.ticket({ turnId: 'dev:d1:s1:one' }), () => arriving.promise);
+        await vi.waitFor(async () => expect(await h.turns.submit(h.ticket({ turnId: 'dev:d1:s1:two' }), read())).toMatchObject({ status: 429, reason: 'busy' }));
+        const unread = read();
+        expect(await h.turns.submit(h.ticket({ turnId: 'dev:d1:s1:three' }), unread)).toMatchObject({ status: 429 });
+        expect(unread).not.toHaveBeenCalled();
+        arriving.release(SOUND);
+        expect(await first).toEqual({ ok: true });
     });
 
-    it('makes nothing for a board that stopped, and still finishes the work', async () => {
+    it('lets the oldest finished turn go when it holds as many as it may', async () => {
+        const h = harness({ limits: { held: 1 } });
+        const first = h.ticket({ turnId: 'dev:d1:s1:one' });
+        await run(h, first);
+        await run(h, h.ticket({ turnId: 'dev:d1:s1:two' }));
+        expect(h.turns.find(first)).toBeUndefined();
+    });
+
+    it("holds no more sound than it may, and lets the oldest answer keep its caption alone", async () => {
+        const h = harness({ limits: { soundBytes: MP3.byteLength } });
+        const first = h.ticket({ turnId: 'dev:d1:s1:one' });
+        await run(h, first);
+        const second = h.ticket({ turnId: 'dev:d1:s1:two' });
+        await run(h, second);
+        expect(h.turns.find(first)!.sound).toBeUndefined();
+        expect(h.turns.find(second)!.sound).toEqual(MP3);
+    });
+
+    it('lets an answer go when its time is over', async () => {
+        let now = 0;
+        const h = harness({ now: () => now });
+        const ticket = h.ticket();
+        await run(h, ticket);
+        now = 15 * 60_000 + 1;
+        h.turns.sweep();
+        expect(h.turns.find(ticket)).toBeUndefined();
+    });
+
+    it('is over at its deadline, and gives up its place', async () => {
+        const h = harness({ limits: { atOnce: 1, deadlineMs: 30 } });
+        h.talk.mockImplementationOnce(() => new Promise<TalkAnswer>(() => undefined));
+        const ticket = h.ticket({ turnId: 'dev:d1:s1:one' });
+        expect(await run(h, ticket)).toMatchObject({ state: 'failed', reason: 'failed' });
+        expect(h.talk.mock.calls[0][0].signal.aborted).toBe(true);
+        expect(await run(h, h.ticket({ turnId: 'dev:d1:s1:two' }))).toMatchObject({ state: 'done' });
+    });
+
+    it.each<[string, TalkAnswer]>([
+        ['gave up', { failed: true }],
+        ['answered all the same', { text: 'Done.' }],
+    ])('posts, says and keeps nothing after a stop while the model was thinking and %s', async (_name, answer) => {
         const h = harness();
-        let release!: () => void;
-        const held = new Promise<void>((resolve) => (release = resolve));
-        h.reply.mockImplementation(async () => {
-            await held;
-            return { text: 'Done.', media: [] };
-        });
+        const held = gate<TalkAnswer>();
+        h.talk.mockImplementation(() => held.promise);
         const ticket = h.ticket();
         await h.turns.submit(ticket, read());
+        await vi.waitFor(() => expect(h.talk).toHaveBeenCalled());
         h.turns.stop(h.turns.find(ticket)!);
-        release();
-        const view = await ended(h, ticket);
-        expect(view.sound).toBeUndefined();
+        expect(h.talk.mock.calls[0][0].signal.aborted).toBe(true);
+        held.release(answer);
+        expect(await ended(h, ticket)).toMatchObject({ state: 'failed', reason: 'unknown' });
+        expect(h.chat.deliverSpokenReply).not.toHaveBeenCalled();
         expect(h.speak).not.toHaveBeenCalled();
-        expect(h.chat.deliverSpokenReply).toHaveBeenCalledTimes(1);
+        // The reply was asked for, so it is never asked for again, and none of its words are kept
+        await vi.waitFor(() => expect(h.notes.answered).toHaveBeenCalledExactlyOnceWith('note-1', 1, ''));
+    });
+
+    it('asks no model after a stop while it was hearing', async () => {
+        const h = harness();
+        const held = gate<SpokenTurn>();
+        h.notes.spokenNote.mockImplementation(() => held.promise);
+        const ticket = h.ticket();
+        await h.turns.submit(ticket, read());
+        await vi.waitFor(() => expect(h.notes.spokenNote).toHaveBeenCalled());
+        h.turns.stop(h.turns.find(ticket)!);
+        held.release({ kind: 'heard', turnId: 'note-1', generation: 1, transcript: 'hi' });
+        await ended(h, ticket);
+        await vi.waitFor(() => expect(h.notes.answerFailed).toHaveBeenCalledWith('note-1', 1));
+        expect(h.talk).not.toHaveBeenCalled();
+    });
+
+    it('keeps no sound after a stop while it was being made', async () => {
+        const h = harness();
+        const held = gate<Buffer | null>();
+        h.speak.mockImplementation(() => held.promise);
+        const ticket = h.ticket();
+        await h.turns.submit(ticket, read());
+        await vi.waitFor(() => expect(h.speak).toHaveBeenCalled());
+        h.turns.stop(h.turns.find(ticket)!);
+        held.release(MP3);
+        await ended(h, ticket);
+        expect(h.turns.find(ticket)!.sound).toBeUndefined();
+    });
+
+    // Asked before hearing, before the model, before the chat post and before the speech
+    it.each<[string, number, { heard: number; asked: number; posted: number; spoken: number }]>([
+        ['hearing', 0, { heard: 0, asked: 0, posted: 0, spoken: 0 }],
+        ['the model', 1, { heard: 1, asked: 0, posted: 0, spoken: 0 }],
+        ['the chat', 2, { heard: 1, asked: 1, posted: 0, spoken: 0 }],
+        ['the speech', 3, { heard: 1, asked: 1, posted: 1, spoken: 0 }],
+    ])('does nothing more when the device was disconnected before %s', async (_step, fine, did) => {
+        const h = harness();
+        for (let i = 0; i < fine; i++) h.live.mockResolvedValueOnce(true);
+        h.live.mockResolvedValue(false);
+        expect(await run(h)).toMatchObject({ state: 'failed', reason: 'unknown' });
+        expect(h.notes.spokenNote).toHaveBeenCalledTimes(did.heard);
+        expect(h.talk).toHaveBeenCalledTimes(did.asked);
+        expect(h.chat.deliverSpokenReply).toHaveBeenCalledTimes(did.posted);
+        expect(h.speak).toHaveBeenCalledTimes(did.spoken);
+    });
+
+    it('does nothing when Orbit cannot say the link is still there, and lets the turn be sent again', async () => {
+        const h = harness();
+        h.live.mockResolvedValueOnce(null);
+        expect(await run(h)).toMatchObject({ state: 'failed', reason: 'failed' });
+        expect(h.notes.spokenNote).not.toHaveBeenCalled();
+        expect(await run(h)).toMatchObject({ state: 'done' });
     });
 
     it('lets Orbit and itself let go once the board has the answer', async () => {
@@ -263,28 +339,29 @@ describe('a turn spoken on a linked device', () => {
     ])('ends a turn that is %s without asking the model', async (_name, heard, want) => {
         const h = harness({ heard });
         expect(await run(h)).toMatchObject({ state: 'failed', ...want });
-        expect(h.reply).not.toHaveBeenCalled();
+        expect(h.talk).not.toHaveBeenCalled();
     });
 
     it('fails a turn with no words in it, and gives the try back', async () => {
         const h = harness({ transcript: '   ' });
         expect(await run(h)).toMatchObject({ state: 'failed', reason: 'failed' });
         expect(h.notes.answerFailed).toHaveBeenCalledWith('note-1', 1);
-        expect(h.reply).not.toHaveBeenCalled();
+        expect(h.talk).not.toHaveBeenCalled();
     });
 
     it('puts the usual limit card in the chat when replies are used up', async () => {
         const replyLimit = { limit: 'universe-ai' as const, resetsAt: '2027-01-01T00:00:00Z', who: 'member' as const };
-        const h = harness({ reply: { text: '', media: [], replyLimit } });
+        const h = harness({ answer: { replyLimit } });
         expect(await run(h)).toMatchObject({ state: 'failed', reason: 'limit', resetsAt: replyLimit.resetsAt });
-        expect(h.chat.deliverSpokenReply).toHaveBeenCalledTimes(1);
+        expect(h.chat.deliverSpokenReply).toHaveBeenCalledExactlyOnceWith(BOT, ROOM, h.config, { text: '', replyLimit });
         expect(h.speak).not.toHaveBeenCalled();
     });
 
     it('lets a turn whose answer failed be sent again', async () => {
-        const h = harness({ reply: { text: '', media: [], failed: true } });
+        const h = harness();
+        h.talk.mockResolvedValueOnce({ failed: true });
         expect(await run(h)).toMatchObject({ state: 'failed', reason: 'failed' });
-        h.reply.mockResolvedValue({ text: 'Here.', media: [] });
+        expect(h.notes.answerFailed).toHaveBeenCalledWith('note-1', 1);
         expect(await run(h)).toMatchObject({ state: 'done' });
     });
 
@@ -335,6 +412,42 @@ describe('where the gateway hands over a spoken turn', () => {
             expect((await fetch(`${url}/stop`, { method: 'POST', headers: header })).status).toBe(404);
         }
         expect(h.notes.spokenNote).not.toHaveBeenCalled();
+    });
+
+    it('ends the work when the board says stop', async () => {
+        const h = harness();
+        let signal!: AbortSignal;
+        h.talk.mockImplementation(
+            (input) =>
+                new Promise<TalkAnswer>((resolve) => {
+                    signal = input.signal;
+                    input.signal.addEventListener('abort', () => resolve({ failed: true }));
+                })
+        );
+        const url = await listen(h);
+        const auth = { Authorization: `Bearer ${h.ticket()}` };
+        expect((await fetch(url, { method: 'POST', headers: auth, body: SOUND })).status).toBe(202);
+        await vi.waitFor(() => expect(h.talk).toHaveBeenCalled());
+        expect((await fetch(`${url}/stop`, { method: 'POST', headers: auth })).status).toBe(200);
+        expect(signal.aborted).toBe(true);
+        expect(await (await fetch(url, { headers: auth })).json()).toMatchObject({ state: 'failed', reason: 'unknown' });
+        expect(h.chat.deliverSpokenReply).not.toHaveBeenCalled();
+        expect(h.speak).not.toHaveBeenCalled();
+    });
+
+    it('gives up on a recording that does not arrive, and holds only what the ticket allows of one that does', async () => {
+        const slow = Object.assign(new PassThrough(), { headers: {} });
+        slow.write(Buffer.from('Ogg'));
+        await expect(readUpTo(slow as never, 100, 20)).rejects.toThrow('too slow');
+        const pieces = Object.assign(new PassThrough(), { headers: {} });
+        const read = readUpTo(pieces as never, 8);
+        for (const byte of 'OggSOggS') pieces.write(byte);
+        pieces.end();
+        expect((await read)!.toString()).toBe('OggSOggS');
+        const over = Object.assign(new PassThrough(), { headers: {} });
+        const refused = readUpTo(over as never, 4);
+        over.end(Buffer.from('OggSOggS'));
+        expect(await refused).toBeNull();
     });
 
     it('refuses more sound than the ticket allows', async () => {

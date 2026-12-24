@@ -2816,6 +2816,38 @@ export class AdminApiService {
         }
     }
 
+    /** Whether a device turn may still be worked on (POST /api/devices/turns/live). Null when Orbit can't be asked. */
+    async deviceTurnLive(turnId: string, timeoutMs: number): Promise<boolean | null> {
+        try {
+            const response = await axios.post(resolveAdminApiEndpoint(this.adminApiUrl, 'api/devices/turns/live'), { turnId }, { headers: this.voiceHeaders(), timeout: timeoutMs });
+            return (response.data as { live?: unknown } | null)?.live === true;
+        } catch {
+            return null;
+        }
+    }
+
+    /** The one time a device turn's answer may be made into sound. False also when Orbit can't be asked: then it is not made. */
+    async claimDeviceSpeech(turnId: string, timeoutMs: number): Promise<boolean> {
+        try {
+            const response = await axios.post(resolveAdminApiEndpoint(this.adminApiUrl, 'api/devices/turns/speak'), { turnId }, { headers: this.voiceHeaders(), timeout: timeoutMs });
+            return (response.data as { speak?: unknown } | null)?.speak === true;
+        } catch {
+            return false;
+        }
+    }
+
+    /** What a device turn's sound took, into Orbit's books. Safe to send again: Orbit counts a turn once. */
+    async recordDeviceSpeech(turnId: string, seconds: number, payer: 'universe-ai' | 'owner', timeoutMs: number): Promise<void> {
+        for (let attempt = 1; ; attempt++) {
+            try {
+                await axios.post(resolveAdminApiEndpoint(this.adminApiUrl, 'api/devices/turns/spoken'), { turnId, seconds, payer }, { headers: this.voiceHeaders(), timeout: timeoutMs });
+                return;
+            } catch (error) {
+                if (attempt >= 3) throw new Error(`Orbit did not take a spoken answer's count (${(axios.isAxiosError(error) && error.response?.status) || 'no answer'})`);
+            }
+        }
+    }
+
     /** What a voice bot speaks with now. Null when Orbit does not know the bot. */
     async getVoiceActive(botId: string, timeoutMs: number): Promise<VoiceActiveAnswer | null> {
         try {

@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { optionsFromEnv, startupProblem } from "../src/config.ts";
 import { readDeviceMessage } from "../src/messages.ts";
 import { DeviceGateway, type GatewayOptions } from "../src/server.ts";
-import { maxBytesFor } from "../src/turns.ts";
+import { maxBytesFor, maxFramesFor } from "../src/turns.ts";
 import { FakeBot } from "./fakeBot.ts";
 import { FakeOrbit } from "./fakeOrbit.ts";
 import { TestDevice } from "./testDevice.ts";
@@ -228,6 +228,17 @@ describe("a spoken turn", () => {
         await who.next("turn_go");
         who.send(Buffer.alloc(0));
         expect(await who.closed()).toBe(1008);
+    });
+
+    it("takes no recording sent a few bytes at a time", async () => {
+        const who = await linked();
+        const recording = Buffer.alloc(16 * 1024);
+        who.send(
+            turnMessage({ bytes: recording.byteLength, sha256: createHash("sha256").update(recording).digest("hex") })
+        );
+        await who.next("turn_go");
+        for (let i = 0; i <= maxFramesFor(recording.byteLength); i++) who.send(recording.subarray(i, i + 1));
+        expect((await who.next("turn_no")).reason).toBe("failed");
     });
 
     it("sends nothing more once stopped", async () => {

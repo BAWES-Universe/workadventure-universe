@@ -104,8 +104,12 @@ at a time per device.
 
 The device waits for `turn_go` before it sends sound, and `have` is how many bytes the gateway already holds: 0 for a
 new turn, more after a drop. `seconds` is the recording's length rounded up, and `bytes` may be at most 8,000 a second
-plus 16 KB. `reason` is one of `too-long`, `limit`, `busy`, `no-hearing`, `no-brick`, `unknown`, `failed`. `answer`
+plus 16 KB. A recording comes in at most one frame for each 64 bytes of it, and 32 more. `reason` is one of `too-long`, `limit`, `busy`, `no-hearing`, `no-brick`, `unknown`, `failed`. `answer`
 may come with no `sound` after it (no voice, or the voice replies are used up).
+
+A turn spoken on a device is talk only: it runs no App or computer, makes and changes nothing, and reads and adds
+nothing to the Brick's memory. So `made` and `needsOk` are not sent yet. A stop, or a device gone for a minute, ends
+the work at the bot server, and what had already been bought stays counted.
 
 Before a `turn_state`, an `answer` or a `sound`, Orbit is asked whether the turn is still live. A seat taken off, a
 Brick handed over, a link ended, or Orbit not answering: nothing is sent.

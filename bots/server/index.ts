@@ -357,7 +357,7 @@ async function setupMatrix(): Promise<void> {
     if (noteHearing) {
         preRouters.push(
             createDeviceTurnRoutes(
-                buildDeviceTurns({ admin: adminApiService, notes: noteHearing.spoken, replies: dmReplyService, chat: matrixBridge, approvals })
+                buildDeviceTurns({ admin: adminApiService, ai: aiService, notes: noteHearing.spoken, replies: dmReplyService, chat: matrixBridge })
             )
         );
     }

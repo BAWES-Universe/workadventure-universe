@@ -16,26 +16,38 @@ function ticketOf(req: Request): string | null {
     return ticket.startsWith('bdu_') && ticket.length <= 200 ? ticket : null;
 }
 
-/** The request's bytes, or null when there are more than `max`. */
-export function readUpTo(req: Request, max: number): Promise<Buffer | null> {
+/** A recording has this long to arrive: it holds one of the places for turns while it does. */
+export const READ_MS = 30_000;
+
+/**
+ * The request's bytes, or null when there are more than `max`. They go into one buffer of that size, so what a request takes
+ * of memory does not depend on how it is cut into pieces. Throws when they take too long.
+ */
+export function readUpTo(req: Request, max: number, withinMs = READ_MS): Promise<Buffer | null> {
     return new Promise((resolve, reject) => {
         if (Number(req.headers['content-length']) > max) {
             req.resume();
             resolve(null);
             return;
         }
-        const chunks: Buffer[] = [];
+        const held = Buffer.alloc(max);
         let size = 0;
-        req.on('data', (chunk: Buffer) => {
-            size += chunk.byteLength;
-            if (size > max) {
-                chunks.length = 0;
-                resolve(null);
-            } else chunks.push(chunk);
-        });
-        req.on('end', () => resolve(Buffer.concat(chunks)));
-        req.on('error', reject);
-        req.on('aborted', () => reject(new Error('aborted')));
+        const data = (chunk: Buffer) => {
+            if (size + chunk.byteLength > max) return finish(() => resolve(null));
+            size += chunk.copy(held, size);
+        };
+        const finish = (settle: () => void) => {
+            clearTimeout(timer);
+            req.off('data', data);
+            req.resume();
+            settle();
+        };
+        const timer = setTimeout(() => finish(() => reject(new Error('too slow'))), withinMs);
+        timer.unref?.();
+        req.on('data', data);
+        req.on('end', () => finish(() => resolve(held.subarray(0, size))));
+        req.on('error', (error) => finish(() => reject(error)));
+        req.on('aborted', () => finish(() => reject(new Error('aborted'))));
     });
 }
 

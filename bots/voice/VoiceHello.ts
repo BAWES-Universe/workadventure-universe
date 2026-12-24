@@ -165,7 +165,8 @@ export interface HelloPreviewRequest {
 export type HelloPreviewAnswer =
     | { ok: true; wav: Buffer; ms: number }
     | { ok: false; kind: 'provider'; status?: number; rejected: boolean }
-    | { ok: false; kind: 'busy' | 'down' | 'refused' };
+    /** `mayHaveSpoken`: the worker itself failed, so whether the provider had already made the sound is not known. */
+    | { ok: false; kind: 'busy' | 'down' | 'refused'; mayHaveSpoken?: true };
 
 export interface HelloPorts {
     /** A fresh view of the bot's voice, so a change made a moment ago is heard. */
@@ -328,14 +329,16 @@ export async function previewAtWorker(
     secret: string | undefined,
     request: HelloPreviewRequest,
     timeoutMs: number,
-    fetcher: typeof fetch = fetch
+    fetcher: typeof fetch = fetch,
+    /** Aborted: the worker sees the asker go away and closes its call to the provider. */
+    stop?: AbortSignal
 ): Promise<HelloPreviewAnswer> {
     try {
         const response = await fetcher(previewUrl, {
             method: 'POST',
             headers: { 'content-type': 'application/json', ...(secret ? { authorization: `Bearer ${secret}` } : {}) },
             body: JSON.stringify(request),
-            signal: AbortSignal.timeout(timeoutMs),
+            signal: stop ? AbortSignal.any([stop, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs),
         });
         if (response.ok) {
             const wav = Buffer.from(await response.arrayBuffer());
@@ -349,7 +352,7 @@ export async function previewAtWorker(
             return { ok: false, kind: 'provider', ...(status !== undefined ? { status } : {}), rejected: body.rejected === true };
         }
         // 400 (a request the worker doesn't take, an adapter it doesn't have), 401 (the secret), 5xx
-        return { ok: false, kind: 'refused' };
+        return { ok: false, kind: 'refused', ...(response.status >= 500 ? { mayHaveSpoken: true as const } : {}) };
     } catch {
         return { ok: false, kind: 'down' };
     }

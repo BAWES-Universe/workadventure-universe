@@ -22,7 +22,7 @@ export const SYSTEM_NOTE_TURN = '\n\nTHIS TURN: the newest message is a line fro
 
 /** Added to a turn's instructions when the person spoke it into their linked device: the answer is heard first, from its first sentences. */
 export const SPOKEN_TURN =
-    '\n\nTHIS TURN: they spoke to you through their linked device, so what you read is a transcript of their voice and may have small mistakes. Your answer is read aloud to them. Start with the answer itself in one or two short sentences, in the language they spoke, with no formatting, links or lists in those sentences. Anything longer can follow after them and they read it in this chat. Something said aloud is never an OK for a thing that needs one: they tap that in this chat.';
+    '\n\nTHIS TURN: they spoke to you through their linked device, so what you read is a transcript of their voice and may have small mistakes. Your answer is read aloud to them. Start with the answer itself in one or two short sentences, in the language they spoke, with no formatting, links or lists in those sentences. Anything longer can follow after them and they read it in their chat with you. Something said aloud is never an OK for a thing that needs one.';
 
 /** How a Brick works: the same for every Brick, with or without a room. */
 export const BRICK_WORK_RULES = `\n\n**HOW YOU WORK (you are this person's own Brick):**

@@ -1,0 +1,81 @@
+/** The one model call a turn spoken on a linked device makes: words in, words out. The provider and Orbit are stand-ins. */
+import { describe, expect, it, vi } from 'vitest';
+import { AIService } from '../ai/AIService';
+import type { AIProviderConfig, AIStreamChunk } from '../ai/types';
+
+const CONFIG = { providerId: 'key-1', model: 'm' } as AIProviderConfig;
+
+function harness(over: { source?: 'provider' | 'own-key'; resting?: string; allowance?: unknown; chunks?: AIStreamChunk[] } = {}) {
+    const asked: unknown[][] = [];
+    const stream = vi.fn(async function* (...args: unknown[]) {
+        asked.push(args);
+        yield* over.chunks ?? [{ content: 'It is ', done: false }, { content: 'noon.', done: true, metadata: { tokensUsed: 12, promptTokens: 9, completionTokens: 3 } }];
+    });
+    const admin = {
+        checkReplyAllowance: vi.fn(async () => over.allowance ?? { allowed: true }),
+        reportAiHealth: vi.fn(async (_botId: string, _report: unknown) => undefined),
+    };
+    const trackUsage = vi.fn(async (..._args: unknown[]) => undefined);
+    const service = Object.create(AIService.prototype) as AIService;
+    Object.assign(service, {
+        providerRegistry: { generateStream: stream },
+        adminApiService: admin,
+        trackUsage,
+        brickAsk: () => undefined,
+        resolveProvider: async () => (over.resting ? { resting: true, line: over.resting } : { resting: false, config: CONFIG, source: over.source ?? 'provider' }),
+    });
+    const stop = new AbortController();
+    const talk = () => service.talkOnly({ botId: 'b', providerId: 'p', instructions: 'Be brief.', words: 'what time is it', userId: 'u', signal: stop.signal });
+    return { talk, stop, asked, stream, admin, trackUsage };
+}
+
+describe('talk alone', () => {
+    it('gives the model the instructions and the words, and no tool', async () => {
+        const h = harness();
+        expect(await h.talk()).toEqual({ text: 'It is noon.' });
+        const [providerId, instructions, words, config, tools, , images] = h.asked[0];
+        expect([providerId, instructions, words, config]).toEqual(['p', 'Be brief.', 'what time is it', CONFIG]);
+        expect(tools).toBeUndefined();
+        expect(images).toBeUndefined();
+        expect(h.trackUsage).toHaveBeenCalledTimes(1);
+        expect(h.admin.reportAiHealth).not.toHaveBeenCalled();
+    });
+
+    it('asks no model when replies are used up, or the Brick is resting', async () => {
+        const used = harness({ allowance: { limit: 'universe-ai', resetsAt: '2027-01-01T00:00:00Z', who: 'member' } });
+        expect(await used.talk()).toEqual({ replyLimit: { limit: 'universe-ai', resetsAt: '2027-01-01T00:00:00Z', who: 'member' } });
+        const resting = harness({ resting: 'I am resting.' });
+        expect(await resting.talk()).toEqual({ text: 'I am resting.' });
+        expect(used.stream).not.toHaveBeenCalled();
+        expect(resting.stream).not.toHaveBeenCalled();
+    });
+
+    it('asks no model after a stop', async () => {
+        const h = harness();
+        h.stop.abort();
+        expect(await h.talk()).toEqual({ failed: true });
+        expect(h.stream).not.toHaveBeenCalled();
+        expect(h.trackUsage).not.toHaveBeenCalled();
+    });
+
+    it('still counts a reply a stop cut into, at a cost that is not known', async () => {
+        const h = harness();
+        h.stream.mockImplementation(async function* () {
+            yield { content: 'It is ', done: false };
+            h.stop.abort();
+            yield { content: 'noon.', done: true };
+        });
+        expect(await h.talk()).toEqual({ failed: true });
+        expect(h.trackUsage).toHaveBeenCalledTimes(1);
+        expect(h.trackUsage.mock.calls[0][3]).toMatchObject({ basis: 'unknown', micros: null });
+    });
+
+    it("tells Orbit how the person's own key did", async () => {
+        const fine = harness({ source: 'own-key' });
+        await fine.talk();
+        expect(fine.admin.reportAiHealth).toHaveBeenCalledExactlyOnceWith('b', { ok: true, providerId: 'key-1' });
+        const refused = harness({ source: 'own-key', chunks: [{ content: '', done: true, metadata: { error: true, errorStatus: 401 } as never }] });
+        expect(await refused.talk()).toEqual({ failed: true });
+        expect(refused.admin.reportAiHealth).toHaveBeenCalledExactlyOnceWith('b', { ok: false, rejected: true, status: 401, providerId: 'key-1' });
+    });
+});

@@ -1,7 +1,8 @@
 /**
  * The sound of a spoken answer (device link contract v2.2, part 8): the Brick's own voice when it has one turned on, else
- * Universe AI's default voice, made once by the voice worker and turned into MP3. On Universe AI it is one of the person's voice
- * replies, counted before it is spoken and given back when no sound came; on a lent key it is that key's characters and no
+ * Universe AI's default voice, made by the voice worker and turned into MP3. It is made at most once for a turn, which Orbit
+ * holds to, and what it took goes into Orbit's books. On Universe AI it is one of the person's voice replies, counted before it
+ * is spoken and given back only when the provider certainly made nothing; on a lent key it is that key's characters and no
  * allowance is touched. Whatever goes wrong, the answer is the caption alone: nothing here throws, and nothing of a key or of
  * the words is logged.
  */
@@ -27,6 +28,16 @@ export interface SpeakInput {
     turnId: string;
     text: string;
     defaultVoice: DefaultVoice | null;
+    /** A stop: nothing more is asked of the provider. */
+    signal?: AbortSignal;
+}
+
+/** Orbit's side of one turn's sound. */
+export interface SpeechBooks {
+    /** True once for a turn: its answer may be made into sound now. False after that, or when Orbit can't be asked. */
+    claim(turnId: string): Promise<boolean>;
+    /** The seconds it took, whoever's key made it. */
+    spoken(turnId: string, seconds: number, payer: 'universe-ai' | 'owner'): Promise<void>;
 }
 
 export interface SpokenVoicePorts {
@@ -34,7 +45,8 @@ export interface SpokenVoicePorts {
     voice(botId: string): VoiceSettings;
     orbit: Pick<VoiceOrbit, 'getVoiceCredentials' | 'getVoiceLimits'>;
     allowance: Pick<AllowanceOrbit, 'checkVoiceAllowance' | 'releaseVoiceReply'>;
-    preview(request: HelloPreviewRequest, timeoutMs: number): Promise<HelloPreviewAnswer>;
+    books: SpeechBooks;
+    preview(request: HelloPreviewRequest, timeoutMs: number, signal?: AbortSignal): Promise<HelloPreviewAnswer>;
     toMp3(wav: Buffer): Promise<Buffer | null>;
     log?(message: string): void;
 }
@@ -121,6 +133,7 @@ export class SpokenVoice {
         const maxSeconds = chosen.maxSeconds ?? limits?.replySeconds ?? UNKNOWN_REPLY_SECONDS;
         const text = cutAtWord(input.text, maxChars);
 
+        if (input.signal?.aborted || !(await this.ports.books.claim(input.turnId))) return null;
         if (!chosen.owner) {
             const answer = await this.ports.allowance.checkVoiceAllowance(input.botId, { userId: input.userId, isGuest: false, turnId: input.turnId });
             // Used up, or Orbit can't be asked: nothing is said
@@ -129,31 +142,47 @@ export class SpokenVoice {
         const giveBack = async () => {
             if (!chosen.owner) await this.ports.allowance.releaseVoiceReply(input.botId, { turnId: input.turnId });
         };
-
-        let sound: Buffer | null = null;
-        try {
-            const heard = await this.ports.preview(
-                {
-                    speech: chosen.speech,
-                    text,
-                    // A voice set to one language says it in that one; any other follows the answer's
-                    lang: chosen.speech.language ?? detectLanguage(text),
-                    expression: chosen.expression,
-                    maxSeconds,
-                },
-                HELLO_SPEAK_TIMEOUT_MS
-            );
-            if ('kind' in heard) {
-                if (chosen.owner && heard.kind === 'provider') settings.report(chosen.providerId, 'speech', { ok: false, ...(heard.status !== undefined ? { status: heard.status } : {}), ...(heard.rejected ? { rejected: true } : {}) });
-                this.log(`no sound for an answer (${heard.kind})`);
-            } else {
-                if (chosen.owner) settings.report(chosen.providerId, 'speech', { ok: true });
-                sound = await this.ports.toMp3((heard as { wav: Buffer }).wav);
-            }
-        } finally {
-            if (!sound) await giveBack();
+        const count = (seconds: number) =>
+            this.ports.books.spoken(input.turnId, seconds, chosen.owner ? 'owner' : 'universe-ai').catch(() => this.log('could not count a spoken answer'));
+        if (input.signal?.aborted) {
+            await giveBack();
+            return null;
         }
-        return sound;
+
+        const heard = await this.ports.preview(
+            {
+                speech: chosen.speech,
+                text,
+                // A voice set to one language says it in that one; any other follows the answer's
+                lang: chosen.speech.language ?? detectLanguage(text),
+                expression: chosen.expression,
+                maxSeconds,
+            },
+            HELLO_SPEAK_TIMEOUT_MS,
+            input.signal
+        );
+        if ('kind' in heard) {
+            if (input.signal?.aborted) {
+                // Stopped while the provider was at it: what it made is not known, so it counts as the longest it may have been
+                await count(maxSeconds);
+                return null;
+            }
+            if (chosen.owner && heard.kind === 'provider') settings.report(chosen.providerId, 'speech', { ok: false, ...(heard.status !== undefined ? { status: heard.status } : {}), ...(heard.rejected ? { rejected: true } : {}) });
+            this.log(`no sound for an answer (${heard.kind})`);
+            // Certainly nothing made: the worker did not take the request, or the provider turned it down
+            const nothingMade =
+                heard.kind === 'provider'
+                    ? heard.rejected || (heard.status !== undefined && heard.status >= 400 && heard.status < 500)
+                    : heard.kind !== 'down' && !('mayHaveSpoken' in heard && heard.mayHaveSpoken);
+            if (nothingMade) await giveBack();
+            else await count(maxSeconds);
+            return null;
+        }
+        const made = heard as { wav: Buffer; ms: number };
+        if (chosen.owner) settings.report(chosen.providerId, 'speech', { ok: true });
+        // Counted before it is turned into MP3: the provider made it whether or not that works
+        await count(made.ms > 0 ? Math.min(Math.ceil(made.ms / 1000), maxSeconds) : maxSeconds);
+        return this.ports.toMp3(made.wav);
     }
 }
 

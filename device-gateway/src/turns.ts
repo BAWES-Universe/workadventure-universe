@@ -49,6 +49,9 @@ const CAPTION_MAX = 200;
 const REASONS = new Set(["too-long", "limit", "busy", "no-hearing", "no-brick", "unknown", "failed"]);
 const MADE = new Set(["page", "picture", "file", "brick"]);
 
+/** The most frames a recording may come in: far smaller ones than a board sends, and not a byte at a time. */
+export const maxFramesFor = (bytes: number): number => Math.ceil(bytes / 64) + 32;
+
 /** As the bot server counts it: 64 kbit/s, far above what the board records at, and the file's own headers. */
 export const maxBytesFor = (seconds: number): number => seconds * 8000 + 16 * 1024;
 
@@ -78,6 +81,7 @@ interface Turn {
     /** Made once, at the size the turn said: however small the frames, it holds no more than that. */
     recording: Buffer;
     held: number;
+    frames: number;
     state: "receiving" | "sent" | "answered" | "over";
     ticket: string;
     ticketAt: number;
@@ -148,6 +152,7 @@ export class Turns {
             bytes: message.bytes,
             recording: Buffer.alloc(message.bytes),
             held: 0,
+            frames: 0,
             state: "receiving",
             ticket: asked.ticket,
             ticketAt: Date.now(),
@@ -169,7 +174,7 @@ export class Turns {
         // Frames still on their way when the turn was turned down are let fall
         if (!turn) return this.starts.has(port.publicKey());
         if (turn.port !== port || turn.state !== "receiving" || chunk.byteLength === 0) return false;
-        if (turn.held + chunk.byteLength > turn.bytes) {
+        if (turn.held + chunk.byteLength > turn.bytes || ++turn.frames > maxFramesFor(turn.bytes)) {
             this.no(port, turn.name, "failed");
             this.end(turn);
             return true;
