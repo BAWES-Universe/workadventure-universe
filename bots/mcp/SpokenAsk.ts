@@ -14,6 +14,7 @@ import { plainWords } from '../ai/ComputerTryAgain';
 import { hideSecrets } from '../server/hideSecretsInChat';
 import { spokenVersion } from '../voice/SpokenText';
 import type { AskLine } from './ApprovalCard';
+import { priceOf, spendKind } from './SaidBack';
 
 /* -------------------------------------- the question -------------------------------------- */
 
@@ -28,6 +29,10 @@ export interface QuestionFacts {
     actsAs?: string;
     lines: AskLine[];
     notReviewed: boolean;
+    /** What the call runs with: the price of a spend is read from these, never from the card's words. */
+    args?: unknown;
+    /** A line of the card already says what is known of the price (an Instant App's: not known before it runs). */
+    priceSaid?: boolean;
 }
 
 export const isArabic = (words: string): boolean => /[\u0600-\u06ff]/.test(words);
@@ -35,10 +40,14 @@ export const isArabic = (words: string): boolean => /[\u0600-\u06ff]/.test(words
 /** What is said when who, what or price can't be said from the card. Nothing is armed: only a tap goes ahead. */
 export const cannotSayLine = (arabic: boolean): string => (arabic ? 'أحتاج موافقتك. راجع البطاقة واضغط.' : 'I need your OK for this. Check the card and tap.');
 
+/** What is said when their spoken yes could not be recorded: nothing runs from it. */
+export const notRecordedLine = (arabic: boolean): string =>
+    arabic ? 'ما قدرت أسجل موافقتك، فما سويت شيء. اضغط البطاقة بعد لحظة.' : "I couldn't record your yes, so nothing was done. Tap the card in a moment.";
+
 const SENDS = ['send', 'sends', 'reply', 'forward', 'publish', 'share', 'invite', 'post', 'message'];
-const PAYS = ['buy', 'pay', 'payment', 'payout', 'purchase', 'order', 'checkout', 'book', 'subscribe', 'charge', 'transfer', 'donate'];
 const WHO_LABEL = /\b(to|recipients?|attendees?|channel|e-?mails?|phone|users?|chat|contact)\b/i;
-const PRICE_LABEL = /\b(price|amount|total|cost)\b/i;
+/** Who is paid, when no App names it. */
+const PAID_LABEL = /\b(merchant|payee|vendor|seller|store|shop|customer|beneficiary)\b/i;
 const ARABIC_LABELS: Readonly<Record<string, string>> = {
     to: 'إلى',
     recipient: 'إلى',
@@ -72,7 +81,8 @@ const UNSAYABLE = /https?:\/\/|www\.|[{}[\]…]|(?=[A-Za-z0-9_-]*\d)[A-Za-z0-9_-
 
 /**
  * The question for a card, or null when it can't be said from the card's own facts: a tool nobody reviewed, a line too long or
- * not sayable, an id, a send with no one named, a payment with no price, or words the voice would not say exactly as written.
+ * not sayable, an id, a send with no one named, a payment whose call holds no one price with its currency or says neither who is
+ * paid nor through which App, or words the voice would not say exactly as written. A spend whose price nobody knows says so.
  */
 export function composeQuestion(facts: QuestionFacts, arabic: boolean): string | null {
     if (facts.notReviewed || facts.lines.length > MAX_LINES) return null;
@@ -84,15 +94,19 @@ export function composeQuestion(facts: QuestionFacts, arabic: boolean): string |
     }
     const words = `${facts.toolName} ${facts.title}`.toLowerCase().split(/[^a-z]+/);
     if (words.some((word) => SENDS.includes(word)) && !lines.some((line) => WHO_LABEL.test(line.label))) return null;
-    if (words.some((word) => PAYS.includes(word)) && !lines.some((line) => PRICE_LABEL.test(line.label))) return null;
     const title = oneLine(facts.title);
     if (!title || UNSAYABLE.test(title)) return null;
     const app = oneLine(facts.actsAs ?? '');
+    const spend = facts.priceSaid ? null : spendKind(facts.toolName, facts.title);
+    const price = spend ? priceOf(facts.toolName, facts.args) : null;
+    if (spend === 'money' && (!price || (!app && !lines.some((line) => WHO_LABEL.test(line.label) || PAID_LABEL.test(line.label))))) return null;
     const details = lines.map((line) => {
         const label = arabic ? (ARABIC_LABELS[line.label.toLowerCase()] ?? line.label) : line.label;
         const text = line.text.replace(/[.!؟?]+$/, '');
         return label ? `${label}: ${text}.` : `${text}.`;
     });
+    if (spend && !price) details.push(arabic ? 'السعر غير معروف.' : "The price isn't known.");
+    else if (price && !lines.some((line) => line.text === price)) details.push(arabic ? `السعر: ${price}.` : `Price: ${price}.`);
     const question = arabic
         ? [`سأنفّذ هذا: ${title}${app ? ` في ${app}` : ''}.`, ...details, 'هل أتابع؟'].join(' ')
         : [`I'll do this: ${title}${app ? ` in ${app}` : ''}.`, ...details, 'Shall I go ahead?'].join(' ');
@@ -128,35 +142,126 @@ const REFUSING_OR_CHANGING = new RegExp(
 
 export const refusesOrChanges = (words: string): boolean => REFUSING_OR_CHANGING.test(plainWords(words));
 
-const YES = ['yes', 'yeah', 'yep', 'yup', 'sure', 'ok', 'okay', 'go ahead', 'do it', 'please do', 'go for it', 'confirm', 'confirmed', 'approved', 'absolutely', 'نعم', 'ايه', 'اي', 'ايوه', 'ايوا', 'ايوة', 'يب', 'اوكي', 'اوك', 'تمام', 'يلا', 'موافق', 'موافقه', 'موافقة', 'اكيد', 'طيب', 'زين', 'ماشي', 'سوها', 'سويها', 'سوه'];
+const YES = ['yes', 'yeah', 'yep', 'yup', 'sure', 'ok', 'okay', 'go ahead', 'do it', 'please do', 'please do it', 'go for it', 'of course', 'yes i do', 'yes do that', 'confirm', 'confirmed', 'approved', 'absolutely', 'نعم', 'ايه', 'اي', 'ايوه', 'ايوا', 'ايوة', 'يب', 'اوكي', 'اوك', 'تمام', 'يلا', 'موافق', 'موافقه', 'موافقة', 'اكيد', 'طيب', 'زين', 'ماشي', 'سوها', 'سويها', 'سوه'];
 /** A yes only to a question about sending something. */
 const YES_SEND = ['send it', 'ارسلها', 'ارسله', 'ارسل'];
 /** Words that may stand beside a yes and change nothing. Alone they are not one. */
 const POLITE = ['please', 'thanks', 'thank you', 'now', 'sir', 'لو سمحت', 'من فضلك', 'شكرا', 'الحين'];
 const MAX_YES_WORDS = 6;
+/** Whole ways of saying yes that hold a word of refusing. Nothing shorter of them is taken from them. */
+const YES_WHOLE = [
+    ...['yes', 'yeah', 'ok', 'okay', 'sure'].flatMap((yes) => [`${yes} no problem`, `${yes} why not`]),
+    'اي خلاص',
+    'ايه خلاص',
+];
+
+/** The verb of a question, which a yes may repeat ("yes, cancel it"). Alone it is not a yes, and "cancel it" alone stays a no. */
+export type AskVerb = 'cancel' | 'stop' | 'forget' | 'delete' | 'remove' | 'send' | 'pay' | 'buy' | 'order' | 'book' | 'post' | 'publish' | 'start' | 'run';
+
+const VERB_PHRASES: Readonly<Record<AskVerb, readonly string[]>> = {
+    cancel: ['cancel', 'cancel it', 'cancel that', 'cancel them', 'الغ', 'الغي', 'الغه', 'الغها', 'الغيه', 'الغيها', 'الغهم'],
+    stop: ['stop', 'stop it', 'stop that', 'stop them', 'stop all', 'stop everything', 'وقف', 'وقفه', 'وقفها', 'وقفهم', 'اوقف', 'اوقفه', 'اوقفها'],
+    forget: ['forget it', 'forget that', 'forget them', 'انسي', 'انسه', 'انسها', 'انساه', 'انساها'],
+    delete: ['delete', 'delete it', 'delete that', 'delete them', 'احذف', 'احذفه', 'احذفها', 'امسح', 'امسحه', 'امسحها'],
+    remove: ['remove it', 'remove that', 'remove them', 'شيل', 'شيله', 'شيلها'],
+    send: ['send it', 'send that', 'send them', 'ارسل', 'ارسله', 'ارسلها'],
+    pay: ['pay', 'pay it', 'pay for it', 'transfer it', 'ادفع', 'ادفعه', 'ادفعها', 'حول', 'حوله', 'حولها'],
+    buy: ['buy it', 'buy that', 'اشتري', 'اشتره', 'اشترها', 'اشتريه', 'اشتريها'],
+    order: ['order it', 'order that', 'اطلب', 'اطلبه', 'اطلبها'],
+    book: ['book it', 'book that', 'احجز', 'احجزه', 'احجزها'],
+    post: ['post it', 'post that', 'انشر', 'انشره', 'انشرها'],
+    publish: ['publish it', 'publish that', 'انشره', 'انشرها'],
+    start: ['start it', 'start that', 'ابدا', 'شغل', 'شغله', 'شغلها'],
+    run: ['run it', 'run that', 'شغله', 'شغلها'],
+};
+const PAYING: readonly AskVerb[] = ['pay', 'buy', 'order', 'book'];
+/** Money paid across is also "sent". */
+const PAYING_ACROSS: readonly AskVerb[] = [...PAYING, 'send'];
+/** The verbs a question carries, by the words of the action it names. */
+const VERBS_OF: Readonly<Record<string, readonly AskVerb[]>> = {
+    cancel: ['cancel'],
+    stop: ['stop'],
+    forget: ['forget', 'delete'],
+    delete: ['delete', 'remove'],
+    trash: ['delete', 'remove'],
+    erase: ['delete', 'remove'],
+    purge: ['delete', 'remove'],
+    clear: ['delete', 'remove'],
+    wipe: ['delete', 'remove'],
+    remove: ['remove', 'delete'],
+    send: ['send', 'post'],
+    reply: ['send', 'post'],
+    forward: ['send'],
+    share: ['send'],
+    invite: ['send'],
+    post: ['post', 'publish', 'send'],
+    tweet: ['post', 'publish', 'send'],
+    comment: ['post', 'send'],
+    publish: ['publish', 'post'],
+    pay: PAYING_ACROSS,
+    payment: PAYING_ACROSS,
+    buy: PAYING,
+    purchase: PAYING,
+    order: PAYING,
+    checkout: PAYING,
+    book: PAYING,
+    subscribe: PAYING,
+    donate: PAYING_ACROSS,
+    transfer: PAYING_ACROSS,
+    reserve: PAYING,
+    start: ['start', 'run'],
+    run: ['run', 'start'],
+};
+
+export function askVerbs(...named: string[]): AskVerb[] {
+    const words = named.join(' ').toLowerCase().split(/[^a-z]+/);
+    return [...new Set(words.flatMap((word) => (Object.prototype.hasOwnProperty.call(VERBS_OF, word) ? VERBS_OF[word] : [])))];
+}
+
+/** Every word of the line is part of a plain yes: a yes, then perhaps the question's own verb, with polite words beside them. */
+function wholeYes(words: string, sends: boolean, verbs: readonly AskVerb[]): boolean {
+    const said = plainWords(words).trim().split(' ').filter(Boolean);
+    if (said.length === 0 || said.length > MAX_YES_WORDS) return false;
+    const phrases = (list: readonly string[], kind: 'yes' | 'verb' | 'polite') => list.map((phrase) => ({ kind, words: plainWords(phrase).trim().split(' ') }));
+    const known = [
+        ...phrases([...YES_WHOLE, ...YES, ...(sends ? YES_SEND : [])], 'yes'),
+        ...phrases(verbs.flatMap((verb) => VERB_PHRASES[verb]), 'verb'),
+        ...phrases(POLITE, 'polite'),
+    ].sort((a, b) => b.words.length - a.words.length);
+    let agreed = false;
+    for (let at = 0; at < said.length; ) {
+        // A verb counts only after a yes
+        const found = known.find((one) => (one.kind !== 'verb' || agreed) && one.words.every((word, i) => said[at + i] === word));
+        if (!found) return false;
+        if (found.kind === 'yes') agreed = true;
+        at += found.words.length;
+    }
+    return agreed;
+}
 
 /**
  * What a line said out loud answers: only a whole plain yes is a yes (every word of it, English, Arabic or both), words of
- * refusing or changing are a no, and everything else, a question included, is neither.
+ * refusing or changing are a no, and everything else, a question included, is neither. `verbs`: the question's own, which a yes
+ * may repeat.
  */
-export function parseSpokenAnswer(words: string, sends = false): SpokenAnswer {
-    if (refusesOrChanges(words)) return 'no';
-    if (/[?؟]/.test(words)) return 'unclear';
-    const said = plainWords(words).trim().split(' ').filter(Boolean);
-    if (said.length === 0 || said.length > MAX_YES_WORDS) return 'unclear';
-    const phrases = (list: readonly string[]) => list.map((phrase) => plainWords(phrase).trim().split(' '));
-    const yes = phrases(sends ? [...YES, ...YES_SEND] : YES);
-    const polite = phrases(POLITE);
-    let agreed = false;
-    for (let at = 0; at < said.length; ) {
-        const fits = (phrase: string[]) => phrase.every((word, i) => said[at + i] === word);
-        const found = yes.find(fits);
-        const filler = found ?? polite.find(fits);
-        if (!filler) return 'unclear';
-        if (found) agreed = true;
-        at += filler.length;
-    }
-    return agreed ? 'yes' : 'unclear';
+export function parseSpokenAnswer(words: string, sends = false, verbs: readonly AskVerb[] = ['book', 'pay', 'post']): SpokenAnswer {
+    const yes = wholeYes(words, sends, verbs);
+    if (yes && !/[?؟]/.test(words)) return 'yes';
+    return !yes && refusesOrChanges(words) ? 'no' : 'unclear';
+}
+
+/** Whether a line said out loud ends what waits: it refuses or changes something, and is no yes to the question standing. */
+export function closesAsk(words: string, ask: Pick<SpokenAskOf, 'sends' | 'verbs'> | undefined): boolean {
+    return refusesOrChanges(words) && !(ask && parseSpokenAnswer(words, ask.sends, ask.verbs ?? []) === 'yes');
+}
+
+/**
+ * The same for words that came through only in part. "Yes, no …" may still become "yes, no problem", so the start of a whole yes
+ * is not read as a no.
+ */
+export function refusesSoFar(words: string, ask: Pick<SpokenAskOf, 'sends' | 'verbs'> | undefined): boolean {
+    const said = plainWords(words).trim();
+    return closesAsk(words, ask) && !YES_WHOLE.some((whole) => plainWords(whole).trim().startsWith(said));
 }
 
 /* ----------------------------------------- the asks ----------------------------------------- */
@@ -181,6 +286,8 @@ export interface SpokenAskOf {
     question: string;
     /** The question is about sending something, so "send it" answers it. */
     sends: boolean;
+    /** The question's own verbs: a yes may repeat one ("yes, cancel it"). */
+    verbs?: AskVerb[];
     /** The question was asked in Arabic, and so is the line that says to tap. */
     arabic?: boolean;
     /** Set for a question about the computer (no card of Orbit's). */
@@ -264,7 +371,7 @@ export class SpokenAsks {
     answer(key: string, words: string, heard: Heard, waitMs: number): SpokenVerdict {
         const ask = this.asks.get(key);
         if (!ask) return { kind: 'none' };
-        const answer = parseSpokenAnswer(words, ask.sends);
+        const answer = parseSpokenAnswer(words, ask.sends, ask.verbs ?? []);
         if (answer === 'no') {
             this.asks.delete(key);
             return { kind: 'no' };

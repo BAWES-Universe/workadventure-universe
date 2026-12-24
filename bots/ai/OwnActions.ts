@@ -17,6 +17,7 @@ import { cardWords, type AskLine } from '../mcp/ApprovalCard';
 import type { OwnArgs, OwnKind } from '../mcp/OwnActionCard';
 import { composeQuestion } from '../mcp/SpokenAsk';
 import { hideSecrets } from '../server/hideSecretsInChat';
+import { createHash } from 'node:crypto';
 import type { InstantRunResult } from './InstantTools';
 import type { InstantToolInfo } from '../server/AdminApiService';
 
@@ -37,7 +38,8 @@ export interface OwnDeps {
     control(tool: string, args: Record<string, unknown>, callId: string): Promise<Record<string, unknown>>;
 }
 
-export type Prepared = { hold: Omit<OwnArgs, 'playerId'> } | { result: Record<string, unknown> };
+/** `unsaved`: the card's lines and question while it waits, where they must not be saved with it (ProposeInput.unsaved). */
+export type Prepared = { hold: Omit<OwnArgs, 'playerId'>; unsaved?: { lines: AskLine[]; say: OwnArgs['say'] } } | { result: Record<string, unknown> };
 
 const JOB_TOOLS: readonly string[] = [TELL_JOB_TOOL, RESUME_JOB_TOOL, JOB_FIRST_TOOL];
 
@@ -65,6 +67,23 @@ function yours(item: MemoryItem): { en: string; ar: string } {
 
 const thingsOf = (memory: OwnDeps['memory'], ids: readonly string[]) => (memory ? memoryItemsOf(memory).filter((item) => ids.includes(item.id)) : []);
 
+/** What the things say, to tell at the yes whether they are still what was asked about. Only this hash is saved, never the words. */
+const hashOf = (things: readonly MemoryItem[]) => createHash('sha256').update(JSON.stringify(things.map((item) => [item.id, yours(item).en]))).digest('hex');
+
+/** What is kept but never put on a card or said aloud: a password, a code, a card or account or document number. */
+const SECRET_WORDS = /passw|pass ?code|\bpin\b|\bcvv\b|\bcvc\b|secret|token|api ?key|private key|\bcard\b|credit|\biban\b|account|passport|civil ?id|national ?id|\bssn\b|رمز|السر|سري|بطاقة|بطاقه|حساب|جواز|المدني/i;
+
+/** A remembered thing as it is shown and said: a secret by its label alone ("your bank password"). */
+function shown(item: MemoryItem): { en: string; ar: string } {
+    const words = yours(item);
+    if (item.kind === 'name' || item.kind === 'birthday') return words;
+    const label = item.label?.replace(/_/g, ' ').trim() ?? '';
+    const secret = hideSecrets(words.en) !== words.en || SECRET_WORDS.test(`${label} ${item.value}`) || /\d[\d\s-]{6,}\d/.test(item.value);
+    if (!secret) return words;
+    const named = label && !label.toLowerCase().includes(item.value.toLowerCase()) && hideSecrets(label) === label ? label : '';
+    return named ? { en: `your ${named}`, ar: `«${named}»` } : { en: 'something private you told me', ar: 'معلومة خاصة قلتها لي' };
+}
+
 const ITEM_KINDS: Record<string, { en: string; ar: string }> = {
     reminder: { en: 'reminder', ar: 'التذكير' },
     schedule: { en: 'briefing', ar: 'الموجز' },
@@ -88,12 +107,19 @@ export async function prepareOwnAction(tool: string, args: Record<string, unknow
         });
         if (!ids) return { result };
         const things = thingsOf(deps.memory, ids);
-        const named = things.map(yours);
-        return held(
-            'forget', tool, { ids, what: named.map((one) => one.en) }, 'Forget for good', named.map((one) => line(undefined, one.en)), 'Forget',
-            `I'll forget this for good: ${named.map((one) => one.en).join('; ')}. Shall I go ahead?`,
-            `سأنسى هذا نهائيًا: ${named.map((one) => one.ar).join('؛ ')}. هل أتابع؟`
-        );
+        const named = things.map(shown);
+        const count = named.length === 1 ? '1 thing I remember about you' : `${named.length} things I remember about you`;
+        return {
+            // Saved with Orbit: which things and a hash of them, never what they say
+            hold: { kind: 'forget', tool, input: { ids, hash: hashOf(things) }, title: 'Forget for good', lines: [{ text: count }], approve: 'Forget', say: { en: null, ar: null } },
+            unsaved: {
+                lines: named.map((one) => line(undefined, one.en)),
+                say: {
+                    en: `I'll forget this for good: ${named.map((one) => one.en).join('; ')}. Shall I go ahead?`,
+                    ar: `سأنسى هذا نهائيًا: ${named.map((one) => one.ar).join('؛ ')}. هل أتابع؟`,
+                },
+            },
+        };
     }
 
     if (tool === PAYMENT_TOOL) {
@@ -177,8 +203,7 @@ export async function runOwnAction(own: OwnArgs, deps: OwnDeps, callId: string):
     switch (own.kind) {
         case 'forget': {
             const ids = Array.isArray(input.ids) ? input.ids.filter((id): id is string => typeof id === 'string') : [];
-            const now = thingsOf(deps.memory, ids).map((item) => yours(item).en);
-            if (!deps.memory || JSON.stringify(now) !== JSON.stringify(input.what)) return nothing('What I remember changed since I asked, so I forgot nothing.');
+            if (!deps.memory || hashOf(thingsOf(deps.memory, ids)) !== input.hash) return nothing('What I remember changed since I asked, so I forgot nothing.');
             const result = await runMemoryTool(FORGET_MEMORY_TOOL, { ids }, { memory: deps.memory, forget: deps.forget });
             // What went is not said again, nor written under the card
             const { forgotten, ...rest } = result;

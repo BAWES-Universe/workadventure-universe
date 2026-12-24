@@ -228,6 +228,8 @@ export class BotClient {
     private callerIds: Map<string, string> = new Map();
     /** Whether the caller of this call may still be in it, asked of Orbit (set by whoever started the call). */
     public callStillAllowed?: () => Promise<boolean>;
+    /** Set for a call: its words that came through only in part belong to the person's direct chat. */
+    public onCallHalfHeard?: (words: string) => void;
     /** When something last happened in the call (0: nobody has joined it), and the replies under way. */
     private callActiveAt = 0;
     private callReplies = 0;
@@ -578,6 +580,12 @@ export class BotClient {
             await new Promise((resolve) => setTimeout(resolve, BotClient.PERSON_RETRY_MS));
         }
         return this.chatAllowed(this.accessGate, spaceName, playerId, playerId);
+    }
+
+    private halfHeard(spaceName: string, playerId: number, words: string): void {
+        if (this.onCallHalfHeard) return this.onCallHalfHeard(words);
+        const person = playerId ? this.getPersonForArtifacts(playerId) : undefined;
+        if (person?.identifier) this.behavior?.halfHeard?.(this.config.botId, spaceName, person.identifier, words);
     }
 
     /** What a person said by holding the bot's button, heard and allowed: theirs to the bot alone, and answered to them alone. */
@@ -3368,6 +3376,8 @@ export class BotClient {
         this.voice.isMeeting = (spaceName) => this.isMeetingSpace(spaceName);
         this.voice.mayHold = (spaceName, personId) => this.mayHold(spaceName, BotClient.playerIdOf(personId));
         this.voice.onHeldTurn = (spaceName, personId, text, heard) => this.takeHeldTurn(spaceName, BotClient.playerIdOf(personId), text, heard);
+        // A no in words that came through only in part still cancels what is asked
+        this.voice.onHalfHeard = (spaceName, personId, text) => this.halfHeard(spaceName, BotClient.playerIdOf(personId), text);
         this.voice.onAudience = (spaceName) => this.speech?.audience(spaceName);
         // What live calls use (the audio heard, the seconds spoken) is booked in Orbit, against the person and whoever paid (0.5.0 spend caps)
         if (adminApiService.isConfigured() && process.env.BOT_SERVICE_TOKEN) {

@@ -37,6 +37,17 @@ afterEach(() => {
     delete process.env.COMPUTER_PRETEND_RUNNER;
 });
 
+describe('use_computer after a spoken yes', () => {
+    it('sends nothing when they have said no or wait since, asked right before the start', async () => {
+        const admin = asking({ id: 'j1', status: 'running', queuedFor: null });
+        const asked: number[] = [];
+        const result = await runComputerTool({ job: 'Visa form' }, { admin: admin as never, botId: BRICK, userId: 'uuid-alice', calledOff: () => (asked.push(1), true) });
+        expect(result).toMatchObject({ started: false, success: false });
+        expect(admin.startComputerJob).not.toHaveBeenCalled();
+        expect(asked).toHaveLength(1);
+    });
+});
+
 describe('use_computer (#2000)', () => {
     it('is one tool, for a job nothing else can do, and says that paying and details are never its own', () => {
         const [tool] = computerToolDefinitions();

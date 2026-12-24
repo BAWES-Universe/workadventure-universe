@@ -1354,6 +1354,10 @@ export class BotManager {
             if (!allowed && this.calls.get(key) === call) await this.endLiveCall(key);
             return allowed;
         };
+        // A no in words that came through only in part cancels what the call's direct chat is being asked
+        client.onCallHalfHeard = (words) => {
+            if (call.roomId) this.aiService.halfHeard?.(botId, call.roomId, call.account, words);
+        };
         // The caller is in the space (or was before the bot): the join deadline no longer applies
         let callerIn = false;
         client.onCallJoined = () => {

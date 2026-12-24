@@ -43,7 +43,7 @@ export function rememberingAsks(cards: CardSurface, now: () => number = Date.now
                 const ask = content[ASK_KEY] as AskField | undefined;
                 // A new card only: a change to a card already there asks nothing new
                 if (ask?.kind === 'approval' && !content['m.relates_to']) {
-                    const details = ask.lines.map((line) => (line.label ? `${line.label} ${line.text}` : line.text)).join(', ');
+                    const details = ask.private ? '' : ask.lines.map((line) => (line.label ? `${line.label} ${line.text}` : line.text)).join(', ');
                     const line = details ? `${ask.title} · ${details}` : ask.title;
                     last.set(roomId, { at: now(), line: line.length > ASK_LINE_MAX ? `${line.slice(0, ASK_LINE_MAX - 1)}…` : line });
                     if (last.size > 500) last.delete(last.keys().next().value as string);

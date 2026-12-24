@@ -5181,6 +5181,15 @@ describe('MatrixDmBridge cards for tools that ask first (#1657)', () => {
         expect(approvals.onPersonMessage).toHaveBeenCalledWith(BOT, ROOM, { uuid: 'uuid-alice', name: 'Alice', matrixUserId: ALICE, isGuest: false });
     });
 
+    it('hands on the words of a typed line apart, so a no in it can hold back what a spoken yes has not started', async () => {
+        const typedWords = vi.fn();
+        Object.assign(approvals, { typedWords });
+        deps.reply.mockResolvedValue({ text: 'ok', media: [] });
+        await bridge.onEvent(message('no, wait'));
+        await bridge.onEvent({ ...message('yes'), event_id: '$said', content: { msgtype: 'm.text', body: 'yes', 'universe.spoken': { v: 1, turnId: 't1' } } });
+        expect(typedWords.mock.calls).toEqual([[BOT, ROOM, { uuid: 'uuid-alice', name: 'Alice', matrixUserId: ALICE, isGuest: false }, 'no, wait']]);
+    });
+
     it('hands on the words of a line said in a call (#2004)', async () => {
         const said = (body: string) => ({ ...message(body), content: { msgtype: 'm.text', body, 'universe.spoken': { v: 1, turnId: 't1' } } });
         deps.reply.mockResolvedValue({ text: 'ok', media: [] });

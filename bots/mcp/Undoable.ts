@@ -1,7 +1,7 @@
 /**
  * What a spoken request may do without being asked about (the voice rules of 24 Dec 2026). Off and Asks first hold as they are.
  * Otherwise it runs straight from speech when:
- *  - it looks something up (a reviewed tool);
+ *  - it looks something up (a reviewed tool), and its name doesn't say it sends, spends or deletes;
  *  - the owner set it to Right away themselves, on an action that makes new things or changes things (`ownerChoseRightAway`);
  *  - the owner chose nothing, and it is one of the actions of ready-made Apps listed here, which have a real way back and reach
  *    nobody else.
@@ -51,7 +51,10 @@ export function ownerChoseRightAway(own: ToolSetting | null | undefined, heading
     return heading === 'changesThings' && headingSetting === 'rightAway' && !/^github_/i.test(name.trim());
 }
 
-/** Whether what the gate judged runs from spoken words: a reviewed look-up, or a call the gate marked so. */
-export function runsFromSpeech(decision: { kind?: string; heading?: ToolHeading; notReviewed?: boolean; fromSpeech?: boolean }): boolean {
-    return decision.notReviewed !== true && (decision.fromSpeech === true || decision.heading === 'looksUp');
+/**
+ * Whether what the gate judged runs from spoken words: a reviewed look-up whose name doesn't say it acts (`saidBack`,
+ * SaidBack.ts `lookUpActs`), or a call the gate marked so.
+ */
+export function runsFromSpeech(decision: { kind?: string; heading?: ToolHeading; notReviewed?: boolean; fromSpeech?: boolean; saidBack?: boolean }): boolean {
+    return decision.notReviewed !== true && decision.saidBack !== true && (decision.fromSpeech === true || decision.heading === 'looksUp');
 }

@@ -219,6 +219,20 @@ describe('a held clip', () => {
         expect(s.drafts.map(([, d]) => d.state)).toEqual(['final', 'final']);
     });
 
+    it('tells the bot what came through of words that are only offered back, and nothing of a clip taken whole', async () => {
+        const lost = setup({ answer: { ok: false, provider: true, status: 500, text: 'no wait' } });
+        const half = vi.fn();
+        lost.calls.onHalfHeard = half;
+        lost.calls.handlePrivateEvent(held(SECOND));
+        await settled();
+        expect(half.mock.calls).toEqual([[SPACE, 'room_7', 'no wait']]);
+        const whole = setup();
+        whole.calls.onHalfHeard = half;
+        whole.calls.handlePrivateEvent(held(SECOND));
+        await settled();
+        expect(half).toHaveBeenCalledTimes(1);
+    });
+
     it('past the longest one stretch of speech may be, offers the words back instead of sending them', async () => {
         const s = setup({ turnSeconds: 1 });
         s.calls.handlePrivateEvent(held(3 * SECOND));

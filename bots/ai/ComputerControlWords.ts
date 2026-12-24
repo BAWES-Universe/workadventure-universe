@@ -190,6 +190,8 @@ export const CONTROL_WORDS = {
 
 /** What Brick says when a control could not be done (FINAL unless marked). Nothing changed in any of these. */
 export const CONTROL_REFUSALS = {
+    /** They said no or wait after their spoken yes, before the control was sent. */
+    calledOff: 'You said no after your yes, so I changed nothing.',
     /** `taken_over`: the person holds the screen. */
     takenOver: 'You have the screen right now. Hand it back first, or say stop.',
     /** `ending`: a finish is already kept, or Orbit decided to end it. */

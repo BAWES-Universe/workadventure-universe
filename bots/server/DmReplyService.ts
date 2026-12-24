@@ -19,7 +19,7 @@ import { rememberAskedNewJob, rememberComputerOffer } from '../ai/ComputerReques
 import { ROOM_CARD_MARK } from '../ai/AIService';
 import type { ConversationMessage, PendingMedia } from '../memory/ConversationMemory';
 import type { ArtifactCard } from '../ai/ArtifactTools';
-import { ReplySteps, type StepsField } from '../ai/ToolSteps';
+import { DoneInTurn, ReplySteps, type StepsField } from '../ai/ToolSteps';
 import type { ReplyLimitReached } from '../ai/types';
 import type { KeyFailure } from '../ai/keyRefusal';
 import type { ToolSignInCard, ToolSignInDelivery } from '../mcp/ToolSignInCard';
@@ -36,10 +36,14 @@ import { reportSentText } from '../ai/ReportTools';
 import { SYSTEM_NOTE_TURN } from '../ai/brickRules';
 import type { BotManager } from './BotManager';
 import { withoutForwardedMaterial } from '../matrix/Forwarded';
-import type { ComputerYes } from '../mcp/SpokenAsk';
+import { isArabic, type ComputerYes } from '../mcp/SpokenAsk';
 
 /** Label stored with direct messages in memory and analytics, where bubble messages store their space name. */
+
 export const DM_SPACE_NAME = 'matrix-dm';
+
+/** What the chat's memory keeps in place of a question about forgetting something: it never names the thing. */
+const ASKED_TO_FORGET_LINE = 'I asked whether to forget it.';
 const DEFAULT_INSTRUCTIONS = 'You are a helpful bot.';
 
 /** How a Brick talks until its owner writes its own instructions (#1995). */
@@ -761,6 +765,7 @@ export class DmReplyService extends BaseBehavior {
             this.markSpoken(botId, playerId, person, hooks);
             turnMemory.dmInCall = hooks.inCall === true;
             delete turnMemory.askedAloud;
+            delete turnMemory.askedPrivate;
             if (hooks.saidYes) turnMemory.dmSaidYes = hooks.saidYes;
             else delete turnMemory.dmSaidYes;
             // Only this turn's reply: a card pointed at earlier is not pointed at again by the next message
@@ -797,6 +802,8 @@ export class DmReplyService extends BaseBehavior {
         // The bot's own "Show tool calls" switch (#742) decides whether this reply shows its steps line (#1545)
         let steps: ReplySteps | undefined;
         let showSteps: boolean | undefined;
+        // What this turn did, said before a question asked out loud takes the reply's place
+        const doneInTurn = new DoneInTurn();
         const showStepsNow = async () => {
             // `usedReviewNotes` rides with the line: a step names what the Brick made or sent (a file made from a review's notes carries its name), so the chat holds it to the same room check
             if (steps && hooks.onSteps) await hooks.onSteps(steps.field(), steps.text(), usedReviewNotes);
@@ -837,6 +844,7 @@ export class DmReplyService extends BaseBehavior {
                 config.roomUrl,
                 peopleInRoom
             )) {
+                doneInTurn.add(chunk.toolSteps, chunk.toolStepResults);
                 if (chunk.reset || chunk.toolSteps?.length) {
                     // The model said something before calling tools: in a bubble that stays as its own bubble. Calls that
                     // only began (their arguments are still coming in) say it now too, so the chat shows the work from the
@@ -921,7 +929,7 @@ export class DmReplyService extends BaseBehavior {
             // A question asked out loud before an action is the whole reply, word for word: a yes answers those words (SpokenAsk)
             const askedAloud = memory.getMemory(botId, playerId)?.askedAloud;
             if (askedAloud) {
-                replyText = askedAloud;
+                replyText = doneInTurn.before(askedAloud, isArabic(askedAloud));
                 // Nor is it swapped for a reading of the reply before it, which would leave the question unsaid
                 readItAll = false;
             }
@@ -1017,12 +1025,15 @@ export class DmReplyService extends BaseBehavior {
         // The computer jobs this reply names are confirmed to Orbit once it is delivered to the person's chat (the bridge calls `keep` after a send without error), never before. A reply that
         // failed or was not sent never calls it, and a newer message drops them
         const confirmations = memory.getMemory(botId, playerId)?.computerConfirmations;
+        // The question about what to forget is said and read, and left out of what the Brick keeps: it names what they want gone
+        const askedPrivate = memory.getMemory(botId, playerId)?.askedPrivate;
         const keep = (eventId?: string) => {
             // Only the event Matrix accepted (its id) confirms the jobs whose lines it carries: a send that was suppressed, or that gave no id, confirmed nothing
             if (replyText.trim()) void confirmations?.deliver(eventId);
             if (kept || !replyText) return;
             kept = true;
-            memory.addMessage(botId, playerId, replyText, 'bot', DM_SPACE_NAME, true, undefined, usedReviewNotes);
+            const words = askedPrivate && replyText.includes(askedPrivate) ? replyText.split(askedPrivate).join('').trim() || ASKED_TO_FORGET_LINE : replyText;
+            memory.addMessage(botId, playerId, words, 'bot', DM_SPACE_NAME, true, undefined, usedReviewNotes);
         };
 
         // When a reply made from a review's notes is held back and a fixed line goes instead, that line is what the chat's history keeps: never the held-back words, and no job line they carried is confirmed

@@ -329,6 +329,26 @@ describe('cancel one job: Brick always asks first, and only the person\'s next m
         expect(orbit.acted().at(-1)).toEqual({ action: 'cancel', jobId: 'job-taxi', expected: 'not_started' });
     });
 
+    it('asked again of someone speaking, the question counts as not told yet, so it can be asked aloud again; typed stays as it was', async () => {
+        const orbit = door(viewOf(working()), {});
+        for (const spoken of [true, false]) {
+            const state = newControlState();
+            const run = () => runComputerControlTool(CANCEL_JOB_TOOL, {}, { admin: orbit.admin, botId: BRICK, userId: 'uuid-alice', state, ...(spoken ? { spoken: true } : {}) , confirmations: queue });
+            let queue = new ConfirmationQueue();
+            startControlTurn(state, 'cancel the visa form', spoken);
+            await run();
+            queue.tell();
+            await queue.deliver('$event:test');
+            expect([...state.asks.values()].map((ask) => ask.told)).toEqual([true]);
+            // Their "yes" did not count (late, say), so it is kept by the next turn, and the model asks again
+            startControlTurn(state, 'yes', true);
+            queue = new ConfirmationQueue();
+            await run();
+            expect([...state.asks.values()].map((ask) => ask.told)).toEqual([!spoken]);
+        }
+        expect(orbit.acted()).toEqual([]);
+    });
+
     it('a job that began after the list was read: Orbit says started, nothing was cancelled, and the person is asked first like any job that has started', async () => {
         const orbit = door(viewOf(working(), [inLine('job-taxi', 'Taxi booking')]), { cancel: { ok: false, reason: 'started' } });
         const c = chat(orbit.admin);

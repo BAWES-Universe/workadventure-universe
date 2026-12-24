@@ -394,6 +394,8 @@ export interface ComputerControlContext {
     confirmations?: ConfirmationQueue;
     /** The message was said out loud in a call (game #2004): it deletes nothing, so a job is never cancelled without the question. */
     spoken?: boolean;
+    /** Set where a spoken yes allowed this control: whether they have said no or wait since. Asked right before anything is changed. */
+    calledOff?: () => boolean;
     /**
      * The message of the person this control was asked in: every control of it goes to Orbit under an id made from that message, so the same control sent again (the reply written
      * again, an answer that was lost, the whole event delivered again) is done once. Without it a control has a random id, as before: it is done once per request only.
@@ -588,8 +590,11 @@ function recordedControl(name: string, args: Record<string, unknown>, state: Con
 
 async function control(name: string, args: Record<string, unknown>, context: ComputerControlContext, turn: number, shown: ControlState['shown']): Promise<Record<string, unknown>> {
     if (!isComputerControlTool(name)) return { error: 'Unknown tool.' };
-    const door = (ask: Omit<ComputerControlAsk, 'isGuest'>): Promise<ComputerControlAnswer> =>
-        context.admin.controlComputerJobs(context.botId, context.userId, { ...ask, ...(typeof context.isGuest === 'boolean' ? { isGuest: context.isGuest } : {}) });
+    const door = (ask: Omit<ComputerControlAsk, 'isGuest'>): Promise<ComputerControlAnswer> => {
+        // Reading changes nothing; anything else is held back when their yes was taken back
+        if (ask.action !== 'list' && ask.action !== 'activity' && context.calledOff?.()) return Promise.resolve({ ok: false, reason: 'called_off' });
+        return context.admin.controlComputerJobs(context.botId, context.userId, { ...ask, ...(typeof context.isGuest === 'boolean' ? { isGuest: context.isGuest } : {}) });
+    };
     /** A control that changes something carries its own id: the same control sent again is done once (finding 4). Reading the list changes nothing and carries none. */
     const acting = (ask: Omit<ComputerControlAsk, 'isGuest' | 'commandId'>, extra = ''): Promise<ComputerControlAnswer> =>
         door({ ...ask, commandId: commandIdOf(context.state, context.inbound?.eventId, ask.action, ask.jobId ?? '', extra) });
@@ -775,6 +780,8 @@ function toldLine(job: ComputerControlJob, delivery: string | undefined): string
 function refused(reason: string, job: ComputerControlJob, view: ComputerControlView): { result: Record<string, unknown>; lines: string[] } {
     const no = (line: string, extra: Record<string, unknown> = {}) => ({ result: { done: false, success: false, reason, ...extra }, lines: [line] });
     switch (reason) {
+        case 'called_off':
+            return no(CONTROL_REFUSALS.calledOff);
         case 'taken_over':
             return no(CONTROL_REFUSALS.takenOver);
         case 'ending':
@@ -827,6 +834,8 @@ function askFirst(context: ComputerControlContext, key: string, ask: Pick<Contro
     const kept = context.state.asks.get(key);
     // The same question again in this turn (or a reply asked again) is the same question: it is not answered by it
     const entry: ControlAsk = kept && !kept.answerable && sameJobs(kept.jobIds, ask.jobIds) ? kept : { ...ask, line: lines[lines.length - 1], told: false, answerable: false };
+    // Asked again of someone speaking (their yes did not count, and the question said aloud is gone): it is asked aloud again, not taken as already told
+    if (context.spoken) entry.told = false;
     context.state.asks.set(key, entry);
     return say(
         context,

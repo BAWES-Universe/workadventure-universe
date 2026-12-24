@@ -52,6 +52,8 @@ export interface AskField {
     /** Its question is being asked out loud: a spoken yes answers it as a tap would, and the card says so. */
     sayYes?: boolean;
     checkAt?: { label: string; url: string };
+    /** Its lines are for this card alone: they are copied nowhere else (a memory being forgotten). */
+    private?: boolean;
     /**
      * A ready-made App's action on the person's own Brick (game "Ask, Do, Ignore" for Bricks): the card links to what the Brick may do
      * with that App. `botId` is the Brick, `serverId` its grant of the App, `name` the App's name. The game shows the link only on
@@ -253,6 +255,8 @@ export interface CardFacts {
     unfolded?: boolean;
     /** See AskField.sayYes. */
     sayYes?: boolean;
+    /** What the card holds in words kept nowhere (a memory being forgotten): once it no longer waits, these lines are drawn instead. */
+    endedLines?: AskLine[];
 }
 
 /** The `universe.ask` field for an action as it stands. `answer` is set once the card has ended. */
@@ -265,8 +269,9 @@ export function buildAsk(facts: CardFacts, now: number, answer?: AskAnswer): Ask
         revision: facts.action.revision,
         title: facts.title,
         ...(facts.actsAs ? { actsAs: clip(facts.actsAs, 120) } : {}),
-        lines: facts.lines,
+        lines: facts.endedLines && (answer || facts.action.status !== 'waiting') ? facts.endedLines : facts.lines,
         options: cardOptions(facts.title, everyTime ? null : facts.offer, facts.buttons),
+        ...(facts.endedLines ? { private: true } : {}),
         ...(everyTime ? { everyTime: true } : {}),
         ...(facts.notReviewed ? { notReviewed: true } : {}),
         ...(facts.unfolded ? { unfolded: true } : {}),

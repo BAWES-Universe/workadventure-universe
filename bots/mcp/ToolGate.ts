@@ -28,7 +28,7 @@ import type { AdminApiService, BotAccessPerson } from '../server/AdminApiService
 import type { BotAccessGate } from '../server/BotAccessGate';
 import { batchParts, isBatchTool, judgeAction, linkToolHeading, offLine, strictestOf, type BatchPart } from './AppActions';
 import { type ToolHeading } from './ToolCatalog';
-import { alwaysSaidBack } from './SaidBack';
+import { alwaysSaidBack, lookUpActs } from './SaidBack';
 import { hasWayBack, ownerChoseRightAway, runsFromSpeech } from './Undoable';
 import { ToolPolicySource, type ServerPolicy } from './ToolPolicy';
 import { WORKFLOW_TOOLS, type WorkflowCheck } from './GitHubWorkflowCheck';
@@ -37,7 +37,7 @@ export type GateRefusal = 'cannot_check' | 'not_confirmed' | 'changed' | 'off' |
 
 export type GateDecision =
     /** Go ahead. A confirmed tool also says what it is (its heading, the settings it was judged under), for a check on how many it makes. */
-    | { kind: 'run'; heading?: ToolHeading; policyRevision?: number; fingerprint?: string; fromSpeech?: boolean }
+    | { kind: 'run'; heading?: ToolHeading; policyRevision?: number; fingerprint?: string; fromSpeech?: boolean; saidBack?: boolean }
     | {
           kind: 'ask';
           heading: ToolHeading;
@@ -54,6 +54,8 @@ export type GateDecision =
           workflowUnchecked?: boolean;
           /** Said out loud, it needs no question of its own, so an "allow more" may cover it (Undoable.ts). */
           fromSpeech?: boolean;
+          /** Filed as a look-up, but its name says it acts: said out loud, it is asked about like any other (SaidBack.ts). */
+          saidBack?: boolean;
       }
     | { kind: 'refuse'; why: GateRefusal; line: string };
 
@@ -132,7 +134,7 @@ function heldForATap(call: GateCall, decision: GateDecision): GateDecision {
     if (call.toolName.trim().toUpperCase() === 'COMPOSIO_MANAGE_CONNECTIONS' && !replacesConnection(call)) return decision;
     // With nothing to hold a card to, it is not run at all
     if (decision.policyRevision === undefined || !decision.fingerprint) return refusal('voice_unchecked', uncheckedLine(call));
-    return { kind: 'ask', heading: decision.heading, notReviewed: false, policyRevision: decision.policyRevision, fingerprint: decision.fingerprint };
+    return { kind: 'ask', heading: decision.heading, notReviewed: false, policyRevision: decision.policyRevision, fingerprint: decision.fingerprint, ...(decision.saidBack ? { saidBack: true } : {}) };
 }
 
 /**
@@ -220,11 +222,12 @@ export class ToolGate {
         const refused = await this.missingPermission(call, heading);
         if (refused) return refused;
 
+        const saidBack = heading === 'looksUp' && lookUpActs(call.toolName, call.args, call.toolTitle) ? { saidBack: true } : {};
         if (setting === 'asksFirst') {
-            return { kind: 'ask', heading, notReviewed: false, policyRevision: policy.policyRevision, fingerprint: tool.fingerprint };
+            return { kind: 'ask', heading, notReviewed: false, policyRevision: policy.policyRevision, fingerprint: tool.fingerprint, ...saidBack };
         }
         const fromSpeech = !alwaysSaidBack(call.toolName, call.args, call.toolTitle) && ownerChoseRightAway(tool.setting, policy.settings[heading], heading, call.toolName);
-        return { kind: 'run', heading, policyRevision: policy.policyRevision, fingerprint: tool.fingerprint, ...(fromSpeech ? { fromSpeech } : {}) };
+        return { kind: 'run', heading, policyRevision: policy.policyRevision, fingerprint: tool.fingerprint, ...(fromSpeech ? { fromSpeech } : {}), ...saidBack };
     }
 
     /**
@@ -281,7 +284,10 @@ export class ToolGate {
             if (refused) return refused.decision;
             const heading = strictestOf(judged.map((part) => part.heading));
             // The whole request runs from speech only when each of its actions does
-            const aloud = judged.every((part) => runsFromSpeech(part.decision)) && heading !== 'looksUp' ? { fromSpeech: true } : {};
+            const aloud = {
+                ...(judged.every((part) => runsFromSpeech(part.decision)) && heading !== 'looksUp' ? { fromSpeech: true } : {}),
+                ...(judged.some((part) => part.decision.kind !== 'refuse' && part.decision.saidBack) ? { saidBack: true } : {}),
+            };
             // A card shows every action of the call, so it is under the strictest heading of them all
             if (judged.some((part) => part.decision.kind === 'ask')) {
                 return { kind: 'ask', heading, notReviewed: false, policyRevision: policy.policyRevision, fingerprint: call.fingerprint ?? '', ...aloud };
@@ -334,8 +340,9 @@ export class ToolGate {
             (ownerChoseRightAway(verdict.own, policy.settings[verdict.heading], verdict.heading, part.slug) || hasWayBack(part.slug, part.args))
                 ? { fromSpeech: true }
                 : {};
-        if (verdict.setting === 'asksFirst') return judged({ kind: 'ask', heading: verdict.heading, notReviewed: false, policyRevision: policy.policyRevision, fingerprint, ...aloud });
-        return judged({ kind: 'run', heading: verdict.heading, policyRevision: policy.policyRevision, ...(fingerprint ? { fingerprint } : {}), ...aloud });
+        const saidBack = verdict.heading === 'looksUp' && lookUpActs(part.slug, part.args, verdict.title) ? { saidBack: true } : {};
+        if (verdict.setting === 'asksFirst') return judged({ kind: 'ask', heading: verdict.heading, notReviewed: false, policyRevision: policy.policyRevision, fingerprint, ...aloud, ...saidBack });
+        return judged({ kind: 'run', heading: verdict.heading, policyRevision: policy.policyRevision, ...(fingerprint ? { fingerprint } : {}), ...aloud, ...saidBack });
     }
 
     /** A ready-made App grant's policy as the gate reads it, or null for any other server (or when it can't be read). Never throws. */

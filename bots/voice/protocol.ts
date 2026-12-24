@@ -109,9 +109,10 @@ export type FromWorker =
     /** A `mode.set` with a `requestId` is applied: the path that carries the person's audio now (their connection, the room, or none yet) and its epoch. */
     | { type: 'mode.ack'; sessionId: string; participantId: string; requestId: string; mode: VoiceMode; path: 'lane' | 'room' | 'none'; epoch?: number }
     | { type: 'room.state'; sessionId: string; epoch: number; state: 'connected' | 'closed' | 'failed' }
-    | { type: 'user.speech_started'; sessionId: string; participantId: string; epoch: number; turnId: string }
+    /** `startedMsAgo`: how long before this was sent the person's voice was first heard. An older worker leaves it out. */
+    | { type: 'user.speech_started'; sessionId: string; participantId: string; epoch: number; turnId: string; startedMsAgo?: number }
     | { type: 'user.partial'; sessionId: string; participantId: string; epoch: number; turnId: string; text: string }
-    | { type: 'user.turn'; sessionId: string; participantId: string; epoch: number; turnId: string; outcome: 'final' | 'lost' | 'cleared'; text?: string; reason?: LostReason; audioMs: number; speech?: SpeechEvidence }
+    | { type: 'user.turn'; sessionId: string; participantId: string; epoch: number; turnId: string; outcome: 'final' | 'lost' | 'cleared'; text?: string; reason?: LostReason; audioMs: number; speech?: SpeechEvidence; startedMsAgo?: number }
     /** A provider call worked (speech: once per spoken reply). */
     | { type: 'provider.ok'; sessionId: string; part: ProviderPart; adapter: string }
     /** A provider call failed. `status`: its HTTP status when it had one. `rejected`: it refused the key itself (401 or 403). */

@@ -28,7 +28,7 @@ import type { AskLine } from './ApprovalCard';
 import { isBatchTool, toolErrorMayHaveRun } from './AppActions';
 import { COMPUTER_FILE_JOB_FINGERPRINT, COMPUTER_FILE_OFF_FINGERPRINT, fileQuestion } from './ComputerFileCard';
 import { OWN_ACTION_FINGERPRINT, ownArgsOf } from './OwnActionCard';
-import { cannotSayLine, composeQuestion, refusesOrChanges, sayable, SpokenAsks, type ComputerYes, type Heard, type SpokenVerdict } from './SpokenAsk';
+import { askVerbs, cannotSayLine, closesAsk, composeQuestion, notRecordedLine, refusesOrChanges, refusesSoFar, sayable, SpokenAsks, type AskVerb, type ComputerYes, type Heard, type SpokenVerdict } from './SpokenAsk';
 import { batchCalls } from './AppBatch';
 import type { ToolServerEntry } from './MCPConnector';
 import type { ToolHeading } from './ToolCatalog';
@@ -39,6 +39,9 @@ import { QuestionCards, type Asked, type AskInput } from './QuestionCards';
 import { batchWords, MakeCounts, quantityOf, type BatchKind } from './ToolQuantity';
 
 /** How long a remembered approval lasts. Recommended values; the bot server's owner can change them. */
+/** On a card whose yes was taken back before it ran. */
+const CALLED_OFF_LINE = 'You said no after your yes, so nothing was done.';
+
 export const GRANT_IDLE_MINUTES = Math.max(1, Number(process.env.BOT_GRANT_IDLE_MINUTES) || 60);
 export const GRANT_ABSOLUTE_MINUTES = Math.max(GRANT_IDLE_MINUTES, Number(process.env.BOT_GRANT_ABSOLUTE_MINUTES) || 8 * 60);
 
@@ -166,6 +169,11 @@ export interface ProposeInput {
      * spoken yes then approves it (SpokenAsk). The line comes back as `line`.
      */
     askAloud?: { arabic: boolean };
+    /**
+     * Words of this card that are saved nowhere (a memory being forgotten): the lines drawn while it waits, and the question said
+     * aloud. Orbit keeps `args` alone, and the card that ended is drawn from those.
+     */
+    unsaved?: { lines: AskLine[]; say: { en: string | null; ar: string | null } };
     /** When it was first asked for. Only a card asked again passes it; absent: now. */
     askedAt?: number;
     /** In a bubble, asked by holding the Brick's button: every line about the card is for that person alone. */
@@ -212,6 +220,8 @@ interface Card {
     spoken?: boolean;
     /** See Outcome.saidYes. */
     saidYes?: boolean;
+    /** The question in words saved nowhere (ProposeInput.unsaved). */
+    unsavedSay?: { en: string | null; ar: string | null };
     /** See Outcome.askedAt. */
     askedAt?: number;
     /** See ProposeInput.alone. */
@@ -321,6 +331,8 @@ export class ToolApprovals {
     /** How many things each request has made so far (#1662). */
     private readonly made: MakeCounts;
     private readonly spokenAsks: SpokenAsks;
+    /** Who said no or wait after their last spoken yes (by SpokenAsks.key): what that yes has not started yet is not started. */
+    private readonly calledOffSince = new Set<string>();
     /** How long after the question a yes may begin. */
     private readonly yesWaitMs: number;
     private readonly now: () => number;
@@ -419,6 +431,7 @@ export class ToolApprovals {
             // is that card: no second card, so one tap can never run it twice
             const sameCard = this.findWaiting(botId, roomId, person.uuid, entry.serverId, toolName, args, decision, base.conversationKey);
             if (sameCard) {
+                if (input.unsaved) sameCard.unsavedSay = input.unsaved.say;
                 // Asked out loud again, or for the first time: the card says a yes answers it
                 const again = task ? undefined : this.askAloud(sameCard, input);
                 const newlySaid = again?.kept === true && !sameCard.facts.sayYes;
@@ -478,7 +491,8 @@ export class ToolApprovals {
                 action,
                 title: words ? cardTitle(toolName, words.title) : said.title,
                 ...(entry.serverName ? { actsAs: entry.serverName } : {}),
-                lines: withWorkflowLine([...(words?.lines ?? []), ...said.lines], decision.coversWorkflows === true, decision.workflowUnchecked === true),
+                lines: input.unsaved ? input.unsaved.lines : withWorkflowLine([...(words?.lines ?? []), ...said.lines], decision.coversWorkflows === true, decision.workflowUnchecked === true),
+                ...(input.unsaved ? { endedLines: said.lines } : {}),
                 offer,
                 notReviewed: decision.notReviewed,
                 waitMinutes: wait,
@@ -494,6 +508,7 @@ export class ToolApprovals {
                 facts,
                 waiting: true,
                 nearby,
+                ...(input.unsaved ? { unsavedSay: input.unsaved.say } : {}),
                 ...(nearby && !task && typed?.typed && typed.playerId === person.playerId ? { typedTo: typed } : {}),
                 ...(input.ownersCard ? { ownersCard: true } : {}),
                 ...(input.spoken !== undefined ? { spoken: input.spoken } : {}),
@@ -639,7 +654,9 @@ export class ToolApprovals {
         const question = this.questionFor(card, input, arabic);
         if (!question) return { result: WAITING_RESULT, line: cannotSayLine(arabic), kept: false };
         const sends = /send|reply|forward|share|publish|invite|post/i.test(`${facts.action.toolName} ${facts.title}`);
-        const kept = this.spokenAsks.prepare(SpokenAsks.key(card.botId, card.roomId, card.person.uuid), { cardId: facts.action.id, revision: facts.action.revision, question, sends, arabic });
+        const own = facts.action.toolFingerprint === OWN_ACTION_FINGERPRINT ? ownArgsOf(facts.action.arguments) : null;
+        const verbs = askVerbs(facts.action.toolName, facts.title, own?.approve ?? '', ...(batchCalls(facts.action.arguments)?.map((call) => call.slug) ?? []));
+        const kept = this.spokenAsks.prepare(SpokenAsks.key(card.botId, card.roomId, card.person.uuid), { cardId: facts.action.id, revision: facts.action.revision, question, sends, verbs, arabic });
         return kept ? { result: ASKED_ALOUD_RESULT, line: question, kept } : undefined;
     }
 
@@ -650,20 +667,25 @@ export class ToolApprovals {
         if (isFileCard(card)) return fileQuestion(facts.action.toolName, facts.action.arguments, arabic);
         if (facts.action.toolFingerprint === OWN_ACTION_FINGERPRINT) {
             const own = ownArgsOf(facts.action.arguments);
-            const words = own ? (arabic ? own.say.ar : own.say.en) : null;
+            const say = card.unsavedSay ?? own?.say;
+            const words = own && say ? (arabic ? say.ar : say.en) : null;
             return words ? sayable(words) : null;
         }
-        if ((batchCalls(facts.action.arguments)?.length ?? 0) > 1 || input.decision.coversWorkflows) return null;
-        return composeQuestion({ toolName: facts.action.toolName, title: facts.title, ...(facts.actsAs ? { actsAs: facts.actsAs } : {}), lines: facts.lines, notReviewed: facts.notReviewed }, arabic);
+        const calls = batchCalls(facts.action.arguments);
+        if ((calls?.length ?? 0) > 1 || input.decision.coversWorkflows) return null;
+        // A batch of one is the action in it: its name and inputs say what is spent
+        const [only] = calls ?? [{ slug: facts.action.toolName, args: facts.action.arguments }];
+        return composeQuestion({ toolName: only.slug, title: facts.title, ...(facts.actsAs ? { actsAs: facts.actsAs } : {}), lines: facts.lines, notReviewed: facts.notReviewed, args: only.args }, arabic);
     }
 
     /**
      * A question about the computer, said in the turn's own words: a plain yes to it is handed back to the turn. False when the
      * words can't be said as written, or another question is on its way.
      */
-    askComputer(botId: string, roomId: string, person: Asker, ask: { question: string; then: ComputerYes; arabic?: boolean }): boolean {
+    askComputer(botId: string, roomId: string, person: Asker, ask: { question: string; then: ComputerYes; arabic?: boolean; verbs?: AskVerb[] }): boolean {
         if (!sayable(ask.question)) return false;
-        return this.spokenAsks.prepare(SpokenAsks.key(botId, roomId, person.uuid), { cardId: `computer:${randomKey()}`, revision: 0, sends: false, ...ask });
+        const verbs: AskVerb[] = ask.then.kind === 'control' ? [] : ['start', 'run'];
+        return this.spokenAsks.prepare(SpokenAsks.key(botId, roomId, person.uuid), { cardId: `computer:${randomKey()}`, revision: 0, sends: false, verbs, ...ask });
     }
 
     /** What this person said yes to out loud that is still being done: it must not be called stopped or undone. */
@@ -720,6 +742,8 @@ export class ToolApprovals {
             return 'none';
         }
         const verdict = this.spokenAsks.answer(key, words, heard, this.yesWaitMs);
+        // A new yes: a no said before it was about something else
+        if (verdict.kind === 'yes') this.calledOffSince.delete(key);
         if (asked.then && verdict.kind === 'yes') return { computer: asked.then };
         // No yes counts for this card any more, so it stops saying that one does
         if (card?.facts.sayYes && (verdict.kind === 'tap' || verdict.kind === 'dropped')) {
@@ -730,7 +754,14 @@ export class ToolApprovals {
         if (verdict.kind === 'tap') return { again: verdict.line };
         if (verdict.kind === 'yes') {
             card.saidYes = true;
-            await this.handleTap(botId, roomId, person, { ask: asked.cardId, revision: asked.revision, tap: { action: 'decide', option: 'approve' } });
+            const taken = await this.handleTap(botId, roomId, person, { ask: asked.cardId, revision: asked.revision, tap: { action: 'decide', option: 'approve' } }, true);
+            // Orbit could not be told: it is said aloud, never taken as done
+            if (taken === 'unrecorded') {
+                card.saidYes = false;
+                card.facts = { ...card.facts, sayYes: false };
+                await this.redraw(asked.cardId, card, undefined);
+                return { again: notRecordedLine(asked.arabic === true) };
+            }
         }
         return verdict.kind;
     }
@@ -854,7 +885,7 @@ export class ToolApprovals {
      * One tap from the person in this chat. Orbit says who wins; what the card then shows follows Orbit's answer. Never
      * throws. A tap on a card of someone else's, or of another chat, does nothing.
      */
-    async handleTap(botId: string, roomId: string, person: Asker, tap: ParsedTap): Promise<void> {
+    async handleTap(botId: string, roomId: string, person: Asker, tap: ParsedTap, spoken = false): Promise<'unrecorded' | void> {
         try {
             // A question card is not an action Orbit keeps: its taps are the question cards' own (#1661)
             if (await this.deps.questions?.handleTap(botId, roomId, person, tap)) return;
@@ -877,16 +908,18 @@ export class ToolApprovals {
             // What comes of a tap on a held turn's card is private as that turn was: what runs, what it sends, a card asked again
             const found = card;
             const turn = this.turnOf(found) ?? privateTurn();
-            await inTurn(turn, () => this.actOnTap(botId, roomId, person, found, tap));
+            return await inTurn(turn, () => this.actOnTap(botId, roomId, person, found, tap, spoken));
         } catch (error) {
             console.warn(`[ToolApprovals] Could not take the tap on ${tap.ask}:`, errorText(error));
             if (error instanceof OrbitActionsUnavailable) {
+                // A spoken yes is answered aloud by its caller, in its own words
+                if (spoken) return 'unrecorded';
                 await this.tell(botId, roomId, person, "I couldn't record that. Tap again in a moment.").catch(() => undefined);
             }
         }
     }
 
-    private async actOnTap(botId: string, roomId: string, person: Asker, card: Card, tap: ParsedTap): Promise<void> {
+    private async actOnTap(botId: string, roomId: string, person: Asker, card: Card, tap: ParsedTap, spoken = false): Promise<'unrecorded' | void> {
         const actorKey = person.uuid;
         const { orbit } = this.deps;
         const id = tap.ask;
@@ -903,7 +936,7 @@ export class ToolApprovals {
                     ...(times ? { idleMinutes: times.idleMinutes, absoluteMinutes: times.absoluteMinutes } : {}),
                 });
                 // A 409 that is not an answer about this action (no action in it) is a tap that did not count
-                if (!answer.action) return void (await this.tell(botId, roomId, person, "I couldn't record that. Tap again in a moment."));
+                if (!answer.action) return spoken ? 'unrecorded' : void (await this.tell(botId, roomId, person, "I couldn't record that. Tap again in a moment."));
                 if (answer.outcome === 'already_decided' && answer.action.status === 'approved' && option !== 'decline') {
                     // Approved, but nobody started it: the answer to an earlier tap was lost, or this server restarted in between.
                     // Orbit lets one dispatcher win, so starting it here again can't run it twice.
@@ -965,6 +998,10 @@ export class ToolApprovals {
         const { botId, roomId, person } = card;
         const action = await this.deps.orbit.read(botId, id);
         if (!action || action.requesterKey !== person.uuid || action.status !== 'closed' || action.closedReason === 'declined') return;
+        // What would be forgotten was not saved with the card, so a new one could not say it
+        if (action.toolFingerprint === OWN_ACTION_FINGERPRINT && ownArgsOf(action.arguments)?.kind === 'forget') {
+            return void (await this.tell(botId, roomId, person, 'Ask me again, so I can say what would be forgotten.'));
+        }
         const entry = await this.deps.tools.find(botId, action.toolName, action.connectionRef ?? undefined);
         const stale = !entry || entry.fingerprint !== action.toolFingerprint;
         const checked = stale ? null : await this.deps.gate.decide(gateCall(botId, action.toolName, entry, person, action.arguments));
@@ -1062,6 +1099,11 @@ export class ToolApprovals {
             // unfinished when it was shown, or the call changed): nothing runs, and asking again shows the whole question
             if (verdict.kind === 'ask' && verdict.coversWorkflows === true && action.coversWorkflows !== true) {
                 return void (await finish('notSent', { result: WORKFLOW_NOT_ASKED_LINE }, 'failed'));
+            }
+
+            // They said no or wait after their yes: this is the last moment it can be held back
+            if (card.saidYes && this.calledOff(botId, roomId, person)) {
+                return void (await finish('notSent', { result: CALLED_OFF_LINE }, 'failed', CALLED_OFF_LINE));
             }
 
             started = true;
@@ -1389,9 +1431,11 @@ export class ToolApprovals {
      * Never throws.
      */
     async onPersonMessage(botId: string, roomId: string, person: Asker, spoken?: string): Promise<void> {
-        const closes = spoken === undefined || refusesOrChanges(spoken);
-        // Typed words end a question being asked out loud; spoken ones are judged by spokenAnswer
         const asked = SpokenAsks.key(botId, roomId, person.uuid);
+        // A yes that repeats the question's verb ("yes, cancel it") refuses nothing
+        const closes = spoken === undefined || closesAsk(spoken, this.spokenAsks.get(asked));
+        // Typed words end a question being asked out loud; spoken ones are judged by spokenAnswer
+        if (spoken !== undefined && closes) this.callOff(asked);
         if (closes) this.spokenAsks.drop(asked);
         else this.spokenAsks.said(asked, false);
         // A question card waiting for them is answered by what they wrote or said (#1661); their message goes on to the bot as it is
@@ -1401,7 +1445,42 @@ export class ToolApprovals {
         const nearby = person.playerId !== undefined;
         const conversationKey = conversationKeyOf(roomId, nearby);
         void this.deps.orbit.touchGrants(botId, { requesterKey: person.uuid, conversationKey }).catch(() => undefined);
-        if (!closes) return;
+        if (closes) await this.closeWaiting(botId, roomId, person);
+    }
+
+    /**
+     * Words of theirs that came through only in part (a live partial, a turn that was lost): a no or a wait in them cancels what is
+     * asked, as a whole one does. Nothing else is read from them. Never throws.
+     */
+    async halfHeard(botId: string, roomId: string, person: Asker, words: string): Promise<void> {
+        const key = SpokenAsks.key(botId, roomId, person.uuid);
+        const asked = this.spokenAsks.get(key);
+        if (!refusesSoFar(words, asked)) return;
+        this.callOff(key);
+        if (!asked) return;
+        this.spokenAsks.drop(key);
+        await this.closeWaiting(botId, roomId, person);
+    }
+
+    /** A typed line of theirs: a no or a wait in it also holds back what their last spoken yes has not started yet. */
+    typedWords(botId: string, roomId: string, person: Asker, words: string): void {
+        if (refusesOrChanges(words)) this.callOff(SpokenAsks.key(botId, roomId, person.uuid));
+    }
+
+    /** Whether they said no or wait after their last spoken yes: asked right before what that yes allowed is started. */
+    calledOff(botId: string, roomId: string, person: Asker): boolean {
+        return this.calledOffSince.has(SpokenAsks.key(botId, roomId, person.uuid));
+    }
+
+    private callOff(key: string): void {
+        this.calledOffSince.add(key);
+        if (this.calledOffSince.size > MAX_CARDS) this.calledOffSince.delete(this.calledOffSince.values().next().value as string);
+    }
+
+    /** Every card still waiting for this person here closes: nothing runs from them. */
+    private async closeWaiting(botId: string, roomId: string, person: Asker): Promise<void> {
+        const nearby = person.playerId !== undefined;
+        const conversationKey = conversationKeyOf(roomId, nearby);
         const waiting = [...this.cards.entries()].filter(([, card]) => card.waiting && card.botId === botId && card.roomId === roomId && card.person.uuid === person.uuid);
         for (const [, card] of waiting) card.closing = true;
         try {

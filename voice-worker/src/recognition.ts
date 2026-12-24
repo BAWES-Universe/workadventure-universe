@@ -129,6 +129,8 @@ interface Turn {
     lastAt: number;
     /** When its first audio (the quiet before the first word included) arrived, about. */
     startedAt: number;
+    /** When its first voiced audio arrived: when the person began to speak, as far as the worker can tell. */
+    voiceAt: number;
     timer?: NodeJS.Timeout;
 }
 
@@ -146,6 +148,9 @@ interface Person {
 }
 
 const clip = (text: string): string => (text.length > MAX_TEXT_CHARS ? text.slice(0, MAX_TEXT_CHARS) : text).trim();
+
+/** Whole milliseconds since a `performance.now()` reading. */
+const since = (at: number): number => Math.max(0, Math.round(performance.now() - at));
 
 function rms(pcm: Int16Array): number {
     let sum = 0;
@@ -294,6 +299,7 @@ export class Recognition {
             over: false,
             lastAt: performance.now(),
             startedAt: performance.now() - person.prerollMs,
+            voiceAt: performance.now(),
             lastVoicedAt: performance.now(),
         };
         const participantId = frame.participantId;
@@ -356,7 +362,7 @@ export class Recognition {
     private announce(turn: Turn, participantId: string, epoch: number): void {
         if (turn.announced) return;
         turn.announced = true;
-        this.send({ type: 'user.speech_started', participantId, epoch, turnId: turn.id });
+        this.send({ type: 'user.speech_started', participantId, epoch, turnId: turn.id, startedMsAgo: since(turn.voiceAt) });
     }
 
     /** Everything said about a person goes out in order: a user.turn still waiting goes first. */
@@ -376,7 +382,7 @@ export class Recognition {
         const ask = this.options.speechEvidence;
         // Nothing to keep: nothing to approve, so it is not asked about
         if (!ask || message.outcome === 'cleared') {
-            this.options.send({ ...message, speech: 'unknown' });
+            this.options.send({ ...message, startedMsAgo: since(turn.voiceAt), speech: 'unknown' });
             return;
         }
         let sent = false;
@@ -385,7 +391,8 @@ export class Recognition {
             sent = true;
             this.holding.delete(participantId);
             // Audio lost on the way was never given to the detector: it cannot say there was no voice in it
-            this.options.send({ ...message, speech: speech === 'none' && turn.gapMs > 0 ? 'unknown' : speech });
+            // Counted when it goes: the message may have waited for the detector
+            this.options.send({ ...message, startedMsAgo: since(turn.voiceAt), speech: speech === 'none' && turn.gapMs > 0 ? 'unknown' : speech });
         };
         try {
             const now = ask(participantId, epoch, turn.startedAt, turn.lastAt, done);

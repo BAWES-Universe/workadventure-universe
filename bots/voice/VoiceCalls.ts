@@ -197,6 +197,8 @@ export class VoiceCalls {
     isMeeting?: (spaceName: string) => boolean;
     /** The words of a held turn, for the bot to answer to that person alone. */
     onHeldTurn?: (spaceName: string, personId: string, text: string, heard: HeardLine) => void;
+    /** Words of theirs that came through only in part (a live partial, a turn that was lost): never a line, but a no in them counts. */
+    onHalfHeard?: (spaceName: string, personId: string, text: string) => void;
     /** Calls whose audio is connected both ways, and the rooms the bot is in: whether anyone can hear it now. */
     private readonly joined = new Map<string, number>();
     /** Who is speaking to the bot right now in each bubble, and when someone last started. */
@@ -555,7 +557,10 @@ export class VoiceCalls {
         this.speech.note(personId, turnId, answer.speech, answer.ok);
         this.remember(spaceName, personId, turnId, text, true);
         if (answer.ok && !capped) this.takeHeld(spaceName, personId, turnId);
-        else this.draft(spaceName, personId, { turnId, state: 'lost', text, reason: capped ? 'cap' : 'provider', onlyYou: true });
+        else {
+            this.onHalfHeard?.(spaceName, personId, text);
+            this.draft(spaceName, personId, { turnId, state: 'lost', text, reason: capped ? 'cap' : 'provider', onlyYou: true });
+        }
     }
 
     private start(spaceName: string, person: SpaceUser): void {
@@ -1526,9 +1531,13 @@ export class VoiceCalls {
         const room = this.rooms.get(spaceName);
         const current = call ? call.epoch === message.epoch : room?.sessionId === message.sessionId && room.epoch === message.epoch;
         const to = message.participantId;
+        // When they began, as the worker counted it: the news of it comes later than the voice did, so its arrival is never
+        // taken for the start. A worker from before this says nothing, and then no spoken yes counts from its lines
+        if (message.type !== 'user.partial' && typeof message.startedMsAgo === 'number' && message.startedMsAgo >= 0) {
+            this.noteStart(spaceName, to, message.turnId, Date.now() - message.startedMsAgo);
+        }
         // Someone is speaking to the bot: what it was about to say can wait, and what it is saying has been stopped by the worker
         if (current && message.type === 'user.speech_started') {
-            this.noteStart(spaceName, to, message.turnId, Date.now());
             this.onActivity?.(spaceName);
             this.lastSpeechAt.set(spaceName, performance.now());
             this.talkingIn(spaceName).add(to);
@@ -1547,6 +1556,7 @@ export class VoiceCalls {
                 // Others are here and these words so far are not for the bot: they are not put on the person's screen as if they were
             } else {
                 this.live.set(callKey(spaceName, to), { spaceName, personId: to, turnId: message.turnId, text: message.text });
+                if (message.text) this.onHalfHeard?.(spaceName, to, message.text);
                 this.draft(spaceName, to, { turnId: message.turnId, state: 'live', text: message.text });
             }
         } else if (message.outcome === 'cleared' || !message.text) {
@@ -1566,6 +1576,7 @@ export class VoiceCalls {
         } else {
             // Lost, or finished on a path that has since been replaced: offered back, never sent
             this.stats.staleFromWorker += message.outcome === 'final' ? 1 : 0;
+            this.onHalfHeard?.(spaceName, to, message.text);
             this.remember(spaceName, to, message.turnId, message.text);
             this.draft(spaceName, to, { turnId: message.turnId, state: 'lost', text: message.text, reason: message.outcome === 'final' ? 'path' : message.reason });
         }

@@ -262,8 +262,9 @@ describe('the question', () => {
 
     it('needs who for a send and a price for a payment', () => {
         expect(composeQuestion(facts('Send message', [{ label: 'Text', text: 'hi' }]), false)).toBeNull();
-        expect(composeQuestion(facts('Create order', [{ label: 'Item', text: 'Lamp' }]), false)).toBeNull();
-        expect(composeQuestion(facts('Create order', [{ label: 'Item', text: 'Lamp' }, { label: 'Price', text: '4.5 KWD' }]), false)).toBe("I'll do this: Create order. Item: Lamp. Price: 4.5 KWD. Shall I go ahead?");
+        expect(composeQuestion(facts('Create order', [{ label: 'Item', text: 'Lamp' }], { actsAs: 'Shop' }), false)).toBeNull();
+        const priced = { actsAs: 'Shop', args: { item: 'Lamp', price: 4.5, currency: 'kwd' } };
+        expect(composeQuestion(facts('Create order', [{ label: 'Item', text: 'Lamp' }], priced), false)).toBe("I'll do this: Create order in Shop. Item: Lamp. Price: 4.5 KWD. Shall I go ahead?");
     });
 
     it.each([
@@ -580,5 +581,212 @@ describe('in a held turn, from the tool call to the yes', () => {
         h.playedWhole();
         expect(await h.line('yes')).toBe(true);
         expect(h.run).toHaveBeenCalledTimes(1);
+    });
+});
+
+describe('a yes that says the question’s own verb', () => {
+    it.each([
+        ['yes, cancel it', ['cancel']],
+        ['yes, stop it', ['stop', 'cancel']],
+        ['yes, forget it', ['forget', 'delete']],
+        ['yes delete it', ['delete']],
+        ['نعم الغها', ['cancel']],
+        ['اي انسها', ['forget']],
+        ['ok, start it', ['start', 'run']],
+    ] as const)('"%s" is a yes to that question, and a no to another', (words, verbs) => {
+        expect(parseSpokenAnswer(words, false, verbs)).toBe('yes');
+        expect(parseSpokenAnswer(words, false, ['book'])).not.toBe('yes');
+    });
+
+    it.each(['cancel it', 'stop', 'forget it', 'no', "no, don't cancel", 'wait', 'yes wait', "yes, don't cancel it", 'cancel it, yes'])('"%s" still cancels a question about cancelling', (words) => {
+        expect(parseSpokenAnswer(words, false, ['cancel'])).toBe('no');
+    });
+
+    it('"stop" still cancels a question that is not about stopping', () => {
+        expect(parseSpokenAnswer('yes, stop', true, ['send'])).toBe('no');
+        expect(parseSpokenAnswer('stop', false, ['stop'])).toBe('no');
+    });
+
+    it.each(['please do it', 'yes please do it', 'of course', 'yes I do', 'yes do that', 'yes book it', 'yes, pay', 'yes post it', 'yes, no problem', 'sure, why not', 'اي خلاص', 'Yes, please do it now'])('"%s" is a plain yes', (words) => {
+        expect(parseSpokenAnswer(words)).toBe('yes');
+    });
+
+    it.each(['no problem', 'why not', 'خلاص', 'yes no', 'yes, no problem, but wait', 'sure, why not tomorrow', 'of course not', 'yes, no problem?', 'اي خلاص لا'])('"%s" is not', (words) => {
+        expect(parseSpokenAnswer(words)).not.toBe('yes');
+    });
+
+    it('runs the action on "yes, delete it" to a question about deleting, and keeps the card open meanwhile', async () => {
+        const s = setup();
+        await s.propose({ toolName: 'GMAIL_DELETE_DRAFT', toolTitle: 'Delete draft', args: { subject: 'Lunch' } });
+        const question = "I'll do this: Delete draft in Gmail. Subject: Lunch. Shall I go ahead?";
+        s.heard(question);
+        await s.approvals.onPersonMessage('b1', ROOM, SARA, 'yes, delete it');
+        expect(s.orbit.actions.get('act_1')!.status).toBe('waiting');
+        expect(await s.say('yes, delete it')).toBe('yes');
+        expect(s.run).toHaveBeenCalledTimes(1);
+    });
+});
+
+describe('a spend is asked with its price', () => {
+    const facts = (toolName: string, args: Record<string, unknown>, extra: { actsAs?: string; lines?: Array<{ label?: string; text: string }> } = { actsAs: 'Shop' }) => ({
+        toolName,
+        title: toolName.toLowerCase().split('_').join(' '),
+        lines: extra.lines ?? [],
+        notReviewed: false,
+        args,
+        ...(extra.actsAs ? { actsAs: extra.actsAs } : {}),
+    });
+
+    it('reads the price from the call, with its currency', () => {
+        expect(composeQuestion(facts('SHOP_PLACE_ORDER', { total: '4.5', currency: 'KWD' }), false)).toBe("I'll do this: shop place order in Shop. Price: 4.5 KWD. Shall I go ahead?");
+        expect(composeQuestion(facts('SHOP_PLACE_ORDER', { amount: '$20' }), false)).toContain('Price: 20 $.');
+        expect(composeQuestion(facts('SHOP_PLACE_ORDER', { total_price: { amount: 5, currency: 'USD' } }), true)).toBeNull();
+        expect(composeQuestion(facts('BANK_CREATE_TRANSFER', { amount: 7, currency: 'KWD' }), true)).toContain('السعر: 7 KWD.');
+    });
+
+    it.each([
+        ['a count of items', 'SHOP_PLACE_ORDER', { total_items: 3 }],
+        ['a number with no currency', 'STRIPE_CREATE_REFUND', { amount: 5000 }],
+        ['cents', 'STRIPE_CREATE_REFUND', { amount: 5000, currency: 'usd' }],
+        ['one price of several items', 'SHOP_CREATE_ORDER', { price: 5, currency: 'KWD', quantity: 3 }],
+        ['two prices', 'SHOP_CREATE_ORDER', { items: [{ price: 5 }, { price: 7 }], currency: 'KWD' }],
+        ['nothing at all', 'X_CREATE_CHECKOUT', {}],
+        ['a card line that only looks like one', 'X_CREATE_CHECKOUT', {}],
+    ])('asks for a tap with only %s', (_what, toolName, args) => {
+        expect(composeQuestion(facts(toolName, args, { actsAs: 'Shop', lines: [{ label: 'Amount', text: '5000' }] }), false)).toBeNull();
+    });
+
+    it('asks for a tap when neither who is paid nor the App is known', () => {
+        const args = { amount: 5, currency: 'KWD' };
+        expect(composeQuestion(facts('SEND_MONEY', args, {}), false)).toBeNull();
+        expect(composeQuestion(facts('PAY_BILL', args, { lines: [{ label: 'Merchant', text: 'Zain' }] }), false)).toContain('Price: 5 KWD.');
+    });
+
+    it('says the price is not known where the spend has none yet', () => {
+        expect(composeQuestion(facts('UBER_REQUEST_RIDE', { destination: 'airport' }), false)).toContain("The price isn't known.");
+        expect(composeQuestion(facts('APOLLO_PEOPLE_ENRICH', {}), true)).toContain('السعر غير معروف.');
+    });
+
+    it('asks nothing about a price for what ends or removes', () => {
+        expect(composeQuestion(facts('CANCEL_SUBSCRIPTION', {}), false)).toBe("I'll do this: cancel subscription in Shop. Shall I go ahead?");
+        expect(composeQuestion(facts('DELETE_INVOICE', {}), false)).not.toBeNull();
+    });
+});
+
+describe('no or wait after the yes, or heard only in part', () => {
+    /** A yes is taken and the run is held just before the tool; `then` happens; the run goes on. */
+    async function afterTheYes(then: (s: ReturnType<typeof setup>) => unknown) {
+        const s = setup();
+        await s.propose();
+        s.heard();
+        let open!: () => void;
+        const held = new Promise<void>((resolve) => (open = resolve));
+        Object.assign(s.approvals['deps'], { gate: { decide: async () => (await held, ASK) } });
+        expect(await s.say('yes')).toBe('yes');
+        await then(s);
+        open();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        return s;
+    }
+
+    it.each([
+        ['said', (s: ReturnType<typeof setup>) => s.approvals.onPersonMessage('b1', ROOM, SARA, 'no, wait')],
+        ['half heard', (s: ReturnType<typeof setup>) => s.approvals.halfHeard('b1', ROOM, SARA, 'wait')],
+        ['typed', (s: ReturnType<typeof setup>) => s.approvals.typedWords('b1', ROOM, SARA, 'no, wait')],
+    ])('does not start the action when they say no, %s', async (_how, then) => {
+        const s = await afterTheYes(then);
+        expect(s.run).not.toHaveBeenCalled();
+        expect(s.orbit.finished).toEqual([{ id: 'act_1', outcome: 'notSent' }]);
+    });
+
+    it('starts it when what they say next refuses nothing, or another person says no', async () => {
+        for (const then of [
+            (s: ReturnType<typeof setup>) => s.approvals.onPersonMessage('b1', ROOM, SARA, 'thanks'),
+            (s: ReturnType<typeof setup>) => s.approvals.onPersonMessage('b1', ROOM, { ...SARA, uuid: 'uuid-omar' }, 'no'),
+        ]) {
+            const s = await afterTheYes(then);
+            expect(s.run).toHaveBeenCalledTimes(1);
+        }
+    });
+
+    it('cancels what is asked on a no heard only in part, and on nothing else heard so', async () => {
+        const s = setup();
+        await s.propose();
+        s.heard();
+        for (const words of ['yes', 'yes no', 'sure why', 'lunch at']) await s.approvals.halfHeard('b1', ROOM, SARA, words);
+        expect(s.orbit.actions.get('act_1')!.status).toBe('waiting');
+        await s.approvals.halfHeard('b1', ROOM, SARA, 'no');
+        expect(s.orbit.actions.get('act_1')!.status).toBe('closed');
+        expect(await s.say('yes')).toBe('none');
+        expect(s.run).not.toHaveBeenCalled();
+    });
+
+    it('takes back a computer yes too, until their next yes', async () => {
+        const s = setup();
+        const ask = () => {
+            s.approvals.askComputer('b1', ROOM, SARA, { question: 'Stop the job?', then: { kind: 'control' }, verbs: ['stop', 'cancel'] });
+            s.heard('Stop the job?');
+        };
+        ask();
+        expect(await s.say('yes, stop it')).toEqual({ computer: { kind: 'control' } });
+        expect(s.approvals.calledOff('b1', ROOM, SARA)).toBe(false);
+        await s.approvals.onPersonMessage('b1', ROOM, SARA, 'wait');
+        expect(s.approvals.calledOff('b1', ROOM, SARA)).toBe(true);
+        ask();
+        expect(await s.say('yes')).toEqual({ computer: { kind: 'control' } });
+        expect(s.approvals.calledOff('b1', ROOM, SARA)).toBe(false);
+    });
+});
+
+describe('a payment or a computer job on a spoken yes', () => {
+    const PAY = { toolName: 'BANK_CREATE_TRANSFER', toolTitle: 'Create transfer', entry: { ...ENTRY, serverName: 'Bank', title: 'Create transfer' } };
+    const paying = async () => {
+        const s = setup();
+        const args = { to: 'Omar', amount: 5, currency: 'KWD' };
+        const proposed = await s.propose({ ...PAY, args });
+        const question = (proposed as { line: string }).line;
+        return { ...s, args, question };
+    };
+
+    it('asks with the recipient and amount of the held call, and pays that call once on one yes', async () => {
+        const s = await paying();
+        expect(s.question).toContain('To: Omar.');
+        expect(s.question).toContain('Price: 5 KWD.');
+        s.heard(s.question);
+        expect(await s.say('yes, send it')).toBe('yes');
+        expect(await s.say('yes')).toBe('none');
+        await s.approvals.onPersonMessage('b1', ROOM, SARA, 'yes');
+        expect(s.run).toHaveBeenCalledTimes(1);
+        expect((s.run.mock.calls[0] as unknown[])[3]).toEqual({ to: 'Omar', amount: 5, currency: 'KWD' });
+    });
+
+    it('asks again for a changed amount, and a yes before that question is heard pays nothing', async () => {
+        const s = await paying();
+        s.heard(s.question);
+        expect(await s.say('make it 50')).toBe('no');
+        const again = (await s.propose({ ...PAY, args: { ...s.args, amount: 50 } })) as { line: string };
+        expect(again.line).toContain('Price: 50 KWD.');
+        expect(await s.say('yes')).not.toBe('yes');
+        expect(s.run).not.toHaveBeenCalled();
+        s.heard(again.line);
+        expect(await s.say('yes')).toBe('yes');
+        expect(s.run).toHaveBeenCalledTimes(1);
+        expect((s.run.mock.calls[0] as unknown[])[3]).toEqual({ to: 'Omar', amount: 50, currency: 'KWD' });
+    });
+
+    it('starts the job that was asked about, once: the words of the yes name nothing', async () => {
+        const s = setup();
+        s.approvals.askComputer('b1', ROOM, SARA, { question: 'Start a new job, “Book the hotel”?', then: { kind: 'newJob', title: 'Book the hotel' }, verbs: ['start', 'run'] });
+        s.heard('Start a new job, “Book the hotel”?');
+        expect(await s.say('yes, start it')).toEqual({ computer: { kind: 'newJob', title: 'Book the hotel' } });
+        expect(await s.say('yes, start it')).toBe('none');
+    });
+
+    it('takes no yes for a job once they have asked for something else', async () => {
+        const s = setup();
+        s.approvals.askComputer('b1', ROOM, SARA, { question: 'Start a new job, “Book the hotel”?', then: { kind: 'newJob', title: 'Book the hotel' }, verbs: ['start', 'run'] });
+        s.heard('Start a new job, “Book the hotel”?');
+        expect(await s.say('no, book the flight instead')).toBe('no');
+        expect(await s.say('yes')).toBe('none');
     });
 });

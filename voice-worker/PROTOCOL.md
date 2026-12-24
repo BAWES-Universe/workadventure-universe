@@ -71,7 +71,7 @@ Providers; `src/recognizer.ts` is what a provider's connector implements, and te
 on the current path, one person at a time. A stretch of speech starts at the first words and ends at a pause. Messages carry
 the person's `participantId`, the path's `epoch`, and a `turnId` that ties one stretch together:
 
-* `user.speech_started`: a person started speaking: sent once per stretch, when it has as much voiced audio as the barge-in setting (`VOICE_BARGE_IN_MS`) or its first words come through, whichever is first. A click or a cough that is neither gets no `user.speech_started`; its stretch still ends with `user.turn` `cleared`.
+* `user.speech_started`: a person started speaking: sent once per stretch, when it has as much voiced audio as the barge-in setting (`VOICE_BARGE_IN_MS`) or its first words come through, whichever is first. A click or a cough that is neither gets no `user.speech_started`; its stretch still ends with `user.turn` `cleared`. It and `user.turn` carry `startedMsAgo`: how long before the message was sent the person's voice was first heard in the stretch, so the bot server knows when they began, not when it was told. A spoken yes counts only if it began after the question was heard whole; a worker that leaves `startedMsAgo` out gets no spoken yes counted from live speech (the question is asked again, and its card can be tapped).
 * `user.partial`: all the words so far, replacing the last. For that person's eyes only: the bot server shows them to that
   person as a private event and to nobody else.
 * `user.turn`: how the stretch ended.

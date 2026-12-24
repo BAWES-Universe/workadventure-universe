@@ -37,7 +37,7 @@ import { actionName } from '../mcp/AppBatch';
 import { isJoinedLookup, joinLookupAnswers, lookupRequests, retryWithoutSession, SessionOwners, withoutSession } from '../mcp/AppLookups';
 import { AppActionSorter } from '../mcp/AppActionSorter';
 import { ToolPolicySource } from '../mcp/ToolPolicy';
-import type { ToolApprovals } from '../mcp/ToolApprovals';
+import type { ProposeInput, ToolApprovals } from '../mcp/ToolApprovals';
 import { alreadyAskedLine, appNotUsedLine, narrowToReturns, SHARED_FAILED_LINE, ownerNoteText, settleOutcomeOf, type AppUseAnswer, type AppUseCheck, type AppUseContext, type AppUseRequest, type AppUseSettle, type OwnerNote, type SettleOutcome } from '../mcp/AppUse';
 import { cardTitle, outcomeOf } from '../mcp/ApprovalCard';
 import { quantityOf, type BatchKind } from '../mcp/ToolQuantity';
@@ -49,7 +49,7 @@ import { appendStreamedChunk, parseEmotionsFromResponse } from './EmotionParser'
 import { voiceSpeaks } from '../voice/VoiceSettings';
 import { mayUse, SOMEONE_UNKNOWN, viewFor } from '../memory/Heard';
 import { MarkerWatch, PrivateAnswers, answeredPrivatelyLine, continuedIn, emotionBlockOf, onlyForThemRule, othersHereRule, privateAnswerRule, privateBodyOf, type PrivateAnswerCopies } from './PrivateAnswers';
-import { describeStep, resultOf, showsAsStep, stepDetails, type ToolStep } from './ToolSteps';
+import { describeStep, DoneInTurn, resultOf, showsAsStep, stepDetails, type ToolStep } from './ToolSteps';
 import { jsonrepair } from 'jsonrepair';
 import { resolveVisionSupport } from './providers/visionModels';
 import { normalizeWebUrl } from '../utils/chatLinks';
@@ -183,7 +183,7 @@ import { asksToTryAgain, offersTryAgain, tryAgainNote, type RetryJob } from './C
 import { SPOKEN_NOT_RUN_NOTE, waitsForTyping } from './SpokenTurn';
 import { runsFromSpeech } from '../mcp/Undoable';
 import { turnHeard, turnSaidAloud } from '../client/AloudTurn';
-import { cannotSayLine, isArabic, type ComputerYes } from '../mcp/SpokenAsk';
+import { cannotSayLine, isArabic, notRecordedLine, type AskVerb, type ComputerYes } from '../mcp/SpokenAsk';
 import { ownArgsOf, ownEntry, ownToolName, ownVerdict } from '../mcp/OwnActionCard';
 import { isOwnActionCall, prepareOwnAction, runOwnAction, type OwnDeps } from './OwnActions';
 import { hideSecrets } from '../server/hideSecretsInChat';
@@ -380,6 +380,8 @@ function shortText(value: unknown, max: number): value is string {
  * The key a tool result carries when the bot showed a card to one person in a bubble (#1658): the one plain line everyone
  * reads is the bot's whole reply, so what the model might add never goes out.
  */
+/** What a call from a reply cut off at its length limit is told where it would spend or act: nothing ran. */
+const cutOffRequest = () => ({ success: false, outcome: 'not_sent', error: 'That request was cut off before it was complete.', note: 'Nothing ran and nothing was taken, because your request was cut off before it was whole. Say so in one plain sentence and, if they still want it, ask for it again in a shorter way.' });
 const SHARED_LINE = 'sharedLine';
 /** With it, the cards whose "the bot asks" line this is, so what comes after is said after it. */
 const SHARED_LINE_ID = 'sharedLineId';
@@ -2909,6 +2911,8 @@ export class AIService {
                         let previousRoundCompletionTokens = 0;
                         let previousRoundStartTime = 0;
                         let previousRoundInput = '';
+                        // What this turn did, said before a question asked out loud takes the reply's place in a bubble
+                        const doneInTurn = new DoneInTurn();
 
                         // FlushPendingMedia runs AFTER the for-await loop (below),
                         // unconditionally, to cover both tool-call and no-tool-call paths.
@@ -2984,6 +2988,7 @@ export class AIService {
                                     return shows ? { ...ended, shows } : ended;
                                 });
                             if (toolStepResults.length) yield {content: '', done: false, toolStepResults};
+                            doneInTurn.add(this.stepsOf(pendingToolCalls.filter(call => canAnnounce(call.name)), toolServerMap), toolStepResults);
                             if (turn) {
                                 // In the order the calls were made: a save makes up for a cut-off write only when it is a NEW save of the same kind and the same thing. One answered from
                                 // what was kept (a replay) is not new, and a save of another artifact or file is not that one
@@ -3114,7 +3119,7 @@ export class AIService {
                                 const failedBefore = followUpFailedForHealth;
                                 const errorStatusBefore = followUpErrorStatus;
                                 let refusedForLength = false;
-                                for await (const resultChunk of sharedLine ? this.saySharedLine(sharedLine, sharedLineIds) : this.meteredStream(
+                                for await (const resultChunk of sharedLine ? this.saySharedLine(this.approvals?.isSpokenQuestion?.(sharedLine) ? doneInTurn.before(sharedLine, isArabic(sharedLine)) : sharedLine, sharedLineIds) : this.meteredStream(
                                     ledger,
                                     providerId,
                                     systemPrompt,
@@ -5207,6 +5212,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
             ...(memory ? { offerNewJob: (title: string) => void (memory.pendingNewJob = { title }) } : {}),
             // Confirmed to Orbit only once the reply that names the job reaches the person
             ...(memory?.computerConfirmations ? { confirmations: memory.computerConfirmations } : {}),
+            ...this.calledOffCheck(botId, memory),
             onStarted: pretendRunnerOn() ? (jobId) => void runPretendJob(admin, botId, jobId) : undefined,
         });
         // A job started or queued changes what the bar says: read it fresh next time
@@ -5267,6 +5273,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
             userId,
             ...(typeof memory.isGuest === 'boolean' ? { isGuest: memory.isGuest } : {}),
             state: (memory.computerControls ??= newControlState()),
+            ...this.calledOffCheck(where.botId, memory),
             // The fixed line of each control goes under the reply, and a question counts as asked once that reply reached them
             ...(memory.computerConfirmations ? { confirmations: memory.computerConfirmations } : {}),
             ...(memory.dmSpoken === true ? { spoken: true } : {}),
@@ -5279,20 +5286,34 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         this.computerOnCache.delete(`${where.botId}|${userId}`);
         // In a call, a question this control asked ("Cancel …?") is asked out loud. One at a time: a yes could not say which of two it answers
         const waiting = [...(memory.computerControls?.asks.values() ?? [])].filter((ask) => !ask.told && !ask.answerable);
-        if (waiting.length === 1 && waiting[0].line) this.askAboutComputer(where.botId, where.playerId, { en: waiting[0].line, ar: waiting[0].line }, { kind: 'control' });
+        if (waiting.length === 1 && waiting[0].line) {
+            this.askAboutComputer(where.botId, where.playerId, { en: waiting[0].line, ar: waiting[0].line }, { kind: 'control' }, waiting[0].kind === 'stop' ? ['stop', 'cancel'] : ['cancel']);
+        }
         return result;
+    }
+
+    /** For a turn their spoken yes started: whether they have said no or wait since, asked right before it acts. */
+    private calledOffCheck(botId: string, memory: { dmSaidYes?: ComputerYes; dmRoomId?: string; userUuid?: string } | undefined): { calledOff?: () => boolean } {
+        const { dmSaidYes, dmRoomId, userUuid } = memory ?? {};
+        if (!dmSaidYes || !dmRoomId || !userUuid) return {};
+        return { calledOff: () => this.approvals?.calledOff?.(botId, dmRoomId, { uuid: userUuid }) === true };
+    }
+
+    /** Words that came through only in part, in a call or a held turn: a no or a wait in them cancels what is asked. */
+    halfHeard(botId: string, roomId: string, person: string, words: string): void {
+        void this.approvals?.halfHeard?.(botId, roomId, { uuid: person }, words);
     }
 
     /**
      * Asks a question about the computer out loud, in a live call of the direct chat: the question is the whole reply, and a plain
      * yes to it comes back to that turn (`saidYes`). Undefined when it isn't asked: the typed way stays.
      */
-    private askAboutComputer(botId: string, playerId: number | undefined, words: { en: string; ar: string }, then: ComputerYes): string | undefined {
+    private askAboutComputer(botId: string, playerId: number | undefined, words: { en: string; ar: string }, then: ComputerYes, verbs?: AskVerb[]): string | undefined {
         const memory = playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId) : undefined;
         if (!memory || playerId === undefined || memory.dmInCall !== true || memory.askedAloud !== undefined || !memory.dmRoomId || !memory.userUuid) return undefined;
         const arabic = isArabic(this.conversationMemory?.lastPersonLine?.(botId, playerId)?.message ?? '');
         const question = arabic ? words.ar : words.en;
-        if (!this.approvals?.askComputer?.(botId, memory.dmRoomId, { uuid: memory.userUuid }, { question, then, arabic })) return undefined;
+        if (!this.approvals?.askComputer?.(botId, memory.dmRoomId, { uuid: memory.userUuid }, { question, then, arabic, ...(verbs ? { verbs } : {}) })) return undefined;
         memory.askedAloud = question;
         return question;
     }
@@ -5387,7 +5408,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
             const name = ownToolName(prepared.hold.kind);
             const entry = ownEntry(botId, name);
             if (!entry) return undefined;
-            const asked = await this.askForOk(botId, name, entry, { ...prepared.hold, playerId }, ownVerdict(), playerId);
+            const asked = await this.askForOk(botId, name, entry, { ...prepared.hold, playerId }, ownVerdict(), playerId, undefined, undefined, undefined, prepared.unsaved);
             // Spoken and always asked: it never runs from here
             return asked.kind === 'result' ? asked.result : undefined;
         } catch (error) {
@@ -6311,6 +6332,8 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                         : toolCall.name === PAYMENT_TOOL ? this.appToolsOn(botId, botClient, adminApiService)
                             : toolCall.name === CHANGE_TASK_TOOL ? taskToolsOffered && this.taskToolsOn(botId, playerId, botClient)
                                 : instantRun);
+                    // As on the typed path: a reply cut off at its length limit may carry half a request, and nothing is held to run from it
+                    if (offered && replyCutOff) return { id: toolCall.id, name: toolCall.name, result: cutOffRequest(), endedAt: Date.now() };
                     const held = offered ? await this.holdOwnAction(botId, toolCall.name, spokenArgs, playerId, adminApiService) : undefined;
                     return { id: toolCall.id, name: toolCall.name, result: held ?? { success: false, outcome: 'not_sent', note: SPOKEN_NOT_RUN_NOTE }, endedAt: Date.now() };
                 }
@@ -6343,6 +6366,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                     if (note === SPOKEN_CONSENT_NOTE && memory) {
                         // Telling a job, carrying one on, doing one first: asked on a card that names the job
                         if (TYPED_ONLY_CONTROLS.includes(toolCall.name)) {
+                            if (replyCutOff) return { id: toolCall.id, name: toolCall.name, result: cutOffRequest(), endedAt: Date.now() };
                             const held = await this.holdOwnAction(botId, toolCall.name, args ?? {}, playerId, adminApiService);
                             if (held) return { id: toolCall.id, name: toolCall.name, result: held, endedAt: Date.now() };
                         }
@@ -6752,7 +6776,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                     case INSTANT_RUN_CASE:
                         // A reply cut off by its length limit may carry half a request (the arguments are repaired to be read at all): nothing is run, or paid for, from it
                         if (replyCutOff) {
-                            result = { success: false, outcome: 'not_sent', error: 'That request was cut off before it was complete.', note: 'Nothing ran and nothing was taken, because your request was cut off before it was whole. Say so in one plain sentence and, if they still want it, ask for it again in a shorter way.' };
+                            result = cutOffRequest();
                             break;
                         }
                         result = await this.runInstantToolCall(
@@ -6879,7 +6903,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                                 break;
                             }
                             // Someone else is shown no card, so a job of the owner's that does something is not run on what they said out loud
-                            if (forOthers && saidOutLoud && verdict.heading !== 'looksUp' && (verdict.kind === 'ask' || verdict.fromSpeech)) {
+                            if (forOthers && saidOutLoud && (verdict.heading !== 'looksUp' || verdict.saidBack) && (verdict.kind === 'ask' || verdict.fromSpeech)) {
                                 result = { success: false, outcome: 'not_sent', note: SPOKEN_NOT_RUN_NOTE };
                                 break;
                             }
@@ -7049,7 +7073,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
 
     /** These words are a question asked before an action, or the line that says to tap instead: they are said as they are. */
     isAskedAloud(words: string): boolean {
-        return this.approvals?.isSpokenQuestion?.(words) === true || [cannotSayLine(false), cannotSayLine(true)].some((line) => words.includes(line));
+        return this.approvals?.isSpokenQuestion?.(words) === true || [cannotSayLine(false), cannotSayLine(true), notRecordedLine(false), notRecordedLine(true)].some((line) => words.includes(line));
     }
 
     /** The reply after a card was shown in a bubble: only the line everyone reads (#1658), as if the model had written it. */
@@ -7505,7 +7529,8 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         playerId: number | undefined,
         botClient?: BotClient,
         spaceName?: string,
-        batch?: BatchKind
+        batch?: BatchKind,
+        unsaved?: ProposeInput['unsaved']
     ): Promise<{ kind: 'run' } | { kind: 'result'; result: unknown }> {
         const chat = playerId !== undefined ? this.chatCallFor(botId, playerId, botClient, spaceName) : null;
         if (!this.approvals || !chat || !chat.person.signedIn || !chat.person.identifier) {
@@ -7535,12 +7560,17 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
             // Asked by holding the button: how the card ends is for that person alone
             ...(held ? { alone: true } : {}),
             ...(askAloud ? { askAloud } : {}),
+            ...(unsaved ? { unsaved } : {}),
         });
         if (proposed.kind === 'run') return { kind: 'run' };
         if (askAloud && proposed.kind === 'waiting' && proposed.line && this.approvals.isSpokenQuestion?.(proposed.line)) {
             const memory = inCall ? this.conversationMemory?.getMemory(botId, playerId!) : undefined;
             // The first question of the turn is the one said: a second card's was not kept
-            if (memory) memory.askedAloud ??= proposed.line;
+            if (memory) {
+                memory.askedAloud ??= proposed.line;
+                // The question names what would be forgotten: it is said, and not kept in the chat's memory
+                if (unsaved) memory.askedPrivate = proposed.line;
+            }
             if (held) this.armWhenHeard(botId, chat.chat.ref, { uuid: chat.person.identifier, playerId }, proposed.line, botClient!);
         }
         // The line everyone in the bubble reads travels with the result: it is the bot's whole reply (see the follow-up)

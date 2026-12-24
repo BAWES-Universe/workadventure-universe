@@ -230,6 +230,8 @@ export interface MatrixDmApprovals {
     handleTap(botId: string, roomId: string, person: Asker, tap: ParsedTap): Promise<void>;
     /** The person wrote to the bot: remembered approvals last longer and cards still waiting for them close. Never throws. */
     onPersonMessage(botId: string, roomId: string, person: Asker, spoken?: string): Promise<void>;
+    /** The words of a typed line: a no in it also holds back what their last spoken yes has not started yet. */
+    typedWords?(botId: string, roomId: string, person: Asker, words: string): void;
     /** The person's message starts a new request: what the last one made no longer counts against it (#1662). Never throws. */
     newRequest?(botId: string, roomId: string, person: Asker): void;
 }
@@ -2778,6 +2780,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
         if (!catchUp) {
             // It never throws; a slow Orbit holds the answer back only for a moment (the cards close with the next message)
             // A line said in a call is handed on with its words: only a refusal or a change closes an approval card with it (#2004)
+            if (!callSpokenOf(content[CALL_SPOKEN_KEY])) this.deps.approvals?.typedWords?.(botId, event.room_id, asker, String(content.body ?? ''));
             const closing = callSpokenOf(content[CALL_SPOKEN_KEY])
                 ? this.deps.approvals?.onPersonMessage(botId, event.room_id, asker, String(content.body ?? ''))
                 : this.deps.approvals?.onPersonMessage(botId, event.room_id, asker);

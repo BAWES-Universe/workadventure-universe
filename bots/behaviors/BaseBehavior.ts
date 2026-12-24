@@ -346,6 +346,11 @@ export abstract class BaseBehavior {
     /**
      * Set AI service, Admin API service, ConversationStorage, ResponseProcessor, and MetricsCollector (called by BotManager)
      */
+    /** Words of a person's that came through only in part: a no in them cancels what they are being asked. */
+    halfHeard(botId: string, spaceName: string, person: string, words: string): void {
+        this.aiService?.halfHeard?.(botId, spaceName, person, words);
+    }
+
     setServices(aiService: AIService, adminApiService: AdminApiService, conversationStorage?: ConversationStorage, responseProcessor?: ResponseProcessor | null, metricsCollector?: BotMetricsCollector | null): void {
         this.aiService = aiService;
         this.adminApiService = adminApiService;

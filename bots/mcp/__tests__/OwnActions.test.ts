@@ -11,7 +11,7 @@ import { COMPUTER_FILE_JOB_TOOL, fileJobEntry, fileJobVerdict, fileQuestion, isB
 import { AIService } from '../../ai/AIService';
 import { newControlState, startControlTurn } from '../../ai/ComputerControlTools';
 import { ConfirmationQueue } from '../../ai/ComputerTools';
-import { sayingCallReplies } from '../../server/CallReplies';
+import { rememberingAsks, sayingCallReplies } from '../../server/CallReplies';
 
 vi.mock('../../client/BotClient', () => ({ BotClient: vi.fn() }));
 const keyApps = vi.hoisted(() => ({ list: [] as Array<Record<string, unknown>> }));
@@ -172,6 +172,100 @@ describe('forgetting, said out loud', () => {
     });
 });
 
+describe('what is being forgotten is not kept anywhere', () => {
+    const PASSWORD = 'hunter2hunter';
+    const withSecret = () => {
+        const s = setup();
+        s.memory.personalInfo = { preferences: ['tea'], facts: new Map([['bank_password', PASSWORD]]) };
+        return s;
+    };
+    const saved = (s: ReturnType<typeof setup>) => JSON.stringify([...s.orbit.actions.values()]);
+    const drawn = (content: Record<string, any>) => JSON.stringify(content['m.new_content'] ?? content);
+
+    it('saves the things and a hash with Orbit, never their words, and draws the ended card without them', async () => {
+        const s = setup();
+        await s.call('forget_memory', { about: 'tea' });
+        expect(saved(s)).not.toContain('tea');
+        expect(drawn(s.sent[0])).toContain('that you like tea');
+        // Nor are they copied into the call's line for a locked phone
+        const remembered = rememberingAsks({ send: async () => '$x', say: async () => undefined });
+        await remembered.cards.send('b1', ROOM, { ...s.sent[0] });
+        expect(remembered.since(ROOM, 0)).toBe('Forget for good');
+        s.heard();
+        await s.say('yes');
+        expect(s.forget).toHaveBeenCalledTimes(1);
+        expect(drawn(s.sent.at(-1)!)).not.toContain('tea');
+        expect(drawn(s.sent.at(-1)!)).toContain('1 thing I remember about you');
+        expect(s.memory.askedPrivate).toBe("I'll forget this for good: that you like tea. Shall I go ahead?");
+    });
+
+    it('draws a card that was refused, or typed over, without them too', async () => {
+        for (const end of [(s: ReturnType<typeof setup>) => s.approvals.onPersonMessage('b1', ROOM, SARA, 'no'), (s: ReturnType<typeof setup>) => s.approvals.onPersonMessage('b1', ROOM, SARA)]) {
+            const s = setup();
+            await s.call('forget_memory', { about: 'tea' });
+            await end(s);
+            expect(drawn(s.sent.at(-1)!)).not.toContain('tea');
+        }
+    });
+
+    it('never puts a secret on the card or in the question: its label alone', async () => {
+        const s = withSecret();
+        await s.call('forget_memory', { about: 'bank password' });
+        expect(s.memory.askedAloud).toContain('your bank password');
+        for (const where of [saved(s), JSON.stringify(s.sent), s.memory.askedAloud]) expect(where).not.toContain(PASSWORD);
+        s.heard();
+        await s.say('yes');
+        expect(s.forget).toHaveBeenCalledTimes(1);
+        for (const where of [saved(s), JSON.stringify(s.sent)]) expect(where).not.toContain(PASSWORD);
+    });
+
+    it('says to ask again where the card that ended is reviewed', async () => {
+        const s = setup();
+        const said: string[] = [];
+        Object.assign(s.approvals['deps'].cards, { say: async (_bot: string, _room: string, text: string) => void said.push(text) });
+        await s.call('forget_memory', { about: 'tea' });
+        await s.approvals.onPersonMessage('b1', ROOM, SARA);
+        await s.approvals.handleTap('b1', ROOM, SARA, { ask: 'act_1', revision: 2, tap: { action: 'reviewAgain' } as never });
+        expect(said).toEqual(['Ask me again, so I can say what would be forgotten.']);
+        expect(s.orbit.actions.size).toBe(1);
+    });
+});
+
+describe('a no after the yes to a computer job', () => {
+    it('starts no job and sends no control, checked right before each', async () => {
+        const s = setup();
+        const startComputerJob = vi.fn(async () => ({ id: 'j2', status: 'running', queuedFor: null }));
+        Object.assign(s.admin, { startComputerJob });
+        s.memory.dmSaidYes = { kind: 'newJob', title: 'Visa form' };
+        await s.approvals.onPersonMessage('b1', ROOM, SARA, 'no, wait');
+        expect(await s.service['runComputerToolCall']({ job: 'Visa form' }, { botId: 'b1', playerId: 7 })).toMatchObject({ started: false });
+        expect(startComputerJob).not.toHaveBeenCalled();
+        s.memory.dmSaidYes = { kind: 'control' };
+        await s.service['runComputerControlCall']('pause_computer_job', {}, { botId: 'b1', playerId: 7 });
+        expect(s.admin.controlComputerJobs.mock.calls.map((call) => call[2].action)).toEqual(['list']);
+    });
+});
+
+describe('when the yes cannot be taken', () => {
+    it('says aloud that it could not record it, and runs nothing', async () => {
+        const s = setup();
+        await s.call(...CANCEL);
+        s.heard();
+        s.orbit.down = true;
+        expect(await s.say('yes')).toEqual({ again: "I couldn't record your yes, so nothing was done. Tap the card in a moment." });
+        expect(s.changed).not.toHaveBeenCalled();
+        expect(s.service.isAskedAloud("I couldn't record your yes, so nothing was done. Tap the card in a moment.")).toBe(true);
+    });
+
+    it('holds nothing from a reply that was cut off at its length limit, on the spoken path as on the typed one', async () => {
+        const s = setup();
+        const [done] = await s.service['executeToolCalls']([{ id: 'c1', name: CANCEL[0], arguments: JSON.stringify(CANCEL[1]) }], undefined, undefined, new Map() as never, undefined, undefined, 'b1', 7, undefined, undefined, true, undefined, undefined, undefined, true, false, false, undefined, 'dm');
+        expect(done.result).toMatchObject({ success: false, outcome: 'not_sent', error: 'That request was cut off before it was complete.' });
+        expect(s.orbit.actions.size).toBe(0);
+        expect(s.memory.askedAloud).toBeUndefined();
+    });
+});
+
 describe('a computer job, said out loud', () => {
     it('is carried on only after their yes to a question that names it', async () => {
         const s = setup();
@@ -242,6 +336,25 @@ describe('taking payments on a page, said out loud', () => {
         await s.say('yes');
         await s.say('yes');
         expect(s.paid).toHaveBeenCalledTimes(1);
+    });
+
+    it('sets up the amount they were asked about, and asks again for a changed one', async () => {
+        const s = paying();
+        await s.call('take_payments_on_page', ARGS);
+        s.heard();
+        expect(await s.say('no, make it 6')).toBe('no');
+        expect(s.paid).not.toHaveBeenCalled();
+        delete s.memory.askedAloud;
+        await s.call('take_payments_on_page', { ...ARGS, amount: '6' });
+        expect(s.memory.askedAloud).toContain('6 KWD');
+        expect(await s.say('yes')).not.toBe('yes');
+        expect(s.paid).not.toHaveBeenCalled();
+        s.heard();
+        expect(await s.say('yes')).toBe('yes');
+        expect(await s.say('yes')).toBe('none');
+        expect(s.paid).toHaveBeenCalledTimes(1);
+        expect(JSON.stringify(s.paid.mock.calls[0])).toContain('"amount":"6"');
+        expect(JSON.stringify(s.paid.mock.calls[0])).not.toContain('4.500');
     });
 
     it('does nothing when the App was switched off or replaced since', async () => {

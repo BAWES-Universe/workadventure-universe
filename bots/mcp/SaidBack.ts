@@ -2,7 +2,8 @@
  * What a spoken request is always said back for and needs a yes to, whatever the settings say (the voice rule of 24 Dec 2026):
  * it sends something to someone, posts or publishes, spends money, or deletes. A provider may file such a call under "Makes new
  * things" or "Changes things", so it is read from the call's name, its title and its inputs. When in doubt it asks: a false match
- * only means a question. It says nothing about typed requests or look-ups, which never come here to be held.
+ * only means a question. A tool filed under "Looks things up" is read by its name alone (`lookUpActs`). It says nothing about
+ * typed requests, which never come here to be held.
  */
 import { isBatchTool, nameRule } from './AppActions';
 import { batchCalls } from './AppBatch';
@@ -31,7 +32,9 @@ function inputsOf(value: unknown, key = '', depth = 0, found: Array<[string, unk
     if (depth > 8) return found;
     if (typeof value === 'string' && /^\s*[[{]/.test(value)) {
         try {
-            return inputsOf(JSON.parse(value), '', depth + 1, found);
+            const parsed = JSON.parse(value) as unknown;
+            // A list written as text goes by the same name as a list
+            return inputsOf(parsed, Array.isArray(parsed) ? key : '', depth + 1, found);
         } catch {
             return found;
         }
@@ -124,8 +127,8 @@ function sendsSomething(name: string, title: string, args: unknown): boolean {
 
 /* ------------------------------------ spending ------------------------------------ */
 
-/** Words that say it buys, moves money, or starts something that is billed. */
-const SPENDS = set(
+/** Words that say it buys, moves money, or starts something that is billed. The spoken question reads the same list (SpokenAsk.ts). */
+export const SPENDS = set(
     'PAY PAYS PAYMENT PAYMENTS PAYOUT PAYOUTS PURCHASE PURCHASES BUY BUYS CHARGE CHARGES CHECKOUT CHECKOUTS ORDER ORDERS ' +
         'INVOICE INVOICES REFUND REFUNDS TRANSFER TRANSFERS TRANSACT TRANSACTS TRANSACTION TRANSACTIONS TRADE TRADES SWAP SWAPS ' +
         'WITHDRAW WITHDRAWS WITHDRAWAL WITHDRAWALS CAMPAIGN CAMPAIGNS SUBSCRIBE SUBSCRIPTION SUBSCRIPTIONS BOOK BOOKING BOOKINGS ' +
@@ -143,12 +146,175 @@ function makesPaidMedia(words: readonly string[]): boolean {
     return has(words, set('CREATE MAKE')) && has(words, set('VIDEO VIDEOS AVATAR SONG SONGS MUSIC'));
 }
 
+/* ------------------------------------ deleting ------------------------------------ */
+
+/** Words that say something is taken away, undone or ended. */
+const DELETES = set(
+    'DELETE DELETES DEL REMOVE REMOVES RM RMDIR TRASH CLEAR CLEARS PURGE PURGES WIPE WIPES ERASE ERASES DESTROY DESTROYS DROP DROPS ' +
+        'EMPTY TRUNCATE RESET RESETS TERMINATE TERMINATES REVOKE REVOKES UNSUBSCRIBE CANCEL CANCELS'
+);
+/** The same inside one run-together word (deletecard, purgequeue). The exceptions are other words: swipe, preset, dropbox, Clearbit. */
+const DELETES_INSIDE =
+    /DELETE|REMOVE|PURGE|DESTROY|TRASH|TRUNCATE|TERMINATE|REVOKE|UNSUBSCRIBE|ERASE|CANCEL|(?<!S)WIPE|CLEAR(?!BIT|ANCE|ANCING|LY|VIEW|SCOPE|WATER|WAY|IF|INGHOUSE)|^DROP(?!BOX|DOWN|LET|SHIP|SHOT|OFF|IN|CONTACT)|(?<!P)RESET|EMPTY(TRASH|FOLDER|BIN|BUCKET|CART|ALL)/;
+/** Inputs that, when set, delete. */
+const DELETE_FLAGS = set('trashed deleted istrashed isdeleted trash delete remove purge erase destroy wipe clear clearall permanent permanentlydelete harddelete movetotrash');
+const TRASH_PLACE = /^(\[gmail\]\/)?(trash|deleted ?items?|bin)$/i;
+const DELETED_STATE = /^(deleted|trash|trashed|cancell?ed|removed)$/i;
+/** Inputs that carry a statement for a database. */
+const STATEMENT_INPUTS = set('sql query statement command script code');
+const STATEMENT_DELETES = /\bdelete\s+from\b|\bdrop\s+(table|database|schema|view|index|column|constraint|trigger|function|procedure|type|role|user)\b|\btruncate\b/i;
+
+/** Whether these words of a name or an operation say something is taken away. */
+function deletesByWords(words: readonly string[]): boolean {
+    const makes = has(words, set('CREATE NEW ADD INSERT MAKE'));
+    return words.some((word, at) => {
+        // "Create an empty sheet" and "create a drop down" take nothing away
+        if (makes && word === 'EMPTY') return false;
+        if (word === 'DROP' && ['DOWN', 'OFF', 'SHIP'].includes(words[at + 1] ?? '')) return false;
+        return DELETES.has(word) || DELETES_INSIDE.test(word);
+    });
+}
+
+/** Whether the inputs say so: a trashed flag, the Trash label, a deleted state, a DELETE or DROP statement, or a delete, spend or send operation. */
+function inputsDeleteOrAct(name: string, args: unknown): boolean {
+    const sql = /SQL/i.test(name);
+    return inputsOf(args).some(([key, value]) => {
+        if (DELETE_FLAGS.has(key) && !saysNothing(value) && !saysNo(value)) return true;
+        // Notion's "archive" is its bin
+        if (key === 'archived' && /^notion/i.test(name) && !saysNo(value) && !saysNothing(value)) return true;
+        if (typeof value !== 'string') return false;
+        if (sql && /\b(delete|drop|truncate)\b/i.test(value)) return true;
+        if (STATEMENT_INPUTS.has(key) && STATEMENT_DELETES.test(value)) return true;
+        if ((key === 'status' || key === 'state') && DELETED_STATE.test(value.trim())) return true;
+        if (/label|folder|mailbox|destination/.test(key) && !key.startsWith('remove') && TRASH_PLACE.test(value.trim())) return true;
+        if (!VERB_INPUTS.has(key)) return false;
+        const words = wordsOf(value);
+        // "list_orders" reads; what it names is not what it does
+        return !READS.has(words[0] ?? '') && (deletesByWords(words) || has(words, SPENDS) || words.some((word) => SPENDS_INSIDE.test(word)) || nameRule(value) !== null);
+    });
+}
+
+/* ------------------------------------ look-ups ------------------------------------ */
+
+/** Words that say a call only reads. */
+const READS = set(
+    'GET GETS LIST LISTS SEARCH SEARCHES FIND FINDS FETCH FETCHES READ READS LOOKUP LOOK QUERY CHECK CHECKS SHOW VIEW VIEWS COUNT DESCRIBE ' +
+        'RETRIEVE BROWSE SCAN SUMMARIZE SUMMARISE ANALYZE ANALYSE VALIDATE VERIFY PREVIEW ESTIMATE COMPARE DOWNLOAD'
+);
+const READS_AT_THE_START = /^(GET|LIST(?!EN|ING)|SEARCH|FIND|FETCH|READ|LOOKUP|QUERY|CHECK(?!OUT|IN)|RETRIEVE|COUNT|DESCRIBE|VIEW|SHOW)/;
+/** A trailing word that makes a name about something that exists ("ORDER_STATUS"). */
+const ABOUT = set('HISTORY STATUS DETAIL DETAILS INFO INFORMATION SUMMARY');
+/** Things that are listed: as the last word of a look-up they name what is read ("LINEAR_COMMENTS"), not what is done. */
+const LISTED = set(
+    'COMMENTS INVITES INVITATIONS REPLIES POSTS TWEETS REVIEWS MEMBERS REACTIONS MESSAGES NOTIFICATIONS PERMISSIONS PAYMENTS CHARGES ' +
+        'INVOICES ORDERS PAYOUTS PURCHASES SUBSCRIPTIONS BOOKINGS REFUNDS TRANSFERS TRANSACTIONS CALLS'
+);
+/** What it does, as a verb: these win over a word further on that says reading ("PAY_AND_GET_RECEIPT"). */
+const ACT_VERBS = set('SEND DELETE REMOVE PAY BUY PURCHASE CHARGE BOOK PLACE SUBMIT REFUND TRANSFER WITHDRAW DONATE SUBSCRIBE PUBLISH POST CANCEL SHARE INVITE REPLY FORWARD ENRICH PURGE WIPE ERASE DESTROY DROP TRUNCATE TERMINATE REVOKE');
+
+/** Whether words with no read verb among them say the call sends, spends or deletes. */
+const actsByWords = (words: readonly string[]): boolean => {
+    const acting = words.filter((word, at) => !(at === words.length - 1 && LISTED.has(word)));
+    return (
+        has(acting, ACT_VERBS) ||
+        has(acting, SPENDS) ||
+        has(acting, SENDING) ||
+        acting.some((word) => SENDING_INSIDE.test(word) || SPENDS_INSIDE.test(word)) ||
+        deletesByWords(acting) ||
+        makesPaidMedia(acting)
+    );
+};
+
+function namesAnAct(text: string): boolean {
+    const words = wordsOf(text);
+    if (!words.length) return false;
+    const read = words.findIndex((word) => READS.has(word) || READS_AT_THE_START.test(word));
+    if (read >= 0) {
+        // Acting before the reading, or "and" then an act ("FIND_AND_DELETE")
+        return has(words.slice(0, read), ACT_VERBS) || words.some((word, at) => ['AND', 'THEN', 'OR'].includes(word) && ACT_VERBS.has(words[at + 1] ?? ''));
+    }
+    if (ABOUT.has(words[words.length - 1]) && !ACT_VERBS.has(words[0])) return false;
+    return actsByWords(words);
+}
+
+/**
+ * Whether a tool filed under "Looks things up" is named as one that sends, spends or deletes (`place_order`, `send_sms`): said out
+ * loud, it is then asked about like any other. A batch is when any of its actions is.
+ */
+export function lookUpActs(name: string, args?: unknown, title = ''): boolean {
+    if (batchCalls(args)?.some((call) => lookUpActs(call.slug, call.args))) return true;
+    return !isBatchTool(name) && (namesAnAct(name) || namesAnAct(title));
+}
+
+/** The words alone say it spends: the one list for asking (here) and for what the question must then say (SpokenAsk.ts). */
+const spendsByWords = (words: readonly string[]): boolean =>
+    has(words, SPENDS) || words.some((word) => SPENDS_INSIDE.test(word)) || makesPaidMedia(words) || (words.includes('DOMAIN') && words.includes('REGISTER'));
+
 /** Whether a call's name, title or inputs say it spends money. */
 export function spendsMoney(name: string, args?: unknown, title = ''): boolean {
-    const words = [...wordsOf(name), ...wordsOf(title)];
-    if (has(words, SPENDS) || words.some((word) => SPENDS_INSIDE.test(word)) || makesPaidMedia(words)) return true;
-    if (words.includes('DOMAIN') && words.includes('REGISTER')) return true;
+    if (spendsByWords([...wordsOf(name), ...wordsOf(title)])) return true;
     return inputsOf(args).some(([key, value]) => MONEY_INPUTS.has(key) && !saysNothing(value));
+}
+
+/** Spends that move an amount of money: the question must name that amount. Other spends may have a price nobody knows yet. */
+const MOVES_MONEY = set(
+    'PAY PAYS PAYMENT PAYMENTS PAYOUT PAYOUTS PURCHASE PURCHASES BUY BUYS ORDER ORDERS CHECKOUT CHECKOUTS CHARGE CHARGES INVOICE INVOICES ' +
+        'REFUND REFUNDS TRANSFER TRANSFERS TRANSACT TRANSACTS TRANSACTION TRANSACTIONS TRADE TRADES SWAP SWAPS WITHDRAW WITHDRAWS WITHDRAWAL ' +
+        'WITHDRAWALS DONATE DONATION TOPUP BID TIP DEPOSIT PLEDGE SETTLE BILL BOOK BOOKING BOOKINGS SUBSCRIBE SUBSCRIPTION SUBSCRIPTIONS REDEEM MONEY FUNDS'
+);
+/** Ending or removing something spends nothing ("cancel the subscription"), and neither does reading about it. */
+const UNDOES = set('CANCEL CANCELS DELETE DELETES REMOVE REMOVES TRASH VOID UNSUBSCRIBE ARCHIVE');
+
+/** What a call spends, by its name and title: `money` moves an amount, `other` is billed some other way, null spends nothing. */
+export function spendKind(name: string, title = ''): 'money' | 'other' | null {
+    const words = [...wordsOf(name), ...wordsOf(title)];
+    if (has(words, UNDOES) || (has(words, READS) && !has(words, ACT_VERBS))) return null;
+    if (has(words, MOVES_MONEY) || words.some((word) => SPENDS_INSIDE.test(word))) return 'money';
+    return spendsByWords(words) ? 'other' : null;
+}
+
+/** Inputs that hold what is paid. A total wins over what one item costs. */
+const TOTAL_INPUTS = set('total totalamount totalprice totalcost grandtotal amounttotal');
+const PRICE_INPUTS = set('amount price cost priceamount amountmicros unitprice unitamount');
+const CURRENCY_INPUTS = set('currency currencycode currencyiso');
+const QUANTITY_INPUTS = set('quantity qty count itemcount');
+const CODE = /^[A-Z]{3}$/;
+
+/** One amount with its currency as text, or null. */
+function moneyText(amount: string, currency: string | undefined): string | null {
+    const text = amount.trim();
+    const own = /^(?:([A-Z]{3}|[$€£])\s?)?(\d+(?:[.,]\d+)*)(?:\s?([A-Z]{3}|[$€£]))?$/.exec(text);
+    if (!own || !(Number(own[2].replace(/,/g, '')) > 0)) return null;
+    const written = own[1] ?? own[3];
+    // Two currencies that don't agree are no price
+    if (written && currency && written !== currency) return null;
+    const unit = written ?? currency;
+    return unit ? `${own[2]} ${unit}` : null;
+}
+
+/**
+ * The price a call pays, read from the call's own inputs: one amount with its currency ("4.5 KWD"). Null when there is none, when
+ * there are several, when it is one item's price of several items, or when it may be in cents.
+ */
+export function priceOf(name: string, args: unknown): string | null {
+    const inputs = inputsOf(args);
+    const currencies = new Set(
+        inputs
+            .filter(([key, value]) => CURRENCY_INPUTS.has(key) && typeof value === 'string' && CODE.test(value.trim().toUpperCase()))
+            .map(([, value]) => (value as string).trim().toUpperCase())
+    );
+    if (currencies.size > 1) return null;
+    const [currency] = currencies;
+    const totals = inputs.filter(([key, value]) => TOTAL_INPUTS.has(key) && !saysNothing(value));
+    const found = totals.length ? totals : inputs.filter(([key, value]) => PRICE_INPUTS.has(key) && !saysNothing(value));
+    if (found.length !== 1) return null;
+    const [key, value] = found[0];
+    if (!totals.length && inputs.some(([other, quantity]) => QUANTITY_INPUTS.has(other) && Number(quantity) > 1)) return null;
+    // Stripe and "unit amount" count in cents, and nothing says how many of them make one
+    if (/^stripe/i.test(name) || key === 'unitamount' || inputs.some(([other]) => /cents|minorunits?/.test(other))) return null;
+    if (key === 'amountmicros') return Number(value) > 0 ? moneyText(String(Number(value) / 1_000_000), currency) : null;
+    if (typeof value === 'number') return moneyText(String(value), currency);
+    return typeof value === 'string' ? moneyText(value, currency) : null;
 }
 
 /* ------------------------------------ the check ------------------------------------ */
@@ -159,5 +325,14 @@ export function alwaysSaidBack(name: string, args?: unknown, title = ''): boolea
     if (calls?.some((call) => alwaysSaidBack(call.slug, call.args))) return true;
     // The batch tool is only what is in it; one whose actions can't be read could hold anything
     if (isBatchTool(name)) return !calls && args !== undefined;
-    return nameRule(name) !== null || nameRule(title) !== null || spendsMoney(name, args, title) || sendsSomething(name, title, args);
+    return (
+        nameRule(name) !== null ||
+        nameRule(title) !== null ||
+        spendsMoney(name, args, title) ||
+        sendsSomething(name, title, args) ||
+        deletesByWords(wordsOf(name)) ||
+        deletesByWords(wordsOf(title)) ||
+        (/^notion/i.test(name) && wordsOf(name).includes('ARCHIVE')) ||
+        inputsDeleteOrAct(name, args)
+    );
 }

@@ -275,6 +275,8 @@ export interface ComputerToolContext {
     reviewed?: ReadonlySet<string>;
     /** Called once a job is running, so a development server can pretend to do it. */
     onStarted?: (jobId: string) => void;
+    /** Set where a spoken yes allowed this start: whether they have said no or wait since. Asked right before anything is sent. */
+    calledOff?: () => boolean;
     /**
      * "Try again" (piece 8): the ended job Orbit named for this turn, only when the person's words ask to try again or this is their first message since Brick told them how it ended
      * (`ComputerTryAgain`). A `use_computer` with `try_again: true` carries THAT job on, under its title; without it (or without `try_again`) a start is an ordinary fresh job.
@@ -378,6 +380,7 @@ const dispatchedTurns = new WeakSet<Map<string, StartKeyEntry>>();
 const turnEpochs = new WeakMap<Map<string, StartKeyEntry>, number>();
 const epochOf = (starts: Map<string, StartKeyEntry> | undefined): number => (starts ? (turnEpochs.get(starts) ?? 0) : 0);
 const OVERTAKEN_NOTE = 'They wrote again while this was being checked, so nothing was started by this call.';
+const CALLED_OFF_NOTE = 'They said no or wait after their yes, so nothing was started. Say so in one plain sentence.';
 const START_DISPATCHED_NOTE = 'A start for this person was already sent in this same turn, so this call sent nothing more and asked them nothing. Do not call use_computer again in this turn. Say nothing more about starting: what that start did is told to them separately.';
 const TRY_AGAIN_HELD_NOTE = 'They asked to try a job again and it could not be found just now, so NOTHING was started: a retry never becomes a new job on its own. Say in one plain sentence that it could not be checked and they can ask again in a moment. Do not call use_computer again for it in this turn.';
 /** The note when an ordinary start of this turn is held back by a retry that found nothing (see `TRY_AGAIN_HELD_SLOT`), else undefined. */
@@ -852,6 +855,10 @@ export async function runComputerTool(args: Record<string, unknown>, context: Co
             if (heldNote) {
                 if (!priorSend) await dropKey();
                 return { started: false, success: false, note: heldNote };
+            }
+            if (context.calledOff?.()) {
+                if (!priorSend) await dropKey();
+                return { started: false, success: false, note: CALLED_OFF_NOTE };
             }
             // From here a start is on its way, whatever comes back: a `try_again` of this turn that begins now must not say that nothing was started
             if (context.startKeys) dispatchedTurns.add(context.startKeys);

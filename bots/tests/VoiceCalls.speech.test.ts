@@ -48,6 +48,48 @@ describe('a line said in a call', () => {
         expect(t.calls.speech.of('room_7', '1-1')).toBe(speech);
     });
 
+    it('dates the start of a line from when the voice began, not from when the worker told of it', () => {
+        vi.useFakeTimers();
+        try {
+            vi.setSystemTime(50_000);
+            const t = talking();
+            const sessionId = (t.sent[0] as { sessionId: string }).sessionId;
+            // Announced 1.2 s after the person began, as a quiet "yes" said over the question is
+            t.fromWorker({ type: 'user.speech_started', sessionId, participantId: 'room_7', epoch: 1, turnId: '1-1', startedMsAgo: 1200 });
+            expect(t.calls.startedAt(SPACE, 'room_7', '1-1')).toBe(48_800);
+            // A stretch that was never announced on its own is dated by its end
+            vi.setSystemTime(60_000);
+            t.turn('1-2', { startedMsAgo: 2500 });
+            expect(t.calls.startedAt(SPACE, 'room_7', '1-2')).toBe(57_500);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it('knows no start from a worker that does not send one, so no spoken yes counts from its lines', () => {
+        const t = talking();
+        const sessionId = (t.sent[0] as { sessionId: string }).sessionId;
+        t.fromWorker({ type: 'user.speech_started', sessionId, participantId: 'room_7', epoch: 1, turnId: '1-1' });
+        t.turn('1-1');
+        t.turn('1-2', { startedMsAgo: -5 });
+        expect(t.calls.startedAt(SPACE, 'room_7', '1-1')).toBeUndefined();
+        expect(t.calls.startedAt(SPACE, 'room_7', '1-2')).toBeUndefined();
+    });
+
+    it('tells the bot of words that come through only in part: while still speaking, and a turn that was lost', () => {
+        const t = talking();
+        const half = vi.fn();
+        t.calls.onHalfHeard = half;
+        const sessionId = (t.sent[0] as { sessionId: string }).sessionId;
+        t.fromWorker({ type: 'user.partial', sessionId, participantId: 'room_7', epoch: 1, turnId: '1-1', text: 'no' });
+        t.turn('1-1', { outcome: 'lost', reason: 'provider', text: 'no wait' });
+        t.turn('1-2', { text: 'yes' });
+        expect(half.mock.calls).toEqual([
+            [SPACE, 'room_7', 'no'],
+            [SPACE, 'room_7', 'no wait'],
+        ]);
+    });
+
     it('is `unknown` from an older worker that sends no field, or for anything else in it', () => {
         const t = talking();
         t.turn('1-1');

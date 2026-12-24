@@ -530,3 +530,50 @@ describe('the steps line and a review\'s notes (CodeRabbit round 11)', () => {
         expect([...(dm2 as any).playerIds.values()].some((id: number) => memory2.holdsReviewWords(BOT, id))).toBe(true);
     });
 });
+
+/** The reply is the question a yes answers, so what else the turn did is said before it (the voice rule of 24 Dec 2026). */
+describe('a reply that became a question asked out loud', () => {
+    const question = "I'll do this: Send email in Gmail. To: ali@example.com. Shall I go ahead?";
+    const steps = [
+        { id: 'r1', doing: 'Setting a reminder', done: 'Set a reminder', group: 'set_reminder', kind: 'write' },
+        { id: 'r2', doing: 'Using Fetch emails', done: 'Used Fetch emails', group: 'tool:x', kind: 'read' },
+        { id: 'r3', doing: 'Using Send email', done: 'Used Send email', group: 'tool:y', kind: 'write' },
+    ];
+    async function replied(ask: string, privately = false) {
+        const { ConversationMemory } = await import('../memory/ConversationMemory');
+        const memory = new ConversationMemory();
+        let playerId = 0;
+        const dm = await service(
+            async function* () {
+                yield { content: '', done: false, reset: true, toolSteps: steps };
+                yield { content: '', done: false, toolStepResults: [{ id: 'r1', ok: true }, { id: 'r2', ok: true }, { id: 'r3', ok: false, waiting: true }] };
+                const held = memory.getMemory(BOT, playerId)!;
+                held.askedAloud = ask;
+                if (privately) held.askedPrivate = ask;
+                yield { content: 'Done, anything else?', done: true };
+            },
+            { conversationMemory: memory, shouldShowToolCalls: async () => false }
+        );
+        const get = (dm as any).playerIdFor.bind(dm);
+        (dm as any).playerIdFor = (id: string) => (playerId = get(id));
+        const reply = await (dm as any).replyNow(BOT, person, 'remind me, and email Ali', [], { roomId: '!room', outLoud: true });
+        reply.keep?.('$sent');
+        return { reply, history: memory.getMemory(BOT, playerId)!.conversationHistory.map((line) => line.message) };
+    }
+
+    it('says what was done first, then the question', async () => {
+        const { reply } = await replied(question);
+        expect(reply.text).toBe(`Done already: Set a reminder. ${question}`);
+    });
+
+    it('says it in Arabic before a question asked in Arabic', async () => {
+        const { reply } = await replied('سأنفّذ هذا: Send email. هل أتابع؟');
+        expect(reply.text).toBe('تم قبل ذلك: Set a reminder. سأنفّذ هذا: Send email. هل أتابع؟');
+    });
+
+    it('keeps a question about forgetting out of what the Brick remembers of the chat', async () => {
+        const { history } = await replied("I'll forget this for good: that you like tea. Shall I go ahead?", true);
+        expect(history.join('\n')).not.toContain('that you like tea');
+        expect(history.at(-1)).toBe('Done already: Set a reminder.');
+    });
+});

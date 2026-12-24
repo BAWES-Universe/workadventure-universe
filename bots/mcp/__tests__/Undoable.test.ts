@@ -364,3 +364,126 @@ describe('what tells nobody and costs nothing', () => {
         expect(alwaysSaidBack(BATCH, { tools: 'oops' })).toBe(true);
     });
 });
+
+/** What deletes, wipes or undoes, however the provider filed it and wherever it says so. */
+const DELETES_FOR_GOOD: Case[] = [
+    ['GOOGLECALENDAR_CLEAR_CALENDAR', { calendar_id: 'primary' }],
+    ['GOOGLESHEETS_CLEAR_VALUES', { range: 'A1:Z' }],
+    ['GMAIL_ADD_LABEL_TO_EMAIL', { add_label_ids: ['TRASH'] }],
+    ['GMAIL_BATCH_MODIFY_MESSAGES', { addLabelIds: ['TRASH'] }],
+    ['GMAIL_MODIFY_THREAD_LABELS', { add_label_ids: '["TRASH"]' }],
+    ['GOOGLEDRIVE_UPDATE_FILE', { file_id: 'f', trashed: true }],
+    ['DRIVE_UPDATE_FILE_METADATA', { metadata: { trashed: 'true' } }],
+    ['CRM_UPDATE_CONTACT', { id: '1', deleted: true }],
+    ['CRM_UPDATE_CONTACT', { id: '1', status: 'deleted' }],
+    ['manage_tasks', { action: 'delete_task', id: 'x' }],
+    ['manage_tasks', { action: 'remove', id: 'x' }],
+    ['manage_tasks', { action: 'purchase' }],
+    ['manage_tasks', { operation: 'pay' }],
+    ['manage_tasks', { method: 'sendMessage' }],
+    ['shell_exec', { command: 'rm -rf /data' }],
+    ['purge_records', {}],
+    ['wipe_table', {}],
+    ['erase_file', {}],
+    ['destroy_droplet', {}],
+    ['drop_table', {}],
+    ['reset_database', {}],
+    ['terminate_instance', {}],
+    ['revoke_key', {}],
+    ['unsubscribe', {}],
+    ['cancel_reservation', {}],
+    ['empty_trash', {}],
+    ['deletecard', {}],
+    ['removeitem', {}],
+    ['cleardata', {}],
+    ['purgequeue', {}],
+    ['execute_sql', { query: 'DELETE FROM users' }],
+    ['execute_sql', { sql: 'delete u from users u' }],
+    ['run_query', { query: 'DROP TABLE users' }],
+    ['postgres_run_statement', { statement: 'TRUNCATE orders' }],
+    ['supabase_runsql', { q: 'truncate table x' }],
+    ['NOTION_ARCHIVE_PAGE', { page_id: 'p' }],
+];
+
+/** Plain creates and changes that take nothing away: they stay as the owner set them. */
+const KEEPS_EVERYTHING: Case[] = [
+    ['NOTION_CREATE_PAGE', { title: 'How to delete files', content: 'drop it, clear it, cancel it' }],
+    ['GOOGLEDOCS_CREATE_DOCUMENT', { title: 'x', text: 'delete from the list' }],
+    ['GOOGLESHEETS_CREATE_EMPTY_SPREADSHEET', { title: 'x' }],
+    ['GOOGLESHEETS_CREATE_DROPDOWN', { range: 'A1' }],
+    ['GOOGLESHEETS_CREATE_DROP_DOWN', { range: 'A1' }],
+    ['DROPBOX_CREATE_FOLDER', { path: '/x' }],
+    ['SLIDES_CREATE_PRESET', { name: 'x' }],
+    ['CLEARBIT_CREATE_LIST', { name: 'x' }],
+    ['CRM_UPDATE_CONTACT', { id: '1', deleted: false, trashed: 'false', include_deleted: true, status: 'open' }],
+    ['GMAIL_ADD_LABEL_TO_EMAIL', { add_label_ids: ['STARRED'], remove_label_ids: ['UNREAD'] }],
+    ['manage_tasks', { action: 'create_task', title: 'x' }],
+    ['manage_tasks', { action: 'list_orders' }],
+    ['manage_tasks', { operation: 'get_payment_status' }],
+    ['TODOIST_CREATE_TASK', { content: 'cancel the gym' }],
+    ['run_query', { query: 'SELECT * FROM orders' }],
+];
+
+describe('a delete said aloud is asked about, however it is named or written', () => {
+    it.each(DELETES_FOR_GOOD)('%s %o asks', async (name, args) => {
+        expect(alwaysSaidBack(name, args)).toBe(true);
+        const g = gate('tools', [[name, chose('changesThings')]]);
+        expect(await g.decide(call(name, args))).toMatchObject({ kind: 'ask' });
+        // Typed: as before
+        expect(await g.decide(call(name, args, false))).toMatchObject({ kind: 'run' });
+    });
+
+    it.each(KEEPS_EVERYTHING)('%s %o does not', (name, args) => {
+        expect(alwaysSaidBack(name, args)).toBe(false);
+    });
+});
+
+/** Filed under "Looks things up", yet its name says it sends, spends or deletes. */
+const ACTING_LOOK_UPS = ['place_order', 'send_sms', 'APOLLO_PEOPLE_ENRICH', 'SHOP_PLACE_ORDER', 'delete_record', 'find_and_delete', 'search_flights_and_book', 'pay_invoice', 'createcharge', 'order_pizza', 'purgequeue', 'GMAIL_SEND_EMAIL'];
+/** Ordinary look-ups, which only read. */
+const PLAIN_LOOK_UPS = [
+    'GMAIL_FETCH_EMAILS',
+    'list_orders',
+    'ORDER_STATUS',
+    'STRIPE_LIST_CHARGES',
+    'STRIPE_RETRIEVE_BALANCE',
+    'SHOPIFY_GET_ORDERS',
+    'LINEAR_LIST_COMMENTS',
+    'BOOKING_COM_SEARCH',
+    'searchorders',
+    'getinvoice',
+    'GITHUB_ISSUE_COMMENTS',
+    'current_weather',
+    'CRM_SEARCH_DELETED_CONTACTS',
+    'GOOGLEADS_SEARCH_STREAM',
+    'check_order',
+    'get_cancellation_policy',
+];
+
+describe('a look-up by name that acts is asked about when spoken', () => {
+    it.each(ACTING_LOOK_UPS)('%s asks, on an App and on a tool server, alone and in a batch', async (name) => {
+        const app = gate('appActions', [[name, { heading: 'looksUp' }], ['GMAIL_FETCH_EMAILS', { heading: 'looksUp' }]]);
+        const alone = await app.decide(call(name, {}));
+        expect(alone).toMatchObject({ kind: 'ask' });
+        expect(runsFromSpeech(alone as never)).toBe(false);
+        const mixed = call(BATCH, batch(['GMAIL_FETCH_EMAILS', {}], [name, {}]));
+        const whole = await app.decide(mixed);
+        expect(runsFromSpeech(whole as never)).toBe(false);
+        const split = await app.split(mixed);
+        expect(split.kind === 'parts' && split.parts.map((part) => part.decision.kind)).toEqual(['run', 'ask']);
+        const own = gate('tools', [[name, { heading: 'looksUp' }]]);
+        const spoken = await own.decide(call(name, {}));
+        expect(spoken).toMatchObject({ kind: 'ask' });
+        expect(runsFromSpeech(spoken as never)).toBe(false);
+        // Typed: as before
+        expect(await own.decide(call(name, {}, false))).toMatchObject({ kind: 'run' });
+        expect(await app.decide(call(name, {}, false))).toMatchObject({ kind: 'run' });
+    });
+
+    it.each(PLAIN_LOOK_UPS)('%s just runs', async (name) => {
+        const app = gate('appActions', [[name, { heading: 'looksUp' }]]);
+        expect(await app.decide(call(name, {}))).toMatchObject({ kind: 'run' });
+        const own = gate('tools', [[name, { heading: 'looksUp' }]]);
+        expect(await own.decide(call(name, {}))).toMatchObject({ kind: 'run' });
+    });
+});

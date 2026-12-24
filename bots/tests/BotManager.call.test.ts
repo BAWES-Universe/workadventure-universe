@@ -49,6 +49,19 @@ describe('BotManager calls', () => {
         expect(manager.callOf('b1', 'account-1')).toBeUndefined();
     });
 
+    it('hands words heard only in part to the direct chat the call belongs to, once that chat is known', async () => {
+        const { manager, clients } = setup();
+        const halfHeard = vi.fn();
+        Object.assign(manager as never, { aiService: { halfHeard } });
+        await manager.startCall('b1', 'uuid-1', undefined, 'account-1');
+        const client = clients[0] as ReturnType<typeof fakeClient> & { onCallHalfHeard?: (words: string) => void };
+        client.onCallHalfHeard?.('no');
+        expect(halfHeard).not.toHaveBeenCalled();
+        manager.noteCallRoom('b1', 'account-1', '!dm:x');
+        client.onCallHalfHeard?.('no');
+        expect(halfHeard.mock.calls).toEqual([['b1', '!dm:x', 'account-1', 'no']]);
+    });
+
     it('opens a call-only connection and joins a private space made for this caller and bot', async () => {
         const { manager, build, clients } = setup();
         const { spaceName } = await manager.startCall('b1', 'uuid-1');
