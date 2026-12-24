@@ -27,12 +27,13 @@
             coWebsite instanceof ArtifactCoWebsite && coWebsite.artifactId === card.id
     );
     $: shownVersion = openWindow?.version;
-    /** A pasted link's card, as asked again on its last tap: the version its window opened at. */
+    /** A pasted link's card, as asked again on its last tap: the version its window opened at. Everything the card
+        shows (title, kind, maker, version) is read from it, so it never names one version and opens another. */
     let tapped: ArtifactCard | undefined;
     $: shownCard = tapped?.id === card.id ? tapped : card;
     $: isOpen = openWindow !== undefined && $shownVersion === shownCard.version;
-    $: badge = artifactBadge(card.kind, $LL);
-    $: linkMaker = card.maker ?? makerName;
+    $: badge = artifactBadge(shownCard.kind, $LL);
+    $: linkMaker = shownCard.maker ?? makerName;
     $: sub =
         fromLink && linkMaker
             ? (isOpen ? $LL.chat.artifacts.linkCardLineOpen : $LL.chat.artifacts.linkCardLine)({ maker: linkMaker })
@@ -57,13 +58,13 @@
     type="button"
     class="artifact-card"
     class:open={isOpen}
-    aria-label={$LL.chat.artifacts.cardAria({ title: card.title, version: card.version })}
+    aria-label={$LL.chat.artifacts.cardAria({ title: shownCard.title, version: shownCard.version })}
     data-testid="artifactCard"
     on:click={open}
 >
     <span class="badge" style:background={badge.color} aria-hidden="true">{badge.label}</span>
     <span class="text">
-        <span class="name">{card.title}</span>
+        <span class="name">{shownCard.title}</span>
         <span class="sub">{sub}</span>
     </span>
 </button>
