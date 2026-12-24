@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AIService } from '../ai/AIService';
 import { MCPConnector } from '../mcp/MCPConnector';
+import { isOwnUpload } from '../services/OurUploads';
 import { openToolGate } from './helpers/openToolGate';
 
 vi.mock('../client/BotClient', () => ({ BotClient: vi.fn() }));
@@ -112,6 +113,9 @@ describe('make_file in AIService', () => {
         ]);
         // A file sent again is marked so it is not listed twice: a new one is not
         expect((memory.pendingMedia as Array<Record<string, unknown>>)[0].again).toBeUndefined();
+        // It is this Brick's own upload for this person, and nobody else's
+        expect(isOwnUpload(LINK, 'bot1', 'uuid-9')).toBe(true);
+        expect(isOwnUpload(LINK, 'bot1', 'uuid-1')).toBe(false);
         expect(result.result).toMatchObject({ success: true, name: 'Notes.md', kind: 'Markdown file (.md)' });
     });
 

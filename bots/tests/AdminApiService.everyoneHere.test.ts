@@ -79,6 +79,16 @@ describe('AdminApiService: a reply other people read', () => {
         expect(bodies().map((sent) => sent.body)).toEqual([{ ...call, ...SONG }, { ...call, ...SONG }]);
     });
 
+    it('says a file is known to be theirs, and leaves only that out for an Orbit from before', async () => {
+        post.mockRejectedValueOnce(refused(400, 'Invalid request data')).mockResolvedValueOnce({ data: { file: { ref: 'f1' }, hidden: false } });
+        await service.addBotFile(call, { ...SONG, others: ['uuid-sara'], uploadProven: true } as never);
+
+        expect(bodies().map((sent) => sent.body)).toEqual([
+            { ...call, ...SONG, others: ['uuid-sara'], uploadProven: true },
+            { ...call, ...SONG, others: ['uuid-sara'] },
+        ]);
+    });
+
     it('still keeps the file with an Orbit from before: without the others, so it stays with its person', async () => {
         post.mockRejectedValueOnce(refused(400, 'Invalid request data')).mockResolvedValueOnce({ data: { file: { ref: 'f1' }, hidden: false } });
         const kept = await service.addBotFile(call, { ...SONG, others: ['uuid-sara'] } as never);

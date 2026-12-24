@@ -10,6 +10,7 @@ import type { AdminApiService, ArtifactCall, BotFileSummary } from '../server/Ad
 import type { MemoryForgetNotice } from '../memory/ForgetNotice';
 import { FileParser } from './FileParser';
 import { keptTextOf, kindOf, piecesOf, storeOf, TEXT_PIECE_CHARS, type ChatUpload, type FileKind, type MadeWith, type SentMedia } from './ChatFiles';
+import { isOwnUpload } from './OurUploads';
 
 /** Waited before the one retry of an add Orbit did not answer. */
 const RETRY_AFTER_MS = 2_000;
@@ -237,6 +238,13 @@ export class ChatFileKeeper {
 
     private async add(admin: AdminApiService, job: FileJob): Promise<BotFileSummary | null> {
         const { upload } = job;
+        // Whether the stored file is known to be theirs, so Orbit may remove it with the row: one the person sent nearby with the
+        // uploader's receipt, or one this server uploaded for what the Brick sent. (A direct chat file they sent needs no saying)
+        const person = job.call.person.identifier;
+        const uploadProven =
+            job.source === 'bot'
+                ? job.call.chat.kind === 'dm' && !!person && isOwnUpload(upload.url, job.call.botId, person)
+                : job.call.chat.kind === 'nearby' && upload.uploadProven === true;
         const file = {
             source: job.source ?? ('person' as const),
             kind: job.kind,
@@ -244,6 +252,7 @@ export class ChatFileKeeper {
             mimeType: upload.mimeType ?? null,
             sizeBytes: upload.sizeBytes ?? null,
             store: storeOf(upload.url),
+            ...(uploadProven ? { uploadProven } : {}),
             lengthSeconds: upload.lengthSeconds != null ? Math.round(upload.lengthSeconds) : null,
             pages: job.pages ?? null,
             // Orbit takes a line up to 2,000 characters, and keeps its first 300

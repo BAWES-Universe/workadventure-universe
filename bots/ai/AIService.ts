@@ -177,6 +177,7 @@ import { FINISH_REVIEW_TOOL, KEEP_NOTE_TOOL, READ_REVIEW_TOOL, START_REVIEW_TOOL
 import { FIND_FILES_TOOL, OPEN_FILE_TOOL, SEND_AGAIN_TOOL, fileToolDefinitions, formatFileResult, isFileTool, runFileTool } from './FileTools';
 import { MAKE_FILE_CUT_OFF_MESSAGE, MAKE_FILE_TOOL, formatMakeFileResult, isMakeFileTool, makeFileToolDefinition, runMakeFile, type BuiltFile } from './MakeFileTool';
 import { uploadAttachmentWithLink } from '../matrix/uploadAttachment';
+import { noteOwnUpload } from '../services/OurUploads';
 import { appActionMakesFiles, appFileLinksOf, fileLinksOf } from './ToolFileLinks';
 import { FORGET_MEMORY_TOOL, WHAT_I_REMEMBER_TOOL, isMemoryTool, memoryToolDefinitions, memoryToolsNote, runMemoryTool } from './MemoryTools';
 import type { StartKeyStore } from '../server/ComputerStartKeys';
@@ -788,7 +789,7 @@ export class AIService {
                 // and returning CDN URLs so the AI can use send_image/send_audio/etc.
                 const narrowed = shared ? narrowToReturns(rawResult, shared.returns) : rawResult;
                 if (Array.isArray(narrowed)) {
-                    const processed = await this.processMcpResourceContent(narrowed);
+                    const processed = await this.processMcpResourceContent(narrowed, use?.botId && playerUuid ? { botId: use.botId, person: playerUuid } : undefined);
                     return processed.content;
                 }
                 return narrowed;
@@ -5724,7 +5725,12 @@ ${toolsOffClosing()}`;
         // Marked as a replay: the same file asked for again is not a new one, so it never makes up for a file that was cut off earlier in the turn
         if (earlier) return { ...(await earlier), replayed: true };
         const making = runMakeFile(args, {
-            upload: async (file) => (await uploadAttachmentWithLink(file.bytes, file.mimeType, file.name))?.location ?? null,
+            upload: async (file) => {
+                const location = (await uploadAttachmentWithLink(file.bytes, file.mimeType, file.name))?.location ?? null;
+                // A direct chat's file is this Brick's own upload for this person (a bubble's needs no saying)
+                if (location && !botClient && memory?.userUuid) noteOwnUpload(location, botId, memory.userUuid);
+                return location;
+            },
             send: async (file, url) => {
                 if (this.someoneCameSince(botClient, spaceName, playerId, present)) return SOMEONE_CAME;
                 return this.sendMadeFile(file, url, {
@@ -8248,7 +8254,9 @@ ${toolsOffClosing()}`;
      *          interceptor.
      */
     private async processMcpResourceContent(
-        content: any[]
+        content: any[],
+        /** The Brick and the person the call runs for, when both are known: each upload is noted as theirs. */
+        owner?: { botId: string; person: string }
     ): Promise<{ content: any[]; mediaUrls: string[] }> {
         const uploaderUrl = process.env.UPLOADER_URL;
         const botServiceToken = process.env.BOT_SERVICE_TOKEN;
@@ -8325,6 +8333,8 @@ ${toolsOffClosing()}`;
                     processed.push(item);
                     continue;
                 }
+
+                if (owner) noteOwnUpload(cdnUrl, owner.botId, owner.person);
 
                 // Deduplicate: if multiple content items resolved to the same CDN
                 // URL, only emit one text reference so the AI isn't flooded with

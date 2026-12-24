@@ -36,7 +36,7 @@ import { movementLogger } from '../utils/MovementLogger';
 import { adminApiService, type BotConfiguration } from '../server/AdminApiService';
 import { CANNOT_CHECK_CHAT_LINE, type BotAccessGate, type BotAccessVerdict } from '../server/BotAccessGate';
 import { FileParser } from '../services/FileParser';
-import type { ChatUpload, SentMedia } from '../services/ChatFiles';
+import { uploaderIdOf, type ChatUpload, type SentMedia } from '../services/ChatFiles';
 import { extractChatLinks } from '../utils/chatLinks';
 import { ourFileAddress, pinnedFetch, RefusedAddressError, uploaderBaseOf } from '../services/OurAddresses';
 import * as Sentry from '@sentry/node';
@@ -1620,6 +1620,8 @@ export class BotClient {
                                 galleryUrls: [],
                                 fileNames: [],
                                 voiceWaveform: [],
+                                uploadReceipts: [],
+                                provenFileIds: [],
                                 ...to,
                             },
                         },
@@ -2102,6 +2104,8 @@ export class BotClient {
                                 fileNames: [],
                                 fileName,
                                 voiceWaveform: [],
+                                uploadReceipts: [],
+                                provenFileIds: [],
                                 ...to,
                             },
                         },
@@ -2153,6 +2157,8 @@ export class BotClient {
                                 galleryUrls: extraUrls,
                                 fileNames: fileNames ?? [],
                                 voiceWaveform: [],
+                                uploadReceipts: [],
+                                provenFileIds: [],
                                 ...to,
                             },
                         },
@@ -2988,13 +2994,16 @@ export class BotClient {
      * the rest of its gallery, never the links typed in the text.
      */
     static uploadsOf(
-        spaceMessage: { url?: string; mediaType?: string; galleryUrls?: string[]; fileName?: string; fileNames?: string[] },
+        spaceMessage: { url?: string; mediaType?: string; galleryUrls?: string[]; fileName?: string; fileNames?: string[]; provenFileIds?: string[] },
         mimeType?: string | null
     ): ChatUpload[] | undefined {
         if (!spaceMessage.url) return undefined;
         const urls = [spaceMessage.url, ...(spaceMessage.galleryUrls ?? [])];
+        // Set by the pusher alone, from the sender's upload receipts
+        const proven = new Set(spaceMessage.provenFileIds ?? []);
         return urls.map((url, i) => ({
             url,
+            ...(proven.has(uploaderIdOf(url) ?? '') ? { uploadProven: true } : {}),
             name: spaceMessage.fileNames?.[i] || (i === 0 ? spaceMessage.fileName : undefined) || url.split('?')[0].split('/').pop() || 'file',
             // The type is known for the message's own upload; the rest of a gallery goes by its name
             mimeType: i === 0 ? mimeType ?? null : null,
