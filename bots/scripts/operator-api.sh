@@ -27,6 +27,8 @@ trap 'exit 1' TERM
 api() {
     printf 'x-bot-service-token: %s\n' "$TOKEN" | curl -sf "${LOCAL_FLAGS[@]}" -H @- "$@" && return 0
     echo "❌ Can't read movement data from $API_URL: check the server is up and takes your token" >&2
+    # The test token is used first and the operator token is never tried in its place, so say which one was sent
+    if [ -n "$TEST_TOKEN" ] && [ -n "${BOT_SERVICE_TOKEN:-}" ]; then echo "   BOT_TEST_TOKEN was sent. If it is stale, unset it to use BOT_SERVICE_TOKEN" >&2; fi
     kill "$$"
     return 1
 }
