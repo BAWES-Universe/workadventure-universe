@@ -24,7 +24,8 @@ import { loadLocale } from "../../../../i18n/i18n-util.sync";
 import { setLocale } from "../../../../i18n/i18n-svelte";
 import BrickScreen from "../Computer/BrickScreen.svelte";
 import { loadBrickComputer, loadJobActivity } from "../Computer/BrickComputerStore";
-import { latestStepOf, parseJobBackground } from "../Computer/BrickComputer";
+import arabic from "../../../../i18n/ar-SA/chat";
+import { latestStepOf, parseJobBackground, parseJobBackgroundAt } from "../Computer/BrickComputer";
 
 const BRICK = "5a1e0c9d-1111-4222-8333-123412341234";
 const brick = { id: BRICK, name: "Taxi Brick" };
@@ -49,8 +50,18 @@ const computer = (jobOver: Record<string, unknown> = {}) => ({
     },
 });
 const AT = "2026-12-17T14:18:00.000Z";
-const activity = (background: boolean | undefined, steps: Array<Record<string, unknown>> = []) => ({
-    job: { id: "j1", title: "Lagoon flyover", status: "running", ...(background === undefined ? {} : { background }) },
+const activity = (
+    background: boolean | undefined,
+    steps: Array<Record<string, unknown>> = [],
+    backgroundAt?: string
+) => ({
+    job: {
+        id: "j1",
+        title: "Lagoon flyover",
+        status: "running",
+        ...(background === undefined ? {} : { background }),
+        ...(backgroundAt === undefined ? {} : { backgroundAt }),
+    },
     steps,
 });
 const step = (seq: number, label: string, at = AT, kind = "step") => ({ seq, label, at, kind, detail: null });
@@ -114,6 +125,30 @@ describe("Background activity in Watch (#2170)", () => {
         // The screen stays connected under it, and the buttons are the same
         expect(target.querySelector('[data-testid="brickScreenView"]')).not.toBeNull();
         expect(target.querySelector('[data-testid="brickScreenStop"]')).not.toBeNull();
+    });
+
+    it("says the time of the last report, not of the last new step: the same step again adds no step", async () => {
+        const clock = (at: string) => new Date(at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+        const stepAt = "2026-12-17T14:10:00.000Z";
+        const reportAt = "2026-12-17T15:42:00.000Z";
+        await open(computer(), activity(true, [step(1, "Working on the computer", stepAt)], reportAt));
+        expect(words(target.querySelector('[data-testid="brickScreenBackgroundAt"]'))).toBe(
+            `Last update at ${clock(reportAt)}`
+        );
+        // An Orbit that does not say when it last reported: the time of the latest step, as before
+        piece?.$destroy();
+        piece = undefined;
+        await open(computer(), activity(true, [step(1, "Working on the computer", stepAt)]));
+        expect(words(target.querySelector('[data-testid="brickScreenBackgroundAt"]'))).toBe(
+            `Last update at ${clock(stepAt)}`
+        );
+    });
+
+    it("has Arabic words for the three lines, with the time still filled in", () => {
+        const ar = (arabic as unknown as { brick: { computer: Record<string, string> } }).brick.computer;
+        for (const key of ["screenBackground", "screenBackgroundAt", "screenBackgroundNone"])
+            expect([key, /[\u0600-\u06FF]/.test(ar[key] ?? "")]).toEqual([key, true]);
+        expect(ar.screenBackgroundAt).toContain("{time}");
     });
 
     it("says No current progress when the computer has reported no step, never a step of its own", async () => {
@@ -182,6 +217,18 @@ describe("Background activity in Watch (#2170)", () => {
     });
 
     it("reads only real booleans, and the latest step skips notes and pauses", () => {
+        expect(parseJobBackgroundAt({ job: { backgroundAt: "2026-12-17T15:42:00.000Z" } })).toBe(
+            "2026-12-17T15:42:00.000Z"
+        );
+        for (const bad of [
+            undefined,
+            null,
+            {},
+            { job: {} },
+            { job: { backgroundAt: 5 } },
+            { job: { backgroundAt: "soon" } },
+        ])
+            expect(parseJobBackgroundAt(bad)).toBeUndefined();
         expect(parseJobBackground({ job: { background: true } })).toBe(true);
         expect(parseJobBackground({ job: { background: false } })).toBe(false);
         for (const bad of [{ job: { background: "yes" } }, { job: {} }, { job: null }, null, undefined, 1]) {

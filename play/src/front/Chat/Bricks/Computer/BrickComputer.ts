@@ -409,6 +409,18 @@ export function parseJobBackground(value: unknown): boolean | undefined {
     return job && typeof job === "object" && typeof job.background === "boolean" ? job.background : undefined;
 }
 
+/**
+ * When the runner last reported (`job.backgroundAt`, as an ISO time), which can be later than the latest step's time: the same step again adds no step.
+ * Undefined when Orbit did not say (an older Orbit), and the latest step's time is used instead.
+ */
+export function parseJobBackgroundAt(value: unknown): string | undefined {
+    const root = value as { job?: unknown } | null;
+    const job =
+        root && typeof root === "object" ? (root.job as { backgroundAt?: unknown } | null | undefined) : undefined;
+    const at = job && typeof job === "object" ? job.backgroundAt : undefined;
+    return typeof at === "string" && !Number.isNaN(new Date(at).getTime()) ? at : undefined;
+}
+
 /** The latest step the computer reported (not a note or a pause), the one "Background activity" names. Undefined when it has reported none. */
 export function latestStepOf(steps: readonly ComputerStep[] | undefined): ComputerStep | undefined {
     if (!steps) return undefined;

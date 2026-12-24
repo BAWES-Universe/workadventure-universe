@@ -5,6 +5,7 @@ import {
     parseBrickComputer,
     parseJobActivity,
     parseJobBackground,
+    parseJobBackgroundAt,
     parseJobAnswer,
     holdsComputer,
     inLine,
@@ -326,6 +327,9 @@ export const jobActivities: Readable<Map<string, ComputerStep[]>> = { subscribe:
 /** Whether the step each job is on has no browser page (game #2170), as its Activity said last. A job whose Orbit did not say has no entry: Watch shows its screen as it always did. */
 const backgrounds = writable<Map<string, boolean>>(new Map());
 export const jobBackgrounds: Readable<Map<string, boolean>> = { subscribe: backgrounds.subscribe };
+/** When the runner last reported for each job, as its Activity said last (an older Orbit says none: the latest step's time is used). */
+const backgroundAts = writable<Map<string, string>>(new Map());
+export const jobBackgroundAts: Readable<Map<string, string>> = { subscribe: backgroundAts.subscribe };
 const activityAsked = new Map<string, number>();
 const activityShown = new Map<string, number>();
 
@@ -345,6 +349,14 @@ export async function loadJobActivity(brickId: string, jobId: string): Promise<C
             const next = new Map(all);
             if (background === undefined) next.delete(jobId);
             else next.set(jobId, background);
+            return next;
+        });
+        const reportedAt = parseJobBackgroundAt(answer);
+        backgroundAts.update((all) => {
+            if (all.get(jobId) === reportedAt) return all;
+            const next = new Map(all);
+            if (reportedAt === undefined) next.delete(jobId);
+            else next.set(jobId, reportedAt);
             return next;
         });
         return steps;

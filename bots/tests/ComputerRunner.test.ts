@@ -250,6 +250,27 @@ describe('a job that runs', () => {
         expect(progress.some((a) => a.background === false && a.label === 'Opening the form')).toBe(true);
     });
 
+    it('says a step is in a terminal when it starts, and that the next one is not when that one starts, never only when each ends (game #2170)', async () => {
+        const events: RunnerEvent[] = [
+            { type: 'created', id: 'r', sessionId: 's' },
+            { type: 'tool', state: 'started', tool: 'browser', label: 'Opening the form' },
+            { type: 'tool', state: 'completed', tool: 'browser' },
+            { type: 'tool', state: 'started', tool: 'terminal', label: 'ffmpeg -i sunset.mov out.mp4' },
+            // the long command: nothing completes for a while, then a browser step starts after it
+            { type: 'tool', state: 'started', tool: 'browser', label: 'Checking the render' },
+            { type: 'tool', state: 'completed', tool: 'browser' },
+            { type: 'completed', outputText: '[[done]]', usage: null },
+        ];
+        const { orbit, seen } = fakeOrbit([events]);
+        await runJob(orbit);
+        const progress = seen.actions.filter((a) => a.action === 'progress');
+        // The terminal step was said while it was in hand (one step done so far), before anything of it completed
+        const terminal = progress.findIndex((a) => a.background === true && a.stepDone === 1);
+        expect(terminal).toBeGreaterThan(-1);
+        // The browser step after it said it was not, from its own start (still one step done)
+        expect(progress.slice(terminal + 1).some((a) => a.background === false && a.stepDone === 1 && a.label === 'Checking the render')).toBe(true);
+    });
+
     it('sends no `background` before any step has been named, so Orbit keeps it unsaid', async () => {
         const events: RunnerEvent[] = [
             { type: 'created', id: 'r', sessionId: 's' },

@@ -1197,6 +1197,8 @@ export function createComputerRunner(deps: RunnerDeps): ComputerRunner {
             let label: string | null = null;
             // Whether the step in hand has no browser page to show: it ran in a terminal or shell (commands, installs, long runs). Said with the label it belongs to, so Watch can name the step instead of showing a blank tab (game #2170)
             let background: boolean | null = null;
+            // What the last report said about it, so a step that changes it (a first long command, a browser step after one) is reported when it starts, not only when it completes
+            let reportedBackground: boolean | null = null;
             let lastReport = 0;
             let reported = -1;
             const report = async (force = false) => {
@@ -1205,6 +1207,7 @@ export function createComputerRunner(deps: RunnerDeps): ComputerRunner {
                 if (stepDone === reported && !label) return;
                 lastReport = at;
                 reported = stepDone;
+                reportedBackground = background;
                 await orbit
                     .action(job.botId, job.jobId, fenced({ action: 'progress', stepDone, label, ...(background === null ? {} : { background }) }, generation, ids.epoch))
                     .then((answer) => {
@@ -1286,6 +1289,8 @@ export function createComputerRunner(deps: RunnerDeps): ComputerRunner {
                             if (event.state === 'started' && event.label) {
                                 label = stepForChat(safeStepLabel(event.label, event.tool));
                                 background = isTerminalTool(event.tool);
+                                // The panel in Watch follows this: a long first command, or a browser step after one, must not wait for its own end to be said
+                                if (background !== reportedBackground) await report(true);
                             }
                             if (event.state === 'completed') {
                                 stepDone += 1;

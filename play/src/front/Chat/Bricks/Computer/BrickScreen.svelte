@@ -16,6 +16,7 @@
         followJobActivity,
         jobActivities,
         jobBackgrounds,
+        jobBackgroundAts,
         loadBrickComputer,
     } from "./BrickComputerStore";
     import {
@@ -107,7 +108,8 @@
             ? ""
             : when.toLocaleTimeString($locale || undefined, { hour: "numeric", minute: "2-digit" });
     }
-    $: latestTime = timeOf(latest?.at);
+    // The last report, not the last new step: the same terminal step again adds no step, so its own time can be older
+    $: latestTime = timeOf((followedJob ? $jobBackgroundAts.get(followedJob) : undefined) ?? latest?.at);
 
     // The computer's own page opens the screen (see BrickScreenView); this page only follows what the job is doing
     onMount(() => followBrickComputer(brick.id));
