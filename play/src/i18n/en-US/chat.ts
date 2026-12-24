@@ -1716,7 +1716,7 @@ const chat: BaseTranslation = {
             open: "Open browser",
             opening: "Opening…",
             title: "Your browser",
-            counts: "Time with it open counts as computer time, until you hand back.",
+            counts: "Time with it open counts as computer time, until you hand back. If you leave its screen for more than 90 seconds, it closes.",
             countsIdle: "It closes by itself after {minutes:number} idle minute{{s}}.",
             youUse: "You're using it",
             openScreen: "Open it",
@@ -1735,7 +1735,8 @@ const chat: BaseTranslation = {
                 "Your sign-ins in {name}'s browser are kept until you forget them. {name}'s jobs, goals and tasks use them too.",
             forget: "Forget sign-ins",
             forgetFailed: "Your sign-ins could not be forgotten. Try again.",
-            countsNow: "It counts as computer time until you hand back.",
+            countsNow:
+                "It counts as computer time until you hand back. If you leave this screen for more than 90 seconds, the browser closes.",
             closed: "The browser is closed. Open it again from {name}'s page.",
             homeAbout: "{name}'s Home page",
             homeName: "{name}'s computer",

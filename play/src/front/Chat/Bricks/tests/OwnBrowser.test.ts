@@ -16,7 +16,7 @@ const game = vi.hoisted(() => ({
     screenSocketUrl: vi.fn<(ticket: string) => string | null>(),
     warn: vi.fn<(message: string) => void>(),
 }));
-const viewer = vi.hoisted(() => ({ key: vi.fn<(keysym: number, down?: boolean) => void>() }));
+const viewer = vi.hoisted(() => ({ key: vi.fn<(keysym: number, down?: boolean) => void>(), connects: true }));
 // eslint-disable-next-line svelte/no-svelte-internal
 vi.mock("svelte", async () => await import("svelte/internal"));
 vi.mock("../../../external-modules/bots/services/BotApiService", () => ({ botApiService: game }));
@@ -34,7 +34,9 @@ vi.mock("../Computer/novnc", () => ({
                 constructor(target: HTMLElement) {
                     target.appendChild(document.createElement("canvas"));
                 }
-                addEventListener() {}
+                addEventListener(type: string, listener: () => void) {
+                    if (type === "connect" && viewer.connects) queueMicrotask(listener);
+                }
                 removeEventListener() {}
                 disconnect() {}
                 focus() {}
@@ -294,6 +296,18 @@ describe("the screen", () => {
         expect(viewer.key.mock.calls.map(([key]) => key)).toEqual([
             0xffe3, 0x6c, 0xffe3, 97, 46, 105, 111, 0xffff, 0xff0d,
         ]);
+    });
+
+    it("holds the address and the keys until the screen is connected, so nothing typed is lost", async () => {
+        viewer.connects = false;
+        try {
+            await showScreen(inHand);
+            expect((find("brickScreenBrowserAddress") as HTMLInputElement).disabled).toBe(true);
+            expect((find("brickScreenBrowserBack") as HTMLButtonElement).disabled).toBe(true);
+            expect((find("brickScreenBrowserReload") as HTMLButtonElement).disabled).toBe(true);
+        } finally {
+            viewer.connects = true;
+        }
     });
 
     it("closes with the browser when handed back", async () => {

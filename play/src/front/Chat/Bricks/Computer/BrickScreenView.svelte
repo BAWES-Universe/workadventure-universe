@@ -57,6 +57,9 @@
     let keyBox: HTMLTextAreaElement | undefined;
     let map: HTMLCanvasElement | undefined;
     let live = false;
+    /** Told whether the screen is connected: keys pressed before it is go nowhere. */
+    export let onLive: ((live: boolean) => void) | undefined = undefined;
+    $: onLive?.(live);
     let session: ScreenSession | undefined;
 
     let screen = SCREEN;

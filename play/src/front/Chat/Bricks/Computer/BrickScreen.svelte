@@ -110,6 +110,8 @@
 
     const handheld = isHandheld();
     let screenView: BrickScreenView | undefined;
+    // Until the screen is connected, an address or a key would be lost: the browser's row waits for it
+    let screenLive = false;
     let keyboardOpen = false;
     // Each hint shows until "Got it" or the screen closes, once on each device
     function seenOnce(node: HTMLElement, hint: ScreenHint) {
@@ -433,6 +435,7 @@
                 aria-label={$LL.chat.brick.browser.back()}
                 title={$LL.chat.brick.browser.back()}
                 data-testid="brickScreenBrowserBack"
+                disabled={!screenLive}
                 on:click={() => browse(BROWSER_BACK)}
                 ><span class="bs-mirror"><IconArrowLeft font-size="18" /></span></button
             >
@@ -442,6 +445,7 @@
                 aria-label={$LL.chat.brick.browser.reload()}
                 title={$LL.chat.brick.browser.reload()}
                 data-testid="brickScreenBrowserReload"
+                disabled={!screenLive}
                 on:click={() => browse(BROWSER_RELOAD)}><IconRefresh font-size="18" /></button
             >
             <!-- An address is read left to right in every language, its lock first, as a browser has it -->
@@ -464,6 +468,7 @@
                     autocomplete="off"
                     spellcheck="false"
                     maxlength={ADDRESS_MAX}
+                    disabled={!screenLive}
                     aria-label={$LL.chat.brick.browser.address()}
                     placeholder={$LL.chat.brick.browser.addressPlaceholder()}
                     data-testid="brickScreenBrowserAddress"
@@ -492,6 +497,7 @@
                     {handheld}
                     brickName={brick.name}
                     onKeyboard={keyboardChanged}
+                    onLive={(isLive) => (screenLive = isLive)}
                 >
                     <svelte:fragment slot="under">
                         {#if watchHint}
@@ -859,6 +865,11 @@
     .bs-nav {
         display: flex;
         gap: 8px;
+    }
+    .bs-nav .bs-key:disabled,
+    .bs-address input:disabled {
+        opacity: 0.5;
+        cursor: default;
     }
     .bs-nav .bs-key {
         min-width: 44px;
