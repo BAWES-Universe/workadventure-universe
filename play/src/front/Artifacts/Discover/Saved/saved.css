@@ -115,6 +115,10 @@
     outline: 2px solid #d7c9ff;
     outline-offset: -2px;
 }
+.saved-gallery[tabindex="-1"]:focus,
+.saved-gallery [tabindex="-1"]:focus {
+    outline: none;
+}
 .saved-gallery [role="alert"] {
     color: #ffc5cb;
 }

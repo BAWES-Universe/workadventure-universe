@@ -19,6 +19,7 @@
     import ShareAddress from "./ShareAddress.svelte";
     import CollectionForm from "./CollectionForm.svelte";
     import { requestedMaker } from "./navigation";
+    import { holdPlace } from "./focus";
 
     export let id: string;
     export let owner: boolean;
@@ -26,6 +27,7 @@
     let collection: Collection | undefined;
     let mode: "read" | "edit" | "delete" = "read";
     let busy = false;
+    let page: HTMLElement;
     export let reviewed: Reviewed | undefined;
     export let review: (entry: Entry) => void;
     export let forget: () => void;
@@ -60,6 +62,7 @@
 
     async function change(task: Promise<Collection> | undefined) {
         if (!task) return;
+        const keepPlace = holdPlace(page);
         busy = true;
         error = undefined;
         try {
@@ -68,10 +71,12 @@
             error = refusal(reason);
         } finally {
             busy = false;
+            void keepPlace();
         }
     }
 
     async function replace(entry: Entry) {
+        const keepPlace = holdPlace(page);
         busy = true;
         error = undefined;
         try {
@@ -99,6 +104,7 @@
             error ??= "reviewAgain";
         } finally {
             busy = false;
+            void keepPlace();
         }
     }
 
@@ -130,7 +136,7 @@
     }
 </script>
 
-<div class="stack">
+<div class="stack" tabindex="-1" bind:this={page}>
     {#if error}
         <p role="alert">{w[error]}</p>
         <button type="button" disabled={busy} on:click={load}>{w.retry}</button>

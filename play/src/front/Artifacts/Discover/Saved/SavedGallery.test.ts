@@ -8,6 +8,7 @@ import OpenActions from "../OpenActions.svelte";
 import { starChanged } from "../model";
 import MakerVisit from "./MakerVisit.svelte";
 import ListedCard from "./ListedCard.svelte";
+import { requestedMaker } from "./navigation";
 import {
     asCard,
     copyPublicAddress,
@@ -346,6 +347,59 @@ describe("Saving in Discover", () => {
         await tick();
         expect(document.querySelector("dialog")).toBeNull();
     });
+    it("takes the keyboard along into a page, and back to the list it came from", async () => {
+        mount();
+        await shown(w.yourCollections);
+        required("myCollections").focus();
+        await click("myCollections");
+        await vi.waitFor(() => expect(document.activeElement).toBe(required("savedBack")));
+        await click("savedBack");
+        await vi.waitFor(() => expect(document.activeElement).toBe(document.querySelector(".saved-gallery")));
+    });
+    it("leaves the keyboard where it is when a maker page is asked for from outside", async () => {
+        const outside = document.body.appendChild(document.createElement("button"));
+        mount();
+        await shown(w.yourCollections);
+        outside.focus();
+        requestedMaker.set("sara");
+        await shown(maker.bio);
+        expect(document.activeElement).toBe(outside);
+        outside.blur();
+        requestedMaker.set("sara");
+        await tick();
+        await tick();
+        expect(document.activeElement).toBe(document.body);
+    });
+    it("keeps the keyboard on the item that was moved, and near one that was removed", async () => {
+        mount();
+        await click("myCollections");
+        await shown("Game night");
+        document.querySelector<HTMLButtonElement>("button.row")?.click();
+        await shown(template.title);
+        const row = (title: string) => {
+            const found = Array.from(document.querySelectorAll("article.box")).find((node) =>
+                node.textContent?.includes(title)
+            );
+            if (!found) throw new Error("Missing row " + title);
+            return found;
+        };
+        const button = (title: string, index: number) =>
+            row(title).querySelectorAll<HTMLButtonElement>(".buttons button")[index];
+        const [up, down, remove] = [0, 1, 2];
+        button(page.title, down).focus();
+        button(page.title, down).click();
+        // It is the last one now, so Down is off and Up is next to it
+        await vi.waitFor(() => expect(button(page.title, down).disabled).toBe(true));
+        await vi.waitFor(() => expect(document.activeElement).toBe(button(page.title, up)));
+        button(page.title, remove).focus();
+        button(page.title, remove).click();
+        await vi.waitFor(() => expect(document.querySelectorAll("article.box")).toHaveLength(1));
+        await vi.waitFor(() => expect(document.activeElement).toBe(button(template.title, remove)));
+        button(template.title, remove).click();
+        await vi.waitFor(() => expect(document.querySelectorAll("article.box")).toHaveLength(0));
+        await vi.waitFor(() => expect(document.activeElement?.contains(required(w.delete))).toBe(true));
+        expect(document.activeElement).not.toBe(document.body);
+    });
     it("creates from a card and adds only the selected subject and version", async () => {
         mount();
         await click("discoverMenu");
@@ -652,6 +706,22 @@ describe("Maker visibility", () => {
         await click(w.optOut);
         await shown(w.optIn);
         expect(called("disable")).toHaveLength(1);
+    });
+    it("lets the browser check a handle by the rule that is shown", async () => {
+        mount();
+        await click("myMakerPage");
+        await shown(w.handleRule);
+        const field = document.querySelector("input");
+        const accepted = (value: string) => {
+            if (!field) throw new Error("Missing handle");
+            field.value = value;
+            return field.checkValidity();
+        };
+        // Spaces around it are taken off when it is saved
+        expect(["sara", "Sara-2", "a-b-c", " sara "].map(accepted)).toEqual([true, true, true, true]);
+        expect(["sara_2", "-sara", "sara-", "a--b", "sara k", "سارة"].map(accepted)).toEqual(Array(6).fill(false));
+        // A browser reads the pattern in this mode, and ignores the whole check when it is not valid in it
+        expect(() => new RegExp(field?.pattern ?? "(", "v")).not.toThrow();
     });
     it("reads by visit UUID, reuses the public pin and opens the same artifact window", async () => {
         const close = vi.fn();
