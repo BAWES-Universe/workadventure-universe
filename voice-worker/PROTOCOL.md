@@ -82,6 +82,15 @@ the person's `participantId`, the path's `epoch`, and a `turnId` that ties one s
     gave up). They are only offered back to the person (Edit, Send, Discard); nothing is ever sent for them.
   * `cleared`: nothing to keep (no words, or the person stopped being heard on purpose: muted, a mode that does not listen).
 
+`user.turn` also carries `speech`: whether the speech detector (the one behind the pause, `src/speechObserver.ts`) heard a
+person's voice in that stretch's audio. `heard`: it did. `none`: it had all of that audio and heard none. `unknown`: it is
+off, failed, had no view of this person or of part of the audio, or did not answer within
+`VOICE_SPEECH_EVIDENCE_TIMEOUT_MS`; `cleared` stretches are always `unknown`. A worker from before leaves it out, which
+means `unknown`. It only records: what goes to the hearing, what becomes a line and when the bot stops talking are the same
+whatever it says. The message waits for the detector only while the detector still has some of that audio to get through,
+and never past a later message about the same person or the end of their being heard. `POST /hear` answers with the same
+`speech` field beside `text`, for the held clip.
+
 The longest stretch is `VOICE_MAX_UTTERANCE_SECONDS` (default 180) of audio. At it the worker stops, offers the words back and
 takes nothing more until the person pauses. A `final` that arrives for a path the bot server has since replaced is not sent either:
 it is offered back as `lost` with reason `path`. No audio is kept: it goes to the recognizer as it arrives and is dropped.

@@ -24,6 +24,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import { HELD_BYTES_PER_MS, type HeldAnswer, type HeldRequest } from './HeldTalk';
+import { SpokenSpeech } from './SpokenSpeech';
 import type { PrivateEventPusherToFront, SpaceUser } from '@workadventure/messages';
 import { SAY_ONLY_FOR, SESSION_ENDED } from './protocol';
 import type { FromWorker, LeaveReason, ListenInfo, ListenReason, ProviderPart, ToWorker, VoiceDraft, VoiceMode, VoiceSignal, VoiceStatus } from './protocol';
@@ -181,6 +182,8 @@ export class VoiceCalls {
     private readonly spoken = new Map<string, { text: string; used: boolean; held?: boolean }>();
     /** When each stretch of speech began, kept as `spoken` is. */
     private readonly speechStarts = new Map<string, number>();
+    /** Whether a voice was heard in each spoken line, by person and turn: read it for a line `acceptSpoken` takes. */
+    readonly speech = new SpokenSpeech();
     /** Each person's held clips, heard one after another, by space and person. */
     private readonly holding = new Map<string, Promise<void>>();
     /** How far each person's held audio has got on the clock: nobody can have said more than the time that has passed. */
@@ -548,6 +551,7 @@ export class VoiceCalls {
             return;
         }
         this.onActivity?.(spaceName);
+        this.speech.note(personId, turnId, answer.speech);
         this.remember(spaceName, personId, turnId, text, true);
         if (answer.ok && !capped) this.takeHeld(spaceName, personId, turnId);
         else this.draft(spaceName, personId, { turnId, state: 'lost', text, reason: capped ? 'cap' : 'provider', onlyYou: true });
@@ -1507,6 +1511,7 @@ export class VoiceCalls {
      */
     private handleSpeech(message: Extract<FromWorker, { type: 'user.speech_started' | 'user.partial' | 'user.turn' }>): void {
         const bubble = [...this.bubbles.values()].find((b) => b.sessionId === message.sessionId);
+        if (message.type === 'user.turn') this.speech.note(message.participantId, message.turnId, message.speech);
         // The hearing provider took this audio whatever came of the words, and whether or not the person or the bubble is still here: it is booked first
         if (message.type === 'user.turn') this.bookHeard(message);
         else this.noteTalker(message.participantId);

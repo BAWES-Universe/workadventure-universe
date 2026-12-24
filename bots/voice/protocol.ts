@@ -89,6 +89,12 @@ export interface VoiceDraft {
     onlyYou?: boolean;
 }
 
+/**
+ * Whether the worker's speech detector heard a person's voice in the audio of one stretch or held clip. `unknown`: it
+ * could not tell. A worker from before this leaves the field out, which means `unknown`.
+ */
+export type SpeechEvidence = 'heard' | 'none' | 'unknown';
+
 export type FromWorker =
     /** `features`: what the worker can do beyond the first version of the bridge (`SAY_ONLY_FOR`). Left out by an older worker. */
     | { type: 'session.start'; sessionId: string; bubbleId: string; mode: VoiceMode; features?: string[] }
@@ -105,7 +111,7 @@ export type FromWorker =
     | { type: 'room.state'; sessionId: string; epoch: number; state: 'connected' | 'closed' | 'failed' }
     | { type: 'user.speech_started'; sessionId: string; participantId: string; epoch: number; turnId: string }
     | { type: 'user.partial'; sessionId: string; participantId: string; epoch: number; turnId: string; text: string }
-    | { type: 'user.turn'; sessionId: string; participantId: string; epoch: number; turnId: string; outcome: 'final' | 'lost' | 'cleared'; text?: string; reason?: LostReason; audioMs: number }
+    | { type: 'user.turn'; sessionId: string; participantId: string; epoch: number; turnId: string; outcome: 'final' | 'lost' | 'cleared'; text?: string; reason?: LostReason; audioMs: number; speech?: SpeechEvidence }
     /** A provider call worked (speech: once per spoken reply). */
     | { type: 'provider.ok'; sessionId: string; part: ProviderPart; adapter: string }
     /** A provider call failed. `status`: its HTTP status when it had one. `rejected`: it refused the key itself (401 or 403). */
