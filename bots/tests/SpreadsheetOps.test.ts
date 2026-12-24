@@ -439,7 +439,7 @@ describe('change cells in a copy', () => {
     it('copies a linked formula whose saved result shows nothing', async () => {
         const made_ = workbook([{ name: 'S', rows: [['a', '']], with: (s) => (s.B1 = { t: 's', v: '', f: 'IF(A1="","",A1)', l: { Target: 'https://a.example.test/' } }) }]);
         const book = await patched(made_, (parts) => swap(parts, 'xl/worksheets/sheet1.xml', /<c r="B1"[^>]*?(\/>|>.*?<\/c>)/, '<c r="B1" t="str"><f>IF(A1="","",A1)</f><v></v></c>'));
-        for (const op of [{ op: 'copy' } as const, { ...edit([{ cell: 'A1', type: 'text', value: 'b' }]), valuesOnly: true }]) expect(await run(book, op)).toMatchObject({ status: 'ok' });
+        for (const op of [{ op: 'copy' } as const, edit([{ cell: 'A1', type: 'text', value: 'b' }], true)]) expect(await run(book, op)).toMatchObject({ status: 'ok' });
     });
 
     it('counts two separate links to one address on empty cells as two', async () => {
