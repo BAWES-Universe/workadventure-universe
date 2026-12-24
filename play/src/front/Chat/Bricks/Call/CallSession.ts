@@ -45,6 +45,8 @@ export interface CallState {
     speakingNow?: boolean;
     /** The bot waits for the person's OK. */
     waitingNow?: boolean;
+    /** A spoken yes is being listened for: the bar says so, as the card does ("Say yes, or tap"). */
+    yesByVoice?: boolean;
     /** What it is working on, while `doing` is "working". */
     work?: BotStepKind;
     workLine?: string;
@@ -64,7 +66,8 @@ export type CallEvent =
     | { type: "heard"; now: number }
     | { type: "bot-speaking"; speaking: boolean; now: number }
     | { type: "bot-working"; work: BotStepKind | undefined; line?: string; now: number }
-    | { type: "bot-waiting"; waiting: boolean; now: number }
+    /** `byVoice` without `waiting`: a yes is listened for on a card with no time limit, so a quiet stretch still ends the call. */
+    | { type: "bot-waiting"; waiting: boolean; byVoice?: boolean; now: number }
     | { type: "someone-here"; id: string; name: string; uuid?: string }
     | { type: "walk-up-gone"; id: string }
     | { type: "not-now" }
@@ -144,7 +147,12 @@ export function callReducer(state: CallState, event: CallEvent): CallState {
             });
         case "bot-waiting":
             if (state.phase !== "on") return state;
-            return settle({ ...state, waitingNow: event.waiting, lastHeardAt: event.now });
+            return settle({
+                ...state,
+                waitingNow: event.waiting,
+                yesByVoice: event.byVoice || undefined,
+                lastHeardAt: event.now,
+            });
         case "someone-here":
             // One card at a time: a second person is not shown until the first card is answered. No card while the call
             // is on hold: it is already held for a person or a meeting, and joining someone else would overwrite that.
@@ -167,6 +175,7 @@ export function callReducer(state: CallState, event: CallEvent): CallState {
                 walkUp: undefined,
                 doing: "listening",
                 waitingNow: false,
+                yesByVoice: undefined,
                 work: undefined,
                 workLine: undefined,
             };
@@ -179,6 +188,7 @@ export function callReducer(state: CallState, event: CallEvent): CallState {
                 walkUp: undefined,
                 doing: "listening",
                 waitingNow: false,
+                yesByVoice: undefined,
                 work: undefined,
                 workLine: undefined,
             };
@@ -208,6 +218,7 @@ export function callReducer(state: CallState, event: CallEvent): CallState {
                 hold: undefined,
                 doing: "listening",
                 waitingNow: false,
+                yesByVoice: undefined,
                 work: undefined,
                 workLine: undefined,
             };

@@ -5,6 +5,7 @@ import { carryCall, type CallChatSpace } from "../CallChat";
 import { createCallStore, type CallRoom } from "../CallStore";
 import { onACallCaption } from "../OnACallCaption";
 import type { BotFeeling } from "../../../Bots/BotMood";
+import { closeBrickCard, newJobCardKey } from "../../ClosedBrickCards";
 
 const BOT = { spaceUserId: "call_abc", uuid: "bot-b1", name: "Brick" };
 const ME = { spaceUserId: "room_7", uuid: "me", name: "Sam" };
@@ -143,6 +144,42 @@ describe("what a call carries besides its sound", () => {
         expect(get(t.store)?.state.doing).toBe("waiting");
         ask.set({ expiresAt: 2_000_000, answer: "allow" });
         expect(get(t.store)?.state.doing).toBe("listening");
+        t.stop();
+    });
+
+    it("says a yes is listened for only while a waiting card says so", async () => {
+        const t = setup();
+        const ask = writable<Record<string, unknown>>({ expiresAt: 2_000_000, sayYes: true });
+        t.messages.set([bot({ ask })]);
+        t.connect();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(get(t.store)?.state).toMatchObject({ doing: "waiting", yesByVoice: true });
+        // The bot server stops counting a yes: the card is for a tap
+        ask.set({ expiresAt: 2_000_000, sayYes: false });
+        expect(get(t.store)?.state.doing).toBe("waiting");
+        expect(get(t.store)?.state.yesByVoice).toBeUndefined();
+        ask.set({ expiresAt: 2_000_000, answer: "allow" });
+        expect(get(t.store)?.state.doing).toBe("listening");
+        t.stop();
+    });
+
+    it("says so for a new job asked out loud while it is the newest message, without keeping a quiet call open", async () => {
+        const t = setup();
+        const offer = bot({ id: "$job", newJobOffer: { title: "Find flights", ask: true, sayYes: true } });
+        t.messages.set([offer]);
+        t.connect();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(get(t.store)?.state).toMatchObject({ doing: "listening", yesByVoice: true });
+        t.messages.set([offer, { isMyMessage: true, date: new Date(1_000_000) }]);
+        expect(get(t.store)?.state.yesByVoice).toBeUndefined();
+        t.messages.set([offer]);
+        expect(get(t.store)?.state.yesByVoice).toBe(true);
+        closeBrickCard(newJobCardKey("$job"));
+        expect(get(t.store)?.state.yesByVoice).toBeUndefined();
+        t.messages.set([bot({ id: "$job2", newJobOffer: { title: "Find flights", ask: true, sayYes: true } })]);
+        t.later(11 * 60_000);
+        t.store.send({ type: "tick", now: 1_000_000 + 11 * 60_000, quietMs: 5 * 60_000 });
+        expect(get(t.store)?.state.phase).toBe("ended");
         t.stop();
     });
 

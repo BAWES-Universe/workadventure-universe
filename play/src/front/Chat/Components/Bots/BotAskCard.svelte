@@ -144,6 +144,9 @@
         <div class="flex min-w-0 flex-1 flex-col">
             <span class="ask-from" dir="auto">{headLine ?? $LL.chat.botAsk.needsAnswer({ name: botName })}</span>
             <b class="ask-title truncate" dir="auto">{shown.title}</b>
+            {#if shown.sayYes}
+                <span class="ask-say truncate" data-testid="botAskSayYes">{$LL.chat.botAsk.sayYesOrTap()}</span>
+            {/if}
         </div>
         {#if position && position.total > 1}
             <span class="ask-acts flex-none">{$LL.chat.botAsk.pager({ at: position.at, total: position.total })}</span>
@@ -471,7 +474,8 @@
     .ask-bar {
         gap: 10px;
         margin-bottom: 8px;
-        padding: 8px 8px 8px 14px;
+        padding-block: 8px;
+        padding-inline: 14px 8px;
         box-shadow: 0 0 0 1px rgba(167, 139, 250, 0.32), 0 0 24px -12px rgba(134, 41, 252, 0.55);
     }
     .ask-open {

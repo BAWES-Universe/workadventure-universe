@@ -69,6 +69,19 @@ describe("the call bar, the call button and the walk-up card (game #2004, mock P
         expect(byId("call-bar")?.classList.contains("wait")).toBe(true);
     });
 
+    it("says it waits for a yes, not for the screen, when the yes can be said", async () => {
+        await bar(run(live(), { type: "bot-waiting", waiting: true, byVoice: true, now: T0 }));
+        expect(byId("call-line")?.textContent?.trim()).toBe("Waiting for your yes");
+        expect(byId("call-bar")?.classList.contains("wait")).toBe(true);
+        view?.$destroy();
+        view = undefined;
+        target.innerHTML = "";
+        // A card with no time limit: the same words, though the call is not held open for it
+        await bar(run(live(), { type: "bot-waiting", waiting: false, byVoice: true, now: T0 }));
+        expect(byId("call-line")?.textContent?.trim()).toBe("Waiting for your yes");
+        expect(byId("call-bar")?.classList.contains("wait")).toBe(true);
+    });
+
     it("on hold for a meeting says so and has Resume call, with no microphone (picture 5)", async () => {
         await bar(run(live(), { type: "meeting-joined" }));
         expect(byId("call-title")?.textContent).toBe("On hold · 6:12");

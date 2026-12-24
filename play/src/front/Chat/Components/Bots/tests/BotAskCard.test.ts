@@ -223,6 +223,15 @@ describe("the card a bot shows before it changes something", () => {
         expect(onOpen).toHaveBeenCalled();
     });
 
+    it("says on the slim bar that a yes can be said, only when it can", async () => {
+        await show(ask(), { docked: true, compact: true });
+        expect(byId("botAskSayYes")).toBeNull();
+        shown?.$set({ ask: ask({ sayYes: true }) });
+        await tick();
+        expect(byId("botAskBar")?.querySelector('[data-testid="botAskSayYes"]')?.textContent).toBe("Say yes, or tap");
+        expect(byId("botAskOpen")).not.toBeNull();
+    });
+
     it("says it asks every time for deletes and sends", async () => {
         await show(ask({ everyTime: true, options: [ask().options[0], ask().options[2]] }), { docked: true });
         expect(text()).toContain("Uses Sara's Linear account · Asks every time");

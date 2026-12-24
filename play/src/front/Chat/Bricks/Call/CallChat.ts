@@ -6,6 +6,7 @@ import { isWaiting, type BotAsk } from "../../Bots/BotAsk";
 import { stoppedIfStale, workKindOf, type BotSteps } from "../../Bots/BotSteps";
 import type { BotFeeling } from "../../Bots/BotMood";
 import type { ChatMessage } from "../../Connection/ChatConnection";
+import { closedBrickCards, newJobCardKey } from "../ClosedBrickCards";
 import type { botCallStore, CallRoom } from "./CallStore";
 
 /** What this needs of the call's space. */
@@ -32,15 +33,27 @@ export const VOICE_GONE_MS = 5000;
 /** A card raised this long before the call began, by the chat server's clock, still counts as raised in it. */
 const CLOCK_SLACK_MS = 60_000;
 
-type Busy = Pick<ChatMessage, "date"> & { steps: BotSteps | undefined; ask: BotAsk | undefined };
+type Busy = Pick<ChatMessage, "date"> & {
+    steps: BotSteps | undefined;
+    ask: BotAsk | undefined;
+    /** The key of a "start a new job" card asked out loud: a card of the newest message only. */
+    jobCard: string | undefined;
+};
+
+const asksJobAloud = (message: ChatMessage): boolean => !!(message.newJobOffer?.ask && message.newJobOffer.sayYes);
 
 /** The steps lines and cards of the bot's latest messages in the chat, as they change. */
 function botMessages(messages: Readable<readonly ChatMessage[]>): Readable<Busy[]> {
     return derived(
         [messages],
         ([$messages], set: (value: Busy[]) => void) => {
+            const newest = $messages[$messages.length - 1];
             const mine = $messages
-                .filter((message) => !message.isMyMessage && (message.steps || message.ask))
+                .filter(
+                    (message) =>
+                        !message.isMyMessage &&
+                        (message.steps || message.ask || (message === newest && asksJobAloud(message)))
+                )
                 .slice(-10);
             if (mine.length === 0) {
                 set([]);
@@ -50,7 +63,13 @@ function botMessages(messages: Readable<readonly ChatMessage[]>): Readable<Busy[
                 mine.map((message) =>
                     derived(
                         [message.steps ?? readable(undefined), message.ask ?? readable(undefined)],
-                        ([steps, ask]): Busy => ({ date: message.date, steps, ask })
+                        ([steps, ask]): Busy => ({
+                            date: message.date,
+                            steps,
+                            ask,
+                            jobCard:
+                                message === newest && asksJobAloud(message) ? newJobCardKey(message.id) : undefined,
+                        })
                     )
                 ),
                 (all) => all
@@ -164,28 +183,33 @@ export function carryCall(deps: CallChatDeps): () => void {
     });
 
     let latest: Busy[] = [];
+    let closedCards: ReadonlySet<string> = new Set();
     let reported = "";
     let wasOn = false;
     const report = (): void => {
         const call = get(store as Readable<{ state: { phase: string; startedAt: number } } | undefined>);
         if (call?.state.phase !== "on") return;
         const now = deps.now();
-        const waiting = latest.some(
-            (message) =>
-                !!message.ask &&
-                isWaiting(message.ask, now) &&
-                (!message.date || message.date.getTime() >= call.state.startedAt - CLOCK_SLACK_MS)
+        const inCall = (message: Busy): boolean =>
+            !message.date || message.date.getTime() >= call.state.startedAt - CLOCK_SLACK_MS;
+        const cards = latest.flatMap((message) =>
+            message.ask && isWaiting(message.ask, now) && inCall(message) ? [message.ask] : []
         );
+        const waiting = cards.length > 0;
+        // A spoken yes answers it: the card says so, and the bar must too. A waiting card hides the new job card
+        const byVoice = waiting
+            ? cards.some((ask) => ask.sayYes)
+            : latest.some((message) => !!message.jobCard && !closedCards.has(message.jobCard) && inCall(message));
         const steps = latest
             .flatMap((message) => (message.steps ? [stoppedIfStale(message.steps, now).steps] : []))
             .reverse()
             .find((line) => line.state === "working");
         const work = steps ? workKindOf(steps) : undefined;
-        const key = JSON.stringify([waiting, work, steps?.line]);
+        const key = JSON.stringify([waiting, byVoice, work, steps?.line]);
         if (key === reported) return;
         reported = key;
         store.send({ type: "bot-working", work, line: steps?.line, now });
-        store.send({ type: "bot-waiting", waiting, now });
+        store.send({ type: "bot-waiting", waiting, byVoice, now });
     };
     const stopMessages = room
         ? botMessages(room.messages).subscribe((all) => {
@@ -193,6 +217,10 @@ export function carryCall(deps: CallChatDeps): () => void {
               report();
           })
         : undefined;
+    const stopClosed = closedBrickCards.subscribe((keys) => {
+        closedCards = keys;
+        report();
+    });
     const timer = setInterval(report, deps.tickMs ?? 5000);
 
     const stopCall = store.subscribe((call) => {
@@ -221,6 +249,7 @@ export function carryCall(deps: CallChatDeps): () => void {
         clearTimeout(gone);
         replies.unsubscribe();
         stopMessages?.();
+        stopClosed();
         stopCall();
         clearInterval(timer);
         speaking = undefined;

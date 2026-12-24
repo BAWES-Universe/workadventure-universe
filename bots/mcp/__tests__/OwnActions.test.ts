@@ -121,7 +121,7 @@ describe('cancelling a kept thing, said out loud', () => {
         await s.call(...CANCEL);
         expect(s.memory.askedAloud).toBe(CANCEL_QUESTION);
         expect(s.changed).not.toHaveBeenCalled();
-        expect(s.sent[0][ASK_KEY] as AskField).toMatchObject({ title: 'Cancel a reminder', sayYes: true, lines: [{ label: 'reminder', text: 'Call Ali' }] });
+        expect(s.sent[0][ASK_KEY] as AskField).toMatchObject({ title: 'Cancel a reminder', sayYes: true, lines: [{ label: 'Reminder', text: 'Call Ali' }] });
         s.heard();
         expect(await s.say('yes')).toBe('yes');
         expect(await s.say('yes')).toBe('none');
@@ -200,6 +200,16 @@ describe('forgetting, said out loud', () => {
     });
 });
 
+describe('a remembered fact, said and drawn', () => {
+    it('has one colon in the question, and its name as the card line label', async () => {
+        const s = setup();
+        s.memory.personalInfo = { preferences: [], facts: new Map([['home_address', 'Salmiya, block 4']]) };
+        await s.call('forget_memory', { about: 'home address' });
+        expect(s.memory.askedAloud).toBe("I'll forget this for good: home address, Salmiya, block 4. Shall I go ahead?");
+        expect((s.sent[1]['m.new_content'][ASK_KEY] as AskField).lines).toEqual([{ label: 'Home address', text: 'Salmiya, block 4' }]);
+    });
+});
+
 describe('what is being forgotten is not kept anywhere', () => {
     const PASSWORD = 'hunter2hunter';
     const withSecret = () => {
@@ -216,7 +226,7 @@ describe('what is being forgotten is not kept anywhere', () => {
         expect(saved(s)).not.toContain('tea');
         // The notice itself never holds the words: they are in a marked change to it, which can be redacted
         expect(JSON.stringify(s.sent[0])).not.toContain('tea');
-        expect(drawn(s.sent[1])).toContain('that you like tea');
+        expect(drawn(s.sent[1])).toContain('That you like tea');
         // Nor are they copied into the call's line for a locked phone
         const remembered = rememberingAsks({ send: async () => '$x', say: async () => undefined });
         await remembered.cards.send('b1', ROOM, { ...s.sent[0] });
@@ -405,6 +415,7 @@ describe('a computer job, said out loud', () => {
         const s = setup();
         await s.call('resume_computer_job', { job: 'hotel' });
         expect(s.memory.askedAloud).toBe('I\'ll carry on the job “Book the hotel” on my computer. It uses your computer time. Shall I go ahead?');
+        expect((s.sent[0][ASK_KEY] as AskField).lines).toEqual([{ label: 'Job', text: 'Book the hotel' }, { text: 'Uses your computer time' }]);
         expect(s.admin.controlComputerJobs.mock.calls.filter(([, , ask]) => ask.action !== 'list')).toHaveLength(0);
         s.heard();
         await s.say('yes');
@@ -465,6 +476,7 @@ describe('taking payments on a page, said out loud', () => {
         const s = paying();
         await s.call('take_payments_on_page', ARGS);
         expect(s.memory.askedAloud).toBe('I\'ll set up the page “Join the club” to take 4.500 KWD through MyFatoorah. Shall I go ahead?');
+        expect((s.sent[0][ASK_KEY] as AskField).lines.map((one) => one.label)).toEqual(['Page', 'Price', 'Through']);
         expect(s.paid).not.toHaveBeenCalled();
         s.heard();
         await s.say('yes');
@@ -513,9 +525,9 @@ describe('taking payments on a page, said out loud', () => {
 
 describe('an Instant App, said out loud', () => {
     const TOOL = { name: 'EXA_SEARCH', toolkit: 'exa', description: 'Search', inputSchema: {}, fromMicros: 10_000, app: 'Exa' };
-    function instant() {
+    function instant(tool = TOOL) {
         const s = setup();
-        const listing = { tools: [TOOL] };
+        const listing = { tools: [tool] };
         const instantRun = vi.fn(async () => ({ status: 'unreachable' }));
         const offered = { now: true };
         Object.assign(s.service, { instantFor: async () => (offered.now ? listing : null), adminApiService: { ...s.admin, instantRun } });
@@ -529,6 +541,33 @@ describe('an Instant App, said out loud', () => {
         expect(s.memory.askedAloud).toContain('hotels in Muscat');
         expect(s.memory.askedAloud).not.toMatch(/\$|10000|0\.01/);
         expect(s.instantRun).not.toHaveBeenCalled();
+    });
+
+    it('says once that the price is not known, and capitalises the title and the price label', async () => {
+        for (const arabic of [false, true]) {
+            const s = instant();
+            await s.call('instant_app_exa_search', { query: 'hotels' });
+            const card = s.sent[0][ASK_KEY] as AskField;
+            expect(card.title).toBe('Exa search');
+            expect(card.lines.map((one) => one.label)).toEqual(['Query', 'Price']);
+            const own = [...s.orbit.actions.values()][0] as unknown as { arguments: { say: { en: string; ar: string } } };
+            const question = arabic ? own.arguments.say.ar : own.arguments.say.en;
+            expect(question).toContain(arabic ? 'السعر: غير معروف قبل التشغيل' : 'Price: not known before it runs');
+            expect(question).not.toMatch(arabic ? /السعر غير معروف/ : /price isn't known/i);
+        }
+    });
+
+    it('capitalises an action named after its App, and one that is not', async () => {
+        const s = instant({ ...TOOL, name: 'GENERATE_IMAGE', app: 'Example Studio' });
+        await s.call('instant_app_generate_image', { prompt: 'A poster' });
+        expect((s.sent[0][ASK_KEY] as AskField).title).toBe('Example Studio: Generate image');
+    });
+
+    it('still is not asked out loud for one that reads as moving money', async () => {
+        const s = instant({ ...TOOL, name: 'SEND_PAYMENT', app: 'Exa' });
+        await s.call('instant_app_send_payment', { query: 'rent' });
+        expect(s.memory.askedAloud).toBeUndefined();
+        expect((s.sent[0][ASK_KEY] as AskField).sayYes).toBeUndefined();
     });
 
     it('stays off when the owner switched it off before the yes', async () => {

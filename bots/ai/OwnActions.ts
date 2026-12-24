@@ -16,6 +16,7 @@ import { memoryItemsOf, type MemoryItem } from '../memory/MemoryItems';
 import { cardWords, type AskLine } from '../mcp/ApprovalCard';
 import type { OwnArgs, OwnKind } from '../mcp/OwnActionCard';
 import { composeQuestion } from '../mcp/SpokenAsk';
+import { spendKind } from '../mcp/SaidBack';
 import { hideSecrets } from '../server/hideSecretsInChat';
 import { createHash } from 'node:crypto';
 import type { InstantRunResult } from './InstantTools';
@@ -48,7 +49,9 @@ export function isOwnActionCall(tool: string, args: Record<string, unknown>): bo
 }
 
 const nothing = (error: string): Record<string, unknown> => ({ success: false, outcome: 'not_sent', error });
-const line = (label: string | undefined, text: string): AskLine => ({ ...(label ? { label } : {}), text: hideSecrets(text) });
+const capital = (words: string): string => words.charAt(0).toUpperCase() + words.slice(1);
+/** A line of a card. Its label starts with a capital, as the labels of every other card do. */
+const line = (label: string | undefined, text: string): AskLine => ({ ...(label ? { label: capital(label) } : {}), text: hideSecrets(text) });
 const held = (kind: OwnKind, tool: string, input: Record<string, unknown>, title: string, lines: AskLine[], approve: string, en: string | null, ar: string | null): Prepared => ({
     hold: { kind, tool, input, title, lines, approve, say: { en, ar } },
 });
@@ -61,9 +64,14 @@ function yours(item: MemoryItem): { en: string; ar: string } {
     if (item.kind === 'pref') return { en: `that you like ${item.value}`, ar: `أنك تحب ${item.value}` };
     if (item.label?.startsWith('dislike_')) return { en: `that you do not like ${item.value}`, ar: `أنك لا تحب ${item.value}` };
     if (item.label === 'current_state') return { en: `that you said you were ${item.value}`, ar: `أنك قلت إنك ${item.value}` };
-    const label = item.label?.replace(/_/g, ' ') ?? 'a fact';
+    const label = factName(item);
     return { en: `${label}: ${item.value}`, ar: `${label}: ${item.value}` };
 }
+
+const factName = (item: MemoryItem): string => item.label?.replace(/_/g, ' ') ?? 'a fact';
+/** A fact kept under a name ("home address"), not one that is told as a sentence. */
+const isNamedFact = (item: MemoryItem): boolean =>
+    item.kind !== 'name' && item.kind !== 'birthday' && item.kind !== 'pref' && !item.label?.startsWith('dislike_') && item.label !== 'current_state';
 
 const thingsOf = (memory: OwnDeps['memory'], ids: readonly string[]) => (memory ? memoryItemsOf(memory).filter((item) => ids.includes(item.id)) : []);
 
@@ -73,15 +81,24 @@ const hashOf = (things: readonly MemoryItem[]) => createHash('sha256').update(JS
 /** What is kept but never put on a card or said aloud: a password, a code, a card or account or document number. */
 const SECRET_WORDS = /passw|pass ?code|\bpin\b|\bcvv\b|\bcvc\b|secret|token|api ?key|private key|\bcard\b|credit|\biban\b|account|passport|civil ?id|national ?id|\bssn\b|رمز|السر|سري|بطاقة|بطاقه|حساب|جواز|المدني/i;
 
+/** A remembered thing as it is said (`en`, `ar`) and as its line on the card (`card`). */
+type Told = { en: string; ar: string; card: AskLine };
+const told = (words: { en: string; ar: string }): Told => ({ ...words, card: line(undefined, capital(words.en)) });
+
 /** A remembered thing as it is shown and said: a secret by its label alone ("your bank password"). */
-function shown(item: MemoryItem): { en: string; ar: string } {
+function shown(item: MemoryItem): Told {
     const words = yours(item);
-    if (item.kind === 'name' || item.kind === 'birthday') return words;
+    if (item.kind === 'name' || item.kind === 'birthday') return told(words);
     const label = item.label?.replace(/_/g, ' ').trim() ?? '';
     const secret = hideSecrets(words.en) !== words.en || SECRET_WORDS.test(`${label} ${item.value}`) || /\d[\d\s-]{6,}\d/.test(item.value);
-    if (!secret) return words;
+    if (!secret) {
+        if (!isNamedFact(item)) return told(words);
+        // Said with a comma: the question has its own colon ("I'll forget this for good: home address, ...")
+        const name = factName(item);
+        return { en: `${name}, ${item.value}`, ar: `${name}، ${item.value}`, card: line(name, item.value) };
+    }
     const named = label && !label.toLowerCase().includes(item.value.toLowerCase()) && hideSecrets(label) === label ? label : '';
-    return named ? { en: `your ${named}`, ar: `«${named}»` } : { en: 'something private you told me', ar: 'معلومة خاصة قلتها لي' };
+    return told(named ? { en: `your ${named}`, ar: `«${named}»` } : { en: 'something private you told me', ar: 'معلومة خاصة قلتها لي' });
 }
 
 const ITEM_KINDS: Record<string, { en: string; ar: string }> = {
@@ -113,7 +130,7 @@ export async function prepareOwnAction(tool: string, args: Record<string, unknow
             // Saved with Orbit: which things and a hash of them, never what they say
             hold: { kind: 'forget', tool, input: { ids, hash: hashOf(things) }, title: 'Forget for good', lines: [{ text: count }], approve: 'Forget', say: { en: null, ar: null } },
             unsaved: {
-                lines: named.map((one) => line(undefined, one.en)),
+                lines: named.map((one) => one.card),
                 say: {
                     en: `I'll forget this for good: ${named.map((one) => one.en).join('; ')}. Shall I go ahead?`,
                     ar: `سأنسى هذا نهائيًا: ${named.map((one) => one.ar).join('؛ ')}. هل أتابع؟`,
@@ -142,11 +159,16 @@ export async function prepareOwnAction(tool: string, args: Record<string, unknow
         const info = await deps.instant(tool);
         if (!info) return { result: nothing('That Instant App is not available right now.') };
         const what = info.name.toLowerCase().split('_').filter(Boolean).join(' ');
-        const title = info.app && !what.startsWith(info.app.toLowerCase()) ? `${info.app}: ${what}` : what;
+        const app = info.app ?? '';
+        const startsWithApp = !!app && `${what} `.startsWith(`${app.toLowerCase()} `);
+        const title = startsWithApp ? `${app}${what.slice(app.length)}` : app ? `${app}: ${capital(what)}` : capital(what);
         const { lines } = cardWords(info.name, title, args, info.inputSchema);
         // What a run costs is not known before it runs (InstantToolInfo.fromMicros is never a price), and the question says so
+        // The price line says it, so the question does not add that the price isn't known. One that reads as moving money is left
+        // to the usual rule: with no price and no one named it is not asked out loud, and the card is tapped
+        const priceSaid = spendKind(info.name, title) !== 'money';
         const ask = (price: string, arabic: boolean) =>
-            composeQuestion({ toolName: info.name, title, lines: [...lines, { label: 'price', text: price }], notReviewed: false }, arabic);
+            composeQuestion({ toolName: info.name, title, lines: [...lines, { label: 'Price', text: price }], notReviewed: false, priceSaid }, arabic);
         const en = 'not known before it runs, paid from your Instant Apps credit';
         const ar = 'غير معروف قبل التشغيل، ويُدفع من رصيد التطبيقات الفورية';
         return held('instant', tool, args, title, [...lines, line('price', en)], 'Run', ask(en, false), ask(ar, true));
@@ -181,7 +203,7 @@ export async function prepareOwnAction(tool: string, args: Record<string, unknow
             `سأخبر المهمة «${title}»: «${message}». هل أتابع؟`
         );
     }
-    const time = line('computer time', 'uses yours');
+    const time = line(undefined, 'Uses your computer time');
     if (tool === RESUME_JOB_TOOL) {
         return held(
             'job', tool, { job: id, title }, 'Carry on a job', [job, time], 'Carry on',

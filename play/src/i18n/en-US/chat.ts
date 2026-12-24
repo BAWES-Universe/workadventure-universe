@@ -2620,6 +2620,7 @@ const chat: BaseTranslation = {
         speaking: "{name} is speaking",
         working: "Working on it",
         waiting: "Waiting for your OK on the screen",
+        waitingForYes: "Waiting for your yes",
         heldMeeting: "You joined a meeting",
         heldPerson: "Talking with {name}",
         resume: "Resume call",

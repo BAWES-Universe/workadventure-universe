@@ -40,11 +40,15 @@
                 ? $LL.chat.brickCall.heldPerson({ name: state.hold.name })
                 : $LL.chat.brickCall.heldMeeting()
             : state.doing === "waiting"
-            ? $LL.chat.brickCall.waiting()
+            ? state.yesByVoice
+                ? $LL.chat.brickCall.waitingForYes()
+                : $LL.chat.brickCall.waiting()
             : state.doing === "working"
             ? state.workLine ?? $LL.chat.brickCall.working()
             : speaking
             ? $LL.chat.brickCall.speaking({ name: botName })
+            : state.yesByVoice
+            ? $LL.chat.brickCall.waitingForYes()
             : $LL.chat.brickCall.listening();
     $: title = hold ? $LL.chat.brickCall.onHold() : $LL.chat.brickCall.callWith({ name: botName });
     $: time = clock(now - state.startedAt);
@@ -58,7 +62,7 @@
 <div class="call-wrap" class:floating data-testid="call-bar-wrap">
     <div
         class="call-bar u-surface"
-        class:wait={state.doing === "waiting"}
+        class:wait={state.doing === "waiting" || (state.doing === "listening" && state.yesByVoice)}
         class:hold
         data-testid="call-bar"
         role="group"
@@ -171,7 +175,7 @@
         position: relative;
         flex: none;
         display: grid;
-        margin-right: 4px;
+        margin-inline-end: 4px;
     }
     .call-face :global(.bot-mood) {
         top: -6px;
