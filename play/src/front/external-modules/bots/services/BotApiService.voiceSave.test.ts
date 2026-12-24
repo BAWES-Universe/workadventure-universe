@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { BotApiService, type FullVoiceProfile } from "./BotApiService";
+import type { FullVoiceProfile } from "../voiceModel";
+import { BotApiService } from "./BotApiService";
 
 vi.mock("../../../Connection/LocalUserStore", () => ({
     localUserStore: { getAuthToken: () => null, setAuthToken: vi.fn() },
