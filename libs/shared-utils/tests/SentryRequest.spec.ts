@@ -169,6 +169,14 @@ describe("who a person is", () => {
             "node_modules/@sentry/node and @scope/pkg@1.2.3 at /_/global/maps/@/uni/world",
             "node_modules/@sentry/node and @scope/pkg@1.2.3 at /_/global/maps/@/uni/world",
         ],
+        ["@sara_example.test:127.0.0.1 left", "[chat id] left"],
+        ["@sara_example.test:[2001:db8::1]:8448", "[chat id]"],
+        ["/user/%40sara_example.test%3A%5B2001%3Adb8%3A%3A1%5D/x", "/user/[chat id]/x"],
+        ["@sara_example.test:localhost", "[chat id]"],
+        ["/profile/%40sara%2Bx_example.test%3Achat.test", "/profile/[chat id]"],
+        ["/api/members/sara%40%65xample.test/chatId", "/api/members/[email]/chatId"],
+        ["/api/members/%73ara%40example%2Etest", "/api/members/[email]"],
+        ["/a%41/b%20c", "/a%41/b%20c"],
     ])("%s", (text, expected) => {
         expect(withoutPeople(text)).toBe(expected);
     });
@@ -186,12 +194,15 @@ describe("who a person is", () => {
         expect(event.request.url).toBe("https://o.test/api/members/[email]/chatId");
     });
 
-    it.each(["a", "a@", "@a:", "@a.", "a.", "a@a.", "@a:a.", ".%40"])("reads a long run of %s quickly", (part) => {
-        const text = part.repeat(Math.ceil(100_000 / part.length));
-        const started = performance.now();
-        withoutPeople(text);
-        expect(performance.now() - started).toBeLessThan(250);
-    });
+    it.each(["a", "a@", "@a:", "@a.", "a.", "a@a.", "@a:a.", ".%40", "@a:[", "%41", "@%2B"])(
+        "reads a long run of %s quickly",
+        (part) => {
+            const text = part.repeat(Math.ceil(100_000 / part.length));
+            const started = performance.now();
+            withoutPeople(text);
+            expect(performance.now() - started).toBeLessThan(250);
+        }
+    );
 });
 
 describe("withoutConsoleLines", () => {
