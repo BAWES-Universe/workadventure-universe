@@ -13,8 +13,9 @@
 import { plainWords } from '../ai/ComputerTryAgain';
 import { hideSecrets } from '../server/hideSecretsInChat';
 import { spokenVersion } from '../voice/SpokenText';
-import type { AskLine } from './ApprovalCard';
-import { buysAtAShop, holdsAnId, priceOf, spendKind } from './SaidBack';
+import { argumentLines, type AskLine } from './ApprovalCard';
+import { buysAtAShop, priceOf, spendKind } from './SaidBack';
+import { isIdInput, kindLabel, kindOfInput, saidItem, type KnownItem } from './KnownItems';
 
 /* -------------------------------------- the question -------------------------------------- */
 
@@ -33,6 +34,45 @@ export interface QuestionFacts {
     args?: unknown;
     /** A line of the card already says what is known of the price (an Instant App's: not known before it runs). */
     priceSaid?: boolean;
+    /** What an id of the call is called, by what its App itself answered in this chat (KnownItems.ts). Absent: ids are tapped. */
+    known?: (kind: string, id: string) => KnownItem | null;
+}
+
+interface NamedIds {
+    /** The card's lines that only hold ids, which the named ones replace. */
+    replaced: AskLine[];
+    lines: AskLine[];
+    /** One of them names who is sent to: a channel or a person, or for a reply whose message it answers. */
+    someone: boolean;
+}
+
+/** The call's ids, each said by its name. Null when any of them has none that can be said: then the card is tapped. */
+function nameIds(facts: QuestionFacts, arabic: boolean): NamedIds | null {
+    const found: NamedIds = { replaced: [], lines: [], someone: false };
+    const args = facts.args && typeof facts.args === 'object' && !Array.isArray(facts.args) ? (facts.args as Record<string, unknown>) : {};
+    for (const [key, value] of Object.entries(args)) {
+        if (!isIdInput(key, value)) continue;
+        const values = [value].flat();
+        const kind = kindOfInput(key, facts.toolName);
+        if (!facts.known || !kind || !values.every((one) => typeof one === 'number' || (typeof one === 'string' && !/^\s*[[{]/.test(one)))) return null;
+        const said: string[] = [];
+        for (const one of values as Array<string | number>) {
+            // A word beside the ids ("STARRED") is said as it is
+            if (!isIdInput(key, one)) {
+                said.push(String(one));
+                continue;
+            }
+            const thread = kind === 'thread' && /ts$/i.test(key);
+            const item = facts.known(kind, String(one)) ?? (thread ? facts.known('message', String(one)) : null);
+            if (!item) return null;
+            const answered = (kind === 'thread' || kind === 'message') && item.who?.from === true && /reply/i.test(`${facts.toolName} ${facts.title}`);
+            if (answered || kind === 'channel' || kind === 'chat' || kind === 'user' || kind === 'contact') found.someone = true;
+            said.push(saidItem(item, arabic, Date.now()));
+        }
+        found.replaced.push(...argumentLines({ [key]: value }));
+        found.lines.push({ label: kindLabel(kind, values.length > 1, arabic), text: said.join(arabic ? ' و ' : ' and ') });
+    }
+    return found;
 }
 
 export const isArabic = (words: string): boolean => /[\u0600-\u06ff]/.test(words);
@@ -91,31 +131,43 @@ const UNSAYABLE = /https?:\/\/|www\.|[{}[\]…]|(?=[A-Za-z0-9_-]*\d)[A-Za-z0-9_-
 
 /**
  * The question for a card, or null when it can't be said from the card's own facts: a tool nobody reviewed, a line too long or
- * not sayable, an id, a send with no one named, a payment whose call holds no one price with its currency or does not say who is
+ * not sayable, an id whose App has not named it in this chat (KnownItems.ts), a send with no one named, a payment whose call holds no one price with its currency or does not say who is
  * paid (a purchase at a shop may name the App alone), or words the voice would not say exactly as written. A spend whose price
  * nobody knows says so.
  */
 export function composeQuestion(facts: QuestionFacts, arabic: boolean): string | null {
-    if (facts.notReviewed || facts.lines.length > MAX_LINES || holdsAnId(facts.args)) return null;
+    if (facts.notReviewed || facts.lines.length > MAX_LINES) return null;
+    const ids = nameIds(facts, arabic);
+    if (!ids) return null;
     const oneLine = (value: string) => value.replace(/\s+/g, ' ').trim();
-    const lines = facts.lines.map((line) => ({ label: oneLine(line.label ?? ''), text: oneLine(line.text) }));
-    for (const line of lines) {
-        if (/\bids?\b/i.test(line.label) || line.label.length + line.text.length > MAX_LINE_CHARS) return null;
-        if (UNSAYABLE.test(line.label) || UNSAYABLE.test(line.text)) return null;
+    const lines = facts.lines
+        .filter((line) => !ids.replaced.some((id) => id.label === line.label && id.text === line.text))
+        .map((line) => ({ label: oneLine(line.label ?? ''), text: oneLine(line.text) }));
+    for (const line of [...lines, ...ids.lines]) {
+        if (/\bids?\b/i.test(line.label ?? '') || (line.label ?? '').length + line.text.length > MAX_LINE_CHARS) return null;
+        if (UNSAYABLE.test(line.label ?? '') || UNSAYABLE.test(line.text)) return null;
     }
     const words = `${facts.toolName} ${facts.title}`.toLowerCase().split(/[^a-z]+/);
-    if (words.some((word) => SENDS.includes(word)) && !lines.some((line) => WHO_LABEL.test(line.label))) return null;
+    // "Delete message" takes one away and sends nothing
+    const sends = words.some((word) => SENDS.includes(word)) && !(words.some((word) => UNDOING.has(word)) && !words.some((word) => ['send', 'reply', 'forward'].includes(word)));
+    if (sends && !ids.someone && !lines.some((line) => WHO_LABEL.test(line.label))) return null;
     const title = oneLine(facts.title);
     if (!title || UNSAYABLE.test(title)) return null;
     const app = oneLine(facts.actsAs ?? '');
     const spend = facts.priceSaid ? null : spendKind(facts.toolName, facts.title);
     const price = spend ? priceOf(facts.toolName, facts.args, app) : null;
-    if (spend === 'money' && (!price || (!lines.some(namesSomeone) && !(app && buysAtAShop(facts.toolName, facts.title))))) return null;
-    const details = lines.map((line) => {
-        const label = arabic ? (ARABIC_LABELS[line.label.toLowerCase()] ?? line.label) : line.label;
-        const text = line.text.replace(/[.!؟?]+$/, '');
-        return label ? `${label}: ${text}.` : `${text}.`;
-    });
+    const atAShop = buysAtAShop(facts.toolName, facts.title);
+    // Money moved to someone: who gets it is in words of the call itself, never a name looked up for an id
+    if (spend === 'money' && ids.lines.length > 0 && !atAShop) return null;
+    if (spend === 'money' && (!price || (!lines.some(namesSomeone) && !(app && atAShop)))) return null;
+    const details = [
+        ...ids.lines.map((line) => `${line.label}: ${line.text}.`),
+        ...lines.map((line) => {
+            const label = arabic ? (ARABIC_LABELS[line.label.toLowerCase()] ?? line.label) : line.label;
+            const text = line.text.replace(/[.!؟?]+$/, '');
+            return label ? `${label}: ${text}.` : `${text}.`;
+        }),
+    ];
     if (spend && !price) details.push(arabic ? 'السعر غير معروف.' : "The price isn't known.");
     else if (price && !lines.some((line) => line.text === price)) details.push(arabic ? `السعر: ${price}.` : `Price: ${price}.`);
     const question = arabic
@@ -156,7 +208,7 @@ export const refusesOrChanges = (words: string): boolean => REFUSING_OR_CHANGING
 
 const YES = ['yes', 'yeah', 'yep', 'yup', 'sure', 'ok', 'okay', 'go ahead', 'do it', 'please do', 'please do it', 'go for it', 'of course', 'yes i do', 'yes do that', 'confirm', 'confirmed', 'approved', 'absolutely', 'نعم', 'ايه', 'اي', 'ايوه', 'ايوا', 'ايوة', 'يب', 'اوكي', 'اوك', 'تمام', 'يلا', 'موافق', 'موافقه', 'موافقة', 'اكيد', 'طيب', 'زين', 'ماشي', 'سوها', 'سويها', 'سوه'];
 /** A plain "yes", which alone may be followed by a verb of calling off or taking away. */
-const STRONG_YES = new Set(['yes', 'yeah', 'نعم', 'اي', 'ايه'].map((word) => plainWords(word).trim()));
+const STRONG_YES = new Set(['yes', 'yeah', 'yep', 'نعم', 'اي', 'ايه', 'ايوه', 'ايوا', 'ايوة'].map((word) => plainWords(word).trim()));
 const AFTER_A_STRONG_YES: readonly AskVerb[] = ['cancel', 'stop', 'forget', 'delete', 'remove'];
 /** Words that only take note. With thanks beside them they are as likely "leave it" as a yes, so it is asked again. */
 const WEAK_YES = new Set(['ok', 'okay', 'طيب', 'تمام', 'اوكي', 'اوك', 'زين', 'ماشي'].map((word) => plainWords(word).trim()));

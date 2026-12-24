@@ -336,7 +336,7 @@ export function withStructured<T extends unknown[]>(content: T, structured: unkn
     if (structured !== null && typeof structured === 'object') Object.defineProperty(content, STRUCTURED, { value: structured, enumerable: false });
     return content;
 }
-function structuredOf(content: unknown[]): unknown {
+export function structuredOf(content: unknown[]): unknown {
     return (content as unknown as Record<symbol, unknown>)[STRUCTURED];
 }
 

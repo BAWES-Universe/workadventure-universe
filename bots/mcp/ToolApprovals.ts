@@ -31,6 +31,7 @@ import { OWN_ACTION_FINGERPRINT, ownArgsOf } from './OwnActionCard';
 import { PRIVATE_WORDS_KEY, PrivateWords, stillShowsLine, type PrivateWordsChat, type PrivateWordsStore } from './PrivateWords';
 import { askVerbs, cannotSayLine, closesAsk, composeQuestion, notRecordedLine, refusesOrChanges, refusesSoFar, sayable, SpokenAsks, type AskVerb, type ComputerYes, type Heard, type SpokenVerdict } from './SpokenAsk';
 import { batchCalls } from './AppBatch';
+import { KnownItems } from './KnownItems';
 import type { ToolServerEntry } from './MCPConnector';
 import type { ToolHeading } from './ToolCatalog';
 import { DEFAULT_CARD_SETTINGS, OrbitActionsUnavailable, type CardSettings, type OrbitActions, type SavedAction } from './OrbitActions';
@@ -337,6 +338,8 @@ export class ToolApprovals {
     /** How many things each request has made so far (#1662). */
     private readonly made: MakeCounts;
     private readonly spokenAsks: SpokenAsks;
+    /** What each App has named in each person's chat, so a spoken question can say which thing an id is (KnownItems). */
+    private readonly items: KnownItems;
     /** Who said no or wait after their last spoken yes (by SpokenAsks.key): what that yes has not started yet is not started. */
     private readonly calledOffSince = new Set<string>();
     private readonly words?: PrivateWords;
@@ -348,6 +351,7 @@ export class ToolApprovals {
         this.now = deps.now ?? Date.now;
         this.made = new MakeCounts(this.now);
         this.spokenAsks = new SpokenAsks(this.now);
+        this.items = new KnownItems(this.now);
         this.yesWaitMs = voiceYesWaitSeconds() * 1000;
         const words = deps.privateWords;
         if (words) this.words = new PrivateWords(words.chat, words.store, (record) => deps.cards.say(record.botId, record.roomId, stillShowsLine(record.arabic)), this.now);
@@ -409,6 +413,11 @@ export class ToolApprovals {
     private async keepAudience(actionId: string, audience: CardAudience): Promise<void> {
         // Not kept is not public: a card read back with nothing kept is its person's alone
         await this.deps.cardAudience?.keep(actionId, audience).catch((error) => console.warn(`[ToolApprovals] Could not keep who ${actionId} is for:`, errorText(error)));
+    }
+
+    /** A tool answered in this person's chat: the names in its answer may be said when an id of theirs is asked about. */
+    noteResult(botId: string, roomId: string, personUuid: string, entry: ToolServerEntry, toolName: string, args: unknown, result: unknown): void {
+        this.items.note({ botId, roomId, person: personUuid, serverId: entry.serverId, connectionId: entry.connectionId }, toolName, args, result);
     }
 
     /**
@@ -710,7 +719,11 @@ export class ToolApprovals {
         if ((calls?.length ?? 0) > 1 || input.decision.coversWorkflows) return null;
         // A batch of one is the action in it: its name and inputs say what is spent
         const [only] = calls ?? [{ slug: facts.action.toolName, args: facts.action.arguments }];
-        return composeQuestion({ toolName: only.slug, title: facts.title, ...(facts.actsAs ? { actsAs: facts.actsAs } : {}), lines: facts.lines, notReviewed: facts.notReviewed, args: only.args }, arabic);
+        const scope = { botId: card.botId, roomId: card.roomId, person: card.person.uuid, serverId: input.entry.serverId, connectionId: input.entry.connectionId };
+        return composeQuestion(
+            { toolName: only.slug, title: facts.title, ...(facts.actsAs ? { actsAs: facts.actsAs } : {}), lines: facts.lines, notReviewed: facts.notReviewed, args: only.args, known: (kind, id) => this.items.find(scope, kind, id) },
+            arabic
+        );
     }
 
     /**
@@ -1158,6 +1171,7 @@ export class ToolApprovals {
             const result = await this.deps.tools.run(botId, entry, action.toolName, action.arguments, person.uuid, { heading: action.heading, callId: claim.attemptId, afterCard: (task) => void afterCard.push(task), ...(card.spoken !== undefined ? { spoken: card.spoken } : {}), ...(card.askedAt !== undefined ? { askedAt: card.askedAt } : {}), ...(approvedAtOf(action) !== undefined ? { approvedAt: approvedAtOf(action) } : {}) });
             // GitHub's card is taken out first, so no line the card or the bot reads holds it; it goes to the owner once the run is told
             const access = pluckGitHubAccess(result);
+            this.noteResult(botId, roomId, person.uuid, entry, action.toolName, action.arguments, result);
             if (access && card.ownersCard && this.deps.gitHubCard) {
                 const place = { botId, roomId, person, nearby: card.nearby };
                 showAccess = () => inTurn(this.turnOf(card) ?? privateTurn(), () => this.deps.gitHubCard!({ ...place, person: card.person }, access)).catch(() => undefined);

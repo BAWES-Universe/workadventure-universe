@@ -65,12 +65,22 @@ const isAnId = (value: unknown, label: boolean): boolean => {
     return typeof value === 'string' && !!value.trim() && !PLAIN_ID_VALUE.test(value.trim()) && !(label && /^[A-Z_]+$/.test(value.trim()));
 };
 
-/** Whether an input carries an id, judged by its name as written: nobody can check one by ear, so it is never read out. */
+/** Values that are ids by their look, under any name: a Slack channel or message, a UUID, a long hex or a prefixed code. */
+const ID_SHAPE =
+    /^(?:[CDGUWTB](?=[A-Z0-9]*\d)[A-Z0-9]{8,}|\d{10}\.\d{3,}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{10,}|[a-z]{2,8}_(?=[A-Za-z0-9]*\d)(?=[A-Za-z0-9]*[A-Za-z])[A-Za-z0-9]{5,})$/;
+/** Inputs that hold the person's words, never a reference to something. */
+const WORDS_INPUTS = /^([a-z]*(title|name|subject|summary|description|body|content|text|comment|note|notes|prompt|query)|message|details|q|value|values|instructions|reason)$/;
+
+/**
+ * Whether an input carries an id, judged by its name as written or by the look of its value: nobody can check one by ear, so it
+ * is never read out.
+ */
 export function holdsAnId(args: unknown): boolean {
     return inputsOf(args).some(([key, value, written]) => {
         const words = wordsOf(written);
         const named = ['ID', 'IDS', 'UUID', 'GUID'].includes(words[words.length - 1] ?? '') || RUN_TOGETHER_ID.test(key);
-        return named && isAnId(value, key.includes('label'));
+        if (named) return isAnId(value, key.includes('label'));
+        return !WORDS_INPUTS.test(key) && [value].flat().some((one) => typeof one === 'string' && ID_SHAPE.test(one.trim()));
     });
 }
 
@@ -453,11 +463,12 @@ const PLAIN_WITH: ReadonlyArray<readonly [ReadonlySet<string>, ReadonlySet<strin
     [set('FORMAT'), set('CELL CELLS TEXT PARAGRAPH RANGE')],
 ];
 /** Tools that run whatever they are given. */
-const RUNNERS = 'TRIGGER RUN RUNS EXECUTE EXEC INVOKE SEND EVAL SHELL BASH SCRIPT COMMAND HTTP GRAPHQL MUTATION RAW PROXY';
+const RUNNERS = 'TRIGGER RUN RUNS EXECUTE EXEC INVOKE SEND EVAL SHELL BASH SCRIPT COMMAND HTTP MUTATION RAW PROXY';
+/** For a look-up, SQL and GraphQL are judged by what the statement does. */
 const LOOK_UP_RUNNERS = set(RUNNERS);
 /** Words that say a change does more than change: it reaches someone, gives access, starts something, or cannot be taken back. */
 const RISKY = set(
-    `${RUNNERS} SQL CALL CALLS SEQUENCE SEQUENCES CADENCE ENROLL ENROLLMENT WORKFLOW WORKFLOWS AUTOMATION AUTOMATIONS WEBHOOK WEBHOOKS FORWARDING ` +
+    `${RUNNERS} GRAPHQL SQL CALL CALLS SEQUENCE SEQUENCES CADENCE ENROLL ENROLLMENT WORKFLOW WORKFLOWS AUTOMATION AUTOMATIONS WEBHOOK WEBHOOKS FORWARDING ` +
         'VACATION AUTOREPLY DELIVERY DELIVERIES ASSIGN UNASSIGN FOLLOWER FOLLOWERS WATCHER WATCHERS BET BETS WAGER STAKE FUND FUNDS WALLET ' +
         'APPROVE ACCEPT REJECT DECLINE SIGN SIGNATURE FULFILL FULFILLMENT DEACTIVATE ACTIVATE DISABLE ENABLE KILL FLUSH FLUSHALL FLUSHDB ' +
         'DISCARD UNPUBLISH OVERWRITE MERGE ROLLBACK REVERT INSTANCE INSTANCES DROPLET DROPLETS CLUSTER PREDICTION LAUNCH PROVISION BOOT SPAWN ' +
@@ -479,8 +490,11 @@ const DATABASE_TOOL = /sql|postgres|supabase|database|bigquery|snowflake|mongo|r
 const REMOVE_ORDERS = set('delete remove purge erase destroy wipe clear clearall permanentlydelete harddelete movetotrash movetobin');
 /** Words that say a call only reads, beside READS. */
 const READS_TOO = set('EXPORT SEE INSPECT SUGGEST TRANSLATE CALCULATE AUTOCOMPLETE GEOCODE GEOCODING PARSE AGGREGATE SCRAPE EXTRACT');
-/** Names of things that are only there to be read ("current_weather"). */
-const READ_NOUNS = set('CURRENT CURRENTLY LATEST RECENT WEATHER FORECAST BALANCE AVAILABILITY STATS STATISTICS ANALYTICS METRICS POLICY WHOAMI SCHEMA SCHEMAS NEWS PRICE PRICES RATE RATES DIRECTIONS DISTANCE TIME');
+/** Ways of reaching someone: with no verb of reading beside one, the tool is taken to send ("email_client"). */
+const REACHES = set('EMAIL MAIL FAX WHATSAPP TELEGRAM IMESSAGE TEXT');
+/** A GraphQL request that changes something. */
+const GRAPHQL_WRITES = /^\s*(#[^\n]*\n\s*)*mutation\b/i;
+const GRAPHQL_INPUTS = set('graphql gql document');
 
 const LIGHT_SERVICES = /^(light\.)?(turn_on|turn_off|toggle)$/;
 const LIGHT_INPUTS = set('domain service entityid servicedata data target areaid deviceid brightness brightnesspct colortemp colortempkelvin kelvin rgbcolor hscolor xycolor colorname transition effect flash');
@@ -497,9 +511,21 @@ function lightSwitch(name: string, args: unknown): boolean {
     );
 }
 
+/** Verbs that are never also the name of a thing: they may stand anywhere in a name ("onedrive_drive_item_create_folder"). */
+const PLAIN_ANYWHERE = set('CREATE ADD APPEND UPDATE EDIT RENAME INSERT UPSERT DUPLICATE');
+/** A plain verb run together with a plain thing ("createcontact", "addnote"). Only these things: "createorder" is not one. */
+const RUN_TOGETHER_PLAIN =
+    /^(CREATE|ADD|APPEND|UPDATE|EDIT|RENAME|INSERT|UPSERT|SAVE)(?:NEW|A|AN)?((?:CONTACT|NOTE|TASK|TODO|EVENT|PAGE|FILE|FOLDER|RECORD|ITEM|CARD|ISSUE|TICKET|ROW|ENTRY|REMINDER|DOCUMENT|DOC|LIST|PLAYLIST|LABEL|TAG|PROJECT|BOARD|COLUMN|CELL|SHEET|SPREADSHEET|LEAD|DEAL|BOOKMARK|DRAFT|MEMO)S?)$/;
+/** The name with its run-together words apart, so every other check reads them too ("updateevent" changes an event). */
+const apart = (name: string) =>
+    wordsOf(name)
+        .map((word) => word.replace(RUN_TOGETHER_PLAIN, '$1_$2'))
+        .join('_');
+
 function plainVerb(slug: readonly string[], titled: readonly string[]): boolean {
     // The verb stands near the start ("GMAIL_ADD_LABEL"), or ends the name ("task_create"), or starts the title
     if (slug.some((word, at) => PLAIN_VERBS.has(word) && (at <= 2 || at === slug.length - 1)) || PLAIN_VERBS.has(titled[0] ?? '')) return true;
+    if (has(slug, PLAIN_ANYWHERE) || has(titled.slice(0, 4), PLAIN_ANYWHERE)) return true;
     return PLAIN_WITH.some(([verbs, things]) => has(slug, verbs) && has(slug, things));
 }
 
@@ -520,8 +546,9 @@ export function knownPlain(name: string, args?: unknown, title = ''): boolean {
     if (calls) return calls.every((call) => knownPlain(call.slug, call.args));
     if (isBatchTool(name)) return false;
     if (lightSwitch(name, args)) return true;
-    if (alwaysSaidBack(name, args, title)) return false;
-    const slug = wordsOf(name);
+    const spread = apart(name);
+    if (alwaysSaidBack(name, args, title) || alwaysSaidBack(spread, args, title)) return false;
+    const slug = wordsOf(spread);
     const titled = wordsOf(title);
     const words = [...slug, ...titled];
     if (!plainVerb(slug, titled) || has(words, RISKY)) return false;
@@ -529,28 +556,30 @@ export function knownPlain(name: string, args?: unknown, title = ''): boolean {
     return !riskyInput(name, args);
 }
 
-/** Whether a look-up is known to only read. A batch is when each of its actions is. */
+/**
+ * Whether a look-up (a tool filed under "Looks things up") may run from speech: it does, unless a word in its name, an HTTP
+ * method or a statement among its inputs says it writes, sends or runs something. A batch is when each of its actions is.
+ */
 export function knownLookUp(name: string, args?: unknown, title = ''): boolean {
     const calls = batchCalls(args);
     if (calls) return calls.every((call) => knownLookUp(call.slug, call.args));
     if (isBatchTool(name) || lookUpActs(name, args, title)) return false;
     const words = wordsOf(name);
-    const last = words[words.length - 1] ?? '';
     const read = words.findIndex((word) => READS.has(word) || READS_TOO.has(word) || READS_AT_THE_START.test(word));
-    const titled = wordsOf(title)[0] ?? '';
-    if (read < 0 && !READS.has(titled) && !ABOUT.has(last) && !LISTED.has(last) && !has(words, READ_NOUNS)) return false;
     // "run_query" runs what it is given, though "query" reads
     if (has(read < 0 ? words : words.slice(0, read), LOOK_UP_RUNNERS)) return false;
-    // With no verb of reading, a verb of doing anything is what it does
-    if (read < 0 && words.some((word, at) => !(at === words.length - 1 && LISTED.has(word)) && (RISKY.has(word) || PLAIN_VERBS.has(word)))) return false;
+    // With no verb of reading, a risky word is what it does ("deactivate_user"), unless the name is about something ("lock_status")
+    if (read < 0 && !ABOUT.has(words[words.length - 1] ?? '') && words.some((word, at) => !(at === words.length - 1 && LISTED.has(word)) && ((RISKY.has(word) && word !== 'SQL' && word !== 'GRAPHQL') || REACHES.has(word)))) return false;
     if (words.some((word, at) => ['AND', 'THEN'].includes(word) && (RISKY.has(words[at + 1] ?? '') || PLAIN_VERBS.has(words[at + 1] ?? '')))) return false;
     return !inputsOf(args).some(([key, value]) => {
         if (REMOVE_ORDERS.has(key)) return !saysNothing(value) && !saysNo(value);
+        if (key === 'mutation') return !saysNothing(value) && !saysNo(value);
         if (typeof value !== 'string') return false;
         if (HTTP_INPUTS.has(key)) return HTTP_WRITES.test(value.trim());
-        if (STATEMENT_INPUTS.has(key)) return (DATABASE_TOOL.test(name) ? SQL_WRITES_ANYWHERE : SQL_STATEMENT_WRITES).test(value);
+        if ((STATEMENT_INPUTS.has(key) || GRAPHQL_INPUTS.has(key)) && GRAPHQL_WRITES.test(value)) return true;
+        if (STATEMENT_INPUTS.has(key) && (DATABASE_TOOL.test(name) ? SQL_WRITES_ANYWHERE : SQL_STATEMENT_WRITES).test(value)) return true;
         if (!VERB_INPUTS.has(key)) return false;
         const doing = wordsOf(value);
-        return !READS.has(doing[0] ?? '') && (deletesByWords(doing) || has(doing, RISKY) || has(doing, PLAIN_VERBS) || has(doing, ACT_VERBS));
+        return !READS.has(doing[0] ?? '') && (deletesByWords(doing) || has(doing, RISKY) || has(doing, ACT_VERBS));
     });
 }

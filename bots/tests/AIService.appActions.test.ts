@@ -98,6 +98,15 @@ describe('a batch of reads', () => {
     });
 });
 
+describe('what an App answered', () => {
+    it('is kept for the person and chat it ran in, so an id can be named when asked by voice', async () => {
+        const noteResult = vi.fn();
+        const { service } = brickService(gmailPolicy(), { approvals: { noteResult } });
+        const [result] = await call(service, batchArgs('GMAIL_FETCH_EMAILS'));
+        expect(noteResult).toHaveBeenCalledWith('b1', '!dm:matrix.test', 'uuid-khalid', expect.objectContaining({ serverId: 'g1', connectionId: 'c1' }), BATCH, expect.objectContaining({ tools: expect.any(Array) }), result.result);
+    });
+});
+
 describe('a batch with a part that asks first', () => {
     it('runs the reads now and puts only the asking part on a card', async () => {
         const { service, execute, propose } = brickService(gmailPolicy());

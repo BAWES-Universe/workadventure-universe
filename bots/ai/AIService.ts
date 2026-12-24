@@ -970,6 +970,18 @@ export class AIService {
         return { ...(card !== null && typeof card === 'object' && !Array.isArray(card) ? (card as Record<string, unknown>) : { result: card }), alsoAnswered: joined };
     }
 
+    /** A tool answered in this person's chat: what it named may be said when the Brick later asks about one of those ids by voice. */
+    private noteNames(botId: string | undefined, playerId: number | undefined, botClient: BotClient | undefined, spaceName: string | undefined, entry: ToolServerEntry, toolName: string, args: unknown, result: unknown): void {
+        if (!botId || playerId === undefined) return;
+        try {
+            const chat = this.chatCallFor(botId, playerId, botClient, spaceName);
+            if (chat?.person.signedIn && chat.person.identifier) this.approvals?.noteResult?.(botId, chat.chat.ref, chat.person.identifier, entry, toolName, args, result);
+        } catch (error) {
+            // A name not learnt is a card that is tapped
+            console.warn('[AIService] Could not keep the names a tool answered:', error instanceof Error ? error.name : 'Error');
+        }
+    }
+
     /**
      * The requester key a reply's call runs with. Someone signed in is counted by who they are. A guest talking to someone else's Brick is
      * counted by the id their browser keeps, under one name whether or not the game knows them, so each has a day of their own and a reload
@@ -6967,6 +6979,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                             }
                             // A call that proved it made nothing doesn't count toward the limit
                             if (release && ['failed', 'notSent'].includes(outcomeOf(result))) release();
+                            this.noteNames(botId, playerId, botClient, spaceName, mcpServerConfig, toolCall.name, parsedArgs, result);
                             if (botId && !forOthers && mcpServerConfig.readyMade && isJoinedLookup(toolCall.name)) this.sessionOwners.note(botId, result, mcpServerConfig.serverId);
                             // What a ready-made App's own lookups answer (its search, its schemas) never shows the Brick an action that is Off for it
                             // Every App under this name counts, not only the one that answered: the first entry holds them all
@@ -7412,6 +7425,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                 ...(asker.signedIn && asker.identifier ? { requesterKey: asker.identifier } : {}),
             });
             // Each action's own result in the answer says whether it was done; a call that failed fails them all
+            this.noteNames(botId, playerId, botClient, spaceName, entry, input.toolName, batchFor(group), answer);
             results.push({ group, answer, outcomes: batchOutcomes(answer, group.map((part) => part.slug), outcomeOf(answer)) });
         }
         if (results.length > 0) input.sentTo?.(results.map(({ group }) => group[0].entry.connectionId ?? null));
