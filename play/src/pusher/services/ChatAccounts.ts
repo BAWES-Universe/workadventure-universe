@@ -49,6 +49,7 @@ interface ChatEvent {
         displayname?: string;
         avatar_url?: string;
         body?: unknown;
+        url?: unknown;
         "m.relates_to"?: { key?: unknown };
     };
     unsigned?: { redacted_because?: unknown };
@@ -65,6 +66,8 @@ export interface SentMessage {
     /** "message", "reaction", "sticker", or "encrypted" (which cannot be read). */
     kind: string;
     text?: string;
+    /** A file that was sent as a web link rather than kept by the chat server. */
+    link?: string;
 }
 
 export interface SentFile {
@@ -101,7 +104,7 @@ const sameEmail = (a: unknown, b: string | null | undefined): boolean =>
 function sentMessage(event: {
     type: string;
     origin_server_ts?: number;
-    content: { body?: unknown; "m.relates_to"?: { key?: unknown } };
+    content: { body?: unknown; url?: unknown; "m.relates_to"?: { key?: unknown } };
 }): SentMessage {
     const at = new Date(event.origin_server_ts ?? 0).toISOString();
     if (event.type === "m.room.encrypted") return { at, kind: "encrypted" };
@@ -110,7 +113,9 @@ function sentMessage(event: {
         return { at, kind: "reaction", text: typeof key === "string" ? key : "" };
     }
     const text = typeof event.content.body === "string" ? event.content.body : "";
-    return { at, kind: event.type === "m.sticker" ? "sticker" : "message", text };
+    const url = event.content.url;
+    const link = typeof url === "string" && url.startsWith("https://") ? { link: url } : {};
+    return { at, kind: event.type === "m.sticker" ? "sticker" : "message", text, ...link };
 }
 
 export class ChatAccounts {
@@ -139,9 +144,9 @@ export class ChatAccounts {
     async messages(
         person: ChatPerson,
         cursor?: MessageCursor
-    ): Promise<{ chats: { name: string; messages: SentMessage[] }[]; next?: MessageCursor }> {
+    ): Promise<{ chats: { id: string; name: string; messages: SentMessage[] }[]; next?: MessageCursor }> {
         const senders = (await this.accountsOf(person)).map((account) => account.name);
-        const chats: { name: string; messages: SentMessage[] }[] = [];
+        const chats: { id: string; name: string; messages: SentMessage[] }[] = [];
         if (senders.length === 0) return { chats };
         const filter = encode(JSON.stringify({ senders, types: SENT_TYPES }));
         const rooms = (await this.rooms()).sort((a, b) => (a.id < b.id ? -1 : 1));
@@ -153,7 +158,7 @@ export class ChatAccounts {
             let from = room.id === cursor?.room ? cursor.from : undefined;
             const messages: SentMessage[] = [];
             const close = () => {
-                if (messages.length > 0) chats.push({ name: room.name, messages });
+                if (messages.length > 0) chats.push({ id: room.id, name: room.name, messages });
             };
             for (;;) {
                 if (count >= MESSAGES_PER_PAGE) {
