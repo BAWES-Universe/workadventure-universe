@@ -147,7 +147,9 @@ describe('the forget queue in the shared store', () => {
         ledger.set(forgetKeyOf(email), JSON.stringify(email));
         ledger.set(forgetKeyOf(saved), JSON.stringify(saved));
         const kept = await new RedisForgetQueue(() => redis.client).load();
-        expect(kept.ledger).toHaveLength(MAX_FORGOTTEN_ITEMS + 1);
+        // Both copies are answered as the one thing they are
+        expect(kept.ledger).toHaveLength(MAX_FORGOTTEN_ITEMS);
+        expect(kept.ledger.filter((entry) => entry.itemKey === 'twice')).toEqual([saved]);
         expect(ledger.has('k0')).toBe(true);
     });
 
@@ -405,6 +407,44 @@ describe.skipIf(!REAL_REDIS)('the forget queue against a real Redis (the scripts
         const kept = await queue.load();
         expect(kept.pending).toEqual([bySavedId({ ...pending('a', 300), refusedSince: 50 }), bySavedId({ ...pending('b', 400), first: 300 })]);
         await empty();
+    });
+
+    it('answers one entry for a thing kept twice when the move fails, keeping since when it has been refused', async () => {
+        await empty();
+        vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        await left('bots:forgets:pending', byEmail(pending('a', 300)));
+        await left('bots:forgets:pending', bySavedId({ ...pending('a', 300), refusedSince: 50 }));
+        const failing = watched(
+            async () => undefined,
+            () => ({ eval: () => undefined, exec: () => Promise.reject(new Error('Redis went away')) }) as never
+        );
+        expect((await failing.load()).pending).toEqual([bySavedId({ ...pending('a', 300), refusedSince: 50 })]);
+        vi.restoreAllMocks();
+        await empty();
+    });
+
+    it('sets and clears a refusal time on an entry that is still only under an email, without moving it', async () => {
+        await empty();
+        vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        await left('bots:forgets:pending', byEmail(pending('a', 300)));
+        let moveFails = true;
+        const failing = watched(
+            async () => undefined,
+            () => (moveFails ? { eval: () => undefined, exec: () => Promise.reject(new Error('Redis went away')) } : client.multi()) as never
+        );
+        const [kept] = (await failing.load()).pending;
+        moveFails = false;
+        const refuse = (entry: typeof kept) => failing.write({ pending: { put: [], del: [], refuse: [entry] }, ledger: { put: [], del: [] } });
+        const stored = async () => Object.values(await read('bots:forgets:pending'));
+        await refuse({ ...kept, refusedSince: 50 });
+        expect(await stored()).toEqual([{ ...byEmail(pending('a', 300)), refusedSince: 50 }]);
+        await refuse(kept);
+        expect(await stored()).toEqual([byEmail(pending('a', 300))]);
+        // An entry another server saw Orbit take is not brought back
+        await empty();
+        await refuse({ ...kept, refusedSince: 50 });
+        expect(await stored()).toEqual([]);
+        vi.restoreAllMocks();
     });
 
     it('reads what it wrote, oldest first with the untimed one last', async () => {
