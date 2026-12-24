@@ -1,12 +1,13 @@
 /** Steering checks against a scripted model: no network, no key. Run: npx tsx fake-model.test.ts */
 import assert from "node:assert";
 import { createCipheriv, randomBytes } from "node:crypto";
-import { mkdtempSync, existsSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { Brick } from "./brick";
 import { LocalComputer } from "./computer";
+import { unsupported } from "./facts";
 import { Record_ } from "./record";
 
 type Reply = { content?: string; calls?: [string, Record<string, unknown>][]; delayMs?: number; tooLong?: boolean };
@@ -132,6 +133,106 @@ async function main() {
     assert.equal(pictures(seen[first + 2]), 2, "both pictures are in sight");
     assert.equal(pictures(seen.at(-1)!), 4, "only the last few are kept");
     assert.match(results(seen.at(-1)!).at(-1)!, /exactly this three times/);
+
+    // 8. After Stop the model is told whose choice it was, and the same command does not start again by itself
+    t = make();
+    const loop = "for i in 1 2 3 4 5 6 7 8 9; do echo x >> beats; sleep 0.2; done";
+    script = [() => ({ calls: [["run", { command: loop, background: true }]] }), () => ({ content: "It is running." }), () => ({ calls: [["run", { command: loop }]] }), () => ({ content: "Left alone." })];
+    t.brick.say("run the loop");
+    await sleep(700);
+    t.brick.stop();
+    await t.brick.idle();
+    const beats = readFileSync(join(t.home, "beats"), "utf8").length;
+    t.brick.say("what is two and two?");
+    await t.brick.idle();
+    assert.match(JSON.stringify(seen.at(-1)), /The person pressed Stop at .*their choice.*This work is over: “run the loop”/);
+    assert.match(results(seen.at(-1)!).at(-1)!, /exactly what the person stopped/);
+    assert.equal(readFileSync(join(t.home, "beats"), "utf8").length, beats, "nothing ran after Stop");
+
+    // 9. A message sent right after Stop is new work and is answered
+    t = make();
+    script = [() => ({ calls: [["run", { command: "sleep 20" }]] }), () => ({ content: "Lima." })];
+    t.brick.say("wait");
+    await sleep(500);
+    t.brick.stop();
+    await sleep(5);
+    t.brick.say("capital of Peru?");
+    await t.brick.idle();
+    assert.deepEqual(t.brick.sent.map((s) => s.text), ["Stopped. What I was doing is not finished.", "Lima."]);
+
+    // 10. After Hand back the model is told it has the computer again and what is unfinished
+    t = make();
+    script = [() => ({ calls: [["run", { command: "sleep 20" }]] }), () => ({ content: "Done." })];
+    t.brick.say("open all the pages");
+    await sleep(500);
+    t.brick.stop("taken over");
+    await sleep(300);
+    const quiet = seen.length;
+    await sleep(500);
+    assert.equal(seen.length, quiet, "nothing is asked of the model while the person has the screen");
+    t.brick.carryOn();
+    await t.brick.idle();
+    assert.match(results(seen.at(-1)!).at(-1)!, /^INTERRUPTED before it finished, because the person took over/);
+    assert.match(JSON.stringify(seen.at(-1)!.at(-1)), /handed the computer back to you.*not finished yet: “open all the pages”/);
+
+    // 11. Song facts: only what was measured goes out as fact, in words and in a page. A page is checked when made, repaired, then sent
+    t = make();
+    mkdirSync(join(t.home, ".trial"));
+    const measured = { sha256: "x", seconds: 168, sections: [[0, 140, 96, true], [140, 168, 144, false]].map(([from, to, bpm, sure]) => ({ from, to, tempo: { bpm, sure, note: "could also be counted as 72" }, level_db: {}, hits: {} })), tempo_changes: [], key: { sure: false, note: "could be D minor or Bb major" } };
+    writeFileSync(join(t.home, ".trial/measure-song.mjs"), `console.log(${JSON.stringify(JSON.stringify(measured))})`);
+    // Stands in for the browser: a page with the word BROKEN in it has a fault
+    writeFileSync(join(t.home, ".trial/open-page.mjs"), `import { readFileSync } from "node:fs"; const { page } = JSON.parse(Buffer.from(process.argv[2], "base64")); console.log(JSON.stringify({ problems: readFileSync(page, "utf8").includes("BROKEN") ? ["phone: nothing played"] : [], seen: {}, pictures: [] }))`);
+    const page = join(t.home, "p.html");
+    const songAt = (m: any[]) => /copied to your computer at (\S+\.mp3)/.exec(JSON.stringify(m))![1];
+    script = [
+        (m) => ({ calls: [["make_page", { path: page, content: "<audio src=song.mp3> BROKEN 96 BPM, then 72 BPM", files: [songAt(m)], song: songAt(m) }]] }),
+        () => ({ calls: [["repair_page", { path: page, changes: [{ old: "BROKEN 96 BPM, then 72 BPM", new: "96 BPM" }] }]] }),
+        () => ({ calls: [["run", { command: "touch polishing" }]] }),
+        () => ({ calls: [["send", { text: "It drops to 72 BPM at the end.", files: [page], last: true }]] }),
+        () => ({ content: "The key of D minor runs all through." }),
+        () => ({ calls: [["send", { text: "It runs at 96 BPM and the beat changes at 2:20. I am not sure if the end is 144 or 72 BPM.", files: [page], last: true }]] }),
+    ];
+    t.brick.say("make a page", [{ name: "song.mp3", bytes: Buffer.from("song") }]);
+    await t.brick.idle();
+    const told = results(seen.at(-1)!);
+    assert.match(told[0], /CHECK FOUND FAULTS:\n- phone: nothing played\n- It states 72 BPM as a fact/);
+    assert.match(told[1], /CHECK PASSED/);
+    assert.match(told[2], /passed its check and the person is waiting/);
+    assert.match(told[3], /Not sent\. It states 72 BPM/);
+    assert.match(JSON.stringify(seen.at(-1)), /Your words were not shown.*D minor/);
+    assert.equal(t.brick.sent.length, 1);
+    assert.deepEqual(t.brick.sent[0].files.map((f) => f.name), ["p.html", "song.mp3"], "the song goes with its page");
+
+    // 12. A page changed behind the check is checked again before it goes out
+    t = make();
+    mkdirSync(join(t.home, ".trial"));
+    writeFileSync(join(t.home, ".trial/open-page.mjs"), readFileSync(join(dirname(page), ".trial/open-page.mjs")));
+    const other = join(t.home, "q.html");
+    script = [
+        () => ({ calls: [["make_page", { path: other, content: "fine" }]] }),
+        () => ({ calls: [["send", { text: "Here.", files: [other] }]] }),
+        () => ({ calls: [["run", { command: `echo BROKEN >> ${other}` }], ["send", { text: "Better.", files: [other], last: true }]] }),
+        () => ({ content: "Left as it was." }),
+    ];
+    t.brick.say("a page");
+    await t.brick.idle();
+    assert.match(results(seen.at(-1)!).at(-1)!, /Not sent\. CHECK FOUND FAULTS/);
+
+    // A page that works gets one more repair at most
+    script = [
+        () => ({ calls: [["make_page", { path: other, content: "fine" }]] }),
+        () => ({ calls: [["repair_page", { path: other, changes: [{ old: "fine", new: "nicer" }] }]] }),
+        () => ({ calls: [["repair_page", { path: other, changes: [{ old: "nicer", new: "nicest" }] }]] }),
+        () => ({ calls: [["send", { text: "Here.", files: [other], last: true }]] }),
+    ];
+    t.brick.say("again");
+    await t.brick.idle();
+    assert.equal(t.brick.sent.at(-1)!.files[0].bytes.toString(), "nicer");
+
+    // 13. What may be said about a song
+    const song = [measured as any];
+    for (const [text, fine] of [["It holds 96 BPM.", true], ["96–144 BPM", false], ["bpm: 96, x", true], ["bpm: 128", false], ["About 144 BPM, though it could also be 72 BPM.", true], ["The breakdown starts at 1:15.", false], ["The rhythm changes at 2:20.", true], ["It is 2:48 long.", true], ["We meet at 1:15.", true], ["in D minor", false], ["a minor fix in the code", true]] as [string, boolean][])
+        assert.equal(unsupported(text, song).length === 0, fine, text);
 
     console.log("steering checks passed");
     server.close();

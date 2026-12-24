@@ -38,8 +38,8 @@ export class HandsWay implements Way {
 
     async open(): Promise<void> {
         const { computer, record } = this.options;
-        // The browser tool's script; the product would have it in the computer's image
-        await putFile(computer, `${computer.home}/.trial/browser.mjs`, readFileSync(join(__dirname, "../hands/browser.mjs")));
+        // The scripts behind its tools; the product would have them in the computer's image
+        for (const name of ["browser.mjs", "open-page.mjs", "measure-song.mjs"]) await putFile(computer, `${computer.home}/.trial/${name}`, readFileSync(join(__dirname, `../hands/${name}`)));
         await this.make(record, false);
     }
 

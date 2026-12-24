@@ -1,7 +1,7 @@
 """Make the two test songs and write down what is true about them.
 
 Run: python3 -I make_songs.py OUTDIR
-Writes OUTDIR/a/my-track.mp3, OUTDIR/b/my-track.mp3 (same name on purpose) and OUTDIR/truth.json.
+Writes OUTDIR/a/night-bus.mp3, OUTDIR/b/night-bus.mp3 (same name on purpose) and OUTDIR/truth.json.
 """
 import hashlib, json, os, subprocess, sys
 import numpy as np
@@ -79,43 +79,38 @@ def render(duration, sections, chords, arp, lead_shape):
 def section(name, start, end, bpm, pattern, arp):
     return {"name": name, "start": start, "end": end, "bpm": bpm, "pattern": pattern, "arp": arp}
 
-bar_a = 4 * 60 / 128
-SONG_A = {
-    "duration": 124.0,
-    "sections": [
-        section("intro", 0.0, 8 * bar_a, 128, "hats", False),
-        section("build", 8 * bar_a, 16 * bar_a, 128, "four", False),
-        section("drop 1", 16 * bar_a, 32 * bar_a, 128, "four_full", True),
-        section("breakdown", 32 * bar_a, 40 * bar_a, 128, "hats", True),
-        section("drop 2", 40 * bar_a, 56 * bar_a, 128, "four_full", True),
-        section("outro", 56 * bar_a, 124.0, 128, "four", False),
-    ],
-    "chords": [(57, 60, 64), (53, 57, 60), (48, 52, 55), (55, 59, 62)],
-    "arp": (0, 1, 2, 1),
-    "shape": "square",
-}
-bar_b = 4 * 60 / 96
-SONG_B = {
-    "duration": 168.0,
-    "sections": [
-        section("intro", 0.0, 8 * bar_b, 96, "hats", True),
-        section("verse", 8 * bar_b, 24 * bar_b, 96, "four", False),
-        section("chorus", 24 * bar_b, 36 * bar_b, 96, "four_full", True),
-        section("quiet middle", 36 * bar_b, 44 * bar_b, 96, "hats", False),
-        section("second chorus", 44 * bar_b, 56 * bar_b, 96, "four_full", True),
-        section("breakbeat ending (rhythm changes at 2:20)", 56 * bar_b, 168.0, 144, "break", True),
-    ],
-    "chords": [(62, 65, 69), (58, 62, 65), (63, 67, 70), (60, 64, 67)],
-    "arp": (2, 0, 1),
-    "shape": "sine",
-}
+# Second set, for the repair round. Tempos, order of parts, their lengths, chords and the point where song B changes its rhythm were drawn by
+# chance (the seed below) and not chosen, so nobody could fit the trial to them.
+NAME = "night-bus.mp3"
+dice = np.random.default_rng(20261224)
+PATTERNS = {"opening": ("hats", False), "groove": ("four", False), "peak": ("four_full", True), "quiet part": ("hats", True)}
+
+def draw(tempo_low, tempo_high, order):
+    bpm = int(dice.integers(tempo_low, tempo_high + 1))
+    bar, at, parts = 4 * 60 / bpm, 0.0, []
+    for name in order:
+        bars = int(dice.choice([8, 10, 12, 14]))
+        parts.append(section(name, at, at + bars * bar, bpm, *PATTERNS[name.split(" 2")[0]]))
+        at += bars * bar
+    roots = [int(x) for x in dice.choice(np.arange(48, 62), 4, replace=False)]
+    chords = [(r, r + int(dice.choice([3, 4])), r + 7) for r in roots]
+    return bpm, at, parts, chords
+
+bpm_a, end_a, parts_a, chords_a = draw(84, 138, ["groove", "peak", "quiet part", "groove 2", "peak 2"])
+SONG_A = {"duration": round(end_a, 1), "sections": parts_a, "chords": chords_a, "arp": (0, 2, 1, 2), "shape": "square"}
+SONG_A["sections"][-1]["end"] = SONG_A["duration"]
+bpm_b, end_b, parts_b, chords_b = draw(84, 118, ["opening", "groove", "quiet part", "peak"])
+faster = round(bpm_b * float(dice.choice([1.25, 1.35, 1.5])))
+last = float(dice.uniform(30, 45))
+parts_b.append(section("ending with another rhythm", end_b, round(end_b + last, 1), faster, "break", True))
+SONG_B = {"duration": round(end_b + last, 1), "sections": parts_b, "chords": chords_b, "arp": (1, 2, 0), "shape": "sine"}
 
 def main(out):
-    truth = {"file_name": "my-track.mp3", "songs": {}}
+    truth = {"file_name": NAME, "songs": {}}
     for key, song in (("a", SONG_A), ("b", SONG_B)):
         audio, kicks = render(song["duration"], song["sections"], song["chords"], song["arp"], song["shape"])
         os.makedirs(os.path.join(out, key), exist_ok=True)
-        path = os.path.join(out, key, "my-track.mp3")
+        path = os.path.join(out, key, NAME)
         pcm = (audio * 32767).astype("<i2").tobytes()
         subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "s16le", "-ar", str(SR), "-ac", "1", "-i", "-",
                         "-codec:a", "libmp3lame", "-b:a", "192k", "-map_metadata", "-1", "-fflags", "+bitexact", path],
@@ -126,6 +121,7 @@ def main(out):
             "bytes": len(data),
             "sha256": hashlib.sha256(data).hexdigest(),
             "main_tempo_bpm": song["sections"][1]["bpm"],
+            "chords_midi": song["chords"],
             "sections": [{k: (round(v, 3) if isinstance(v, float) else v) for k, v in s.items() if k in ("name", "start", "end", "bpm")} for s in song["sections"]],
             "kick_count": len(kicks),
             "first_kicks": kicks[:8],

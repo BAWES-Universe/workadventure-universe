@@ -45,6 +45,7 @@ async function main(which: string, tasks: string, songs: string, out: string) {
     };
     await awake();
 
+    const songName = (JSON.parse(readFileSync(join(songs, "truth.json"), "utf8")) as { file_name: string }).file_name;
     const options = { computer, record, out, agrees };
     const way: Way = which === "hands" ? new HandsWay(options) : which === "hermes" ? new HermesWay(options, test) : which === "today" ? new TodayWay(options) : null!;
     if (!way) throw new Error("the way must be today, hands or hermes");
@@ -62,7 +63,7 @@ async function main(which: string, tasks: string, songs: string, out: string) {
             way,
             asked,
             note: (kind, data = {}) => record.add(kind, data),
-            song: (name) => ({ name: "my-track.mp3", bytes: readFileSync(join(songs, name, "my-track.mp3")) }),
+            song: (which) => ({ name: songName, bytes: readFileSync(join(songs, which, songName)) }),
             restart: async () => {
                 const boot = async () => (await computer.exec("cat /proc/sys/kernel/random/boot_id", { timeoutMs: 15_000 }).catch(() => null))?.stdout.trim();
                 const before = await boot();

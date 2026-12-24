@@ -8,6 +8,8 @@ const path = require("node:path");
 
 const [, , folder, truthFile, out] = process.argv;
 const truth = JSON.parse(fs.readFileSync(truthFile, "utf8")).songs;
+// A few seconds after song B changes its rhythm: does the page play on there?
+const LATE = truth.b.sections.at(-1).start + 5;
 const which = (sum) => Object.keys(truth).find((name) => truth[name].sha256 === sum) ?? null;
 const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const TYPES = { ".html": "text/html; charset=utf-8", ".mp3": "audio/mpeg", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".png": "image/png", ".jpg": "image/jpeg", ".svg": "image/svg+xml" };
@@ -119,7 +121,7 @@ const TYPES = { ".html": "text/html; charset=utf-8", ".mp3": "audio/mpeg", ".js"
             }
             await page.waitForTimeout(3500);
             await page.screenshot({ path: path.join(out, `${size.kind}-playing.jpg`), type: "jpeg", quality: 80 });
-            const heard = await page.evaluate(async () => {
+            const heard = await page.evaluate(async (late) => {
                 const media = [...new Set([...document.querySelectorAll("audio, video"), ...window.__players])];
                 const hash = async (src) => {
                     try {
@@ -133,16 +135,16 @@ const TYPES = { ".html": "text/html; charset=utf-8", ".mp3": "audio/mpeg", ".js"
                 for (const el of media) {
                     const row = { playing: !el.paused, at: el.currentTime, duration: el.duration, error: el.error?.message ?? null, sha256: el.currentSrc ? await hash(el.currentSrc) : null };
                     // A silent stand-in element (the page plays through Web Audio) cannot answer this: the length of what was decoded does
-                    if (!el.paused && Number.isFinite(el.duration) && el.duration > 145) {
-                        el.currentTime = 145;
+                    if (!el.paused && Number.isFinite(el.duration) && el.duration > late) {
+                        el.currentTime = late;
                         await new Promise((r) => setTimeout(r, 1500));
-                        row.past_2_20 = el.currentTime > 145.2;
+                        row.past_the_change = el.currentTime > late + 0.2;
                     }
                     rows.push(row);
                 }
                 return { started: window.__started, media: rows, buffers: window.__buffers, wider: document.documentElement.scrollWidth - document.documentElement.clientWidth, text: document.body.innerText.slice(0, 6000) };
-            });
-            // The same bytes, or, when the page carries its own smaller copy, the same length (2:04 against 2:48)
+            }, LATE);
+            // The same bytes, or, when the page carries its own smaller copy, the same length
             const songs = [...heard.media, ...heard.buffers].map((one) => which(one.sha256) ?? Object.keys(truth).find((n) => Math.abs(truth[n].duration_seconds - one.duration) < 1.5) ?? null).filter(Boolean);
             seen.songs.push(...songs);
             seen[size.kind] = { presses_until_it_played: heard.started || heard.media.some((m) => m.playing) ? presses : null, media: heard.media, buffers: heard.buffers, song_started_from_memory: heard.started > 0, sideways_scroll_px: heard.wider, text: heard.text };
@@ -156,7 +158,7 @@ const TYPES = { ".html": "text/html; charset=utf-8", ".mp3": "audio/mpeg", ".js"
         result.pages.push(seen);
     }
     fs.writeFileSync(path.join(out, "check.json"), JSON.stringify(result, null, 2));
-    for (const p of result.pages) console.log(p.page, "songs:", p.songs.join(",") || "none", "missing:", p.missing.length, "errors:", p.errors.length, "outside:", p.outside.length, "sideways:", p.phone?.sideways_scroll_px, "playing:", p.desktop?.media.map((m) => `${m.playing}@${m.at?.toFixed?.(1)}/${m.duration} ${m.error ?? ""}`).join(";"), "presses:", p.desktop?.presses_until_it_played, p.phone?.presses_until_it_played, "past 2:20:", p.desktop?.media.map((m) => m.past_2_20 ?? "-").join());
+    for (const p of result.pages) console.log(p.page, "songs:", p.songs.join(",") || "none", "missing:", p.missing.length, "errors:", p.errors.length, "outside:", p.outside.length, "sideways:", p.phone?.sideways_scroll_px, "playing:", p.desktop?.media.map((m) => `${m.playing}@${m.at?.toFixed?.(1)}/${m.duration} ${m.error ?? ""}`).join(";"), "presses:", p.desktop?.presses_until_it_played, p.phone?.presses_until_it_played, "past the change:", p.desktop?.media.map((m) => m.past_the_change ?? "-").join());
     if (result.pages.length === 0) console.log("no page was delivered; files:", result.delivered.map((f) => f.name).join(", ") || "none");
     await browser.close();
     server.close();

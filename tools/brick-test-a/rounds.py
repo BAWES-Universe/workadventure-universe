@@ -1,6 +1,7 @@
 # The scored rounds: three full rounds, each with every set of tasks in each way, in a random order inside the round that is written down
 # before the first run. If the money runs out, the finished rounds still compare fairly.
 # Runs one after the other (there is one test computer) and carries on where it stopped. Usage: rounds.py <work folder> <last round to run> [floor in dollars]
+# WAYS=hands runs only that way (a repair round). SONGS names the folder with the songs
 # With SAFE_COPY set to a folder, every run is also kept there as one archive (the shared folder changes mp3 files, and this container can go away)
 # Stops by itself when the shared wallet reaches the floor (live computers use the same wallet) or the test computer's own limit is near.
 import json, os, pathlib, random, secrets, subprocess, sys, time, urllib.request
@@ -11,7 +12,7 @@ if not plan.exists():
     seed = secrets.randbits(32)
     dice = random.Random(seed); runs = []
     for n in (1, 2, 3):
-        one = [{'way': way, 'tasks': tasks, 'repeat': n} for way in ('today', 'hands', 'hermes') for tasks in ('1+2+8', '3', '4', '5', '6', '7')]
+        one = [{'way': way, 'tasks': tasks, 'repeat': n} for way in os.environ.get('WAYS', 'today,hands,hermes').split(',') for tasks in ('1+2+8', '3', '4', '5', '6', '7')]
         dice.shuffle(one); runs += one
     commit = subprocess.check_output(['git', '-C', str(here), 'rev-parse', 'HEAD'], text=True).strip()
     plan.write_text(json.dumps({'seed': seed, 'frozen_at': commit, 'runs': runs}, indent=1))
