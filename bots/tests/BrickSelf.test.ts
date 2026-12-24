@@ -103,7 +103,7 @@ describe('changing its voice', () => {
     it('sends only the voice settings asked for, and says the way back since there is no card', async () => {
         const change = vi.fn(async () => voiceNow());
         const { ctx, notes } = context(change);
-        const result = await runSelfTool({ voice_id: ' v-soft ', voice_language: 'ar', voice_style: 'restrained', voice_on: false }, ctx);
+        const result = await runSelfTool({ voice_id: ' v-soft ', voice_language: 'ar', voice_style: 'restrained' }, ctx);
         expect(change).toHaveBeenCalledWith('brick-1', 'uuid-alice', { voice: { voiceId: 'v-soft', language: 'ar', expression: 'restrained' } });
         expect(result).toMatchObject({ changed: true, your_voice_is_now: 'Lily', your_voice_is_on: true });
         expect(result.note).toContain('talk like before');
@@ -117,18 +117,28 @@ describe('changing its voice', () => {
         expect(result.note).toContain('ask whether to turn your voice on');
     });
 
+    it('turns voice off when asked, without asking to turn it on again, and says a language the voice does not list', async () => {
+        const change = vi.fn(async () => voiceNow({ on: false }));
+        const off = await runSelfTool({ voice_switch: 'off' }, context(change).ctx);
+        expect(change).toHaveBeenCalledWith('brick-1', 'uuid-alice', { voice: { on: false } });
+        expect(off.note).toContain('talk like before');
+        expect(off.note).not.toContain('ask whether to turn your voice on');
+        const other = await runSelfTool({ voice_language: 'ar' }, context(vi.fn(async () => ({ changed: { voice: { name: 'Lily', on: true, speaksLanguage: false as const } } }))).ctx);
+        expect(other.note).toContain('does not list that language');
+    });
+
     it('goes back with nothing else, and ignores a language or style it does not know', async () => {
         const change = vi.fn(async () => voiceNow());
         await runSelfTool({ voice_back: true, voice_id: 'v-soft' }, context(change).ctx);
         expect(change).toHaveBeenLastCalledWith('brick-1', 'uuid-alice', { voice: { back: true } });
         const none = context();
-        expect(await runSelfTool({ voice_language: 'plain english', voice_style: 'loud', voice_on: 'yes' }, none.ctx)).toMatchObject({ changed: false });
+        expect(await runSelfTool({ voice_language: 'plain english', voice_style: 'loud', voice_switch: 'maybe' }, none.ctx)).toMatchObject({ changed: false });
         expect(none.change).not.toHaveBeenCalled();
     });
 
     it('never changes the voice in a reply that read something from outside the chat', async () => {
         const { ctx, change } = context(vi.fn(), { readOutside: true });
-        expect(await runSelfTool({ voice_on: true }, ctx)).toMatchObject({ changed: false });
+        expect(await runSelfTool({ voice_switch: 'on' }, ctx)).toMatchObject({ changed: false });
         expect(change).not.toHaveBeenCalled();
     });
 
@@ -137,7 +147,7 @@ describe('changing its voice', () => {
             voice: { name: 'Rachel', on: false },
             canPick: true,
             languageListed: true,
-            voices: [{ voiceId: 'v-soft', name: 'Lily', description: 'soft calm female voice' }],
+            voices: [{ voiceId: 'v-soft', name: 'Lily', description: 'soft calm female voice', languages: ['en'] }],
         }));
         const result = await runVoicesTool({ wish: 'calm woman', language: 'en' }, { admin: { voicesForBrick, changeBrickItself: vi.fn() }, botId: 'brick-1', userId: 'uuid-alice' });
         expect(voicesForBrick).toHaveBeenCalledWith('brick-1', 'uuid-alice', { wish: 'calm woman', language: 'en' });
@@ -204,13 +214,14 @@ describe('the calls to Orbit about its voice', () => {
 
     it('reads at most six voices, with their words cut short and on one line', async () => {
         const voices = Array.from({ length: 8 }, (_, at) => ({ voiceId: `v${at}`, name: 'N', description: `one\n${'x'.repeat(400)}`, languages: ['en'] }));
-        answer = { status: 200, body: { voice: { name: 'Rachel', language: 'follow', expression: 'natural', on: true }, canPick: true, languageListed: false, voices } };
+        answer = { status: 200, body: { voice: { name: 'Rachel', language: 'follow', expression: 'natural', on: true }, canPick: true, languageListed: false, currentSpeaks: false, voices } };
         const read = await service.voicesForBrick('brick-1', 'uuid-alice', { wish: 'calm', language: 'ar' });
-        expect(asked.url?.split('?')[0]).toBe('/api/bots/brick-1/self/voices');
-        expect(Object.fromEntries(new URL(asked.url ?? '', 'http://x').searchParams)).toEqual({ userId: 'uuid-alice', wish: 'calm', language: 'ar' });
+        // Their words go in the body, never in the address
+        expect(asked).toEqual({ method: 'POST', url: '/api/bots/brick-1/self/voices', body: { userId: 'uuid-alice', wish: 'calm', language: 'ar' } });
         if ('refused' in read) throw new Error(read.refused);
-        expect(read).toMatchObject({ voice: { name: 'Rachel', on: true }, canPick: true, languageListed: false });
+        expect(read).toMatchObject({ voice: { name: 'Rachel', on: true }, canPick: true, languageListed: false, currentSpeaks: false });
         expect(read.voices).toHaveLength(6);
+        expect(read.voices[0].languages).toEqual(['en']);
         expect(read.voices[0].description).toHaveLength(160);
         expect(read.voices[0].description.startsWith('one x')).toBe(true);
         answer = { status: 409, body: { error: 'There is no voice set up here yet.' } };

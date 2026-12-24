@@ -1037,15 +1037,17 @@ export type AiHealthReport = ({ ok: true } | { ok: false; rejected: boolean; sta
 type BrickSelfPart = { before: string | null; after: string };
 export type BrickSelfChanged = { name?: BrickSelfPart; characterTextureId?: BrickSelfPart; chatInstructions?: BrickSelfPart; voice?: BrickVoiceNow };
 /** What a Brick asks Orbit to change about its voice: a change, or going back. */
-export type BrickVoiceAsk = { voiceId?: string; language?: string; expression?: 'restrained' | 'natural' | 'expressive'; on?: true } | { back: true };
+export type BrickVoiceAsk = { voiceId?: string; language?: string; expression?: 'restrained' | 'natural' | 'expressive'; on?: boolean } | { back: true };
 /** A Brick's voice as the chat says it: its name (null when it has none yet) and whether voice is on. */
-export type BrickVoiceNow = { name: string | null; on: boolean };
-export type BrickVoices = { voice: BrickVoiceNow; canPick: boolean; languageListed: boolean; voices: { voiceId: string; name: string; description: string }[] };
+export type BrickVoiceNow = { name: string | null; on: boolean; speaksLanguage?: false };
+export type BrickVoices = { voice: BrickVoiceNow; canPick: boolean; languageListed: boolean; currentSpeaks?: boolean; voices: { voiceId: string; name: string; description: string; languages: string[] }[] };
+/** Orbit reads the voice company's list over the network, so a call about a voice waits longer than other calls about a Brick. */
+const BRICK_VOICE_TIMEOUT_MS = 30_000;
 
 const brickVoiceNow = (value: unknown): BrickVoiceNow | undefined => {
-    const one = value as { name?: unknown; on?: unknown } | null | undefined;
+    const one = value as { name?: unknown; on?: unknown; speaksLanguage?: unknown } | null | undefined;
     if (!one || typeof one.on !== 'boolean') return undefined;
-    return { name: typeof one.name === 'string' ? one.name : null, on: one.on };
+    return { name: typeof one.name === 'string' ? one.name : null, on: one.on, ...(one.speaksLanguage === false ? { speaksLanguage: false as const } : {}) };
 };
 
 export class AdminApiService {
@@ -1587,7 +1589,7 @@ export class AdminApiService {
         userId: string,
         change: { name?: string; characterTextureId?: string; personality?: { mode: 'add' | 'replace'; text: string }; voice?: BrickVoiceAsk }
     ): Promise<{ changed: BrickSelfChanged } | { refused: string }> {
-        const response = await this.brickCall<{ changed?: unknown }>('post', `api/bots/${encodeURIComponent(botId)}/self`, { userId, ...change }).catch((error: unknown) => {
+        const response = await this.brickCall<{ changed?: unknown }>('post', `api/bots/${encodeURIComponent(botId)}/self`, { userId, ...change }, undefined, change.voice ? BRICK_VOICE_TIMEOUT_MS : undefined).catch((error: unknown) => {
             const answer = (error as { response?: { status?: number; data?: { error?: unknown; details?: unknown } } }).response;
             // A 400 with words and no field list is Orbit saying no in its own words ("Its personality is full"); so is a voice
             // that cannot be changed just now (409, or 502 with words: its company did not answer)
@@ -1616,7 +1618,8 @@ export class AdminApiService {
     async voicesForBrick(botId: string, userId: string, ask: { language?: string; wish?: string }): Promise<BrickVoices | { refused: string }> {
         let response: AxiosResponse<Record<string, unknown>>;
         try {
-            response = await this.brickCall<Record<string, unknown>>('get', `api/bots/${encodeURIComponent(botId)}/self/voices`, undefined, { userId, ...ask });
+            // A body, not a query: their words stay out of addresses that logs keep
+            response = await this.brickCall<Record<string, unknown>>('post', `api/bots/${encodeURIComponent(botId)}/self/voices`, { userId, ...ask }, undefined, BRICK_VOICE_TIMEOUT_MS);
         } catch (error) {
             const answer = (error as { response?: { status?: number; data?: { error?: unknown; details?: unknown } } }).response;
             if ([409, 502].includes(answer?.status ?? 0) && typeof answer?.data?.error === 'string') return { refused: answer.data.error };
@@ -1627,12 +1630,14 @@ export class AdminApiService {
         if (!voice || !Array.isArray(data.voices)) throw new Error('Orbit answered without the voices');
         const words = (value: unknown, max: number) => (typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().slice(0, max) : '');
         const voices = data.voices.slice(0, 6).flatMap((one: unknown) => {
-            const listed = one as { voiceId?: unknown; name?: unknown; description?: unknown } | null;
+            const listed = one as { voiceId?: unknown; name?: unknown; description?: unknown; languages?: unknown } | null;
+            const languages = Array.isArray(listed?.languages) ? listed.languages.slice(0, 8).map((code) => words(code, 8)).filter(Boolean) : [];
             return typeof listed?.voiceId === 'string' && listed.voiceId
-                ? [{ voiceId: listed.voiceId, name: words(listed.name, 80), description: words(listed.description, 160) }]
+                ? [{ voiceId: listed.voiceId, name: words(listed.name, 80), description: words(listed.description, 160), languages }]
                 : [];
         });
-        return { voice, canPick: data.canPick === true, languageListed: data.languageListed !== false, voices };
+        const currentSpeaks = typeof data.currentSpeaks === 'boolean' ? { currentSpeaks: data.currentSpeaks } : {};
+        return { voice, canPick: data.canPick === true, languageListed: data.languageListed !== false, ...currentSpeaks, voices };
     }
 
     /** How often a job has to come back before a Brick is suggested for it, and every topic already suggested to this person (#1996). */
