@@ -2,14 +2,14 @@
 
 **⚠️ CRITICAL: This is the ONLY way to test and self-improve. Do NOT create new scripts or use programmatic access.**
 
-> These routes need a token. Set `BOT_TEST_TOKEN` (at least 32 characters; a shorter one is ignored) on the bot server (while it and `BOT_SERVICE_TOKEN` are empty they are refused) and send it with each call below as `printf 'x-bot-service-token: %s\n' "$BOT_TEST_TOKEN" | curl -H @- ...` (the header goes in on stdin, so the token stays out of the process list). `BOT_TEST_TOKEN` opens only the test and movement routes: give an AI assistant that one, never `BOT_SERVICE_TOKEN`, which other services accept too.
+> These routes need a token. Set `BOT_TEST_TOKEN` (at least 32 characters; a shorter one is ignored) on the bot server (while it and `BOT_SERVICE_TOKEN` are empty they are refused), set the same value in the shell that runs the calls, and send it with each call below as `printf 'x-bot-service-token: %s\n' "$BOT_TEST_TOKEN" | curl --noproxy '*' --connect-to ::127.0.0.1: -H @- ...` (the header goes in on stdin, so the token stays out of the process list; the other two flags keep the request on this machine, past any proxy). `BOT_TEST_TOKEN` opens only the test and movement routes: give an AI assistant that one, never `BOT_SERVICE_TOKEN`, which other services accept too.
 
 ## Testing Conversations
 
 ### Standard Pattern (USE THIS)
 
 ```bash
-printf 'x-bot-service-token: %s\n' "$BOT_TEST_TOKEN" | curl -H @- -s -X POST http://bot-server.workadventure.localhost/api/test/conversation \
+printf 'x-bot-service-token: %s\n' "$BOT_TEST_TOKEN" | curl --noproxy '*' --connect-to ::127.0.0.1: -H @- -s -X POST http://bot-server.workadventure.localhost/api/test/conversation \
   -H "Content-Type: application/json" \
   -d '{
     "botId": "75f5ac5e-ea6b-482f-902b-714806b20424",
@@ -26,13 +26,13 @@ printf 'x-bot-service-token: %s\n' "$BOT_TEST_TOKEN" | curl -H @- -s -X POST htt
 
 ```bash
 # Check for emotion block leakage
-printf 'x-bot-service-token: %s\n' "$BOT_TEST_TOKEN" | curl -H @- -s -X POST http://bot-server.workadventure.localhost/api/test/conversation \
+printf 'x-bot-service-token: %s\n' "$BOT_TEST_TOKEN" | curl --noproxy '*' --connect-to ::127.0.0.1: -H @- -s -X POST http://bot-server.workadventure.localhost/api/test/conversation \
   -H "Content-Type: application/json" \
   -d '{"botId": "BOT_ID", "messages": ["test"]}' | \
   jq '.conversationFlow[] | {turn, hasLeakage: (.botResponse | contains("[EMOTION_UPDATE]"))}'
 
 # Check repetition scores (if available in results)
-printf 'x-bot-service-token: %s\n' "$BOT_TEST_TOKEN" | curl -H @- -s -X POST http://bot-server.workadventure.localhost/api/test/run \
+printf 'x-bot-service-token: %s\n' "$BOT_TEST_TOKEN" | curl --noproxy '*' --connect-to ::127.0.0.1: -H @- -s -X POST http://bot-server.workadventure.localhost/api/test/run \
   -H "Content-Type: application/json" \
   -d '{"botId": "BOT_ID"}' | \
   jq '.results[] | {testCaseId, repetitionScore: .metrics.repetitionScore}'
@@ -43,7 +43,7 @@ printf 'x-bot-service-token: %s\n' "$BOT_TEST_TOKEN" | curl -H @- -s -X POST htt
 ### 1. Test Current State
 
 ```bash
-printf 'x-bot-service-token: %s\n' "$BOT_TEST_TOKEN" | curl -H @- -s -X POST http://bot-server.workadventure.localhost/api/test/conversation \
+printf 'x-bot-service-token: %s\n' "$BOT_TEST_TOKEN" | curl --noproxy '*' --connect-to ::127.0.0.1: -H @- -s -X POST http://bot-server.workadventure.localhost/api/test/conversation \
   -H "Content-Type: application/json" \
   -d '{
     "botId": "BOT_ID",
@@ -78,7 +78,7 @@ Look for:
 ### 4. Verify Fix
 
 ```bash
-printf 'x-bot-service-token: %s\n' "$BOT_TEST_TOKEN" | curl -H @- -s -X POST http://bot-server.workadventure.localhost/api/test/conversation \
+printf 'x-bot-service-token: %s\n' "$BOT_TEST_TOKEN" | curl --noproxy '*' --connect-to ::127.0.0.1: -H @- -s -X POST http://bot-server.workadventure.localhost/api/test/conversation \
   -H "Content-Type: application/json" \
   -d '{
     "botId": "BOT_ID",

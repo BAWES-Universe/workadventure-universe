@@ -1,8 +1,11 @@
 # Shared by the movement scripts (sourced, not run): where the bot server is, and curl with the operator token.
 API_URL="${BOT_API_URL:-http://bot-server.workadventure.localhost}"
 # The movement routes need the server's BOT_TEST_TOKEN (opens only test and movement routes) or its operator token
-TOKEN="${BOT_TEST_TOKEN:-${BOT_SERVICE_TOKEN:-}}"
-: "${TOKEN:?set BOT_TEST_TOKEN to the test token of the bot server}"
+# The server ignores a test token under 32 characters, so such a one must not hide the operator token
+TEST_TOKEN="${BOT_TEST_TOKEN:-}"
+[ "${#TEST_TOKEN}" -ge 32 ] || TEST_TOKEN=""
+TOKEN="${TEST_TOKEN:-${BOT_SERVICE_TOKEN:-}}"
+: "${TOKEN:?set BOT_TEST_TOKEN (32 characters or more) to the test token of the bot server}"
 
 # The token only travels encrypted, or to this machine. The whole host is matched, so a lookalike name or a
 # "user@host" address does not pass as this machine.

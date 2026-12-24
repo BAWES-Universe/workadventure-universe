@@ -11,7 +11,7 @@ The bot testing system is now **on-demand** - tests are executed only when reque
 
 ## API Endpoints
 
-> These routes need a token. Set `BOT_TEST_TOKEN` (at least 32 characters; a shorter one is ignored) on the bot server (while it and `BOT_SERVICE_TOKEN` are empty they are refused) and send it with each call below as `printf 'x-bot-service-token: %s\n' "$BOT_TEST_TOKEN" | curl -H @- ...` (the header goes in on stdin, so the token stays out of the process list). `BOT_TEST_TOKEN` opens only the test and movement routes: give an AI assistant that one, never `BOT_SERVICE_TOKEN`, which other services accept too.
+> These routes need a token. Set `BOT_TEST_TOKEN` (at least 32 characters; a shorter one is ignored) on the bot server (while it and `BOT_SERVICE_TOKEN` are empty they are refused), set the same value in the shell that runs the calls, and send it with each call below as `printf 'x-bot-service-token: %s\n' "$BOT_TEST_TOKEN" | curl --noproxy '*' --connect-to ::127.0.0.1: -H @- ...` (the header goes in on stdin, so the token stays out of the process list; the other two flags keep the request on this machine, past any proxy). `BOT_TEST_TOKEN` opens only the test and movement routes: give an AI assistant that one, never `BOT_SERVICE_TOKEN`, which other services accept too.
 
 ### 1. Test Status
 
@@ -153,7 +153,7 @@ Content-Type: application/json
 ### Basic Test Run
 
 ```bash
-printf 'x-bot-service-token: %s\n' "$BOT_TEST_TOKEN" | curl -H @- -X POST http://bot-server.workadventure.localhost/api/test/run \
+printf 'x-bot-service-token: %s\n' "$BOT_TEST_TOKEN" | curl --noproxy '*' --connect-to ::127.0.0.1: -H @- -X POST http://bot-server.workadventure.localhost/api/test/run \
   -H "Content-Type: application/json" \
   -d '{"botId": "75f5ac5e-ea6b-482f-902b-714806b20424"}'
 ```
@@ -161,7 +161,7 @@ printf 'x-bot-service-token: %s\n' "$BOT_TEST_TOKEN" | curl -H @- -X POST http:/
 ### Custom Test Cases
 
 ```bash
-printf 'x-bot-service-token: %s\n' "$BOT_TEST_TOKEN" | curl -H @- -X POST http://bot-server.workadventure.localhost/api/test/run \
+printf 'x-bot-service-token: %s\n' "$BOT_TEST_TOKEN" | curl --noproxy '*' --connect-to ::127.0.0.1: -H @- -X POST http://bot-server.workadventure.localhost/api/test/run \
   -H "Content-Type: application/json" \
   -d '{
     "botId": "75f5ac5e-ea6b-482f-902b-714806b20424",
@@ -187,7 +187,7 @@ printf 'x-bot-service-token: %s\n' "$BOT_TEST_TOKEN" | curl -H @- -X POST http:/
 ### Conversation Test
 
 ```bash
-printf 'x-bot-service-token: %s\n' "$BOT_TEST_TOKEN" | curl -H @- -X POST http://bot-server.workadventure.localhost/api/test/conversation \
+printf 'x-bot-service-token: %s\n' "$BOT_TEST_TOKEN" | curl --noproxy '*' --connect-to ::127.0.0.1: -H @- -X POST http://bot-server.workadventure.localhost/api/test/conversation \
   -H "Content-Type: application/json" \
   -d '{
     "botId": "75f5ac5e-ea6b-482f-902b-714806b20424",
@@ -209,14 +209,14 @@ The AI assistant (Cursor) uses these endpoints to:
 
 ```bash
 # 1. Run initial tests
-printf 'x-bot-service-token: %s\n' "$BOT_TEST_TOKEN" | curl -H @- -X POST http://bot-server.workadventure.localhost/api/test/run \
+printf 'x-bot-service-token: %s\n' "$BOT_TEST_TOKEN" | curl --noproxy '*' --connect-to ::127.0.0.1: -H @- -X POST http://bot-server.workadventure.localhost/api/test/run \
   -H "Content-Type: application/json" \
   -d '{"botId": "bot-123"}' > before.json
 
 # 2. AI makes code changes...
 
 # 3. Run tests again to verify
-printf 'x-bot-service-token: %s\n' "$BOT_TEST_TOKEN" | curl -H @- -X POST http://bot-server.workadventure.localhost/api/test/run \
+printf 'x-bot-service-token: %s\n' "$BOT_TEST_TOKEN" | curl --noproxy '*' --connect-to ::127.0.0.1: -H @- -X POST http://bot-server.workadventure.localhost/api/test/run \
   -H "Content-Type: application/json" \
   -d '{"botId": "bot-123"}' > after.json
 

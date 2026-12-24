@@ -13,7 +13,7 @@ The AI assistant calls test endpoints directly:
 - `POST /api/test/conversation` - Simulate multi-turn conversations
 - `GET /api/test/status` - Check test runner availability
 
-> These routes need a token. Set `BOT_TEST_TOKEN` (at least 32 characters; a shorter one is ignored) on the bot server (while it and `BOT_SERVICE_TOKEN` are empty they are refused) and send it with each call below as `printf 'x-bot-service-token: %s\n' "$BOT_TEST_TOKEN" | curl -H @- ...` (the header goes in on stdin, so the token stays out of the process list). `BOT_TEST_TOKEN` opens only the test and movement routes: give an AI assistant that one, never `BOT_SERVICE_TOKEN`, which other services accept too.
+> These routes need a token. Set `BOT_TEST_TOKEN` (at least 32 characters; a shorter one is ignored) on the bot server (while it and `BOT_SERVICE_TOKEN` are empty they are refused), set the same value in the shell that runs the calls, and send it with each call below as `printf 'x-bot-service-token: %s\n' "$BOT_TEST_TOKEN" | curl --noproxy '*' --connect-to ::127.0.0.1: -H @- ...` (the header goes in on stdin, so the token stays out of the process list; the other two flags keep the request on this machine, past any proxy). `BOT_TEST_TOKEN` opens only the test and movement routes: give an AI assistant that one, never `BOT_SERVICE_TOKEN`, which other services accept too.
 
 **No automatic intervals** - all testing is triggered on-demand by the AI assistant.
 
@@ -57,7 +57,7 @@ When the AI assistant calls the test API:
 
 1. **Call test API:**
    ```bash
-   printf 'x-bot-service-token: %s\n' "$BOT_TEST_TOKEN" | curl -H @- -X POST http://bot-server.workadventure.localhost/api/test/run \
+   printf 'x-bot-service-token: %s\n' "$BOT_TEST_TOKEN" | curl --noproxy '*' --connect-to ::127.0.0.1: -H @- -X POST http://bot-server.workadventure.localhost/api/test/run \
      -H "Content-Type: application/json" \
      -d '{"botId": "bot-123"}'
    ```
@@ -131,12 +131,12 @@ systemPrompt += `\n\n- **CRITICAL: Vary responses - never repeat the same answer
 
 ```bash
 # Run default tests
-printf 'x-bot-service-token: %s\n' "$BOT_TEST_TOKEN" | curl -H @- -X POST http://bot-server.workadventure.localhost/api/test/run \
+printf 'x-bot-service-token: %s\n' "$BOT_TEST_TOKEN" | curl --noproxy '*' --connect-to ::127.0.0.1: -H @- -X POST http://bot-server.workadventure.localhost/api/test/run \
   -H "Content-Type: application/json" \
   -d '{"botId": "bot-123"}'
 
 # Run custom test cases
-printf 'x-bot-service-token: %s\n' "$BOT_TEST_TOKEN" | curl -H @- -X POST http://bot-server.workadventure.localhost/api/test/run \
+printf 'x-bot-service-token: %s\n' "$BOT_TEST_TOKEN" | curl --noproxy '*' --connect-to ::127.0.0.1: -H @- -X POST http://bot-server.workadventure.localhost/api/test/run \
   -H "Content-Type: application/json" \
   -d '{
     "botId": "bot-123",
@@ -183,7 +183,7 @@ Look at the API response:
 
 ```bash
 # Run tests again to verify fix
-printf 'x-bot-service-token: %s\n' "$BOT_TEST_TOKEN" | curl -H @- -X POST http://bot-server.workadventure.localhost/api/test/run \
+printf 'x-bot-service-token: %s\n' "$BOT_TEST_TOKEN" | curl --noproxy '*' --connect-to ::127.0.0.1: -H @- -X POST http://bot-server.workadventure.localhost/api/test/run \
   -H "Content-Type: application/json" \
   -d '{"botId": "bot-123"}'
 ```
@@ -227,7 +227,7 @@ Tasks are prioritized:
 
 1. **AI calls test API:**
    ```bash
-   printf 'x-bot-service-token: %s\n' "$BOT_TEST_TOKEN" | curl -H @- -X POST http://bot-server.workadventure.localhost/api/test/run \
+   printf 'x-bot-service-token: %s\n' "$BOT_TEST_TOKEN" | curl --noproxy '*' --connect-to ::127.0.0.1: -H @- -X POST http://bot-server.workadventure.localhost/api/test/run \
      -H "Content-Type: application/json" \
      -d '{"botId": "bot-123"}'
    ```
@@ -261,7 +261,7 @@ Tasks are prioritized:
 
 5. **AI verifies fix immediately:**
    ```bash
-   printf 'x-bot-service-token: %s\n' "$BOT_TEST_TOKEN" | curl -H @- -X POST http://bot-server.workadventure.localhost/api/test/run \
+   printf 'x-bot-service-token: %s\n' "$BOT_TEST_TOKEN" | curl --noproxy '*' --connect-to ::127.0.0.1: -H @- -X POST http://bot-server.workadventure.localhost/api/test/run \
      -H "Content-Type: application/json" \
      -d '{"botId": "bot-123"}'
    ```
@@ -329,7 +329,7 @@ Content-Type: application/json
 ### Check Test Status
 
 ```bash
-printf 'x-bot-service-token: %s\n' "$BOT_TEST_TOKEN" | curl -H @- http://bot-server.workadventure.localhost/api/test/status
+printf 'x-bot-service-token: %s\n' "$BOT_TEST_TOKEN" | curl --noproxy '*' --connect-to ::127.0.0.1: -H @- http://bot-server.workadventure.localhost/api/test/status
 ```
 
 ### Check Logs
@@ -350,7 +350,7 @@ docker logs -f workadventure-universe-bot-server-1 | grep -i "test\|autopilot"
 
 2. Check if in development mode:
    ```bash
-   printf 'x-bot-service-token: %s\n' "$BOT_TEST_TOKEN" | curl -H @- http://bot-server.workadventure.localhost/api/test/status
+   printf 'x-bot-service-token: %s\n' "$BOT_TEST_TOKEN" | curl --noproxy '*' --connect-to ::127.0.0.1: -H @- http://bot-server.workadventure.localhost/api/test/status
    ```
 
 3. Check logs:
