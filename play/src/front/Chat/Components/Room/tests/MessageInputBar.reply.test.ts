@@ -417,25 +417,6 @@ describe("a reply picked in one chat, when another chat is opened", () => {
         expect(get(selectedChatMessageToReply)).toBeNull();
     });
 
-    it("does not give the reply back once another box of the chat has opened", async () => {
-        vi.spyOn(console, "error").mockImplementation(() => {});
-        const uploading = held<number[]>();
-        const room = chatA();
-        Object.assign(room, { sendFilesWithWords: () => uploading.promise });
-        drafts.set("!a-0", { id: "!a-0", message: "look at this", replyingToMessageId: null });
-        const old = await openBox(room);
-        selectedChatMessageToReply.set(message("$one"));
-        await settle();
-
-        await sendFile(old.box, old.target);
-        const next = await openBox(room);
-        uploading.reject(new Error("offline"));
-        await settle();
-
-        expect(replyShown(next.target)).toBeUndefined();
-        expect(get(selectedChatMessageToReply)).toBeNull();
-    });
-
     it("does not bring the reply back over a newer pick that was then cancelled", async () => {
         vi.spyOn(console, "error").mockImplementation(() => {});
         const uploading = held<void>();
@@ -559,6 +540,65 @@ describe("a reply picked in one chat, when another chat is opened", () => {
 
         expect(replyShown(other.target)).toBeUndefined();
         expect(get(selectedChatMessageToReply)).toBeNull();
+    });
+
+    /** Files sent from a box that the layout then slides away from, the upload failing before or after it is gone. */
+    async function slideDuringUpload(draftReply: string | null) {
+        vi.spyOn(console, "error").mockImplementation(() => {});
+        vi.spyOn(console, "warn").mockImplementation(() => {});
+        const uploading = held<number[]>();
+        const looking = held<ChatMessage>();
+        drafts.set("!a-0", { id: "!a-0", message: "look at this", replyingToMessageId: draftReply });
+        const room = chat("!a", () => looking.promise);
+        Object.assign(room, { sendFilesWithWords: () => uploading.promise });
+        const first = await openBox(room);
+        if (!draftReply) selectedChatMessageToReply.set(message("$one"));
+        await settle();
+        await sendFile(first.box, first.target);
+        const second = await openBox(room);
+        const fail = async () => {
+            uploading.reject(new Error("offline"));
+            looking.resolve(message("$one"));
+            await settle();
+        };
+        return { first, second, fail };
+    }
+
+    it("picks the reply again in the box the layout slid to, when the upload fails", async () => {
+        const { first, second, fail } = await slideDuringUpload(null);
+        closeBox(first.box);
+
+        await fail();
+
+        expect(replyShown(second.target)).toContain("words of $one");
+    });
+
+    it("keeps the reply for that box when the upload fails while both boxes are still there", async () => {
+        const { first, second, fail } = await slideDuringUpload(null);
+
+        await fail();
+        closeBox(first.box);
+
+        expect(replyShown(second.target)).toContain("words of $one");
+    });
+
+    it("looks up a draft's reply in the box the layout slid to, when the upload fails", async () => {
+        const { first, second, fail } = await slideDuringUpload("$one");
+        closeBox(first.box);
+
+        await fail();
+
+        expect(replyShown(second.target)).toContain("words of $one");
+    });
+
+    it("keeps the reply in the draft when the chat is left after the slide, before the upload fails", async () => {
+        const { first, second, fail } = await slideDuringUpload(null);
+        closeBox(first.box);
+        closeBox(second.box);
+
+        await fail();
+
+        expect(drafts.get("!a-0")?.replyingToMessageId).toBe("$one");
     });
 
     /** Two files attached and sent. */

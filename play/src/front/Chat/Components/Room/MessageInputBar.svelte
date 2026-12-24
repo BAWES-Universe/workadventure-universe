@@ -3,10 +3,17 @@
 
     // The chats that have a message box right now, one entry per box: there are two for one chat while the layout slides
     // between phone and desktop, and the box that goes must not take the reply from the one that stays.
-    const openBoxes: { roomId: string; holdsWords: () => boolean }[] = [];
+    const openBoxes: {
+        roomId: string;
+        // Marks the draft a box saves as it goes
+        boxId: string;
+        holdsWords: () => boolean;
+        restoreReply: (messageId: string) => Promise<void>;
+    }[] = [];
 
     // Per chat, two counts that say whether a reply waited for (a lookup, an upload) is still wanted: `touches` goes up
-    // when a message is picked to reply to and when a box opens, `sends` when anything is sent.
+    // when a message is picked to reply to and when the chat's box opens (not for the second one of a slide), `sends` when
+    // anything is sent.
     const touches = new Map<string, number>();
     const sends = new Map<string, number>();
     const countUp = (counts: Map<string, number>, chat: string) => counts.set(chat, (counts.get(chat) ?? 0) + 1);
@@ -248,13 +255,20 @@
     //   so clones never share it and it never shows up in a later bubble.
     const draftRoomId = room.id;
     // Asked for as it is needed, so it covers every way words get into or out of a box. A held key is not words to answer
-    const thisBox = { roomId: draftRoomId, holdsWords: () => !keyHeld && !isEmptyMessage(message) };
+    // A box opening beside another of the same chat is the layout sliding: the same box moving, not the chat opened again,
+    // so it marks its drafts the same and a send still going up keeps its claim on the reply
+    const beside = openBoxes.find((box) => box.roomId === draftRoomId);
+    const boxId = beside?.boxId ?? uuid();
+    const thisBox = {
+        roomId: draftRoomId,
+        boxId,
+        holdsWords: () => !keyHeld && !isEmptyMessage(message),
+        restoreReply,
+    };
     openBoxes.push(thisBox);
     // Words in any box of this chat (two are open while the layout slides): the reply showing is then for them
     const chatHoldsWords = () => openBoxes.some((box) => box.roomId === draftRoomId && box.holdsWords());
-    countUp(touches, draftRoomId);
-    // Marks the draft this box saves as it goes
-    const boxId = uuid();
+    if (!beside) countUp(touches, draftRoomId);
     const draftId = `${room.id}-${localUserStore.getChatId() ?? "0"}`;
     const hasSpaceDrafts = spaceGenerationOf(room) !== undefined;
     // The chat with the Brick for guests is kept on the device for a guest and goes with them: an unsent line is not saved
@@ -704,21 +718,23 @@
 
     /**
      * Nothing went: the reply taken (or still unshown, given by its id) is this chat's again, unless another message was
-     * picked or a box opened since: in this box, or in its draft when the box is gone. An unshown one is also over once
-     * something else was sent without it.
+     * picked or the chat opened again since: in this box, when it is gone in the one the layout slid to, else in its draft.
+     * An unshown one is also over once something else was sent without it.
      */
     function giveReplyBack(reply: ChatMessage | string | undefined, sentAt: ReturnType<typeof replyCounts>) {
         const now = replyCounts();
         // Not once the box left and took the files this reply was kept for: a retry of them that fails later adds nothing
         if (!reply || goesWithFiles || now.touches !== sentAt.touches) return;
         if (typeof reply === "string" && now.sends !== sentAt.sends) return;
-        if (destroyed) keepReplyInDraft(typeof reply === "string" ? reply : reply.id);
+        // The box that sent may be gone with the chat still on screen: the layout slid to another box while it uploaded
+        const staying = destroyed ? openBoxes.find((box) => box.roomId === draftRoomId) : undefined;
+        if (destroyed && !staying) keepReplyInDraft(typeof reply === "string" ? reply : reply.id);
         else if (get(selectedChatMessageToReply) !== null) return;
         else if (typeof reply !== "string") {
             selectedChatMessageToReply.set(reply);
             // A retry of the kept files that failed altogether: the reply is still theirs
             if (keptFilesReply && keptFilesReply.pick === sentAt.picks) keptFilesReply.pick = picks;
-        } else restoreReply(reply).catch((error) => console.error(error));
+        } else (staying ?? thisBox).restoreReply(reply).catch((error) => console.error(error));
     }
 
     /** Puts the reply into the draft this box saved as it was left, unless that was saved over or deleted since. */
