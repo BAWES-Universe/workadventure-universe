@@ -733,7 +733,7 @@ describe("Memory and Files on a Brick's page (#2003)", () => {
             expect(text()).toContain("About you");
             expect(text().indexOf("Keep answers short.")).toBeLessThan(text().indexOf("Likes lo-fi"));
             expect(rowsText("correctionRow")).toEqual(["Keep answers short. From a chat on 6 Nov Edit Forget"]);
-            expect(byId("bot-page-group-memory")?.textContent).toContain("6 things about you");
+            expect(byId("bot-page-group-memory")?.textContent).toContain("6 things");
             byId("correctionForget")?.click();
             await settle();
             expect(game.forgetCorrection).toHaveBeenCalledWith(BOT, "c1");

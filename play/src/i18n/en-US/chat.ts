@@ -1146,6 +1146,7 @@ const chat: BaseTranslation = {
         },
         corrections: {
             updated: "Memory updated",
+            brief: "{count:number} {{thing|things}}",
             saved: "Saved to Memory",
             useAll: "Use for all my Bricks",
             usedAll: "All your Bricks know this",

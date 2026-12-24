@@ -38,8 +38,10 @@
     $: kept = $corrections.items.length;
     $: brief =
         $state === "ready"
-            ? $items.length + kept > 0
-                ? $LL.chat.brick.memory.brief({ count: $items.length + kept })
+            ? kept > 0
+                ? $LL.chat.brick.corrections.brief({ count: $items.length + kept })
+                : $items.length > 0
+                ? $LL.chat.brick.memory.brief({ count: $items.length })
                 : $LL.chat.brick.memory.briefNone()
             : "";
 
