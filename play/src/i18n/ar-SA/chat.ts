@@ -806,6 +806,7 @@ const chat: DeepPartial<Translation["chat"]> = {
             runningTitle: "ما زال شيء ما قيد التشغيل",
             runningLine: "برنامج ثبّته {name} ما زال يعمل على هذا الحاسوب. يمكنه أن يرى ما تكتبه. إعادة التشغيل تغلقه.",
             restartFirst: "أعد التشغيل أولًا",
+            takeOver: "تولَّ التحكم",
             takeOverAnyway: "تولَّ التحكم رغم ذلك",
             restartingHead: "إعادة التشغيل · سيسألك {name} مرة أخرى",
             restartingLine: "جارٍ إعادة تشغيل حاسوب {name}. سيُغلق كل شيء عليه، ثم يجهّز {name} الصفحة من جديد ويسألك.",
