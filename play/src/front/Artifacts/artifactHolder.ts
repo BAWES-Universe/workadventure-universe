@@ -39,11 +39,14 @@ export const HOLDER_SANDBOX = `${ARTIFACT_SANDBOX} allow-same-origin`;
 /** Sent by the page once it has loaded (Orbit adds that to the file it serves). The holder passes on the bare note. */
 export const ARTIFACT_DRAWN = "universe-artifact-drawn";
 
+/** Asked by the window, in case it was not listening when the page loaded. The holder passes on the bare question. */
+export const ARTIFACT_DRAWN_ASKED = "universe-artifact-drawn?";
+
 /** How long the holder waits before saying its frame loaded again. */
 export const RELOAD_WAIT_MS = 200;
 
 // Because the holder has the game's origin, what the page says must not reach the window as it is: only the payment
-// messages (see PagePayments) and the note that the page is drawn pass, rebuilt from their own fields, and only plain values.
+// messages (see PagePayments), the note that the page is drawn and the question whether it is pass, rebuilt from their own fields, and only plain values.
 const RELAY = `
 var loads = 0;
 var stopped = false;
@@ -71,7 +74,9 @@ addEventListener("message", function (event) {
             only(event.data, "${ARTIFACT_DRAWN}", []);
         if (asked) parent.postMessage(asked, "*");
     } else if (event.source === parent) {
-        var told = only(event.data, "app-result", ["status", "request", "session", "test"]);
+        var told =
+            only(event.data, "app-result", ["status", "request", "session", "test"]) ||
+            only(event.data, "${ARTIFACT_DRAWN_ASKED}", []);
         if (told) page.contentWindow.postMessage(told, "*");
     }
 });

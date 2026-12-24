@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
     ARTIFACT_DRAWN,
+    ARTIFACT_DRAWN_ASKED,
     ARTIFACT_LEFT,
     ARTIFACT_SANDBOX,
     artifactHolderDocument,
@@ -100,6 +101,16 @@ describe("the holder page of an artifact's frame", () => {
         expect(inner.postMessage).not.toHaveBeenCalled();
         say({ source: inner, data: { universe: ARTIFACT_DRAWN, renderToken: "x", to: "y" } });
         expect(outer.postMessage.mock.calls).toEqual([[{ universe: ARTIFACT_DRAWN }, "*"]]);
+    });
+
+    it("passes the window's question whether the page is drawn down to it, bare, and from no one else", () => {
+        const { inner, outer, say } = runHolder();
+        say({ source: inner, data: { universe: ARTIFACT_DRAWN_ASKED } });
+        say({ source: {}, data: { universe: ARTIFACT_DRAWN_ASKED } });
+        expect(inner.postMessage).not.toHaveBeenCalled();
+        say({ source: outer, data: { universe: ARTIFACT_DRAWN_ASKED, renderToken: "x" } });
+        expect(inner.postMessage.mock.calls).toEqual([[{ universe: ARTIFACT_DRAWN_ASKED }, "*"]]);
+        expect(outer.postMessage).not.toHaveBeenCalled();
     });
 
     it("names the page as its own frame is named, and says when the page loads again", () => {
