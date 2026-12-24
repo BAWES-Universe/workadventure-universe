@@ -12,11 +12,16 @@ export interface ReplyLimits {
     maxChars: number;
     /** Seconds of speech. */
     maxSeconds: number;
+    /**
+     * How many letters are counted on being said in a second. A reply read in parts is cut so that each part fits in
+     * `maxSeconds` at this pace: lower it when a voice speaks slowly and parts end before their last words.
+     */
+    charsPerSecond: number;
     /** How long a greeting finished before anyone's audio connected waits for it, in seconds. Past it, it is not said. */
     greetingWaitSeconds: number;
 }
 
-export const DEFAULT_REPLY_LIMITS: ReplyLimits = { maxChars: 600, maxSeconds: 60, greetingWaitSeconds: 15 };
+export const DEFAULT_REPLY_LIMITS: ReplyLimits = { maxChars: 600, maxSeconds: 60, charsPerSecond: 10, greetingWaitSeconds: 15 };
 
 export function voiceReplyLimits(env: NodeJS.ProcessEnv = process.env): ReplyLimits {
     const positive = (value: string | undefined, fallback: number): number => {
@@ -26,6 +31,7 @@ export function voiceReplyLimits(env: NodeJS.ProcessEnv = process.env): ReplyLim
     return {
         maxChars: positive(env.VOICE_REPLY_MAX_CHARS, DEFAULT_REPLY_LIMITS.maxChars),
         maxSeconds: positive(env.VOICE_REPLY_MAX_SECONDS, DEFAULT_REPLY_LIMITS.maxSeconds),
+        charsPerSecond: positive(env.VOICE_REPLY_CHARS_PER_SECOND, DEFAULT_REPLY_LIMITS.charsPerSecond),
         greetingWaitSeconds: positive(env.VOICE_GREETING_WAIT_SECONDS, DEFAULT_REPLY_LIMITS.greetingWaitSeconds),
     };
 }

@@ -1044,6 +1044,38 @@ describe('"read it all", and a Brick set to read every answer whole', () => {
         expect(t.said[t.said.length - 1].onlyFor).toBe('room_7');
     });
 
+    it('reads no further once the person who asked has left, and asks for nothing more', async () => {
+        const t = voiced({ limits: { maxChars: 100 } });
+        const present = new Set([7, 8]);
+        t.voice.peopleIn = () => [...present];
+        t.voice.personIn = (_space, player) => (present.has(player) ? `room_${player}` : undefined);
+        await t.say(reply(1), LONG);
+        await t.play();
+        t.speech.readItAll(SPACE, 7);
+        await t.say(reply(2), 'Here it is.');
+        const [said, asked] = [t.said.length, t.asked.length];
+        present.delete(7);
+        await t.play();
+        expect(t.said).toHaveLength(said);
+        expect(t.asked).toHaveLength(asked);
+    });
+
+    it('says nothing of it when they left while it was being settled, and gives the reply back', async () => {
+        const t = voiced({ limits: { maxChars: 100 } });
+        const present = new Set([7, 8]);
+        t.voice.peopleIn = () => [...present];
+        t.voice.personIn = (_space, player) => (present.has(player) ? `room_${player}` : undefined);
+        await t.say(reply(1), LONG);
+        await t.play();
+        t.speech.readItAll(SPACE, 7);
+        const said = t.said.length;
+        t.speech.final(SPACE, reply(2), 'Here it is.');
+        present.delete(7);
+        await settle();
+        expect(t.said).toHaveLength(said);
+        expect(t.returned).toEqual([reply(2)]);
+    });
+
     it('forgets what was said once the bot leaves the space', async () => {
         const t = voiced();
         await t.say(reply(1), 'Go on Thursday.');
@@ -1109,6 +1141,55 @@ describe('a Brick set to read every answer whole (on its maker\'s own speaking k
         expect(t.said.length).toBeGreaterThan(2);
         expect(t.said.every((s) => s.text.length <= 100)).toBe(true);
         expect(t.said.map((s) => s.text).join(' ')).toBe(LONG);
+    });
+
+    /** Who is there, for a test where people leave. */
+    const whoIsThere = (t: ReturnType<typeof whole>) => {
+        const here = new Set([7, 8]);
+        const booked: number[] = [];
+        t.voice.peopleIn = () => [...here];
+        t.voice.personIn = (_space, player) => (here.has(player) ? `room_${player}` : undefined);
+        t.voice.noteRecipient = (player) => booked.push(player);
+        return { here, booked };
+    };
+
+    it('goes on for those still there once the person has left, with no further seconds booked to them', async () => {
+        const t = whole();
+        const { here, booked } = whoIsThere(t);
+        await t.say(reply(1), LONG);
+        here.delete(7);
+        t.speech.left(SPACE, 7);
+        await t.playAll();
+        expect(t.said.map((s) => s.text).join(' ')).toBe(LONG);
+        expect(booked).toEqual([7]);
+        expect(t.speech.playerOfSegment(t.said[0].segmentId)).toBe(7);
+        expect(t.speech.playerOfSegment(t.said[1].segmentId)).toBeUndefined();
+    });
+
+    it.each([
+        ['nobody is left', (here: Set<number>) => here.clear(), undefined],
+        ['it was for them alone', (here: Set<number>) => here.delete(7), 'room_7'],
+    ])('reads no further once the person has left and %s', async (_what, leave, onlyFor) => {
+        const t = whole();
+        const { here } = whoIsThere(t);
+        await t.say(reply(1), LONG, onlyFor);
+        leave(here);
+        await t.playAll();
+        expect(t.said).toHaveLength(1);
+    });
+
+    it.each([
+        ['letters', LONG, 100],
+        ['Chinese', '香料店大约在晚上七点最先关门。'.repeat(12), 40],
+    ])('cuts parts that can be said in the seconds a reply may take, on a key that allows more characters (%s)', async (_what, text, most) => {
+        const t = whole();
+        // 600 characters allowed, but only 10 seconds: at 10 letters a second, 100 letters a part (a Chinese character is 2.5)
+        t.next.decision = { action: 'speak', whole: true, limits: { maxChars: 600, maxSeconds: 10 } };
+        await t.say(reply(1), text);
+        await t.playAll();
+        expect(t.said.length).toBeGreaterThan(2);
+        expect(t.said.every((s) => s.text.length <= most && s.maxMs === 10000)).toBe(true);
+        expect(t.said.map((s) => s.text).join('').replace(/ /g, '')).toBe(text.replace(/ /g, ''));
     });
 
     it('reads no further once it is no longer so set, and gives the part back', async () => {
@@ -1251,9 +1332,9 @@ describe('knowing that words were heard whole', () => {
     };
 
     it('answers true only when the audio holding them was played to its end', async () => {
-        expect(await listen((t) => (t.speech.heard(SPACE, 's1'), t.speech.played('s1', true)))).toBe(true);
-        expect(await listen((t) => (t.speech.heard(SPACE, 's1'), t.speech.played('s1', false)))).toBe(false);
-        expect(await listen((t) => t.speech.played('s1', true))).toBe(false);
+        expect(await listen((t) => (t.speech.heard(SPACE, 's1'), t.speech.played('s1', false, true)))).toBe(true);
+        expect(await listen((t) => (t.speech.heard(SPACE, 's1'), t.speech.played('s1', true, false)))).toBe(false);
+        expect(await listen((t) => t.speech.played('s1', false, true))).toBe(false);
         expect(await listen(() => undefined)).toBeUndefined();
     });
 });

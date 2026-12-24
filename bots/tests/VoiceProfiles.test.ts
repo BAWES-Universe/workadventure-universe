@@ -884,12 +884,34 @@ describe('long answers aloud (voice setting)', () => {
 
     it('is as before for a profile that does not name it', async () => {
         const t = await heard('plain', {});
-        expect(t.calls.speaksIn(SPACE)).toBe(true);
-        // A bubble the bot is not in
-        expect(t.calls.speaksIn('proximity-2')).toBe(false);
         const decision = await t.calls.beforeSpeaking(SPACE, turn);
         expect(decision.action).toBe('speak');
         expect(decision).not.toHaveProperty('whole');
+    });
+
+    it('can read a reply in full only to someone who hears the bot here', async () => {
+        const t = await heard('readable', {});
+        t.calls.playerIdOf = (id) => Number(id.split('_')[1]) || 0;
+        const chose = (mode: string) =>
+            t.calls.handlePrivateEvent({
+                spaceName: SPACE,
+                receiverUserId: BOT_SPACE_ID,
+                sender: { spaceUserId: 'room_7', uuid: 'uuid-room_7', tags: [], name: 'Sam' },
+                spaceEvent: { event: { $case: 'voiceModeChoice', voiceModeChoice: { mode } } },
+            } as never);
+        expect(t.calls.readsTo(SPACE, 7)).toBe(true);
+        // A bubble the bot is not in, and someone who is not here (a note sent with no voice connected)
+        expect(t.calls.readsTo('proximity-2', 7)).toBe(false);
+        expect(t.calls.readsTo(SPACE, 8)).toBe(false);
+        t.calls.spaceUserJoined(SPACE, { spaceUserId: 'room_8', uuid: 'uuid-room_8', tags: [], name: 'Max' } as never);
+        expect(t.calls.readsTo(SPACE, 8)).toBe(false);
+        chose('off');
+        expect(t.calls.readsTo(SPACE, 7)).toBe(false);
+        chose('talk');
+        expect(t.calls.readsTo(SPACE, 7)).toBe(true);
+        // Two voice bots here: neither says anything out loud
+        t.calls.spaceUserJoined(SPACE, { spaceUserId: 'room_2', uuid: 'bot-max', tags: ['bot', VOICE_BOT_TAG], name: 'Max' } as never);
+        expect(t.calls.readsTo(SPACE, 7)).toBe(false);
     });
 
     it('reads every answer whole when the maker chose it and pays for the speaking, though Universe AI hears', async () => {

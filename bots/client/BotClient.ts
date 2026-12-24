@@ -231,7 +231,7 @@ export class BotClient {
     private callActiveAt = 0;
     private callReplies = 0;
     /** A reply that arrived while the call was on hold, to say after Resume. */
-    private heldReply?: { spaceName: string; text: string; mood?: string };
+    private heldReply?: { spaceName: string; text: string; mood?: string; readAll?: boolean };
 
     /**
      * Who the bot listens to when others are in the bubble (#1220): the person who says its name, who summoned it, or
@@ -2634,9 +2634,9 @@ export class BotClient {
         });
     }
 
-    /** Whether this bot speaks in this space. */
-    speaksIn(spaceName: string): boolean {
-        return this.voice?.speaksIn?.(spaceName) === true;
+    /** Whether a reply could be read to this person in this space. */
+    readsTo(spaceName: string, playerId: number): boolean {
+        return this.voice?.readsTo?.(spaceName, playerId) === true;
     }
 
     /** This person asked to have it all read: the reply that answers them reads the one before it in full. */
@@ -3389,7 +3389,8 @@ export class BotClient {
         // Orbit's follow-up window (its voice limits) is the one the bot uses, in voice and in nearby chat alike
         this.voice.onFollowUpSeconds = (seconds) => this.attention.useFollowUpSeconds(seconds);
         this.voice.onSessionEnded = (spaceName) => this.speech?.sessionEnded(spaceName);
-        this.voice.onPlayed = (_spaceName, segmentId, whole) => this.speech?.played(segmentId, whole);
+        this.voice.onPlayed = (_spaceName, segmentId, stopped, whole) => this.speech?.played(segmentId, stopped, whole);
+        this.voice.onPersonLeft = (spaceName, player) => this.speech?.left(spaceName, player);
         // A spoken answer is over: the person can go on without the bot's name from now (#1220)
         this.speech.onOver = (spaceName, personId) => this.attention.answered(spaceName, personId);
         this.voice.onCrowded =(spaceName) => this.speech?.crowded(spaceName);
@@ -3522,7 +3523,7 @@ export class BotClient {
                 if (!this.spaces.has(spaceName) || !this.speech) return false;
                 // On hold nothing is said: the latest reply is kept, and said after Resume (onModeChanged)
                 if (this.voice && !this.voice.takesMicFrom(spaceName, caller)) {
-                    this.heldReply = { spaceName, text, mood };
+                    this.heldReply = { spaceName, text, mood, ...(readAll ? { readAll } : {}) };
                     return false;
                 }
                 const speech = this.speech;
@@ -3565,7 +3566,7 @@ export class BotClient {
         this.heldReply = undefined;
         this.callActiveAt = Date.now();
         const turn = this.startCallReply(spaceName);
-        void turn?.say(held.text, held.mood).finally(() => turn.done());
+        void turn?.say(held.text, held.mood, held.readAll).finally(() => turn.done());
     }
 
     /**

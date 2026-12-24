@@ -138,7 +138,7 @@ export interface DmReplyHooks {
     onMoreWords?: () => void;
     /** Says an answer in the call: for a spoken line answered together with an earlier typed one, whose own reply knows of no call. */
     sayAnswer?: (answer: DmReply) => Promise<void>;
-    /** Set here when the answer is said in a live call, this message's or one answered with it. */
+    /** The answer will be said in a live call, by `sayAnswer` or by the one of a line that waits with it. Set here, not by callers. */
     inCall?: boolean;
     /** Text the bot says before it runs a tool ("Let me look that up"), sent as its own message like a bubble. */
     /** `fromReview` is true when the reply so far was made from a file review's notes (the person's own file material): the chat sends it only while the room is still theirs alone. */
@@ -442,9 +442,8 @@ export class DmReplyService extends BaseBehavior {
             .then(() => {
                 if (this.waiting.get(key) === batch) this.waiting.delete(key);
                 const pointedArtifactIds = [...new Set(batch.pointed)];
-                const merged = { ...hooks, ...(batch.outLoud ? { outLoud: true } : {}), ...(batch.noteSpoken ? { noteSpoken: true } : {}), noteAskedAt: batch.noteAskedAt };
-                const inCall = batch.saysItself || !!batch.say;
-                return this.replyNow(botId, person, batch.texts.join('\n'), attachments, { ...merged, ...(inCall ? { inCall } : {}), ...(pointedArtifactIds.length ? { pointedArtifactIds } : {}) });
+                const merged = { ...hooks, ...(batch.saysItself || batch.say ? { inCall: true } : {}), ...(batch.outLoud ? { outLoud: true } : {}), ...(batch.noteSpoken ? { noteSpoken: true } : {}), noteAskedAt: batch.noteAskedAt };
+                return this.replyNow(botId, person, batch.texts.join('\n'), attachments, pointedArtifactIds.length ? { ...merged, pointedArtifactIds } : merged);
             })
             .then(async (reply) => {
                 // Before the answer goes to the chat, which marks it as said
@@ -579,6 +578,7 @@ export class DmReplyService extends BaseBehavior {
         const held = this.conversationMemory?.getMemory(botId, playerId);
         const spoken = this.spokenTurn(botId, person, hooks);
         if (held) held.dmSpoken = spoken;
+        if (held) held.dmInCall = hooks.inCall === true;
         // Only words said now are stamped: a system line counted as spoken for want of a mark says nothing about what was said
         if (spoken && !hooks.note) (this.lastSpokenAt ??= new Map()).set(`${botId}|${person.matrixUserId}`, Date.now());
     }
@@ -905,7 +905,11 @@ export class DmReplyService extends BaseBehavior {
 
             // A question asked out loud before an action is the whole reply, word for word: a yes answers those words (SpokenAsk)
             const askedAloud = memory.getMemory(botId, playerId)?.askedAloud;
-            if (askedAloud) replyText = askedAloud;
+            if (askedAloud) {
+                replyText = askedAloud;
+                // Nor is it swapped for a reading of the reply before it, which would leave the question unsaid
+                readItAll = false;
+            }
             if (this.responseProcessor && replyText.trim() && !askedAloud) {
                 const tokenUsage = tokensUsed > 0
                     ? {

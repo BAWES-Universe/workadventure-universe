@@ -254,9 +254,14 @@ export class VoiceCalls {
     onHeard?: (spaceName: string, segmentId: string) => void;
     /** Called when a bubble's audio session ends (left, closed, opened again, the worker went away): what it had not yet played will not play. */
     onSessionEnded?: (spaceName: string) => void;
-    /** Called when a reply's audio is over, however it ended. */
-    /** `whole`: all of it was played, with nothing cutting it off. */
-    onPlayed?: (spaceName: string, segmentId: string, whole?: boolean) => void;
+    /**
+     * Called when a reply's audio is over, however it ended. `stopped`: it was stopped before its end by something other
+     * than the longest a reply may take (someone spoke, the voice was stopped, a failure). `whole`: all of it was played,
+     * with nothing cutting it off.
+     */
+    onPlayed?: (spaceName: string, segmentId: string, stopped: boolean, whole: boolean) => void;
+    /** A person left this space, by their player id: a reading they asked for ends. */
+    onPersonLeft?: (spaceName: string, player: number) => void;
     /** Someone in the space was heard speaking, or some of a reply was played: something is going on there. */
     onActivity?: (spaceName: string) => void;
     /** A person's Voice choice arrived (or their hold ended): see `takesMicFrom`. */
@@ -1117,8 +1122,10 @@ export class VoiceCalls {
                 this.voiceBotNames.set(callKey(spaceName, user.spaceUserId), user.name);
             }
         }
+        const before = this.peopleIn(spaceName);
         this.roster.set(spaceName, people);
         this.otherVoiceBots.set(spaceName, voiceBots);
+        this.tellWhoLeft(spaceName, before);
         this.rosterChanged(spaceName);
         this.crowdChanged(spaceName, wasCrowded);
         this.namesChanged(spaceName);
@@ -1168,7 +1175,15 @@ export class VoiceCalls {
         // Leaving ends the visit: an ask to keep listening does not carry over to the next one
         this.endListening(callKey(spaceName, spaceUserId));
         this.actual.delete(callKey(spaceName, spaceUserId));
-        if (this.roster.get(spaceName)?.delete(spaceUserId)) this.rosterChanged(spaceName);
+        const before = this.peopleIn(spaceName);
+        if (this.roster.get(spaceName)?.delete(spaceUserId)) {
+            this.tellWhoLeft(spaceName, before);
+            this.rosterChanged(spaceName);
+        }
+    }
+
+    private tellWhoLeft(spaceName: string, before: readonly number[]): void {
+        for (const player of before) if (this.personIn(spaceName, player) === undefined) this.onPersonLeft?.(spaceName, player);
     }
 
     private isPerson(spaceName: string, user: SpaceUser): boolean {
@@ -1466,8 +1481,9 @@ export class VoiceCalls {
         }
         if (!message.finished) return;
         this.bookSpoken(message);
+        const stopped = message.interrupted && message.reason !== 'limit';
         const whole = !message.interrupted && message.playedMs > 0 && (message.reason === undefined || message.reason === 'completed');
-        this.onPlayed?.(bubble.spaceName, message.segmentId, whole);
+        this.onPlayed?.(bubble.spaceName, message.segmentId, stopped, whole);
         // It was for one person alone and the worker could not keep it to them: that person is told why they did not hear it
         if (message.reason === 'private') {
             this.stats.keptQuiet++;
@@ -1880,9 +1896,11 @@ export class VoiceCalls {
         if (active.followUpSeconds !== undefined) this.onFollowUpSeconds?.(active.followUpSeconds);
         // Universe AI pays for hearing or speaking: the reply comes out of the person's allowance, which also keeps some for text.
         // Asked before a session is opened again, so a reply that stays in text does not reconnect anyone
-        // A further part of an answer read whole on the maker's key is not counted: one answer stays one counted reply
-        const counted = !(active.whole && turn.extra);
+        // A further part of a reply read in parts is not counted while the maker's key speaks: Universe AI pays nothing for it
+        const counted = !(turn.extra && active.providers.speech.owner);
         if (counted && this.gate && (!active.providers.recognition.owner || !active.providers.speech.owner)) {
+            // A further part that would be counted is never said for someone who cannot be named or has gone
+            if (turn.extra && (this.gate.personOf(turn) === undefined || (this.playerIdOf && this.personIn(spaceName, turn.playerId!) === undefined))) return { action: 'text' };
             let verdict: Awaited<ReturnType<TurnGate['mayUniverseAiSpeak']>> = 'unknown';
             try {
                 verdict = await this.gate.mayUniverseAiSpeak(turn);
@@ -1907,13 +1925,19 @@ export class VoiceCalls {
             this.reopen(bubble);
             return { action: 'wait' };
         }
-        this.resume(spaceName, turn);
+        // A part that was not counted says nothing about the allowance: whoever is held back by it stays so
+        if (counted) this.resume(spaceName, turn);
         return { action: 'speak', limits: active.replyLimits, ...(active.whole ? { whole: true } : {}) };
     }
 
-    /** Whether this bot speaks in this bubble. */
-    speaksIn(spaceName: string): boolean {
-        return this.bubbles.has(spaceName) && voiceSpeaks(this.botId);
+    /**
+     * Whether a reply could be read to this person here now: the bot speaks here, their audio is connected, they did not
+     * choose Text only, their spoken replies are not used up, and no other voice bot is here.
+     */
+    readsTo(spaceName: string, player: number): boolean {
+        if (!this.bubbles.has(spaceName) || !voiceSpeaks(this.botId) || this.crowded(spaceName)) return false;
+        const personId = this.personIn(spaceName, player);
+        return personId !== undefined && this.chosenModeOf(spaceName, personId) !== 'off' && !this.isHeldBack(spaceName, personId) && this.hasAudience(spaceName, personId);
     }
 
     /** Whether the person this turn is for chose "Text only" (no bot voice for them). A turn for nobody the bot can name is not one. */

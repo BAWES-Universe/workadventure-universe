@@ -95,16 +95,34 @@ export function spokenVersion(reply: string, maxChars: number): string {
     return startOf(text, maxChars);
 }
 
+/** Writing said far slower than letter by letter: Chinese, Japanese and Korean characters, and digits. */
+const SLOW_TO_SAY = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{N}]/u;
+/** One of those takes about as long to say as this many letters. */
+const SLOW_WEIGHT = 2.5;
+
+/** How many characters from the start of `text` go in one part: at most `maxChars`, taking no longer to say than `maxLetters` letters. */
+function fitting(text: string, maxChars: number, maxLetters: number): number {
+    let length = 0;
+    let letters = 0;
+    for (const char of text) {
+        letters += SLOW_TO_SAY.test(char) ? SLOW_WEIGHT : 1;
+        if (length > 0 && (letters > maxLetters || length + char.length > maxChars)) break;
+        length += char.length;
+    }
+    return length;
+}
+
 /**
  * The whole reply as speech ("read it all"), in parts of at most `maxChars` characters each: every part is one spoken reply under
- * the same limit as any other, said one after another.
+ * the same limit as any other, said one after another. `maxLetters`: how much can be said in the seconds one reply may take, so
+ * that no part is cut off before its end.
  */
-export function spokenParts(reply: string, maxChars: number): string[] {
+export function spokenParts(reply: string, maxChars: number, maxLetters = Infinity): string[] {
     let text = asSpeech(reply);
     if (!SOMETHING_TO_SAY.test(text)) return [];
     const parts: string[] = [];
-    while (text.length > maxChars) {
-        const cut = cutAt(text, maxChars - 1, PART_ENDS).trim() || text.slice(0, maxChars);
+    for (let room = fitting(text, maxChars, maxLetters); text.length > room; room = fitting(text, maxChars, maxLetters)) {
+        const cut = cutAt(text, room - 1, PART_ENDS).trim() || text.slice(0, room);
         parts.push(cut);
         text = text.slice(cut.length).trim();
     }

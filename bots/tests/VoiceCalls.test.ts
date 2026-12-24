@@ -914,7 +914,7 @@ describe('VoiceCalls: two voice bots in one bubble (#1670)', () => {
         t.fromWorker({ type: 'playback.progress', sessionId, segmentId: 's1', playedMs: 500, totalMs: 500, finished: false, interrupted: false });
         t.fromWorker({ type: 'playback.progress', sessionId, segmentId: 's1', playedMs: 500, totalMs: 500, finished: true, interrupted: false });
         expect(played).toHaveBeenCalledTimes(1);
-        expect(played).toHaveBeenCalledWith(SPACE, 's1', true);
+        expect(played).toHaveBeenCalledWith(SPACE, 's1', false, true);
     });
 
     it('forgets the other voice bots when it leaves the space', () => {
