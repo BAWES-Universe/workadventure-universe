@@ -304,12 +304,21 @@ describe("every Sentry setup in the repository", () => {
         "back/src/server.ts",
         "map-storage/src/index.ts",
         "uploader/server.ts",
-        "bots/server/instrument.ts",
         "discord-bot/src/instrument.ts",
     ])("%s cleans errors and traces and never reads a request body", (file) => {
         const source = read(file);
         expect(source).toContain("beforeSend: cleanSentryRequest,");
         expect(source).toContain("beforeSendTransaction: cleanSentryRequest,");
+        expect(source).toContain('Sentry.httpIntegration({ maxIncomingRequestBodySize: "none" })');
+    });
+
+    // bots also cuts a model provider's words (bots/utils/sanitizedError.ts)
+    it("the bot server cleans errors, traces and logs and never reads a request body", () => {
+        const source = read("bots/server/instrument.ts");
+        for (const hook of ["beforeSend", "beforeSendTransaction", "beforeSendLog"]) {
+            expect(source).toContain(`${hook}: (`);
+        }
+        expect(source.match(/withoutProviderWords\(cleanSentryRequest\(/g)).toHaveLength(3);
         expect(source).toContain('Sentry.httpIntegration({ maxIncomingRequestBodySize: "none" })');
     });
 

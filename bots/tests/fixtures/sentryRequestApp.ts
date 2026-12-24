@@ -21,6 +21,10 @@ app.post("/api/proof/:id", (request, response, next) => {
             () => undefined
         );
         console.warn(`could not finish ${request.originalUrl}`);
+        // A provider's refusal can quote what was asked: in an error, and in a line that carries it
+        const refused = new Error(`OpenAI API error: 400 you asked "ASKEDSECRET"`);
+        console.error("the provider refused", refused);
+        Sentry.captureException(refused);
         Sentry.captureException(new Error(`the proof route failed on ${request.originalUrl}`));
         response.send("ok");
     })().catch(next);

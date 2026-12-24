@@ -6183,7 +6183,7 @@ ${toolsOffClosing()}`;
         if (validToolCalls.length !== toolCalls.length) {
             const invalidCalls = toolCalls.filter(tc => !tc || !tc.name || tc.name.trim() === '');
             if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
-                console.warn(`[AIService] Filtered out ${invalidCalls.length} invalid tool calls:`, invalidCalls);
+                console.warn(`[AIService] Filtered out ${invalidCalls.length} invalid tool calls`);
             }
         }
         
@@ -6831,7 +6831,7 @@ ${toolsOffClosing()}`;
                         } else {
                             // Log unknown tool for debugging
                             if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
-                                console.warn(`[AIService] Unknown tool called: ${toolCall.name || '(empty)'}`, toolCall);
+                                console.warn(`[AIService] Unknown tool called: ${toolCall.name || '(empty)'}`);
                             }
                             result = { error: `Unknown tool: ${toolCall.name || '(empty name)'}` };
                         }

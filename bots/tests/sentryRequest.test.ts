@@ -74,6 +74,8 @@ describe("Sentry and requests", () => {
         expect(sent).toContain("the proof route failed on /api/proof/7");
         expect(sent).toContain("could not finish /api/proof/7");
         expect(sent).toContain('"stacktrace"');
+        expect(sent).toContain("OpenAI API error: 400");
+        expect(sent).toContain("the provider refused");
         expect(sent).toContain("/api/proof/:id");
         expect(sent).toContain("proof-agent");
         expect(sent.match(/[A-Z]+SECRET|203\.0\.113\.\d+/g)).toBeNull();

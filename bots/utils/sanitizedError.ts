@@ -29,3 +29,29 @@ export function providerFailureLine(error: unknown): string {
     const name = error instanceof Error && /^[A-Za-z][A-Za-z0-9]{0,40}$/.test(error.name) ? error.name : 'Error';
     return `provider failed (${name})`;
 }
+
+/** "OpenAI API error: 400" and everything a provider said after it. */
+const PROVIDER_WORDS = /(\bAPI error:\s{0,4}\d{3})\b[\s\S]+/;
+
+function cutProviderWords(holder: Record<string, unknown>, seen: Set<object>): void {
+    seen.add(holder);
+    for (const [key, value] of Object.entries(holder)) {
+        // The SDK's own working notes are never sent
+        if (key === 'sdkProcessingMetadata') continue;
+        if (typeof value === 'string') {
+            const cut = value.replace(PROVIDER_WORDS, '$1');
+            if (cut !== value) holder[key] = cut;
+        } else if (value !== null && typeof value === 'object' && !seen.has(value)) {
+            cutProviderWords(value as Record<string, unknown>, seen);
+        }
+    }
+}
+
+/**
+ * A provider's error keeps its status and loses its words wherever Sentry would send it: the thrown message has to stay
+ * whole for the code that reads it, so it is cut here. It changes what it is given: hand it cleanSentryRequest's copy.
+ */
+export function withoutProviderWords<E extends object>(copy: E): E {
+    cutProviderWords(copy as Record<string, unknown>, new Set());
+    return copy;
+}

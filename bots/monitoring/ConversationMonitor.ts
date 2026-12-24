@@ -262,7 +262,7 @@ export class ConversationMonitor {
      */
     private triggerAlert(botId: string, playerId: number, issues: ConversationIssue[]): void {
         if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
-            console.warn(`[ConversationMonitor] CRITICAL ALERT for bot ${botId}, player ${playerId}:`, issues);
+            console.warn(`[ConversationMonitor] CRITICAL ALERT for bot ${botId}, player ${playerId}:`, issues.map((issue) => issue.type));
         }
         // In a real implementation, this would send alerts (email, Slack, etc.)
     }
