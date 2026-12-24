@@ -68,7 +68,7 @@ export class UploadController {
     // When to look again for a write that had not shown up: see announceIfItLands.
     public static lateWriteChecksMs = [30_000, 300_000];
     // The writes still being watched for. A later write that succeeds ends the watch.
-    private readonly lateWrites = new Map<string, string>();
+    private readonly lateWrites = new Map<string, symbol>();
 
     /**
      * A map containing a limiter. For a given directory, one cannot upload if another upload is in process.
@@ -538,22 +538,26 @@ export class UploadController {
         this.mapListService.queueRemovalRepairs(domain, [key]).catch((err) => Sentry.captureException(err));
     }
 
-    /** A request can still land after its reply is lost. If this one does, tells Back and the map list then. */
+    /**
+     * A request can still land after its reply is lost. Looks again later, and tells Back and the map list when
+     * `landed` says the file shows it.
+     */
     private announceIfItLands(
         key: string,
-        content: string,
+        landed: (current: string) => boolean,
         announce: () => void,
         [wait, ...later]: number[] = UploadController.lateWriteChecksMs
     ): void {
         if (wait === undefined) return;
-        this.lateWrites.set(key, content);
-        const again = () => this.announceIfItLands(key, content, announce, later);
-        const stillWatched = () => this.lateWrites.get(key) === content;
+        const watch = Symbol(key);
+        this.lateWrites.set(key, watch);
+        const again = () => this.announceIfItLands(key, landed, announce, later);
+        const stillWatched = () => this.lateWrites.get(key) === watch;
         setTimeout(() => {
             if (!stillWatched()) return;
             this.fileSystem.readFileAsString(key, undefined, true).then((current) => {
                 if (!stillWatched()) return;
-                if (current === content) announce();
+                if (landed(current)) announce();
                 else again();
             }, again);
         }, wait).unref();
@@ -578,7 +582,11 @@ export class UploadController {
             } catch (readError) {
                 // In memory: announced once the next look confirms it. Otherwise nothing would look again.
                 if (resident) mapsManager.markPendingPatch(key, content, announce);
-                else announce();
+                else {
+                    announce();
+                    // The write can land after that notice.
+                    this.announceIfItLands(key, (now) => now === content, announce);
+                }
                 mapsManager.distrustFile(key);
                 Sentry.captureException(readError);
                 throw writeError;
@@ -589,7 +597,8 @@ export class UploadController {
                 // A half written file cannot be listed: checking it would fail until someone replaces it.
                 if (isJson(current)) this.queueMapListCheck(domain, key);
                 // An open room is read again at its next save. Nothing else would look at a closed one.
-                if (!resident) this.announceIfItLands(key, content, announce);
+                // Any change from what is there now: it can be saved over, or an earlier lost write can land first.
+                if (!resident) this.announceIfItLands(key, (now) => now !== current, announce);
             }
             if (resident) mapsManager.reconcilePendingPatch(key, current);
             if (current !== content) throw writeError;
@@ -715,8 +724,10 @@ export class UploadController {
                                 if (!mapsManager.getGameMap(virtualPath)) {
                                     const wamUrl = this.getFullUrlFromRequest(req);
                                     const domain = storageDomain(req);
-                                    this.announceIfItLands(virtualPath, patchedContentString, () =>
-                                        this.announceReplacement(wamUrl, domain, virtualPath)
+                                    this.announceIfItLands(
+                                        virtualPath,
+                                        (now) => now !== stored,
+                                        () => this.announceReplacement(wamUrl, domain, virtualPath)
                                     );
                                 }
                             }

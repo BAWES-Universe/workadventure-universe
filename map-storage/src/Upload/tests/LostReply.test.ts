@@ -152,6 +152,20 @@ describe("a map switch whose write reply is lost, on a store without ETags", () 
         expect(queueRemovalRepairs).toHaveBeenCalledWith(expect.any(String), [key]);
     });
 
+    it("announces when the file was saved over before the late look", async () => {
+        UploadController.lateWriteChecksMs = [50];
+        vi.mocked(fileSystem.writeStringAsFile).mockRejectedValueOnce(new Error("reply lost"));
+        const response = await fetch(url, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json-patch+json" },
+            body: JSON.stringify([{ op: "replace", path: "/mapUrl", value: "new.tmj" }]),
+        });
+        expect(response.status).toBe(500);
+        // Landed, then edited: the text is neither the old one nor the one written.
+        stored = JSON.stringify({ ...JSON.parse(initial), mapUrl: "new.tmj", metadata: { name: "Edited" } });
+        await vi.waitFor(() => expect(refresh).toHaveBeenCalledOnce());
+    });
+
     it("stops watching for a lost switch once a retry succeeds", async () => {
         UploadController.lateWriteChecksMs = [50];
         const patch = () =>

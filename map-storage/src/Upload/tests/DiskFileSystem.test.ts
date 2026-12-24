@@ -84,6 +84,13 @@ describe("a disk write that stops partway", () => {
         expect(await fs.readdir(path.join(directory, "copy"))).toEqual(["map.wam"]);
     });
 
+    it.each(["EBUSY", "EACCES"])("writes in place where the file cannot be swapped (%s)", async (code) => {
+        vi.spyOn(fs.promises, "rename").mockRejectedValueOnce(Object.assign(new Error(code), { code }));
+        await disk.writeStringAsFile("room/map.wam", "later");
+        expect(await disk.readFileAsString("room/map.wam")).toBe("later");
+        expect(await fs.readdir(path.join(directory, "room"))).toEqual(["map.wam"]);
+    });
+
     it("replaces the file when the write completes", async () => {
         await disk.writeStringAsFile("room/map.wam", "later");
         expect(await disk.readFileAsString("room/map.wam")).toBe("later");

@@ -98,8 +98,8 @@ export class DiskFileSystem implements FileSystemInterface {
     }
 
     async writeFile(zipEntry: unzipper.File, targetFilePath: string): Promise<void> {
-        return this.replaceFile(this.getFullPath(targetFilePath), (temporary) =>
-            pipeline(zipEntry.stream(), fs.createWriteStream(temporary, { flags: "wx" }))
+        return this.replaceFile(this.getFullPath(targetFilePath), (file, flag) =>
+            pipeline(zipEntry.stream(), fs.createWriteStream(file, { flags: flag }))
         );
     }
 
@@ -108,8 +108,14 @@ export class DiskFileSystem implements FileSystemInterface {
         return path.join(directory, `.wam-create-${randomUUID()}.tmp`);
     }
 
-    /** Replaces a file in one step: a write that stops partway (a full disk) leaves the earlier file as it was. */
-    private async replaceFile(fullPath: string, write: (temporary: string) => Promise<void>): Promise<void> {
+    /**
+     * Replaces a file in one step: a write that stops partway (a full disk) leaves the earlier file as it was. Where
+     * the folder takes no new file, or the file is mounted on its own, it is written in place, as before.
+     */
+    private async replaceFile(
+        fullPath: string,
+        write: (path: string, flag: "w" | "wx") => Promise<void>
+    ): Promise<void> {
         await fs.mkdirp(path.dirname(fullPath));
         // As a plain write would: through a link to its target, and keeping who may read the file.
         const target = await fs.promises.realpath(fullPath).catch(() => fullPath);
@@ -119,14 +125,17 @@ export class DiskFileSystem implements FileSystemInterface {
         );
         const temporary = this.temporaryPath(path.dirname(target));
         try {
-            await write(temporary);
+            await write(temporary, "wx");
             if (mode !== undefined) await fs.promises.chmod(temporary, mode);
             await fs.promises.rename(temporary, target);
         } catch (error) {
             await fs.promises
                 .rm(temporary, { force: true })
                 .catch((cleanupError) => console.error("Failed to clean up", temporary, cleanupError));
-            throw error;
+            const code = (error as NodeJS.ErrnoException).code;
+            // Never for a full disk: writing in place would cut the file short.
+            if (mode === undefined || !["EACCES", "EPERM", "EBUSY"].includes(code ?? "")) throw error;
+            await write(target, "w");
         }
     }
 
@@ -181,8 +190,8 @@ export class DiskFileSystem implements FileSystemInterface {
     }
 
     async writeStringAsFile(virtualPath: string, content: string, _version?: FileVersion): Promise<void> {
-        return this.replaceFile(this.getFullPath(virtualPath), (temporary) =>
-            fs.promises.writeFile(temporary, content, { encoding: "utf-8", flag: "wx" })
+        return this.replaceFile(this.getFullPath(virtualPath), (file, flag) =>
+            fs.promises.writeFile(file, content, { encoding: "utf-8", flag })
         );
     }
 
@@ -224,8 +233,8 @@ export class DiskFileSystem implements FileSystemInterface {
     }
 
     async writeByteArrayAsFile(virtualPath: string, content: Uint8Array): Promise<void> {
-        return this.replaceFile(this.getFullPath(virtualPath), (temporary) =>
-            fs.promises.writeFile(temporary, content, { flag: "wx" })
+        return this.replaceFile(this.getFullPath(virtualPath), (file, flag) =>
+            fs.promises.writeFile(file, content, { flag })
         );
     }
 
