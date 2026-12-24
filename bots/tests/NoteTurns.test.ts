@@ -347,6 +347,15 @@ describe('a turn spoken on a linked device that is over', () => {
         expect(events).toEqual([{ event: 'hearing-failed', generation: 2, charged: 'unknown' }]);
     });
 
+    it('leaves a lost hearing where it can still be read while Orbit cannot be told it is over', async () => {
+        orbit.leaseVoiceNote.mockResolvedValue({ granted: true, generation: 2, leaseUntil: 'later', hearing: UNIVERSE_AI, reconcile: { file: 'f-9', transcription: 't-9' } });
+        orbit.recordVoiceNote.mockRejectedValue(new Error('away'));
+        const stillOn = vi.fn(async () => false).mockResolvedValueOnce(true);
+        await turns({ sleep: async () => undefined }).spokenNote({ botId: 'bot-1', userId: 'uuid-sara', turnId: 'dev:d:s:t', deviceId: 'd', bytes: new Uint8Array([1]), contentHash: 'h', source: 'own-key', stillOn });
+        expect(orbit.addVoiceNoteCleanup).not.toHaveBeenCalled();
+        expect(hearer.remove).not.toHaveBeenCalled();
+    });
+
     it('counts nothing when it ended while the sound was on its way to the provider', async () => {
         hearer.hear.mockImplementation(async (_settings, _clip, hooks) => {
             const on = await hooks.stillOn();

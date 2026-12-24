@@ -325,9 +325,10 @@ export class NoteTurns {
         // The last wait before the provider gets the sound. A recording it already holds is only read back, and may be charged
         if (stillWanted && !(await stillWanted())) {
             // Told until Orbit takes it: otherwise the seconds of a note nobody heard stay counted
-            await this.tellSurely(turn.id, { event: 'hearing-failed', generation: lease.generation, charged: lease.reconcile ? 'unknown' : 'no' });
-            // What the provider still holds of a hearing that was lost is deleted all the same
-            if (lease.reconcile) {
+            const over = await this.tellSurely(turn.id, { event: 'hearing-failed', generation: lease.generation, charged: lease.reconcile ? 'unknown' : 'no' });
+            // What the provider still holds of a hearing that was lost is deleted too, but only once Orbit has the turn as over:
+            // while it can't be told, or another server holds the turn, the words may still be read back
+            if (over && lease.reconcile) {
                 const { file, transcription } = lease.reconcile as { file?: unknown; transcription?: unknown };
                 left = { ...(typeof file === 'string' ? { file } : {}), ...(typeof transcription === 'string' ? { transcription } : {}) };
                 await letGo();
@@ -552,21 +553,21 @@ export class NoteTurns {
     /**
      * Tells Orbit what must not be lost (the words heard, before what the provider holds is let go; a hearing that was never
      * made): tried again a little later when Orbit can't be reached or fails for a moment, never when it refuses (another
-     * server took over). Never throws: a last failure is logged.
+     * server took over). Never throws: a last failure is logged. True once Orbit has taken it.
      */
-    private async tellSurely(turnId: string, event: TurnEvent): Promise<void> {
+    private async tellSurely(turnId: string, event: TurnEvent): Promise<boolean> {
         const sleep = this.options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
         for (let attempt = 0; ; attempt++) {
             try {
                 // eslint-disable-next-line no-await-in-loop
                 await this.options.orbit.recordVoiceNote(turnId, event, this.timeoutMs);
-                return;
+                return true;
             } catch (error) {
                 const status = (error as { response?: { status?: number } } | null)?.response?.status;
                 const passing = status === undefined || status >= 500 || status === 429;
                 if (!passing || attempt >= KEEP_WORDS_WAITS_MS.length) {
                     this.log(`could not tell Orbit "${event.event}" for a turn (${describe(error)})`);
-                    return;
+                    return false;
                 }
                 // eslint-disable-next-line no-await-in-loop
                 await sleep(KEEP_WORDS_WAITS_MS[attempt]);

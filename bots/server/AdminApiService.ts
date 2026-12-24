@@ -2828,13 +2828,13 @@ export class AdminApiService {
 
     /**
      * The one time a device turn's answer may be made into sound: the claim's name, or null when it may not be made. An answer
-     * that never came is asked again under the same name; still none, the claim is taken back, so that Orbit counts nothing
-     * for sound that is not made.
+     * that never came is asked once more under the same name; still none, the claim is taken back, so that Orbit counts nothing
+     * for sound that is not made. The take-back is not waited for: the caption is waiting on this.
      */
     async claimDeviceSpeech(turnId: string, seconds: number, payer: 'universe-ai' | 'owner', timeoutMs: number): Promise<string | null> {
         const claim = randomUUID();
         let unanswered = false;
-        for (let attempt = 1; attempt <= 3; attempt++) {
+        for (let attempt = 1; attempt <= 2; attempt++) {
             try {
                 const response = await axios.post(resolveAdminApiEndpoint(this.adminApiUrl, 'api/devices/turns/speak'), { turnId, claim, seconds, payer }, { headers: this.voiceHeaders(), timeout: timeoutMs });
                 if ((response.data as { speak?: unknown } | null)?.speak === true) return claim;
@@ -2843,7 +2843,7 @@ export class AdminApiService {
                 unanswered = true;
             }
         }
-        if (unanswered) await this.recordDeviceSpeech(turnId, claim, 0, payer, timeoutMs).catch(() => console.warn('[AdminApiService] could not take a speech claim back yet'));
+        if (unanswered) void this.recordDeviceSpeech(turnId, claim, 0, payer, timeoutMs).catch(() => console.warn('[AdminApiService] could not take a speech claim back yet'));
         return null;
     }
 

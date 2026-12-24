@@ -60,16 +60,25 @@ describe("a device turn's sound at Orbit", () => {
     });
 
     it('takes the claim back when no answer ever comes, and asks nothing more after a clear no', async () => {
-        answers = [{ status: 500, body: '{}' }, { status: 500, body: '{}' }, { status: 500, body: '{}' }, { status: 200, body: '{"recorded":true}' }];
+        answers = [{ status: 500, body: '{}' }, { status: 500, body: '{}' }, { status: 200, body: '{"recorded":true}' }];
         expect(await claim()).toBeNull();
-        expect(asked.map((call) => call.url)).toEqual([...Array(3).fill('/api/devices/turns/speak'), '/api/devices/turns/spoken']);
-        expect(asked[3].body).toMatchObject({ seconds: 0 });
+        await vi.waitFor(() => expect(asked).toHaveLength(3));
+        expect(asked.map((call) => call.url)).toEqual([...Array(2).fill('/api/devices/turns/speak'), '/api/devices/turns/spoken']);
+        expect(asked[2].body).toMatchObject({ seconds: 0 });
         expect(names().size).toBe(1);
 
         asked = [];
         answers = [{ status: 200, body: '{"speak":false}' }];
         expect(await claim()).toBeNull();
         expect(asked).toHaveLength(1);
+    });
+
+    it('does not keep the caption waiting for the take-back', async () => {
+        const slow = vi.spyOn(service, 'recordDeviceSpeech').mockReturnValue(new Promise<void>(() => undefined));
+        answers = [{ status: 500, body: '{}' }, { status: 500, body: '{}' }];
+        expect(await claim()).toBeNull();
+        expect(slow).toHaveBeenCalledTimes(1);
+        slow.mockRestore();
     });
 
     it('is counted only once Orbit says so, and asked again until then', async () => {
