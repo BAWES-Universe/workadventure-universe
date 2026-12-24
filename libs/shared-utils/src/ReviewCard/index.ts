@@ -74,6 +74,8 @@ export interface ReviewCard {
     notYetMore: number;
     problems: ReviewProblemLine[];
     problemsMore: number;
+    /** Problems the review only counted: no words were kept, so they are in neither the list nor the notes. */
+    problemsCounted?: number;
     stopReason?: ReviewStopReason;
     /** The card itself offers "Continue review" and "Report so far" (no question card was shown for it). */
     ask?: true;
@@ -151,6 +153,7 @@ export function parseReviewCard(value: unknown): ReviewCard | undefined {
     const cantReadMore = count(field.cantReadMore);
     const notYetMore = count(field.notYetMore);
     const problemsMore = count(field.problemsMore);
+    const problemsCounted = count(field.problemsCounted);
     const cantRead = list(field.cantRead, REVIEW_CANT_READ_MAX, (entry) => {
         const row = record(entry);
         const rowName = words(row?.name);
@@ -211,6 +214,7 @@ export function parseReviewCard(value: unknown): ReviewCard | undefined {
         notYetMore,
         problems,
         problemsMore,
+        ...(problemsCounted ? { problemsCounted } : {}),
         ...(STOPS.includes(field.stopReason as string) ? { stopReason: field.stopReason as ReviewStopReason } : {}),
         ...(field.ask === true ? { ask: true as const } : {}),
         ...(field.computer === true ? { computer: true as const } : {}),

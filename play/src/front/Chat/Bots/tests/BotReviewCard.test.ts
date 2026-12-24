@@ -233,6 +233,31 @@ describe("the review cards", () => {
         expect(viewer.openChatFileInViewer).not.toHaveBeenCalled();
     });
 
+    it("counts apart the problems that were never written out", () => {
+        draw({ ...base, card: "finished", state: "finished", problems: [], problemsMore: 0, problemsCounted: 3 });
+        expect(words()).toContain("Found but not listed: 3");
+        expect(words()).not.toContain("review-notes.md");
+    });
+
+    it("says the part can't be opened when the file is here but the place in it is not", async () => {
+        vi.stubGlobal(
+            "fetch",
+            vi.fn(() => Promise.resolve({ arrayBuffer: () => Promise.resolve(new ArrayBuffer(64)) }))
+        );
+        const { actions } = actionsWith({ reviewedFile: () => Promise.resolve({ url: "blob:not-a-zip" }) });
+        draw(
+            {
+                ...base,
+                card: "finished",
+                state: "finished",
+                problems: [{ file: "a.pdf", path: "a.pdf", text: "x", page: 1 }],
+            },
+            actions
+        );
+        button("page 1")?.click();
+        await vi.waitFor(() => expect(words()).toContain("I can't open that part of the file here."));
+    });
+
     it("reads as not finished, with both ways on, when it was never ended", () => {
         draw({ ...base, card: "progress", state: "running", at: Date.now() - 61 * 60_000 });
         expect(words()).toContain("Review not finished");
@@ -302,6 +327,34 @@ describe("opening a problem's place", () => {
             { ...base, file: { name: "lie.zip", bytes: 1, archive: true } },
             { file: "big.pdf", path: "big.pdf", text: "x" },
             { url: "blob:lie" }
+        );
+        expect(opened).toBe(false);
+        expect(viewer.openChatFileInViewer).not.toHaveBeenCalled();
+    });
+
+    it("opens nothing when two files of the archive read as one name", async () => {
+        const zip = new JSZip();
+        zip.file("latin", "one");
+        zip.file("utf", "two");
+        // Neither name says it is UTF-8: one is written byte for byte, one as UTF-8, and both read "caf\u00e9.txt"
+        const bytes = await zip.generateAsync({
+            type: "arraybuffer",
+            // The library takes bytes here, though its types say text
+            encodeFileName: (name) =>
+                Uint8Array.from(
+                    name === "latin"
+                        ? [0x63, 0x61, 0x66, 0xe9, 0x2e, 0x74, 0x78, 0x74]
+                        : [0x63, 0x61, 0x66, 0xc3, 0xa9, 0x2e, 0x74, 0x78, 0x74]
+                ) as unknown as string,
+        });
+        vi.stubGlobal(
+            "fetch",
+            vi.fn(() => Promise.resolve({ arrayBuffer: () => Promise.resolve(bytes) }))
+        );
+        const opened = await openReviewPlace(
+            { ...base, file: { name: "two.zip", bytes: 1, archive: true } },
+            { file: "caf\u00e9.txt", path: "caf\u00e9.txt", text: "x" },
+            { url: "blob:two" }
         );
         expect(opened).toBe(false);
         expect(viewer.openChatFileInViewer).not.toHaveBeenCalled();

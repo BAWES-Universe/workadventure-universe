@@ -30,7 +30,8 @@
     const sending = writable(false);
     const sent = writable(false);
     const sendFailed = writable(false);
-    const notHere = writable(false);
+    /** Why the last link did not open: the file is not loaded here, or the place in it can't be opened. */
+    const notHere = writable<"file" | "place" | undefined>(undefined);
 
     /**
      * A card still "running" long after it was written is one the bot server never got to end (it stopped mid-review): it reads as not finished, with
@@ -112,15 +113,16 @@
 
     async function open(problem: ReviewProblemLine) {
         if (!card) return;
-        notHere.set(false);
+        notHere.set(undefined);
         try {
             const file = mayAct()
                 ? await actions?.reviewedFile?.(card.file.name, card.file.bytes, messageId)
                 : undefined;
-            if (!file || !(await openReviewPlace(card, problem, file))) notHere.set(true);
+            if (!file) notHere.set("file");
+            else if (!(await openReviewPlace(card, problem, file))) notHere.set("place");
         } catch (error) {
             console.warn("A reviewed file could not be opened", error instanceof Error ? error.name : "error");
-            notHere.set(true);
+            notHere.set("place");
         }
     }
 
@@ -208,7 +210,7 @@
                     </dd>
                 {/if}
             </dl>
-            {#if card.problems.length > 0 || card.problemsMore > 0}
+            {#if card.problems.length > 0 || card.problemsMore > 0 || card.problemsCounted}
                 <ul class="miss">
                     {#each card.problems as problem, index (index)}
                         <li data-testid="botReviewProblem">
@@ -232,9 +234,16 @@
                     {#if card.problemsMore > 0}
                         <li>{$LL.chat.reviewCard.moreInNotes({ count: card.problemsMore })}</li>
                     {/if}
+                    {#if card.problemsCounted}
+                        <li>{$LL.chat.reviewCard.notListed({ count: card.problemsCounted })}</li>
+                    {/if}
                 </ul>
             {/if}
-            {#if $notHere}<p class="note" role="status">{$LL.chat.reviewCard.notHere()}</p>{/if}
+            {#if $notHere}
+                <p class="note" role="status">
+                    {$notHere === "file" ? $LL.chat.reviewCard.notHere() : $LL.chat.reviewCard.notInFile()}
+                </p>
+            {/if}
         {:else}
             <h4>
                 {#if card.state === "stopped"}

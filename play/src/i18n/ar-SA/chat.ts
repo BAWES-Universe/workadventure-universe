@@ -1272,6 +1272,8 @@ const chat: DeepPartial<Translation["chat"]> = {
         openLabel: "فتح {file}، {place}",
         onComputer: "قرأته على حاسوبي",
         moreInNotes: "و{count} غيرها في review-notes.md",
+        notListed: "مشكلات عُثر عليها ولم تُدرج: {count}",
+        notInFile: "لا أستطيع فتح هذا الجزء من الملف هنا. افتح الملف من حيث أُرسل.",
         notHere: "لا أستطيع فتح هذا الملف من هنا. ارجع إلى حيث أُرسل ثم اضغط مرة أخرى.",
     },
     replyCards: {

@@ -56,17 +56,17 @@ async function memberUrl(archiveUrl: string, path: string): Promise<string | und
     // Not a zip, or one made to fill memory: the sizes it claims are checked, then what really comes out is counted
     const unpacked = zipUnpackedSize(bytes);
     if (unpacked === undefined || unpacked > MAX_UNPACKED_BYTES) return undefined;
+    // Names are read as the bot server reads them, so a file is found by the name the review kept
+    const decodeFileName = (name: unknown): string => zipNameText(name as Uint8Array, false);
     try {
-        await assertUnpackedWithin(bytes, MAX_UNPACKED_BYTES);
+        // Also refuses an archive where two files read as one name: which one a link means cannot be told
+        await assertUnpackedWithin(bytes, MAX_UNPACKED_BYTES, decodeFileName);
     } catch (error) {
         console.warn("An archive could not be opened", error instanceof Error ? error.name : "error");
         return undefined;
     }
     const { default: JSZip } = await import("jszip");
-    // Names are read as the bot server reads them, so a file is found by the name the review kept
-    const zip = await JSZip.loadAsync(bytes, {
-        decodeFileName: (name) => zipNameText(name as Uint8Array, false),
-    });
+    const zip = await JSZip.loadAsync(bytes, { decodeFileName });
     const name = memberNamed(
         Object.values(zip.files)
             .filter((entry) => !entry.dir)

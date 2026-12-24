@@ -71,14 +71,15 @@ export function reviewCardOf(review: ReviewView, card: ReviewCardKind, extra: { 
     const notYet = review.notYet.map(safeName);
     const cantRead = review.cantRead.map((entry) => ({ name: safeName(entry.name), reason: entry.reason }));
     const problems: ReviewProblemLine[] = [];
-    let problemsInAll = 0;
+    let listed = 0;
+    let counted = 0;
     for (const item of review.items) {
         if (item.state !== 'reviewed') continue;
-        problemsInAll += unlisted(item);
+        counted += unlisted(item);
         for (const problem of item.problems) {
             const text = safe(problem.text);
             if (!text) continue;
-            problemsInAll += 1;
+            listed += 1;
             if (problems.length >= REVIEW_PROBLEMS_MAX) continue;
             problems.push({
                 file: safeName(item.name),
@@ -109,7 +110,8 @@ export function reviewCardOf(review: ReviewView, card: ReviewCardKind, extra: { 
         notYetMore: Math.max(0, notYet.length - REVIEW_NOT_YET_MAX),
         // Only the finished card lists them: a card updated after every file stays small
         problems: card === 'finished' ? problems : [],
-        problemsMore: card === 'finished' ? Math.max(0, problemsInAll - problems.length) : 0,
+        problemsMore: card === 'finished' ? Math.max(0, listed - problems.length) : 0,
+        ...(card === 'finished' && counted ? { problemsCounted: counted } : {}),
         ...(review.stopReason ? { stopReason: review.stopReason } : {}),
         ...(extra.ask ? { ask: true as const } : {}),
         ...(extra.computer ? { computer: true as const } : {}),
@@ -123,7 +125,7 @@ export function reviewCardBody(card: ReviewCard): string {
     const of = card.card === 'finished' ? card.found : card.readHere;
     const head = `${mark}${card.file.name} · ${card.reviewed} / ${of}`;
     if (card.card !== 'finished') return head;
-    return [head, ...card.problems.map((p) => `• ${p.file} · ${p.text}${p.page ? ` · p. ${p.page}` : p.tab ? ` · #${p.tab}` : ''}`), ...(card.problemsMore ? [`… +${card.problemsMore}`] : [])].join('\n');
+    return [head, ...card.problems.map((p) => `• ${p.file} · ${p.text}${p.page ? ` · p. ${p.page}` : p.tab ? ` · #${p.tab}` : ''}`), ...(card.problemsMore || card.problemsCounted ? [`… +${card.problemsMore + (card.problemsCounted ?? 0)}`] : [])].join('\n');
 }
 
 export const REVIEW_NOTES_FILE = 'review-notes.md';

@@ -730,6 +730,8 @@ const chat: BaseTranslation = {
         openLabel: "Open {file}, {place}",
         onComputer: "read on my computer",
         moreInNotes: "and {count:number} more in review-notes.md",
+        notListed: "Found but not listed: {count:number}",
+        notInFile: "I can't open that part of the file here. Open the file from where it was sent.",
         notHere: "I can't open that file from here. Scroll up to where it was sent, then tap again.",
     },
     replyCards: {

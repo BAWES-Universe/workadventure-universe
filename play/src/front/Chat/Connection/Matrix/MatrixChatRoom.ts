@@ -1080,11 +1080,16 @@ export class MatrixChatRoom
     /**
      * The newest file of this chat with that name AND size that was there when the card came, ready to open: what a review
      * card's links read. A later file of the same name and size is another version. Undefined when it is not among the
-     * messages loaded here.
+     * messages loaded here, or the card itself is not (then "was there when the card came" cannot be told).
      */
     async reviewedFile(name: string, bytes: number, cardMessageId?: string): Promise<ReviewedFile | undefined> {
-        const events = this.matrixRoom.getLiveTimeline().getEvents();
+        // The stretch of the chat that holds the card: after a gap in syncing, an older card is not in the live one
+        const holding = cardMessageId
+            ? this.matrixRoom.getUnfilteredTimelineSet().getTimelineForEvent(cardMessageId)
+            : undefined;
+        const events = (holding ?? this.matrixRoom.getLiveTimeline()).getEvents();
         const card = cardMessageId ? events.find((event) => event.getId() === cardMessageId) : undefined;
+        if (cardMessageId && !card) return undefined;
         const found = [...events].reverse().find((event) => {
             if (event.getType() !== "m.room.message" || event.isRedacted()) return false;
             if (card && event.getTs() > card.getTs()) return false;

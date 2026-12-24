@@ -225,7 +225,8 @@ describe('what a card says is what happened', () => {
         const record = view({ status: 'finished', items: [item] });
         const card = reviewCardOf(record, 'finished');
         expect(card.problems).toEqual([]);
-        expect(card.problemsMore).toBe(3);
+        expect([card.problemsMore, card.problemsCounted]).toEqual([0, 3]);
+        expect(reviewCardBody(card)).toContain('… +3');
         expect(reviewNotesFile(record)).toContain('x\n\n- … +3');
     });
 
