@@ -103,6 +103,16 @@ const TYPES = { ".html": "text/html; charset=utf-8", ".mp3": "audio/mpeg", ".js"
                 await pressAt(at.x + at.width / 2, at.y + at.height / 2);
                 await page.waitForTimeout(2000);
             }
+            // The browser's own player: its play button sits at the left end
+            for (const { one } of await shown(page.locator("audio[controls], video[controls]"))) {
+                if (await isPlaying()) break;
+                await one.scrollIntoViewIfNeeded({ timeout: 2000 }).catch(() => undefined);
+                const at = await one.boundingBox().catch(() => null);
+                if (!at) continue;
+                presses++;
+                await pressAt(at.x + 24, at.y + at.height - Math.min(27, at.height / 2));
+                await page.waitForTimeout(2000);
+            }
             if (!(await isPlaying())) {
                 presses++;
                 await pressAt(size.viewport.width / 2, size.viewport.height / 2);
