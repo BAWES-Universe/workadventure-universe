@@ -293,8 +293,78 @@ describe("fingers on the screen once the person has taken over", () => {
         t.gestures.update("start", [p(100, 100)]);
         control.on = false;
         t.gestures.update("end", []);
-        // It becomes a tap while watching, which only says it went nowhere
+        // The finger began under other rules, so it is neither a click nor a tap that went nowhere
         expect(t.host.click).not.toHaveBeenCalled();
-        expect(t.host.watchTap).toHaveBeenCalled();
+        expect(t.host.watchTap).not.toHaveBeenCalled();
+        // The next touch works as usual
+        t.gestures.update("start", [p(5, 5)]);
+        t.gestures.update("end", []);
+        expect(t.host.watchTap).toHaveBeenCalledTimes(1);
+    });
+
+    describe("a finger placed while only watching, when control arrives under it", () => {
+        it("does not click when it lifts, and the next tap is the person's own", () => {
+            const control = { on: false };
+            const t = setup(control);
+            t.gestures.update("start", [p(100, 100)]);
+            control.on = true;
+            t.gestures.update("end", []);
+            expect(t.host.click).not.toHaveBeenCalled();
+            expect(t.host.holdBegin).not.toHaveBeenCalled();
+            t.gestures.update("start", [p(30, 40)]);
+            t.gestures.update("end", []);
+            expect(t.host.click).toHaveBeenCalledTimes(1);
+            expect(t.host.click).toHaveBeenCalledWith(p(30, 40));
+        });
+
+        it("does not scroll or right-click when it moves or stays down", () => {
+            const control = { on: false };
+            const t = setup(control);
+            t.gestures.update("start", [p(100, 100)]);
+            control.on = true;
+            t.gestures.update("move", [p(100, 180)]);
+            t.advance(HOLD_MS + 50);
+            t.gestures.update("move", [p(100, 260)]);
+            t.gestures.update("end", []);
+            for (const name of REACHES_COMPUTER) expect(t.host[name]).not.toHaveBeenCalled();
+        });
+
+        it("is not made a double click by a tap that came before control", () => {
+            const control = { on: false };
+            const t = setup(control);
+            t.gestures.update("start", [p(100, 100)]);
+            t.gestures.update("end", []);
+            control.on = true;
+            t.advance(100);
+            t.gestures.update("start", [p(102, 100)]);
+            t.gestures.update("end", []);
+            expect(t.host.click).toHaveBeenCalledTimes(1);
+            expect(t.host.click).toHaveBeenCalledWith(p(102, 100));
+        });
+
+        it("also holds for a second finger and a cancelled touch", () => {
+            const control = { on: false };
+            const t = setup(control);
+            t.gestures.update("start", [p(100, 100)]);
+            control.on = true;
+            t.gestures.update("start", [p(100, 100), p(200, 200)]);
+            t.gestures.update("move", [p(100, 100), p(260, 260)]);
+            t.gestures.update("end", [p(100, 100)]);
+            t.gestures.update("cancel", []);
+            for (const name of REACHES_COMPUTER) expect(t.host[name]).not.toHaveBeenCalled();
+            expect(t.host.pinch).not.toHaveBeenCalled();
+        });
+    });
+
+    it("lets go of a touch that began in control when the keyboard goes back, even if the hand-back is not told to reset", () => {
+        const control = { on: true };
+        const t = setup(control);
+        t.gestures.update("start", [p(10, 10)]);
+        t.gestures.update("move", [p(10, 80)]);
+        control.on = false;
+        t.gestures.update("move", [p(10, 140)]);
+        t.gestures.update("end", []);
+        expect(t.host.scroll).toHaveBeenCalledTimes(1);
+        expect(t.host.pan).not.toHaveBeenCalled();
     });
 });

@@ -227,4 +227,19 @@ describe("touch on the computer screen of a phone", () => {
         expect(screen.mouse).toEqual([]);
         expect(piece?.getInput()).toBeUndefined();
     });
+    it("does not act on a finger that was placed while watching once control arrives: no click, no scroll, no right-click", async () => {
+        const screen = await open(false);
+        touch(screen.canvas, "touchstart", [50, 60]);
+        piece?.$set({ inControl: true });
+        await settle();
+        touch(screen.canvas, "touchmove", [50, 200]);
+        vi.advanceTimersByTime(HOLD_MS + 10);
+        touch(screen.canvas, "touchend");
+        await settle();
+        expect(screen.mouse).toEqual([]);
+        // The next tap is the person's own, with control
+        touch(screen.canvas, "touchstart", [50, 60]);
+        touch(screen.canvas, "touchend");
+        expect(screen.mouse).toEqual(["mousemove", "mousedown", "mouseup"]);
+    });
 });

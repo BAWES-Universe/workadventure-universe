@@ -159,6 +159,11 @@ export function createGestures(host: GestureHost): Gestures {
     let pinchDistance = 0;
     let pinchCenter: Point = { x: 0, y: 0 };
     let dragging = false;
+    // What the person had when the touch began. A finger placed while only watching must never act as a click or scroll once control arrives, and the
+    // other way round: any change ends the touch with nothing sent, and the finger is ignored until it lifts.
+    let controlSeen = host.control();
+    let fingers = 0;
+    let ignoring = false;
 
     function stopHoldTimer() {
         if (holdTimer !== undefined) host.clearTimer(holdTimer);
@@ -191,6 +196,8 @@ export function createGestures(host: GestureHost): Gestures {
         endDrag(last);
         phase = "idle";
         lastTap = undefined;
+        // Fingers still down belong to a touch that began under other rules
+        ignoring = fingers > 0;
     }
 
     function start(touches: Point[]) {
@@ -320,6 +327,17 @@ export function createGestures(host: GestureHost): Gestures {
 
     return {
         update(type, touches) {
+            const control = host.control();
+            if (control !== controlSeen) {
+                controlSeen = control;
+                reset();
+            }
+            if (ignoring) {
+                fingers = touches.length;
+                if (type !== "start" && touches.length === 0) ignoring = false;
+                return;
+            }
+            fingers = touches.length;
             if (type === "start") start(touches);
             else if (type === "move") move(touches);
             else end(type, touches);
