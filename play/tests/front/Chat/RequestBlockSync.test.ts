@@ -25,6 +25,11 @@ function setup() {
     return { state, act, blocks, sync };
 }
 
+const pause = (ms: number) =>
+    new Promise<void>((resolve) => {
+        setTimeout(resolve, ms);
+    });
+
 describe("startRequestBlockSync", () => {
     it("tells Orbit of a block and of lifting it", async () => {
         const { act, blocks } = setup();
@@ -120,5 +125,43 @@ describe("startRequestBlockSync", () => {
             ["@omar:chat", "block_requests"],
             ["@old:chat", "unblock_requests"],
         ]);
+    });
+
+    it("sends many saved chat blocks one at a time, stops at the limit, and lets a new choice go first", async () => {
+        vi.useFakeTimers();
+        const { act, blocks, sync } = setup();
+        let left = 3;
+        act.mockImplementation(() =>
+            left-- > 0
+                ? Promise.resolve({ relationship: "none", error: "" })
+                : Promise.reject(new Error("rate_limited"))
+        );
+        sync.watchChatBlocks(writable(["@a:c", "@b:c", "@c:c", "@d:c", "@e:c"]));
+        await vi.advanceTimersByTimeAsync(0);
+        expect(act.mock.calls.map(([who]) => who)).toEqual(["@a:c", "@b:c", "@c:c", "@d:c"]);
+        blocks.blackList("omar");
+        left = 10;
+        await vi.advanceTimersByTimeAsync(5_000);
+        expect(act.mock.calls.slice(4).map(([who]) => who)).toEqual(["omar", "@d:c", "@e:c"]);
+        vi.useRealTimers();
+    });
+
+    it("the last choice wins when someone is unblocked in chat and then blocked from their card", async () => {
+        const { act, blocks, sync } = setup();
+        const kept = new Set<string>();
+        // The chat one takes longer to arrive
+        act.mockImplementation(async (who: string, action: string) => {
+            await pause(who.startsWith("@") ? 10 : 0);
+            if (action === "block_requests") kept.add("omar");
+            else kept.delete("omar");
+            return { relationship: "none", error: "" };
+        });
+        const ignored = writable(["@omar:chat"]);
+        sync.watchChatBlocks(ignored);
+        await pause(30);
+        ignored.set([]);
+        blocks.blackList("omar");
+        await pause(60);
+        expect([...kept]).toEqual(["omar"]);
     });
 });
