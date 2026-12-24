@@ -1,3 +1,4 @@
+import { pipeline } from "stream";
 import { Metadata } from "@grpc/grpc-js";
 import type { Application, Request, Response } from "express";
 import type { RoomDescription, RoomsList } from "@workadventure/messages";
@@ -14,6 +15,17 @@ import { MATRIX_API_URI, MATRIX_DOMAIN } from "../enums/EnvironmentVariable";
 import { BaseHttpController } from "./BaseHttpController";
 
 const debug = Debug("pusher:requests");
+
+/** Who a chat account request is about, as Orbit knows them. */
+const chatPersonSchema = z.object({
+    subject: z.string().min(1),
+    email: z.string().nullish(),
+    chatId: z.string().nullish(),
+    createdBefore: z.number().optional(),
+});
+
+const chatAccounts = (domain: string) =>
+    new ChatAccounts((method, path, data, token) => matrixProvider.call(method, path, data, token), domain);
 
 /** A room URL's path, the part that names the room whatever host it was reached on. */
 function roomPath(roomId: string): string {
@@ -412,8 +424,9 @@ export class AdminController extends BaseHttpController {
      * @openapi
      * /chat-account:
      *   post:
-     *     description: The chat side of deleting an account. "lock" and "unlock" answer "done". "keep" and "erase" take a
-     *       while and answer "working" until asked again after they finish.
+     *     description: The chat side of "Download my data" and of deleting an account. "lock" and "unlock" answer "done".
+     *       "keep" and "erase" take a while and answer "working" until asked again after they finish. "messages" (paged by
+     *       "cursor") and "files" answer what the person sent; POST /chat-account/file {id} answers one file's bytes.
      *     tags:
      *      - Admin endpoint
      *     parameters:
@@ -433,47 +446,71 @@ export class AdminController extends BaseHttpController {
             const body = validatePostQuery(
                 req,
                 res,
-                z.object({
-                    action: z.enum(["lock", "unlock", "keep", "erase"]),
-                    subject: z.string().min(1),
-                    email: z.string().nullish(),
-                    chatId: z.string().nullish(),
-                    createdBefore: z.number().optional(),
+                chatPersonSchema.extend({
+                    action: z.enum(["lock", "unlock", "keep", "erase", "messages", "files"]),
+                    cursor: z.object({ room: z.string(), from: z.string().optional() }).optional(),
                 })
             );
             if (body === undefined) {
                 return;
             }
             res.setHeader("Cache-Control", "no-store");
+            const { action, cursor, ...person } = body;
             // No chat server, no chat account
             if (!MATRIX_API_URI) {
-                res.json({ state: "done" });
+                res.json({ state: "done", chats: [], files: [] });
                 return;
             }
-            const { action, ...person } = body;
             try {
                 if (!MATRIX_DOMAIN) {
                     throw new Error("MATRIX_DOMAIN is not set");
                 }
-                const accounts = new ChatAccounts(
-                    (method, path, data, token) => matrixProvider.call(method, path, data, token),
-                    MATRIX_DOMAIN
-                );
+                const accounts = chatAccounts(MATRIX_DOMAIN);
                 if (action === "lock" || action === "unlock") {
                     await accounts.lock(person, action === "lock");
                     res.json({ state: "done" });
-                    return;
+                } else if (action === "messages") {
+                    res.json({ state: "done", ...(await accounts.messages(person, cursor)) });
+                } else if (action === "files") {
+                    res.json({ state: "done", files: await accounts.files(person) });
+                } else {
+                    const state = this.chatAccountJobs.ask(JSON.stringify([action, person.subject]), () =>
+                        accounts.remove(person, action === "erase")
+                    );
+                    res.json({ state });
                 }
-                const state = this.chatAccountJobs.ask(JSON.stringify([action, person.subject]), () =>
-                    accounts.remove(person, action === "erase")
-                );
-                res.json({ state });
             } catch (error) {
-                const message = error instanceof Error ? error.message : "Unknown failure";
-                console.error(`A chat account could not be ${action}ed:`, message);
-                res.status(error instanceof NotTheirChatAccount ? 409 : 502).json({ error: message });
+                this.chatAccountFailed(res, action, error);
             }
         });
+
+        this.app.post("/chat-account/file", [adminToken], async (req: Request, res: Response) => {
+            const body = validatePostQuery(req, res, chatPersonSchema.extend({ id: z.string().min(1) }));
+            if (body === undefined) {
+                return;
+            }
+            const { id, ...person } = body;
+            try {
+                if (!MATRIX_API_URI || !MATRIX_DOMAIN || !(await chatAccounts(MATRIX_DOMAIN).uploaded(person, id))) {
+                    res.status(404).json({ error: "Not a file of theirs" });
+                    return;
+                }
+                const file = await matrixProvider.downloadFile(MATRIX_DOMAIN, id);
+                res.setHeader("Cache-Control", "no-store");
+                res.setHeader("Content-Type", "application/octet-stream");
+                pipeline(file, res, (error) => {
+                    if (error) console.warn("A chat file stopped part way:", error.message);
+                });
+            } catch (error) {
+                this.chatAccountFailed(res, "file", error);
+            }
+        });
+    }
+
+    private chatAccountFailed(res: Response, action: string, error: unknown): void {
+        const message = error instanceof Error ? error.message : "Unknown failure";
+        console.error(`A chat account request (${action}) failed:`, message);
+        res.status(error instanceof NotTheirChatAccount ? 409 : 502).json({ error: message });
     }
 
     /**

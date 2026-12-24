@@ -37,14 +37,47 @@ interface Account {
 interface Room {
     id: string;
     localMembers: number;
+    name: string;
+    encrypted: boolean;
 }
 
 interface ChatEvent {
     event_id: string;
     type: string;
-    content: { membership?: string; displayname?: string; avatar_url?: string };
+    content: {
+        membership?: string;
+        displayname?: string;
+        avatar_url?: string;
+        body?: unknown;
+        "m.relates_to"?: { key?: unknown };
+    };
     unsigned?: { redacted_because?: unknown };
 }
+
+/** Where a page of what they sent stops, and the next begins. */
+export interface MessageCursor {
+    room: string;
+    from?: string;
+}
+
+export interface SentMessage {
+    at: string;
+    /** "message", "reaction", "sticker", or "encrypted" (which cannot be read). */
+    kind: string;
+    text?: string;
+}
+
+export interface SentFile {
+    id: string;
+    name: string;
+    size: number;
+}
+
+/** About this many messages in one page. */
+const MESSAGES_PER_PAGE = 1000;
+/** Rooms looked through for one page at most, so one request never walks the whole server. */
+const ROOMS_PER_PAGE = 200;
+const SENT_TYPES = ["m.room.message", "m.sticker", "m.reaction", "m.room.encrypted"];
 
 /** The account recorded for them cannot be shown to be theirs, so nothing of it is touched. */
 export class NotTheirChatAccount extends Error {
@@ -64,6 +97,21 @@ const record = (value: unknown): Record<string, unknown> =>
 const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
 const sameEmail = (a: unknown, b: string | null | undefined): boolean =>
     typeof a === "string" && !!b && a.toLowerCase() === b.toLowerCase();
+
+function sentMessage(event: {
+    type: string;
+    origin_server_ts?: number;
+    content: { body?: unknown; "m.relates_to"?: { key?: unknown } };
+}): SentMessage {
+    const at = new Date(event.origin_server_ts ?? 0).toISOString();
+    if (event.type === "m.room.encrypted") return { at, kind: "encrypted" };
+    if (event.type === "m.reaction") {
+        const key = event.content["m.relates_to"]?.key;
+        return { at, kind: "reaction", text: typeof key === "string" ? key : "" };
+    }
+    const text = typeof event.content.body === "string" ? event.content.body : "";
+    return { at, kind: event.type === "m.sticker" ? "sticker" : "message", text };
+}
 
 export class ChatAccounts {
     private transaction = 0;
@@ -85,6 +133,83 @@ export class ChatAccounts {
             if (!account.deactivated) await this.close(account.name, erase);
             await this.unlink(account);
         }
+    }
+
+    /** What they sent, room by room, for "Download my data". Only what they wrote themselves. */
+    async messages(
+        person: ChatPerson,
+        cursor?: MessageCursor
+    ): Promise<{ chats: { name: string; messages: SentMessage[] }[]; next?: MessageCursor }> {
+        const senders = (await this.accountsOf(person)).map((account) => account.name);
+        const chats: { name: string; messages: SentMessage[] }[] = [];
+        if (senders.length === 0) return { chats };
+        const filter = encode(JSON.stringify({ senders, types: SENT_TYPES }));
+        const rooms = (await this.rooms()).sort((a, b) => (a.id < b.id ? -1 : 1));
+        let count = 0;
+        let looked = 0;
+        for (const room of rooms) {
+            if (cursor && room.id < cursor.room) continue;
+            if (looked++ >= ROOMS_PER_PAGE) return { chats, next: { room: room.id } };
+            let from = room.id === cursor?.room ? cursor.from : undefined;
+            const messages: SentMessage[] = [];
+            const close = () => {
+                if (messages.length > 0) chats.push({ name: room.name, messages });
+            };
+            for (;;) {
+                if (count >= MESSAGES_PER_PAGE) {
+                    close();
+                    return { chats, next: { room: room.id, ...(from ? { from } : {}) } };
+                }
+                const page = await this.expect(
+                    "get",
+                    `_synapse/admin/v1/rooms/${encode(room.id)}/messages?dir=f&limit=100&filter=${filter}` +
+                        (from ? `&from=${encode(from)}` : "")
+                );
+                const chunk = list(page.chunk) as (ChatEvent & { origin_server_ts?: number })[];
+                for (const event of chunk) {
+                    if (event.unsigned?.redacted_because) continue;
+                    messages.push(sentMessage(event));
+                    count += 1;
+                }
+                if (chunk.length === 0 || typeof page.end !== "string" || page.end === from) break;
+                from = page.end;
+            }
+            close();
+        }
+        return { chats };
+    }
+
+    /** The files they uploaded to chats. */
+    async files(person: ChatPerson): Promise<SentFile[]> {
+        const files: SentFile[] = [];
+        for (const account of await this.accountsOf(person)) {
+            let from: unknown = 0;
+            while (from !== undefined) {
+                const page: Record<string, unknown> = await this.expect(
+                    "get",
+                    `_synapse/admin/v1/users/${encode(account.name)}/media?limit=1000&from=${Number(from)}`
+                );
+                for (const media of list(page.media).map(record)) {
+                    files.push({
+                        id: String(media.media_id),
+                        name: typeof media.upload_name === "string" ? media.upload_name : "",
+                        size: Number(media.media_length) || 0,
+                    });
+                }
+                from = page.next_token;
+            }
+        }
+        return files;
+    }
+
+    /** Whether this file is one they uploaded: the only kind handed out. */
+    async uploaded(person: ChatPerson, fileId: string): Promise<boolean> {
+        const accounts = await this.accountsOf(person);
+        const answer = await this.call("get", `_synapse/admin/v1/media/${encode(this.domain)}/${encode(fileId)}`);
+        if (answer.status === 404) return false;
+        if (answer.status !== 200) throw new Error(`Looking up a file answered ${answer.status}`);
+        const owner = record(record(answer.data).media_info).user_id;
+        return accounts.some((account) => account.name === owner);
     }
 
     /** Only accounts the chat server itself ties to this sign-in or address. */
@@ -192,7 +317,12 @@ export class ChatAccounts {
                 `_synapse/admin/v1/rooms?limit=${PAGE}&from=${Number(from)}`
             );
             for (const room of list(page.rooms).map(record)) {
-                rooms.push({ id: String(room.room_id), localMembers: Number(room.joined_local_members) });
+                rooms.push({
+                    id: String(room.room_id),
+                    localMembers: Number(room.joined_local_members),
+                    name: typeof room.name === "string" ? room.name : "",
+                    encrypted: typeof room.encryption === "string",
+                });
             }
             from = page.next_batch;
         }

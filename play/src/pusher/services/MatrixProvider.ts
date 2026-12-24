@@ -119,6 +119,17 @@ class MatrixProvider {
         return { status: response.status, data: response.data };
     }
 
+    /** A file's bytes as they arrive, as the chat server's admin. */
+    async downloadFile(serverName: string, mediaId: string): Promise<NodeJS.ReadableStream> {
+        const response = await (
+            await this.getAxios()
+        ).get<NodeJS.ReadableStream>(
+            `_matrix/client/v1/media/download/${encodeURIComponent(serverName)}/${encodeURIComponent(mediaId)}`,
+            { responseType: "stream", timeout: 120_000 }
+        );
+        return response.data;
+    }
+
     getMatrixIdFromEmail(email: string): string {
         return "@" + this.getBareMatrixIdFromEmail(email) + ":" + MATRIX_DOMAIN;
     }

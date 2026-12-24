@@ -35,6 +35,7 @@ function chatServer(users: Record<string, Record<string, unknown>>) {
                 rooms: Object.entries(rooms).map(([id, room]) => ({
                     room_id: id,
                     joined_local_members: room.members.length,
+                    name: `name of ${id}`,
                 })),
             });
         }
@@ -45,7 +46,13 @@ function chatServer(users: Record<string, Record<string, unknown>>) {
             const invited = calls.some((c) => c.path.includes("/invite"));
             return room.openToAll || invited ? ok({}) : no(403);
         }
-        if (url.endsWith("/media")) return ok({ deleted_media: [], media: [] });
+        if ((match = url.match(/admin\/v1\/media\/chat\/(.+)$/))) {
+            const owner = match[1] === "mine" ? "@sam:chat" : match[1] === "theirs" ? "@kim:chat" : undefined;
+            return owner ? ok({ media_info: { user_id: owner } }) : no(404);
+        }
+        if (url.endsWith("/media")) {
+            return ok({ deleted_media: [], media: [{ media_id: "mine", upload_name: "cat.png", media_length: 3 }] });
+        }
         if (url.includes("/profile/")) return ok({});
         return ok({});
     };
@@ -124,6 +131,48 @@ describe("the chat side of deleting an account", () => {
         expect(did("rooms/!left:chat/leave")).toHaveLength(1);
         // The other person's token is given up straight away
         expect(did("logout").map((c) => c.token)).toContain("token of @kim:chat");
+    });
+});
+
+describe("the chat part of Download my data", () => {
+    it("gives only what they sent, room by room, without removed messages", async () => {
+        const { chat, rooms, calls } = chatServer({ "@sam:chat": me() });
+        rooms["!a:chat"] = {
+            members: ["@kim:chat"],
+            events: [
+                { event_id: "1", type: "m.room.message", origin_server_ts: 0, content: { body: "hello" } },
+                { event_id: "2", type: "m.room.message", content: {}, unsigned: { redacted_because: {} } },
+                { event_id: "3", type: "m.reaction", content: { "m.relates_to": { key: "+1" } } },
+                { event_id: "4", type: "m.room.encrypted", content: {} },
+            ],
+        };
+        const page = await chat.messages(person);
+        expect(page.next).toBeUndefined();
+        expect(page.chats).toHaveLength(1);
+        expect(page.chats[0].name).toBe("name of !a:chat");
+        expect(page.chats[0].messages.map((m) => [m.kind, m.text])).toEqual([
+            ["message", "hello"],
+            ["reaction", "+1"],
+            ["encrypted", undefined],
+        ]);
+        const asked = calls.find((c) => c.path.includes("/messages"))?.path ?? "";
+        expect(decodeURIComponent(asked)).toContain('"senders":["@sam:chat"]');
+    });
+
+    it("stops after so many rooms and says where to go on", async () => {
+        const { chat, rooms } = chatServer({ "@sam:chat": me() });
+        for (let i = 0; i < 201; i++) rooms[`!${1000 + i}:chat`] = { members: [], events: [] };
+        const first = await chat.messages(person);
+        expect(first.next).toEqual({ room: "!1200:chat" });
+        expect((await chat.messages(person, first.next)).next).toBeUndefined();
+    });
+
+    it("hands out only files they uploaded", async () => {
+        const { chat } = chatServer({ "@sam:chat": me() });
+        expect(await chat.files(person)).toEqual([{ id: "mine", name: "cat.png", size: 3 }]);
+        expect(await chat.uploaded(person, "mine")).toBe(true);
+        expect(await chat.uploaded(person, "theirs")).toBe(false);
+        expect(await chat.uploaded(person, "gone")).toBe(false);
     });
 });
 
