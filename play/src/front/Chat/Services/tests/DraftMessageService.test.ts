@@ -65,4 +65,10 @@ describe("adding a late reply to a saved draft", () => {
         await service.addReplyIfSavedBy("!a-0", "old", "$one");
         expect(stored.size).toBe(0);
     });
+
+    it("writes a draft worked out from the saved one", async () => {
+        stored.set("!a-0", draft("old", "$one"));
+        await service.updateDraft("!a-0", (saved) => ({ ...draft("new"), message: saved?.message ?? "" }));
+        expect(stored.get("!a-0")).toEqual(draft("new"));
+    });
 });

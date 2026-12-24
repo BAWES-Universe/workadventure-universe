@@ -18,6 +18,10 @@ vi.mock("../../../Services/DraftMessageService", () => ({
     draftMessageService: {
         loadDraft: (id: string) => Promise.resolve(drafts.get(id)),
         saveDraft: (draft: { id: string }) => void drafts.set(draft.id, draft),
+        updateDraft: (id: string, next: (saved: unknown) => Record<string, unknown>) => {
+            drafts.set(id, next(drafts.get(id)));
+            return Promise.resolve();
+        },
         deleteDraftIfMessage: () => Promise.resolve(),
         addReplyIfSavedBy: (id: string, savedBy: string, replyingToMessageId: string) => {
             const draft = drafts.get(id);
@@ -540,6 +544,76 @@ describe("a reply picked in one chat, when another chat is opened", () => {
 
         expect(replyShown(other.target)).toBeUndefined();
         expect(get(selectedChatMessageToReply)).toBeNull();
+    });
+
+    /** A box of a chat with a saved draft, whose read the test answers when it likes. */
+    async function openUnread() {
+        const saved = { id: "!a-0", message: "saved words", replyingToMessageId: "$one" };
+        drafts.set("!a-0", saved);
+        const reading = held<typeof saved>();
+        const read = vi.spyOn(draftMessageService, "loadDraft").mockReturnValueOnce(reading.promise as never);
+        const room = chatA();
+        const first = await openBox(room);
+        const answer = async () => {
+            reading.resolve(saved);
+            await settle();
+            read.mockRestore();
+        };
+        return { room, first, saved, answer };
+    }
+
+    it("keeps the saved draft when the chat is left before it was read, and left again", async () => {
+        const { room, first, saved, answer } = await openUnread();
+
+        closeBox(first.box);
+        const again = await openBox(room);
+        await answer();
+
+        expect(replyShown(again.target)).toContain("words of $one");
+        closeBox(again.box);
+        expect(drafts.get("!a-0")).toMatchObject({ message: saved.message, replyingToMessageId: "$one" });
+    });
+
+    it("keeps the saved reply under words typed before the draft was read", async () => {
+        const { first, answer } = await openUnread();
+        const field = first.target.querySelector<HTMLElement>('[data-testid="messageInput"]')!;
+        field.innerHTML = "typed at once";
+        field.dispatchEvent(new Event("input"));
+        await settle();
+
+        closeBox(first.box);
+        await answer();
+
+        expect(drafts.get("!a-0")).toMatchObject({ message: "typed at once", replyingToMessageId: "$one" });
+    });
+
+    it("keeps the saved words under a reply picked before the draft was read", async () => {
+        const { first, saved, answer } = await openUnread();
+        selectedChatMessageToReply.set(message("$two"));
+        await settle();
+
+        closeBox(first.box);
+        await answer();
+
+        expect(drafts.get("!a-0")).toMatchObject({ message: saved.message, replyingToMessageId: "$two" });
+    });
+
+    it("keeps the nearby chat's saved draft when it is left before the box got ready", async () => {
+        composerDraftStore.save("proximity", {
+            message: "saved words",
+            replyingToMessageId: "$near",
+            spaceGeneration: 1,
+        });
+        const target = document.body.appendChild(document.createElement("div"));
+        const box = new MessageInputBar({ target, props: { room: nearbyChat(message("$near")) } });
+
+        box.$destroy();
+        await settle();
+
+        expect(composerDraftStore.load("proximity", 1)).toMatchObject({
+            message: "saved words",
+            replyingToMessageId: "$near",
+        });
     });
 
     /** Files sent from a box that the layout then slides away from, the upload failing before or after it is gone. */

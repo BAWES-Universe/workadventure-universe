@@ -246,6 +246,9 @@
     }
 
     let replyMessageId: string | null = null;
+    // Until the saved draft is read, this box does not hold what is saved
+    let draftRead = false;
+    let sentFromHere = false;
     // What had been sent when a draft's reply was taken up to be looked for
     let heldAtSends: number | undefined;
     const replyCounts = () => ({ touches: touches.get(draftRoomId), sends: sends.get(draftRoomId), picks });
@@ -755,6 +758,7 @@
      * something is sent. Returns its id, for a send that may turn out not to go.
      */
     function startSend(): string | undefined {
+        sentFromHere = true;
         // The other box of this chat may have sent without it already
         const stillHeld = sends.get(draftRoomId) === heldAtSends;
         countUp(sends, draftRoomId);
@@ -848,6 +852,7 @@
             : hasSpaceDrafts
             ? composerDraftStore.load(draftRoomId, spaceGenerationOf(room))
             : await draftMessageService.loadDraft(draftId);
+        draftRead = true;
         if (draft) {
             // A draft saved as a lone <br> counts as empty: the hint shows again.
             // A key is never kept as a draft: one saved by an earlier version is written over at once, not when the chat closes
@@ -861,7 +866,8 @@
             if (draft.replyingToMessageId && !destroyed && !replyIsOver) await restoreReply(draft.replyingToMessageId);
         }
         // The screen of a Brick's chat being made, shown again: what was typed and not sent when it was left comes back
-        if (room instanceof PendingBrickChatRoom) {
+        // Not into a box already gone: what was kept stays for the screen shown next
+        if (room instanceof PendingBrickChatRoom && !destroyed) {
             const kept = room.takeLeftTyped();
             // Not worked out from the message as it was before the wait
             // eslint-disable-next-line require-atomic-updates
@@ -917,7 +923,17 @@
         goesWithFiles =
             !chatHoldsWords() && keptFilesReply?.pick === picks && files.some(({ id }) => keptFilesReply?.ids.has(id));
         const savedReply = stillHeld && !goesWithFiles ? replyMessageId : null;
-        sentSinceSaved.delete(draftRoomId);
+        // Left before the saved draft was read (a quick switch between chats): only what the box does hold is written
+        // over it, and a box that holds nothing writes nothing
+        const unread = !draftRead && !keyHeld;
+        const untouched = unread && isEmptyMessage(draftText) && savedReply === null && !sentFromHere;
+        const replyIsOver = sentSinceSaved.has(draftRoomId);
+        const over = (saved: { message: string; replyingToMessageId?: string | null } | null | undefined) => ({
+            message: unread && isEmptyMessage(draftText) ? saved?.message ?? "" : draftText,
+            replyingToMessageId: savedReply ?? (unread && !replyIsOver ? saved?.replyingToMessageId ?? null : null),
+            savedBy: boxId,
+        });
+        if (!untouched) sentSinceSaved.delete(draftRoomId);
         if (
             room instanceof ProximityChatRoom &&
             mountSessionId !== undefined &&
@@ -925,24 +941,21 @@
         ) {
             // The stay ended while the composer was open: what it still holds belongs to that stay.
             room.keepUnsentDraft(mountSessionId, draftText);
+        } else if (untouched) {
+            // The saved draft stays as it is
         } else if (hasSpaceDrafts) {
             // Stamped with the space the composer is in now: while the thread stayed open, the text was visible
             // under that space's "Now" line.
-            composerDraftStore.save(draftRoomId, {
-                message: draftText,
-                replyingToMessageId: savedReply,
-                spaceGeneration: spaceGenerationOf(room),
-                savedBy: boxId,
-            });
+            const generation = spaceGenerationOf(room);
+            const saved = unread ? composerDraftStore.load(draftRoomId, generation) : undefined;
+            composerDraftStore.save(draftRoomId, { ...over(saved), spaceGeneration: generation });
         } else if (keepsDraft) {
-            draftMessageService.saveDraft({
-                id: draftId,
-                roomId: room.id,
-                userId: localUserStore.getChatId(),
-                message: draftText,
-                replyingToMessageId: savedReply,
-                savedBy: boxId,
-            });
+            const where = { id: draftId, roomId: room.id, userId: localUserStore.getChatId() };
+            if (unread) {
+                draftMessageService
+                    .updateDraft(draftId, (saved) => ({ ...where, ...over(saved) }))
+                    .catch((error) => console.error("Could not save the draft:", error));
+            } else draftMessageService.saveDraft({ ...where, ...over(undefined) });
         }
         hideGifPicker();
         if (emojiPickerOpen) emoteMenuStore.closeEmoteMenu();
