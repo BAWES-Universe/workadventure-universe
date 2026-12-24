@@ -59,6 +59,16 @@ describe("what the bot server writes down", () => {
         expect(String(lines[0][0])).toBe('answer {"a":{"b":{"c":{"d":"[email]"}}}}');
     });
 
+    it("writes out no more of an object on a %s line than console would", () => {
+        const lines: unknown[][] = [];
+        const keep = (...args: unknown[]) => void lines.push(args);
+        const fake = { log: keep, info: keep, warn: keep, error: keep, debug: keep } as unknown as Console;
+        installEmailRedaction(fake);
+        const failed = { who: "sam@example.com", config: { request: { auth: "DEEPSECRET" } } };
+        fake.error("call failed: %s", failed);
+        expect(lines).toEqual([["call failed: { who: '[email]', config: [Object] }"]]);
+    });
+
     it("sends no credential in a Sentry log, and leaves what was logged as it was", async () => {
         const sent: string[] = [];
         Sentry.init({

@@ -47,8 +47,9 @@ export function installEmailRedaction(target: Console = console): void {
     for (const level of LEVELS) {
         const write = target[level].bind(target);
         target[level] = (...args: unknown[]) => {
-            // `%j` and `%o` write an object out deeper than the check above looks, so such a line is made first and then cleaned
-            if (typeof args[0] === "string" && /%[jo]/.test(args[0])) write(withoutEmails(format(...args)));
+            // A line with a format mark is made first and then cleaned: `%s` writes an object out less deeply than the
+            // check above looks (cleaning the object on its own would print what the line leaves out), `%j` and `%o` more
+            if (typeof args[0] === "string" && /%[sdifjoOc]/.test(args[0])) write(withoutEmails(format(...args)));
             else write(...args.map(withoutEmails));
         };
     }
