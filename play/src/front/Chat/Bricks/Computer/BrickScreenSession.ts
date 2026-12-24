@@ -1,4 +1,5 @@
 import type { RfbConnection, RfbConstructor, ScreenSocket } from "./novnc";
+import { createScreenInput, type ScreenInput } from "./BrickScreenInput";
 
 /**
  * One Brick's screen connection, kept apart from the page so it can be tested. It asks for a ticket for what the person may do now
@@ -51,6 +52,11 @@ export interface ScreenSessionDeps {
 export interface ScreenSession {
     /** What the screen should be showing now: nothing (""), watching, or the person at the keyboard. Changing it reconnects. */
     want(mode: ScreenMode | ""): void;
+    /**
+     * What the person's fingers and phone keyboard send to the computer: only while the screen is up and the person has the keyboard.
+     * While they only watch (or while the keyboard is changing hands, or the screen is down) there is nothing, so nothing can be sent.
+     */
+    input(): ScreenInput | undefined;
     destroy(): void;
 }
 
@@ -204,7 +210,14 @@ export function createScreenSession(
         if (!tell({ t: "watch" }) || openedAs === "input") reopen();
     }
 
+    let inputFor: { connection: RfbConnection; input: ScreenInput } | undefined;
     return {
+        input() {
+            const open = connection;
+            if (!open || !connected || current !== "input" || open.viewOnly || wanted !== "input") return undefined;
+            if (inputFor?.connection !== open) inputFor = { connection: open, input: createScreenInput(open, target) };
+            return inputFor.input;
+        },
         want(mode) {
             if (mode === wanted && (connection || retry !== undefined)) return;
             const before = wanted;

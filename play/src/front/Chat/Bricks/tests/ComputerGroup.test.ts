@@ -798,7 +798,10 @@ describe("a Brick's computer on screen (#2000)", () => {
         it("says nothing when the check passed: the person is in control with the plain lines", async () => {
             await openScreen(waitingForYou(null));
             expect(byId("brickScreenBlock")).toBeNull();
-            expect(text()).toContain("You're in control · Recipe Brick is waiting");
+            // On a phone the top turns violet (the mock's words), with Hand back in it
+            expect(byId("brickScreenBanner")?.textContent).toContain("You're in control");
+            expect(byId("brickScreenBanner")?.textContent).toContain("Recipe Brick waits until you hand back");
+            expect(byId("brickScreenHandBackTop")?.textContent).toBe("Hand back");
             expect(byId("brickScreenControlLine")?.textContent).toContain(
                 "You're typing on Recipe Brick's computer. Recipe Brick can get to anything on it."
             );

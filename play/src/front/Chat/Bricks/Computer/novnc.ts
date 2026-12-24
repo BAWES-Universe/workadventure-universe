@@ -9,6 +9,8 @@ export interface RfbConnection {
     resizeSession: boolean;
     focusOnClick: boolean;
     background: string;
+    /** A key of the computer's keyboard. Without `down` it is pressed and let go. Does nothing while the screen is view only. */
+    sendKey(keysym: number, code: string | null, down?: boolean): void;
     addEventListener(type: "connect" | "disconnect" | "securityfailure", listener: (event: Event) => void): void;
     removeEventListener(type: "connect" | "disconnect" | "securityfailure", listener: (event: Event) => void): void;
     disconnect(): void;

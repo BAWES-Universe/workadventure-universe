@@ -241,3 +241,7 @@ export { default as IconBolt } from "~icons/tabler/bolt";
 export { default as IconTargetArrow } from "~icons/tabler/target-arrow";
 export { default as IconCalendarRepeat } from "~icons/tabler/calendar-repeat";
 export { default as IconRadar } from "~icons/tabler/radar";
+export { default as IconKeyboardOff } from "~icons/tabler/keyboard-off";
+export { default as IconRectangle } from "~icons/tabler/rectangle";
+export { default as IconDeviceMobileRotated } from "~icons/tabler/device-mobile-rotated";
+export { default as IconPointer } from "~icons/tabler/pointer";
