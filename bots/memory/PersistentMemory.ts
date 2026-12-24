@@ -781,6 +781,9 @@ export class PersistentMemory extends ConversationMemory {
      */
     setUserUuid(botId: string, playerId: number, userUuid: string, isLogged: boolean): void {
         const key = `${botId}_${playerId}`;
+        // The game gives a number that was one person's to another (a room made again): first let go of what it held
+        const before = this.uuidTracking.get(key);
+        if (before && !samePerson(before.userUuid, userUuid)) this.releaseSlot(botId, playerId);
         this.uuidTracking.set(key, { userUuid, isLogged });
         
         // Check if we have a loaded memory for this userUuid (lazy restoration)
@@ -986,6 +989,20 @@ export class PersistentMemory extends ConversationMemory {
             memory.userUuid = userUuid; // REQUIRED - update to actual UUID
             memory.isGuest = !isLogged;
         }
+    }
+
+    /**
+     * A player number is about to belong to somebody else: what still waits to be saved for the one before goes out now,
+     * under their own id, and nothing of theirs stays on the number. Called before the number is given away.
+     */
+    private releaseSlot(botId: string, playerId: number): void {
+        const key = `${botId}_${playerId}`;
+        // It reads whose save this is before its first wait, so the next person cannot be taken for them
+        if (this.pendingSaves.has(key)) void this.flushDebouncedSave(botId, playerId);
+        const timer = this.debounceTimers.get(key);
+        if (timer) clearTimeout(timer);
+        this.debounceTimers.delete(key);
+        this.clearMemory(botId, playerId);
     }
 
     /**
@@ -1569,6 +1586,8 @@ export class PersistentMemory extends ConversationMemory {
      * The snapshot is keyed by UUID (matching loadMemories and setUserUuid).
      */
     syncSnapshot(botId: string, playerId: number, memory: BotPlayerMemory): void {
+        // Held across a wait while the number went to somebody else: it must not be filed under them
+        if (this.getMemory(botId, playerId) !== memory) return;
         const key = `${botId}_${playerId}`;
         const uuidInfo = this.uuidTracking.get(key);
         if (uuidInfo) {

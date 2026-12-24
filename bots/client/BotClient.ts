@@ -30,6 +30,7 @@ import {
 import type { PositionInterface, ViewportInterface } from '../../play/src/front/Connection/ConnexionModels';
 import { BotState } from './BotState';
 import type { BaseBehavior } from '../behaviors/BaseBehavior';
+import { ConversationMemory } from '../memory/ConversationMemory';
 import { BotPathfindingManager } from '../utils/BotPathfindingManager';
 import { PathSmoother } from '../utils/PathSmoother';
 import { movementLogger } from '../utils/MovementLogger';
@@ -380,6 +381,7 @@ export class BotClient {
                 if (this.connected) {
                     this.onDisconnect?.();
                 }
+                this.leaveMemory();
                 this.connected = false;
                 this.stopVoice();
                 this.resetJoin();
@@ -402,6 +404,7 @@ export class BotClient {
      * Disconnect from server
      */
     disconnect(): void {
+        this.leaveMemory();
         this.stopVoice();
         // Gone from every space: who is in them is no longer known
         this.audience.reset();
@@ -428,6 +431,14 @@ export class BotClient {
         this.connected = false;
     }
     
+    /**
+     * Player numbers mean nothing outside the connection that gave them: a reply still being made when it ends is kept
+     * nowhere, so it cannot be filed under whoever holds the number next.
+     */
+    private leaveMemory(): void {
+        this.behavior?.setConversationMemory?.(new ConversationMemory());
+    }
+
     /**
      * Check if a player ID is another bot (instance method for convenience)
      */
