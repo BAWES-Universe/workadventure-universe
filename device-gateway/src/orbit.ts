@@ -18,7 +18,7 @@ export type OrbitAnswer =
     /** Anything else: limits, trouble, a wrong setting. Nothing is forgotten. */
     | { kind: "busy"; retryIn: number };
 
-export type Route = "challenge" | "start" | "state" | "confirm" | "signin" | "device";
+export type Route = "challenge" | "start" | "state" | "confirm" | "signin" | "device" | "turn" | "turn-live";
 
 /** Seconds a device waits after trouble, and after too many tries (Orbit counts them in windows of ten minutes). */
 export const RETRY_SECONDS = 15;

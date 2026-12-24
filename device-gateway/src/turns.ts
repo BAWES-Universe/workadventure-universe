@@ -1,0 +1,447 @@
+// Spoken turns (device link contract v2.2, parts 6, 8 and 9). The gateway holds one recording per device in memory,
+// checks it is whole, hands it to the bot server with Orbit's one-time ticket, and tells the board how the turn goes.
+//
+//   turn ─▶ turn_go ─▶ binary frames ─▶ turn_end ─▶ turn_state… ─▶ answer ─▶ sound, frames, sound_end ─▶ turn_done
+//
+// Before anything about a turn is sent, Orbit is asked whether it is still live: a seat taken off, a Brick handed over
+// or a link ended means nothing more reaches the board. Nothing here is written down or logged; a recording is dropped
+// when its turn ends or a minute after its board has gone.
+import { createHash } from "node:crypto";
+import type { BotServer, BotView } from "./botServer.ts";
+import type { Counts } from "./log.ts";
+import { cleanText, type DeviceMessage, MAX_FRAME_BYTES } from "./messages.ts";
+import type { Orbit } from "./orbit.ts";
+
+export interface TurnTimings {
+    /** How long a turn waits for its board to come back. */
+    keptMs: number;
+    /** The longest a turn is held at all. */
+    lifeMs: number;
+    /** A ticket older than this is asked for again before it is used (Orbit's lasts 60 seconds). */
+    ticketFreshMs: number;
+    /** Between tries at a server that did not answer. */
+    retryMs: number;
+}
+
+export const DEFAULT_TURN_TIMINGS: TurnTimings = {
+    keptMs: 60_000,
+    lifeMs: 15 * 60_000,
+    ticketFreshMs: 45_000,
+    retryMs: 2000,
+};
+
+export interface TurnLimits {
+    /** Every recording held at once, by the size each said it would be. */
+    maxHeldBytes: number;
+    /** New turns in ten minutes, for one device and for one address. */
+    perDevice: number;
+    perAddress: number;
+}
+
+export const DEFAULT_TURN_LIMITS: TurnLimits = { maxHeldBytes: 64 * 1024 * 1024, perDevice: 30, perAddress: 120 };
+
+const WINDOW_MS = 10 * 60_000;
+/** Tries at a server before the turn is given up. */
+const TRIES = 3;
+/** Orbit takes a recording a little over its longest, as the length is only measured later. */
+const SLACK_SECONDS = 5;
+const CAPTION_MAX = 200;
+const REASONS = new Set(["too-long", "limit", "busy", "no-hearing", "no-brick", "unknown", "failed"]);
+const MADE = new Set(["page", "picture", "file", "brick"]);
+
+/** As the bot server counts it: 64 kbit/s, far above what the board records at, and the file's own headers. */
+export const maxBytesFor = (seconds: number): number => seconds * 8000 + 16 * 1024;
+
+/** The connection a turn talks through. */
+export interface DevicePort {
+    readonly address: string | null;
+    publicKey(): string;
+    open(): boolean;
+    send(message: Record<string, unknown>): void;
+    /** False when it did not go. */
+    sendSound(chunk: Buffer): Promise<boolean>;
+    /** The device's token at Orbit, while it is linked. */
+    token(): string | undefined;
+    /** Orbit did not take the token: have the device sign in again. */
+    tokenRefused(): void;
+}
+
+type Start = Extract<DeviceMessage, { t: "turn" }>;
+
+interface Turn {
+    readonly publicKey: string;
+    readonly name: string;
+    readonly seat: string;
+    readonly sha256: string;
+    readonly seconds: number;
+    readonly bytes: number;
+    chunks: Buffer[];
+    held: number;
+    state: "receiving" | "sent" | "answered" | "over";
+    ticket: string;
+    ticketAt: number;
+    port?: DevicePort;
+    /** Goes up to end the look that is running. */
+    look: number;
+    /** What the board was last told. */
+    told?: string;
+    resubmitted: boolean;
+    life: NodeJS.Timeout;
+    kept?: NodeJS.Timeout;
+}
+
+/** What Orbit says to an ask for a ticket. */
+type Ticket = { ticket: string; longestSeconds: number } | { reason: string };
+
+export class Turns {
+    private readonly byDevice = new Map<string, Turn>();
+    private readonly starts = new Map<string, { since: number; count: number }>();
+    private heldBytes = 0;
+    private closed = false;
+
+    constructor(
+        private readonly orbit: Orbit,
+        private readonly bot: BotServer | null,
+        private readonly counts: Counts,
+        private readonly timings: TurnTimings = DEFAULT_TURN_TIMINGS,
+        private readonly limits: TurnLimits = DEFAULT_TURN_LIMITS
+    ) {}
+
+    close(): void {
+        this.closed = true;
+        for (const turn of [...this.byDevice.values()]) this.forget(turn);
+        this.starts.clear();
+    }
+
+    /** `turn`: a new one, or one whose sound stopped half way. */
+    async start(port: DevicePort, message: Start): Promise<void> {
+        const name = message.turn;
+        const earlier = this.byDevice.get(port.publicKey());
+        if (earlier?.name === name) {
+            if (earlier.sha256 !== message.sha256 || earlier.seat !== message.seat || earlier.bytes !== message.bytes)
+                return this.no(port, name, "failed");
+            this.attach(earlier, port);
+            return port.send({ t: "turn_go", turn: name, have: earlier.held });
+        }
+        if (!this.bot) return this.no(port, name, "failed");
+        // One turn at a time: a new one ends the one before
+        if (earlier) this.end(earlier);
+        if (!this.mayStart(port) || this.heldBytes + message.bytes > this.limits.maxHeldBytes)
+            return this.no(port, name, "busy");
+
+        const asked = await this.ticket(port, message);
+        if (!port.open()) return;
+        if ("reason" in asked) return this.no(port, name, asked.reason);
+        if (message.bytes > maxBytesFor(Math.min(message.seconds, asked.longestSeconds + SLACK_SECONDS)))
+            return this.no(port, name, "too-long");
+        // Asked again while Orbit was answering
+        if (this.byDevice.has(port.publicKey()) || this.heldBytes + message.bytes > this.limits.maxHeldBytes)
+            return this.no(port, name, "busy");
+
+        const turn: Turn = {
+            publicKey: port.publicKey(),
+            name,
+            seat: message.seat,
+            sha256: message.sha256,
+            seconds: message.seconds,
+            bytes: message.bytes,
+            chunks: [],
+            held: 0,
+            state: "receiving",
+            ticket: asked.ticket,
+            ticketAt: Date.now(),
+            port,
+            look: 0,
+            resubmitted: false,
+            life: setTimeout(() => this.end(turn), this.timings.lifeMs),
+        };
+        turn.life.unref?.();
+        this.byDevice.set(turn.publicKey, turn);
+        this.heldBytes += turn.bytes;
+        this.counts.add("turn_started");
+        port.send({ t: "turn_go", turn: name, have: 0 });
+    }
+
+    /** A binary frame. False when no sound is expected. */
+    sound(port: DevicePort, chunk: Buffer): boolean {
+        const turn = this.byDevice.get(port.publicKey());
+        // Frames still on their way when the turn was turned down are let fall
+        if (!turn) return this.starts.has(port.publicKey());
+        if (turn.port !== port || turn.state !== "receiving") return false;
+        if (turn.held + chunk.byteLength > turn.bytes) {
+            this.no(port, turn.name, "failed");
+            this.end(turn);
+            return true;
+        }
+        turn.chunks.push(chunk);
+        turn.held += chunk.byteLength;
+        return true;
+    }
+
+    /** `turn_end`: the sound is checked whole, then handed over. */
+    async finish(port: DevicePort, name: string): Promise<void> {
+        const turn = this.find(port, name);
+        if (!turn) return this.no(port, name, "unknown");
+        this.attach(turn, port);
+        // Sent again, after the answer to it was lost
+        if (turn.state !== "receiving") return this.follow(turn);
+        const sound = Buffer.concat(turn.chunks);
+        if (sound.byteLength !== turn.bytes || createHash("sha256").update(sound).digest("hex") !== turn.sha256) {
+            this.no(port, name, "failed");
+            return this.end(turn);
+        }
+        turn.chunks = [sound];
+        const reason = await this.handOver(turn, port);
+        if (this.byDevice.get(turn.publicKey) !== turn) {
+            // Stopped while the sound was on its way: the bot server makes nothing for the board
+            if (!reason) void this.bot?.tell(turn.ticket, "stop");
+            return;
+        }
+        // Says only that the sound could not be taken, nothing of the Brick
+        if (reason) {
+            this.no(port, name, reason);
+            return this.end(turn);
+        }
+        turn.state = "sent";
+        this.counts.add("turn_sent");
+        this.follow(turn);
+    }
+
+    /** `turn_ask`, after a drop: how it stands, and the answer again when there is one. */
+    ask(port: DevicePort, name: string): void {
+        const turn = this.find(port, name);
+        if (!turn || turn.state === "receiving") return this.no(port, name, "unknown");
+        this.attach(turn, port);
+        this.follow(turn);
+    }
+
+    /** `turn_stop`, the moment it arrives: nothing more of this turn is sent. */
+    halt(port: DevicePort, name: string): void {
+        const turn = this.find(port, name);
+        if (!turn) return;
+        this.counts.add("turn_stopped");
+        this.end(turn);
+    }
+
+    /** `turn_done`: shown and played. */
+    done(port: DevicePort, name: string): void {
+        const turn = this.find(port, name);
+        if (!turn) return;
+        if (turn.state === "answered") void this.bot?.tell(turn.ticket, "done");
+        turn.state = "over";
+        this.forget(turn);
+    }
+
+    /** The connection is gone: nothing more reaches it, and the turn waits a minute for the board. */
+    gone(port: DevicePort): void {
+        const turn = this.byDevice.get(port.publicKey());
+        if (!turn || turn.port !== port) return;
+        turn.port = undefined;
+        turn.look++;
+        clearTimeout(turn.kept);
+        turn.kept = setTimeout(() => this.end(turn), this.timings.keptMs);
+        turn.kept.unref?.();
+    }
+
+    private find(port: DevicePort, name: string): Turn | undefined {
+        const turn = this.byDevice.get(port.publicKey());
+        return turn?.name === name ? turn : undefined;
+    }
+
+    private attach(turn: Turn, port: DevicePort): void {
+        clearTimeout(turn.kept);
+        turn.port = port;
+    }
+
+    /** Ends a turn that is not finished: the bot server makes nothing more for it. */
+    private end(turn: Turn): void {
+        if (this.byDevice.get(turn.publicKey) !== turn) return;
+        if (turn.state === "sent" || turn.state === "answered") void this.bot?.tell(turn.ticket, "stop");
+        turn.state = "over";
+        this.forget(turn);
+    }
+
+    private forget(turn: Turn): void {
+        if (this.byDevice.get(turn.publicKey) !== turn) return;
+        this.byDevice.delete(turn.publicKey);
+        this.heldBytes -= turn.bytes;
+        turn.look++;
+        turn.chunks = [];
+        turn.port = undefined;
+        clearTimeout(turn.life);
+        clearTimeout(turn.kept);
+    }
+
+    private no(port: DevicePort, turn: string, reason: string, resetsAt?: string): void {
+        this.counts.add(reason === "failed" ? "turn_failed" : "turn_refused");
+        port.send({ t: "turn_no", turn, reason, ...(resetsAt ? { resetsAt } : {}) });
+    }
+
+    /** Counts a new turn against its device and its address. */
+    private mayStart(port: DevicePort): boolean {
+        const now = Date.now();
+        if (this.starts.size > 10_000)
+            for (const [key, window] of this.starts) if (now - window.since >= WINDOW_MS) this.starts.delete(key);
+        const counted = (key: string, most: number) => {
+            let window = this.starts.get(key);
+            if (!window || now - window.since >= WINDOW_MS) this.starts.set(key, (window = { since: now, count: 0 }));
+            return ++window.count <= most;
+        };
+        const device = counted(port.publicKey(), this.limits.perDevice);
+        const address = counted(`@${port.address ?? ""}`, this.limits.perAddress);
+        return device && address;
+    }
+
+    private async ticket(
+        port: DevicePort,
+        turn: Pick<Turn, "seat" | "sha256" | "seconds"> & { turn: string }
+    ): Promise<Ticket> {
+        const token = port.token();
+        if (!token) return { reason: "busy" };
+        const answer = await this.orbit.call("turn", {
+            token,
+            seat: turn.seat,
+            turn: turn.turn,
+            contentHash: turn.sha256,
+            seconds: turn.seconds,
+        });
+        if (answer.kind === "refused") port.tokenRefused();
+        if (answer.kind !== "ok") return { reason: "busy" };
+        const { ticket, longestSeconds, reason } = answer.data;
+        if (typeof ticket === "string" && typeof longestSeconds === "number") return { ticket, longestSeconds };
+        return { reason: typeof reason === "string" && REASONS.has(reason) ? reason : "failed" };
+    }
+
+    /** Null when the bot server has the sound, else why not. */
+    private async handOver(turn: Turn, port: DevicePort): Promise<string | null> {
+        for (let attempt = 1; ; attempt++) {
+            if (Date.now() - turn.ticketAt >= this.timings.ticketFreshMs || !turn.ticket) {
+                const fresh = await this.ticket(port, {
+                    seat: turn.seat,
+                    sha256: turn.sha256,
+                    seconds: turn.seconds,
+                    turn: turn.name,
+                });
+                if ("reason" in fresh) return fresh.reason;
+                turn.ticket = fresh.ticket;
+                turn.ticketAt = Date.now();
+            }
+            if (this.byDevice.get(turn.publicKey) !== turn) return "failed";
+            const status = await this.bot!.submit(turn.ticket, turn.chunks[0]!);
+            if (status === 202) return null;
+            if (status === 413) return "too-long";
+            if (status === 429) return "busy";
+            if (attempt >= TRIES) return "failed";
+            // A ticket is good once: any other try needs a new one
+            turn.ticket = "";
+            await this.pause();
+        }
+    }
+
+    private pause(): Promise<void> {
+        return new Promise((resolve) => setTimeout(resolve, this.timings.retryMs).unref?.());
+    }
+
+    /** Whether Orbit still lets this turn be told to the board. Can't ask is no. */
+    private async live(turn: Turn, port: DevicePort): Promise<boolean> {
+        for (let attempt = 1; attempt <= TRIES; attempt++) {
+            const token = port.token();
+            if (!token || !port.open()) return false;
+            const answer = await this.orbit.call("turn-live", { token, turn: turn.name });
+            if (answer.kind === "ok") {
+                if (answer.data.live === true) return true;
+                this.end(turn);
+                return false;
+            }
+            if (answer.kind === "refused") {
+                port.tokenRefused();
+                return false;
+            }
+            await this.pause();
+        }
+        return false;
+    }
+
+    /** Looks at the turn at the bot server and passes on what changes, while the board is there. */
+    private follow(turn: Turn): void {
+        if (!turn.port) return;
+        const look = ++turn.look;
+        turn.told = undefined;
+        void this.watch(turn, look).catch(() => {
+            this.counts.add("failed");
+            this.end(turn);
+        });
+    }
+
+    private async watch(turn: Turn, look: number): Promise<void> {
+        const port = turn.port!;
+        const current = () => !this.closed && turn.look === look && port.open();
+        let after = 0;
+        let trouble = 0;
+        while (current()) {
+            const found = await this.bot!.look(turn.ticket, after);
+            if (!current()) return;
+            if (found.kind !== "ok") {
+                // Restarted, and the sound is still here: hand it over once more. Orbit counts the turn once
+                if (found.kind === "gone" && !turn.resubmitted) {
+                    turn.resubmitted = true;
+                    turn.ticket = "";
+                    const reason = await this.handOver(turn, port);
+                    if (!current()) return;
+                    if (!reason) {
+                        after = 0;
+                        continue;
+                    }
+                } else if (found.kind === "down" && ++trouble < TRIES) {
+                    await this.pause();
+                    continue;
+                }
+                if (await this.live(turn, port)) this.no(port, turn.name, "failed");
+                return this.end(turn);
+            }
+            trouble = 0;
+            const { view } = found;
+            after = view.rev;
+            if (view.state === "done") return this.answer(turn, port, view, current);
+            if (view.state === "failed") {
+                if ((await this.live(turn, port)) && current()) {
+                    const reason = view.reason && REASONS.has(view.reason) ? view.reason : "failed";
+                    const resetsAt = /^\d{4}-\d\d-\d\dT[\d:.]+Z$/.test(view.resetsAt ?? "") ? view.resetsAt : undefined;
+                    this.no(port, turn.name, reason, resetsAt);
+                }
+                return this.end(turn);
+            }
+            const state =
+                view.state === "heard" || view.state === "thinking" || view.state === "working" ? view.state : null;
+            if (state && state !== turn.told && (await this.live(turn, port)) && current()) {
+                turn.told = state;
+                port.send({ t: "turn_state", turn: turn.name, state });
+            }
+        }
+    }
+
+    private async answer(turn: Turn, port: DevicePort, view: BotView, current: () => boolean): Promise<void> {
+        const answer = view.answer ?? {};
+        if (!(await this.live(turn, port)) || !current()) return;
+        turn.state = "answered";
+        this.counts.add("turn_answered");
+        port.send({
+            t: "answer",
+            turn: turn.name,
+            caption: cleanText(answer.caption, CAPTION_MAX),
+            more: answer.more === true,
+            ...(typeof answer.made === "string" && MADE.has(answer.made) ? { made: answer.made } : {}),
+            ...(answer.needsOk === true ? { needsOk: true } : {}),
+        });
+        if (!view.sound) return;
+        const sound = await this.bot!.sound(turn.ticket, view.sound.bytes);
+        if (!sound || createHash("sha256").update(sound).digest("hex") !== view.sound.sha256) return;
+        if (!current() || !(await this.live(turn, port)) || !current()) return;
+        port.send({ t: "sound", turn: turn.name, bytes: sound.byteLength, sha256: view.sound.sha256, format: "mp3" });
+        for (let at = 0; at < sound.byteLength; at += MAX_FRAME_BYTES) {
+            // Between frames a stop or a drop is heard
+            if (!current() || !(await port.sendSound(sound.subarray(at, at + MAX_FRAME_BYTES)))) return;
+        }
+        if (current()) port.send({ t: "sound_end", turn: turn.name });
+    }
+}
