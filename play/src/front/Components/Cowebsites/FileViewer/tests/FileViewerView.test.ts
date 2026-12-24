@@ -66,5 +66,16 @@ describe("where a reader reports it is", () => {
         });
         for (let i = 0; i < 6; i++) await tick();
         expect(component.getView()).toMatchObject({ sheet: 1 });
+        expect(document.body.textContent).not.toContain("tabNotShown");
+    });
+
+    it("says so when the tab asked for is one it does not show", async () => {
+        component = new FileViewerExcel({
+            target: document.body,
+            props: { bytes: new ArrayBuffer(16), view: { tab: 2 } },
+        });
+        for (let i = 0; i < 6; i++) await tick();
+        expect(component.getView()).toMatchObject({ sheet: 0 });
+        expect(document.body.textContent).toContain("chat.fileViewer.tabNotShown");
     });
 });

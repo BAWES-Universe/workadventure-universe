@@ -61,6 +61,12 @@ const gone = (review: ReviewView): number => review.reviewed + review.cantRead.l
 const safe = (value: string, max?: number): string => reviewLine(hideSecrets(value), max);
 const safeName = (value: string): string => safe(leaf(value)) || '…';
 
+/**
+ * Problems counted for a file that have no line of their own (an Orbit that keeps no lines, or a model that gave a number): they are still
+ * said, on the card and in the notes, so a file with problems never looks clean.
+ */
+const unlisted = (item: ReviewView['items'][number]): number => Math.max(0, item.findings - item.problems.filter((problem) => safe(problem.text)).length);
+
 export function reviewCardOf(review: ReviewView, card: ReviewCardKind, extra: { computer?: boolean; ask?: boolean } = {}): ReviewCard {
     const notYet = review.notYet.map(safeName);
     const cantRead = review.cantRead.map((entry) => ({ name: safeName(entry.name), reason: entry.reason }));
@@ -68,15 +74,15 @@ export function reviewCardOf(review: ReviewView, card: ReviewCardKind, extra: { 
     let problemsInAll = 0;
     for (const item of review.items) {
         if (item.state !== 'reviewed') continue;
+        problemsInAll += unlisted(item);
         for (const problem of item.problems) {
             const text = safe(problem.text);
-            // Only problems that are really listed are counted: "N more in the notes" must be N lines there
             if (!text) continue;
             problemsInAll += 1;
             if (problems.length >= REVIEW_PROBLEMS_MAX) continue;
             problems.push({
                 file: safeName(item.name),
-                path: reviewLine(item.name, REVIEW_PATH_MAX),
+                path: safe(item.name, REVIEW_PATH_MAX),
                 text,
                 ...(problem.page ? { page: problem.page } : {}),
                 ...(problem.tab ? { tab: problem.tab } : {}),
@@ -129,9 +135,11 @@ export function reviewNotesFile(review: ReviewView): string {
         if (item.state !== 'reviewed') continue;
         lines.push('', `## ${safe(item.name, REVIEW_PATH_MAX)}`);
         if (item.note) lines.push('', hideSecrets(item.note));
-        if (item.problems.length) {
+        const rest = unlisted(item);
+        if (item.problems.length || rest) {
             lines.push('');
             for (const problem of item.problems) lines.push(`- ${safe(problem.text)}${problem.page ? ` (p. ${problem.page})` : problem.tab ? ` (#${problem.tab})` : ''}`);
+            if (rest) lines.push(`- … +${rest}`);
         }
     }
     for (const entry of review.cantRead) lines.push('', `## ✗ ${safe(entry.name, REVIEW_PATH_MAX)}`);
@@ -147,8 +155,8 @@ export interface ReviewCardUpdate {
 /** What goes into the chat once the Brick's words are there. */
 export interface ReviewDone {
     cards: ReviewCardUpdate[];
-    /** The notes of a finished review, as a file. */
-    notes?: string;
+    /** The notes of each finished review, a file each. */
+    notes?: string[];
 }
 
 interface Tracked {
@@ -223,7 +231,7 @@ export class ReplyReviews {
     end(failed = false): { updates: ReviewCardUpdate[]; done?: ReviewDone } {
         const updates: ReviewCardUpdate[] = [];
         const cards: ReviewCardUpdate[] = [];
-        let notes: string | undefined;
+        const notes: string[] = [];
         for (const tracked of this.reviews.values()) {
             const why = this.tappedStop(tracked.review) ? 'you_stopped' : failed ? 'connection' : 'unfinished';
             const review: ReviewView = tracked.review.status === 'running' ? { ...tracked.review, status: 'stopped', stopReason: why } : tracked.review;
@@ -236,11 +244,11 @@ export class ReplyReviews {
             // A review Orbit holds as finished is shown as such even when the Brick's last words failed: the findings are not lost with them
             if (review.status === 'finished') {
                 cards.push(this.update(review, 'finished'));
-                notes = reviewNotesFile(review);
+                notes.push(reviewNotesFile(review));
             }
         }
         this.reviews.clear();
-        return { updates, ...(cards.length ? { done: { cards, ...(notes ? { notes } : {}) } } : {}) };
+        return { updates, ...(cards.length ? { done: { cards, ...(notes.length ? { notes } : {}) } } : {}) };
     }
 
     private release(tracked: Tracked): ReviewCardUpdate[] {

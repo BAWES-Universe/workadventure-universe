@@ -31,7 +31,7 @@ export interface ReplyCardsActions {
     /** "Stop" on a long review's card: sends the review and the card, never words. */
     stopReview?(review: string, cardEventId: string): Promise<void>;
     /** The file of this chat a review card is about, ready to open, or undefined when it is not loaded here. */
-    reviewedFile?(name: string, bytes: number): Promise<ReviewedFile | undefined>;
+    reviewedFile?(name: string, bytes: number, cardMessageId?: string): Promise<ReviewedFile | undefined>;
     /** A card's picture: a media reference on this chat's own server, held while it is shown. */
     holdPicture(reference: string): MatrixMediaHold;
 }

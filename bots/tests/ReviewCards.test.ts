@@ -81,7 +81,7 @@ describe('the cards of one reply', () => {
         const ended = reviews.end();
         expect(kinds(ended.updates)).toEqual(['found:finished', 'progress:finished']);
         expect(kinds(ended.done?.cards ?? [])).toEqual(['finished:finished']);
-        expect(ended.done?.notes).toContain('# review-pack.zip');
+        expect(ended.done?.notes).toEqual([expect.stringContaining('# review-pack.zip')]);
     });
 
     it('with no words before the first note, the found card still comes first', () => {
@@ -220,11 +220,19 @@ describe('what a card says is what happened', () => {
         expect(reviews.end().updates.at(-1)?.card.reviewed).toBe(3);
     });
 
-    it('"more in the notes" counts only problems that are listed there', () => {
+    it('still says how many problems there are when they were kept only as a count', () => {
         const item = { name: 'a.pdf', state: 'reviewed' as const, reason: null, note: 'x', findings: 3, problems: [] };
-        const card = reviewCardOf(view({ status: 'finished', items: [item] }), 'finished');
+        const record = view({ status: 'finished', items: [item] });
+        const card = reviewCardOf(record, 'finished');
         expect(card.problems).toEqual([]);
-        expect(card.problemsMore).toBe(0);
+        expect(card.problemsMore).toBe(3);
+        expect(reviewNotesFile(record)).toContain('x\n\n- … +3');
+    });
+
+    it('gives each review finished in one reply its own notes file', () => {
+        const reviews = new ReplyReviews();
+        for (const id of ['rev-1', 'rev-2']) reviews.heard({ kind: 'end', review: view({ id, status: 'finished', notYet: [], file: { ref: id, name: `${id}.zip`, bytes: 1 } }) });
+        expect(reviews.end().done?.notes).toEqual([expect.stringContaining('# rev-1.zip'), expect.stringContaining('# rev-2.zip')]);
     });
 
     it('a review Orbit holds as finished keeps its results when the last words fail', () => {

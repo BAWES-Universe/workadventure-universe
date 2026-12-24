@@ -77,7 +77,7 @@ describe('the review cards of a direct-message reply', () => {
         });
         expect(shown).toEqual(['words', 'found:running', 'progress:running', 'found:finished', 'progress:finished']);
         expect(out.reviewDone.cards.map((update: ReviewCardUpdate) => update.card.card)).toEqual(['finished']);
-        expect(out.reviewDone.notes).toContain('# pack.zip');
+        expect(out.reviewDone.notes).toEqual([expect.stringContaining('# pack.zip')]);
     });
 
     it('leaves no card working when the reply fails part-way', async () => {

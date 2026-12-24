@@ -3309,7 +3309,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
             // part landed is the answer proved; one that failed, was suppressed, or gave no id leaves it unproved (a server that takes the event over then tells the person)
             // A reply WITH words is proved only by the event of its words (CodeRabbit on ea88b4c1, finding 7): a card or a file that landed never proves words that were not confirmed
             const reviewCards = reply.reviewDone?.cards ?? [];
-            const reviewParts = reviewCards.length + (reply.reviewDone?.notes ? 1 : 0);
+            const reviewParts = reviewCards.length + (reply.reviewDone?.notes?.length ?? 0);
             const parts = { due: reply.text ? 0 : (reply.artifacts?.length ?? 0) + (reply.media?.length ?? 0) + reviewParts, landed: [] as string[], missed: false, proved: false };
             // Kept the moment the last part landed (finding 8): before the copy of a file is awaited, so a server that stops during that copy has the proof already
             const proveIfWhole = async (): Promise<void> => {
@@ -3328,7 +3328,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 const tells = !reply.text && index === reviewCards.length - 1;
                 await landed(await sendReviewCard(tells ? { ...update, card: { ...update.card, alone: true } } : update));
             }
-            if (reply.reviewDone?.notes) await landed(await this.sendReviewNotes(botId, botUserId, event.room_id, person.matrixUserId, reply.reviewDone.notes, out));
+            for (const notes of reply.reviewDone?.notes ?? []) await landed(await this.sendReviewNotes(botId, botUserId, event.room_id, person.matrixUserId, notes, out));
             for (const card of reply.artifacts ?? []) {
                 if (!alone()) {
                     parts.missed = true;

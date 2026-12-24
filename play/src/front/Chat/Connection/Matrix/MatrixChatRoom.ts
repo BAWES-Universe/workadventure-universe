@@ -1078,13 +1078,16 @@ export class MatrixChatRoom
     }
 
     /**
-     * The newest file of this chat with that name AND size, ready to open: what a review card's links read. Undefined when
-     * it is not among the messages loaded here (another file of the same name is another version, and is not opened).
+     * The newest file of this chat with that name AND size that was there when the card came, ready to open: what a review
+     * card's links read. A later file of the same name and size is another version. Undefined when it is not among the
+     * messages loaded here.
      */
-    async reviewedFile(name: string, bytes: number): Promise<ReviewedFile | undefined> {
+    async reviewedFile(name: string, bytes: number, cardMessageId?: string): Promise<ReviewedFile | undefined> {
         const events = this.matrixRoom.getLiveTimeline().getEvents();
+        const card = cardMessageId ? events.find((event) => event.getId() === cardMessageId) : undefined;
         const found = [...events].reverse().find((event) => {
             if (event.getType() !== "m.room.message" || event.isRedacted()) return false;
+            if (card && event.getTs() > card.getTs()) return false;
             const content = event.getOriginalContent();
             const filename: unknown = content.filename ?? content.body;
             return (

@@ -234,8 +234,8 @@
             room instanceof MatrixChatRoom
                 ? room.stopReview(review, cardEventId)
                 : Promise.reject(new Error("no chat")),
-        reviewedFile: (name, bytes) =>
-            room instanceof MatrixChatRoom ? room.reviewedFile(name, bytes) : Promise.resolve(undefined),
+        reviewedFile: (name, bytes, cardMessageId) =>
+            room instanceof MatrixChatRoom ? room.reviewedFile(name, bytes, cardMessageId) : Promise.resolve(undefined),
         holdPicture: (reference) =>
             room instanceof MatrixChatRoom
                 ? room.holdCardPicture(reference)

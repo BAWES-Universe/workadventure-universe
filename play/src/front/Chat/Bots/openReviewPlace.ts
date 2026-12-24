@@ -1,4 +1,5 @@
 import { reviewLine, type ReviewCard, type ReviewProblemLine } from "@workadventure/shared-utils/src/ReviewCard";
+import { oneLineName, zipNameText } from "@workadventure/shared-utils/src/ZipNames";
 import { openChatFileInViewer } from "../../FileViewer/openFileViewer";
 import { assertUnpackedWithin, MAX_UNPACKED_BYTES, zipUnpackedSize } from "../../FileViewer/zipSize";
 
@@ -30,7 +31,12 @@ const asKept = (name: string): string =>
 
 /** The one of `names` that reads as `wanted`: the very same spelling first, else the only one that reads so once cleaned. */
 function only(names: string[], wanted: string, part: (name: string) => string): string | undefined {
-    const same = names.filter((name) => asKept(part(name)) === asKept(wanted));
+    const reads = asKept(wanted);
+    // Also as the bot server listed it: hidden characters as "?", and a long path cut short
+    const same = names.filter((name) => {
+        const own = part(name);
+        return asKept(own) === reads || asKept(oneLineName(own)) === reads;
+    });
     const exact = same.filter((name) => part(name).normalize("NFC") === wanted);
     const one = exact.length > 0 ? exact : same;
     return one.length === 1 ? one[0] : undefined;
@@ -57,7 +63,10 @@ async function memberUrl(archiveUrl: string, path: string): Promise<string | und
         return undefined;
     }
     const { default: JSZip } = await import("jszip");
-    const zip = await JSZip.loadAsync(bytes);
+    // Names are read as the bot server reads them, so a file is found by the name the review kept
+    const zip = await JSZip.loadAsync(bytes, {
+        decodeFileName: (name) => zipNameText(name as Uint8Array, false),
+    });
     const name = memberNamed(
         Object.values(zip.files)
             .filter((entry) => !entry.dir)

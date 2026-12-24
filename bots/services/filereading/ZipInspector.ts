@@ -3,6 +3,7 @@
  * decompressor and stopped when a bound is crossed: the sizes a ZIP states about itself are only used to refuse early, never to
  * trust. yauzl unpacks through Node's streaming zlib, so a read never blocks the thread it runs on.
  */
+import { oneLineName, zipNameText } from '../../../libs/shared-utils/src/ZipNames';
 import { ReadRefusal } from './types';
 
 type YauzlModule = typeof import('yauzl');
@@ -43,6 +44,7 @@ export interface ZipBounds {
 
 export async function openZip(data: Buffer): Promise<YauzlZip> {
     const yauzl: YauzlModule = await import('yauzl');
+    nameOf = yauzl.getFileNameLowLevel;
     return new Promise<YauzlZip>((resolve, reject) => {
         yauzl.fromBuffer(
             data,
@@ -72,26 +74,25 @@ export interface ZipEntryInfo {
     entry: YauzlEntry;
 }
 
-function decodeName(raw: Buffer | string, flags: number): string {
-    if (typeof raw === 'string') return raw;
-    // Bit 11: the name is UTF-8; otherwise it is the old DOS code page, of which latin1 is the closest Node has
-    return raw.toString(flags & 0x800 ? 'utf8' : 'latin1');
-}
+export { oneLineName };
 
-/** One line, no control or reordering characters, no longer than a line of a list. */
-export function oneLineName(name: string, max = 160): string {
-    const line = name
-        .normalize('NFC')
-        .replace(/[\u0000-\u001F\u007F-\u009F​-‏‪-‮⁦-⁩﻿]/g, '?')
-        .replace(/\s+/g, ' ')
-        .trim();
-    const shown = line || 'unnamed';
-    return shown.length > max ? `${shown.slice(0, max - 1)}…` : shown;
+/** Set by `openZip`: yauzl is loaded only when an archive is opened, and reads the name kept in an extra field. */
+let nameOf: YauzlModule['getFileNameLowLevel'];
+
+function decodeName(raw: Buffer | string, flags: number, extra: YauzlEntry['extraFields']): string {
+    if (typeof raw === 'string') return raw;
+    // The extra UTF-8 name some tools add is taken when it belongs to this name (yauzl checks that); it is then not the plain DOS reading
+    if (!(flags & 0x800) && extra.some((field) => field.id === 0x7075)) {
+        // Asked as if the archive said UTF-8, so that "the plain name" cannot read the same as the extra one by way of the DOS code page
+        const named = nameOf(0x800, raw, extra, true);
+        if (named !== nameOf(0x800, raw, [], true)) return named;
+    }
+    return zipNameText(raw, (flags & 0x800) !== 0);
 }
 
 function describeEntry(entry: YauzlEntry, ordinal: number): ZipEntryInfo {
     const flags = entry.generalPurposeBitFlag;
-    const rawName = decodeName(entry.fileName as unknown as Buffer | string, flags);
+    const rawName = decodeName(entry.fileName as unknown as Buffer | string, flags, entry.extraFields);
     const path = rawName.replace(/\\/g, '/');
     const segments = path.split('/');
     const unsafePath = path.startsWith('/') || /^[a-z]:/i.test(path) || segments.includes('..') || path.includes('\u0000');

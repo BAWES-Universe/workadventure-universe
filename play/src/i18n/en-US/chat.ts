@@ -306,6 +306,7 @@ const chat: BaseTranslation = {
         columnsCut: "Showing the first {shown:number} columns.",
         cellsCut: "Long cell text is cut short.",
         downloadAll: "Download to see all",
+        tabNotShown: "That tab can't be shown here.",
         oldWord: "Old Word files (.doc) open in Word or another app.",
     },
     needRefresh: "Your connection has expired, you need to refresh the page to reconnect to the chat.",

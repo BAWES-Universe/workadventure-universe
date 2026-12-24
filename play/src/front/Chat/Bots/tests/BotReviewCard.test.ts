@@ -24,6 +24,7 @@ vi.mock("../../../../i18n/i18n-svelte", async () => {
 const viewer = vi.hoisted(() => ({ openChatFileInViewer: vi.fn() }));
 vi.mock("../../../FileViewer/openFileViewer", () => viewer);
 
+import { zipNameText } from "@workadventure/shared-utils/src/ZipNames";
 import BotReviewCard from "../BotReviewCard.svelte";
 import { readBotReview } from "../BotReview";
 import { memberNamed, openReviewPlace } from "../openReviewPlace";
@@ -270,6 +271,18 @@ describe("opening a problem's place", () => {
         expect(memberNamed(["pack/a\u200bb.pdf"], "a b.pdf")).toBe("pack/a\u200bb.pdf");
         // Two that read alike are not told apart by a cleaned name
         expect(memberNamed(["x  y.pdf", "x   y.pdf"], "x y.pdf")).toBeUndefined();
+    });
+
+    it("finds a file by the name the review kept: a long path cut short, a hidden character as a question mark", () => {
+        const long = `pack/${"a".repeat(200)}.pdf`;
+        expect(memberNamed([long, "pack/b.pdf"], `${long.slice(0, 159)}…`)).toBe(long);
+        expect(memberNamed(["pack/a\u200bb.pdf"], "pack/a?b.pdf")).toBe("pack/a\u200bb.pdf");
+    });
+
+    it("reads a name the archive does not call UTF-8 the way the bot server read it", () => {
+        const utf8 = new TextEncoder().encode("العقود.pdf");
+        expect(zipNameText(utf8, false)).toBe("العقود.pdf");
+        expect(zipNameText(new Uint8Array([0x63, 0x61, 0x66, 0x82]), false)).toBe("caf\u0082");
     });
 
     it("opens nothing from a zip that claims less than it holds", async () => {

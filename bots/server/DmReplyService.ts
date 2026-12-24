@@ -723,7 +723,7 @@ export class DmReplyService extends BaseBehavior {
             if (!failed || !ended.done) return ended.done;
             // No words will come: what a finished review found goes now
             await showReviews(ended.done.cards);
-            if (ended.done.notes) await hooks.onReviewNotes?.(ended.done.notes);
+            for (const notes of ended.done.notes ?? []) await hooks.onReviewNotes?.(notes);
             return undefined;
         };
         // The bot's own "Show tool calls" switch (#742) decides whether this reply shows its steps line (#1545)

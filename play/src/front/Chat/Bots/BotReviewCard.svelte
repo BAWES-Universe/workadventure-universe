@@ -114,7 +114,9 @@
         if (!card) return;
         notHere.set(false);
         try {
-            const file = mayAct() ? await actions?.reviewedFile?.(card.file.name, card.file.bytes) : undefined;
+            const file = mayAct()
+                ? await actions?.reviewedFile?.(card.file.name, card.file.bytes, messageId)
+                : undefined;
             if (!file || !(await openReviewPlace(card, problem, file))) notHere.set(true);
         } catch (error) {
             console.warn("A reviewed file could not be opened", error instanceof Error ? error.name : "error");
