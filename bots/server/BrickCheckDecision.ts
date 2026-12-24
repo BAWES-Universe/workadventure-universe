@@ -1,6 +1,6 @@
 /** The checks' final decision is local. Model text alone cannot establish a read, identify a sender or settle an item. */
 import { toldWord, meaning, sameState, keyOf, MAX_RAISED, refOf, type CheckRecords, type RaisedRef } from './BrickCheckRecords';
-import type { CheckReads } from './BrickCheckReads';
+import { calledOff, writtenIds, type CheckReads } from './BrickCheckReads';
 import type { DueRun } from './BrickRunner';
 import type { TaskResult } from './BrickTaskRun';
 import { hideSecrets } from './hideSecretsInChat';
@@ -9,7 +9,7 @@ import { hideSecrets } from './hideSecretsInChat';
 const NAME_MAX = 70;
 const LINE_MAX = 300;
 const MESSAGE_MAX = 1200;
-const INCOMPLETE = "I couldn't check everything this time.";
+export const INCOMPLETE = "I couldn't check everything this time.";
 const UNMATCHED = 'I could not match every item to its original reference.';
 const line = (raw: unknown, max: number) => typeof raw === 'string' ? hideSecrets(raw).replace(/\s+/g, ' ').trim().slice(0, max) : '';
 
@@ -34,21 +34,27 @@ export function unrecordedOf(args: Record<string, unknown>): { ref: string; stat
 /**
  * A goal closes on its own only over evidence that plainly shows it. A payment that was turned back, failed or is still owed may be what
  * the person wanted (a refund) or the very opposite ("Invoice paid"), and a reference found nowhere shows nothing: what to add to the
- * question the person is asked then, or null when the goal may close. What a thing's receipts say counts whatever state the model gave it.
+ * question the person is asked then, with the things it is about, or null when the goal may close. What a thing's receipts say counts
+ * whatever state the model gave it, and a goal that points at nothing answers for every payment it read that is not settled.
  */
-function doubtAbout(result: TaskResult, verified: { original: RaisedRef; actual: RaisedRef }[], reads: CheckReads, args: Record<string, unknown>): string | null {
+function doubtAbout(result: TaskResult, verified: { original: RaisedRef; actual: RaisedRef }[], reads: CheckReads, args: Record<string, unknown>): { line: string; refs: string[] } | null {
     const cited = [...(('records' in result && result.records?.raised) || []), ...(('records' in result && result.records?.held) || [])];
     const unrecorded = unrecordedOf(args);
-    const receipts = reads.against(
-        cited.map(({ source, ref }) => ({ source, ref })),
-        `${String(args.message ?? '')}\n${String(args.evidence ?? '')}`,
-        unrecorded.map(({ ref }) => ({ ref }))
-    );
+    const words = `${String(args.message ?? '')}\n${String(args.evidence ?? '')}`;
+    const written = writtenIds(words);
+    const found = reads.against(cited.map(({ source, ref }) => ({ source, ref })), words, unrecorded.map(({ ref }) => ({ ref })));
+    // Called off, and listed as called off: nothing is held against what the model itself says
+    const receipts = found.filter((one) => !(calledOff(one.state) && cited.some((said) => said.ref === one.ref && said.state === one.state)));
+    const unasked = cited.length || unrecorded.length || written.length || found.length ? [] : reads.unsettled();
     // A thing the reads show only as words has no receipt to go by: the state the model gave it is what it rests on
-    const states = [...cited.map((one) => verified.find((pair) => pair.original === one)?.actual.state ?? one.state), ...unrecorded.map((one) => one.state)];
-    const not = [...receipts.map((one) => one.state ?? 'unclear'), ...states.filter((state) => meaning(state) && meaning(state) !== 'paid')];
-    if (not.length) return changeLine({ source: '', ref: '', state: not[0] });
-    return [...cited, ...unrecorded].some((one) => !reads.mentions(one.ref)) ? UNMATCHED : null;
+    const states = [
+        ...cited.map((one) => ({ ref: one.ref, state: verified.find((pair) => pair.original === one)?.actual.state ?? one.state })),
+        ...unrecorded,
+    ].filter(({ state }) => meaning(state) && meaning(state) !== 'paid');
+    const not = [...receipts, ...unasked, ...states];
+    if (not.length) return { line: changeLine({ source: '', ref: '', state: not[0].state ?? 'unclear' }), refs: not.map((one) => one.ref) };
+    const nowhere = [...cited.map((one) => one.ref), ...unrecorded.map((one) => one.ref), ...written].filter((ref) => !reads.mentions(ref));
+    return nowhere.length ? { line: UNMATCHED, refs: nowhere } : null;
 }
 
 /** More things than one report lists: the ones past it were never looked at here. */
@@ -165,12 +171,16 @@ export function decideCheck(run: DueRun, result: TaskResult, reads: CheckReads, 
     const quiet = !raised.length && !unverified && (named.length || held.size);
     const uncertain = partial && !raised.length;
     if (!schedule && (uncertain || (partial && result.kind === 'reached'))) return { kind: 'cannot', reason: INCOMPLETE };
+    let doubted: string[] = [];
     if (result.kind === 'reached') {
         // Nothing read at all shows nothing
         if (!reads.readAnything) return { kind: 'cannot', reason: INCOMPLETE };
         const doubt = doubtAbout(result, [...heldRefs, ...verified], reads, args);
         // It stays open and they say: the same question a goal that is not sure asks
-        if (doubt) result = { kind: 'ask', ask: 'unsure', message: `${result.message.slice(0, MESSAGE_MAX - doubt.length - 1)}\n${doubt}`, progress: result.progress, ...(result.records ? { records: result.records } : {}) };
+        if (doubt) {
+            doubted = doubt.refs;
+            result = { kind: 'ask', ask: 'unsure', message: `${result.message.slice(0, MESSAGE_MAX - doubt.line.length - 1)}\n${doubt.line}`, progress: result.progress, ...(result.records ? { records: result.records } : {}) };
+        }
     }
     if (!schedule && result.kind === 'tell' && quiet) return { kind: 'nothing_new', progress: result.progress, ...facts };
     if (result.kind === 'nothing_new' && !raised.length) return { ...bare, ...facts };
@@ -180,22 +190,29 @@ export function decideCheck(run: DueRun, result: TaskResult, reads: CheckReads, 
     const extras = raised.length ? { names } : {};
     // The model's own message can be longer than a chat message holds; it was cut when its finish was read
     const cut = typeof args.message === 'string' && hideSecrets(args.message).trim().length > MESSAGE_MAX;
-    // The things as whole lines under the words, for a message cut short that no later check follows
-    const withLines = (words: string): string => {
+    // The things as whole lines under the words, for a message cut short, and which of them went in
+    const withLines = (words: string): { words: string; at: number[] } => {
         const lines: string[] = [];
-        for (const text of said.filter(Boolean)) {
+        const at: number[] = [];
+        for (const [index, text] of said.entries()) {
+            if (!text) continue;
             if ([...lines, text].join('\n').length > MESSAGE_MAX / 2) break;
             lines.push(text);
+            at.push(index);
         }
         const under = lines.join('\n');
-        return under ? hideSecrets(`${words.slice(0, MESSAGE_MAX - under.length - 1)}\n${under}`).slice(0, MESSAGE_MAX) : words;
+        if (!under) return { words, at };
+        const whole = hideSecrets(`${words.slice(0, MESSAGE_MAX - under.length - 1)}\n${under}`).slice(0, MESSAGE_MAX);
+        return { words: whole, at: at.filter((index) => whole.includes(said[index])) };
     };
     // What was cut off may have carried news: it is no complete look, whatever was listed
     if (cut) records.complete = false;
     if (result.kind === 'ask' || result.kind === 'reached') {
-        if (!cut || !raised.length) return { ...result, ...facts, ...extras };
+        // "Keep going" answered what was asked about: a doubt about something they have not been told of is put to them again
+        const askAgain = result.kind === 'ask' && raised.some((one) => doubted.includes(one.ref));
+        if (!cut || !raised.length) return { ...result, ...facts, ...extras, ...(askAgain ? { askAgain: true } : {}) };
         // Nothing is recorded as told, so a later check can say it again. A goal that reached its outcome has none: it says the things now
-        return { ...result, message: result.kind === 'reached' ? withLines(result.message) : result.message, records: { ...records, raised: [], complete: false } };
+        return { ...result, message: result.kind === 'reached' ? withLines(result.message).words : result.message, records: { ...records, raised: [], complete: false } };
     }
 
     // Mixed news cannot safely reuse prose about both old and new items. Compose from the fresh lines only.
@@ -247,17 +264,20 @@ export function decideCheck(run: DueRun, result: TaskResult, reads: CheckReads, 
     let message = compose(fit);
     // Hiding a secret that crosses two lines can make the text longer: fewer whole lines go out, never a line cut in the middle
     while (rebuild && fit > 0 && message.length > MESSAGE_MAX) message = compose(--fit);
-    // What the cut words of a watch lost is written under them now, as far as it fits (it stays on for the rest)
-    if (untold && run.kind === 'watch') message = withLines(message);
-    const carried = untold ? [] : rebuild ? raised.slice(0, fit) : raised;
+    // Which of the new things the message carries: those are told
+    let at = untold ? [] : raised.map((_, index) => index).slice(0, rebuild ? fit : raised.length);
+    // What the cut words of a watch lost is written under them now, as far as it fits
+    if (untold && run.kind === 'watch') ({ words: message, at } = withLines(message));
+    const carried = at.map((index) => raised[index]);
     if (carried.length < raised.length) {
         records.raised = carried;
         records.complete = false;
     }
-    // A watch speaks once: when its news did not go out whole, Orbit keeps it on until the rest is said
-    const more = run.kind === 'watch' && (carried.length < raised.length || overflowed(args.raised) || (cut && !rebuild));
+    // A watch speaks once: when its news did not go out whole, Orbit keeps it on until the rest is said. Only after a message that told
+    // something, so each round gets further and the same words are never sent at every check
+    const more = run.kind === 'watch' && carried.length > 0 && (carried.length < raised.length || overflowed(args.raised));
     return {
         kind: 'tell', progress: result.progress, needsYou: result.kind === 'tell' && result.needsYou, ...(more ? { more: true } : {}),
-        message: message.slice(0, MESSAGE_MAX), ...facts, ...(carried.length ? { names: names.slice(0, carried.length) } : {}),
+        message: message.slice(0, MESSAGE_MAX), ...facts, ...(carried.length ? { names: at.map((index) => names[index]) } : {}),
     };
 }

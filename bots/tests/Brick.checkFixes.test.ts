@@ -129,7 +129,7 @@ describe('a goal against a later receipt', () => {
 
     it('takes an id a web page shows in its text, which has no id fields', async () => {
         const web = { title: 'Visa', content: 'Your visa V-77812 was issued.' };
-        const { outcome, answers } = await ends(web, [reached([thing('V-77812')])], goal);
+        const { outcome, answers } = await ends(web, [{ ...reached([thing('V-77812')]), evidence: 'Visa V-77812' }], goal);
         expect(answers).toEqual(['{"ok":true}']);
         expect(outcome).toMatchObject({ kind: 'result', result: { kind: 'reached' } });
     });
@@ -144,7 +144,7 @@ describe('a goal against a later receipt', () => {
 
     it('closes when the model leaves out the reference that was nowhere, over the page it read', async () => {
         const web = { title: 'Visa', content: 'Your visa was issued.' };
-        const { outcome } = await ends(web, [reached([thing('V-77812')]), reached([])], goal);
+        const { outcome } = await ends(web, [reached([thing('V-77812')]), reached([])].map((finish) => ({ ...finish, evidence: 'The visa page' })), goal);
         expect(outcome).toMatchObject({ kind: 'result', result: { kind: 'reached' } });
     });
 });
@@ -281,6 +281,26 @@ describe('what the second read found', () => {
         expect(outcome).toEqual(closed);
     });
 
+    it('says it could not check, and does not fail, when the last round reports a bill it had not looked up again', async () => {
+        const answers: string[] = [];
+        const apps = { open: async () => ({ has: (name: string) => name === 'mail', call: async (_name: string, _args: unknown, from: (id: string) => void) => { from('billing'); return JSON.stringify({ invoices: [{ id: 'inv_00042', status: 'unpaid', date: '2026-12-20' }] }); }, waiting: () => false, definitions: [] }) };
+        const runner = new ModelTaskRunner({
+            ai: {
+                runBrickTask: vi.fn(async (opts: any) => {
+                    await opts.runTool('mail', {});
+                    answers.push(await opts.runTool(FINISH_CHECK_TOOL, { result: 'tell_them', message: 'A bill.', raised: [thing('inv_00042', 'unpaid')], complete: true }, true));
+                    return { ended: 'final' };
+                }),
+            } as never,
+            brick: async () => brick,
+            readPage: async () => ({}),
+            apps: apps as never,
+        });
+        const outcome = await runner.run(run(), async () => true);
+        expect(answers).toEqual(['{"ok":true}']);
+        expect(outcome).toEqual({ kind: 'result', result: { kind: 'cannot', reason: INCOMPLETE } });
+    });
+
     it('is asked nothing more on the last round', async () => {
         const answers: string[] = [];
         const runner = new ModelTaskRunner({
@@ -324,6 +344,24 @@ describe('a long message', () => {
         expect(result.records?.raised.length).toBeLessThan(6);
         expect(result.records?.raised.length).toBeGreaterThan(0);
         expect(result.more).toBe(true);
+    });
+
+    it('ends a watch whose cut message told nothing, so the same words are not sent at every check', async () => {
+        const bare = [thing('shp_00001', 'seen'), thing('shp_00002', 'seen')];
+        const { outcome } = await ends(page, [tell(words(2000), bare), tell(words(2000), bare)]);
+        expect(said(outcome).records?.raised).toEqual([]);
+        expect(said(outcome)).not.toHaveProperty('more');
+    });
+
+    it('records the lines written under a cut message as told, so the next check gets further and then stops', async () => {
+        const rows = [fresh, thing('shp_00001', 'seen')].map((one) => ({ ...one }));
+        const first = said((await ends(page, [tell(words(2000), rows), tell(words(2000), rows)])).outcome);
+        expect(first.records?.raised).toEqual([thing('shp_00002', 'seen')]);
+        expect(first.message).toContain('Critical shipment arrived.');
+        expect(first.more).toBe(true);
+        const after: Checkpoint = { lastCompleteAt: null, told: [{ source: 'billing', ref: 'shp_00002', state: 'seen', toldState: 'seen', toldAt: '2026-12-07T08:00:00.000Z' }] };
+        const next = said((await ends(page, [tell(words(2000), rows), tell(words(2000), rows)], { checkpoint: after })).outcome);
+        expect(next).not.toHaveProperty('more');
     });
 
     it('says that more is left when more things were listed than one report keeps', async () => {
@@ -428,5 +466,48 @@ describe('a run handed out again after a restart', () => {
         await runner.tick();
         await runner.idle();
         expect(report).toHaveBeenCalledWith('run-1', { ...kept, attempt: 1, state: 'done' });
+    });
+});
+
+describe('a goal whose evidence is not plain', () => {
+    const goal = { kind: 'goal' as const };
+    const reached = (raised: unknown[], evidence = 'The payment record') => ({ result: 'reached', message: 'Invoice paid.', evidence, raised, complete: true });
+    const twice = (finish: Record<string, unknown>) => [finish, finish];
+    const open = (outcome: TaskOutcome) => expect(outcome).toMatchObject({ kind: 'result', result: { kind: expect.stringMatching(/^(ask|cannot)$/) } });
+
+    it.each([
+        ['an unpaid record with no date', { id: 'inv_00042', status: 'unpaid', due_date: '2026-12-20' }, 'paid'],
+        ['a reversed record with no date', { id: 'inv_00042', status: 'Reversed' }, 'paid'],
+        ['a failed record timed in seconds', { id: 'inv_00042', status: 'failed', created: 1766400000 }, 'paid'],
+        ['a refunded record listed as paid', { id: 'inv_00042', status: 'refunded', date: '2026-12-22' }, 'paid'],
+        ['a refunded record listed as refunded', { id: 'inv_00042', status: 'refunded', date: '2026-12-22' }, 'refunded'],
+    ])('stays open over %s', async (_name, record, state) => {
+        const { outcome } = await ends({ receipts: [record] }, twice(reached([thing('inv_00042', state)])), goal);
+        open(outcome);
+    });
+
+    it('asks when it points at nothing and a payment it read is not settled', async () => {
+        const { outcome } = await ends({ receipts: [{ id: 'inv_00042', status: 'reversed', date: '2026-12-22' }] }, twice(reached([])), goal);
+        expect(outcome).toEqual(asked(REVERSED));
+    });
+
+    it('asks about a reference written in the evidence that nothing it read has', async () => {
+        const { outcome } = await ends({ note: 'All good.' }, twice(reached([], 'Receipt inv_99999')), goal);
+        expect(outcome).toEqual(asked(UNMATCHED));
+    });
+
+    it('closes over a thing its person called off', async () => {
+        const { outcome } = await ends({ plans: [{ id: 'sub_00042', status: 'canceled' }] }, [reached([thing('sub_00042', 'canceled')], 'The plan record')], goal);
+        expect(outcome).toMatchObject({ kind: 'result', result: { kind: 'reached' } });
+    });
+
+    it('puts the question again only for something its person was not told of', async () => {
+        const page = { receipts: [{ id: 'inv_00042', status: 'reversed', date: '2026-12-22' }] };
+        const finish = twice(reached([thing('inv_00042', 'reversed')]));
+        expect((await ends(page, finish, goal)).outcome).toMatchObject({ result: { kind: 'ask', askAgain: true } });
+        const told: Checkpoint = { lastCompleteAt: null, told: [{ source: 'billing', ref: 'inv_00042', state: 'reversed', toldState: 'reversed', toldAt: '2026-12-22T08:00:00.000Z' }] };
+        const again = (await ends(page, finish, { ...goal, checkpoint: told })).outcome;
+        expect(again).toMatchObject({ result: { kind: 'ask' } });
+        expect((again as { result: object }).result).not.toHaveProperty('askAgain');
     });
 });

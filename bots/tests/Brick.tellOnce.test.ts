@@ -172,7 +172,7 @@ describe('a check that was told it already said it stays quiet', () => {
     const brick: TaskBrick = { name: 'Brick', instructions: 'You are Brick.', providerId: 'universe-ai', deleted: false };
     const page = JSON.stringify({ invoices: [{ id: 'inv_00042', status: 'failed' }, { id: 'inv_00044', status: 'failed' }, { id: 'inv_00050', status: 'failed' }] });
 
-    function modelEnds(finish: Record<string, unknown>, checkpoint: Checkpoint | null, kind: DueRun['kind'] = 'watch') {
+    function modelEnds(finish: Record<string, unknown>, checkpoint: Checkpoint | null, kind: DueRun['kind'] = 'watch', read = page) {
         const runner = new ModelTaskRunner({
             ai: {
                 runBrickTask: vi.fn(async (opts: any) => {
@@ -182,7 +182,7 @@ describe('a check that was told it already said it stays quiet', () => {
                 }),
             } as never,
             brick: async () => brick,
-            readPage: async () => JSON.parse(page),
+            readPage: async () => JSON.parse(read),
             now: () => new Date('2026-12-07T06:00:00Z'),
         });
         return runner.run(run({ kind, ...(checkpoint ? { checkpoint } : {}) }), async () => true);
@@ -215,7 +215,7 @@ describe('a check that was told it already said it stays quiet', () => {
     it('always delivers a briefing, and a goal that reached its outcome is not held back', async () => {
         const briefing = await modelEnds(tell([failed('inv_00042')]), checkpoint, 'schedule');
         expect(briefing).toMatchObject({ result: { kind: 'tell' } });
-        const reached = await modelEnds({ result: 'reached', message: 'Paid.', evidence: 'Receipt inv_00042 shows paid', raised: [failed('inv_00042', 'paid')] }, point(told('inv_00042', 'paid')), 'goal');
+        const reached = await modelEnds({ result: 'reached', message: 'Paid.', evidence: 'Receipt inv_00042 shows paid', raised: [failed('inv_00042', 'paid')] }, point(told('inv_00042', 'paid')), 'goal', page.replace('"failed"', '"paid"'));
         expect(reached).toMatchObject({ result: { kind: 'reached' } });
     });
 

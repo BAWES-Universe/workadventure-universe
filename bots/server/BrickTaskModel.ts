@@ -10,7 +10,7 @@ import { cutWithNote } from './BrickAppAnswer';
 import { NO_TOOLS_REFUSAL } from '../ai/replyProblem';
 import { CheckReads } from './BrickCheckReads';
 import { refOf } from './BrickCheckRecords';
-import { decideCheck, unrecordedOf } from './BrickCheckDecision';
+import { decideCheck, unrecordedOf, INCOMPLETE } from './BrickCheckDecision';
 import { FINISH_CHECK_TOOL, MESSAGE_MAX, NO_FINISH_REASON, READ_PAGE_TOOL, TASK_MAX_STEPS, readFinish, taskPrompt, taskToolDefinitions, type TaskResult } from './BrickTaskRun';
 
 /** What the model of a Brick is told about the Brick itself. */
@@ -78,7 +78,11 @@ export class ModelTaskRunner implements BrickTaskModel {
                 const read = readFinish(args, run.kind);
                 if ('error' in read) return JSON.stringify({ error: read.error });
                 if (read.result.kind !== 'cannot' && !apps?.waiting() && reads.needsReceiptLookup([...(read.result.records?.raised ?? []), ...(read.result.records?.held ?? [])])) {
-                    return JSON.stringify({ error: 'Look again in that App for a later receipt or reversal for the same reference before reporting a bill. If you cannot check, use cannot.' });
+                    if (!last) return JSON.stringify({ error: 'Look again in that App for a later receipt or reversal for the same reference before reporting a bill. If you cannot check, use cannot.' });
+                    // No round is left to look in: the run ends saying it could not check, never as a failed one
+                    finish = args;
+                    result = { kind: 'cannot', reason: INCOMPLETE };
+                    return JSON.stringify({ ok: true });
                 }
                 // Asked once for a message that fits, so no end is cut off (decideCheck handles one that still does not)
                 if (!last && !askedShorter && read.result.kind !== 'cannot' && read.result.kind !== 'nothing_new' && typeof args.message === 'string' && args.message.trim().length > MESSAGE_MAX) {

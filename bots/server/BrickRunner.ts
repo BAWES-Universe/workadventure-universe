@@ -68,6 +68,8 @@ export interface RunReport {
     reached?: boolean;
     /** A goal that cannot tell if it reached the outcome, or whose date passed: Orbit says whether its person is to be asked (once). */
     ask?: GoalAsk;
+    /** The question is about something its person was never told of. */
+    askAgain?: boolean;
     /** The things this run saw, by the source's own ids (never a subject, words or a link). */
     raised?: RaisedRef[];
     /** What it saw and left out because its person was already told that very state. */
@@ -633,6 +635,7 @@ export class BrickRunner {
             outcome: 'waiting',
             result: result.message.slice(0, RESULT_MAX),
             ask: result.ask,
+            ...(result.askAgain ? { askAgain: true } : {}),
             ...(Object.keys(result.progress).length > 0 ? { progress: result.progress } : {}),
             ...recordsOfReport(result.records),
         });

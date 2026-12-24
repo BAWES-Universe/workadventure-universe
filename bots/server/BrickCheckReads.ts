@@ -3,15 +3,35 @@ import { meaning, onlySeen, refOf, type RaisedRef } from './BrickCheckRecords';
 
 /** Same scratch-space bound as the original tell-once guard. An overflow makes the read partial. */
 const SEEN_MAX = 600_000;
-/** `tie`: another receipt of the very same time says something else, so neither is the later one. */
-type Payment = { at: number; state: string; tie?: boolean };
+/** `at` null: the receipt gives no time, or one of those merged did not (`dated`: one did). `tie`: another that cannot be told apart in time says something else, so neither is the later one. */
+type Payment = { at: number | null; state: string; tie?: boolean; dated?: boolean };
+
+/** The words a receipt gives a state in. Anything else in a `status` field is not about a payment. */
+const RECEIPT_STATES = new Set([
+    'paid', 'settled', 'reversed', 'failed', 'payment_failed', 'unpaid', 'due', 'overdue', 'refunded', 'partially_refunded',
+    'void', 'voided', 'declined', 'canceled', 'cancelled', 'disputed', 'chargeback', 'charged_back',
+]);
+/** A called-off thing the person's Brick calls called off too holds nothing against what it says. */
+const CALLED_OFF = new Set(['canceled', 'cancelled']);
+export const calledOff = (state?: string | null): boolean => !!state && CALLED_OFF.has(state);
+/** A reference written out in words: letters, then `_` with a number, or `-` with a long one ("inv_42", "INV-2041"). */
+const WRITTEN_ID = /\b[A-Za-z]{2,}(?:_[A-Za-z0-9_-]*\d[A-Za-z0-9_-]*|-[A-Za-z0-9_-]*\d{3}[A-Za-z0-9_-]*)/g;
+export const writtenIds = (words: string): string[] => (words.match(WRITTEN_ID) ?? []).map((id) => id.replace(/[-_]+$/, ''));
+
+/** When a receipt says it was: its own words for it, or seconds or milliseconds since 1970. */
+const timeOf = (date: unknown): number | null => {
+    const at = typeof date === 'string' ? Date.parse(date) : typeof date === 'number' && date > 0 ? (date < 1e12 ? date * 1000 : date) : NaN;
+    return Number.isFinite(at) ? at : null;
+};
+const differs = (a: string, b: string): boolean => (meaning(a) ?? a) !== (meaning(b) ?? b);
 type Read = { source?: string; ids: Set<string>; payments: Map<string, Payment>; lookup: string; complete: boolean; text: string };
 
 /** The one of two receipts that counts: the later; of two at one time that disagree, neither. */
 const later = (held: Payment | undefined, next: Payment): Payment => {
-    if (!held || next.at > held.at) return next;
-    if (next.at < held.at) return held;
-    return { ...held, tie: held.tie || next.tie || meaning(held.state) !== meaning(next.state) };
+    if (!held) return next;
+    // One with no time cannot be placed before or after any other, now or later
+    if (held.at !== null && next.at !== null && held.at !== next.at) return next.at > held.at ? next : held;
+    return { ...held, at: held.at === null || next.at === null ? null : held.at, dated: held.dated || next.dated, tie: held.tie || next.tie || differs(held.state, next.state) };
 };
 
 /** Whether `ref` stands in `text` on its own, not inside a longer id. */
@@ -58,11 +78,12 @@ function inspect(text: string, { ids, payments }: Read): 'ok' | 'partial' | 'fai
             if (typeof nested === 'object' || (typeof nested === 'string' && ['text', 'data', 'result'].includes(key))) pending.push(nested);
         }
         const ref = row.invoiceId ?? row.invoice_id ?? row.paymentId ?? row.payment_id ?? row.id;
-        const date = row.timestamp ?? row.created_at ?? row.date ?? row.at;
-        const state = row.payment_status ?? row.status ?? row.state;
-        if (typeof ref !== 'string' || typeof date !== 'string' || typeof state !== 'string' || !['paid', 'settled', 'reversed', 'failed', 'payment_failed', 'unpaid', 'due'].includes(state)) continue;
-        const at = Date.parse(date);
-        if (Number.isFinite(at)) payments.set(ref, later(payments.get(ref), { at, state }));
+        const date = row.timestamp ?? row.paid_at ?? row.updated_at ?? row.created_at ?? row.date ?? row.at ?? row.created;
+        const said = row.payment_status ?? row.status ?? row.state;
+        const state = typeof said === 'string' ? said.toLowerCase() : '';
+        if (typeof ref !== 'string' || !RECEIPT_STATES.has(state)) continue;
+        const at = timeOf(date);
+        payments.set(ref, later(payments.get(ref), { at, state, dated: at !== null }));
     }
     return partial ? 'partial' : 'ok';
 }
@@ -102,7 +123,8 @@ export class CheckReads {
             if (!actual) return [];
             const latest = this.latest(actual.ref, source, hits);
             // The receipt's word, so a thing is recorded the same way each time; the model's own when two of one time cannot say which is later
-            if (latest && !latest.tie && meaning(actual.state)) actual.state = latest.state;
+            // Only a receipt with a time: one without cannot be told from an older one, so it only holds a goal back (`against`)
+            if (latest && !latest.tie && latest.dated && meaning(actual.state)) actual.state = latest.state;
             return [{ original, actual }];
         });
     }
@@ -126,6 +148,7 @@ export class CheckReads {
         const out: { ref: string; state: string | null; listed: boolean }[] = [];
         const judge = (ref: string, latest: Payment, given: string | undefined, listed: boolean) => {
             const said = meaning(given);
+            if (!latest.tie && given === latest.state && CALLED_OFF.has(latest.state)) return;
             if (latest.tie) out.push({ ref, state: null, listed });
             else if (said ? said !== meaning(latest.state) : meaning(latest.state) !== 'paid') out.push({ ref, state: latest.state, listed });
         };
@@ -147,6 +170,17 @@ export class CheckReads {
             if (latest) judge(ref, latest, listed.get(ref), listed.has(ref));
         }
         return out;
+    }
+
+    /** Every numbered thing whose latest receipt does not say it is paid. */
+    unsettled(): { ref: string; state: string | null }[] {
+        return [...new Set(this.reads.flatMap((read) => [...read.payments.keys()]))].filter((ref) => /\d/.test(ref)).flatMap((ref) => {
+            const latest = this.reads.reduce<Payment | undefined>((found, read) => {
+                const payment = read.payments.get(ref);
+                return payment ? later(found, payment) : found;
+            }, undefined)!;
+            return latest.tie || meaning(latest.state) !== 'paid' ? [{ ref, state: latest.tie ? null : latest.state }] : [];
+        });
     }
 
     /** Whether anything read shows this id, in an id field or in its text (a web page has no id fields). */
