@@ -1560,6 +1560,7 @@ export class SocketManager implements ZoneEventListener {
                         at: request.sentAt,
                     })),
                     blocked: list.blocked.map((person) => ({ uuid: person.uuid, name: person.name ?? "" })),
+                    requestBlocked: list.requestBlocked ?? [],
                 },
             };
         } catch (e) {

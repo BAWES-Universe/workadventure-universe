@@ -3,7 +3,18 @@ import axios, { isAxiosError } from "axios";
 import { z } from "zod";
 import { ADMIN_API_TOKEN, ADMIN_API_URL } from "../enums/EnvironmentVariable";
 
-export const FRIEND_ACTIONS = ["request", "accept", "ignore", "cancel", "remove", "block", "unblock"] as const;
+export const FRIEND_ACTIONS = [
+    "request",
+    "accept",
+    "ignore",
+    "cancel",
+    "remove",
+    "block",
+    "unblock",
+    // The everyday Block and its undo: their friend requests stop, nothing else changes in Orbit
+    "block_requests",
+    "unblock_requests",
+] as const;
 export type FriendAction = (typeof FRIEND_ACTIONS)[number];
 
 export function isFriendAction(action: string): action is FriendAction {
@@ -66,6 +77,8 @@ export const OrbitFriendsList = z.object({
             name: z.string().nullable(),
         })
     ),
+    // Missing from an Orbit that does not send it yet.
+    requestBlocked: z.array(z.string()).optional(),
 });
 export type OrbitFriendsList = z.infer<typeof OrbitFriendsList>;
 

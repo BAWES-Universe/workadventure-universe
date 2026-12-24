@@ -188,6 +188,7 @@ import type { SpaceRegistryInterface } from "../../Space/SpaceRegistry/SpaceRegi
 import { WorldUserProvider } from "../../Chat/UserProvider/WorldUserProvider";
 import { ChatUserProvider } from "../../Chat/UserProvider/ChatUserProvider";
 import { startChatBlockSync } from "../../Chat/Services/ChatBlockSync";
+import { ensureRequestBlockSync } from "../../Chat/Services/RequestBlockSync";
 import { UserProviderMerger } from "../../Chat/UserProviderMerger/UserProviderMerger";
 import { AdminUserProvider } from "../../Chat/UserProvider/AdminUserProvider";
 import { ExtensionModuleStatusSynchronization } from "../../Rules/StatusRules/ExtensionModuleStatusSynchronization";
@@ -2219,6 +2220,7 @@ export class GameScene extends DirtyScene {
                 // A new connection has not checked any chat ID yet.
                 this.chatIdProofSent = undefined;
                 exploreStore.load(this.connection);
+                ensureRequestBlockSync();
                 friendsStore.attach(this.connection, localUserStore.isLogged());
                 ringStore.attach(this.connection);
 
