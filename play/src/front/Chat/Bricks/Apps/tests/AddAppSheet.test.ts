@@ -53,6 +53,14 @@ describe("review a custom App in Orbit", () => {
         expect(done).toHaveBeenCalledWith("confirmed");
     });
 
+    it("says where to find the address and to add only trusted Apps, until one is typed", async () => {
+        expect(find("addAppLinkHelp").textContent).toContain("Find it in the App's docs");
+        expect(find("addAppWarning").textContent).toContain("Only add ones you trust");
+        await paste("https://calendar.example/mcp");
+        expect(find("addAppLinkHelp")).toBeNull();
+        expect(find("addAppWarning")).toBeNull();
+    });
+
     it.each([
         "https://person@host.example",
         "https://host.example/mcp?key=a",
