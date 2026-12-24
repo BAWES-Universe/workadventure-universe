@@ -89,8 +89,11 @@ jobs:
         run: npm run svelte-check
         working-directory: "play"
 
+      # Node's own limit here is about 4 GB, and linting play now needs a little more than that.
       - name: "Lint"
         run: npm run lint
+        env:
+          NODE_OPTIONS: --max-old-space-size=8192
         working-directory: "play"
 
       - name: "Pretty"
