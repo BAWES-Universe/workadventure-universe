@@ -138,7 +138,6 @@ describe('a thing forgotten under both names, come back from Orbit', () => {
 describe('forgets kept in the shared store', () => {
     const lofi = memoryItemKey('pref', null, 'lo-fi');
     const ID = playerIdOf(EMAIL);
-    const entry = (userUuid: string, since: number, kind?: string) => ({ botId: BOT, userUuid, itemKey: lofi, since, ...(kind ? { kind } : {}) });
     const store = (pending: object[], ledger: object[]) => {
         const writes: ForgetQueueChanges[] = [];
         return { writes, load: async () => ({ pending, ledger }) as never, write: async (changes: ForgetQueueChanges) => void writes.push(changes) };
@@ -153,20 +152,6 @@ describe('forgets kept in the shared store', () => {
     afterEach(() => {
         vi.restoreAllMocks();
         vi.unstubAllEnvs();
-    });
-
-    it('moves what an earlier release kept under an email to the saved id, and takes the email out of the store', async () => {
-        const queue = store([{ ...entry(EMAIL, 300, 'pref'), first: 100 }], [entry(EMAIL, 300, 'pref'), entry(ID, 0)]);
-        const memory = await open(queue);
-        expect([...memory.unreportedItemForgets.values()]).toEqual([{ ...entry(ID, 300, 'pref'), first: 100 }]);
-        // "Whenever it was said" stands, and the kind the other one knew is kept
-        expect([...memory.forgottenLedger.values()]).toEqual([entry(ID, 0, 'pref')]);
-        const [written] = queue.writes;
-        const at = `${BOT}|${EMAIL}|${lofi}`;
-        expect(written.pending.del).toEqual([{ key: at, since: 300 }]);
-        expect(written.ledger.del).toEqual([{ key: at, since: 300 }]);
-        expect(JSON.stringify([written.pending.put, written.ledger.put])).not.toContain(EMAIL);
-        expect([written.pending.put.length, written.ledger.put.length]).toEqual([1, 1]);
     });
 
     it('keeps what Orbit has not taken under the saved id, for a person known here by their email', async () => {

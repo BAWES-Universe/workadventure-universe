@@ -138,19 +138,6 @@ describe('the forget queue in the shared store', () => {
         expect(redis.hash('bots:forgets:ledger').has('k1')).toBe(false);
     });
 
-    it('counts a thing still also kept under an email once towards the safety limit, so no other is let go for it', async () => {
-        const redis = fakeRedis();
-        const ledger = redis.hash('bots:forgets:ledger');
-        for (let i = 0; i < MAX_FORGOTTEN_ITEMS - 1; i++) ledger.set(`k${i}`, JSON.stringify(forgotten(`k${i}`, i + 1)));
-        const email = { ...forgotten('twice', 9_000_000), userUuid: 'sara@example.com' };
-        const saved = { ...email, userUuid: playerIdOf(email.userUuid) };
-        ledger.set(forgetKeyOf(email), JSON.stringify(email));
-        ledger.set(forgetKeyOf(saved), JSON.stringify(saved));
-        const kept = await new RedisForgetQueue(() => redis.client).load();
-        expect(kept.ledger).toHaveLength(MAX_FORGOTTEN_ITEMS + 1);
-        expect(ledger.has('k0')).toBe(true);
-    });
-
     it('treats a forget with no time (0, whenever it was said) as the newest: beyond the safety limit it is the last to be let go, and it is read last', async () => {
         const redis = fakeRedis();
         redis.hash('bots:forgets:ledger').set('untimed', JSON.stringify(forgotten('untimed', 0)));
@@ -269,11 +256,11 @@ describe.skipIf(!REAL_REDIS)('the forget queue against a real Redis (the scripts
         expect(await read('bots:forgets:ledger')).toEqual({});
     });
 
-    it('loses nothing an entry moved in from another name knew: the later ask, its kind and the earlier first failure', async () => {
+    it('loses nothing to an ask stored meanwhile: the later ask, its kind and the earlier first failure', async () => {
         await empty();
         const key = forgetKeyOf(pending('a'));
         const { kind: _none, ...unkinded } = { ...forgotten('a', 500), kind: 'pref' };
-        // Another server stored a later ask with no kind after this one read the older entry it now moves in
+        // Another server stored a later ask with no kind after this one read the older entry it now writes
         await queue.write({ pending: { put: [{ ...pending('a', 500) }], del: [] }, ledger: { put: [unkinded], del: [] } });
         await queue.write({ pending: { put: [pending('a', 300)], del: [] }, ledger: { put: [{ ...forgotten('a', 300), kind: 'pref' }], del: [] } });
         expect((await read('bots:forgets:ledger'))[key]).toEqual({ ...forgotten('a', 500), kind: 'pref' });
@@ -291,6 +278,51 @@ describe.skipIf(!REAL_REDIS)('the forget queue against a real Redis (the scripts
         await queue.write({ pending: { put: [pending('a')], del: [] }, ledger: { put: [], del: [] } });
         await queue.write({ pending: { put: [], del: [], refuse: [{ ...pending('a'), refusedSince: 99 }] }, ledger: { put: [], del: [] } });
         expect((await read('bots:forgets:pending'))[key].refusedSince).toBe(99);
+    });
+
+    const EMAIL = 'sara@example.com';
+    const ID = playerIdOf(EMAIL);
+    const byEmail = <T extends { botId: string; userUuid: string; itemKey: string }>(entry: T) => ({ ...entry, userUuid: EMAIL });
+    const bySavedId = <T extends { userUuid: string }>(entry: T) => ({ ...entry, userUuid: ID });
+    /** As an earlier release left it: under the email, written straight into the store. */
+    const left = async (hash: string, entry: { botId: string; userUuid: string; itemKey: string }) => void (await client.hSet(hash, forgetKeyOf(entry), JSON.stringify(entry)));
+
+    it('moves what an earlier release kept under an email to the saved id, made one with what is there, and takes the email out', async () => {
+        await empty();
+        const at = forgetKeyOf(bySavedId(pending('a')));
+        await left('bots:forgets:pending', byEmail({ ...pending('a', 300), first: 100 }));
+        await left('bots:forgets:ledger', byEmail({ ...forgotten('a', 300), kind: 'pref' }));
+        await left('bots:forgets:ledger', bySavedId(forgotten('a', 0)));
+        const kept = await queue.load();
+        expect(await read('bots:forgets:pending')).toEqual({ [at]: bySavedId({ ...pending('a', 300), first: 100 }) });
+        // "Whenever it was said" stands, and the kind the other one knew is kept
+        expect(await read('bots:forgets:ledger')).toEqual({ [at]: bySavedId({ ...forgotten('a', 0), kind: 'pref' }) });
+        expect(kept).toEqual({ pending: [bySavedId({ ...pending('a', 300), first: 100 })], ledger: [bySavedId({ ...forgotten('a', 0), kind: 'pref' })] });
+        await empty();
+    });
+
+    it('does not bring back an entry another server moved, and Orbit took, after this one had read it', async () => {
+        await empty();
+        await left('bots:forgets:pending', byEmail(pending('a', 300)));
+        let raced = false;
+        const late = new RedisForgetQueue(
+            () =>
+                ({
+                    multi: () => client.multi(),
+                    hGetAll: async (hash: string) => {
+                        const stored = await client.hGetAll(hash);
+                        if (!raced && hash === 'bots:forgets:pending') {
+                            raced = true;
+                            await queue.load();
+                            await queue.write({ pending: { put: [], del: [{ key: forgetKeyOf(bySavedId(pending('a'))), since: 300 }] }, ledger: { put: [], del: [] } });
+                        }
+                        return stored;
+                    },
+                }) as unknown as ForgetQueueRedis
+        );
+        expect(await late.load()).toEqual({ pending: [], ledger: [] });
+        expect(await read('bots:forgets:pending')).toEqual({});
+        await empty();
     });
 
     it('reads what it wrote, oldest first with the untimed one last', async () => {

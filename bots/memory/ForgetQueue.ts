@@ -93,33 +93,58 @@ export interface ForgetQueueRedis {
 }
 
 /**
- * Puts an entry, made one with what is stored under its name: the later ask stands (0, "whenever it was said", is later than any time), with the
- * kind either of them knows and the earlier time it first failed. So an entry moved in from another name (an email, #505) loses nothing to one
- * stored meanwhile. Run in Redis, so two bot servers cannot cross.
+ * The Lua both scripts below share: two entries of one thing made one. The later ask stands (0, "whenever it was said", is later than any
+ * time), with the kind either of them knows and the earlier time it first failed. Answers the entry, whether it is the stored one, and
+ * whether it gained something from the other.
+ */
+const ONE_OF = `
+local function rank(since) if since == 0 then return math.huge end return since end
+local function entryIn(field)
+  local raw = redis.call('HGET', KEYS[1], field)
+  if not raw then return nil, false end
+  local ok, entry = pcall(cjson.decode, raw)
+  if ok and type(entry) == 'table' and type(entry.since) == 'number' then return entry, true end
+  return nil, true
+end
+local function oneOf(mine, stored)
+  local later, other, kept = mine, stored, rank(stored.since) > rank(mine.since)
+  if kept then later, other = stored, mine end
+  local patched = false
+  if not later.kind and other.kind then later.kind, patched = other.kind, true end
+  if type(later.first) == 'number' and type(other.first) == 'number' and other.first < later.first then later.first, patched = other.first, true end
+  return later, kept, patched
+end
+`;
+
+/**
+ * Puts an entry, made one with what is stored under its name (ONE_OF). Run in Redis, so two bot servers cannot cross.
  * With a fourth argument of "existing" it only updates: an entry that is gone (another server saw Orbit take it) is not created again.
  */
-export const PUT_SCRIPT = `
-local cur = redis.call('HGET', KEYS[1], ARGV[1])
-if not cur and ARGV[4] == 'existing' then return 0 end
+export const PUT_SCRIPT = `${ONE_OF}
+local entry, there = entryIn(ARGV[1])
+if not there and ARGV[4] == 'existing' then return 0 end
 local value = ARGV[2]
-if cur then
-  local ok, entry = pcall(cjson.decode, cur)
-  if ok and type(entry) == 'table' and type(entry.since) == 'number' then
-    local stored = entry.since
-    local mine = tonumber(ARGV[3])
-    if stored == 0 then stored = math.huge end
-    if mine == 0 then mine = math.huge end
-    local later = cjson.decode(ARGV[2])
-    local other = entry
-    local kept = stored > mine
-    if kept then later, other = entry, later end
-    local patched = false
-    if not later.kind and other.kind then later.kind, patched = other.kind, true end
-    if type(later.first) == 'number' and type(other.first) == 'number' and other.first < later.first then later.first, patched = other.first, true end
-    if patched then value = cjson.encode(later) elseif kept then return 0 end
-  end
+if entry then
+  local later, kept, patched = oneOf(cjson.decode(ARGV[2]), entry)
+  if patched then value = cjson.encode(later) elseif kept then return 0 end
 end
 redis.call('HSET', KEYS[1], ARGV[1], value)
+return 1
+`;
+
+/**
+ * Moves an entry an earlier release kept under an email (field ARGV[1]) to its saved id (field ARGV[2], person ARGV[3]), made one with what
+ * is there (#505). One step in Redis, from what is stored now and not from what was read: an entry that is gone (another server moved it, and
+ * Orbit may since have taken it) is not written again, and nothing stored meanwhile is lost.
+ */
+export const MOVE_SCRIPT = `${ONE_OF}
+local moved = entryIn(ARGV[1])
+if not moved then return 0 end
+moved.userUuid = ARGV[3]
+local there = entryIn(ARGV[2])
+if there then moved = oneOf(moved, there) end
+redis.call('HSET', KEYS[1], ARGV[2], cjson.encode(moved))
+redis.call('HDEL', KEYS[1], ARGV[1])
 return 1
 `;
 
@@ -197,25 +222,44 @@ export class RedisForgetQueue implements ForgetQueueStore {
         return client;
     }
 
+    /** Both hashes as stored, once nothing in them is kept under an email: what an earlier release left so is moved in Redis first (#505). */
+    private async read(client: ForgetQueueRedis): Promise<[Record<string, string>, Record<string, string>]> {
+        const both = () => this.within(Promise.all([client.hGetAll(PENDING_KEY), client.hGetAll(LEDGER_KEY)]));
+        const [pending, ledger] = await both();
+        const moves = client.multi();
+        let moving = 0;
+        const move = (hash: string, entries: Array<{ field: string; entry: PendingItemForget | ForgottenItem }>) => {
+            for (const { field, entry } of entries) {
+                const userUuid = playerIdOf(entry.userUuid);
+                if (userUuid === entry.userUuid) continue;
+                moves.eval(MOVE_SCRIPT, { keys: [hash], arguments: [field, forgetKeyOf({ ...entry, userUuid }), userUuid] });
+                moving++;
+            }
+        };
+        move(PENDING_KEY, readEntries(pending, validPending));
+        move(LEDGER_KEY, readEntries(ledger, validForgotten));
+        if (moving === 0) return [pending, ledger];
+        await this.within(moves.exec());
+        return both();
+    }
+
     async load(): Promise<ForgetFileContents> {
         const client = this.client();
-        const [pending, ledger] = await this.within(Promise.all([client.hGetAll(PENDING_KEY), client.hGetAll(LEDGER_KEY)]));
+        const [pending, ledger] = await this.read(client);
         const waiting = readEntries(pending, validPending);
         const forgotten = readEntries(ledger, validForgotten);
         // What Orbit has not taken yet is never let go for size: it is the promise that a forgotten thing stays forgotten, and it can only grow
         // as far as what people actually had remembered. The ledger is a second protection (Orbit keeps the forget too), so its oldest
         // beyond a safety limit are let go, and only if still the ask that was read: an entry another server replaced meanwhile is left.
-        // Counted by thing, not by field: one still also kept under an email takes one place (#505)
-        const thing = (entry: ForgottenItem) => forgetKeyOf({ ...entry, userUuid: playerIdOf(entry.userUuid) });
-        const newest = new Set<string>();
-        for (let i = forgotten.length - 1; i >= 0 && newest.size < MAX_FORGOTTEN_ITEMS; i--) newest.add(thing(forgotten[i].entry));
-        const extra = forgotten.filter(({ entry }) => !newest.has(thing(entry)));
+        const extra = forgotten.slice(0, Math.max(0, forgotten.length - MAX_FORGOTTEN_ITEMS));
         if (extra.length > 0) {
             const cut = client.multi();
             for (const { field, entry } of extra) cut.eval(REMOVE_SCRIPT, { keys: [LEDGER_KEY], arguments: [field, String(entry.since)] });
             await this.within(cut.exec()).catch(() => undefined);
         }
-        return { pending: waiting.map((one) => one.entry), ledger: forgotten.filter(({ entry }) => newest.has(thing(entry))).map((one) => one.entry) };
+        // One an earlier release stored after the move above is answered under the saved id too, and moved by the next read
+        const saved = <T extends { userUuid: string }>(entry: T): T => ({ ...entry, userUuid: playerIdOf(entry.userUuid) });
+        return { pending: waiting.map((one) => saved(one.entry)), ledger: forgotten.slice(-MAX_FORGOTTEN_ITEMS).map((one) => saved(one.entry)) };
     }
 
     async write(changes: ForgetQueueChanges): Promise<void> {

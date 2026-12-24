@@ -175,16 +175,7 @@ export class PersistentMemory extends ConversationMemory {
     }
 
     /** What the store holds is taken in: an entry this process holds already is kept if it is the later ask, and the store is known to hold what it answered. */
-    private mergeStored(kept: ForgetFileContents, gone: ReadonlyMap<string, number> = new Map()): boolean {
-        // An entry an earlier release kept under an email is taken in under the saved id, and its old field goes with the next write (#505)
-        let renamed = false;
-        const taken = <T extends { botId: string; userUuid: string; itemKey: string }>(stored: T) => {
-            const entry = { ...stored, userUuid: playerIdOf(stored.userUuid) };
-            const at = forgetKeyOf(stored);
-            const key = forgetKeyOf(entry);
-            if (key !== at) renamed = true;
-            return { entry, at, key };
-        };
+    private mergeStored(kept: ForgetFileContents, gone: ReadonlyMap<string, number> = new Map()): void {
         // 0 is "whenever it was said", the latest of all
         const rank = (since: number) => (since === 0 ? Infinity : since);
         // Let go here while the store was being read (Orbit took it): a read that is not newer than what was let go is older than that, and it
@@ -193,9 +184,9 @@ export class PersistentMemory extends ConversationMemory {
             const released = gone.get(`${kind}|${key}`);
             return released !== undefined && rank(released) >= rank(since);
         };
-        for (const stored of kept.pending) {
-            const { entry, at, key } = taken(stored);
-            this.queueSynced.pending.set(at, { json: JSON.stringify(stored), since: stored.since });
+        for (const entry of kept.pending) {
+            const key = forgetKeyOf(entry);
+            this.queueSynced.pending.set(key, { json: JSON.stringify(entry), since: entry.since });
             if (letGoHere('pending', key, entry.since)) continue;
             const mine = this.unreportedItemForgets.get(key);
             if (!mine) this.unreportedItemForgets.set(key, entry);
@@ -205,9 +196,9 @@ export class PersistentMemory extends ConversationMemory {
                 this.unreportedItemForgets.set(key, { ...later, first: Math.min(entry.first, mine.first) });
             }
         }
-        for (const stored of kept.ledger) {
-            const { entry, at, key } = taken(stored);
-            this.queueSynced.ledger.set(at, { json: JSON.stringify(stored), since: stored.since });
+        for (const entry of kept.ledger) {
+            const key = forgetKeyOf(entry);
+            this.queueSynced.ledger.set(key, { json: JSON.stringify(entry), since: entry.since });
             if (letGoHere('ledger', key, entry.since)) continue;
             const mine = this.forgottenLedger.get(key);
             const later = !mine || (mine.since !== 0 && (entry.since === 0 || mine.since < entry.since)) ? entry : mine;
@@ -216,7 +207,6 @@ export class PersistentMemory extends ConversationMemory {
             if (later !== mine || known !== mine.kind) this.forgottenLedger.set(key, known ? { ...later, kind: known } : later);
         }
         this.capLedger();
-        return renamed;
     }
 
     /** A late read of the store may bring forgets that apply to what is already held: they are applied to it now. */
@@ -256,7 +246,7 @@ export class PersistentMemory extends ConversationMemory {
                 // those writes are out is noted too: the watch starts before the wait)
                 const { kept, gone } = await this.loadQueue(store, true);
                 if (store !== this.forgetQueue) return;
-                if (this.mergeStored(kept, gone)) void this.persistUnreported();
+                this.mergeStored(kept, gone);
                 // What another server forgot applies to what this one already holds (a restore does the same)
                 this.dropRecordedForgetsFromHeld();
                 // The half minute starts when the read is done; a read that failed is tried again at the next load
