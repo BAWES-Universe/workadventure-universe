@@ -58,10 +58,12 @@
     }
     h2 {
         margin: 8px 0 0;
-        max-width: 24ch;
-        font-size: 20px;
-        line-height: 1.3;
+        max-width: 22ch;
+        font-family: "Space Grotesk", "Inter", system-ui, sans-serif;
+        font-size: 22px;
+        line-height: 1.25;
         font-weight: 700;
+        text-wrap: balance;
     }
     .site {
         display: inline-flex;
@@ -76,6 +78,10 @@
         background: rgba(255, 255, 255, 0.06);
         font-size: 15px;
         font-weight: 700;
+    }
+    .site :global(svg) {
+        flex: none;
+        color: #b9a6ff;
     }
     /* A long name wraps: cut off, its end (the part that says whose it is) would be the part not seen */
     .site span {
@@ -112,6 +118,7 @@
     .choice.main {
         border-color: transparent;
         background: linear-gradient(90deg, #8629fc, #4156f6);
+        box-shadow: 0 8px 24px -8px rgba(134, 41, 252, 0.7);
     }
     .choice:focus-visible {
         outline: 2px solid #fff;

@@ -312,13 +312,16 @@
         const said: unknown = event.data;
         if (said === ARTIFACT_RELOADED) redrawIfStopped();
         else if (typeof said === "object" && said && "universe" in said && said.universe === ARTIFACT_LEFT) {
-            leftFor = { opening, site: otherSite("to" in said ? String(said.to) : "") };
+            const to = "to" in said ? String(said.to) : "";
+            leftFor = { opening, site: otherSite(to, opened?.version.url ?? "") };
         }
     }
 
+    // A "Just you" address is made for one drawing, and not every browser may draw it twice (as with Code view): a page
+    // that opens at one is asked for again
     function backToThePage() {
         leftFor = undefined;
-        redrawIfStopped();
+        if (addressEndsAt !== undefined) drawFromNewAddress();
     }
     onMount(() => {
         window.addEventListener("message", payments.onMessage);

@@ -122,4 +122,42 @@ test.describe('Artifact holder page', () => {
         await expect(artifact.getByText('Down here')).toBeVisible();
         expect(await heard(page)).toEqual([]);
     });
+
+    for (const [what, body, button, shows] of [
+        ['a phone address', `<button onclick="location.href='tel:+100'">Call</button><p>Dinner</p>`, 'Call', 'Dinner'],
+        [
+            'a page it made itself, which keeps the lock',
+            `<button onclick="make()">Make</button>
+<script>
+function make() {
+    var made = new Blob(['<p>Made here</p><img src="${OTHER}/x.png">'], { type: "text/html" });
+    location.href = URL.createObjectURL(made);
+}
+</script>`,
+            'Make',
+            'Made here',
+        ],
+    ] as const) {
+        test(`says nothing for ${what}`, async ({ page }) => {
+            let asked = 0;
+            await page.context().route(`${OTHER}/**`, (route) => {
+                asked++;
+                return route.fulfill({ contentType: 'text/html', body: 'Another website' });
+            });
+            const artifact = (await openInHolder(page, body)).frameLocator('#page');
+            await artifact.getByRole('button', { name: button }).click();
+            await expect(artifact.getByText(shows)).toBeVisible();
+            // A stopped move is told at once: this is long enough for it
+            await page.evaluate(
+                () =>
+                    new Promise<void>((done) => {
+                        setTimeout(done, 500);
+                    })
+            );
+            expect(asked).toBe(0);
+            expect(await heard(page)).not.toContainEqual(
+                expect.objectContaining({ universe: 'universe-artifact-left' })
+            );
+        });
+    }
 });

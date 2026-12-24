@@ -5,6 +5,7 @@ import {
     artifactHolderDocument,
     HOLDER_SANDBOX,
     otherSite,
+    RELOAD_WAIT_MS,
 } from "../../../src/front/Artifacts/artifactHolder";
 
 const read = (holder: string) => new DOMParser().parseFromString(holder, "text/html");
@@ -38,7 +39,9 @@ function runHolder() {
 describe("the holder page of an artifact's frame", () => {
     it("may hold only the artifact's own address", () => {
         const holder = artifactHolderDocument("https://files.test/a1/v2/index.html?x=1");
-        expect(policyOf(holder)).toBe("frame-src https://files.test/a1/v2/index.html");
+        expect(policyOf(holder)).toBe(
+            "frame-src https://files.test/a1/v2/index.html blob: mailto: tel: sms: whatsapp:"
+        );
         const page = read(holder).getElementById("page");
         expect(page?.getAttribute("src")).toBe("https://files.test/a1/v2/index.html?x=1");
         expect(page?.getAttribute("sandbox")).toBe(ARTIFACT_SANDBOX);
@@ -54,7 +57,7 @@ describe("the holder page of an artifact's frame", () => {
 
     it("writes what would end a policy source as codes, and holds nothing for an address that is not a web one", () => {
         expect(policyOf(artifactHolderDocument("https://files.test/a;b,c.html"))).toBe(
-            "frame-src https://files.test/a%3Bb%2Cc.html"
+            "frame-src https://files.test/a%3Bb%2Cc.html blob: mailto: tel: sms: whatsapp:"
         );
         for (const address of ["data:text/html,hi", "javascript:void 0", "not an address"]) {
             expect(policyOf(artifactHolderDocument(address))).toBe("frame-src 'none'");
@@ -89,35 +92,56 @@ describe("the holder page of an artifact's frame", () => {
     });
 
     it("names the page as its own frame is named, and says when the page loads again", () => {
+        vi.useFakeTimers();
         const { outer, page, window, loaded } = runHolder();
         loaded();
         expect(page.title).toBe("Menu by Omar");
+        vi.advanceTimersByTime(RELOAD_WAIT_MS);
         expect(outer.postMessage).not.toHaveBeenCalled();
         window.frameElement.title = "Menu by Sara";
         loaded();
         expect(page.title).toBe("Menu by Sara");
+        vi.advanceTimersByTime(RELOAD_WAIT_MS);
         expect(outer.postMessage).toHaveBeenCalledWith("universe-artifact-reloaded", "*");
+        vi.useRealTimers();
     });
 
-    it("says where the page was going when its move is stopped, and nothing for any other rule", () => {
+    it("says where the page was going when its move is stopped, whatever name its script gives itself", () => {
         const { outer, violated } = runHolder();
         violated({ effectiveDirective: "img-src", blockedURI: "https://other.example" });
+        expect(outer.postMessage).not.toHaveBeenCalled();
         violated({
             effectiveDirective: "frame-src",
-            blockedURI: "https://ads.example",
+            blockedURI: "https://other.example",
             sourceFile: "moz-extension://x/a.js",
         });
-        expect(outer.postMessage).not.toHaveBeenCalled();
-        violated({ effectiveDirective: "frame-src", blockedURI: "https://other.example" });
         expect(outer.postMessage.mock.calls).toEqual([[{ universe: ARTIFACT_LEFT, to: "https://other.example" }, "*"]]);
     });
 
-    it("names the other website and offers its front page only, and nothing for an address that is no website", () => {
-        expect(otherSite("https://account-login.example/sign?next=1")).toEqual({
+    it("never says the page loaded again once its move was stopped, whichever the browser tells first", () => {
+        vi.useFakeTimers();
+        for (const loadFirst of [true, false]) {
+            const { outer, violated, loaded } = runHolder();
+            const stop = () => violated({ effectiveDirective: "frame-src", blockedURI: "https://other.example" });
+            loaded();
+            for (const happen of loadFirst ? [loaded, stop] : [stop, loaded]) happen();
+            vi.advanceTimersByTime(RELOAD_WAIT_MS);
+            expect(outer.postMessage.mock.calls).toEqual([
+                [{ universe: ARTIFACT_LEFT, to: "https://other.example" }, "*"],
+            ]);
+        }
+        vi.useRealTimers();
+    });
+
+    it("names the other website and offers its front page only, and nothing for no website or the page's own host", () => {
+        const own = "https://files.test/a1/index.html";
+        expect(otherSite("https://account-login.example/sign?next=1", own)).toEqual({
             name: "account-login.example",
             address: "https://account-login.example/",
         });
-        expect(otherSite("http://other.example:8080")?.name).toBe("other.example:8080");
-        for (const to of ["data", "blob", "javascript:void 0", ""]) expect(otherSite(to)).toBeNull();
+        expect(otherSite("http://other.example:8080", own)?.name).toBe("other.example:8080");
+        for (const to of ["data", "blob", "javascript:void 0", "", "https://files.test"]) {
+            expect(otherSite(to, own)).toBeNull();
+        }
     });
 });

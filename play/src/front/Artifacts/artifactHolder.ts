@@ -12,11 +12,15 @@ export const ARTIFACT_RELOADED = "universe-artifact-reloaded";
 /** Sent by the holder when the page tried to go to another website and was stopped: `to` is what the browser names of it. */
 export const ARTIFACT_LEFT = "universe-artifact-left";
 
-/** The other website a stopped page was going to: its name, and its front page. Null for an address that is no website. */
-export function otherSite(to: string): { name: string; address: string } | null {
+/**
+ * The other website a stopped page was going to: its name, and its front page. Null for an address that is no website, and
+ * for the host the page itself (`own`) is served from, whose name would mean nothing to the reader.
+ */
+export function otherSite(to: string, own: string): { name: string; address: string } | null {
     try {
         const url = new URL(to);
         if (url.protocol !== "https:" && url.protocol !== "http:") return null;
+        if (url.origin === new URL(own).origin) return null;
         return { name: url.host, address: `${url.origin}/` };
     } catch {
         return null;
@@ -32,14 +36,17 @@ export const ARTIFACT_SANDBOX = "allow-scripts allow-forms allow-popups allow-po
  */
 export const HOLDER_SANDBOX = `${ARTIFACT_SANDBOX} allow-same-origin`;
 
+/** How long the holder waits before saying its frame loaded again. */
+export const RELOAD_WAIT_MS = 200;
+
 // Because the holder has the game's origin, what the page says must not reach the window as it is: only the payment
 // messages pass (see PagePayments), rebuilt from their own fields, and only plain values.
 const RELAY = `
 var loads = 0;
+var stopped = false;
 addEventListener("securitypolicyviolation", function (event) {
-    var rule = String(event.effectiveDirective || event.violatedDirective);
-    // A frame some browser extension put here is not the page leaving
-    if (rule.indexOf("frame-src") !== 0 || /extension:/.test(String(event.sourceFile))) return;
+    if (String(event.effectiveDirective || event.violatedDirective).indexOf("frame-src") !== 0) return;
+    stopped = true;
     parent.postMessage({ universe: "${ARTIFACT_LEFT}", to: String(event.blockedURI) }, "*");
 });
 function held() { return document.getElementById("page"); }
@@ -66,7 +73,13 @@ addEventListener("message", function (event) {
 function loaded() {
     // The window's frame carries the name of what is shown: taken from there, so a new name never draws the page again
     if (window.frameElement) held().title = window.frameElement.title;
-    if (loads++) parent.postMessage("${ARTIFACT_RELOADED}", "*");
+    // The browser's own page for a stopped move loads too, and may do so before the stop is reported: wait for that, or
+    // the window would draw the page anew and say nothing
+    if (loads++) {
+        setTimeout(function () {
+            if (!stopped) parent.postMessage("${ARTIFACT_RELOADED}", "*");
+        }, ${RELOAD_WAIT_MS});
+    }
 }
 `;
 
@@ -74,12 +87,18 @@ function attribute(value: string): string {
     return value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 
+/**
+ * What a page may also be pointed at: mail, phone and message apps, which open beside it and leave it where it is, and
+ * what the page made itself (`blob:`, which keeps the page's own lock).
+ */
+const BESIDE = "blob: mailto: tel: sms: whatsapp:";
+
 /** The one address, written as a policy source. `;` and `,` would end it, so they are written as codes. */
 function sourceOf(address: string): string {
     try {
         const url = new URL(address);
         if (url.protocol !== "https:" && url.protocol !== "http:") return "'none'";
-        return url.origin + url.pathname.replace(/;/g, "%3B").replace(/,/g, "%2C");
+        return `${url.origin}${url.pathname.replace(/;/g, "%3B").replace(/,/g, "%2C")} ${BESIDE}`;
     } catch {
         return "'none'";
     }

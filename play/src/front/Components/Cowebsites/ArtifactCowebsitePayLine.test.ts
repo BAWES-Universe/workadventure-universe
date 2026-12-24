@@ -504,6 +504,7 @@ describe("the line under a paying page in the artifact window (the approved mock
     it("puts the screen in the page's place when it tried to go to another website, until it is asked for again", async () => {
         const { target, frame, view } = await mount(false, "link", PUBLISHED, false);
         const find = (name: string) => target.querySelector(`[data-testid="${name}"]`);
+        const openings = () => api.fetchArtifact.mock.calls.filter((call) => call[2] !== undefined).length;
         const say = async (source: Window | null, to: string) => {
             const data = { universe: "universe-artifact-left", to };
             window.dispatchEvent(new MessageEvent("message", { source, data }));
@@ -520,8 +521,11 @@ describe("the line under a paying page in the artifact window (the approved mock
         expect(find("artifactLeftOpen")?.getAttribute("href")).toBe("https://other.example/");
         expect(find("artifactLeftOpen")?.getAttribute("rel")).toBe("noopener noreferrer");
 
+        const before = openings();
         (find("artifactLeftBack") as HTMLButtonElement).click();
         await settle();
+        // A private address is made for one drawing, so the page comes back from a new one
+        expect(openings()).toBe(before + 1);
         const again = find("artifactFrame") as HTMLIFrameElement;
         expect(find("artifactLeft")).toBeNull();
         expect(heldAddress(again)).toBe(heldAddress(frame));
