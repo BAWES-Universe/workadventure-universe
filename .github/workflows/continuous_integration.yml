@@ -61,12 +61,15 @@ jobs:
       # nothing uploads the maps, so they cost memory for nothing). The heap limit stays at 16 GB.
       - name: "Add swap for the build"
         run: |
+          AVAIL=$(df --output=avail -BG / | tail -1 | tr -dc 0-9)
+          SIZE=$(( AVAIL - 8 )); [ "$SIZE" -gt 32 ] && SIZE=32
           sudo swapoff -a || true
-          sudo fallocate -l 8G /mnt/swapfile
-          sudo chmod 600 /mnt/swapfile
-          sudo mkswap /mnt/swapfile
-          sudo swapon /mnt/swapfile
-          free -h
+          sudo fallocate -l "${SIZE}G" /swapfile
+          sudo chmod 600 /swapfile
+          sudo mkswap /swapfile
+          sudo swapon /swapfile
+          swapon --show
+          free -m
 
       - name: "Build"
         run: npm run build
@@ -89,8 +92,11 @@ jobs:
         run: npm run svelte-check
         working-directory: "play"
 
+      # Node's own limit here is about 4 GB, and linting play now needs a little more than that.
       - name: "Lint"
         run: npm run lint
+        env:
+          NODE_OPTIONS: --max-old-space-size=8192
         working-directory: "play"
 
       - name: "Pretty"
