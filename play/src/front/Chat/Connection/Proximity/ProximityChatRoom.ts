@@ -1033,7 +1033,7 @@ export class ProximityChatRoom implements ChatRoom {
      * The message the composer is replying to, when it is one of this chat's, and stops replying to it. A reply picked
      * in another chat stays for that chat.
      */
-    private takeMessageToReplyTo(): ChatMessage | undefined {
+    takeMessageToReplyTo(): ChatMessage | undefined {
         const selected = get(selectedChatMessageToReply);
         if (!selected || this.messages.get(selected.id) !== selected) return undefined;
         selectedChatMessageToReply.set(null);

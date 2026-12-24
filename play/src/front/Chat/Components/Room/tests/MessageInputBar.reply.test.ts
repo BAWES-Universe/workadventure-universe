@@ -617,6 +617,42 @@ describe("a reply picked in one chat, when another chat is opened", () => {
         expect(get(selectedChatMessageToReply)).toBeNull();
     });
 
+    it("lets the reply of failed files go with their box while another box of the chat stays", async () => {
+        const uploading = held<number[]>();
+        const room = chatA();
+        Object.assign(room, { sendFiles: () => uploading.promise });
+        const { box, target } = await openBox(room);
+        selectedChatMessageToReply.set(message("$one"));
+        await settle();
+        await attachAndSend(box, target);
+        uploading.resolve([1]);
+        await settle();
+        await openBox(room);
+
+        closeBox(box);
+
+        expect(get(selectedChatMessageToReply)).toBeNull();
+    });
+
+    it("does not quote in the nearby chat with a file a message that is not its own", async () => {
+        upload.uploadToUploader.mockResolvedValue({
+            location: "http://files/a.txt",
+            name: "a.txt",
+            type: "text/plain",
+        });
+        const nearby = nearbyChat(message("$near"));
+        const quoting = vi.spyOn(nearby, "quoting");
+        const { box, target } = await openBox(nearby);
+        const elsewhere = message("$elsewhere");
+        selectedChatMessageToReply.set(elsewhere);
+        await settle();
+
+        await sendFile(box, target);
+
+        expect(quoting).toHaveBeenCalled();
+        expect(quoting.mock.calls.every(([reply]) => reply === undefined)).toBe(true);
+    });
+
     it("does not keep in the draft the reply of failed files that went with the box", async () => {
         const uploading = held<number[]>();
         const room = chatA();

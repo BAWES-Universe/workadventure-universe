@@ -689,6 +689,8 @@
      * picking another message meanwhile neither changes it nor leaves it in the draft.
      */
     function takeReply(): ChatMessage | undefined {
+        // The nearby chat quotes only its own messages: it checks that itself
+        if (room instanceof ProximityChatRoom) return room.takeMessageToReplyTo();
         const reply = get(selectedChatMessageToReply) ?? undefined;
         if (reply) unselectChatMessageToReply();
         return reply;
@@ -928,7 +930,8 @@
         destroyed = true;
         selectedChatChatMessageToReplyUnsubscriber();
         openBoxes.splice(openBoxes.indexOf(draftRoomId), 1);
-        if (!openBoxes.includes(draftRoomId)) selectedChatMessageToReply.set(null);
+        // A reply that goes with this box's files is not left to another box of the chat either
+        if (goesWithFiles || !openBoxes.includes(draftRoomId)) selectedChatMessageToReply.set(null);
     });
 
     // The picker is built once and then shown and hidden. Built again on each open, a new picker could find its
