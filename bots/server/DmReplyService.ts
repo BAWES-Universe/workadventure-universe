@@ -9,6 +9,7 @@
  * It reuses BaseBehavior's helpers (attachment parsing, vision images, regenerate-on-repetition) by extending it with
  * no BotClient attached, so the bubble path itself is untouched. One instance serves every bot in the process.
  */
+import { saveCorrectionNote, tastesHeld, unlearnTastes, type CorrectionNote, type OwnWords } from '../ai/CorrectionTools';
 import { hideSecrets } from './hideSecretsInChat';
 import type { GitHubAccessCard } from '../mcp/GitHubAccessCard';
 import { BaseBehavior } from '../behaviors/BaseBehavior';
@@ -219,6 +220,8 @@ export interface DmReply {
     releaseOffer?: () => Promise<void>;
     /** The same for an App offer's card (one the person asked for by name was never claimed, so there is nothing to take back). */
     releaseApp?: () => Promise<void>;
+    /** Keeps the correction this answer noted, once the answer is out: what was saved, or null (universe-ux #135). */
+    saveCorrection?: () => Promise<{ id: string; text: string } | null>;
     /** A tool's sign-in expired and this person manages the bot (#1819): the Reconnect card to send after the reply. */
     toolSignIn?: ToolSignInCard;
     /** The reply was made from a file review's notes: it must not go where anyone else has joined the chat. */
@@ -662,6 +665,8 @@ export class DmReplyService extends BaseBehavior {
             withoutNoteIds(lastSaid.message) === withoutNoteIds(original) &&
             lastSaid.spaceName === DM_SPACE_NAME &&
             sameFiles;
+        // What was already held that they like or do not, before this message is read (a line kept as a correction is not also kept as a taste)
+        const tastesBefore = tastesHeld(memory.getMemory(botId, playerId));
         if (!alreadyKept) {
             // A forwarded message's words are somebody else's: they stay in the history (the Brick reads them as material) but nothing is learned about the person from them, only from what they wrote themselves
             const own = withoutForwardedMaterial(text);
@@ -678,6 +683,12 @@ export class DmReplyService extends BaseBehavior {
         // Artifacts made this turn go back as cards in this room; cards left from a turn that failed are dropped
         const turnMemory = memory.getMemory(botId, playerId);
         if (turnMemory) {
+            // What they typed themselves in this message, for remember_how: never a line from the system, a forwarded message or a file
+            const typed = hooks.note ? '' : withoutForwardedMaterial(text);
+            const said = turnMemory.conversationHistory.at(-1);
+            if (typed && said?.sender === 'person') turnMemory.ownWords = { text: typed, at: said.timestamp, tastesBefore };
+            else delete turnMemory.ownWords;
+            delete turnMemory.corrections;
             turnMemory.dmRoomId = hooks.roomId;
             turnMemory.dmEventId = hooks.eventId;
             turnMemory.dmEventTs = hooks.eventTs;
@@ -978,12 +989,13 @@ export class DmReplyService extends BaseBehavior {
         const cardsOutcome = cardsForReply(pendingCards, replyText);
         if (cardsOutcome.reason) console.log(`[ReplyCards] card_dropped:${cardsOutcome.reason}`);
         // A suggestion goes out only with words, and Orbit is asked about it only as its card is sent (claimOffer)
-        if (!replyText.trim()) bricks = bricks.filter((note) => note.kind !== 'offer' && note.kind !== 'app' && note.kind !== 'fact');
+        if (!replyText.trim()) bricks = bricks.filter((note) => note.kind !== 'offer' && note.kind !== 'app' && note.kind !== 'correction');
         const claimOffer = this.offerClaim(bricks, botId, person.uuid);
         const claimApp = this.appClaim(bricks, botId, person.uuid);
         const releaseOffer = this.offerRelease(bricks, botId, person.uuid);
         const releaseApp = this.appRelease(bricks, botId, person.uuid);
         const reportsDelivered = this.reportReceipts(bricks, botId);
+        const saveCorrection = this.correctionSave(bricks, botId, person.uuid, playerMemory, playerMemory?.ownWords);
         // Someone already standing in the bot's room gets no card asking them to come visit it
         const roomLink = this.isInBotRoom(botId, person.uuid)
             ? undefined
@@ -1035,6 +1047,7 @@ export class DmReplyService extends BaseBehavior {
             ...(releaseOffer ? { releaseOffer } : {}),
             ...(releaseApp ? { releaseApp } : {}),
             ...(reportsDelivered ? { reportsDelivered } : {}),
+            ...(saveCorrection ? { saveCorrection } : {}),
             ...(toolSignIn ? { toolSignIn, ...(toolSignInDelivery ? { toolSignInDelivery } : {}) } : {}),
             ...(usedReviewNotes ? { usedReviewNotes: true } : {}),
             ...(githubAccess ? { githubAccess } : {}),
@@ -1106,6 +1119,28 @@ export class DmReplyService extends BaseBehavior {
                     console.warn('[DmReplyService] Could not ask Orbit about an App offer:', error instanceof Error ? error.message : error);
                     return null;
                 }));
+    }
+
+    /**
+     * Keeps the correction this reply noted (universe-ux #135). The bridge calls it once the answer has reached the person, and
+     * shows "Memory updated" only when it gives one back.
+     */
+    private correctionSave(
+        bricks: BrickNote[],
+        botId: string,
+        userId: string,
+        memory: BotPlayerMemory | null | undefined,
+        words: OwnWords | undefined
+    ): (() => Promise<{ id: string; text: string } | null>) | undefined {
+        const note = bricks.find((one): one is CorrectionNote => one.kind === 'correction');
+        const admin = this.adminApiService;
+        if (!note || !admin) return undefined;
+        return async () => {
+            const saved = await saveCorrectionNote(admin, botId, userId, note);
+            // Kept as how they like things done, so not also as something they like or do not
+            if (saved && memory && words) unlearnTastes(memory, words);
+            return saved;
+        };
     }
 
     /** Takes back the claim for this reply's suggestion once its card was not delivered (see `releaseOffer`). Never throws. */

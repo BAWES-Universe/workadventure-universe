@@ -171,6 +171,10 @@ export interface BotPlayerMemory {
     dmArrivedAt?: number;
     /** What a direct-message turn did about Bricks (game #1996): one it made, a suggestion to show. Goes out with the reply. Runtime only. */
     pendingBricks?: import('../ai/BrickTools').BrickNote[];
+    /** What they typed in this direct-message turn, for remember_how; unset for a line from the system. Runtime only. */
+    ownWords?: import('../ai/CorrectionTools').OwnWords;
+    /** How they like things done, as read for this turn (universe-ux #135). Runtime only. */
+    corrections?: import('../ai/CorrectionTools').Corrections | null;
     /**
      * Orbit refused to carry a job on in this turn and a new job is a sensible next step (GPT's sixth answer, finding 6): the reply carries a separate "Start a new job" button for
      * the job of this title. Nothing is started by it. Runtime only.

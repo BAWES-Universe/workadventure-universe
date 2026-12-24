@@ -178,7 +178,7 @@ import { FIND_FILES_TOOL, OPEN_FILE_TOOL, SEND_AGAIN_TOOL, fileToolDefinitions, 
 import { MAKE_FILE_CUT_OFF_MESSAGE, MAKE_FILE_TOOL, formatMakeFileResult, isMakeFileTool, makeFileToolDefinition, runMakeFile, type BuiltFile } from './MakeFileTool';
 import { uploadAttachmentWithLink } from '../matrix/uploadAttachment';
 import { appActionMakesFiles, appFileLinksOf, fileLinksOf } from './ToolFileLinks';
-import { FORGET_MEMORY_TOOL, WHAT_I_REMEMBER_TOOL, isMemoryTool, memoryToolDefinitions, memoryToolsNote, runMemoryTool } from './MemoryTools';
+import { FORGET_MEMORY_TOOL, WHAT_I_REMEMBER_TOOL, isMemoryTool, memoryToolDefinitions, memoryToolsNote } from './MemoryTools';
 import type { StartKeyStore } from '../server/ComputerStartKeys';
 import { CANCEL_JOB_TOOL, COMPUTER_JOBS_TOOL, JOB_FIRST_TOOL, PAUSE_JOB_TOOL, RESUME_JOB_TOOL, STOP_COMPUTER_TOOL, TELL_JOB_TOOL, computerControlToolDefinitions, newControlState, runComputerControlTool, startControlTurn } from './ComputerControlTools';
 import { acceptedOfferArgs, askBeforeNewJob, blockedComputerCall, computerRequest, NEW_JOB_ASK_NOTE, NEW_JOB_CARD_NOTE, newJobAskSaid, settleCarryOn, READ_ONLY_NOTE, unavailableForRequest, type ComputerRequest } from './ComputerRequest';
@@ -213,7 +213,8 @@ import {
 import { brickFollowUpRules } from './brickRules';
 import { brickAbilitiesNote } from './BrickYou';
 import { hearForOvernight, sentAtOf } from './overnightYes';
-import { FORGET_SHARED_FACT_TOOL, SUGGEST_FACT_TOOL, isSharedFactTool, runSharedFactTool, sharedFactToolDefinitions, sharedFactsNote, type SharedFacts } from './SharedFactTools';
+import { FORGET_SHARED_FACT_TOOL, isSharedFactTool, runSharedFactTool, sharedFactToolDefinitions, sharedFactsNote, type SharedFacts } from './SharedFactTools';
+import { REMEMBER_HOW_TOOL, correctionToolDefinitions, correctionsNote, dropForgottenLines, runMemoryToolWithCorrections, runRememberHow, type Corrections } from './CorrectionTools';
 import { MAKE_BRICK_TOOL, SUGGEST_BRICK_TOOL, brickToolDefinitions, brickToolsNote, isBrickTool, runBrickTool, type BrickNote } from './BrickTools';
 import { CHANGE_TASK_TOOL, KEEP_WORKDAYS_TOOL, MY_TASKS_TOOL, SET_BRIEFING_TOOL, SET_GOAL_TOOL, SET_REMINDER_TOOL, SET_WATCH_TOOL, THINK_OVERNIGHT_TOOL, isTaskTool, runTaskTool, taskSettingsFor, taskToolDefinitions, taskToolsNote, tasksAreOn, type TaskSettings } from './BrickTasks';
 import { linkOfStore } from '../services/ChatFiles';
@@ -2290,7 +2291,13 @@ export class AIService {
             const brickApps = channel === 'dm' && botId && playerId !== undefined ? await this.appsForBrick(botId, playerId, botClient, adminApiService) : null;
 
             // What all of their Bricks know (universe-ux #135): only in the owner's own chat with their own Brick
-            const sharedFacts = brickChat && playerId !== undefined ? await this.sharedFactsOf(botId!, playerId, adminApiService) : null;
+            const [sharedFacts, corrections] = brickChat && playerId !== undefined
+                ? await Promise.all([this.sharedFactsOf(botId!, playerId, adminApiService), this.correctionsOf(botId!, playerId, adminApiService)])
+                : [null, null];
+            // How they like things done, kept by this Brick: what they forgot or replaced leaves the chat it holds too
+            const brickMemory = brickChat && playerId !== undefined ? this.conversationMemory?.getMemory(botId!, playerId) : undefined;
+            if (brickMemory) brickMemory.corrections = corrections;
+            const linesGone = brickMemory && corrections ? dropForgottenLines(brickMemory, corrections.dropped) : 0;
             // Null is Orbit saying it has none (or not theirs): going over chats at night is not offered then. Unreadable (undefined) keeps it, so "stop" still works
             const overnight = sharedFacts !== null;
 
@@ -2300,7 +2307,7 @@ export class AIService {
             const { prompt: basePrompt, cacheEnds: promptCacheEnds } = buildSystemPromptWithEnds({
                 chatInstructions,
                 mapContextInfo,
-                conversationContext,
+                conversationContext: linesGone > 0 ? this.conversationMemory.getConversationContext(botId!, playerId!) : conversationContext,
                 // Reads pendingMedia directly so the AI always knows about
                 // pending items at turn start.
                 pendingMediaNotice: [
@@ -2315,6 +2322,7 @@ export class AIService {
                     // Any bot, in a direct message: what it remembers about the person, and forgetting it (#2003)
                     channel === 'dm' && this.memoryToolsOn(botId, botClient) ? memoryToolsNote() : '',
                     sharedFactsNote(sharedFacts),
+                    correctionsNote(corrections),
                     computerOn ? computerToolsNote() : '',
                     computerOn && computerTurn.readOnly && !computerTurn.requestedArtifact ? READ_ONLY_NOTE : '',
                     computerTurn.offer ? 'They accepted your last offer for a new computer job. Call use_computer without try_again for that task only.' : '',
@@ -2354,6 +2362,8 @@ export class AIService {
                       computerOn || (channel === 'dm' && !!botId && playerId !== undefined && this.computerCouldBeOn(botId, playerId))
                   );
             if (sharedFacts) tools.push(...sharedFactToolDefinitions(sharedFacts.facts.length > 0));
+            // Kept with the answer, so only in a turn where they typed something themselves and have not switched learning off
+            if (corrections?.learn && brickMemory?.ownWords) tools.push(...correctionToolDefinitions());
             // The bot's own tools, by name, at the moment an event is made (the list changes as tools are offered or taken away): the only names analytics may carry
             const ownToolNames = (): Set<string> => new Set<string>((tools as Array<{ function?: { name?: string } }>).map((tool) => tool.function?.name ?? '').filter((name) => name && !toolServerMap.has(name) && !isInstantTool(name)));
             // A Brick standing in a room never uses its owner's apps, files or computer for anyone else (#2005), except a job from an App
@@ -5582,13 +5592,21 @@ ${toolsOffClosing()}`;
     }
 
     /** Runs what_i_remember or forget_memory for the person in this direct message. */
-    private async runMemoryToolCall(name: string, args: Record<string, unknown>, where: { botId?: string; playerId?: number }): Promise<Record<string, unknown>> {
-        const { botId, playerId } = where;
+    private async runMemoryToolCall(name: string, args: Record<string, unknown>, where: { botId?: string; playerId?: number; adminApiService?: AdminApiService }): Promise<Record<string, unknown>> {
+        const { botId, playerId, adminApiService } = where;
         if (!botId || playerId === undefined) return { error: "That can't be done in this chat right now." };
-        return runMemoryTool(name, args, {
-            memory: this.conversationMemory.getMemory(botId, playerId),
-            forget: (keys, kinds) => (this.conversationMemory.forgetThingsReported ?? this.conversationMemory.forgetThings!).call(this.conversationMemory, botId, playerId, keys, kinds),
-        });
+        const memory = this.conversationMemory.getMemory(botId, playerId);
+        const admin = adminApiService ?? this.adminApiService;
+        return runMemoryToolWithCorrections(
+            name,
+            args,
+            {
+                memory,
+                forget: (keys, kinds) => (this.conversationMemory.forgetThingsReported ?? this.conversationMemory.forgetThings!).call(this.conversationMemory, botId, playerId, keys, kinds),
+            },
+            // How they like things done in this Brick, read for this turn: there only in the owner's own chat
+            { items: memory?.corrections?.items ?? [], forget: (id) => admin!.forgetCorrection(botId, memory!.userUuid, id) }
+        );
     }
 
     /**
@@ -5605,12 +5623,32 @@ ${toolsOffClosing()}`;
         });
     }
 
-    /** Runs suggest_shared_fact or forget_shared_fact for the owner in this direct message. Never throws. */
-    private async runSharedFactToolCall(name: string, args: Record<string, unknown>, where: { adminApiService?: AdminApiService; botId?: string; playerId?: number }): Promise<Record<string, unknown>> {
+    /** How the owner likes things done in this Brick. Null when this person is not its owner, Orbit keeps none, or it cannot say. */
+    private async correctionsOf(botId: string, playerId: number, adminApiService?: AdminApiService): Promise<Corrections | null> {
+        const admin = adminApiService ?? this.adminApiService;
+        const userId = this.conversationMemory?.getMemory(botId, playerId)?.userUuid;
+        if (!admin?.isConfigured?.() || !userId || userId.startsWith('temp-') || typeof admin.correctionsFor !== 'function') return null;
+        return admin.correctionsFor(botId, userId).catch((error: unknown) => {
+            console.warn('[Corrections] Could not read them from Orbit:', error instanceof Error ? error.message : error);
+            return null;
+        });
+    }
+
+    /** Runs remember_how for the owner in this direct message. */
+    private runRememberHowCall(args: Record<string, unknown>, where: { botId?: string; playerId?: number }): Record<string, unknown> {
+        const memory = where.botId && where.playerId !== undefined ? this.conversationMemory?.getMemory(where.botId, where.playerId) : undefined;
+        if (!memory?.ownWords || !this.ownBricks.has(where.botId!)) return { error: "That can't be done in this chat right now." };
+        const at = memory.ownWords.at;
+        const earlier = memory.conversationHistory.filter((line) => line.sender === 'person' && line.timestamp < at).map((line) => line.message);
+        return runRememberHow(args, { words: memory.ownWords, earlier: earlier.slice(-30), corrections: memory.corrections, notes: (memory.pendingBricks ??= []) });
+    }
+
+    /** Runs forget_shared_fact for the owner in this direct message. Never throws. */
+    private async runSharedFactToolCall(args: Record<string, unknown>, where: { adminApiService?: AdminApiService; botId?: string; playerId?: number }): Promise<Record<string, unknown>> {
         const admin = where.adminApiService ?? this.adminApiService;
         const memory = where.botId && where.playerId !== undefined ? this.conversationMemory?.getMemory(where.botId, where.playerId) : undefined;
         if (!admin || !where.botId || !memory?.userUuid || !this.ownBricks.has(where.botId)) return { error: "That can't be done in this chat right now." };
-        return runSharedFactTool(name, args, { admin, botId: where.botId, userId: memory.userUuid, notes: (memory.pendingBricks ??= []) });
+        return runSharedFactTool(args, { admin, botId: where.botId, userId: memory.userUuid });
     }
 
     /** What such a Brick is told with its instructions: that it can make Bricks, and what it already suggested. */
@@ -6676,10 +6714,14 @@ ${toolsOffClosing()}`;
                         );
                         break;
 
-                    case SUGGEST_FACT_TOOL:
+                    case REMEMBER_HOW_TOOL:
+                        result = this.runRememberHowCall(
+                            typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : toolCall.arguments || {},
+                            { botId, playerId }
+                        );
+                        break;
                     case FORGET_SHARED_FACT_TOOL:
                         result = await this.runSharedFactToolCall(
-                            toolCall.name,
                             typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : toolCall.arguments || {},
                             { adminApiService, botId, playerId }
                         );
@@ -6690,7 +6732,7 @@ ${toolsOffClosing()}`;
                         result = await this.runMemoryToolCall(
                             toolCall.name,
                             typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : toolCall.arguments || {},
-                            { botId, playerId }
+                            { botId, playerId, adminApiService }
                         );
                         break;
 
