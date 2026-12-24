@@ -11,7 +11,7 @@ HIDE = [(r'(?:/home/node|~)/[^\s`"\')]*', lambda m: '(folder)/' + m[0].rstrip('/
 # The line on a page's card (today's way) says no more than the file it came with
 CARD = re.compile(r'^.* · [\w ]+ · Version \d+$')
 # Anything that looks like a key stops the packing: it is looked at by hand
-KEYS = re.compile(r'(?:sk|ak|a37|agt|pat|key|tok)[-_][A-Za-z0-9_-]{20,}|Bearer [A-Za-z0-9._-]{20,}|(?:TOKEN|SECRET|API_KEY|PASSWORD)["\']?\s*[=:]\s*["\']?[A-Za-z0-9._-]{16,}')
+KEYS = re.compile(r'(?<![A-Za-z0-9])(?:sk|ak|a37|agt|pat|key|tok)[-_][A-Za-z0-9_-]{20,}|Bearer [A-Za-z0-9._-]{20,}|(?:TOKEN|SECRET|API_KEY|PASSWORD)["\']?\s*[=:]\s*["\']?[A-Za-z0-9._-]{16,}')
 def clean(text):
     for pattern, put in HIDE: text = re.sub(pattern, put, text)
     return text
