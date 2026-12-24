@@ -96,11 +96,8 @@
     $: if (beside && chatOnTop) {
         chatOnTop = false;
         goalChosenId = undefined;
-        // A page opened from its chat sits in the list's column, beside that chat already
-        if (!pageFromChat) {
-            if (pageOfId !== undefined) appsOpen = false;
-            pageOfId = undefined;
-        }
+        if (pageOfId !== undefined) appsOpen = false;
+        pageOfId = undefined;
     }
     // "Goals and tasks" in a Brick's words, after it set one: the page opens over whatever was open
     $: if ($goalsPageRequest) {
@@ -175,12 +172,11 @@
     $: if (!goalsOpen) goalChosenId = undefined;
 
     // What shows where. On a narrow panel a chosen page takes the list's place. On a wide one the list stays and the
-    // choice opens on the right. A page opened from its chat keeps that chat on the right, so it sits in the list's column.
-    $: pageInList = pageFromChat && $selectedRoomStore !== undefined;
+    // choice opens on the right, over an open conversation (kept, unseen) when the page was opened from its chat.
     let detail: "apps" | "usage" | "brick" | "goal" | undefined;
     let listShown = true;
     $: {
-        if (beside && pageOf && !pageInList && !usageOpen) {
+        if (beside && pageOf && !usageOpen) {
             detail = appsOpen ? "apps" : "brick";
             listShown = true;
         } else {

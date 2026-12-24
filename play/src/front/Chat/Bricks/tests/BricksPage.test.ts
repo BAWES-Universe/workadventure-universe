@@ -1948,13 +1948,22 @@ describe("the Bricks page (#1995)", () => {
             expect(split()).toBe(false);
         });
 
-        it("keeps a page opened from its chat in the list's column, with that chat beside it", async () => {
+        it("opens a page from its chat on the right like a chosen Brick, over that chat, and Back leaves the chat as it was", async () => {
             selectedRoomStore.set(room("!brick"));
             openBrickPage(BRICK, { backToChat: true, chatKept: true } as { backToChat: boolean });
             await openWide();
+            // The list stays on the left and the Brick's settings take the right, where the chat is
+            expect(byId("bricksPage")).not.toBeNull();
             expect(byId("brickPage")).not.toBeNull();
-            expect(byId("bricksPage")).toBeNull();
-            expect(split()).toBe(false);
+            expect(split()).toBe(true);
+            expect(get(selectedRoomStore)?.id).toBe("!brick");
+
+            byId("edit-panel-back")?.click();
+            await settle();
+            // The page is gone and the same chat is still the open one: nothing opens it again
+            expect(get(bricksPageOpenStore)).toBe(false);
+            expect(game.openBrickChat).not.toHaveBeenCalled();
+            expect(get(selectedRoomStore)?.id).toBe("!brick");
         });
 
         it("opens the chosen goal beside Goals and tasks, with its steps, next check and buttons", async () => {
