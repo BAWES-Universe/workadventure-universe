@@ -12,7 +12,14 @@ import { selectedChatMessageToReply, shouldRestoreChatStateStore } from "../Stor
 import { openProfileRoomIdStore } from "../Stores/PartnerProfileStore";
 import { openArtifactsListStore, openRoomDetailsIdStore, openSharedItemsStore } from "../Stores/ChatDetailsStore";
 import type { ChatRoom } from "../Connection/ChatConnection";
-import { chatDepth, chatDepthStore, closeChatLevel, leaveChat } from "../ChatBack";
+import {
+    chatDepth,
+    chatDepthStore,
+    chatPanelWidthStore,
+    closeChatLevel,
+    leaveChat,
+    leaveChatForBricksPage,
+} from "../ChatBack";
 
 const room = { id: "!room", isEncrypted: { subscribe: (run: (value: boolean) => void) => (run(false), () => {}) } };
 
@@ -95,5 +102,39 @@ describe("closeChatLevel", () => {
         closeChatLevel();
         expect(get(selectedChatMessageToReply)).toBeNull();
         expect(get(shouldRestoreChatStateStore)).toBe(false);
+    });
+});
+
+describe("leaveChatForBricksPage", () => {
+    beforeEach(() => {
+        leaveChat();
+        chatVisibilityStore.set(true);
+    });
+
+    it("keeps the conversation open on a wide panel and closes only what was open over it", () => {
+        chatPanelWidthStore.set(670);
+        openRoom();
+        openProfileRoomIdStore.set("!room");
+        selectedChatMessageToReply.set(null);
+
+        expect(leaveChatForBricksPage()).toBe(true);
+        expect(get(selectedRoomStore)).toBe(room);
+        expect(get(openProfileRoomIdStore)).toBeUndefined();
+    });
+
+    it("leaves the conversation on a narrow panel, as before", () => {
+        chatPanelWidthStore.set(669);
+        openRoom();
+        openProfileRoomIdStore.set("!room");
+
+        expect(leaveChatForBricksPage()).toBe(false);
+        expect(get(selectedRoomStore)).toBeUndefined();
+        expect(get(openProfileRoomIdStore)).toBeUndefined();
+    });
+
+    it("has nothing to keep on all chats", () => {
+        chatPanelWidthStore.set(1000);
+        expect(leaveChatForBricksPage()).toBe(false);
+        expect(get(selectedRoomStore)).toBeUndefined();
     });
 });

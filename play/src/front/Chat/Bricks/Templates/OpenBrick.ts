@@ -1,6 +1,6 @@
 import { writable } from "svelte/store";
 import type { Readable } from "svelte/store";
-import { leaveChat } from "../../ChatBack";
+import { leaveChatForBricksPage } from "../../ChatBack";
 import { bricksPageOpenStore, navChat } from "../../Stores/ChatStore";
 import { askBrickMind, type BrickMindWish } from "../../../external-modules/bots/brickMindWish";
 
@@ -12,6 +12,8 @@ import { askBrickMind, type BrickMindWish } from "../../../external-modules/bots
 const requested = writable<string | undefined>(undefined);
 /** Whether that Brick's page was opened from its chat, so its Back returns there. */
 let fromChat = false;
+/** Whether the chat stayed open beside that page (a wide panel): Back then has nothing to open again. */
+let chatKept = false;
 /** The Brick whose page waits for the Bricks page to open it. */
 export const brickPageRequest: Readable<string | undefined> = { subscribe: requested.subscribe };
 
@@ -19,22 +21,26 @@ export const brickPageRequest: Readable<string | undefined> = { subscribe: reque
  * The Bricks page calls this when it has opened the page for a request. It says whether the page was opened from the
  * Brick's chat (Back then goes back to the chat), once.
  */
-export function takeBrickPageRequest(): { backToChat: boolean } {
+export function takeBrickPageRequest(): { backToChat: boolean; chatKept: boolean } {
     const backToChat = fromChat;
+    const kept = chatKept;
     fromChat = false;
+    chatKept = false;
     requested.set(undefined);
-    return { backToChat };
+    return { backToChat, chatKept: kept };
 }
 
 /**
- * Opens a Brick's page. From the Brick's chat (`backToChat`) the page's Back returns to that chat: the chat is left for
- * the page, as the page lives under the Bricks page, and opened again from Back.
+ * Opens a Brick's page. From the Brick's chat (`backToChat`) the page's Back returns to that chat. On a narrow panel the
+ * chat is left for the page, as the page lives under the Bricks page, and opened again from Back; on a wide one the chat
+ * stays open on the right beside the page.
  */
 export function openBrickPage(brickId: string, options: { backToChat?: boolean } = {}): void {
-    leaveChat();
+    const kept = leaveChatForBricksPage();
     navChat.switchToChat();
     bricksPageOpenStore.set(true);
     fromChat = options.backToChat === true;
+    chatKept = fromChat && kept;
     requested.set(brickId);
 }
 

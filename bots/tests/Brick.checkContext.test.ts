@@ -345,7 +345,7 @@ it.each(['ask', 'reached'] as const)('keeps the exact chat event for a goal resu
     api.keepAsked = vi.fn(async () => true);
     await fire();
     expect(say).toHaveBeenCalledWith('brick-1', '@p:example.test', expect.stringContaining(proposed.message), 'brick-run:occ-1',
-        { check: { v: 1, runId: 'occ-1', itemId: 'item-1', items: [{ name: 'Design' }] } });
+        { check: { v: 1, runId: 'occ-1', itemId: 'item-1', items: [{ name: 'Design' }] }, ...(kind === 'ask' ? { goalAsk: { v: 1, itemId: 'item-1', ask: 'unsure', words: expect.any(String) } } : {}) });
     expect(api.keepDelivered).toHaveBeenCalledWith('occ-1', '$notification', expect.objectContaining({
         outcome: kind === 'ask' ? 'waiting' : 'spoke', result: kind === 'ask' ? proposed.message : 'Confirmed.', raised: [news],
     }));

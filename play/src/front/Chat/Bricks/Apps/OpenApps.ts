@@ -1,6 +1,6 @@
 import { writable } from "svelte/store";
 import type { Readable } from "svelte/store";
-import { leaveChat } from "../../ChatBack";
+import { leaveChatForBricksPage } from "../../ChatBack";
 import { bricksPageOpenStore, navChat } from "../../Stores/ChatStore";
 import { appsSearchStart } from "./AppsSearch";
 import { requestAppBrick, takeAppBrickStart, type AppBrickTarget } from "./AppLink";
@@ -32,7 +32,7 @@ export function openAppsPage(options: { search?: string; brick?: AppBrickTarget 
     // A request without a Brick replaces one still waiting: the page opens as asked, not on an earlier card's Brick
     if (options.brick) requestAppBrick(options.brick);
     else takeAppBrickStart();
-    leaveChat();
+    leaveChatForBricksPage();
     navChat.switchToChat();
     bricksPageOpenStore.set(true);
     requested.set(true);

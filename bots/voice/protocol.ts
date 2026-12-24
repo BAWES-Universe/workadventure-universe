@@ -39,6 +39,8 @@ export interface RecognitionConfig {
     adapter: string; model: string; key?: string; endpoint?: string; region?: string; language?: string;
     /** Names the hearing should expect and spell as written: this bot's own name, then the other voice bots' (#1864). */
     terms?: string[];
+    /** For a note sent as a file: the languages its chat has shown the person uses, hinted when no language is fixed. */
+    languages?: string[];
 }
 /** The provider a bubble speaks with. */
 export interface SpeechConfig { adapter: string; model: string; voiceId: string; key?: string; endpoint?: string; region?: string; language?: string }

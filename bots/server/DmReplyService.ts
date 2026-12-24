@@ -60,10 +60,18 @@ function brickFacts(name: string): string {
     ].join('\n');
 }
 
+/**
+ * A Brick set to short answers (Personality on its page; a new Brick starts so). What its owner wrote still wins, and so
+ * does anything the person asks for in full.
+ */
+const SHORT_ANSWERS =
+    'How long you answer: give the answer first, in one to three sentences, and more when they ask for more. Never leave out a warning or a cost to be short. What they ask for in full (a page, a file, a list, help step by step) is given in full. When your instructions above ask for longer or different answers, follow those.';
+
 /** The instructions a bot answers by: its own, or the built-in ones for its kind. */
-export function instructionsFor(config: Pick<BotConfiguration, 'chatInstructions' | 'brick' | 'name'>): string {
+export function instructionsFor(config: Pick<BotConfiguration, 'chatInstructions' | 'brick' | 'name'> & Partial<Pick<BotConfiguration, 'behaviorConfig'>>): string {
     if (!config.brick) return config.chatInstructions || DEFAULT_INSTRUCTIONS;
-    return `${config.chatInstructions || BRICK_PERSONALITY}\n\n${brickFacts(config.name || 'Brick')}`;
+    const short = config.behaviorConfig?.answerLength === 'short' ? `\n\n${SHORT_ANSWERS}` : '';
+    return `${config.chatInstructions || BRICK_PERSONALITY}\n\n${brickFacts(config.name || 'Brick')}${short}`;
 }
 
 /** The marker a message carries when the person tapped a starter under a Brick's hello (#1995), and the one starter there is. */

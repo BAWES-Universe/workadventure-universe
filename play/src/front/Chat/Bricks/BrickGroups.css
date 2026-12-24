@@ -28,6 +28,8 @@
 }
 .bkg-tap {
     display: flex;
+    /* In a list that scrolls, a long row keeps its own height instead of shrinking and drawing over the next one */
+    flex-shrink: 0;
     align-items: center;
     gap: 12px;
     box-sizing: border-box;

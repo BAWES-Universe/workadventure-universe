@@ -5,16 +5,19 @@
     import PageButton from "../../external-modules/bots/components/page/PageButton.svelte";
     import PageGroup from "../../external-modules/bots/components/page/PageGroup.svelte";
     import { warningMessageStore } from "../../Stores/ErrorStore";
-    import { openBrickChat } from "./BrickChat";
+    import { openBrickChat, typeInBrickChat } from "./BrickChat";
     import {
         brickGoalsList,
         groupGoalItems,
+        isHeld,
+        isPausedWithGoal,
+        keepsHours,
+        sayAsked,
         sayBrief,
         sayDone,
-        saySnoozed,
+        sayScheduled,
         sayStatus,
         sayTapProblem,
-        sayWhen,
         type GoalItem,
         type GoalTap,
     } from "./BrickGoals";
@@ -87,26 +90,17 @@
         openBrickChat(botId).catch((error) => console.error(error));
     }
 
-    /** "Change" opens this Brick's chat with the goal named: the Brick asks what to change, and the person says it. */
+    /** "Change" opens this Brick's chat with the message begun: the person says what to change, and sends it themselves. */
     function change(item: GoalItem) {
-        openBrickChat(botId)
-            .then((room) => room?.sendMessage($LL.chat.brick.goals.changeAsk({ words: item.words })))
-            .catch((error) => console.error(error));
+        typeInBrickChat(botId, $LL.chat.brick.goals.changeAsk({ words: item.words })).catch((error) =>
+            console.error(error)
+        );
     }
 
     const stepClass = (step: string) => (step === "done" ? "done" : step === "doing" ? "now" : "todo");
     // $LL and $locale are passed in from the markup, so a change of language redraws these lines
     const by = (item: GoalItem, ll: TranslationFunctions) =>
         item.setBy === "brick" ? ll.chat.brick.goals.byBrick({ name }) : ll.chat.brick.goals.byYou();
-    const sub = (item: GoalItem, ll: TranslationFunctions, lang: string) =>
-        [
-            item.state === "paused" ? ll.chat.brick.goals.paused() : "",
-            sayWhen(item, Date.now(), ll, lang),
-            saySnoozed(item, Date.now(), ll, lang),
-            by(item, ll),
-        ]
-            .filter((bit) => bit !== "")
-            .join(" · ");
 </script>
 
 <PageGroup id="goals" icon={IconTargetArrow} title={$LL.chat.brick.goals.title()} {brief} {open} {onToggle}>
@@ -165,77 +159,99 @@
                         <div class="bkg-mtx">
                             <span class="bkg-cap">{$LL.chat.brick.goals.yourGoal()}</span>
                             <span class="mid" data-testid="goalWords">{item.words}</span>
-                            <span class="bkg-cn" data-testid="goalStatus">{sayStatus(item, $LL)}</span>
+                            <span
+                                class="bkg-cn"
+                                class:needs={item.asking && item.state === "on"}
+                                data-testid="goalStatus">{sayStatus(item, $LL, $locale, $items)}</span
+                            >
                         </div>
-                        {#if item.asking}
-                            <p class="ask" role="status" data-testid="goalAsk">
-                                {item.asking === "unsure"
-                                    ? $LL.chat.brick.goals.askUnsure({ name })
-                                    : $LL.chat.brick.goals.askDatePassed()}
-                            </p>
-                        {/if}
                         {#if item.steps.length > 0}
                             <ul>
                                 {#each item.steps as step, index (index)}
-                                    <li class={stepClass(step.state)} data-testid="goalStep">
+                                    <li
+                                        class={stepClass(step.state)}
+                                        class:still={item.state === "paused" || isHeld(item, $items)}
+                                        data-testid="goalStep"
+                                    >
                                         <span class="dot">{step.state === "done" ? "✓" : ""}</span>{step.text}
                                     </li>
                                 {/each}
                             </ul>
                         {/if}
-                        <div class="row">
-                            {#if item.asking}
+                        {#if item.asking && item.state === "on"}
+                            <div class="askrow" data-testid="goalAsk">
+                                <span class="bkg-cn asked" role="status" dir="auto">{sayAsked(item, name, $LL)}</span>
+                                <div class="row">
+                                    <PageButton
+                                        disabled={busy.has(item.id)}
+                                        testId="goalClose"
+                                        on:click={() => tap(item, "done")}>{$LL.chat.brick.goals.askClose()}</PageButton
+                                    >
+                                    <PageButton
+                                        disabled={busy.has(item.id)}
+                                        testId="goalKeep"
+                                        on:click={() => tap(item, "keep")}
+                                        >{$LL.chat.brick.goals.keepGoing()}</PageButton
+                                    >
+                                    <PageButton testId="goalChange" on:click={() => change(item)}
+                                        >{$LL.chat.brick.goals.askChange()}</PageButton
+                                    >
+                                </div>
+                            </div>
+                        {:else}
+                            <div class="row">
+                                <PageButton testId="goalChange" on:click={() => change(item)}
+                                    >{$LL.chat.brick.goals.change()}</PageButton
+                                >
+                                <PageButton
+                                    disabled={busy.has(item.id) || started.has(item.id)}
+                                    testId="goalRun"
+                                    on:click={() => tap(item, "run")}
+                                    >{started.has(item.id)
+                                        ? $LL.chat.brick.goals.runStarted()
+                                        : $LL.chat.brick.goals.runNow()}</PageButton
+                                >
                                 <PageButton
                                     disabled={busy.has(item.id)}
-                                    testId="goalKeep"
-                                    on:click={() => tap(item, "keep")}>{$LL.chat.brick.goals.keepGoing()}</PageButton
+                                    testId={item.state === "paused" ? "goalResume" : "goalPause"}
+                                    on:click={() => tap(item, item.state === "paused" ? "resume" : "pause")}
+                                    >{item.state === "paused"
+                                        ? $LL.chat.brick.goals.resume()
+                                        : $LL.chat.brick.goals.pause()}</PageButton
                                 >
-                            {/if}
-                            <PageButton testId="goalChange" on:click={() => change(item)}
-                                >{$LL.chat.brick.goals.change()}</PageButton
-                            >
-                            <PageButton
-                                disabled={busy.has(item.id) || started.has(item.id)}
-                                testId="goalRun"
-                                on:click={() => tap(item, "run")}
-                                >{started.has(item.id)
-                                    ? $LL.chat.brick.goals.runStarted()
-                                    : $LL.chat.brick.goals.runNow()}</PageButton
-                            >
-                            <PageButton
-                                disabled={busy.has(item.id)}
-                                testId={item.state === "paused" ? "goalResume" : "goalPause"}
-                                on:click={() => tap(item, item.state === "paused" ? "resume" : "pause")}
-                                >{item.state === "paused"
-                                    ? $LL.chat.brick.goals.resume()
-                                    : $LL.chat.brick.goals.pause()}</PageButton
-                            >
-                            <PageButton
-                                disabled={busy.has(item.id)}
-                                testId="goalDone"
-                                on:click={() => tap(item, "done")}>{$LL.chat.brick.goals.markDone()}</PageButton
-                            >
-                        </div>
+                                <PageButton
+                                    disabled={busy.has(item.id)}
+                                    testId="goalDone"
+                                    on:click={() => tap(item, "done")}>{$LL.chat.brick.goals.markDone()}</PageButton
+                                >
+                            </div>
+                        {/if}
                     </div>
                 {/each}
             {/if}
             {#if parts.scheduled.length > 0}
                 <div class="bkg-cap gap">{$LL.chat.brick.goals.scheduled()}</div>
                 {#each parts.scheduled as item (item.id)}
-                    <div class="bkg-tap" data-testid="goalScheduled">
+                    <div class="bkg-tap" class:hours={keepsHours(item)} data-testid="goalScheduled">
                         <span class="bkg-ico">
                             {#if item.kind === "reminder"}<IconBell font-size="20" />
                             {:else if item.kind === "watch"}<IconRadar font-size="20" />
                             {:else}<IconCalendarRepeat font-size="20" />{/if}
                         </span>
                         <span class="bkg-mtx"
-                            ><span class="bkg-t">{item.words}</span><span class="bkg-cn">{sub(item, $LL, $locale)}</span
+                            ><span class="bkg-t">{item.words}</span><span class="bkg-cn"
+                                >{sayScheduled(item, $items, by(item, $LL), Date.now(), $LL, $locale)}</span
                             ></span
                         >
-                        {#if item.state === "paused" && item.goalId !== null && $items.some((one) => one.id === item.goalId && one.state === "paused")}
+                        {#if isPausedWithGoal(item, $items)}
                             <!-- Paused with its goal: only the goal's own Resume brings it back, so no button of its own -->
                         {:else}
                             <span class="bkg-acts">
+                                {#if keepsHours(item)}
+                                    <PageButton testId="goalChange" on:click={() => change(item)}
+                                        >{$LL.chat.brick.goals.change()}</PageButton
+                                    >
+                                {/if}
                                 <PageButton
                                     disabled={busy.has(item.id) || started.has(item.id)}
                                     testId="goalRun"
@@ -267,6 +283,9 @@
                         {/if}
                     </div>
                 {/each}
+                {#if parts.scheduled.some(keepsHours)}
+                    <p class="bkg-note" data-testid="goalsChangeHours">{$LL.chat.brick.goals.changeHours({ name })}</p>
+                {/if}
             {/if}
             {#if parts.done.length > 0}
                 <div class="bkg-cap gap">{$LL.chat.brick.goals.done()}</div>
@@ -317,6 +336,15 @@
 </PageGroup>
 
 <style>
+    .hours {
+        flex-wrap: wrap;
+    }
+    .hours > .bkg-acts {
+        flex-basis: 100%;
+        max-width: 100%;
+        margin-top: 0;
+        padding-inline-start: 44px;
+    }
     .goal {
         display: flex;
         flex-direction: column;
@@ -334,14 +362,18 @@
         font-size: 16px;
         font-weight: 700;
     }
-    .ask {
-        margin: 0;
-        padding: 8px 10px;
-        border-radius: 10px;
-        background: rgb(134 41 252 / 0.16);
-        font-size: 13.5px;
-        line-height: 1.4;
-        color: #fff;
+    .goal .needs {
+        color: #fcd34d;
+    }
+    .askrow {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        padding-top: 10px;
+        border-top: 1px solid rgb(255 255 255 / 0.08);
+    }
+    .asked {
+        overflow-wrap: anywhere;
     }
     ul {
         display: flex;
@@ -384,6 +416,11 @@
     li.now .dot {
         background: linear-gradient(135deg, #8629fc, #4156f6);
         box-shadow: 0 0 0 3px rgb(134 41 252 / 0.25);
+    }
+    /* Paused, or waiting for usage: nothing is working on the step in hand */
+    li.now.still .dot {
+        background: rgba(255, 255, 255, 0.16);
+        box-shadow: none;
     }
     .row {
         display: flex;

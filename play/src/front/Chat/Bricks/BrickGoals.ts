@@ -20,7 +20,7 @@ export type GoalAsk = "unsure" | "date_passed";
 export type ItemCadence =
     | { type: "once"; at: number }
     | { type: "daily"; time: string; days: number[] }
-    | { type: "every"; minutes: number }
+    | { type: "every"; minutes: number; from?: string; to?: string }
     | { type: "none" };
 
 export interface GoalItem {
@@ -54,6 +54,8 @@ export interface GoalItem {
     heldSince: number | null;
     /** The one question this goal has open for its person. */
     asking: GoalAsk | null;
+    /** What it found when it asked, as said in the chat; null until the question went out. */
+    asked: string | null;
     /** The clock a daily time is read on (the zone it was set in), when Orbit says one the runtime knows. */
     timeZone: string | null;
     /** For a check a goal set for itself: the goal it belongs to. It sits under Scheduled, "by" the Brick. */
@@ -101,7 +103,12 @@ function parseCadence(value: unknown): ItemCadence {
         if (days.length > 0) return { type: "daily", time: one.time, days: days.sort((a, b) => a - b) };
     }
     if (one.type === "every" && typeof one.minutes === "number" && one.minutes > 0) {
-        return { type: "every", minutes: one.minutes };
+        const hour = (value: unknown): value is string => typeof value === "string" && /^\d{2}:\d{2}$/.test(value);
+        return {
+            type: "every",
+            minutes: one.minutes,
+            ...(hour(one.from) && hour(one.to) ? { from: one.from, to: one.to } : {}),
+        };
     }
     return { type: "none" };
 }
@@ -156,6 +163,7 @@ function readItem(one: unknown, goalId: string | null, of: BrickOf): GoalItem | 
         doneAt: time(row.doneAt),
         heldSince: time(row.heldSince),
         asking: row.asking === "unsure" || row.asking === "date_passed" ? row.asking : null,
+        asked: line(row.asked),
         timeZone: knownZone(row.timeZone),
         goalId,
     };
@@ -282,10 +290,10 @@ export function sayWhen(
 export function saySnoozed(item: GoalItem, now: number, ll: TranslationFunctions, locale?: string): string {
     if (item.snoozedUntil === null || item.state !== "on") return "";
     const g = ll.chat.brick.goals;
+    // A one-off has no schedule of its own after it: its row says the new time, and only that it was snoozed
+    if (item.cadence.type === "once") return g.snoozed();
     const until = g.snoozedUntil({ when: sayNext(item.snoozedUntil, now, ll, locale) });
-    // A one-off has no schedule of its own after it: its row already says the new time
-    if (item.cadence.type === "once" || item.nextRegularAt === null || item.nextRegularAt <= item.snoozedUntil)
-        return until;
+    if (item.nextRegularAt === null || item.nextRegularAt <= item.snoozedUntil) return until;
     return `${until} · ${g.nextRegular({ when: sayNext(item.nextRegularAt, now, ll, locale) })}`;
 }
 
@@ -298,8 +306,11 @@ function whenWords(
 ): string {
     const c = item.cadence;
     switch (c.type) {
-        case "once":
-            return `${sayDay(c.at, now, ll, locale)}, ${at(c.at, locale)}`;
+        case "once": {
+            // A snoozed one-off comes at its new time
+            const when = item.state === "on" && item.snoozedUntil !== null ? item.snoozedUntil : c.at;
+            return `${sayDay(when, now, ll, locale)}, ${at(when, locale)}`;
+        }
         case "daily": {
             const [h, m] = c.time.split(":").map(Number);
             // A daily time is read on the clock it was set in: when that is not the viewer's, the label names it
@@ -307,36 +318,130 @@ function whenWords(
                 item.timeZone !== null && !sameClock(item.timeZone, viewerZone) ? ` ${zoneName(item.timeZone)}` : "";
             return `${sayDays(c.days, ll, locale)}, ${clock(h, m, locale)}${zone}`;
         }
-        case "every":
-            return c.minutes % 60 === 0
-                ? ll.chat.brick.goals.everyHours({ count: c.minutes / 60 })
-                : ll.chat.brick.goals.everyMinutes({ count: Math.round(c.minutes) });
+        case "every": {
+            const every =
+                c.minutes % 60 === 0
+                    ? ll.chat.brick.goals.everyHours({ count: c.minutes / 60 })
+                    : ll.chat.brick.goals.everyMinutes({ count: Math.round(c.minutes) });
+            if (c.from === undefined || c.to === undefined) return every;
+            const [from, to] = [c.from, c.to].map((time) => {
+                const [h, m] = time.split(":").map(Number);
+                return clock(h, m, locale);
+            });
+            // Its hours are read on the clock it was set in, so the zone is always named with them
+            const hours = ll.chat.brick.goals.everyInHours({
+                every,
+                from,
+                to,
+                zone: zoneName(item.timeZone ?? viewerZone),
+            });
+            if (item.state !== "on" || item.snoozedUntil !== null || item.nextDueAt === null) return hours;
+            return `${hours} · ${ll.chat.brick.goals.nextCheck({ when: sayNext(item.nextDueAt, now, ll, locale) })}`;
+        }
         default:
             return item.nextDueAt !== null ? sayNext(item.nextDueAt, now, ll, locale) : "";
     }
 }
 
+/** Whether a goal's checks or the goal itself run now: not paused, and not done. */
+const running = (item: GoalItem) => item.state === "on";
+
+/** The goal and the checks it set for itself. */
+const withChecks = (goal: GoalItem, items: readonly GoalItem[]) => [
+    goal,
+    ...items.filter((item) => item.goalId === goal.id),
+];
+
+/** Whether a goal, or one of the checks it set, waits for usage. */
+export function isHeld(item: GoalItem, items: readonly GoalItem[] = []): boolean {
+    return withChecks(item, items).some((one) => running(one) && one.heldSince !== null);
+}
+
+/**
+ * When what waits for usage carries on: the soonest of a goal's own and its checks', as a time today ("11:20 AM") and with the
+ * day when it is later. Empty when Orbit gives no time still to come.
+ */
+export function sayCarriesOn(
+    item: GoalItem,
+    now: number,
+    ll: TranslationFunctions,
+    locale?: string,
+    items: readonly GoalItem[] = []
+): string {
+    const due = withChecks(item, items)
+        .filter((one) => running(one) && one.heldSince !== null && one.nextDueAt !== null && one.nextDueAt > now)
+        .map((one) => one.nextDueAt as number)
+        .sort((a, b) => a - b)[0];
+    if (due === undefined) return "";
+    return new Date(due).toDateString() === new Date(now).toDateString()
+        ? at(due, locale)
+        : sayNext(due, now, ll, locale);
+}
+
 /** The line under a goal's title: what it says about itself, or that nothing is needed from the person. */
-export function sayStatus(item: GoalItem, ll: TranslationFunctions): string {
+export function sayStatus(
+    item: GoalItem,
+    ll: TranslationFunctions,
+    locale?: string,
+    items: readonly GoalItem[] = [],
+    now: number = Date.now()
+): string {
     const g = ll.chat.brick.goals;
     if (item.state === "paused") return g.statusPaused();
-    if (item.heldSince !== null) return g.statusHeld();
+    if (item.asking === "unsure") return g.statusNeedsUnsure();
+    if (item.asking === "date_passed") return g.statusNeedsDate();
+    if (isHeld(item, items)) {
+        const when = sayCarriesOn(item, now, ll, locale, items);
+        return when ? g.statusHeldUntil({ when }) : g.statusHeld();
+    }
     if (item.statusLine) return item.statusLine;
     if (item.waitingFor) return g.statusWaiting({ what: item.waitingFor });
     return g.statusOnTrack();
 }
 
-/** Under a Done row: when it was done, and its result when it has one. */
+/** A check that keeps to hours says more, and has its own "Change": the hours are changed by saying so in chat. */
+export function keepsHours(item: GoalItem): boolean {
+    return item.cadence.type === "every" && item.cadence.from !== undefined;
+}
+
+/** What a goal asked in the chat, with the question its buttons answer. */
+export function sayAsked(item: GoalItem, name: string, ll: TranslationFunctions): string {
+    const g = ll.chat.brick.goals;
+    if (item.asked === null) return item.asking === "unsure" ? g.askUnsure({ name }) : g.askDatePassed();
+    const asked = g.askedInChat({ asked: item.asked });
+    if (/[?؟]$/.test(item.asked)) return asked;
+    return `${asked} ${item.asking === "unsure" ? g.askIsItDone() : g.askCloseOrKeep()}`;
+}
+
+/**
+ * When the Brick looks at a goal next: the soonest of the goal's own and its checks'. Null when the goal is paused or done,
+ * waits for usage, or nothing is due.
+ */
+export function nextCheckAt(item: GoalItem, items: readonly GoalItem[] = []): number | null {
+    if (!running(item) || isHeld(item, items)) return null;
+    const due = withChecks(item, items)
+        .filter((one) => running(one) && one.nextDueAt !== null)
+        .map((one) => one.nextDueAt as number)
+        .sort((a, b) => a - b)[0];
+    return due ?? null;
+}
+
+/** A watch that saw what it was told to look for: Orbit closes it with what it saw. */
+const isMetWatch = (item: GoalItem) => item.kind === "watch" && item.state === "done" && item.result !== null;
+
+const shortDate = (ms: number, locale: string | undefined, options: Intl.DateTimeFormatOptions) =>
+    new Date(ms).toLocaleDateString(locale?.toLowerCase().startsWith("en") ? "en-GB" : locale, options);
+
+/** Under a Done row: when it was done (or a watch met), and its result when it has one. */
 export function sayDone(item: GoalItem, ll: TranslationFunctions, locale?: string): string {
-    const when =
-        item.doneAt !== null
-            ? ll.chat.brick.goals.doneOn({
-                  date: new Date(item.doneAt).toLocaleDateString(
-                      locale?.toLowerCase().startsWith("en") ? "en-GB" : locale,
-                      { day: "numeric", month: "short" }
-                  ),
-              })
-            : ll.chat.brick.goals.doneRow();
+    const g = ll.chat.brick.goals;
+    let when: string;
+    if (item.doneAt === null) when = g.doneRow();
+    else if (isMetWatch(item)) {
+        // "Sat 14 Nov": the day the thing happened
+        const weekday = new Date(item.doneAt).toLocaleDateString(locale, { weekday: "short" });
+        when = g.metOn({ date: `${weekday} ${shortDate(item.doneAt, locale, { day: "numeric", month: "short" })}` });
+    } else when = g.doneOn({ date: shortDate(item.doneAt, locale, { day: "numeric", month: "short" }) });
     return item.result ? `${when} · ${item.result}` : when;
 }
 
@@ -346,26 +451,73 @@ export function sayBrief(items: readonly GoalItem[], now: number, ll: Translatio
     if (items.length === 0) return g.briefNone();
     const parts = groupGoalItems(items);
     if (parts.progress.length > 0) {
+        const goals = g.briefGoals({ count: parts.progress.length });
+        const asking = parts.progress.filter((item) => item.state === "on" && item.asking !== null).length;
+        if (asking > 0) {
+            const needs = asking === parts.progress.length ? g.briefNeedsYou() : g.briefSomeNeedYou({ count: asking });
+            return `${goals} · ${needs}`;
+        }
+        if (parts.progress.every((item) => item.state === "paused")) {
+            return g.briefPaused({ count: parts.progress.length });
+        }
+        if (parts.progress.every((item) => item.state === "paused" || isHeld(item, items))) {
+            return `${goals} · ${g.briefHeld()}`;
+        }
         // A goal in hand says when the Brick looks next: the soonest of its own and its checks
         const due = items
             .filter((item) => item.state === "on" && item.nextDueAt !== null && (item.kind === "goal" || item.goalId))
             .map((item) => item.nextDueAt as number)
             .sort((a, b) => a - b)[0];
-        const goals = g.briefGoals({ count: parts.progress.length });
         return due !== undefined ? `${goals} · ${g.briefNext({ when: sayNext(due, now, ll, locale) })}` : goals;
     }
     // The checks of a goal belong to it, so they are not counted again as scheduled
     const scheduled = parts.scheduled.filter((item) => item.goalId === null).length;
     const bits: string[] = [];
     if (scheduled > 0) bits.push(g.briefScheduled({ count: scheduled }));
-    if (parts.done.length > 0) {
+    const met = parts.done.filter(isMetWatch).length;
+    if (met > 0) bits.push(g.briefWatchesMet({ count: met }));
+    const done = parts.done.filter((item) => !isMetWatch(item));
+    if (done.length > 0) {
         bits.push(
-            parts.done.every((item) => item.kind === "goal")
-                ? g.briefGoalsDone({ count: parts.done.length })
-                : g.briefDone({ count: parts.done.length })
+            done.every((item) => item.kind === "goal")
+                ? g.briefGoalsDone({ count: done.length })
+                : g.briefDone({ count: done.length })
         );
     }
     return bits.length > 0 ? bits.join(" · ") : g.briefNone();
+}
+
+/**
+ * The line under a scheduled row on a Brick's own page. One that is paused or waits for usage says so in place of its
+ * schedule; a check paused with its goal says that, and only the goal's Resume brings it back.
+ */
+export function sayScheduled(
+    item: GoalItem,
+    items: readonly GoalItem[],
+    by: string,
+    now: number,
+    ll: TranslationFunctions,
+    locale?: string
+): string {
+    const g = ll.chat.brick.goals;
+    if (item.state === "paused") return `${isPausedWithGoal(item, items) ? g.pausedWithGoal() : g.paused()} · ${by}`;
+    if (item.heldSince !== null) {
+        const when = sayCarriesOn(item, now, ll, locale);
+        if (when) return g.rowHeldUntil({ when });
+    }
+    const snoozed = saySnoozed(item, now, ll, locale);
+    // A one-off that was snoozed says its new time and that it was snoozed, nothing more
+    const oneOffSnoozed = item.cadence.type === "once" && snoozed !== "";
+    return [sayWhen(item, now, ll, locale), snoozed, oneOffSnoozed ? "" : by].filter((bit) => bit !== "").join(" · ");
+}
+
+/** A check that is paused because its goal is: it has no button of its own. */
+export function isPausedWithGoal(item: GoalItem, items: readonly GoalItem[]): boolean {
+    return (
+        item.state === "paused" &&
+        item.goalId !== null &&
+        items.some((one) => one.id === item.goalId && one.state === "paused")
+    );
 }
 
 export type GoalsState = "loading" | "ready" | "failed";

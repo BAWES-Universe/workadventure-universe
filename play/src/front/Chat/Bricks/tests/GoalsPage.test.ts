@@ -83,7 +83,7 @@ async function settle(): Promise<void> {
 describe("Goals and tasks across all Bricks (#2002, mock t-7-all)", () => {
     let target: HTMLElement;
     let page: { $destroy: () => void } | undefined;
-    const onOpen = vi.fn<(brickId: string) => void>();
+    const onOpen = vi.fn<(item: { brickId: string }) => void>();
     const onBack = vi.fn<() => void>();
 
     beforeAll(() => {
@@ -192,7 +192,7 @@ describe("Goals and tasks across all Bricks (#2002, mock t-7-all)", () => {
         const one = all("goalsPageRow")[0];
         expect(one.getAttribute("aria-label")).toBe("Open “Plan the weekend menu” on Recipe Brick's page");
         one.click();
-        expect(onOpen).toHaveBeenLastCalledWith(RECIPE);
+        expect(onOpen).toHaveBeenLastCalledWith(expect.objectContaining({ brickId: RECIPE }));
         one.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
         expect(onOpen).toHaveBeenCalledTimes(2);
     });

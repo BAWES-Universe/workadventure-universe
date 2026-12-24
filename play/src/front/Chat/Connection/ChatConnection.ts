@@ -7,6 +7,7 @@ import type { AppOffer, BrickOffer, GuestChatLine, MadeBrick } from "../Bricks/B
 import type { BrickReport } from "../Bricks/BrickReport";
 import type { BotStatusNote } from "../Bots/BotChatStatus";
 import type { BotRoomLink } from "../Bots/BotRoomLink";
+import type { GoalAskNote } from "../Bots/GoalAsk";
 import type { BotReplyLimit } from "../Bots/BotReplyLimit";
 import type { BotKeyRefused } from "../Bots/BotKeyRefused";
 import type { BotToolSignIn } from "../Bots/BotToolSignIn";
@@ -233,6 +234,8 @@ export interface ChatMessage {
     botStatusAt?: number;
     /** Set when a bot's reply names the room it lives in: a card under the message takes you there. */
     roomLink?: BotRoomLink;
+    /** A goal's one question, on the message that asks it: the owner gets its three answers as a card. */
+    goalAsk?: GoalAskNote;
     /** Set when a bot did not answer because the person reached a reply limit (#1159): drawn as the fixed card. */
     replyLimit?: BotReplyLimit;
     /** Set when the owner's own AI key refused a Brick's reply (or three in a row): drawn as the plain-reason card with a way out. */

@@ -391,14 +391,15 @@ async function setupMatrix(): Promise<void> {
             checkRun: (runId, attempt) => adminApiService.checkItemRun(runId, attempt),
             keepDelivered: (runId, eventId, report) => adminApiService.keepItemDelivered(runId, eventId, report),
             report: (runId, report) => adminApiService.reportItemRun(runId, report),
-            keepTold: (runId) => adminApiService.keepItemTold(runId),
+            keepTold: (runId, eventId) => adminApiService.keepItemTold(runId, eventId),
             keepAsked: (runId) => adminApiService.keepItemAsked(runId),
             keepHeldTold: (itemId, waitId) => adminApiService.keepItemHeldTold(itemId, waitId),
         },
         {
             // A goal or reminder has no conversation it began in and no result to keep: a chat that turned it down is tried again, as it always was
-            say: async (brickId, matrixUserId, text, transactionId) => {
-                const spoke = await bridge.speakInDirectChat(brickId, matrixUserId, text, transactionId);
+            say: async (brickId, matrixUserId, text, transactionId, extra) => {
+                const goalAsk = extra?.goalAsk;
+                const spoke = goalAsk ? await bridge.speakInDirectChat(brickId, matrixUserId, text, transactionId, { goalAsk }) : await bridge.speakInDirectChat(brickId, matrixUserId, text, transactionId);
                 return 'eventId' in spoke ? spoke : { ok: false, reason: spoke.reason === 'origin_gone' || spoke.reason === 'refused' ? 'unsure' : spoke.reason };
             },
         },
@@ -409,7 +410,8 @@ async function setupMatrix(): Promise<void> {
             brick: async (brickId) => {
                 const config = await dmReplyService.getBotConfig(brickId);
                 if (!config || !config.brick) return null;
-                return { name: config.name || 'Brick', instructions: instructionsFor(config), providerId: config.aiProviderRef ?? null, deleted: config.brick.deleted === true };
+                // Short answers are about answering a question: a check's report keeps its own length
+                return { name: config.name || 'Brick', instructions: instructionsFor({ ...config, behaviorConfig: undefined }), providerId: config.aiProviderRef ?? null, deleted: config.brick.deleted === true };
             },
             readPage: (brickId, url) => readWebPageForTool(url, aiService.readCharsFor(brickId)),
             // The owner's Apps, used as their own chat would, a step that makes, sends or deletes asking on a card first

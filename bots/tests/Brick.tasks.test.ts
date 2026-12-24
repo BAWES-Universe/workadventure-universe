@@ -949,3 +949,45 @@ describe('what the chat shows for them', () => {
         for (const name of [SET_BRIEFING_TOOL, SET_WATCH_TOOL, SET_GOAL_TOOL]) expect(showsAsStep(name, false)).toBe(true);
     });
 });
+
+describe('a check that keeps to hours of the day', () => {
+    const inbox = { text: 'my inbox', speak_when: 'an email needs me', repeat: 'every_hours', hours: 4 };
+    const windowed = () => item({ kind: 'watch', cadence: { type: 'every', minutes: 240, from: '08:00', to: '23:00' } });
+
+    it('starts at 8 when only an end is said, and tells both ends back with the zone', async () => {
+        const { admin, context } = setUp();
+        admin.setBrickItem.mockResolvedValueOnce({ ok: true, item: windowed() });
+        const result = await runTaskTool(SET_WATCH_TOOL, { ...inbox, until_time: '23:00' }, context);
+        expect(admin.setBrickItem.mock.calls[0][1]).toMatchObject({ cadence: { type: 'every', minutes: 240, from: '08:00', to: '23:00' }, timeZone: 'Asia/Kuwait' });
+        expect(result).toMatchObject({ repeats: 'every 4 hours from 8:00 AM to 11:00 PM', time_zone: 'Asia/Kuwait' });
+        expect(String(result.note)).toContain('both the start and the end and the time zone');
+    });
+
+    it('keeps the hours said, and asks rather than guesses an end or an early start', async () => {
+        const { admin, context } = setUp();
+        await runTaskTool(SET_WATCH_TOOL, { ...inbox, from_time: '9:00', until_time: '17:00' }, context);
+        expect(admin.setBrickItem.mock.calls[0][1]).toMatchObject({ cadence: { from: '09:00', to: '17:00' } });
+        for (const bad of [{ from_time: '09:00' }, { until_time: '06:00' }, { until_time: 'late' }, { from_time: '09:00', until_time: '09:00' }, { until_time: '23:00', hours: 24 }]) {
+            expect(await runTaskTool(SET_WATCH_TOOL, { ...inbox, ...bad }, context)).toHaveProperty('error');
+        }
+        expect(admin.setBrickItem).toHaveBeenCalledTimes(1);
+    });
+
+    it('changes only the hours, keeps them when only how often changes, and drops them when asked for any hour', async () => {
+        const { admin, context } = setUp({ items: [windowed()] });
+        const change = async (args: Record<string, unknown>) => {
+            await runTaskTool(CHANGE_TASK_TOOL, { id: 'item-1', action: 'change', ...args }, context);
+            return (admin.changeBrickItem.mock.calls.at(-1) as unknown as [string, string, { change: { cadence: unknown } }])[2].change.cadence;
+        };
+        expect(await change({ until_time: '21:00' })).toEqual({ type: 'every', minutes: 240, from: '08:00', to: '21:00' });
+        expect(await change({ repeat: 'every_hours', hours: 2 })).toEqual({ type: 'every', minutes: 120, from: '08:00', to: '23:00' });
+        expect(await change({ all_day: true })).toEqual({ type: 'every', minutes: 240 });
+        expect(await change({ repeat: 'every_hours', hours: 24 })).toEqual({ type: 'every', minutes: 1440 });
+    });
+
+    it('does not put hours on a check that runs at a time of day', async () => {
+        const { admin, context } = setUp({ items: [item({ kind: 'watch', cadence: { type: 'daily', time: '09:00', days: [1] } })] });
+        expect(await runTaskTool(CHANGE_TASK_TOOL, { id: 'item-1', action: 'change', until_time: '21:00' }, context)).toHaveProperty('error');
+        expect(admin.changeBrickItem).not.toHaveBeenCalled();
+    });
+});

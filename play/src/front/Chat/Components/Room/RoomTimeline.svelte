@@ -42,6 +42,8 @@
     import VoiceDraftCard from "../Bots/VoiceDraftCard.svelte";
     import VoiceListeningRow from "../Bots/VoiceListeningRow.svelte";
     import BotAskCard from "../Bots/BotAskCard.svelte";
+    import GoalAskCard from "../Bots/GoalAskCard.svelte";
+    import { askComposerToType } from "../../Stores/ComposerWordsStore";
     import BotToolSignInCard from "../Bots/BotToolSignInCard.svelte";
     import { closeToolSignIn, isToolSignInClosed } from "../../Bots/BotToolSignIn";
     import BotGitHubAccessCard from "../Bots/BotGitHubAccessCard.svelte";
@@ -185,6 +187,8 @@
     import { IconChevronLeft, IconChevronRight, IconLoader, IconLock, IconMailBox } from "@wa-icons";
 
     export let room: ChatRoom;
+    /** Set while something else is drawn where the conversation is (a wide Bricks page): nothing in it is read then. */
+    export let covered = false;
 
     // Messages show the sender's woka when their chat account has no picture (Matrix users).
     if (!hasContext(WOKA_BY_CHAT_ID_CONTEXT)) {
@@ -945,12 +949,26 @@
         const direct = await openDirectChatRoom(botChatId);
         if (direct) nearby?.continuedPrivately(reply, direct.id);
     }
+    // A goal's question is a card while it is the newest message in the owner's own chat with the Brick that asked
+    $: goalAsk =
+        matrixRoom &&
+        partner &&
+        ownBrick &&
+        brickAnswers &&
+        !showLoading &&
+        $members.every((member) => member.id === myChatID || member.id === partner?.id) &&
+        newestLive?.goalAsk?.botId === ownBrick.id &&
+        newestLive.sender?.chatId === partner.id
+            ? newestLive.goalAsk
+            : undefined;
+    let goalAskWaiting = false;
+    $: if (!goalAsk) goalAskWaiting = false;
     $: botPlaceholder = shownAsk
         ? // A question only picks a direction, so what the person types is their answer (#1661); an approval card's is something else
           shownAsk.ask.question
             ? $LL.chat.botAsk.typeYourOwnAnswer()
             : $LL.chat.botAsk.typeSomethingElse()
-        : brickCard
+        : brickCard || goalAskWaiting
         ? $LL.chat.botAsk.typeYourOwnAnswer()
         : botState === "resting"
         ? $LL.chat.botStatus.restingPlaceholder()
@@ -1049,7 +1067,8 @@
     });
 
     afterUpdate(() => {
-        room.setTimelineAsRead();
+        // Not while another page covers the conversation: what arrives then has not been seen
+        if (!covered) room.setTimelineAsRead();
         // While the list is hidden for its first fill, it is scrolled once, when it is done.
         if (firstFillPending) return;
         // A message you just sent always shows, even if you had scrolled up (a GIF alone has no text to report it).
@@ -1955,6 +1974,20 @@
                                 closeGitHubAccess(gitHubMessageId);
                                 gitHubClosedCount += 1;
                             }}
+                        />
+                    {/key}
+                {/if}
+                {#if matrixRoom && goalAsk && ownBrick && newestLive && !brickCard && !shownAsk && !dockedSignIn && !dockedGitHub}
+                    {@const askRoomId = matrixRoom.id}
+                    {#key newestLive.id}
+                        <GoalAskCard
+                            {goalAsk}
+                            name={ownBrick.name}
+                            cardKey={`goal_ask:${newestLive.id}`}
+                            onChange={(words) => askComposerToType(askRoomId, words)}
+                            compact={askCompact}
+                            onOpen={() => chatSheetSnapStore.set("full")}
+                            bind:waiting={goalAskWaiting}
                         />
                     {/key}
                 {/if}

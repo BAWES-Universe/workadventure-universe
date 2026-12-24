@@ -1,5 +1,5 @@
 import { tick } from "svelte";
-import { get } from "svelte/store";
+import { get, readable } from "svelte/store";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 // A Brick's page is the bot page, which reads the game's settings as it loads
@@ -16,6 +16,8 @@ vi.hoisted(() => {
     // The page reads the uploader's address from the page's environment
     (globalThis as unknown as { window: { env: Record<string, string> } }).window.env = {
         UPLOADER_URL: "http://uploader.test",
+        // A Brick's chat address is one on the game's own chat server
+        MATRIX_DOMAIN: "chat.test",
     };
 });
 const game = vi.hoisted(() => ({
@@ -175,7 +177,14 @@ vi.mock("../../../Stores/MapEditorStore", async () => {
 vi.mock("../../../Stores/ErrorStore", () => ({ warningMessageStore: { addWarningMessage: game.warn } }));
 vi.mock("../../Stores/ChatStore", async () => {
     const store = await import("svelte/store");
-    return { bricksPageOpenStore: store.writable(true) };
+    return {
+        bricksPageOpenStore: store.writable(true),
+        // Opening Apps from a Brick's page shows the chat panel
+        navChat: { switchToChat: () => {} },
+        // Leaving a chat (a deleted Brick's) clears these
+        selectedChatMessageToReply: store.writable(null),
+        shouldRestoreChatStateStore: store.writable(false),
+    };
 });
 // Opening Usage from a chat leaves the chat first, which this test has no chat for: only the request is real
 vi.mock("../OpenUsage", async () => {
@@ -205,16 +214,20 @@ vi.mock("../Templates/OpenBrick", async () => {
     const store = await import("svelte/store");
     const requested = store.writable<string | undefined>(undefined);
     let fromChat = false;
+    let chatKept = false;
     return {
         brickPageRequest: { subscribe: requested.subscribe },
         takeBrickPageRequest: () => {
             const backToChat = fromChat;
+            const kept = chatKept;
             fromChat = false;
+            chatKept = false;
             requested.set(undefined);
-            return { backToChat };
+            return { backToChat, chatKept: kept };
         },
-        openBrickPage: (id: string, options: { backToChat?: boolean } = {}) => {
+        openBrickPage: (id: string, options: { backToChat?: boolean; chatKept?: boolean } = {}) => {
             fromChat = options.backToChat === true;
+            chatKept = options.chatKept === true;
             requested.set(id);
         },
     };
@@ -228,12 +241,15 @@ import { readBotVoice } from "../../../external-modules/bots/voiceModel";
 import { loadLocale } from "../../../../i18n/i18n-util.sync";
 import { setLocale } from "../../../../i18n/i18n-svelte";
 import { bricksPageOpenStore } from "../../Stores/ChatStore";
+import { selectedRoomStore } from "../../Stores/SelectRoomStore";
+import type { ChatRoom } from "../../Connection/ChatConnection";
 import { forgetMyBricks } from "../MyBricksStore";
 import { forgetBrickHome, provideBrickLocator } from "../BrickHomeStore";
 import { forgetBrickVisit, provideOwnPosition } from "../BrickVisitStore";
 import { forgetMyUsage } from "../UsageStore";
 import { openUsagePage } from "../OpenUsage";
 import { openGoalsPage } from "../OpenGoals";
+import { openAppsPage } from "../Apps/OpenApps";
 import { forgetMyApps } from "../Apps/AppsStore";
 import { openBrickPage } from "../Templates/OpenBrick";
 import BricksPage from "../BricksPage.svelte";
@@ -684,7 +700,7 @@ describe("the Bricks page (#1995)", () => {
                 "Keeps the family recipes"
             );
             expect(target.querySelector<HTMLElement>('[data-testid="bot-switch"]')).not.toBeNull();
-            // The parts a Brick has so far, in the mock's order (Vision right after Mind; Memory and Files after Behavior). The rest come with their own issues.
+            // The parts a Brick has so far, in the mock's order (Vision right after Mind; Memory, Files and On its card after Behavior). The rest come with their own issues.
             const groups = [...target.querySelectorAll<HTMLElement>('[data-testid^="bot-page-group-"]')].map(
                 (group) => group.dataset.testid
             );
@@ -698,6 +714,7 @@ describe("the Bricks page (#1995)", () => {
                 "bot-page-group-goals",
                 "bot-page-group-memory",
                 "bot-page-group-files",
+                "bot-page-group-card",
                 "bot-page-group-access",
                 "bot-page-group-companion",
                 "bot-page-group-template",
@@ -1287,6 +1304,75 @@ describe("the Bricks page (#1995)", () => {
             expect(game.openBrickChat).toHaveBeenCalledWith(MADE);
         });
 
+        it("only closes the page when the chat stayed open beside it (a wide panel): the chat is not opened again", async () => {
+            game.listMyBricks.mockResolvedValue({ bricks: [card(), made()], deleted: [], undoDays: 7 });
+            // The mock of the request also knows whether the chat stayed open beside the page (the real one decides that itself)
+            selectedRoomStore.set({ id: "!made" } as unknown as ChatRoom);
+            (openBrickPage as (id: string, options: { backToChat?: boolean; chatKept?: boolean }) => void)(MADE, {
+                backToChat: true,
+                chatKept: true,
+            });
+            await open();
+            expect(byId("brickPage")).not.toBeNull();
+
+            byId("edit-panel-back")?.click();
+            await settle();
+            expect(get(bricksPageOpenStore)).toBe(false);
+            expect(game.openBrickChat).not.toHaveBeenCalled();
+        });
+
+        it.each([
+            ["closed", undefined],
+            ["left for another chat", { id: "!other" } as unknown as ChatRoom],
+        ])("opens the chat again when the one kept beside the page was %s meanwhile", async (_, now) => {
+            game.listMyBricks.mockResolvedValue({ bricks: [card(), made()], deleted: [], undoDays: 7 });
+            selectedRoomStore.set({ id: "!made" } as unknown as ChatRoom);
+            (openBrickPage as (id: string, options: { backToChat?: boolean; chatKept?: boolean }) => void)(MADE, {
+                backToChat: true,
+                chatKept: true,
+            });
+            await open();
+            selectedRoomStore.set(now);
+            await settle();
+
+            byId("edit-panel-back")?.click();
+            await settle();
+            expect(get(bricksPageOpenStore)).toBe(false);
+            expect(game.openBrickChat).toHaveBeenCalledWith(MADE);
+        });
+
+        it.each([
+            ["closes the Brick's own chat", `@bot_${MADE}:chat.test`, undefined],
+            ["leaves another chat open", `@bot_${BRICK}:chat.test`, "!open"],
+        ])("when the Brick is deleted from the page beside the chat, %s", async (_, partner, left) => {
+            game.listMyBricks.mockResolvedValue({ bricks: [card(), made()], deleted: [], undoDays: 7 });
+            game.deleteMyBrick.mockResolvedValue({
+                brick: made({
+                    enabled: false,
+                    deletedAt: "2026-11-11T18:00:00.000Z",
+                    goneAt: "2026-11-18T18:00:00.000Z",
+                }),
+            });
+            selectedRoomStore.set({
+                id: "!open",
+                type: "direct",
+                members: readable([{ id: "@omar:chat.test" }, { id: partner }]),
+            } as unknown as ChatRoom);
+            (openBrickPage as (id: string, options: { backToChat?: boolean; chatKept?: boolean }) => void)(MADE, {
+                backToChat: true,
+                chatKept: true,
+            });
+            await open();
+
+            byId("brickDelete")?.click();
+            await settle();
+            byId("brickDeleteConfirm")?.click();
+            await settle();
+            expect(game.deleteMyBrick).toHaveBeenCalledWith(MADE);
+            expect(byId("bricksPage")).not.toBeNull();
+            expect(get(selectedRoomStore)?.id).toBe(left);
+        });
+
         it("goes back to the Bricks list, as it always did, when it was opened from the list", async () => {
             game.listMyBricks.mockResolvedValue({ bricks: [card(), made()], deleted: [], undoDays: 7 });
             await open();
@@ -1774,6 +1860,181 @@ describe("the Bricks page (#1995)", () => {
             target.querySelector<HTMLElement>('[data-testid="edit-panel-back"]')?.click();
             await settle();
             expect(byId("goalsPage")).not.toBeNull();
+        });
+    });
+
+    describe("on a wide panel, beside the list", () => {
+        const goal = {
+            id: "g1",
+            brickId: BRICK,
+            brickName: "Brick",
+            kind: "goal",
+            words: "Visa in hand before 12 Dec",
+            cadence: { type: "daily", time: "08:00", days: [0, 1, 2, 3, 4, 5, 6] },
+            nextDueAt: "2099-11-15T13:00:00.000Z",
+            steps: [
+                { text: "Book the appointment", state: "done" },
+                { text: "Send the papers", state: "doing" },
+                { text: "Collect the passport", state: "todo" },
+            ],
+            state: "on",
+            setBy: "you",
+        };
+        const byIds = (id: string) => [...target.querySelectorAll<HTMLElement>(`[data-testid="${id}"]`)];
+        const words = (el: Element | null) =>
+            (el?.textContent ?? "").replace(new RegExp("[\\u202f\\u00a0]", "g"), " ").replace(/\s+/g, " ").trim();
+        const split = () => target.querySelector(".bks")?.classList.contains("split");
+
+        async function openWide() {
+            page = new BricksPage({ target, props: { beside: true } });
+            await settle();
+        }
+        async function tap(el: HTMLElement | null | undefined) {
+            if (!el) throw new Error("Nothing to tap");
+            el.click();
+            await settle();
+        }
+        const room = (id: string) => ({ id } as unknown as ChatRoom);
+
+        beforeEach(() => selectedRoomStore.set(undefined));
+        afterEach(() => selectedRoomStore.set(undefined));
+
+        it("keeps the list, and says where a Brick's page will show until one is chosen", async () => {
+            await openWide();
+            expect(split()).toBe(true);
+            expect(byId("bricksPage")).not.toBeNull();
+            expect(words(byId("bricksChoose"))).toBe("Choose a Brick to see its page here");
+            expect(byId("brickPage")).toBeNull();
+        });
+
+        it("says nothing and leaves the right side to a conversation that is open", async () => {
+            selectedRoomStore.set(room("!open"));
+            await openWide();
+            expect(split()).toBe(false);
+            expect(byId("bricksChoose")).toBeNull();
+        });
+
+        it("opens the chosen Brick beside the list, marks its row, and follows another tap", async () => {
+            await openWide();
+            await tap(byIds("bricksRow")[0]);
+            expect(byId("bricksPage")).not.toBeNull();
+            expect(byId("brickPage")).not.toBeNull();
+            expect(byIds("bricksRow")[0].getAttribute("aria-current")).toBe("true");
+            // Nothing to go back to: the list is right there
+            expect(byId("brickPage")?.querySelector('[data-testid="edit-panel-back"]')).toBeNull();
+
+            await tap(byIds("bricksRow")[1]);
+            expect(target.querySelectorAll('[data-testid="brickPage"]')).toHaveLength(1);
+            expect(byIds("bricksRow")[1].getAttribute("aria-current")).toBe("true");
+            expect(byIds("bricksRow")[0].getAttribute("aria-current")).toBeNull();
+            expect(game.getBot).toHaveBeenLastCalledWith(MADE);
+        });
+
+        it("makes way for a conversation that is opened, and not for the same one read again", async () => {
+            selectedRoomStore.set(room("!open"));
+            await openWide();
+            await tap(byIds("bricksRow")[0]);
+            expect(split()).toBe(true);
+
+            // The chat server sent the same conversation again: nobody asked for it
+            selectedRoomStore.set(room("!open"));
+            await settle();
+            expect(byId("brickPage")).not.toBeNull();
+
+            selectedRoomStore.set(room("!other"));
+            await settle();
+            expect(byId("brickPage")).toBeNull();
+            expect(byId("bricksPage")).not.toBeNull();
+            expect(split()).toBe(false);
+        });
+
+        it("opens a page from its chat on the right like a chosen Brick, over that chat, and Back leaves the chat as it was", async () => {
+            selectedRoomStore.set(room("!brick"));
+            openBrickPage(BRICK, { backToChat: true, chatKept: true } as { backToChat: boolean });
+            await openWide();
+            // The list stays on the left and the Brick's settings take the right, where the chat is
+            expect(byId("bricksPage")).not.toBeNull();
+            expect(byId("brickPage")).not.toBeNull();
+            expect(split()).toBe(true);
+            expect(get(selectedRoomStore)?.id).toBe("!brick");
+
+            byId("edit-panel-back")?.click();
+            await settle();
+            // The page is gone and the same chat is still the open one: nothing opens it again
+            expect(get(bricksPageOpenStore)).toBe(false);
+            expect(game.openBrickChat).not.toHaveBeenCalled();
+            expect(get(selectedRoomStore)?.id).toBe("!brick");
+        });
+
+        it("opens the chosen goal beside Goals and tasks, with its steps, next check and buttons", async () => {
+            game.getAllBrickItems.mockResolvedValue({ items: [goal] });
+            await openWide();
+            await tap(byId("bricksGoalsRow")?.querySelector<HTMLElement>("button"));
+            expect(words(byId("bricksChoose"))).toBe("Choose a goal or task to see it here");
+
+            await tap(byId("goalsPageRow"));
+            expect(byId("goalsPage")).not.toBeNull();
+            expect(byId("brickPage")).toBeNull();
+            expect(words(byId("goalDetailWords"))).toBe("Visa in hand before 12 Dec");
+            expect(byIds("goalDetailStep").map(words)).toEqual([
+                "Book the appointment Done",
+                "Send the papers In progress",
+                "Collect the passport Next",
+            ]);
+            expect(words(byId("goalDetailNext"))).toContain("15 Nov");
+            expect(byId("goalsPageRow")?.getAttribute("aria-current")).toBe("true");
+
+            await tap(byId("goalDetailPause"));
+            expect(game.tapBrickItem).toHaveBeenCalledWith(BRICK, "g1", "pause");
+
+            // Its Brick's line opens the Brick's page in the same place
+            await tap(byId("goalDetailBrick"));
+            expect(byId("brickPage")).not.toBeNull();
+            expect(byId("goalsPage")).not.toBeNull();
+        });
+
+        it("gives a check that keeps to hours its Change button and line beside the list, as on the Brick's page", async () => {
+            const check = {
+                ...goal,
+                id: "s1",
+                kind: "watch",
+                words: "the gate sensor",
+                cadence: { type: "every", minutes: 60, from: "08:00", to: "18:00" },
+                steps: [],
+            };
+            game.getAllBrickItems.mockResolvedValue({ items: [check] });
+            await openWide();
+            await tap(byId("bricksGoalsRow")?.querySelector<HTMLElement>("button"));
+            await tap(byId("goalsPageRow"));
+            expect(byId("goalDetailChange")).not.toBeNull();
+            expect(words(byId("goalDetailHours"))).not.toBe("");
+            // Its line already says when it comes next: not said a second time
+            expect(words(byId("goalDetailStatus")).match(/Next check/g)).toHaveLength(1);
+            expect(byId("goalDetailNext")).toBeNull();
+        });
+
+        it("closes an open Brick page when a row under the list is tapped", async () => {
+            await openWide();
+            await tap(byIds("bricksRow")[0]);
+            await tap(byId("bricksGoalsRow")?.querySelector<HTMLElement>("button"));
+            expect(byId("goalsPage")).not.toBeNull();
+            expect(byId("brickPage")).toBeNull();
+        });
+
+        it.each([
+            ["bricksGoalsRow", "goalsPage"],
+            ["bricksUsageRow", "usagePage"],
+        ])("closes Apps, opened from a Brick's page, when %s is tapped", async (row, asked) => {
+            await openWide();
+            await tap(byIds("bricksRow")[0]);
+            openAppsPage();
+            await settle();
+            expect(byId("appsPage")).not.toBeNull();
+            expect(byId("bricksPage")).not.toBeNull();
+
+            await tap(byId(row)?.querySelector<HTMLElement>("button"));
+            expect(byId("appsPage")).toBeNull();
+            expect(byId(asked)).not.toBeNull();
         });
     });
 });

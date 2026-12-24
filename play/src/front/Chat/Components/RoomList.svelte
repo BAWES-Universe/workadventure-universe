@@ -7,6 +7,7 @@
     import { bricksPageOpenStore, chatSearchBarValue, findGroupOpenStore, navChat } from "../Stores/ChatStore";
     import { selectedRoomStore } from "../Stores/SelectRoomStore";
     import { chatBackPeekStore } from "../ChatBack";
+    import { chatCarriesItsCloseStore } from "../ChatSidebarWidthStore";
     import { INITIAL_SIDEBAR_WIDTH, loginTokenErrorStore } from "../../Stores/ChatStore";
     import { userIsConnected } from "../../Stores/MenuStore";
     import getCloseImg from "../images/get-close.png";
@@ -33,7 +34,7 @@
     import AreaChatRows from "./AreaRow/AreaChatRows.svelte";
     import OneList from "./OneList/OneList.svelte";
     import { brickEntry, type OneListEntry } from "./OneList/OneListStore";
-    import { CHAT_LAYOUT_LIMIT, resolveChatLayout } from "./ChatLayout";
+    import { CHAT_LAYOUT_LIMIT, resolveChatLayout, showNoRoomOpenPlaceholder } from "./ChatLayout";
     import {
         IconChevronRight,
         IconCloudLock,
@@ -162,20 +163,31 @@
     $: peekList = $chatBackPeekStore === "list" && sideBarWidth < CHAT_LAYOUT_LIMIT && $selectedRoomStore !== undefined;
     $: layout = resolveChatLayout(sideBarWidth, CHAT_LAYOUT_LIMIT, $selectedRoomStore !== undefined && !peekList);
     $: displayTwoColumnLayout = layout.twoColumns;
+    // The list column shows a page (Find a group, Bricks) in place of the chats: then the right side has no "Open a conversation"
+    $: pageOverList =
+        ($findGroupOpenStore && $chatConnectionStatus === "ONLINE") || ($bricksPageOpenStore && $userIsConnected);
+
+    // On a wide panel the Bricks page can take the right side too: the Brick or goal chosen on its list, or the line that
+    // says where it will show. A conversation that is open stays where it is, unseen, with its draft, files and scroll.
+    let bricksTakesRight = false;
+    $: bricksOverThread = pageOverList && $bricksPageOpenStore && displayTwoColumnLayout && bricksTakesRight;
 
     const isMatrixChatEnabled = gameScene.room.isMatrixChatEnabled;
 </script>
 
 <div
-    class="overflow-y-auto overflow-x-hidden h-full grid grid-rows-[1fr_auto] {displayTwoColumnLayout &&
-    $navChat.key === 'chat'
+    class="overflow-y-auto overflow-x-hidden h-full grid grid-rows-[1fr_auto] {bricksOverThread
+        ? 'grid-cols-[335px_1fr]'
+        : displayTwoColumnLayout && $navChat.key === 'chat'
         ? 'grid-cols-[auto_1fr]'
         : 'grid-cols-[1fr]'}"
 >
     {#if layout.showList}
         <div
             class="w-full flex flex-col border border-solid border-y-0 border-l-0 border-white/10 relative overflow-y-auto overflow-x-none"
-            style={displayTwoColumnLayout
+            style={bricksOverThread
+                ? `grid-area: 1 / 1 / 2 / -1; border-width: 0`
+                : displayTwoColumnLayout
                 ? `width:335px ;flex : 0 0 auto; margin-top: ${listTopInset}px`
                 : peekList
                 ? `grid-area: 1 / 1; margin-top: ${listTopInset}px`
@@ -184,7 +196,12 @@
             {#if $findGroupOpenStore && $chatConnectionStatus === "ONLINE"}
                 <FindGroup />
             {:else if $bricksPageOpenStore && $userIsConnected}
-                <BricksPage />
+                <!-- A conversation covered by the page still brings the panel's close button: the page starts under it -->
+                <BricksPage
+                    beside={displayTwoColumnLayout}
+                    bind:takesRight={bricksTakesRight}
+                    closeOnTop={$chatCarriesItsCloseStore && $selectedRoomStore !== undefined}
+                />
             {:else}
                 {#if $shouldRetrySendingEvents}
                     <RefreshChat />
@@ -314,13 +331,17 @@
         <div
             class="overflow-y-auto"
             data-chat-layer="thread"
-            style={peekList ? "grid-area: 1 / 1; position: relative; z-index: 41;" : undefined}
+            style={peekList
+                ? "grid-area: 1 / 1; position: relative; z-index: 41;"
+                : bricksOverThread
+                ? "grid-area: 1 / 2; visibility: hidden;"
+                : undefined}
         >
             {#key $selectedRoomStore.id}
-                <RoomTimeline room={$selectedRoomStore} />
+                <RoomTimeline room={$selectedRoomStore} covered={bricksOverThread} />
             {/key}
         </div>
-    {:else if $selectedRoomStore === undefined && sideBarWidth >= CHAT_LAYOUT_LIMIT}
+    {:else if showNoRoomOpenPlaceholder(sideBarWidth, CHAT_LAYOUT_LIMIT, $selectedRoomStore !== undefined, !pageOverList)}
         <div class="flex flex-col flex-1 ps-4 items-center pt-8">
             <div class="text-center px-3 max-w-md">
                 <img src={getCloseImg} alt="Discussion bubble" draggable="false" />

@@ -1,11 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { get } from "svelte/store";
 
-const { leaveChat, bricksPageOpenStore, switchToChat } = vi.hoisted(() => {
+const { leaveChatForBricksPage, bricksPageOpenStore, switchToChat } = vi.hoisted(() => {
     let value = false;
     const subscribers = new Set<(value: boolean) => void>();
     return {
-        leaveChat: vi.fn(),
+        leaveChatForBricksPage: vi.fn(),
         switchToChat: vi.fn(),
         bricksPageOpenStore: {
             subscribe(run: (value: boolean) => void) {
@@ -20,7 +20,7 @@ const { leaveChat, bricksPageOpenStore, switchToChat } = vi.hoisted(() => {
         },
     };
 });
-vi.mock("../../ChatBack", () => ({ leaveChat }));
+vi.mock("../../ChatBack", () => ({ leaveChatForBricksPage }));
 vi.mock("../../Stores/ChatStore", () => ({ bricksPageOpenStore, navChat: { switchToChat } }));
 
 import { openUsagePage, takeUsagePageRequest, usagePageRequest } from "../OpenUsage";
@@ -32,9 +32,9 @@ beforeEach(() => {
 });
 
 describe("opening the Usage page from a chat", () => {
-    it("leaves the chat for the list, opens the Bricks page and asks it for Usage with the task's receipt", () => {
+    it("leaves the chat for the list (or keeps it beside on a wide window), opens the Bricks page and asks it for Usage with the task's receipt", () => {
         openUsagePage({ receiptId: "act_1" });
-        expect(leaveChat).toHaveBeenCalledTimes(1);
+        expect(leaveChatForBricksPage).toHaveBeenCalledTimes(1);
         expect(switchToChat).toHaveBeenCalledTimes(1);
         expect(get(bricksPageOpenStore)).toBe(true);
         expect(get(usagePageRequest)).toEqual({ receiptId: "act_1", request: expect.any(Number) });
