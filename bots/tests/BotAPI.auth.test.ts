@@ -307,6 +307,28 @@ describe('bot server control routes', () => {
         const response = await call('POST', '/api/bots/metrics', { metrics: [] }, { 'x-bot-service-token': 'service-secret' });
         expect(response.status).not.toBe(403);
     });
+
+    it.each([
+        ['POST', '/api/test/run', { botId: 'b1' }],
+        ['POST', '/api/test/conversation', { botId: 'b1', messages: ['hi'] }],
+        ['GET', '/api/test/status', undefined],
+    ])('takes the test token on %s %s', async (method, path, body) => {
+        vi.stubEnv('BOT_SERVICE_TOKEN', 'service-secret');
+        vi.stubEnv('BOT_TEST_TOKEN', 'test-secret');
+        expect((await call(method, path, body, { 'x-bot-service-token': 'test-secret' })).status).not.toBe(403);
+        vi.unstubAllEnvs();
+    });
+
+    it.each([
+        ['GET', '/api/debug/env', undefined],
+        ['GET', '/api/bots', undefined],
+        ['POST', '/api/bots/metrics', { metrics: [] }],
+    ])('does not take the test token on %s %s', async (method, path, body) => {
+        vi.stubEnv('BOT_SERVICE_TOKEN', 'service-secret');
+        vi.stubEnv('BOT_TEST_TOKEN', 'test-secret');
+        expect((await call(method, path, body, { 'x-bot-service-token': 'test-secret' })).status).toBe(403);
+        vi.unstubAllEnvs();
+    });
 });
 
 describe('movement routes (dev only)', () => {
@@ -333,6 +355,10 @@ describe('movement routes (dev only)', () => {
         expect((await fetch(`${url}${path}`)).status).toBe(403);
         expect((await fetch(`${url}${path}`, { headers: { 'x-bot-service-token': 'wrong' } })).status).toBe(403);
         expect((await fetch(`${url}${path}`, { headers: { 'x-bot-service-token': 'service-secret' } })).status).not.toBe(403);
+        process.env.BOT_TEST_TOKEN = 'test-secret';
+        expect((await fetch(`${url}${path}`, { headers: { 'x-bot-service-token': 'test-secret' } })).status).not.toBe(403);
+        delete process.env.BOT_TEST_TOKEN;
+        expect((await fetch(`${url}${path}`, { headers: { 'x-bot-service-token': 'test-secret' } })).status).toBe(403);
     });
 });
 

@@ -1,7 +1,8 @@
 # Shared by the movement scripts (sourced, not run): where the bot server is, and curl with the operator token.
 API_URL="${BOT_API_URL:-http://bot-server.workadventure.localhost}"
-# The movement routes need the operator token (the server's BOT_SERVICE_TOKEN)
-: "${BOT_SERVICE_TOKEN:?set it to the operator token of the bot server}"
+# The movement routes need the server's BOT_TEST_TOKEN (opens only test and movement routes) or its operator token
+TOKEN="${BOT_TEST_TOKEN:-${BOT_SERVICE_TOKEN:-}}"
+: "${TOKEN:?set BOT_TEST_TOKEN to the test token of the bot server}"
 
 # The token only travels encrypted, or to this machine. The whole host is matched, so a lookalike name or a
 # "user@host" address does not pass as this machine.
@@ -16,13 +17,16 @@ elif [[ ! "$API_URL" =~ ^https:// ]]; then
     exit 1
 fi
 
-# The token goes to curl on stdin, so it never shows in the process list. A refused request fails.
-api() { printf 'x-bot-service-token: %s\n' "$BOT_SERVICE_TOKEN" | curl -sf "${LOCAL_FLAGS[@]}" -H @- "$@"; }
+# A refused or failed request stops the whole script, also from inside a pipe, so it never reports on nothing
+trap 'exit 1' TERM
 
-# Stops the script when the server is away or does not take the token, so it never reports on nothing
-require_movement_routes() {
-    if ! api "$API_URL/dev/movement/summary" > /dev/null; then
-        echo "❌ Can't read movement data from $API_URL: check the server is up and BOT_SERVICE_TOKEN is its token"
-        exit 1
-    fi
+# The token goes to curl on stdin, so it never shows in the process list
+api() {
+    printf 'x-bot-service-token: %s\n' "$TOKEN" | curl -sf "${LOCAL_FLAGS[@]}" -H @- "$@" && return 0
+    echo "❌ Can't read movement data from $API_URL: check the server is up and takes your token" >&2
+    kill "$$"
+    return 1
 }
+
+# Asks once before any report is printed
+require_movement_routes() { api "$API_URL/dev/movement/summary" > /dev/null; }

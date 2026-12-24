@@ -2,7 +2,7 @@
 
 **⚠️ CRITICAL: This is the ONLY way to test and self-improve. Do NOT create new scripts or use programmatic access.**
 
-> These routes need the operator token: add `-H "x-bot-service-token: $BOT_SERVICE_TOKEN"` to each call below. Other services accept the same token, so give it to an AI assistant only for a local development server with its own token, never a shared or live one.
+> These routes need a token. Set `BOT_TEST_TOKEN` on the bot server (while it and `BOT_SERVICE_TOKEN` are empty they are refused) and send it with each call below as `printf 'x-bot-service-token: %s\n' "$BOT_TEST_TOKEN" | curl -H @- ...` (the header goes in on stdin, so the token stays out of the process list). `BOT_TEST_TOKEN` opens only the test and movement routes: give an AI assistant that one, never `BOT_SERVICE_TOKEN`, which other services accept too.
 
 ## Testing Conversations
 

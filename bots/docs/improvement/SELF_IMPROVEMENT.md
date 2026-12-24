@@ -126,7 +126,7 @@ POST /api/bots/improve/cycle
 
 The testing system is now **on-demand** - tests are executed only when the AI assistant calls the API:
 
-> These routes need the operator token: send `-H "x-bot-service-token: $BOT_SERVICE_TOKEN"` with each call. Set `BOT_SERVICE_TOKEN` on the bot server first: while it is empty they are refused. Other services accept the same token, so give it to an AI assistant only for a local development server with its own token, never a shared or live one.
+> These routes need a token. Set `BOT_TEST_TOKEN` on the bot server (while it and `BOT_SERVICE_TOKEN` are empty they are refused) and send it with each call below as `printf 'x-bot-service-token: %s\n' "$BOT_TEST_TOKEN" | curl -H @- ...` (the header goes in on stdin, so the token stays out of the process list). `BOT_TEST_TOKEN` opens only the test and movement routes: give an AI assistant that one, never `BOT_SERVICE_TOKEN`, which other services accept too.
 
 - `POST /api/test/run` - Run test cases
 - `POST /api/test/conversation` - Simulate conversations
