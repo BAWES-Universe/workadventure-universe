@@ -155,6 +155,31 @@ describe('a batch with a part that asks first', () => {
     });
 });
 
+describe('asked for aloud, with an “allow more” that would cover everything', () => {
+    /** A held turn in a bubble: its words were said out loud. */
+    const nearby = { answersHeld: (playerId: number) => playerId === 7, isVoiceBot: () => true, getPersonForArtifacts: () => ({ signedIn: true, identifier: 'uuid-khalid', name: 'Khalid' }) };
+
+    it('never skips the question for what deletes or sends, also where the owner set it to Right away', async () => {
+        const remembered = vi.fn(async () => true);
+        const own = { GMAIL_REPLY_TO_THREAD: 'rightAway', GMAIL_DELETE_MESSAGE: 'rightAway' } as const;
+        const { service, execute, propose } = brickService(gmailPolicy(own), { approvals: { remembered } });
+        await call(service, batchArgs('GMAIL_REPLY_TO_THREAD', 'GMAIL_DELETE_MESSAGE'), nearby, 'room');
+        expect(execute).not.toHaveBeenCalled();
+        expect(remembered).not.toHaveBeenCalled();
+        expect(propose).toHaveBeenCalledWith(expect.objectContaining({ cardOnly: true, spoken: true }));
+        await call(service, batchArgs('GMAIL_REPLY_TO_THREAD'), nearby, 'room');
+        expect(execute).not.toHaveBeenCalled();
+        expect(propose).toHaveBeenLastCalledWith(expect.objectContaining({ toolName: 'GMAIL_REPLY_TO_THREAD', cardOnly: true, spoken: true }));
+    });
+
+    it('runs what the owner set to Right away', async () => {
+        const { service, execute, propose } = brickService(gmailPolicy({ GMAIL_ADD_LABEL_TO_EMAIL: 'rightAway' }));
+        await call(service, batchArgs('GMAIL_ADD_LABEL_TO_EMAIL'), nearby, 'room');
+        expect(propose).not.toHaveBeenCalled();
+        expect(sentSlugs(execute)).toEqual([['GMAIL_ADD_LABEL_TO_EMAIL']]);
+    });
+});
+
 describe('an Off part', () => {
     it('is never sent, is named in the answer, and the rest runs', async () => {
         const { service, execute, propose } = brickService(gmailPolicy({ GMAIL_DELETE_MESSAGE: 'off' }));

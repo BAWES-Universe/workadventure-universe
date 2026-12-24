@@ -486,7 +486,13 @@ describe('words said out loud (#2004)', () => {
     const open: Record<ToolHeading, ToolSetting> = { looksUp: 'rightAway', makesNew: 'rightAway', changesThings: 'rightAway', deletesOrSends: 'rightAway' };
     const args = { to: 'ali' };
 
-    it.each(['makesNew', 'changesThings', 'deletesOrSends'] as const)('asks on a card for what %s, set to run right away', async (heading) => {
+    it('runs what changes things when the owner put that heading on Right away (it starts on Asks first)', async () => {
+        const { gate } = gateFor(policy({ settings: open, tools: [['tool', { heading: 'changesThings' }]] }));
+        expect(await gate.decide(call({ spoken: true, args }))).toMatchObject({ kind: 'run', heading: 'changesThings', fromSpeech: true });
+    });
+
+    // “Makes new things” starts on Right away, so on its own it says nothing about the owner
+    it.each(['makesNew', 'deletesOrSends'] as const)('asks on a card for what %s, set to run right away', async (heading) => {
         const { gate } = gateFor(policy({ settings: open, tools: [['tool', { heading }]] }));
         expect(await gate.decide(call({ spoken: true, args }))).toEqual({ kind: 'ask', heading, notReviewed: false, policyRevision: 7, fingerprint: 'fp' });
         expect(await gate.decide(call({ args }))).toMatchObject({ kind: 'run', heading });

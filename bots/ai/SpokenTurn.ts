@@ -2,7 +2,7 @@
  * A turn whose words were said out loud (game #2004): speech is misheard and overheard, so nothing said spends or changes
  * anything for the person on the strength of the words alone. A tool that has a card asks on it and waits for the tap:
  *  - computer work asks "Start a new job?" (`ComputerRequest.askBeforeNewJob`), its other controls wait for a typed line;
- *  - an App's tool that can't be undone asks on its approval card (`ToolGate`, `Undoable`).
+ *  - an App's tool asks on its approval card unless it may run from speech (`ToolGate`, `Undoable`).
  * Of the Brick's own tools that have no card, only those listed here run from speech: they read, show, or make what can be
  * taken back. Any other is not run until the person types it. No word of what was said is read to decide any of this.
  */

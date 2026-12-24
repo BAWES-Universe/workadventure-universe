@@ -1,6 +1,7 @@
 /**
- * What can be undone (the voice rule of 24 Dec 2026): asked for aloud, it is just done. Everything else waits for a yes or a tap,
- * whatever the setting says: unknown, unreviewed, sends, buys, deletes, and a request holding any such part.
+ * What a spoken request may do without being asked (the voice rules of 24 Dec 2026): Off and Asks first hold; the owner's own
+ * Right away runs what makes or changes; with nothing chosen only what has a real way back runs; what deletes, sends or spends,
+ * and what nobody sorted or reviewed, is always asked about.
  */
 import { describe, expect, it, vi } from 'vitest';
 
@@ -9,7 +10,7 @@ vi.mock('@sentry/node', () => ({ captureException: vi.fn() }));
 import { ToolGate, type GateCall } from '../ToolGate';
 import type { PolicyTool, ServerPolicy, ToolSetting } from '../ToolPolicy';
 import type { ToolHeading } from '../ToolCatalog';
-import { canBeUndone, hasWayBack } from '../Undoable';
+import { hasWayBack, ownerChoseRightAway, runsFromSpeech, spendsMoney } from '../Undoable';
 import { waitsForTyping } from '../../ai/SpokenTurn';
 
 const OPEN: Record<ToolHeading, ToolSetting> = { looksUp: 'rightAway', makesNew: 'rightAway', changesThings: 'rightAway', deletesOrSends: 'rightAway' };
@@ -53,14 +54,14 @@ describe('the listed actions with a way back', () => {
     });
 
     it('never counts what nobody reviewed', () => {
-        expect(canBeUndone({ heading: 'looksUp', notReviewed: true })).toBe(false);
-        expect(canBeUndone({ heading: 'makesNew', notReviewed: true, undoable: true })).toBe(false);
-        expect(canBeUndone({ heading: 'makesNew' })).toBe(false);
-        expect(canBeUndone({})).toBe(false);
+        expect(runsFromSpeech({ heading: 'looksUp', notReviewed: true })).toBe(false);
+        expect(runsFromSpeech({ heading: 'makesNew', notReviewed: true, fromSpeech: true })).toBe(false);
+        expect(runsFromSpeech({ heading: 'makesNew' })).toBe(false);
+        expect(runsFromSpeech({})).toBe(false);
     });
 });
 
-describe('asked for aloud', () => {
+describe('asked for aloud, with nothing chosen by the owner', () => {
     it('just runs a listed action, alone or in a batch of such actions', async () => {
         const g = gate('appActions', APP);
         expect(await g.decide(call('TODOIST_CREATE_TASK', { content: 'milk' }))).toMatchObject({ kind: 'run' });
@@ -80,7 +81,7 @@ describe('asked for aloud', () => {
             expect(await g.decide(call(slug, args))).toMatchObject({ kind: 'ask' });
             const mixed = call(BATCH, batch(['TODOIST_CREATE_TASK', { content: 'milk' }], [slug, args]));
             expect(await g.decide(mixed)).toMatchObject({ kind: 'ask' });
-            expect(canBeUndone((await g.decide(mixed)) as never)).toBe(false);
+            expect(runsFromSpeech((await g.decide(mixed)) as never)).toBe(false);
             const split = await g.split(mixed);
             expect(split.kind === 'parts' && split.parts.map((part) => part.decision.kind)).toEqual(['run', 'ask']);
         }
@@ -89,7 +90,7 @@ describe('asked for aloud', () => {
     it('keeps the owner’s Asks first and Off', async () => {
         const asks = gate('appActions', APP, { ...OPEN, makesNew: 'asksFirst' });
         const asked = await asks.decide(call('TODOIST_CREATE_TASK', { content: 'milk' }));
-        expect(asked).toMatchObject({ kind: 'ask', undoable: true });
+        expect(asked).toMatchObject({ kind: 'ask', fromSpeech: true });
         const off = gate('appActions', APP, { ...OPEN, makesNew: 'off' });
         expect(await off.decide(call('TODOIST_CREATE_TASK', { content: 'milk' }))).toMatchObject({ kind: 'refuse', why: 'off' });
     });
@@ -103,6 +104,117 @@ describe('asked for aloud', () => {
     it('does not count a listed action the App sorted as deleting or sending', async () => {
         const g = gate('appActions', [['TODOIST_CREATE_TASK', { heading: 'deletesOrSends' }]]);
         expect(await g.decide(call('TODOIST_CREATE_TASK', { content: 'milk' }))).toMatchObject({ kind: 'ask' });
+    });
+});
+
+/** Orbit's headings as a grant starts: looks and makes Right away, changes and deletes or sends Asks first. */
+const STARTS: Record<ToolHeading, ToolSetting> = { looksUp: 'rightAway', makesNew: 'rightAway', changesThings: 'asksFirst', deletesOrSends: 'asksFirst' };
+const chose = (heading: ToolHeading, setting: ToolSetting = 'rightAway'): Partial<PolicyTool> => ({ heading, setting });
+
+/** The App's actions with the owner's own Right away on every one. */
+const ALL_CHOSEN: Array<[string, Partial<PolicyTool>]> = [
+    ['CRM_CREATE_CONTACT', chose('makesNew')],
+    ['CRM_UPDATE_CONTACT', chose('changesThings')],
+    ['GMAIL_SEND_EMAIL', chose('deletesOrSends')],
+    ['CRM_DELETE_CONTACT', chose('deletesOrSends')],
+    // Sorted as makes or changes, yet they spend: a shop's order, an invoice, a booking
+    ['SHOP_CREATE_ORDER', chose('makesNew')],
+    ['STRIPE_CREATE_INVOICE', chose('changesThings')],
+    ['STRIPE_CREATE_CHARGE', chose('changesThings')],
+    ['HOTEL_CREATE_BOOKING', chose('makesNew')],
+    ['BANK_CREATE_TRANSFER', chose('changesThings')],
+    ['ADS_UPDATE_CAMPAIGN', chose('changesThings')],
+];
+const SPENDS_OR_SENDS = ALL_CHOSEN.slice(2).map(([name]) => name);
+
+describe('Off and Asks first always win', () => {
+    it('holds over the heading’s Right away and over the listed actions', async () => {
+        for (const [setting, verdict] of [['off', 'refuse'], ['asksFirst', 'ask']] as const) {
+            const own = gate('appActions', [['TODOIST_CREATE_TASK', { setting }], ['CRM_UPDATE_CONTACT', chose('changesThings', setting)]]);
+            expect(await own.decide(call('TODOIST_CREATE_TASK', { content: 'milk' }))).toMatchObject({ kind: verdict });
+            expect(await own.decide(call('CRM_UPDATE_CONTACT', {}))).toMatchObject({ kind: verdict });
+            const heading = gate('appActions', APP, { ...OPEN, makesNew: setting });
+            expect(await heading.decide(call('TODOIST_CREATE_TASK', { content: 'milk' }))).toMatchObject({ kind: verdict });
+        }
+        // Asks first on one that spends: no allow-more may answer for the person
+        const spends = await gate('appActions', [['SHOP_CREATE_ORDER', chose('makesNew', 'asksFirst')]]).decide(call('SHOP_CREATE_ORDER', {}));
+        expect(runsFromSpeech(spends as never)).toBe(false);
+    });
+});
+
+describe('the owner’s own Right away on what makes or changes', () => {
+    it('runs a spoken ask: an action’s own choice, on either heading', async () => {
+        const g = gate('appActions', ALL_CHOSEN, STARTS);
+        for (const name of ['CRM_CREATE_CONTACT', 'CRM_UPDATE_CONTACT']) {
+            const decision = await g.decide(call(name, {}));
+            expect(decision, name).toMatchObject({ kind: 'run' });
+            expect(runsFromSpeech(decision as never)).toBe(true);
+        }
+        const both = call(BATCH, batch(['CRM_CREATE_CONTACT', {}], ['CRM_UPDATE_CONTACT', {}]));
+        expect(await g.decide(both)).toMatchObject({ kind: 'run', fromSpeech: true });
+        const split = await g.split(both);
+        expect(split.kind === 'parts' && split.parts.map((part) => part.decision.kind)).toEqual(['run', 'run']);
+    });
+
+    it('runs a spoken ask: “Changes things” put on Right away, on an App and on a server of their own', async () => {
+        const app = gate('appActions', [['CRM_UPDATE_CONTACT', { heading: 'changesThings' }]], OPEN);
+        expect(await app.decide(call('CRM_UPDATE_CONTACT', {}))).toMatchObject({ kind: 'run' });
+        const own = gate('tools', [['update_contact', { heading: 'changesThings' }]], OPEN);
+        expect(await own.decide(call('update_contact', {}))).toMatchObject({ kind: 'run', fromSpeech: true });
+    });
+
+    it('cannot tell a chosen Right away from the starting one on “Makes new things”, or on GitHub: the stricter reading asks', async () => {
+        expect(await gate('appActions', [['CRM_CREATE_CONTACT', {}]]).decide(call('CRM_CREATE_CONTACT', {}))).toMatchObject({ kind: 'ask' });
+        expect(await gate('tools', [['create_contact', {}]]).decide(call('create_contact', {}))).toMatchObject({ kind: 'ask' });
+        const github = gate('appActions', [['github_merge_pull_request', { heading: 'changesThings' }]]);
+        expect(await github.decide(call('github_merge_pull_request', {}))).toMatchObject({ kind: 'ask' });
+        const theirs = gate('appActions', [['github_merge_pull_request', chose('changesThings')]]);
+        expect(await theirs.decide(call('github_merge_pull_request', {}))).toMatchObject({ kind: 'run' });
+        expect(ownerChoseRightAway(null, 'rightAway', 'makesNew', 'CRM_CREATE_CONTACT')).toBe(false);
+        expect(ownerChoseRightAway(null, 'rightAway', 'changesThings', 'CRM_UPDATE_CONTACT')).toBe(true);
+        expect(ownerChoseRightAway('asksFirst', 'rightAway', 'changesThings', 'CRM_UPDATE_CONTACT')).toBe(false);
+        expect(ownerChoseRightAway('rightAway', 'rightAway', 'deletesOrSends', 'GMAIL_SEND_EMAIL')).toBe(false);
+    });
+});
+
+describe('what deletes, sends or spends', () => {
+    it('is asked about also where the owner set Right away, alone or inside a batch, and no allow-more covers it', async () => {
+        const g = gate('appActions', ALL_CHOSEN);
+        for (const name of SPENDS_OR_SENDS) {
+            const alone = await g.decide(call(name, {}));
+            expect(alone, name).toMatchObject({ kind: 'ask' });
+            expect(runsFromSpeech(alone as never), name).toBe(false);
+            const mixed = call(BATCH, batch(['CRM_UPDATE_CONTACT', {}], [name, {}]));
+            const whole = await g.decide(mixed);
+            expect(whole, name).toMatchObject({ kind: 'ask' });
+            expect(runsFromSpeech(whole as never), name).toBe(false);
+            const split = await g.split(mixed);
+            expect(split.kind === 'parts' && split.parts.map((part) => part.decision.kind), name).toEqual(['run', 'ask']);
+        }
+        const own = gate('tools', [['createOrder', { heading: 'changesThings' }], ['send_note', { heading: 'deletesOrSends' }]]);
+        expect(await own.decide(call('createOrder', {}))).toMatchObject({ kind: 'ask' });
+        expect(await own.decide(call('send_note', {}))).toMatchObject({ kind: 'ask' });
+        for (const name of ['GMAIL_CREATE_EMAIL_DRAFT', 'TODOIST_CREATE_TASK', 'GOOGLECALENDAR_CREATE_EVENT', 'CRM_UPDATE_CONTACT']) expect(spendsMoney(name), name).toBe(false);
+    });
+});
+
+describe('not sorted or not reviewed', () => {
+    it('asks, whatever the settings say', async () => {
+        // No row on the App, or a row nobody sorted: judged as deletes or sends
+        const app = gate('appActions', [['CRM_ARCHIVE', { heading: null, setting: 'rightAway' }]]);
+        for (const name of ['CRM_ARCHIVE', 'CRM_NOT_IN_THE_LIST']) expect(await app.decide(call(name, {}))).toMatchObject({ kind: 'ask', heading: 'deletesOrSends' });
+        // A tool of their own nobody confirmed, tried by a manager: asked every time. A server never checked is not used at all
+        const own = gate('tools', [['update_contact', { heading: 'changesThings', confirmed: false }]]);
+        const tried = await own.decide(call('update_contact', {}));
+        expect(tried).toMatchObject({ kind: 'ask', notReviewed: true });
+        expect(runsFromSpeech(tried as never)).toBe(false);
+    });
+});
+
+describe('typed', () => {
+    it('runs whatever is set to Right away, as before: none of this applies', async () => {
+        const g = gate('appActions', ALL_CHOSEN);
+        for (const [name] of ALL_CHOSEN) expect(await g.decide(call(name, {}, false)), name).toMatchObject({ kind: 'run' });
     });
 });
 

@@ -70,6 +70,8 @@ export interface ActionVerdict {
     title: string;
     heading: ToolHeading;
     setting: ToolSetting;
+    /** The action's own choice, when it has one: what `setting` is taken from instead of the heading's. */
+    own: ToolSetting | null;
 }
 
 /**
@@ -86,7 +88,7 @@ export function judgeAction(policy: Pick<ServerPolicy, 'tools' | 'settings'>, sl
     const byName = nameRule(key);
     const heading: ToolHeading = row?.heading ? (byName ? stricterHeading(row.heading, byName) : row.heading) : (byName ?? 'deletesOrSends');
     const setting = row?.setting ?? policy.settings[heading];
-    return { slug: slug.trim(), title: row?.title || actionName(slug.trim(), appName), heading, setting };
+    return { slug: slug.trim(), title: row?.title || actionName(slug.trim(), appName), heading, setting, own: row?.setting ?? null };
 }
 
 /**
