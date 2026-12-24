@@ -65,6 +65,16 @@ describe('PersistentMemory: a player number given to somebody else', () => {
         expect(memory.getMemory(BOT, NUMBER)?.conversationHistory ?? []).toEqual([]);
     });
 
+    it('knows the first one again under another number, so their next save does not drop what they said before', async () => {
+        annaSpeaks();
+        memory.setUserUuid(BOT, NUMBER, 'ben', true);
+        memory.setUserUuid(BOT, NUMBER + 1, 'anna', true);
+        memory.addMessage(BOT, NUMBER + 1, 'back again', 'person', 'bubble');
+        await vi.advanceTimersByTimeAsync(120_000);
+
+        expect(saved.at(-1)).toEqual({ userUuid: 'anna', lines: ['my door code is 4711', 'back again'] });
+    });
+
     it('leaves the same person’s chat alone when their number is told again', async () => {
         annaSpeaks();
         memory.setUserUuid(BOT, NUMBER, 'anna', true);

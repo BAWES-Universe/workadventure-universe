@@ -1,0 +1,101 @@
+/**
+ * Player numbers are each room's own, and a call reaches a bot from any room. A connection knows each person by a number
+ * that is theirs, and lets go of it when it ends.
+ */
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { BotClient } from '../client/BotClient';
+import { ConversationMemory } from '../memory/ConversationMemory';
+import { IdleBehavior } from '../behaviors/IdleBehavior';
+
+const ROOM = 'http://play.example.test/_/global/maps.example.test/lobby.tmj';
+const OTHER_ROOM = 'http://play.example.test/_/global/maps.example.test/office.tmj';
+
+function bot(callOnly: boolean) {
+    const client = new BotClient({
+        botId: 'b1',
+        name: 'Nora',
+        roomUrl: ROOM,
+        pusherUrl: 'http://play.example.test',
+        position: { x: 100, y: 100 },
+        viewport: { top: 0, bottom: 600, left: 0, right: 800 },
+        characterTextureIds: [],
+        callOnly,
+    });
+    const behavior = new IdleBehavior({ type: 'idle' } as never);
+    const memory = new ConversationMemory();
+    behavior.setConversationMemory(memory);
+    client.setBehavior(behavior);
+    const internals = client as unknown as {
+        personNumber(spaceUserId: string): number;
+        conversationMemoryOf?: never;
+    };
+    return { client, behavior, memory, number: (spaceUserId: string) => internals.personNumber(spaceUserId) };
+}
+
+const kept = (behavior: IdleBehavior) => (behavior as unknown as { conversationMemory: ConversationMemory }).conversationMemory;
+
+beforeEach(() => {
+    vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+});
+
+describe('BotClient: the number a connection knows a person by', () => {
+    it('gives callers from two other rooms their own, however their numbers match', () => {
+        const first = bot(true);
+        const second = bot(true);
+        const anna = first.number(`${ROOM}_7`);
+        const ben = second.number(`${OTHER_ROOM}_7`);
+        const cara = second.number(`${OTHER_ROOM}x_7`);
+
+        expect(anna).toBe(7);
+        expect(ben).not.toBe(7);
+        expect(cara).not.toBe(ben);
+        expect(second.number(`${OTHER_ROOM}_7`)).toBe(ben);
+        first.client.disconnect();
+        second.client.disconnect();
+    });
+
+    it('lets go of its numbers when it ends, and writes nothing more to the shared memory', () => {
+        const one = bot(false);
+        const anna = one.number(`${ROOM}_7`);
+        one.memory.addMessage('b1', anna, 'my door code is 4711', 'person');
+        Object.defineProperty(one.client, 'getBotId', { value: () => 'b1' });
+        one.behavior.setBot(one.client);
+
+        one.client.disconnect();
+
+        expect(one.memory.getMemory('b1', anna)).toBeNull();
+        expect(kept(one.behavior)).not.toBe(one.memory);
+    });
+
+    it('keeps a number another connection of the bot still holds: a call from the same room', () => {
+        const home = bot(false);
+        const call = bot(true);
+        home.behavior.setBot(home.client);
+        call.behavior.setBot(call.client);
+        call.behavior.setConversationMemory(home.memory);
+        home.number(`${ROOM}_7`);
+        call.number(`${ROOM}_7`);
+        home.memory.addMessage('b1', 7, 'hello', 'person');
+
+        call.client.disconnect();
+        expect(home.memory.getMemory('b1', 7)).not.toBeNull();
+
+        home.client.disconnect();
+        expect(home.memory.getMemory('b1', 7)).toBeNull();
+    });
+
+    it('lets a behaviour that was replaced by a live edit go too', () => {
+        const one = bot(false);
+        one.behavior.setBot(one.client);
+        const next = new IdleBehavior({ type: 'idle' } as never);
+        next.setConversationMemory(one.memory);
+        next.setBot(one.client);
+        one.client.setBehavior(next);
+
+        one.client.disconnect();
+
+        expect(kept(one.behavior)).not.toBe(one.memory);
+        expect(kept(next)).not.toBe(one.memory);
+    });
+});

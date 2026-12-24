@@ -8,10 +8,24 @@
  * - Relationship context (how they met, important events)
  */
 
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { HIDDEN, hideSecrets, withoutKeySplitters } from '../server/hideSecretsInChat';
 import { STAND_CLOSE, STAND_OPEN, hiddenBetweenDifferences, hiddenWhere, maybeHidden, readEitherWithoutStandIns, withoutToolMarkers } from '../server/hiddenReadings';
 import { withoutFileNotes } from '../services/ChatFiles';
 import { birthdayDateIn, birthdayIsToday, DISLIKE_LABEL, dislikeLabel, nameIn, plainThing, stateIn, tastesIn, visionNoteOf } from './PersonalInfoRules';
+
+/**
+ * A turn being worked on: the number it started on, how often that number had been let go by then, what the number held
+ * and whose it was. A turn belongs to that person: once the number is let go, it never reads or writes the next one's.
+ */
+export interface MemoryTurn {
+    memory: ConversationMemory;
+    key: string;
+    letGo: number;
+    held?: BotPlayerMemory;
+    owner?: string;
+}
+const turns = new AsyncLocalStorage<MemoryTurn>();
 
 /** How many things they do not like are kept. */
 const MAX_DISLIKES = 10;
@@ -302,6 +316,7 @@ function hiddenByEither(text: string, outs: (string | Uint8Array)[]): string | n
 
 export class ConversationMemory {
     private memories: Map<string, BotPlayerMemory> = new Map(); // key: "botId_playerId"
+    private readonly letGoCounts: Map<string, number> = new Map(); // key: "botId_playerId"
     private maxHistorySize: number = 50; // Keep last 50 messages per player
     /** "Messages it remembers" for each bot (Orbit #666): how many recent messages a reply reads. */
     private historyWindow: Map<string, number> = new Map();
@@ -829,10 +844,72 @@ export class ConversationMemory {
     /**
      * Get full memory for a bot-player pair
      */
+    /**
+     * Runs work as part of this person's turn. Whatever it reads and writes under this number, however long it takes, is theirs:
+     * once the number is let go (the connection ended, or the game gave the number to somebody else) it keeps to their copy.
+     * A turn started inside another one for the same number is part of that one.
+     */
+    turnOf(botId: string, playerId: number): <T>(work: () => T) => T {
+        const key = `${botId}_${playerId}`;
+        const outer = turns.getStore();
+        const turn =
+            outer && outer.key === key
+                ? outer
+                : { memory: this, key, letGo: this.letGoCounts.get(key) ?? 0, held: this.memories.get(key), owner: this.ownerOf(key) };
+        return (work) => turns.run(turn, work);
+    }
+
+    /** Work that starts something of its own (a message that waited its turn) is no part of the turn that led to it. */
+    static outsideTurns<T>(work: () => T): T {
+        return turns.exit(work);
+    }
+
+    /** The memory this person's turn began with, for work under way: the connection may have ended since. */
+    static ofTurn(botId: string, playerId: number): ConversationMemory | undefined {
+        const turn = turns.getStore();
+        return turn?.key === `${botId}_${playerId}` ? turn.memory : undefined;
+    }
+
+    /** The number this work's turn began on has been let go since. */
+    static turnIsOver(): boolean {
+        const turn = turns.getStore();
+        return !!turn && !!turn.memory.pastTurn(turn.key);
+    }
+
+    /** This number's memory is nobody's now: the next one to hold the number starts with nothing of the one before. */
+    release(botId: string, playerId: number): void {
+        this.clearMemory(botId, playerId);
+        this.noteLetGo(`${botId}_${playerId}`);
+    }
+
+    protected noteLetGo(key: string): void {
+        this.letGoCounts.set(key, (this.letGoCounts.get(key) ?? 0) + 1);
+    }
+
+    /** The turn this work is part of, when the number has been let go since it began. */
+    protected pastTurn(key: string): MemoryTurn | undefined {
+        const turn = turns.getStore();
+        return turn && turn.memory === this && turn.key === key && turn.letGo !== (this.letGoCounts.get(key) ?? 0) ? turn : undefined;
+    }
+
+    /** A turn keeps hold of what its number holds while the number is still theirs. */
+    private holdForTurn(key: string, memory: BotPlayerMemory): void {
+        const turn = turns.getStore();
+        if (turn && turn.memory === this && turn.key === key) turn.held = memory;
+    }
+
+    /** Whose this number is, as far as is known. */
+    protected ownerOf(key: string): string | undefined {
+        return this.memories.get(key)?.userUuid;
+    }
+
     getMemory(botId: string, playerId: number): BotPlayerMemory | null {
         const key = `${botId}_${playerId}`;
+        const past = this.pastTurn(key);
+        if (past) return past.held ?? null;
         const memory = this.memories.get(key);
         if (memory) {
+            this.holdForTurn(key, memory);
             return memory;
         }
         // Return null if no memory exists (don't create it here)
@@ -849,48 +926,55 @@ export class ConversationMemory {
     /**
      * Get or create memory (internal use)
      */
+    private blankMemory(playerId: number, owner?: string): BotPlayerMemory {
+        const now = Date.now();
+        return {
+            userUuid: owner ?? `temp-${playerId}`, // Temporary UUID - will be set by PersistentMemory if available
+            playerId,
+            conversationHistory: [],
+            maxHistorySize: this.maxHistorySize,
+            emotions: {
+                botEmotion: {
+                    anger: 0,
+                    happiness: 50, // Neutral
+                    trust: 50,
+                    familiarity: 0,
+                },
+                personEmotion: {
+                    anger: 0,
+                    happiness: 50,
+                    trust: 50,
+                },
+                wounds: [], // Emotional wounds that persist
+                recentSentiment: 0, // Neutral sentiment
+                lastEmotionUpdate: now,
+            },
+            personalInfo: {
+                facts: new Map(),
+                lastInfoUpdate: now,
+            },
+            relationship: {
+                firstMet: now,
+                lastMet: now,
+                totalConversations: 0,
+                totalMessages: 0,
+                importantEvents: [],
+            },
+            lastUpdated: now,
+            createdAt: now,
+            pendingMedia: [],
+            maxPendingMedia: 5,
+        };
+    }
+
     protected getOrCreateMemory(botId: string, playerId: number): BotPlayerMemory {
         const key = `${botId}_${playerId}`;
-        
+        const past = this.pastTurn(key);
+        // A turn whose number has been let go writes into a copy of its own, never into the next holder's
+        if (past) return (past.held ??= this.blankMemory(playerId, past.owner));
+
         if (!this.memories.has(key)) {
-            const now = Date.now();
-            this.memories.set(key, {
-                userUuid: `temp-${playerId}`, // Temporary UUID - will be set by PersistentMemory if available
-                playerId,
-                conversationHistory: [],
-                maxHistorySize: this.maxHistorySize,
-                emotions: {
-                    botEmotion: {
-                        anger: 0,
-                        happiness: 50, // Neutral
-                        trust: 50,
-                        familiarity: 0,
-                    },
-                    personEmotion: {
-                        anger: 0,
-                        happiness: 50,
-                        trust: 50,
-                    },
-                    wounds: [], // Emotional wounds that persist
-                    recentSentiment: 0, // Neutral sentiment
-                    lastEmotionUpdate: now,
-                },
-                personalInfo: {
-                    facts: new Map(),
-                    lastInfoUpdate: now,
-                },
-                relationship: {
-                    firstMet: now,
-                    lastMet: now,
-                    totalConversations: 0,
-                    totalMessages: 0,
-                    importantEvents: [],
-                },
-                lastUpdated: now,
-                createdAt: now,
-                pendingMedia: [],
-                maxPendingMedia: 5,
-            });
+            this.memories.set(key, this.blankMemory(playerId));
 
             // Cleanup old memories if we exceed limit
             if (this.memories.size > this.maxMemories) {
@@ -898,7 +982,9 @@ export class ConversationMemory {
             }
         }
 
-        return this.memories.get(key)!;
+        const memory = this.memories.get(key)!;
+        this.holdForTurn(key, memory);
+        return memory;
     }
 
     /**
@@ -1530,6 +1616,8 @@ export class ConversationMemory {
      */
     clearMemory(botId: string, playerId: number): void {
         const key = `${botId}_${playerId}`;
+        // Not the next holder's to clear
+        if (this.pastTurn(key)) return;
         this.memories.delete(key);
     }
 
