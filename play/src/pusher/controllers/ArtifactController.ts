@@ -82,8 +82,9 @@ const ShareBody = z
         chat: Chat.optional(),
         openScope: z.enum(OPEN_SCOPES).optional(),
         changeScope: z.enum(CHANGE_SCOPES).optional(),
+        nameOnLink: z.boolean().optional(),
     })
-    .refine((body) => body.openScope !== undefined || body.changeScope !== undefined);
+    .refine((body) => [body.openScope, body.changeScope, body.nameOnLink].some((value) => value !== undefined));
 
 /** Who is looking and whether they are in the chat, as the pusher knows it (never as the browser claims it). */
 export function viewerOf(

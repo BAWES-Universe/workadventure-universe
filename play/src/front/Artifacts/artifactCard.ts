@@ -20,6 +20,10 @@ export interface ArtifactCard {
     kind: ArtifactKind | undefined;
     /** The bot that made it, when the chat says (a direct message does; nearby chat shows the sender instead). */
     maker: string | undefined;
+    /** The person who asked for it, when Orbit was asked (a pasted link's card); none for a guest's. */
+    owner?: string;
+    /** Whether that person is the one reading. */
+    yours?: boolean;
 }
 
 /** The line nearby chat carries a card in: `::artifact:<id>:<version>[:<kind>]::<title>`. */

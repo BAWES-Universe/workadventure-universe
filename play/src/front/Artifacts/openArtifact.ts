@@ -22,7 +22,13 @@ export function openArtifactFromCard(card: ArtifactCard, chat: ArtifactChat | un
     openArtifact(
         card.id,
         chat,
-        { title: card.title, kind: card.kind, makerName: card.maker ?? makerName },
+        {
+            title: card.title,
+            kind: card.kind,
+            makerName: card.maker ?? makerName,
+            ownerName: card.owner,
+            yours: card.yours,
+        },
         card.version
     );
 }

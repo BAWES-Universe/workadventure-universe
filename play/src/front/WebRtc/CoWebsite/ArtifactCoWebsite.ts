@@ -9,6 +9,9 @@ export interface ArtifactSummary {
     title: string;
     kind: ArtifactKind | undefined;
     makerName: string | undefined;
+    /** The person who asked for it, and whether that is the one reading, once known. */
+    ownerName?: string;
+    yours?: boolean;
 }
 
 /**
