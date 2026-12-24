@@ -87,7 +87,8 @@
 
     // ─── API calls ──────────────────────────────────────────────────────────────────
 
-    async function loadShares() {
+    /** False when they could not be read; `keep` then leaves what is on screen as it is */
+    async function loadShares(keep = false): Promise<boolean> {
         const asked = botId;
         let read: MapShares | undefined;
         try {
@@ -96,9 +97,10 @@
             // A Brick with no map, or a person who cannot manage it, is answered 404: the list is shown without it
             console.warn("[BotMcpServersEditor] Could not read the shared Apps:", error);
         }
-        if (asked !== botId) return;
+        if (asked !== botId || (keep && !read)) return false;
         sharesRead = { botId: asked, read };
         onYourApps?.(read?.mine.map((app) => app.connectionId) ?? []);
+        return read !== undefined;
     }
 
     let changing = false;
@@ -107,8 +109,12 @@
     async function changeWho(server: McpServer) {
         if (changing) return;
         changing = true;
+        testProblem = { ...testProblem, [server.id]: "" };
         try {
-            await loadShares();
+            if (!(await loadShares(true))) {
+                testProblem = { ...testProblem, [server.id]: words.failed() };
+                return;
+            }
             const share = shareOf(server, sharesRead?.botId === botId ? sharesRead.read : undefined);
             if (share?.mine) sharing = { connectionId: share.connectionId, name: server.name, share };
         } finally {
