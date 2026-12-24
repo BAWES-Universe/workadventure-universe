@@ -504,16 +504,6 @@ describe("Stop speaking (round 8)", () => {
         expect(t.emitted).toHaveLength(1);
     });
 
-    it("keeps the words being said, for a Brick that shows them above it, and drops them when it stops", () => {
-        const t = fakeSpace();
-        stop = trackVoiceSpace(t.space);
-        t.set(user("me"), user("sara"), bot("b1", "1"));
-        t.stream("b1", { ...speaking("r1", true), said: "Plan A, yes." });
-        expect(get(currentVoiceSpaceStore)?.bot?.said).toBe("Plan A, yes.");
-        t.stream("b1", speaking("r1", false));
-        expect(get(currentVoiceSpaceStore)?.bot?.said).toBeUndefined();
-    });
-
     it("forgets what a bot was saying when it leaves", () => {
         const t = fakeSpace();
         stop = trackVoiceSpace(t.space);

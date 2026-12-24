@@ -165,6 +165,20 @@ describe('speech is played as it arrives', () => {
 });
 
 describe('a speech provider that fails', () => {
+    it('says the next reply after a company refused one for its language', async () => {
+        const r = speakerRig(async function* (request) {
+            if (request.lang === 'sw') throw new ProviderError('unsupported language', 400);
+            yield tone(100);
+        });
+        r.speaker.enqueue('s1', 'Habari', undefined, 'sw');
+        r.speaker.enqueue('s2', 'Hello', undefined, 'en');
+        await waitFor('both replies to end', () => r.finished('s1') !== undefined && r.finished('s2') !== undefined, 2000);
+        expect(r.finished('s1')).toMatchObject({ reason: 'provider', playedMs: 0 });
+        expect(r.finished('s2')).toMatchObject({ reason: 'completed', playedMs: 100 });
+        expect(r.provider).toEqual({ ok: 1, failed: [400] });
+        await r.speaker.shutdown();
+    });
+
     it('ends the reply with reason provider, after whatever already played, and reports its HTTP status once', async () => {
         const r = speakerRig(async function* () {
             yield tone(200);

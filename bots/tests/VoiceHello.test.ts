@@ -612,12 +612,12 @@ describe('what a bot speaks with right now, for its page', () => {
         return { response, admin };
     }
 
-    it('passes on the companies, models and voice it speaks with, and nothing else Orbit said', async () => {
-        const recognition = { providerId: 'live', model: 'talk' };
-        const speech = { providerId: 'live', model: 'talk', voiceId: 'v-marin', voiceName: 'Marin' };
+    it('passes on the company, model and voice it speaks with, and nothing else Orbit said', async () => {
+        const recognition = { providerId: 'ears', model: 'stt' };
+        const speech = { providerId: 'voice', model: 'tts', voiceId: 'v-marin', voiceName: 'Marin' };
         const { response } = await get({ speaks: true, reason: null, limits: { turnSeconds: 30 }, profile: { recognition, speech, expression: 'natural' } });
         expect(response.status).toBe(200);
-        expect(await response.json()).toEqual({ speaks: true, reason: null, recognition, speech });
+        expect(await response.json()).toEqual({ speaks: true, reason: null, speech });
     });
 
     it('says why when it does not speak', async () => {

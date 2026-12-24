@@ -587,12 +587,6 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
                     aloudAll: "الرد كله",
                     aloudAllHint: "يحتاج إلى مفتاح صوت خاص بك. ذكاء Universe لا يدفع تكلفة هذا.",
                     addKey: "أضف مفتاحًا",
-                    whereWords: "أين تظهر كلماته",
-                    wordsChoice: { chat: "تفتح المحادثة", above: "فوقه" },
-                    wordsHint: {
-                        chat: "تُفتح المحادثة عندما يبدأ بالرد.",
-                        above: "أثناء كلامه يظهر سطران قصيران فوقه وتبقى المحادثة مغلقة.",
-                    },
                     payerUniverseAiTitle: "ذكاء Universe يدفع تكلفة الاستماع والكلام.",
                     payerUniverseAiNote:
                         "كل شخص يستخدم ردوده الصوتية الخاصة: حتى {replies} كل {hours} ساعات، ثم يكملون المحادثة بالنص.",

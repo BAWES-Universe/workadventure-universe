@@ -1405,8 +1405,8 @@ export class BotAPI {
             }
         });
 
-        // What a bot speaks with right now, for the people who manage it: Orbit swaps the saved voice while its company is off or
-        // Universe AI talks live, and only its `voice/active` says so. Which companies, models and voice; nothing of a key.
+        // What a bot speaks with right now, for the people who manage it: Orbit swaps the saved voice while its company is off,
+        // and only its `voice/active` says so. Which company, model and voice; nothing of a key.
         this.app.get('/api/bots/:botId/voice/speaking', requireSession, requireManager, async (req: BotAPIRequest, res: Response) => {
             try {
                 const answer = await this.adminApiService.getVoiceActive(req.params.botId as string, voiceOrbitSettings(process.env).timeoutMs);
@@ -1414,12 +1414,11 @@ export class BotAPI {
                     res.status(404).json({ error: 'unknown_bot' });
                     return;
                 }
-                const { recognition, speech } = answer.profile ?? {};
+                const speech = answer.profile?.speech;
                 res.setHeader('Cache-Control', 'no-store');
                 res.json({
                     speaks: answer.speaks === true,
                     reason: answer.reason ?? null,
-                    ...(recognition ? { recognition: { providerId: recognition.providerId, model: recognition.model } } : {}),
                     ...(speech ? { speech: { providerId: speech.providerId, model: speech.model, voiceId: speech.voiceId, voiceName: speech.voiceName } } : {}),
                 });
             } catch (error) {

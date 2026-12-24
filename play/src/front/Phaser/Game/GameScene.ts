@@ -224,7 +224,6 @@ import { raceTimeout } from "../../Utils/PromiseUtils";
 import { ConversationBubble } from "../Entity/ConversationBubble";
 import { DarkenOutsideAreaEffect } from "../Components/DarkenOutsideArea/DarkenOutsideAreaEffect";
 import { installRoomJoinedStore } from "../../Install/InstallRoomJoined";
-import { startBrickCaptions } from "../../Chat/Bots/BrickCaption";
 import { startObjectSounds } from "./objectSoundsForScene";
 import type { ObjectSounds } from "./ObjectSounds";
 import { releaseSpawnSilence, seedSpawnSilence } from "./SpawnSilence";
@@ -398,7 +397,6 @@ export class GameScene extends DirtyScene {
     private embeddedWebsiteManager!: EmbeddedWebsiteManager;
     private areaManager!: DynamicAreaManager;
     private _sayManager: SayManager | undefined;
-    private stopBrickCaptions: (() => void) | undefined;
     private loader: Loader;
     private lastCameraEvent: WasCameraUpdatedEvent | undefined;
     private firstCameraUpdateSent = false;
@@ -1537,8 +1535,6 @@ export class GameScene extends DirtyScene {
         this.scriptingVideoManager?.close();
         this.areaManager?.close();
         this._sayManager?.close();
-        this.stopBrickCaptions?.();
-        this.stopBrickCaptions = undefined;
         this.playersEventDispatcher.cleanup();
         this.playersMovementEventDispatcher.cleanup();
         this.gameMapFrontWrapper?.close();
@@ -2525,11 +2521,6 @@ export class GameScene extends DirtyScene {
                 this.scriptingVideoManager = new ScriptingVideoManager();
 
                 this._sayManager = new SayManager(this.connection, this.CurrentPlayer);
-                // A Brick set to show its words above it: they are drawn over it on the map
-                this.stopBrickCaptions?.();
-                this.stopBrickCaptions = startBrickCaptions((botSpaceUserId) =>
-                    this.MapPlayersByKey.get(Number(botSpaceUserId.slice(botSpaceUserId.lastIndexOf("_") + 1)))
-                );
 
                 userMessageManager.setReceiveBanListener(this.bannedUser.bind(this));
 

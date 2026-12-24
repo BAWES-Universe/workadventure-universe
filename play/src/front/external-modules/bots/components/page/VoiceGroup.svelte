@@ -12,7 +12,6 @@
     import { botApiService } from "../../services/BotApiService";
     import {
         VOICE_EXPRESSIONS,
-        VOICE_WORDS,
         choiceOfSource,
         choicesFor,
         coversBoth,
@@ -23,6 +22,7 @@
         fullProfile,
         isNoVoiceList,
         isOwnServer,
+        languageChoices,
         languageName,
         limitsOf,
         liveRevision,
@@ -61,7 +61,6 @@
         type VoiceListPart,
         type VoicePart,
         type VoiceProfile,
-        type VoiceWords,
     } from "../../voiceModel";
     import { playingSample, stopSample, toggleSample } from "../../voicePlayer";
     import PageGroup from "./PageGroup.svelte";
@@ -237,7 +236,7 @@
     $: maker = makerName ?? v.makerFallback();
     $: view = voice ? viewOf(voice) : null;
     $: profile = view?.kind === "on" ? view.profile : null;
-    // What it really speaks with: Orbit may swap the saved voice (its company off, or Universe AI talking live). Asked again
+    // What it really speaks with: Orbit may swap the saved voice while its company is off (a matched voice). Asked again
     // after every change; until it answers, and when it can't, the page shows the saved one
     let speakingNow: { of: BotVoice; answer: SpeakingNowAnswer } | null = null;
     $: if (voice) void askSpeakingNow(voice);
@@ -261,28 +260,24 @@
     $: pause = shownView?.kind === "on" ? shownView.pause : null;
     /** For showing only: every save is made from `profile`, the saved one */
     $: spoken = replaced?.spoken ?? profile;
-    $: talksUniverseAiLive = replaced?.live === true;
     $: speaksSource = voice && profile ? sourceOf(voice, profile, "speech") : null;
     $: listensSource = voice && profile ? sourceOf(voice, profile, "recognition") : null;
     $: speakChoice = speaksSource ? choiceOfSource(speaksSource) : null;
     // A key that speaks on its own and talks live lists its talking voices apart (#1910): the place talking live shows those
     $: speakPart = speakChoice && profile ? voiceListPart(speakChoice, profile.speech?.model) : "speech";
     $: currentList = speakChoice ? lists[listKey(speakChoice, speakPart)] : undefined;
-    // The list is of speaking voices: the live voice is not in it, and a stand-in is only itself on its own company
-    $: currentVoice = talksUniverseAiLive
-        ? undefined
-        : currentList?.find(
-              (candidate) =>
-                  candidate.voiceId === spoken?.speech?.voiceId &&
-                  (!replaced?.spoken || !candidate.providerId || candidate.providerId === spoken?.speech?.providerId)
-          );
+    // A stand-in is only itself on its own company
+    $: currentVoice = currentList?.find(
+        (candidate) =>
+            candidate.voiceId === spoken?.speech?.voiceId &&
+            (!replaced?.spoken || !candidate.providerId || candidate.providerId === spoken?.speech?.providerId)
+    );
     $: expression = profile?.expression ?? "natural";
     // "All of it" holds only while speaking is on a key: anywhere else it says the start, whatever was saved
     $: onSpeakingKey = speaksSource?.kind === "key";
     $: readsAll = onSpeakingKey && profile?.aloud === "all";
-    $: words = profile?.words ?? "chat";
     // "How it speaks" is offered only where the company uses it
-    $: styleShown = voice && spoken ? talksUniverseAiLive || styleReaches(voice, spoken) : true;
+    $: styleShown = voice && spoken ? styleReaches(voice, spoken) : true;
     $: language = profile?.language ?? { mode: "follow" as const };
     $: voiceName = spoken?.speech?.voiceName ?? currentVoice?.name ?? spoken?.speech?.voiceId ?? "";
     $: busyClass = saving;
@@ -416,7 +411,7 @@
     // A speech server that lists no voices has no sample either: the voice is a name that was typed
     $: speaksTyped = speaksOwn && speakChoice !== null && listTyped[listKey(speakChoice, speakPart)] === true;
     $: cardAbout = [
-        currentVoice?.talk || talksUniverseAiLive ? v.talksLive() : "",
+        currentVoice?.talk ? v.talksLive() : "",
         speaksTyped ? v.cardAboutTyped({ server: ownName(true) }) : describeVoice(currentVoice, $locale),
     ]
         .filter(Boolean)
@@ -621,7 +616,6 @@
                     expression: before?.expression ?? "natural",
                     language: before?.language ?? { mode: "follow" },
                     ...(before?.aloud ? { aloud: before.aloud } : {}),
-                    ...(before?.words ? { words: before.words } : {}),
                 };
                 await botApiService.saveBotVoice(botId, settleVoice(data, fresh));
             }
@@ -799,12 +793,6 @@
         const next: FullVoiceProfile = { ...current, aloud: "all" };
         if (!all) delete next.aloud;
         void commit(next);
-    }
-
-    function chooseWords(next: VoiceWords) {
-        const current = base();
-        if (!current || saving || (current.words ?? "chat") === next) return;
-        void commit({ ...current, words: next });
     }
 
     function chooseLanguageMode(mode: "follow" | "fixed") {
@@ -1095,7 +1083,7 @@
                     heading={pickerHeading}
                     voices={pickerList}
                     failed={pickerFailed}
-                    currentId={view.kind === "on" && !talksUniverseAiLive ? spoken?.speech?.voiceId : undefined}
+                    currentId={view.kind === "on" ? spoken?.speech?.voiceId : undefined}
                     startId={view.kind === "off" ? doorPickedId : undefined}
                     offerKeys={noSpeakingKey}
                     {brick}
@@ -1488,18 +1476,6 @@
                             </div>
                         </div>
                     </PageField>
-                    <PageField title={v.whereWords()} hint={v.wordsHint[words]()}>
-                        <PageSegment
-                            label={v.whereWords()}
-                            options={VOICE_WORDS.map((value) => ({
-                                value,
-                                label: v.wordsChoice[value](),
-                                testId: `bot-voice-words-${value}`,
-                            }))}
-                            value={words}
-                            onPick={chooseWords}
-                        />
-                    </PageField>
 
                     {#if !moreOpen}
                         <p class="bp-note" data-testid="bot-voice-payer">
@@ -1619,9 +1595,10 @@
                                 </div>
                                 {#if language.mode === "fixed"}
                                     {@const fixedCode = language.code}
-                                    {@const codes = [
-                                        ...new Set([fixedCode, ...(currentList ? voiceLanguages(currentList) : [])]),
-                                    ]}
+                                    {@const codes = languageChoices(
+                                        [fixedCode, ...(currentList ? voiceLanguages(currentList) : [])],
+                                        $locale
+                                    )}
                                     <label class="bp-select">
                                         <select
                                             aria-label={v.language()}

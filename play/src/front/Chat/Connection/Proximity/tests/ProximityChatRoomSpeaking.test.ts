@@ -59,8 +59,6 @@ vi.mock("../../../../WebRtc/AudioStream/ScriptingInputAudioStreamManager", () =>
 
 const openChat = vi.hoisted(() => vi.fn());
 vi.mock("../../../openChat", () => ({ openChat }));
-const readsAbove = vi.hoisted(() => vi.fn(() => true));
-vi.mock("../../../Bots/BrickCaption", () => ({ readsAboveBrick: readsAbove }));
 
 type PublicEvent = { sender: string } & Record<string, unknown>;
 
@@ -105,10 +103,9 @@ const reply = (responseId: string, extra: Record<string, unknown>) => ({
     sender: "room_9",
     spaceStreamMessage: { responseId, token: "Hello", isFinal: false, isError: false, reset: false, ...extra },
 });
-const speaking = (responseId: string, on: boolean, said?: string) =>
-    reply(responseId, { token: "", isFinal: true, speaking: on, said });
+const speaking = (responseId: string, on: boolean) => reply(responseId, { token: "", isFinal: true, speaking: on });
 
-describe("ProximityChatRoom: a Brick's words above it", () => {
+describe("ProximityChatRoom: a Brick that speaks", () => {
     let room: ProximityChatRoom;
     let fake: ReturnType<typeof createFakeSpace>;
 
@@ -134,47 +131,21 @@ describe("ProximityChatRoom: a Brick's words above it", () => {
             ])
         );
         openChat.mockClear();
-        readsAbove.mockReturnValue(true);
     });
 
     afterEach(() => room.destroy());
 
     const emit = (event: ReturnType<typeof reply>) => fake.emit("spaceStreamMessage", event as unknown as PublicEvent);
 
-    it("opens the chat for a Brick that is not set to it, as before", () => {
+    it("opens the chat for a Brick's reply, also while it says it, and keeps every word in it", () => {
         emit(reply("r1", {}));
         expect(openChat).toHaveBeenCalledWith("bubble");
-        expect(readsAbove).not.toHaveBeenCalled();
-    });
-
-    it("opens the chat for someone who does not hear the Brick", () => {
-        readsAbove.mockReturnValue(false);
-        emit(reply("r1", { wordsAbove: true }));
-        expect(openChat).toHaveBeenCalledWith("bubble");
-    });
-
-    it("leaves the chat closed while the words are said above the Brick, and keeps every word in it", () => {
-        emit(reply("r1", { wordsAbove: true }));
-        emit(reply("r1", { wordsAbove: true, isFinal: true, finalContent: "Hello there." }));
-        emit(speaking("r1", true, "Hello there."));
+        emit(reply("r1", { isFinal: true, finalContent: "Hello there." }));
+        openChat.mockClear();
+        // Whether it is being said is for the Stop speaking row: the chat has nothing to add
+        emit(speaking("r1", true));
         emit(speaking("r1", false));
         expect(openChat).not.toHaveBeenCalled();
         expect([...room.messages].filter((message) => (message as ProximityChatMessage).voiceReply)).toHaveLength(1);
-        expect(readsAbove).toHaveBeenCalledWith("room_9", "bubble", true);
-    });
-
-    it("opens the chat after all for a reply that is not said", () => {
-        emit(reply("r1", { wordsAbove: true }));
-        // Another sender cannot speak for it
-        fake.emit("spaceStreamMessage", { ...speaking("r1", false), sender: "room_3" } as unknown as PublicEvent);
-        expect(openChat).not.toHaveBeenCalled();
-        emit(speaking("r1", false));
-        expect(openChat).toHaveBeenCalledTimes(1);
-    });
-
-    it("opens the chat for a reply that ends in an error", () => {
-        emit(reply("r1", { wordsAbove: true }));
-        emit(reply("r1", { isError: true, errorMessage: "Sorry" }));
-        expect(openChat).toHaveBeenCalledWith("bubble");
     });
 });

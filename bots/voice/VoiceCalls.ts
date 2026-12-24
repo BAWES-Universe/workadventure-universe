@@ -34,7 +34,7 @@ import type { VoiceLink } from './VoiceLink';
 import { hearingTerms } from './VoiceTerms';
 import type { ListeningBudget } from './VoiceListening';
 import { VOICE_BOT_TAG } from './VoiceBotTag';
-import { voiceMannerOf, voiceSpeaks, type ActiveVoice, type PartProvider, type VoiceSettings } from './VoiceSettings';
+import { voiceSpeaks, type ActiveVoice, type PartProvider, type VoiceSettings } from './VoiceSettings';
 
 /** What the relay needs from the bot's connection to the game. */
 export interface GameSide {
@@ -1890,11 +1890,6 @@ export class VoiceCalls {
         }
         this.resume(spaceName, turn);
         return { action: 'speak', limits: active.replyLimits, ...(active.whole ? { whole: true } : {}) };
-    }
-
-    /** Whether what this bot says in this bubble is shown above it, with the chat left closed (its voice setting). */
-    wordsAbove(spaceName: string): boolean {
-        return this.bubbles.has(spaceName) && voiceMannerOf(this.botId).above;
     }
 
     /** Whether this bot speaks in this bubble. */

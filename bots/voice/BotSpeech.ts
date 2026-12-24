@@ -22,8 +22,11 @@
  * - A Brick set to read every answer whole (on its maker's own speaking key) reads each long one in parts the same way, and
  *   goes no further once it is no longer so set. The parts after the first are not counted again (`SpeechTurn.extra`), and
  *   are read to nobody who came after the reply was given.
+ * - A newer answer that is said ends an older reading, so its start never plays between two parts: the rest stays in the
+ *   chat, and a further part nobody has heard yet is taken back and given back. A greeting is not an answer and ends nothing.
  */
 import { NOTHING_SAVED_LINE } from '../ai/ArtifactTools';
+import { isGreetingReply } from '../client/GreetingReply';
 import { spokenParts, spokenVersion } from './SpokenText';
 import { DEFAULT_REPLY_LIMITS, type ReplyLimits } from './settings';
 
@@ -106,9 +109,9 @@ interface Segment {
     /** What this part was asked and counted as: a later part of a reading is its own spoken reply. */
     turnId: string;
     heard: boolean;
-    /** The words handed to the voice, shown above a Brick set to show them there. */
+    /** The words handed to the voice: said again when someone walks in (see `arrived`). */
     words: string;
-    /** The one person this audio is for. What is said about it (the words included) goes to them alone. */
+    /** The one person this audio is for. What is said about it goes to them alone. */
     onlyFor?: string;
     /** Set while there is more to read after this part. */
     reading?: Reading;
@@ -174,7 +177,6 @@ export class BotSpeech {
     /** The reply now covers words said after it began (several messages answered together): talking is judged from here. */
     restart(responseId: string): void {
         this.started.delete(responseId);
-        this.toldNotSaid.delete(responseId);
         this.begin(responseId);
     }
 
@@ -246,7 +248,6 @@ export class BotSpeech {
             remember(this.givenTo, responseId, new Set([...(person !== undefined ? [person] : []), ...(this.voice.peopleIn?.(spaceName) ?? [])]));
         }
         const outcome = this.finish(spaceName, responseId, words, only);
-        if (outcome === 'unsaid' || outcome === 'overtaken' || outcome === 'held') this.notSaid(spaceName, responseId);
         // 'checking' and 'waiting' are settled later: when it is said, or given up
         if (outcome !== 'checking' && outcome !== 'waiting') this.settle(responseId, outcome === 'spoken');
         return outcome;
@@ -286,17 +287,6 @@ export class BotSpeech {
         return everyone?.present?.has(person) ? everyone : own;
     }
 
-    /** A finished reply that will not be said (a Brick that shows its words above it opens the chat for it instead). */
-    onNotSaid?: (spaceName: string, responseId: string) => void;
-
-    private readonly toldNotSaid = new Set<string>();
-
-    private notSaid(spaceName: string, responseId: string): void {
-        if (this.toldNotSaid.has(responseId)) return;
-        remember(this.toldNotSaid, responseId);
-        this.onNotSaid?.(spaceName, responseId);
-    }
-
     /** Someone's audio has just connected in this bubble: a reply that was waiting for it is said now, once. */
     audience(spaceName: string): void {
         // A reply for one person alone waits for that person's audio: someone else's is not what it waits for
@@ -325,8 +315,8 @@ export class BotSpeech {
 
     /** Called when the audio of a reply for this person is over, however it ended (#1220: their follow-up window starts then). */
     onOver?: (spaceName: string, personId: number) => void;
-    /** A reply began to be heard (true, with the words being said), or its audio is over (false), however it ended (round 8). Never twice the same way for a segment. */
-    onSpeaking?: (spaceName: string, responseId: string, speaking: boolean, words?: string, onlyFor?: string) => void;
+    /** A reply began to be heard (true), or its audio is over (false), however it ended (round 8). Never twice the same way for a segment. */
+    onSpeaking?: (spaceName: string, responseId: string, speaking: boolean, onlyFor?: string) => void;
 
     /** The person (their player id) the reply that was said as this segment was for, when it is still remembered. */
     playerOfSegment(segmentId: string): number | undefined {
@@ -426,7 +416,7 @@ export class BotSpeech {
         if (this.unfinished.has(segmentId) && !this.speakingNow.has(segmentId)) {
             const onlyFor = segment.onlyFor;
             this.speakingNow.set(segmentId, { spaceName, responseId: segment.responseId, ...(onlyFor !== undefined ? { onlyFor } : {}) });
-            this.onSpeaking?.(spaceName, segment.responseId, true, segment.words, onlyFor);
+            this.onSpeaking?.(spaceName, segment.responseId, true, onlyFor);
         }
     }
 
@@ -473,7 +463,7 @@ export class BotSpeech {
         const speaking = this.speakingNow.get(segmentId);
         if (!speaking) return;
         this.speakingNow.delete(segmentId);
-        this.onSpeaking?.(speaking.spaceName, speaking.responseId, false, undefined, speaking.onlyFor);
+        this.onSpeaking?.(speaking.spaceName, speaking.responseId, false, speaking.onlyFor);
     }
 
     /**
@@ -543,7 +533,6 @@ export class BotSpeech {
     /** This reply will not be spoken: what was counted for it is given back. A failure there never reaches the reply. */
     private giveUp(spaceName: string, responseId: string, turnId: string = responseId): void {
         this.settle(responseId, false);
-        this.notSaid(spaceName, responseId);
         try {
             this.voice.unspoken?.(spaceName, { turnId, playerId: playerOf(responseId) });
         } catch {
@@ -555,6 +544,25 @@ export class BotSpeech {
         // A reply that still carries the "nothing was saved" line said it made something it did not: only the line is true
         if (reply.includes(NOTHING_SAVED_LINE)) return NOTHING_SAVED_LINE;
         return spokenVersion(reply, this.limits.maxChars);
+    }
+
+    /** A newer answer is on its way to the voice: what is left of any earlier reading is not said. */
+    private endOlderReadings(spaceName: string, newer: string): void {
+        // Between two parts: the next one is being asked for, and is given back when the answer comes (see `readOn`)
+        for (const [responseId, space] of this.continuing) if (space === spaceName && responseId !== newer) this.continuing.delete(responseId);
+        for (const [segmentId, space] of [...this.unfinished]) {
+            const segment = this.segments.get(segmentId);
+            if (space !== spaceName || !segment || segment.responseId === newer) continue;
+            delete segment.reading;
+            // What is being heard plays out, and so does the start of a reply. A further part not heard yet is taken back
+            if (segment.turnId === segment.responseId || segment.heard) continue;
+            this.unfinished.delete(segmentId);
+            this.segments.delete(segmentId);
+            this.voice.retract?.(spaceName, segmentId);
+            this.giveUp(spaceName, segment.responseId, segment.turnId);
+            const person = playerOf(segment.responseId);
+            if (person !== undefined) this.onOver?.(spaceName, person);
+        }
     }
 
     private endReadings(spaceName: string): void {
@@ -726,6 +734,7 @@ export class BotSpeech {
             this.giveUp(spaceName, responseId);
             return 'unsaid';
         }
+        if (!isGreetingReply(responseId)) this.endOlderReadings(spaceName, responseId);
         // Said from here when it had to wait or be checked first: `final` only settles what it can answer at once
         this.settle(responseId, true);
         return 'spoken';

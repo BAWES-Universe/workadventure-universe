@@ -1176,6 +1176,11 @@ describe("the bot page's Voice group (#1668)", () => {
                 language: { mode: "fixed", code: "en" },
             });
             expect(byTestId("bot-voice-language-select")).toHaveLength(1);
+            // Every language, not only the ones the company's voices list: any voice may be used with any language
+            const offered = [...byTestId("bot-voice-language-select")[0].querySelectorAll("option")].map(
+                (o) => o.value
+            );
+            expect(offered).toEqual(expect.arrayContaining(["ar", "en", "fr", "hi", "sw"]));
             expect(byTestId("bot-voice-language-change")[0].textContent).toContain("Always English");
         });
 
@@ -1485,10 +1490,10 @@ describe("the bot page's Voice group (#1668)", () => {
             ...uaiProfile,
             speech: { providerId: "uai-old", model: "old-model", voiceId: "v-jessica", voiceName: "Jessica" },
         };
-        const speakingWith = (speech: Record<string, string>, recognition = uaiProfile.recognition) => ({
+        const speakingWith = (speech: Record<string, string>) => ({
             speaks: true,
             reason: null,
-            profile: { recognition, speech },
+            profile: { speech },
         });
         const fahad = { providerId: "uai-speak", model: "eleven_v4_turbo", voiceId: "v-fahad", voiceName: "Fahad" };
 
@@ -1501,20 +1506,8 @@ describe("the bot page's Voice group (#1668)", () => {
             expect(byTestId("bot-voice-card")[0].textContent).toContain("Fahad");
             expect(byTestId("bot-voice-card")[0].textContent).toContain("Warm, confident");
             expect(byTestId("bot-voice-card")[0].textContent).not.toContain("Jessica");
-            await click("bot-voice-aloud-short");
+            await click("bot-voice-style-expressive");
             expect(mocks.api.saveBotVoice.mock.calls[0][1].speech).toEqual(offCompany.speech);
-        });
-
-        it("shows the live voice as talking live, with no sample from the speaking list", async () => {
-            const talk = { providerId: "uai-live", model: "live-model" };
-            mocks.api.getBotVoice.mockResolvedValue(turnedOn());
-            mocks.api.getBotVoiceSpeaking.mockResolvedValue(
-                speakingWith({ ...talk, voiceId: "v-marin", voiceName: "Marin" }, talk)
-            );
-            await mount();
-            expect(text()).toContain("Marin · Natural · Universe AI");
-            expect(byTestId("bot-voice-card")[0].textContent).toContain("Talks live");
-            expect((byTestId("bot-voice-card-play")[0] as HTMLButtonElement).disabled).toBe(true);
         });
 
         it("says it is paused when no voice stands in, so it answers in text", async () => {

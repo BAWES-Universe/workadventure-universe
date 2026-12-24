@@ -57,7 +57,6 @@ import {
 import { msUntilStale, parseBotSteps, stoppedIfStale, workKindOf, type BotSteps } from "../../Bots/BotSteps";
 import { forgetBotFeelings, setBotMood, setBotWork, WAVE_MOOD } from "../../Bots/BotMood";
 import { isVoiceBotUser, voiceBotCount } from "../../Bots/TwoVoiceBots";
-import { readsAboveBrick } from "../../Bots/BrickCaption";
 import { gameManager } from "../../../Phaser/Game/GameManager";
 import { availabilityStatusStore, requestedCameraState, requestedMicrophoneState } from "../../../Stores/MediaStore";
 import { localUserStore } from "../../../Connection/LocalUserStore";
@@ -371,8 +370,6 @@ export class ProximityChatRoom implements ChatRoom {
     private workReplyOf: Map<string, string> = new Map();
     // The last replies of bots, by responseId and the bot that wrote them, kept after they finish so a voice bot can mark one
     private botReplies: Map<string, { message: ProximityChatMessage; sender: string }> = new Map();
-    /** Replies read above a Brick, by response id with their sender: the chat opens after all for one that is not said. */
-    private readonly repliesAboveBrick = new Map<string, string>();
     private observeUserJoinedSubscription: Subscription | undefined;
     private observeUserLeftSubscription: Subscription | undefined;
     // Users by spaceUserId
@@ -1976,7 +1973,6 @@ export class ProximityChatRoom implements ChatRoom {
         this.spaceStreamMessageSubscription?.unsubscribe();
         this.streamMessages.clear();
         this.botReplies.clear();
-        this.repliesAboveBrick.clear();
         this.clearStaleWorkTimers();
         forgetBotFeelings();
         this.spaceMessageSubscription = this._space.observePublicEvent("spaceMessage").subscribe((event) => {
@@ -2131,17 +2127,8 @@ export class ProximityChatRoom implements ChatRoom {
                     this.markKeptQuiet(event.sender, stream.responseId, stream.keptQuiet);
                     return;
                 }
-                // Whether a reply is being heard is for its Stop speaking button (see VoiceBots) and the words above its Brick
-                // (see BrickCaption): the chat has nothing to add, except that a reply left closed for them is not said
-                if (stream.speaking !== undefined) {
-                    if (this.repliesAboveBrick.get(stream.responseId) !== event.sender) return;
-                    this.repliesAboveBrick.delete(stream.responseId);
-                    if (!stream.speaking || !stream.said) {
-                        openChat("bubble");
-                        this.showIfNothingOpen();
-                    }
-                    return;
-                }
+                // Whether a reply is being heard is for its Stop speaking button (see VoiceBots): the chat has nothing to add
+                if (stream.speaking !== undefined) return;
                 // A wave comes with no words: the bot's answer to "stop" is its box, not a line (#1670)
                 if (
                     stream.isFinal &&
@@ -2188,7 +2175,6 @@ export class ProximityChatRoom implements ChatRoom {
                             fileNames: undefined,
                         });
                         this.streamMessages.delete(stream.responseId);
-                        if (this.repliesAboveBrick.delete(stream.responseId)) openChat("bubble");
                         return;
                     }
                     if (stream.isFinal) {
@@ -2294,20 +2280,7 @@ export class ProximityChatRoom implements ChatRoom {
                     this.streamMessages.delete(stream.responseId);
                 }
 
-                // A Brick set to show its words above it: whoever hears it reads them there, and the chat stays as it is
-                if (
-                    stream.wordsAbove &&
-                    this._space &&
-                    readsAboveBrick(
-                        event.sender,
-                        this._space.getName(),
-                        this.getRemotePlayerFromSpaceUserId(event.sender) !== undefined
-                    )
-                ) {
-                    this.repliesAboveBrick.set(stream.responseId, event.sender);
-                } else {
-                    openChat("bubble");
-                }
+                openChat("bubble");
                 this.showIfNothingOpen();
             });
 
@@ -2357,7 +2330,6 @@ export class ProximityChatRoom implements ChatRoom {
                 this.spaceStreamMessageSubscription?.unsubscribe();
                 this.streamMessages.clear();
                 this.botReplies.clear();
-                this.repliesAboveBrick.clear();
                 this.clearStaleWorkTimers();
                 forgetBotFeelings();
                 this.closeScriptingAudioStreamManagers();
@@ -2601,7 +2573,6 @@ export class ProximityChatRoom implements ChatRoom {
         this.spaceStreamMessageSubscription?.unsubscribe();
         this.streamMessages.clear();
         this.botReplies.clear();
-        this.repliesAboveBrick.clear();
         this.clearStaleWorkTimers();
         forgetBotFeelings();
 
@@ -2690,7 +2661,6 @@ export class ProximityChatRoom implements ChatRoom {
         this.spaceStreamMessageSubscription?.unsubscribe();
         this.streamMessages.clear();
         this.botReplies.clear();
-        this.repliesAboveBrick.clear();
         this.clearStaleWorkTimers();
         forgetBotFeelings();
         this.clearTypingMembers();

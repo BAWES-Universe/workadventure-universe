@@ -869,7 +869,7 @@ describe('the hearing is told the names to expect (#1864)', () => {
     });
 });
 
-describe('long answers aloud, and where the words show (voice settings)', () => {
+describe('long answers aloud (voice setting)', () => {
     async function heard(botId: string, chosen: object, parts: VoiceActiveAnswer['parts'] = { recognition: 'owner', speech: 'owner' }) {
         const o = orbit();
         o.state.active[botId] = speaking({ profile: profile(chosen), parts });
@@ -882,9 +882,8 @@ describe('long answers aloud, and where the words show (voice settings)', () => 
     }
     const turn = { turnId: 'bot-x-player-7-turn', playerId: 7 };
 
-    it('is as before for a profile that names neither', async () => {
+    it('is as before for a profile that does not name it', async () => {
         const t = await heard('plain', {});
-        expect(t.calls.wordsAbove(SPACE)).toBe(false);
         expect(t.calls.speaksIn(SPACE)).toBe(true);
         // A bubble the bot is not in
         expect(t.calls.speaksIn('proximity-2')).toBe(false);
@@ -908,9 +907,4 @@ describe('long answers aloud, and where the words show (voice settings)', () => 
         expect(decision).not.toHaveProperty('whole');
     });
 
-    it('takes where the words show from the profile', async () => {
-        const above = await heard('caption', { words: 'above' });
-        expect(above.calls.wordsAbove(SPACE)).toBe(true);
-        expect(above.calls.wordsAbove('proximity-2')).toBe(false);
-    });
 });

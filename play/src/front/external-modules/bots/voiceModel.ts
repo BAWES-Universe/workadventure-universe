@@ -14,9 +14,6 @@ export type VoiceLanguage = { mode: "follow" } | { mode: "fixed"; code: string }
  * then that the rest is in the chat.
  */
 export type VoiceAloud = "all";
-/** Where what a Brick says shows: the chat opens for it, or it shows above the Brick and the chat stays closed. */
-export type VoiceWords = "chat" | "above";
-export const VOICE_WORDS: readonly VoiceWords[] = ["chat", "above"];
 
 export interface VoiceProfile {
     recognition?: { providerId?: string; model?: string };
@@ -25,8 +22,6 @@ export interface VoiceProfile {
     language?: VoiceLanguage;
     /** Left out: the start, then the chat, as every Brick did before. */
     aloud?: VoiceAloud;
-    /** Left out: "chat", as every Brick did before. */
-    words?: VoiceWords;
 }
 
 /** A profile that names everything: what a published version holds. */
@@ -36,7 +31,6 @@ export interface FullVoiceProfile {
     expression: VoiceExpression;
     language: VoiceLanguage;
     aloud?: VoiceAloud;
-    words?: VoiceWords;
 }
 
 /**
@@ -239,7 +233,6 @@ function readProfile(value: unknown): VoiceProfile {
         profile.language = value.language.mode === "fixed" && code ? { mode: "fixed", code } : { mode: "follow" };
     }
     if (value.aloud === "all") profile.aloud = "all";
-    if (VOICE_WORDS.includes(value.words as VoiceWords)) profile.words = value.words as VoiceWords;
     return profile;
 }
 
@@ -458,22 +451,20 @@ export function pauseOf(voice: BotVoice, profile: VoiceProfile): VoicePause | nu
 
 /**
  * What the bot server says a bot speaks with now (GET <bot server>/api/bots/:id/voice/speaking, Orbit's `voice/active`).
- * Orbit swaps the saved voice while its company is off (a matched voice) or while Universe AI talks live, and saves
- * neither in the profile.
+ * Orbit swaps the saved voice while its company is off (a matched voice), and does not save that in the profile.
  */
 export interface SpeakingNowAnswer {
     speaks: boolean;
     reason: string | null;
-    profile: { recognition: { providerId: string; model: string }; speech: FullVoiceProfile["speech"] } | null;
+    profile: { speech: FullVoiceProfile["speech"] } | null;
 }
 
 export function readSpeakingNow(data: unknown): SpeakingNowAnswer | null {
     if (!isRecord(data) || typeof data.speaks !== "boolean") return null;
-    const { recognition, speech } = readProfile(data);
+    const { speech } = readProfile(data);
     const full =
-        recognition?.providerId && recognition.model && speech?.providerId && speech.model && speech.voiceId
+        speech?.providerId && speech.model && speech.voiceId
             ? {
-                  recognition: { providerId: recognition.providerId, model: recognition.model },
                   speech: {
                       providerId: speech.providerId,
                       model: speech.model,
@@ -493,7 +484,7 @@ export function replacedVoice(
     voice: BotVoice,
     saved: VoiceProfile,
     now: SpeakingNowAnswer
-): { spoken: VoiceProfile; live: boolean; pause: null } | { spoken: null; live: false; pause: VoicePause } | null {
+): { spoken: VoiceProfile; pause: null } | { spoken: null; pause: VoicePause } | null {
     // A lent key's voice is never swapped
     if (sourceOf(voice, saved, "speech").kind !== "universe-ai") return null;
     if (!now.speaks) {
@@ -503,17 +494,14 @@ export function replacedVoice(
         const ears =
             listens.kind !== "key" || listens.key.models.some((model) => model.id === saved.recognition?.model);
         return now.reason === "provider" && ears
-            ? { spoken: null, live: false, pause: { kind: "universe-ai-off", part: "speech" } }
+            ? { spoken: null, pause: { kind: "universe-ai-off", part: "speech" } }
             : null;
     }
     if (!now.profile) return null;
-    const { recognition, speech } = now.profile;
-    // One talking model for both parts: Universe AI talks live
-    const live = recognition.providerId === speech.providerId && recognition.model === speech.model;
+    const { speech } = now.profile;
     // A newer model of the same company with the same voice is not another voice
-    if (!live && speech.providerId === saved.speech?.providerId && speech.voiceId === saved.speech?.voiceId)
-        return null;
-    return { spoken: { ...saved, recognition, speech }, live, pause: null };
+    if (speech.providerId === saved.speech?.providerId && speech.voiceId === saved.speech?.voiceId) return null;
+    return { spoken: { ...saved, speech }, pause: null };
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -877,7 +865,6 @@ export function fullProfile(profile: VoiceProfile): FullVoiceProfile | null {
         expression: profile.expression ?? "natural",
         language: profile.language ?? { mode: "follow" },
         ...(profile.aloud ? { aloud: profile.aloud } : {}),
-        ...(profile.words ? { words: profile.words } : {}),
     };
 }
 
@@ -993,6 +980,28 @@ export function voiceLanguages(list: VoiceChoice[]): string[] {
         }
     }
     return seen;
+}
+
+/** Every two-letter language (ISO 639-1). */
+const LANGUAGE_CODES = (
+    "aa ab ae af ak am an ar as av ay az ba be bg bh bi bm bn bo br bs ca ce ch co cr cs cu cv cy da de dv dz ee el " +
+    "en eo es et eu fa ff fi fj fo fr fy ga gd gl gn gu gv ha he hi ho hr ht hu hy hz ia id ie ig ii ik io is it iu " +
+    "ja jv ka kg ki kj kk kl km kn ko kr ks ku kv kw ky la lb lg li ln lo lt lu lv mg mh mi mk ml mn mr ms mt my na " +
+    "nb nd ne ng nl nn no nr nv ny oc oj om or os pa pi pl ps pt qu rm rn ro ru rw sa sc sd se sg si sk sl sm sn so " +
+    "sq sr ss st su sv sw ta te tg th ti tk tl tn to tr ts tt tw ty ug uk ur uz ve vi vo wa wo xh yi yo za zh zu"
+).split(" ");
+
+/**
+ * What "Always one language" offers: every language, whatever the company's voices list, as any voice may be picked for any
+ * language. `also` (the one set, and the listed ones, some of which have no two-letter code) stays in. Sorted by name in
+ * the page's language; one the browser cannot name is left out.
+ */
+export function languageChoices(also: string[], lang: string): string[] {
+    const named = LANGUAGE_CODES.filter((code) => languageName(code, lang) !== code);
+    const collator = new Intl.Collator(lang);
+    return [...new Set([...named, ...also])].sort((a, b) =>
+        collator.compare(languageName(a, lang), languageName(b, lang))
+    );
 }
 
 /** The voices that match what was typed and the language picked ("" is any). */

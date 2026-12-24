@@ -77,8 +77,6 @@ export interface VoiceBotView {
     barSeq: number;
     /** The reply people are hearing it say now, by its response id (round 8): it shows Stop speaking. */
     speaking: string | undefined;
-    /** The words being said now, when the Brick is set to show them above it. */
-    said?: string;
 }
 
 /** The latest bar for each bot, by space user id (see voiceBarFor). */
@@ -119,7 +117,6 @@ export function computeVoiceView(
     askToListen: VoiceSpaceView["askToListen"] = () => undefined,
     speaking: ReadonlyMap<string, string> = new Map(),
     stopSpeaking: VoiceSpaceView["stopSpeaking"] = () => undefined,
-    said: ReadonlyMap<string, string> = new Map(),
     sendHeld: VoiceSpaceView["sendHeld"] = undefined
 ): VoiceSpaceView {
     const bots: VoiceBotView[] = [];
@@ -157,7 +154,6 @@ export function computeVoiceView(
             bar: bars.get(user.spaceUserId)?.bar,
             barSeq: bars.get(user.spaceUserId)?.seq ?? 0,
             speaking: speaking.get(user.spaceUserId),
-            said: speaking.has(user.spaceUserId) ? said.get(user.spaceUserId) : undefined,
         });
     }
     if (!meIncluded) people++;
@@ -219,8 +215,6 @@ class VoiceSpaceWatcher {
     private readonly bars = new Map<string, { bar: VoiceBar; seq: number }>();
     /** The reply each bot is being heard saying, by its response id. */
     private readonly speaking = new Map<string, string>();
-    /** The words of what each is saying, sent only by a Brick that shows them above it. */
-    private readonly said = new Map<string, string>();
     /** Bots that already told us, this visit, that they don't listen in the group: that bar shows once. */
     private readonly toldNotListening = new Set<string>();
     /** What each bot last said about listening while its voice was on: a reconnect in between is no new change. */
@@ -258,10 +252,8 @@ class VoiceSpaceWatcher {
                 const stream = event.spaceStreamMessage;
                 const sender = this.latest.get(event.sender);
                 if (stream.speaking === undefined || !sender || !isBot(sender)) return;
-                if (stream.speaking) {
-                    this.speaking.set(event.sender, stream.responseId);
-                    this.said.set(event.sender, stream.said ?? "");
-                } else if (this.speaking.get(event.sender) === stream.responseId) this.speaking.delete(event.sender);
+                if (stream.speaking) this.speaking.set(event.sender, stream.responseId);
+                else if (this.speaking.get(event.sender) === stream.responseId) this.speaking.delete(event.sender);
                 else return;
                 this.publish();
             })
@@ -361,7 +353,6 @@ class VoiceSpaceWatcher {
             (botSpaceUserId, listen) => this.askToListen(botSpaceUserId, listen),
             this.speaking,
             (botSpaceUserId) => this.stopSpeaking(botSpaceUserId),
-            this.said,
             (botSpaceUserId, audio) => this.sendHeld(botSpaceUserId, audio)
         );
         if (isCallSpaceName(this.space.getName())) view.call = true;

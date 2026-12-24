@@ -1091,12 +1091,6 @@ const mapEditor: BaseTranslation = {
                     aloudAll: "All of it",
                     aloudAllHint: "Needs your own voice key. Universe AI doesn't pay for this.",
                     addKey: "Add key",
-                    whereWords: "Where its words show",
-                    wordsChoice: { chat: "Open the chat", above: "Above it" },
-                    wordsHint: {
-                        chat: "The chat opens when it starts to answer.",
-                        above: "While it talks, two short lines show above it and the chat stays closed.",
-                    },
                     payerUniverseAiTitle: "Universe AI pays for listening and speaking.",
                     payerUniverseAiNote:
                         "Each person uses their own voice replies: up to {replies:number} every {hours:number} hours, then they keep chatting in text.",

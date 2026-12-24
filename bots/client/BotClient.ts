@@ -2435,8 +2435,6 @@ export class BotClient {
                                 reset: reset ?? false,
                                 ...(steps !== undefined ? { steps } : {}),
                                 ...(mood ? { mood } : {}),
-                                // Its words show above it (its voice setting): someone who hears it keeps their chat closed
-                                ...(this.voice?.wordsAbove?.(spaceName) && !isGreetingReply(responseId) && !isError ? { wordsAbove: true } : {}),
                                 ...(onlyFor ? { onlyFor } : {}),
                             },
                         },
@@ -2594,7 +2592,7 @@ export class BotClient {
     }
 
     /** Says a voice bot's reply began to be heard, or is over (round 8): the reply in everyone's chat shows Stop speaking meanwhile. */
-    private sendSpeaking(spaceName: string, responseId: string, speaking: boolean, words?: string, audioOnlyFor?: string): void {
+    private sendSpeaking(spaceName: string, responseId: string, speaking: boolean, audioOnlyFor?: string): void {
         // The audio's own reader comes first: "read it all" reads an earlier private reply under a new reply's id
         const turn = this.readers.turnOf(responseId);
         if (turn && !this.holderIn(spaceName, turn)) return;
@@ -2615,8 +2613,6 @@ export class BotClient {
                                 isError: false,
                                 reset: false,
                                 speaking,
-                                // A Brick set to show its words above it: what is being said goes with it
-                                ...(speaking && words && this.voice?.wordsAbove?.(spaceName) ? { said: words } : {}),
                                 ...to,
                             },
                         },
@@ -3386,11 +3382,7 @@ export class BotClient {
         this.speech.onOver = (spaceName, personId) => this.attention.answered(spaceName, personId);
         this.voice.onCrowded =(spaceName) => this.speech?.crowded(spaceName);
         // A reply being heard shows Stop speaking in everyone's chat, and a tap on it stops it for the bubble as speaking over it would (round 8)
-        this.speech.onSpeaking = (spaceName, responseId, speaking, words, onlyFor) => this.sendSpeaking(spaceName, responseId, speaking, words, onlyFor);
-        // A reply that was to show above the bot and is not said: told as over, so a chat left closed for it opens
-        this.speech.onNotSaid = (spaceName, responseId) => {
-            if (this.voice?.wordsAbove?.(spaceName)) this.sendSpeaking(spaceName, responseId, false);
-        };
+        this.speech.onSpeaking = (spaceName, responseId, speaking, onlyFor) => this.sendSpeaking(spaceName, responseId, speaking, onlyFor);
         this.voice.onStopSpeaking = (spaceName, responseId) => {
             if (this.speech?.stopReply(spaceName, responseId)) this.sendSpeechStopped(spaceName, responseId);
         };

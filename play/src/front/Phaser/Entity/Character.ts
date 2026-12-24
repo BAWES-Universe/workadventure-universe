@@ -21,7 +21,6 @@ import { ProtobufClientUtils } from "../../Network/ProtobufClientUtils";
 import { SpeakerIcon } from "../Components/SpeakerIcon";
 import { RAISED_HAND_BADGE_HEIGHT, RaisedHandBadge } from "../Components/RaisedHandBadge";
 
-import LL from "../../../i18n/i18n-svelte";
 import { lazyLoadPlayerCharacterTextures } from "./PlayerTexturesLoadingManager";
 import { reportWokaLoadFailure } from "./WokaLoadReporter";
 import { SpeechDomElement } from "./SpeechDomElement";
@@ -508,18 +507,6 @@ export abstract class Character extends Container implements OutlineableInterfac
             this.sayStack = new SayStack(view);
         }
         return this.sayStack;
-    }
-
-    /** The words this Brick is saying, above it, with Stop speaking (see Chat/Bots/BrickCaption). */
-    public showSpokenWords(lines: readonly string[], onStop: () => void): void {
-        this.scene.markDirty();
-        this.getSayStack();
-        this.sayStackView?.showSpokenWords(lines, get(LL).say.voice.listen.stopSpeaking(), onStop);
-    }
-
-    public hideSpokenWords(): void {
-        this.sayStackView?.hideSpokenWords();
-        this.scene?.markDirty();
     }
 
     private destroySayStack(): void {

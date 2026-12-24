@@ -25,6 +25,7 @@ import {
     talkingModelsOf,
     talksLive,
     modelDoes,
+    languageChoices,
     readHello,
     readSpeakingNow,
     replacedVoice,
@@ -895,23 +896,18 @@ describe("How it speaks is offered only where the company uses it", () => {
     });
 });
 
-describe("how much is said aloud, and where the words show", () => {
+describe("how much is said aloud", () => {
     const profile = {
         recognition: { providerId: "ears", model: "stt" },
         speech: { providerId: "voice", model: "tts", voiceId: "v1" },
     };
 
-    it("names neither for a Brick whose maker chose neither, so nothing new is saved for it", () => {
-        const full = fullProfile(profile);
-        expect(full).not.toHaveProperty("aloud");
-        expect(full).not.toHaveProperty("words");
+    it("is not named for a Brick whose maker chose nothing, so nothing new is saved for it", () => {
+        expect(fullProfile(profile)).not.toHaveProperty("aloud");
     });
 
     it("keeps what was chosen through a later change", () => {
-        expect(fullProfile({ ...profile, aloud: "all", words: "above" })).toMatchObject({
-            aloud: "all",
-            words: "above",
-        });
+        expect(fullProfile({ ...profile, aloud: "all" })).toMatchObject({ aloud: "all" });
     });
 });
 
@@ -951,8 +947,7 @@ describe("what Orbit swaps the saved voice for", () => {
         recognition: { providerId: "ears", model: "stt" },
         speech: { providerId: "voice", model: "sonic-2", voiceId: "v1" },
     };
-    const now = (speech: Record<string, string>) =>
-        readSpeakingNow({ speaks: true, reason: null, recognition: saved.recognition, speech })!;
+    const now = (speech: Record<string, string>) => readSpeakingNow({ speaks: true, reason: null, speech })!;
 
     it("is not another voice when only the model is newer", () => {
         expect(replacedVoice(voice, saved, now({ ...saved.speech, model: "sonic-3" }))).toBeNull();
@@ -960,7 +955,6 @@ describe("what Orbit swaps the saved voice for", () => {
 
     it("is the stand-in when the voice differs", () => {
         expect(replacedVoice(voice, saved, now({ ...saved.speech, voiceId: "v2" }))).toMatchObject({
-            live: false,
             spoken: { speech: { voiceId: "v2" } },
         });
     });
@@ -972,5 +966,19 @@ describe("what Orbit swaps the saved voice for", () => {
             part: "speech",
         });
         expect(replacedVoice(voice, saved, silent("off"))).toBeNull();
+    });
+});
+
+describe("the languages Always one language offers", () => {
+    it("are all of them, whatever the company's voices list, by name in the page's language", () => {
+        const codes = languageChoices(["en"], "en-US");
+        expect(codes).toEqual(expect.arrayContaining(["ar", "en", "hi", "sw", "ur", "zh"]));
+        expect(codes.length).toBeGreaterThan(150);
+        expect(codes.indexOf("ar")).toBeLessThan(codes.indexOf("sw"));
+        expect(new Set(codes).size).toBe(codes.length);
+    });
+
+    it("keeps a listed or saved code with no two-letter form", () => {
+        expect(languageChoices(["fil", "yue"], "ar-SA")).toEqual(expect.arrayContaining(["fil", "yue"]));
     });
 });

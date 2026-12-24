@@ -855,8 +855,7 @@ describe('"read it all", and a Brick set to read every answer whole', () => {
         const asked: string[] = [];
         const extras: string[] = [];
         const returned: string[] = [];
-        const speaking: Array<[string, boolean, string | undefined]> = [];
-        const notSaid: string[] = [];
+        const speaking: Array<[string, boolean]> = [];
         const next: { decision: TurnDecision } = { decision: { action: 'speak', ...decide } };
         t.voice.beforeSpeaking = async (_space, turn) => {
             asked.push(turn.turnId);
@@ -864,8 +863,7 @@ describe('"read it all", and a Brick set to read every answer whole', () => {
             return next.decision;
         };
         t.voice.unspoken = (_space, turn) => returned.push(turn.turnId);
-        t.speech.onSpeaking = (_space, responseId, on, words) => speaking.push([responseId, on, words]);
-        t.speech.onNotSaid = (_space, responseId) => notSaid.push(responseId);
+        t.speech.onSpeaking = (_space, responseId, on) => speaking.push([responseId, on]);
         /** Says a reply and plays everything queued for it, part by part. */
         const say = async (id: string, text: string, onlyFor?: string) => {
             t.speech.final(SPACE, id, text, onlyFor);
@@ -877,7 +875,7 @@ describe('"read it all", and a Brick set to read every answer whole', () => {
             t.speech.played(last.segmentId);
             await settle();
         };
-        return { ...t, asked, extras, returned, speaking, notSaid, next, say, play };
+        return { ...t, asked, extras, returned, speaking, next, say, play };
     }
 
     it('says the start of a long reply and that the rest is in the chat, unasked, as before', async () => {
@@ -888,8 +886,8 @@ describe('"read it all", and a Brick set to read every answer whole', () => {
         await t.play();
         expect(t.said).toHaveLength(1);
         expect(t.speaking).toEqual([
-            [reply(1), true, start],
-            [reply(1), false, undefined],
+            [reply(1), true],
+            [reply(1), false],
         ]);
     });
 
@@ -959,10 +957,10 @@ describe('"read it all", and a Brick set to read every answer whole', () => {
         expect(t.said[t.said.length - 1]).toMatchObject({ text: 'Your code is in the drawer.', onlyFor: 'room_7' });
     });
 
-    it('says who the audio is for with "speaking", so the words of a private reply read again under a public one stay private', async () => {
+    it('says who the audio is for with "speaking", so a private reply read again under a public one stays private', async () => {
         const t = voiced();
         const audiences: Array<[string, boolean, string | undefined]> = [];
-        t.speech.onSpeaking = (_space, responseId, on, _words, onlyFor) => audiences.push([responseId, on, onlyFor]);
+        t.speech.onSpeaking = (_space, responseId, on, onlyFor) => audiences.push([responseId, on, onlyFor]);
         await t.say(reply(1), 'Your code is in the drawer.', 'room_7');
         await t.play();
         t.speech.readItAll(SPACE, 7);
@@ -1073,16 +1071,6 @@ describe('"read it all", and a Brick set to read every answer whole', () => {
         await t.say(reply(1), 'Here it is.');
         expect(t.said.map((s) => s.text)).toEqual(['Here it is.']);
     });
-
-    it('tells when a finished reply is not said', async () => {
-        const t = voiced({ action: 'text' });
-        await t.say(reply(1), 'My answer.');
-        expect(t.notSaid).toEqual([reply(1)]);
-        t.state.speaking = true;
-        t.next.decision = { action: 'speak' };
-        await t.say(reply(2), 'My next answer.');
-        expect(t.notSaid).toEqual([reply(1), reply(2)]);
-    });
 });
 
 describe('a Brick set to read every answer whole (on its maker\'s own speaking key)', () => {
@@ -1166,5 +1154,86 @@ describe('a Brick set to read every answer whole (on its maker\'s own speaking k
         t.state.speaking = true;
         await t.playAll();
         expect(t.said).toHaveLength(1);
+    });
+});
+
+describe('a newer answer ends an older reading', () => {
+    const LONG = `Go on Thursday. It is cooler. ${'The spice shops close first, around seven in the evening. '.repeat(4)}`.trim();
+    const NEWER = 'Yes, it opens at nine.';
+    const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+    /** A long reply being read in parts, on a Brick set to read everything. */
+    async function reading() {
+        const t = setup();
+        const returned: string[] = [];
+        const retracted: string[] = [];
+        const over: number[] = [];
+        /** While set, Orbit does not answer for a further part until `answer` is called. */
+        const orbit: { slow: boolean; answer?: () => void } = { slow: false };
+        const decision: TurnDecision = { action: 'speak', whole: true, limits: { maxChars: 100 } };
+        t.voice.beforeSpeaking = (_space, turn) =>
+            turn.extra && orbit.slow ? new Promise((resolve) => (orbit.answer = () => resolve(decision))) : Promise.resolve(decision);
+        t.voice.unspoken = (_space, turn) => returned.push(turn.turnId);
+        t.voice.retract = (_space, segmentId) => retracted.push(segmentId);
+        t.speech.onOver = (_space, person) => over.push(person);
+        const say = async (id: string, text: string) => {
+            t.speech.final(SPACE, id, text);
+            await settle();
+        };
+        const last = () => t.said[t.said.length - 1];
+        const finish = async (segmentId: string) => {
+            t.speech.heard(SPACE, segmentId);
+            t.speech.played(segmentId);
+            await settle();
+        };
+        await say(reply(1), LONG);
+        return { ...t, returned, retracted, over, orbit, say, last, finish };
+    }
+    const texts = (t: { said: Array<{ text: string }> }) => t.said.map((s) => s.text);
+
+    it('while a part is being heard: that part plays out, then the newer answer, and the rest stays in the chat', async () => {
+        const t = await reading();
+        const first = t.last().segmentId;
+        t.speech.heard(SPACE, first);
+        await t.say(reply(2), NEWER);
+        const newer = t.last().segmentId;
+        await t.finish(first);
+        await t.finish(newer);
+        expect(texts(t)).toEqual([t.said[0].text, NEWER]);
+        expect(t.retracted).toEqual([]);
+        expect(t.returned).toEqual([]);
+    });
+
+    it('with the next part waiting to play: it is taken back and given back', async () => {
+        const t = await reading();
+        await t.finish(t.last().segmentId);
+        const second = t.last().segmentId;
+        await t.say(reply(2), NEWER);
+        expect(t.retracted).toEqual([second]);
+        expect(t.returned).toEqual([`${reply(1)}~2`]);
+        expect(t.over).toEqual([7]);
+        await t.finish(t.last().segmentId);
+        expect(t.said).toHaveLength(3);
+        expect(t.last().text).toBe(NEWER);
+    });
+
+    it('between two parts, while the next is asked for: it is not said, and is given back', async () => {
+        const t = await reading();
+        t.orbit.slow = true;
+        await t.finish(t.last().segmentId);
+        await t.say(reply(2), NEWER);
+        t.orbit.answer?.();
+        await settle();
+        expect(texts(t)).toEqual([t.said[0].text, NEWER]);
+        expect(t.returned).toEqual([`${reply(1)}~2`]);
+    });
+
+    it('not for a greeting, which answers nobody', async () => {
+        const t = await reading();
+        const first = t.last().segmentId;
+        await t.say('bot-1-greeting-player-9-aaa', 'Hi there!');
+        await t.finish(first);
+        expect(t.said).toHaveLength(3);
+        expect(t.returned).toEqual([]);
     });
 });
