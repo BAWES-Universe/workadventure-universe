@@ -52,8 +52,8 @@
         here: { count: number; people: number; bots: number; faces: ChatUser[] } | undefined;
     }
 
-    // The room's name, and who is in it: the same list as the People tab, so "3 people · 2 bots" and the tab's room row
-    // always agree.
+    // The room's name, and who is in it: the same list as the People tab's counts, so "3 people · 2 bots" and the tab's
+    // room row always agree, and typing in its search changes neither.
     const sceneInfo = readable<SceneInfo>({ roomName: undefined, here: undefined }, (set) => {
         let stopUsers: Unsubscriber | undefined;
         let generation = 0;
@@ -70,7 +70,7 @@
             scene.userProviderMerger
                 .then((merger) => {
                     if (mine !== generation) return;
-                    stopUsers = merger.usersByRoomStore.subscribe((byRoom) => {
+                    stopUsers = merger.allUsersByRoomStore.subscribe((byRoom) => {
                         const users = byRoom.get(scene.roomUrl)?.users ?? [];
                         set({
                             roomName,

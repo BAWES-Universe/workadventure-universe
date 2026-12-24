@@ -1,6 +1,9 @@
 <script lang="ts">
     import Woka from "../Woka/Woka.svelte";
     import type { PictureStore } from "../../Stores/PictureStore";
+    import type { BotFeeling } from "../../Chat/Bots/BotMood";
+    import type { BrickLook } from "../../Chat/Bricks/Brick";
+    import BrickPortrait from "./BrickLook/BrickPortrait.svelte";
 
     export let isCameraDisabled = false;
 
@@ -18,6 +21,16 @@
     export let isBlocked = false;
     /** A small video: the Woka alone when the camera is off, nothing over the video when it's on. */
     export let pictureOnly = false;
+    /**
+     * A native Brick (a bot wearing one of the twelve Brick looks) has its own face over its picture while the camera is
+     * off (Living Bricks). Anyone else keeps the picture.
+     */
+    export let brickLook: BrickLook | undefined = undefined;
+    export let feeling: BotFeeling | undefined = undefined;
+    /** The Brick's voice is playing. */
+    export let talking = false;
+    /** True while the Brick's own face is what the tile shows, so its moving prop can stand in for the work emoji. */
+    export let brickReady = false;
 </script>
 
 {#if pictureOnly}
@@ -26,7 +39,19 @@
     {#if isCameraDisabled || isBlocked}
         <div class="absolute inset-0 z-30 flex items-center justify-center" style="image-rendering:pixelated">
             <div class="relative h-2/3 aspect-square">
-                <Woka src={$picture ?? ""} customWidth="100%" {grayscale} />
+                {#if brickLook}
+                    <BrickPortrait
+                        src={$picture ?? ""}
+                        look={brickLook}
+                        {feeling}
+                        {talking}
+                        small
+                        {grayscale}
+                        bind:ready={brickReady}
+                    />
+                {:else}
+                    <Woka src={$picture ?? ""} customWidth="100%" {grayscale} />
+                {/if}
                 <!-- A bot's mood or work emoji (#1667), as on the larger layouts -->
                 <slot name="mood" />
             </div>
@@ -40,7 +65,18 @@
                     class="relative w-8 @[15rem]/videomediabox:w-16 @[25rem]/videomediabox:w-32"
                     style="image-rendering:pixelated"
                 >
-                    <Woka src={$picture ?? ""} customWidth="100%" {grayscale} />
+                    {#if brickLook}
+                        <BrickPortrait
+                            src={$picture ?? ""}
+                            look={brickLook}
+                            {feeling}
+                            {talking}
+                            {grayscale}
+                            bind:ready={brickReady}
+                        />
+                    {:else}
+                        <Woka src={$picture ?? ""} customWidth="100%" {grayscale} />
+                    {/if}
                     <!-- A bot's mood or work emoji (#1667) -->
                     <slot name="mood" />
                 </div>
