@@ -174,6 +174,7 @@ const chat: DeepPartial<Translation["chat"]> = {
     deleteFailed: "삭제하지 못했습니다. 아직 채팅에 남아 있습니다.",
     deleteFailedFiles: "파일 {total}개 중 {failed}개를 삭제하지 못했습니다. 아직 채팅에 남아 있습니다.",
     deleteRetry: "다시 시도",
+    messageNotSent: "전송되지 않았습니다.",
     emoji: {
         icon: "이모티콘 선택 팝업을 열거나 닫는 아이콘",
         search: "이모티콘 검색...",
@@ -483,11 +484,7 @@ const chat: DeepPartial<Translation["chat"]> = {
     reconnect: "다시 연결",
     failedToJoinRoom: "방 참가 실패",
     failedToLeaveRoom: "방 나가기 실패",
-    refreshChat: "채팅 새로고침",
-    dismiss: "닫기",
-    whoops: "앗! 문제가 발생했습니다",
     failedToOpenRoom: "방 열기 실패: {roomId}",
-    refreshChatError: "채팅 새로고침 실패",
     discord: {
         chatBand: {
             configure: "구성",

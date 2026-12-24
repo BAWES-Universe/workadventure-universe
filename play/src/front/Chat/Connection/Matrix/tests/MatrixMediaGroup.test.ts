@@ -303,6 +303,17 @@ describe("joining the messages of a send", () => {
         expect(files[0].type).toBe("image");
     });
 
+    it("joins the files that went when the rest of the send is known not to have been sent", () => {
+        const missingOne = new MediaGroupAssembler(shownLater, undefined, undefined, () => 1);
+        const files = [sendFile(0, 3), sendFile(2, 3)];
+
+        const list = missingOne.joinHistory(files);
+
+        expect(list).toEqual([files[0]]);
+        expect(files[0].galleryMessages?.map((file) => file.id)).toEqual(["$g1-0", "$g1-2"]);
+        missingOne.dispose();
+    });
+
     it("does not believe more files than the send says it has", () => {
         const files = [sendFile(0, 2), sendFile(1, 2), sendFile(2, 2)];
         // The third carries the same mark, but the send said two: it stays plain beside the gallery

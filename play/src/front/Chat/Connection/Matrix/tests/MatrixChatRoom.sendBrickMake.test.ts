@@ -20,7 +20,14 @@ import { MatrixChatRoom } from "../MatrixChatRoom";
 
 function roomSending(sendMessage = vi.fn(() => Promise.resolve({ event_id: "$sent" }))) {
     const room = Object.create(MatrixChatRoom.prototype) as MatrixChatRoom;
-    Object.assign(room, { matrixRoom: { client: { sendMessage }, roomId: "!brick:chat.example.com" } });
+    Object.assign(room, {
+        matrixRoom: {
+            client: { sendMessage, makeTxnId: () => "m1.1" },
+            roomId: "!brick:chat.example.com",
+            on: () => undefined,
+            off: () => undefined,
+        },
+    });
     return { room, sendMessage };
 }
 
@@ -37,17 +44,21 @@ describe('a tap on "Make it" on a Brick\'s suggestion (#1996)', () => {
         const { room, sendMessage } = roomSending();
         await room.sendBrickMake("Make Recipe Brick", offer);
         expect(sendMessage).toHaveBeenCalledTimes(1);
-        expect(sendMessage).toHaveBeenCalledWith("!brick:chat.example.com", {
-            body: "Make Recipe Brick",
-            msgtype: "m.text",
-            formatted_body: "Make Recipe Brick",
-            "universe.brick_make": {
-                topic: "recipes",
-                name: "Recipe Brick",
-                line: "It keeps your recipes in one place",
-                instructions: "You keep recipes.",
+        expect(sendMessage).toHaveBeenCalledWith(
+            "!brick:chat.example.com",
+            {
+                body: "Make Recipe Brick",
+                msgtype: "m.text",
+                formatted_body: "Make Recipe Brick",
+                "universe.brick_make": {
+                    topic: "recipes",
+                    name: "Recipe Brick",
+                    line: "It keeps your recipes in one place",
+                    instructions: "You keep recipes.",
+                },
             },
-        });
+            "m1.1"
+        );
     });
 
     it("tells the chat when the message could not be sent, so the card stays", async () => {

@@ -173,12 +173,16 @@
     // A message still on its way to the chat server (words written while a Brick's chat was being made): faded until it is there
     const sending = message.sending ?? readable(false);
     // A delete on its way ("Deleting…") or one that did not go through ("Couldn't delete" with Try again)
+    // Mine that the chat server did not take: "Not sent" with Try again and Delete, and nothing else to do with it
+    const unsent = message.unsent;
+    $: showNotSentLine = unsent !== undefined && !$sending;
     const deleteState = message.deleteState ?? readable<DeleteState | undefined>(undefined);
     $: deleting = $deleteState?.kind === "deleting" ? $deleteState : undefined;
     $: deleteFailed = $deleteState?.kind === "failed" ? $deleteState : undefined;
 
     $: actionable =
         !plain &&
+        !unsent &&
         !isSteps &&
         replyDepth === 0 &&
         !isQuotedMessage &&
@@ -347,6 +351,7 @@
                 : ''}
                     {notSent ? 'message-not-sent bg-white/5 border border-dashed border-white/20' : ''}
                     {deleteFailed && !$isDeleted ? 'delete-failed border border-dashed border-danger-400/60' : ''}
+                    {showNotSentLine ? 'send-failed border border-dashed border-danger-400/60' : ''}
                     {$reactionsWithUsers.length > 0 && !$isDeleted && replyDepth === 0 ? 'mb-4 p-0.5' : ''}
                     {!isQuotedMessage ? 'my' : ''}"
         >
@@ -465,6 +470,30 @@
                     </p>
                 {/if}
 
+                {#if unsent && showNotSentLine}
+                    <p
+                        class="m-0 flex items-start gap-1.5 px-2 pb-1.5 pt-1.5 text-xs leading-5 text-white/85"
+                        data-testid="messageSendFailed"
+                        role="status"
+                    >
+                        <IconAlertTriangle font-size="14" class="mt-[3px] shrink-0 text-danger-400" />
+                        <span
+                            >{$LL.chat.messageNotSent()}
+                            <button
+                                type="button"
+                                class="m-0 ms-1 p-0 bg-transparent border-0 text-xs font-bold text-white underline underline-offset-2 cursor-pointer"
+                                data-testid="messageSendRetry"
+                                on:click={() => unsent?.retry()}>{$LL.chat.deleteRetry()}</button
+                            >
+                            <button
+                                type="button"
+                                class="m-0 ms-2 p-0 bg-transparent border-0 text-xs font-bold text-white underline underline-offset-2 cursor-pointer"
+                                data-testid="messageSendDelete"
+                                on:click={() => unsent?.discard()}>{$LL.chat.delete()}</button
+                            ></span
+                        >
+                    </p>
+                {/if}
                 {#if deleteFailed}
                     <p
                         class="m-0 flex items-start gap-1.5 px-2 pb-1.5 pt-1.5 text-xs leading-5 text-white/85"
