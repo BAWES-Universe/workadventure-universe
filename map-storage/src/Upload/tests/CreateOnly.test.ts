@@ -37,6 +37,7 @@ vi.mock("../../MapsManager", () => ({
         hasResidentMap: (key: string) => Promise.resolve(Boolean(getGameMap(key))),
         reconcilePendingPatch: vi.fn(),
         distrustFile: vi.fn(),
+        keepUnsaved: vi.fn(),
     },
 }));
 vi.mock("../../fileSystem", () => ({ fileSystem: {} }));

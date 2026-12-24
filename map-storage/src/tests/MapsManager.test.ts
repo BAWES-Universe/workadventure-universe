@@ -243,6 +243,18 @@ describe("saving loaded maps", () => {
         expect(mapsManager.getUnsavedWam(key)).toBeUndefined();
     });
 
+    it("keeps unsaved edits when a file reads as removed after a lost reply", async () => {
+        await edit();
+        // A store that answers "refused" for a missing file cannot tell the two apart.
+        vi.spyOn(fileSystem, "isFile").mockResolvedValue(false);
+        await mapsManager.recheckRemoval(key);
+        expect(mapsManager.getGameMap(key)).toBeUndefined();
+        expect(fileSystem.writeStringAsFileIfAbsent).toHaveBeenCalledWith(
+            expect.stringMatching(/map\.wam\.unsaved-[0-9a-f]{64}\.bak$/),
+            expect.stringContaining('"chair"')
+        );
+    });
+
     it("does not write a stale clean copy over a file updated elsewhere", async () => {
         await mapsManager.getOrLoadGameMap(key);
         stored = "updated elsewhere";

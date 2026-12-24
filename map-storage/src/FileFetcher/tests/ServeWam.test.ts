@@ -111,3 +111,33 @@ it("does not answer a recovery check with a copy it could not confirm", async ()
     expect(response.status).toBe(500);
     expect(response.body).not.toContain("old.tmj");
 });
+
+it("finds a room kept under the host without its port when nothing is under the forwarded one", async () => {
+    const app = express();
+    app.set("trust proxy", true);
+    const serveStaticFile = vi.fn((key: string, res: express.Response, next: express.NextFunction) => {
+        if (key === "maps.example.test/a/map.wam") return void res.send({});
+        next();
+    });
+    app.get(
+        /.*\.wam$/,
+        serveWam({ serveStaticFile } as unknown as FileSystemInterface, () => undefined)
+    );
+    const server = app.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("Missing test server address");
+    try {
+        const response = await fetch(`http://127.0.0.1:${address.port}/a/map.wam`, {
+            headers: { "X-Forwarded-Host": "maps.example.test:8443" },
+        });
+        expect(response.status).toBe(200);
+        expect(serveStaticFile.mock.calls.map(([key]) => key)).toEqual([
+            "maps.example.test:8443/a/map.wam",
+            "maps.example.test/a/map.wam",
+        ]);
+    } finally {
+        server.close();
+        server.closeAllConnections();
+    }
+});

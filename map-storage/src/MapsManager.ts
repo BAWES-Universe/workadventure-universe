@@ -193,6 +193,8 @@ class MapsManager {
      */
     public distrustFile(key: string): void {
         this.distrusted.add(key);
+        // The late write may land while nobody edits: look for it from the next save.
+        if (this.getGameMap(key)) this.keepSaving(key);
     }
 
     // The PATCH reply and immediate readback both failed. Resolve the uncertain write under
@@ -285,6 +287,12 @@ class MapsManager {
         if (fingerprint(JSON.stringify(next.getWam())) !== fingerprint(theirs)) this.keepSaving(key);
     }
 
+    /** Before a file is replaced on request: keeps the edits this copy has not saved. Under the edition lock. */
+    public async keepUnsaved(key: string): Promise<void> {
+        const unsaved = this.getUnsavedWam(key);
+        if (unsaved) await this.keepCopy(key, "unsaved", JSON.stringify(unsaved));
+    }
+
     /** Keeps a version that will not be in the room's file, so it can be recovered by hand. */
     private async keepCopy(key: string, reason: "replaced" | "unsaved", content: string): Promise<void> {
         const copy = copyPath(key, reason, content);
@@ -368,6 +376,10 @@ class MapsManager {
         this.unconfirmedDeletes.add(map);
         const present = await fileSystem.isFile(key);
         if (this.loadedMaps.get(key) !== map) return false;
+        // A refused read can look the same as a missing file: never drop unsaved edits on its word.
+        const unsaved = present ? undefined : this.getUnsavedWam(key);
+        if (unsaved) await this.keepCopy(key, "unsaved", JSON.stringify(unsaved));
+        if (this.loadedMaps.get(key) !== map) return false;
         this.unconfirmedDeletes.delete(map);
         if (!present) this.clearAfterUpload(key);
         return present;
@@ -394,7 +406,9 @@ class MapsManager {
             }
             const previous = this.persisted.get(gameMap);
             if (!previous) throw new Error("Cannot save a map without a known source");
-            if (onlyIfChanged && fingerprint(JSON.stringify(gameMap.getWam())) === previous.loaded) return;
+            const unchanged = onlyIfChanged && fingerprint(JSON.stringify(gameMap.getWam())) === previous.loaded;
+            // A distrusted file is read even so: a late write can have replaced what this copy last saved.
+            if (unchanged && !this.distrusted.has(mapKey)) return;
             WAMFileFormat.parse(gameMap.getWam());
             // A failed S3 response can mean the write succeeded. Verify before adopting a new ETag.
             const conditional = "etag" in previous.version;
@@ -418,6 +432,7 @@ class MapsManager {
                     if (this.getGameMap(mapKey) === gameMap) throw new Error("Map replaced during save: " + mapKey);
                     continue;
                 }
+                if (unchanged && current === previous.file) return;
                 if (current === previous.pending && previous.attempted) previous.base = previous.attempted;
                 previous.version = version;
                 previous.file = current;

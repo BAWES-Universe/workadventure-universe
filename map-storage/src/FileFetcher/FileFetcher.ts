@@ -65,7 +65,12 @@ export function serveWam(
             } else {
                 // Let's load the map, but do not put it in memory (because it might become outdated if another
                 // map-storage changes the map)
-                fileSystem.serveStaticFile(key, res, next);
+                fileSystem.serveStaticFile(key, res, (error?: unknown) => {
+                    // A file can be under the host without its port, where reads looked before.
+                    const canonical = mapPathUsingDomain(req.path, req.hostname);
+                    if (error || canonical === key) return next(error);
+                    fileSystem.serveStaticFile(canonical, res, next);
+                });
             }
         };
 

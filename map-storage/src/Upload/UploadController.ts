@@ -246,17 +246,21 @@ export class UploadController {
                     for (const zipEntry of zipEntries) {
                         const key = mapPath(path.join(directory, zipEntry.path), req);
                         if (path.extname(key) === ".wam") {
+                            const wamUrl = `${req.protocol}://${req.hostname}${directory}/${zipEntry.path}`;
                             // Retire the old editor copy before another edit or URL patch can use it.
                             promises.push(
                                 editionLocks.waitForLock(key, async () => {
                                     const content = wamContents.get(zipEntry.path);
                                     if (content === undefined)
                                         throw new Error(`Validated WAM missing: ${zipEntry.path}`);
-                                    await this.writeWamReplacement(key, content);
+                                    // Replaced on purpose, but a failed upload must not lose what was not saved.
+                                    await mapsManager.keepUnsaved(key);
+                                    await this.writeWamReplacement(key, content, () =>
+                                        this.announceReplacement(wamUrl, storageDomain(req), key)
+                                    );
+                                    wamToPurge.push(wamUrl);
                                 })
                             );
-                            const wamUrl = `${req.protocol}://${req.hostname}${directory}/${zipEntry.path}`;
-                            wamToPurge.push(wamUrl);
                         } else if (isRecoveryCopy(key)) {
                             // A kept copy can be the only one of an edit: a ZIP can put a missing one back, never
                             // change one.
@@ -276,7 +280,9 @@ export class UploadController {
                         }
                     }
 
-                    await Promise.all(promises);
+                    const failed = (await Promise.allSettled(promises)).find(
+                        (outcome) => outcome.status === "rejected"
+                    );
 
                     // No need to close the directory with unzipper
                     // Delete the uploaded ZIP file from the disk
@@ -292,7 +298,14 @@ export class UploadController {
                             Sentry.captureException(err);
                         });
                     }
-                    await this.mapListService.generateCacheFile(storageDomain(req));
+                    // The rooms that were replaced are announced and listed even when another entry failed.
+                    try {
+                        await this.mapListService.generateCacheFile(storageDomain(req));
+                    } catch (error) {
+                        if (!failed) throw error;
+                        Sentry.captureException(error);
+                    }
+                    if (failed) throw failed.reason;
 
                     if (copiesLeftUnchanged.length === 0) {
                         res.send("File successfully uploaded.");
@@ -442,7 +455,13 @@ export class UploadController {
                                 return;
                             }
                         } else if (extension === ".wam") {
-                            await this.writeWamReplacement(virtualPath, content);
+                            await this.writeWamReplacement(virtualPath, content, () =>
+                                this.announceReplacement(
+                                    this.getFullUrlFromRequest(req),
+                                    storageDomain(req),
+                                    virtualPath
+                                )
+                            );
                         } else {
                             await this.fileSystem.writeStringAsFile(virtualPath, content);
                         }
@@ -488,7 +507,19 @@ export class UploadController {
         return stored === content;
     }
 
-    private async writeWamReplacement(key: string, content: string): Promise<void> {
+    /**
+     * A WAM write may or may not have landed. Both steps read the file again, so they are right either way: Back
+     * reloads the room's rules, and the map list checks this entry.
+     */
+    private announceReplacement(wamUrl: string, domain: string, key: string): void {
+        uploadDetector.refresh(wamUrl).catch((err) => {
+            console.error(`[${new Date().toISOString()}]`, err);
+            Sentry.captureException(err);
+        });
+        this.mapListService.queueRemovalRepairs(domain, [key]).catch((err) => Sentry.captureException(err));
+    }
+
+    private async writeWamReplacement(key: string, content: string, announce: () => void): Promise<void> {
         try {
             await this.fileSystem.writeStringAsFile(key, content);
         } catch (writeError) {
@@ -500,6 +531,9 @@ export class UploadController {
             try {
                 current = await this.fileSystem.readFileAsString(key);
             } catch (readError) {
+                // In memory: announced once the next look confirms it. Otherwise nothing would look again.
+                if (resident) mapsManager.markPendingPatch(key, content, announce);
+                else announce();
                 mapsManager.distrustFile(key);
                 Sentry.captureException(readError);
                 throw writeError;
@@ -607,7 +641,15 @@ export class UploadController {
                         try {
                             current = await this.fileSystem.readFileAsString(virtualPath);
                         } catch (readError) {
-                            mapsManager.markPendingPatch(virtualPath, patchedContentString, notifyLater);
+                            if (mapsManager.getGameMap(virtualPath)) {
+                                mapsManager.markPendingPatch(virtualPath, patchedContentString, notifyLater);
+                            } else {
+                                this.announceReplacement(
+                                    this.getFullUrlFromRequest(req),
+                                    storageDomain(req),
+                                    virtualPath
+                                );
+                            }
                             mapsManager.distrustFile(virtualPath);
                             Sentry.captureException(readError);
                             throw error;
@@ -810,17 +852,24 @@ export class UploadController {
                     mapsManager.clearAfterUpload(key);
                 }
             };
+            // Listed first: a lost reply can remove a room's file without ever reporting it.
+            const folder = root && !root.endsWith("/") ? root + "/" : root;
+            const listed = (await this.fileSystem.listFiles(folder, ".wam")).map((file) => folder + file);
             try {
                 if (keep) await this.fileSystem.deleteFilesExceptWAM(directory, keep, removed);
                 else await this.fileSystem.deleteFiles(directory, removed);
             } catch (error) {
-                if (removedWams.length) await this.mapListService.queueRemovalRepairs(domain, removedWams);
+                const unsure = [...removedWams];
+                for (const file of listed.filter((name) => !removedWams.includes(name))) {
+                    // eslint-disable-next-line no-await-in-loop
+                    if (!(await this.fileSystem.isFile(file).catch(() => false))) unsure.push(file);
+                }
+                if (unsure.length) await this.mapListService.queueRemovalRepairs(domain, unsure);
                 throw error;
             } finally {
                 // A lost reply or an empty retry can leave a loaded map without a removal callback.
                 // Only recheck affected keys still in memory, excluding WAMs preserved by the ZIP.
-                const prefix = root && !root.endsWith("/") ? root + "/" : root;
-                const retained = new Set(keep?.map((file) => prefix + file.replace(/\.tmj$/, ".wam")));
+                const retained = new Set(keep?.map((file) => folder + file.replace(/\.tmj$/, ".wam")));
                 const pending = mapsManager.getLoadedMaps().filter((key) => matches(key) && !retained.has(key));
                 const check = pLimit(10);
                 await Promise.all(
@@ -884,6 +933,7 @@ export class UploadController {
                             // The store may have removed this WAM before its response was lost.
                             // An inconclusive check keeps the edit pending verification before the next save.
                             await mapsManager.recheckRemoval(virtualPath).catch((err) => Sentry.captureException(err));
+                            await this.mapListService.queueRemovalRepairs(storageDomain(req), [virtualPath]);
                             throw error;
                         }
                         mapsManager.clearAfterUpload(virtualPath);

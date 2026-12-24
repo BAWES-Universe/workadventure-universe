@@ -370,8 +370,9 @@ describe("folder changes and unsaved edits", () => {
         });
         let stored = blank;
         let loseConfirmation = true;
-        vi.spyOn(disk, "writeStringAsFile").mockImplementation((_name, bytes) => {
-            stored = bytes;
+        vi.spyOn(disk, "writeStringAsFile").mockImplementation((name, bytes) => {
+            // The map list is written too, after a failed ZIP.
+            if (name === key) stored = bytes;
             return Promise.reject(new Error("lost replacement response"));
         });
         vi.spyOn(disk, "readFileAsString").mockImplementation(() => {
@@ -408,6 +409,49 @@ describe("folder changes and unsaved edits", () => {
         expect(next).not.toBe(old);
         expect(next.getWam()?.areas?.[0]).toMatchObject({ id: "replacement" });
     });
+
+    it("keeps unsaved edits and announces the replaced room when another entry of the ZIP fails", async () => {
+        await edit(key);
+        vi.spyOn(console, "error").mockImplementation(() => undefined);
+        vi.spyOn(fileSystem, "writeStringAsFileIfAbsent").mockImplementation(disk.writeStringAsFileIfAbsent.bind(disk));
+        vi.spyOn(disk, "writeFile").mockRejectedValueOnce(new Error("disk full"));
+        const list = vi.spyOn(mapList, "generateCacheFile");
+        const archive = archiver("zip");
+        const chunks: Buffer[] = [];
+        archive.on("data", (chunk: Buffer) => chunks.push(chunk));
+        archive.append(blank, { name: "map.wam" });
+        archive.append("tiles", { name: "tileset1.png" });
+        await archive.finalize();
+        const body = new FormData();
+        body.append("directory", "/rooms/a");
+        body.append("file", new Blob([new Uint8Array(Buffer.concat(chunks))]), "maps.zip");
+
+        const upload = await fetch(url + "/upload", { method: "POST", body });
+
+        expect(upload.status).toBe(500);
+        expect(list).toHaveBeenCalled();
+        const copy = (await disk.listFiles("rooms/a")).find((name) => name.startsWith("map.wam.unsaved-"));
+        expect(await disk.readFileAsString("rooms/a/" + copy)).toContain("unsaved");
+    });
+
+    it.each(["rooms/a/map.wam", "rooms/a/"])(
+        "checks the map list when the reply to deleting %s is lost",
+        async (at) => {
+            await disk.writeStringAsFile(key, blank);
+            vi.spyOn(console, "error").mockImplementation(() => undefined);
+            const queue = vi.spyOn(mapList, "queueRemovalRepairs");
+            const remove = disk.deleteFiles.bind(disk);
+            vi.spyOn(disk, "deleteFiles").mockImplementationOnce(async (file) => {
+                await remove(file);
+                throw new Error("reply lost");
+            });
+
+            const response = await fetch(url + "/" + at, { method: "DELETE" });
+
+            expect(response.status).toBe(500);
+            expect(queue).toHaveBeenCalledWith(expect.any(String), [key]);
+        }
+    );
 
     it("evicts nested maps and keeps new loads waiting until the directory has been deleted", async () => {
         await edit(key);

@@ -787,7 +787,8 @@ describe("GameRoom after a map-storage restart", () => {
             if (!url.includes("_wamRetry")) return Promise.resolve(structuredClone(open));
             confirmed++;
             if (confirmed === 1) return Promise.resolve(structuredClone(closed));
-            if (confirmed > 2) return Promise.resolve({ ...structuredClone(closed), settings: mine });
+            // The file read again does not hold the room's edit yet.
+            if (confirmed > 2) return Promise.resolve(structuredClone(closed));
             return new Promise((resolve) => {
                 answer = resolve;
             });
@@ -846,6 +847,40 @@ describe("GameRoom after a map-storage restart", () => {
         await vi.waitFor(async () =>
             expect((await room.getAreaSpacePolicyFor(visitor)).refusedAreaSpaces).toHaveLength(1)
         );
+    });
+
+    it("refuses until a replaced file has been read, then applies its rules and settings", async () => {
+        vi.useFakeTimers();
+        vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        vi.spyOn(console, "error").mockImplementation(() => undefined);
+        const id = roomId + "-replaced-unread";
+        vi.spyOn(adminApi, "fetchMapDetails").mockResolvedValue(restored);
+        const replaced: WAMFileFormat = { ...closed, settings: { megaphone: { enabled: true, title: "new" } } };
+        let confirmed = (): Promise<WAMFileFormat> => Promise.reject(new Error("503"));
+        vi.spyOn(mapFetcher, "fetchWamFile").mockImplementation((url) =>
+            url.includes("_wamRetry") ? confirmed() : Promise.resolve(open)
+        );
+        const room = await socketManager.getOrCreateRoom(id);
+        const write = vi.fn<(message: ServerToClientMessage) => boolean>(() => true);
+        const user = await room.join(
+            { write, writable: true } as unknown as UserSocket,
+            JoinRoomMessage.fromPartial({ roomId: id, userUuid: "visitor", positionMessage: { x: 32, y: 32 } })
+        );
+        expect((await room.getAreaSpacePolicyFor(visitor)).areaSpacesUnknown).toBe(false);
+
+        await room.reloadWamRules();
+        // The rules read before the replacement are out of date, so nothing is claimed to be known.
+        expect((await room.getAreaSpacePolicyFor(visitor)).areaSpacesUnknown).toBe(true);
+        // Still asking long after the first tries.
+        await vi.advanceTimersByTimeAsync(600_000);
+        write.mockClear();
+        confirmed = () => Promise.resolve(replaced);
+        await vi.advanceTimersByTimeAsync(120_000);
+
+        expect(write).toHaveBeenCalled();
+        expect(room.wamSettings).toEqual(replaced.settings);
+        expect((await room.getAreaSpacePolicyFor(visitor)).refusedAreaSpaces).toHaveLength(1);
+        socketManager.leaveRoom(room, user);
     });
 
     it("does not cache a failed initial read when the WAM address is known", async () => {

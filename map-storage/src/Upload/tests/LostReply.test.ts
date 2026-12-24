@@ -7,6 +7,8 @@ import { mapsManager } from "../../MapsManager";
 import type { MapListService } from "../../Services/MapListService";
 import { UploadController } from "../UploadController";
 
+const { refresh } = vi.hoisted(() => ({ refresh: vi.fn() }));
+const queueRemovalRepairs = vi.fn();
 vi.hoisted(() => {
     process.env.API_URL = "localhost:50051";
     process.env.PUSHER_URL = "http://localhost";
@@ -17,7 +19,7 @@ vi.mock("../../Services/Authentication", () => ({
     passportAuthenticator: (_req: unknown, _res: unknown, next: () => void) => next(),
 }));
 vi.mock("../../Services/UploadDetector", () => ({
-    uploadDetector: { refresh: () => Promise.resolve() },
+    uploadDetector: { refresh },
 }));
 
 const key = "universe/world/room/map.wam";
@@ -34,6 +36,8 @@ describe("a map switch whose write reply is lost, on a store without ETags", () 
         vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
         stored = initial;
         unreadable = false;
+        refresh.mockReset().mockResolvedValue(undefined);
+        queueRemovalRepairs.mockReset().mockResolvedValue(undefined);
         vi.spyOn(fileSystem, "readFileAsString").mockImplementation(() =>
             unreadable ? Promise.reject(new Error("unreachable")) : Promise.resolve(stored)
         );
@@ -49,6 +53,7 @@ describe("a map switch whose write reply is lost, on a store without ETags", () 
         app.use(express.json({ type: ["application/json", "application/json-patch+json"] }));
         new UploadController(app, fileSystem, {
             updateWAMFileInCache: vi.fn().mockResolvedValue(undefined),
+            queueRemovalRepairs,
         } as unknown as MapListService);
         server = app.listen(0, "127.0.0.1");
         await once(server, "listening");
@@ -130,6 +135,51 @@ describe("a map switch whose write reply is lost, on a store without ETags", () 
         stored = initial.slice(0, 10);
         await vi.advanceTimersByTimeAsync(60_000);
         expect(JSON.parse(stored)).toMatchObject({ mapUrl: "old.tmj", entities: { chair: { x: 1 } } });
+    });
+
+    async function replace() {
+        unreadable = false;
+        vi.mocked(fileSystem.writeStringAsFile).mockImplementationOnce((...[, content]) => {
+            stored = content;
+            unreadable = true;
+            return Promise.reject(new Error("reply lost"));
+        });
+        const response = await fetch(url, {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: initial.replace("old.tmj", "new.tmj"),
+        });
+        expect(response.status).toBe(500);
+        unreadable = false;
+    }
+
+    it("announces a replacement it could not confirm, once the open map shows it landed", async () => {
+        await mapsManager.getOrLoadGameMap(key);
+        await replace();
+        expect(refresh).not.toHaveBeenCalled();
+        expect((await mapsManager.getOrLoadGameMap(key)).getWam()).toMatchObject({ mapUrl: "new.tmj" });
+        expect(refresh).toHaveBeenCalledOnce();
+        expect(queueRemovalRepairs).toHaveBeenCalledWith(expect.any(String), [key]);
+    });
+
+    it("announces an unconfirmed replacement of a map nobody has open", async () => {
+        await replace();
+        expect(refresh).toHaveBeenCalledOnce();
+        expect(queueRemovalRepairs).toHaveBeenCalledWith(expect.any(String), [key]);
+    });
+
+    it("keeps a later edit that the late write replaces, although nothing changed in the editor since", async () => {
+        expect((await switchMap(() => (stored = initial))).status).toBe(500);
+        const late = stored.replace('"entities":{}', '"entities":{}').replace("old.tmj", "new.tmj");
+        await vi.advanceTimersByTimeAsync(15_000);
+        expect(JSON.parse(stored)).toMatchObject({ entities: { chair: { x: 1 } } });
+        stored = late;
+        await vi.advanceTimersByTimeAsync(15_000);
+        expect(JSON.parse(stored)).toMatchObject({ mapUrl: "new.tmj" });
+        // The chair is either still in the file or in a copy beside it.
+        const kept = vi.mocked(fileSystem.writeStringAsFileIfAbsent).mock.calls.map(([, content]) => content);
+        expect([stored, ...kept].some((content) => content.includes("chair"))).toBe(true);
+        expect(kept.length).toBeGreaterThan(0);
     });
 
     const written = () => ({ mapUrl: "new.tmj", entities: { chair: { x: 1 } } });

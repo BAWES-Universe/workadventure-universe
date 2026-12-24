@@ -342,7 +342,8 @@ export class GameRoom implements BrothersFinder {
         try {
             const latest = await this.fetchConfirmedWam(wamUrl);
             // Settings changed during that read, so it can be older than the room: read again.
-            if (settingsVersion !== this.wamSettingsVersion) await this.reloadWamRules();
+            // The room's own edit holds: the other instance's file may not have it yet.
+            if (settingsVersion !== this.wamSettingsVersion) await this.reloadWamRules(undefined, true);
             else if (this.wamPromise === published && !isDeepStrictEqual(latest, wam))
                 await this.reloadWamRules(latest);
         } catch (e) {
@@ -359,9 +360,11 @@ export class GameRoom implements BrothersFinder {
     }
 
     private wamSettingsVersion = 0;
+    // A reload still owes the broadcast settings: the first read begun since then applies them.
+    private settingsToRead: { settingsVersion: number; from: number } | undefined;
 
     /** The file was replaced outside this room's own edits: read its rules again, or take them from `confirmed`. */
-    public async reloadWamRules(confirmed?: WAMFileFormat): Promise<void> {
+    public async reloadWamRules(confirmed?: WAMFileFormat, keepSettings = false): Promise<void> {
         this.wamPromise = confirmed && Promise.resolve(confirmed);
         this.confirmWamFrom = confirmed ? undefined : this.wamVersion + 1;
         if (confirmed) {
@@ -370,10 +373,11 @@ export class GameRoom implements BrothersFinder {
         }
         this.jitsiModeratorTagFinderPromise = undefined;
         // A newer reload, or a settings edit made in this room, wins over this read.
-        const version = ++this.wamSettingsVersion;
+        const settingsVersion = ++this.wamSettingsVersion;
+        this.settingsToRead = confirmed || keepSettings ? undefined : { settingsVersion, from: this.wamVersion + 1 };
+        if (confirmed) this._wamSettings = confirmed.settings ?? {};
         try {
-            const wam = await this.getWam();
-            if (wam && version === this.wamSettingsVersion) this._wamSettings = wam.settings ?? {};
+            await this.getWam();
         } catch (e) {
             console.warn(`Could not read the broadcast settings of ${this._roomUrl}`, e);
         }
@@ -1127,6 +1131,12 @@ export class GameRoom implements BrothersFinder {
                         this.lastGoodWam = wam;
                         this.lastGoodWamVersion = version;
                     }
+                    if (this.settingsToRead && version >= this.settingsToRead.from) {
+                        if (this.settingsToRead.settingsVersion === this.wamSettingsVersion) {
+                            this._wamSettings = wam.settings ?? {};
+                        }
+                        this.settingsToRead = undefined;
+                    }
                     return wam;
                 },
                 (e) => {
@@ -1678,7 +1688,8 @@ export class GameRoom implements BrothersFinder {
         } catch (e) {
             console.warn(`Could not read the areas of ${this._roomUrl} to check who may join them`, e);
         }
-        if (this.lastGoodWam !== undefined) {
+        // After a replacement that has not been read yet, the earlier rules are known to be out of date.
+        if (this.lastGoodWam !== undefined && this.confirmWamFrom === undefined) {
             try {
                 return compute(this.lastGoodWam);
             } catch (e) {
@@ -1710,10 +1721,12 @@ export class GameRoom implements BrothersFinder {
 
     /** Asks again, a few times with growing pauses, so people refused for lack of an answer are told once there is one. */
     private scheduleAreaPolicyRetry(): void {
-        if (this.areaPolicyRetryTimer !== undefined || this.areaPolicyRetries >= 6) {
+        // A replacement still unread is asked for until it is read, more slowly after the first tries.
+        const replaced = this.confirmWamFrom !== undefined;
+        if (this.areaPolicyRetryTimer !== undefined || (this.areaPolicyRetries >= 6 && !replaced)) {
             return;
         }
-        const delay = Math.min(2000 * 2 ** this.areaPolicyRetries, 30000);
+        const delay = this.areaPolicyRetries >= 6 ? 120000 : Math.min(2000 * 2 ** this.areaPolicyRetries, 30000);
         this.areaPolicyRetries++;
         this.areaPolicyRetryTimer = setTimeout(() => {
             this.areaPolicyRetryTimer = undefined;
