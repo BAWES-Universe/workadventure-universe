@@ -1,4 +1,5 @@
 import { asError } from "catch-unknown";
+import { centredSnapshot } from "./CentredSnapshot";
 
 export class TexturesHelper {
     public static async getSnapshot(
@@ -28,7 +29,7 @@ export class TexturesHelper {
                     rt.snapshot(
                         (url) => {
                             if (url instanceof HTMLImageElement) {
-                                resolve(url.src);
+                                resolve(centredSnapshot(url));
                             } else {
                                 console.error("Unexpected color object received for snapshot", url);
                                 resolve("");

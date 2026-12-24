@@ -422,6 +422,13 @@ export class ProximityChatRoom implements ChatRoom {
         return this._space && !this._space.destroyed ? this._space.getName() : undefined;
     }
 
+    /** Whether the person or bot with this id is in the bubble now. */
+    public isHere(spaceUserId: string | undefined): boolean {
+        return (
+            spaceUserId !== undefined && this.currentSpaceName !== undefined && this.users?.has(spaceUserId) === true
+        );
+    }
+
     /** The id of the stay this tab is in now, if any. */
     public get currentSessionId(): string | undefined {
         return this._currentSessionId;

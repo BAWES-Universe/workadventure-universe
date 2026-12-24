@@ -221,7 +221,8 @@
 
     const selectedChatChatMessageToReplyUnsubscriber = selectedChatMessageToReply.subscribe((chatMessage) => {
         if (chatMessage !== null) {
-            messageInput.focus();
+            // A reply picked before this box was drawn (Ask to change on an artifact) is focused on mount
+            messageInput?.focus();
             replyMessageId = chatMessage.id;
         }
     });
@@ -647,7 +648,8 @@
             const draftHoldsAKey = keysHeldHere && looksLikeAKeyPastedWords(draft.message);
             if (draftHoldsAKey) forgetSavedDraft();
             message = isEmptyMessage(draft.message) || draftHoldsAKey ? "" : draft.message;
-            if (draft.replyingToMessageId) {
+            // A reply picked since this box opened is newer than the one the draft kept
+            if (draft.replyingToMessageId && get(selectedChatMessageToReply) === null) {
                 if (room instanceof MatrixChatRoom) {
                     let loadReplyMessage = await room.getMessageById(draft.replyingToMessageId);
                     selectedChatMessageToReply.set(loadReplyMessage ?? null);

@@ -86,7 +86,8 @@ const Rights = z.object({
     inChat: z.boolean().optional(),
 });
 
-const Opened = z.object({ artifact: ArtifactView, version: VersionView, you: Rights });
+// `seen`: proof for someone who opened it by its link, so a page taken back since can say so
+const Opened = z.object({ artifact: ArtifactView, version: VersionView, you: Rights, seen: z.string().optional() });
 const OpenedAnswer = Opened.extend({ version: OpenedVersionAnswer });
 
 /** What the browser is told about the address of the version on show, when that address stops (a "Just you" one). */
@@ -232,12 +233,16 @@ export class ArtifactsService {
     }
 
     /** What the box opens on (the latest version unless one is asked for) and what this person may do with it. */
-    async open(id: string, viewer: ArtifactViewer, version?: number): Promise<OpenedArtifact> {
-        const answer = await this.call(
-            `/api/artifacts/${encodeURIComponent(id)}/open`,
-            { viewer, version },
-            OpenedAnswer
-        );
+    async open(id: string, viewer: ArtifactViewer, version?: number, seen?: string): Promise<OpenedArtifact> {
+        const ask = (proof: string | undefined) =>
+            this.call(`/api/artifacts/${encodeURIComponent(id)}/open`, { viewer, version, seen: proof }, OpenedAnswer);
+        const answer = await ask(seen).catch((e: unknown) => {
+            // An Orbit from before proofs refuses the whole request for the field it does not know: ask without it
+            if (seen && e instanceof ArtifactsError && e.status === 400 && e.code === "invalid_request") {
+                return ask(undefined);
+            }
+            throw e;
+        });
         const { urlExpiresAt, media, ...shown } = answer.version;
         // An address that never stops (every artifact but a "Just you" one) has no life to tell
         const life = shown.url !== null && urlExpiresAt ? Date.parse(urlExpiresAt) - this.now() : NaN;

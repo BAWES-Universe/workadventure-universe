@@ -164,6 +164,11 @@ export class BotAttention {
         return this.isSummonedBy(speakerId);
     }
 
+    /** The person replied to a card of this bot's: as good as its name, and it brings back someone who said they were done. */
+    repliedTo(spaceName: string, speakerId: number): void {
+        this.closed.get(spaceName)?.delete(speakerId);
+    }
+
     /** Whether this person shares the bubble with at least one other person (#1670: only then does a window exist to end). */
     inGroup(spaceName: string, speakerId: number): boolean {
         return this.isGroup(spaceName, speakerId);

@@ -298,7 +298,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         previewChanges: "你的更改",
         previewOpenFirst: "有更新的版本。请切换到“你的更改”查看后再发布。",
         offTitle: "此页面已不再发布",
-        offBody: "如果你仍然需要，请询问 {owner}。",
+        offBody: "如果你仍然需要，请询问发给你的人。",
         restoreFailed: "无法恢复。请重试。",
         share: "分享",
         whoCanOpen: "谁可以打开",

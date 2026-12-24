@@ -27,6 +27,8 @@ const bricks = vi.hoisted(() => ({
     toasts: [] as string[],
     // Where the bot server says a Brick lives, when a test gives it a room
     home: undefined as unknown,
+    // What Orbit says about a person's universes and worlds
+    places: undefined as unknown,
 }));
 vi.mock("../../../../Bricks/MyBricksStore", () => ({
     myBricksByChatId: bricks.byChatId,
@@ -49,7 +51,11 @@ vi.mock("../../../../../Stores/ChatDoneToastStore", () => ({
 }));
 vi.mock("../../../../../Stores/ErrorStore", () => ({ warningMessageStore: { addWarningMessage: vi.fn() } }));
 vi.mock("../../../../../external-modules/bots/services/BotApiService", () => ({
-    botApiService: { getDmRoom: () => Promise.resolve(bricks.home), getLiveView: () => Promise.resolve(undefined) },
+    botApiService: {
+        getDmRoom: () => Promise.resolve(bricks.home),
+        getLiveView: () => Promise.resolve(undefined),
+        getPersonPlaces: () => Promise.resolve(bricks.places),
+    },
 }));
 vi.mock("../../../../../Connection/LocalUserStore", () => ({
     localUserStore: new Proxy(
@@ -188,6 +194,7 @@ describe("a chat's profile panel for a Brick", () => {
         bricks.openBrickChat.mockClear();
         bricks.toasts.length = 0;
         bricks.home = undefined;
+        bricks.places = undefined;
         room = chatRoom();
     });
     afterEach(() => {
@@ -263,6 +270,29 @@ describe("a chat's profile panel for a Brick", () => {
     it("has no Settings row for someone else's Brick, which is not the person's to change", async () => {
         await open(partner({ chatId: brickChat(OTHER) }), { bot: true, botState: "online" });
         expect(byId("partnerBrickSettings")).toBeNull();
+    });
+
+    it("says what a person owns and belongs to, and lists the worlds you're both in", async () => {
+        bricks.places = { universes: 2, worlds: 5, shared: [{ id: "w1", name: "Bawes HQ", universe: "Bawes" }] };
+        await open(partner({ uuid: "uuid-places" }));
+        expect(byId("partnerPlacesLine")?.textContent?.trim()).toBe("Owns 2 universes · Member of 5 worlds");
+        expect(byId("partnerWorldsInCommon")?.textContent).toContain("Worlds in common");
+        const world = byId("partnerWorld")?.textContent?.replace(/\s+/g, " ");
+        expect(world).toContain("Bawes HQ");
+        expect(world).toContain("Bawes · you're both members");
+    });
+
+    it("says nothing about places when Orbit does not answer, or there are none", async () => {
+        await open(partner({ uuid: "uuid-unanswered" }));
+        expect(byId("partnerPlacesLine")).toBeNull();
+        expect(byId("partnerWorldsInCommon")).toBeNull();
+
+        panel?.$destroy();
+        target.replaceChildren();
+        bricks.places = { universes: 0, worlds: 0, shared: [] };
+        await open(partner({ uuid: "uuid-nothing" }));
+        expect(byId("partnerPlacesLine")).toBeNull();
+        expect(byId("partnerWorldsInCommon")).toBeNull();
     });
 
     it("keeps Mute", async () => {

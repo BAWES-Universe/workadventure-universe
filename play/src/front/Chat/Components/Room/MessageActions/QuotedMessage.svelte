@@ -1,6 +1,7 @@
 <script lang="ts">
     import type { ChatMessage } from "../../../Connection/ChatConnection";
     import LL from "../../../../../i18n/i18n-svelte";
+    import { cardOfMessage } from "../../../../Artifacts/changingArtifact";
     import { summarizeForReply } from "./messageActions";
     import { IconFile } from "@wa-icons";
 
@@ -12,9 +13,13 @@
     const isDeleted = message.isDeleted;
 
     $: summary = summarizeForReply(message.type, $content);
+    // A quoted card says the artifact's title, never the line nearby chat carries it in
+    $: card = !$isDeleted && $content ? cardOfMessage(message) : undefined;
     $: name = message.isMyMessage ? $LL.chat.messageActions.you() : message.sender?.username ?? "";
     $: description = $isDeleted
         ? $LL.chat.messageDeleted()
+        : card
+        ? card.title
         : summary.kind === "text"
         ? summary.text
         : summary.kind === "photos"

@@ -29,7 +29,7 @@ import { BotWokaAvatar } from './BotWokaAvatar';
 import { ARTIFACT_KEY, artifactDirectMessage } from '../ai/ArtifactTools';
 import { CARD_PICTURES_EVENT, REPLY_BLOCKS_FIELD, buildCardPictures, parseReplyBlocks, type ReplyBlocks } from '../../libs/shared-utils/src/ReplyCards';
 import { addPictures, CARD_PICTURES_BUDGET_MS, FINAL_CHECK_RESERVE_MS, pictureReportLine, type ReplyCardsToSend } from '../ai/ReplyCards';
-import { artifactIdOfCard } from '../ai/ArtifactReferences';
+import { artifactIdOfCard, repliedCardOf, withRepliedCard, type RepliedCard } from '../ai/ArtifactReferences';
 import { audioFileNameFor } from '../utils/audioFileName';
 import { STEPS_KEY, type StepsField } from '../ai/ToolSteps';
 import { tidyTranscript } from '../voice/NoteHearing';
@@ -2485,19 +2485,21 @@ export class MatrixDmBridge implements MatrixEventHandler {
 
     /**
      * The artifact on the card the person replied to (game #1781), so a bot that did not make it may open it: pointing at a
-     * card is the person's own word. Nothing when the message is not a reply, or the card cannot be read.
+     * card is the person's own word. `card` is that card, for the bot to know what "it" means. Nothing when the message is
+     * not a reply, or the card cannot be read.
      */
-    private async repliedArtifactIds(botUserId: string, event: MatrixEvent): Promise<string[]> {
+    private async repliedArtifact(botUserId: string, event: MatrixEvent): Promise<{ ids: string[]; card?: RepliedCard }> {
+        const none = { ids: [] };
         const eventId = event.content?.['m.relates_to']?.['m.in_reply_to']?.event_id;
-        if (typeof eventId !== 'string' || !eventId) return [];
+        if (typeof eventId !== 'string' || !eventId) return none;
         try {
             const replied = await this.client.getEvent(botUserId, event.room_id, eventId);
             // Only a card a bot sent counts (any bot's: another bot's card is a fair thing to point at): a person's own event can carry the same field
-            if (!replied || !botIdFromMatrixId(this.config.domain, replied.sender)) return [];
+            if (!replied || !botIdFromMatrixId(this.config.domain, replied.sender)) return none;
             const id = artifactIdOfCard(replied.content?.[ARTIFACT_KEY]);
-            return id ? [id] : [];
+            return id ? { ids: [id], card: repliedCardOf(replied.content?.[ARTIFACT_KEY]) } : none;
         } catch {
-            return [];
+            return none;
         }
     }
 
@@ -2886,7 +2888,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
         const sentAt = event.origin_server_ts ?? Date.now();
         if (!catchUp) this.answeringLive.set(event.room_id, sentAt);
         try {
-            const pointedArtifactIds = await this.repliedArtifactIds(botUserId, event);
+            const replied = await this.repliedArtifact(botUserId, event);
+            const pointedArtifactIds = replied.ids;
             // A send put together here leaves the parked place only now. When it is not there any more, the wait has answered it already: nothing more is answered here
             const tookCompleted = completedHeld;
             if (!(await releaseCompleted())) return;
@@ -2910,7 +2913,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 throw error;
             }
             paidBegun = true;
-            const reply = await this.deps.reply(botId, person, text, attachments, {
+            const reply = await this.deps.reply(botId, person, replied.card ? withRepliedCard(text, replied.card) : text, attachments, {
                 roomId: event.room_id,
                 ...(event.event_id ? { eventId: event.event_id } : {}),
                 // The moment of consent a start key carries (GPT's seventh and eighth notes, A2): the event's own time, and nothing else. An event with no time of its own, or one kept for a

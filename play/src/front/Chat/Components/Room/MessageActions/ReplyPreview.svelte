@@ -1,6 +1,8 @@
 <script lang="ts">
     import type { ChatMessage } from "../../../Connection/ChatConnection";
     import LL from "../../../../../i18n/i18n-svelte";
+    import { artifactBadge } from "../../../../Artifacts/artifactBadge";
+    import { cardOfMessage, changingArtifactStore } from "../../../../Artifacts/changingArtifact";
     import { summarizeForReply } from "./messageActions";
     import { IconFile, IconX } from "@wa-icons";
 
@@ -11,35 +13,49 @@
     const content = message.content;
 
     $: summary = summarizeForReply(message.type, $content);
+    // A reply to an artifact's card says its title; one made with "Ask to change it" says what is changing
+    $: card = cardOfMessage(message);
+    $: changing = $changingArtifactStore?.messageId === message.id ? $changingArtifactStore : undefined;
+    $: badge = changing ? artifactBadge(changing.kind, $LL) : undefined;
     $: name = message.isMyMessage ? $LL.chat.messageActions.you() : message.sender?.username ?? "";
-    $: description =
-        summary.kind === "text"
-            ? summary.text
-            : summary.kind === "photos"
-            ? summary.caption ??
-              (summary.count > 1
-                  ? $LL.chat.messageActions.photos({ count: summary.count })
-                  : $LL.chat.messageActions.photo())
-            : summary.kind === "files"
-            ? summary.caption ??
-              (summary.count > 1 ? $LL.chat.messageActions.files({ count: summary.count }) : summary.name)
-            : summary.caption ??
-              (summary.kind === "video"
-                  ? $LL.chat.messageActions.video()
-                  : summary.voice
-                  ? $LL.chat.messageActions.voice()
-                  : $LL.chat.messageActions.audio());
+    $: description = card
+        ? card.title
+        : summary.kind === "text"
+        ? summary.text
+        : summary.kind === "photos"
+        ? summary.caption ??
+          (summary.count > 1
+              ? $LL.chat.messageActions.photos({ count: summary.count })
+              : $LL.chat.messageActions.photo())
+        : summary.kind === "files"
+        ? summary.caption ??
+          (summary.count > 1 ? $LL.chat.messageActions.files({ count: summary.count }) : summary.name)
+        : summary.caption ??
+          (summary.kind === "video"
+              ? $LL.chat.messageActions.video()
+              : summary.voice
+              ? $LL.chat.messageActions.voice()
+              : $LL.chat.messageActions.audio());
 </script>
 
 <div class="reply-preview" data-testid="replyPreview">
-    {#if summary.kind === "photos" && summary.thumbnail}
+    {#if changing && badge}
+        <span class="thumb badge" style:background={badge.color} aria-hidden="true">{badge.label}</span>
+    {:else if summary.kind === "photos" && summary.thumbnail}
         <img class="thumb" src={summary.thumbnail} alt="" draggable="false" />
     {:else if summary.kind === "files"}
         <span class="thumb file" aria-hidden="true"><IconFile font-size={18} /></span>
     {/if}
     <div class="text">
-        <span class="who">{$LL.chat.messageActions.replyingTo({ name })}</span>
-        <span class="what">{description}</span>
+        {#if changing}
+            <span class="who">{$LL.chat.artifacts.changing({ title: changing.title })}</span>
+            <span class="what"
+                >{$LL.chat.artifacts.changingLine({ version: changing.version, maker: changing.maker })}</span
+            >
+        {:else}
+            <span class="who">{$LL.chat.messageActions.replyingTo({ name })}</span>
+            <span class="what">{description}</span>
+        {/if}
     </div>
     <button
         class="close"
@@ -70,6 +86,14 @@
         flex: none;
         border-radius: 8px;
         object-fit: cover;
+    }
+
+    .thumb.badge {
+        display: grid;
+        place-items: center;
+        font-size: 10px;
+        font-weight: 800;
+        color: #fff;
     }
 
     .thumb.file {

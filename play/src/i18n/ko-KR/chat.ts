@@ -788,7 +788,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         previewChanges: "내 변경 사항",
         previewOpenFirst: "더 새로운 버전이 있습니다. ‘내 변경 사항’으로 전환해 확인한 뒤 게시하세요.",
         offTitle: "이 페이지는 더 이상 게시되어 있지 않습니다",
-        offBody: "아직 필요하다면 {owner}님에게 문의해 보세요.",
+        offBody: "아직 필요하다면 보내 준 분에게 문의해 보세요.",
         restoreFailed: "복원하지 못했습니다. 다시 시도하세요.",
         share: "공유",
         whoCanOpen: "열 수 있는 사람",

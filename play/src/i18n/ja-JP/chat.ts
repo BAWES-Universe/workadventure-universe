@@ -609,7 +609,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         previewChanges: "あなたの変更",
         previewOpenFirst: "新しいバージョンがあります。「あなたの変更」に切り替えて確認してから公開してください。",
         offTitle: "このページは公開されなくなりました",
-        offBody: "まだ必要な場合は {owner} に聞いてみてください。",
+        offBody: "まだ必要な場合は、送ってくれた人に聞いてみてください。",
         restoreFailed: "復元できませんでした。もう一度お試しください。",
         share: "共有",
         whoCanOpen: "開ける人",
