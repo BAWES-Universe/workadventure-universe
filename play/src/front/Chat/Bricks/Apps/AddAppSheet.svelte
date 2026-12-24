@@ -110,6 +110,16 @@
         min-width: 0;
         overflow-wrap: anywhere;
     }
+    label {
+        gap: 6px;
+        font-size: 13px;
+        font-weight: 600;
+        color: rgba(244, 242, 250, 0.82);
+    }
+    small {
+        font-size: 12.5px;
+        color: rgba(244, 242, 250, 0.56);
+    }
     /* The page's global form styles paint fields white, and the sheet's words are white: set both here */
     input,
     select {
@@ -123,6 +133,7 @@
         border-radius: 12px;
         background-color: rgba(255, 255, 255, 0.04);
         font: inherit;
+        font-weight: 400;
         font-size: 14px;
         color: #fff;
     }
@@ -151,5 +162,6 @@
         background: #2b2416;
         font-size: 12.5px;
         line-height: 1.4;
+        color: #f0c97a;
     }
 </style>
