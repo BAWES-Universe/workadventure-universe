@@ -1,7 +1,7 @@
 <script lang="ts">
+    import { onDestroy } from "svelte";
     import type { Game } from "../../Phaser/Game/Game";
-    import type { LoginScene } from "../../Phaser/Login/LoginScene";
-    import { LoginSceneName } from "../../Phaser/Login/LoginScene";
+    import { LoginSceneName, savePlayerName, type LoginScene } from "../../Phaser/Login/LoginScene";
     import { MAX_USERNAME_LENGTH } from "../../Enum/EnvironmentVariable";
     import logoImg from "../images/logo.svg";
     import poweredByWorkAdventureImg from "../images/Powered_By_WorkAdventure_Big.png";
@@ -15,10 +15,14 @@
     import { IconAlertTriangle, IconX } from "@wa-icons";
 
     export let game: Game;
+    export let onNamed: (() => void) | undefined = undefined;
 
-    const loginScene = game.scene.getScene(LoginSceneName) as LoginScene;
+    const loginScene = onNamed ? undefined : (game.scene.getScene(LoginSceneName) as LoginScene);
     // Opened from the menu, the room is waiting: the screen can lead back into it without a change.
-    const canGoBack = gameManager.canResumeGame;
+    const canGoBack = !!loginScene && gameManager.canResumeGame;
+    let saving = false;
+    let dismissed = false;
+    onDestroy(() => (dismissed = true));
 
     let name = gameManager.getPlayerName() || "";
     let startValidating = false;
@@ -33,13 +37,22 @@
     $: spotSize = isDesktop ? 128 : 112;
 
     async function submit() {
+        if (saving || dismissed) return;
         startValidating = true;
 
-        let finalName = name.trim();
+        const finalName = name.trim();
         if (finalName !== "") {
+            saving = true;
             try {
-                await loginScene.login(finalName);
+                if (onNamed) {
+                    await savePlayerName(finalName);
+                    if (!dismissed) onNamed();
+                } else {
+                    await loginScene?.login(finalName);
+                }
             } catch (err) {
+                // eslint-disable-next-line require-atomic-updates -- `saving` guards submit(), so nothing else sets it meanwhile
+                saving = false;
                 if (err instanceof NameTooLongError) {
                     errorName = $LL.login.input.name.tooLongError();
                 } else if (err instanceof NameNotValidError) {
@@ -71,7 +84,7 @@
                 data-testid="loginSceneBack"
                 aria-label={$LL.login.close()}
                 title={$LL.login.close()}
-                on:click={() => loginScene.back()}
+                on:click={() => loginScene?.back()}
             >
                 <IconX font-size="20" />
             </button>
@@ -115,6 +128,7 @@
                         placeholder={$LL.login.input.name.placeholder()}
                         aria-label={$LL.login.input.name.placeholder()}
                         aria-invalid={showError}
+                        readonly={saving}
                         autofocus
                         maxlength={MAX_USERNAME_LENGTH}
                         bind:value={name}
@@ -135,14 +149,14 @@
                 {/if}
             </div>
 
-            <button type="submit" disabled={showError} class="u-join-btn u-cta w-full loginSceneFormSubmit"
+            <button type="submit" disabled={showError || saving} class="u-join-btn u-cta w-full loginSceneFormSubmit"
                 >{$LL.login.continue()}</button
             >
 
             <JoinLegal classList="text-center" />
         </div>
     </div>
-    {#if logo !== logoImg && gameManager.currentStartedRoom.showPoweredBy !== false}
+    {#if !onNamed && logo !== logoImg && gameManager.currentStartedRoom.showPoweredBy !== false}
         <section class="text-right flex powered-by justify-center items-end mt-4">
             <img draggable="false" src={poweredByWorkAdventureImg} alt="Powered by WorkAdventure" class="h-14" />
         </section>

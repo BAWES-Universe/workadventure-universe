@@ -11,7 +11,8 @@ export interface SelectItem {
 
 export const searchChatMembersRule = () => {
     const chat = gameManager.chatConnection;
-    const userProviderMergerPromise = gameManager.getCurrentGameScene().userProviderMerger;
+    // None before the map (the conversation screen): people are then found by account.
+    const userProviderMergerPromise = gameManager.tryGetCurrentGameScene()?.userProviderMerger;
 
     async function searchMembers(filterText: string) {
         try {
@@ -28,6 +29,7 @@ export const searchChatMembersRule = () => {
     }
 
     async function searchWorldMembers(filterText: string): Promise<SelectItem[]> {
+        if (!userProviderMergerPromise) return searchMembers(filterText);
         try {
             const userProviderMerger = await userProviderMergerPromise;
             const chatUsersMap = get(userProviderMerger.usersByRoomStore);

@@ -44,6 +44,8 @@
     import { refreshPromptStore } from "../Stores/RefreshPromptStore";
     import ChatDoneToast from "../Chat/Components/ChatDoneToast.svelte";
     import SendToHost from "../Artifacts/SendToHost.svelte";
+    import { beforeMap } from "../Chat/FirstConversation/link";
+    import ConversationLoader from "../Chat/FirstConversation/ConversationLoader.svelte";
     import BrowserNotSupported from "./BrowserNotSupported/BrowserNotSupported.svelte";
     import OpenHereWindow from "./EmbedScreens/OpenHereWindow.svelte";
     import OpenHereChatButton from "./EmbedScreens/OpenHereChatButton.svelte";
@@ -72,8 +74,10 @@
             errorStore,
             wokaRefusedStore,
             refreshPromptStore,
+            beforeMap,
         ],
-        ([login, selectCharacter, selectCompanion, enableCamera, errorScreen, errors, wokaRefused, refresh]) =>
+        ([login, selectCharacter, selectCompanion, enableCamera, errorScreen, errors, wokaRefused, refresh, contact]) =>
+            !!contact ||
             login ||
             selectCharacter ||
             selectCompanion ||
@@ -316,6 +320,9 @@
 {#if browserNotSupported}
     <BrowserNotSupported />
 {:else}
+    {#if $beforeMap}
+        <ConversationLoader {game} contact={$beforeMap.contact} go={$beforeMap.go} />
+    {/if}
     <ClosedItemsToast />
     <LinkCopiedToast />
     <ChatDoneToast />

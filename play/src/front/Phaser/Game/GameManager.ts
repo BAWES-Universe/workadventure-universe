@@ -33,6 +33,7 @@ import { loginTokenErrorStore, isMatrixChatEnabledStore } from "../../Stores/Cha
 import { initializeChatVisibilitySubscription } from "../../Chat/Stores/ChatStore";
 import { keepOnlyProximityHistory } from "../../Chat/Stores/ProximitySessionStore";
 import { softReconnect } from "../../Connection/SoftReconnect";
+import { launchContact, rememberContact, waitForMapTap } from "../../Chat/FirstConversation/link";
 import { GameScene } from "./GameScene";
 /**
  * This class should be responsible for any scene starting/stopping
@@ -75,8 +76,13 @@ export class GameManager {
 
     public async init(scenePlugin: Phaser.Scenes.ScenePlugin): Promise<string> {
         this.scenePlugin = scenePlugin;
-        const result = await connectionManager.initGameConnexion();
+        const url = new URL(window.location.href);
+        const returning =
+            url.searchParams.has("token") || !!document.querySelector<HTMLInputElement>("#authToken")?.value;
+        const contact = launchContact(url, returning);
+        const result = await connectionManager.initGameConnexion(!!contact);
         if (result instanceof URL) {
+            if (contact) rememberContact(contact);
             // replace, not assign: this page (/login, or a room that needs sign-in) only forwards to the sign-in page,
             // so it must not stay in the history. Back from the sign-in page then returns to the room, not here. #986
             window.location.replace(result.toString());
@@ -94,6 +100,8 @@ export class GameManager {
         }
         this.startRoom = result.room;
         this.loadNextScene = result.nextScene;
+        // Authentication and room policy are known. Hold map assets, the room socket and media until requested.
+        if (contact) await waitForMapTap(contact);
         this.loadMap(this.startRoom);
 
         const preferredAudioInputDeviceId = localUserStore.getPreferredAudioInputDevice();
@@ -351,7 +359,7 @@ export class GameManager {
         return this.matrixServerUrl;
     }
 
-    public async getChatConnection(): Promise<ChatConnectionInterface> {
+    public async getChatConnection(beforeMap = false): Promise<ChatConnectionInterface> {
         if (this.chatConnectionPromise) {
             return this.chatConnectionPromise;
         }
@@ -375,6 +383,8 @@ export class GameManager {
             this.chatConnectionPromise = matrixChatConnection.init().then(() => matrixChatConnection);
             isMatrixChatEnabledStore.set(true);
 
+            if (beforeMap && this.startRoom.isChatEnabled && this.startRoom.isMatrixChatEnabled)
+                return this.chatConnectionPromise;
             try {
                 const gameScene = await waitForGameSceneStore();
 

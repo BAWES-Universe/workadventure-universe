@@ -114,7 +114,8 @@ self.addEventListener("notificationclick", (event) => {
 
 // The tap brings one Universe window forward, or opens one when none is left, and only that window opens the chat.
 async function openFromNotification(chatRoomId, tabUrl) {
-    const url = sameSiteUrl(tabUrl);
+    const destination = sameSiteUrl(tabUrl);
+    const url = destination ?? self.registration.scope;
     const windows = await clients.matchAll({ type: "window", includeUncontrolled: true });
     const existing = windows.find((client) => client.url === url) ?? windows[0];
 
@@ -129,12 +130,31 @@ async function openFromNotification(chatRoomId, tabUrl) {
         return;
     }
 
+    // A new page chooses between chat and map before it can receive a message. Give it the destination once.
+    const chatUrl = destination && coldChatUrl(destination, chatRoomId);
+    if (chatUrl) {
+        await clients.openWindow(chatUrl);
+        return;
+    }
     const opened = await clients.openWindow(url);
     // A nearby chat ended with the window that showed it, so a new window only opens a chat that still exists.
     if (opened && chatRoomId && chatRoomId !== "proximity") {
         // Kept by the browser until the new page has loaded and listens (NotificationManager).
         opened.postMessage(openChatMessage(chatRoomId));
     }
+}
+
+function coldChatUrl(address, chatRoomId) {
+    if (typeof chatRoomId !== "string" || !/^![\x21-\x7e]+$/.test(chatRoomId)) return;
+    const url = new URL(address);
+    // Leave Visit, map positions and invites to their existing startup path.
+    if (url.pathname !== "/" && !/^\/[_*@~]\//.test(url.pathname)) return;
+    // The same query keys the page's chat-link reader refuses (FirstConversation/link.ts).
+    const onMap = ["invite", "inviteId", "moveToUser", "moveToAvatar", "visit"];
+    if (onMap.some((name) => url.searchParams.has(name))) return;
+    if (url.hash && !/^#chatRoomId=[^&]*$/.test(url.hash)) return;
+    url.hash = "chatRoomId=" + encodeURIComponent(chatRoomId);
+    return url.href;
 }
 
 function openChatMessage(chatRoomId) {
@@ -144,7 +164,7 @@ function openChatMessage(chatRoomId) {
 // Only an address on this site is opened; anything else opens the site itself.
 function sameSiteUrl(tabUrl) {
     if (typeof tabUrl !== "string") {
-        return self.registration.scope;
+        return tabUrl == null ? self.registration.scope : undefined;
     }
     try {
         const url = new URL(tabUrl, self.location.origin);
@@ -154,5 +174,5 @@ function sameSiteUrl(tabUrl) {
     } catch {
         // Not an address: open the site.
     }
-    return self.registration.scope;
+    return undefined;
 }

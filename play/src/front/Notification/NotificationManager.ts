@@ -1,5 +1,6 @@
 import { z } from "zod";
 import * as Sentry from "@sentry/svelte";
+import { derived, get } from "svelte/store";
 import type { Subscriber, Unsubscriber, Writable } from "svelte/store";
 import { statusChanger } from "../Components/ActionBar/AvailabilityStatus/statusChanger";
 import { localUserStore } from "../Connection/LocalUserStore";
@@ -8,6 +9,7 @@ import { gameManager } from "../Phaser/Game/GameManager";
 import { selectedRoomStore } from "../Chat/Stores/SelectRoomStore";
 import { proximityMeetingStore } from "../Stores/MyMediaStore";
 import { openChat } from "../Chat/openChat";
+import { beforeMap, showContactBeforeMap } from "../Chat/FirstConversation/link";
 import { gameSceneIsLoadedStore } from "../Stores/GameSceneStore";
 import { waitForStoreValue } from "../Stores/Utils/waitForStoreValue";
 import type { NotificationWA } from "./Notification";
@@ -100,8 +102,19 @@ class NotificationManager {
     }
 
     private async handleMessageNotification(chatRoomId: string) {
-        // A window the tap just opened is still getting in: its chat is ready once the room is.
-        await waitForStoreValue(gameSceneIsLoadedStore);
+        // A window the tap just opened is still getting in: its chat is ready once the room is, or once the
+        // conversation screen that comes before the map is up.
+        await waitForStoreValue(derived([gameSceneIsLoadedStore, beforeMap], ([loaded, screen]) => loaded || !!screen));
+        if (!get(gameSceneIsLoadedStore)) {
+            // A nearby chat is on the map only; any other chat is shown on that screen.
+            if (/^![\x21-\x7e]+$/.test(chatRoomId)) {
+                if (get(this.selectedRoomStore)?.id !== chatRoomId) {
+                    showContactBeforeMap({ kind: "room", id: chatRoomId });
+                }
+                return;
+            }
+            await waitForStoreValue(gameSceneIsLoadedStore);
+        }
         openChat("notification");
         let room: ChatRoom | undefined;
         if (chatRoomId === "proximity") {

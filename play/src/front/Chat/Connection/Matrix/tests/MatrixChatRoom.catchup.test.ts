@@ -81,7 +81,10 @@ const ringing = vi.hoisted(() => ({
     chatSoundPlayed: vi.fn(),
 }));
 vi.mock("../../../../Phaser/Game/GameManager", () => ({
-    gameManager: { getCurrentGameScene: () => ({ playSound: ringing.playSound }) },
+    gameManager: {
+        getCurrentGameScene: () => ({ playSound: ringing.playSound }),
+        tryGetCurrentGameScene: () => ({ playSound: ringing.playSound }),
+    },
 }));
 vi.mock("../../../../Connection/LocalUserStore", () => ({ localUserStore: { getChatSounds: () => true } }));
 vi.mock("../../../../Notification/MessageNotification", () => ({ MessageNotification: class {} }));
@@ -111,6 +114,7 @@ vi.mock("../MatrixChatMessageReaction", () => ({ MatrixChatMessageReaction: clas
 import { get } from "svelte/store";
 import { selectedRoomStore } from "../../../Stores/SelectRoomStore";
 import { MatrixChatRoom } from "../MatrixChatRoom";
+import { beforeMap } from "../../../FirstConversation/link";
 
 let nextId = 0;
 /** A message from the other person, `ageMs` old when it reaches this device. */
@@ -300,6 +304,23 @@ describe("MatrixChatRoom catching up after a reload or a sleeping tab", () => {
         await settle();
         expect(get(selectedRoomStore)).toBe(room);
         expect(chatPanel.switchToChat).toHaveBeenCalledTimes(1);
+    });
+
+    it("selects no chat under the conversation screen that comes before the map", async () => {
+        const room = await roomWithSavedCopy([message()], 1);
+        selectedRoomStore.set(undefined);
+        chatPanel.roomVisible = false;
+        beforeMap.set({ contact: { kind: "room", id: "!other:matrix.test" }, go: vi.fn() });
+        try {
+            emitTimeline(message(300));
+            await settle();
+            expect(room.messages.length).toBe(2);
+            expect(get(selectedRoomStore)).toBeUndefined();
+            expect(chatPanel.switchToChat).not.toHaveBeenCalled();
+        } finally {
+            beforeMap.set(undefined);
+            chatPanel.roomVisible = true;
+        }
     });
 
     it("plays the chat sound for each new message, and notes it for the notification that follows (#1493)", async () => {

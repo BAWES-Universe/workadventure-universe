@@ -1,4 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
+import { beforeMap } from "../../../Chat/FirstConversation/link";
+import { selectedRoomStore } from "../../../Chat/Stores/SelectRoomStore";
+import type { ChatRoom } from "../../../Chat/Connection/ChatConnection";
 import {
     IDLE_AFTER_MS,
     REPORT_EVERY_MS,
@@ -180,5 +183,30 @@ describe("how long a report Orbit keeps refusing waits", () => {
         visibilitySpy.mockRestore();
         focusSpy.mockRestore();
         vi.useRealTimers();
+    });
+});
+
+describe("the conversation screen before the map", () => {
+    it("reports its chat as the open one, though the chat panel is not up", () => {
+        const visibilitySpy = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+        const focusSpy = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+        reportPushActivity.mockClear();
+        const stop = startPushActivity();
+
+        beforeMap.set({ contact: { kind: "room", id: "!dm:chat" }, go: () => undefined });
+        selectedRoomStore.set({ id: "!dm:chat" } as ChatRoom);
+        expect(reportPushActivity).toHaveBeenLastCalledWith(
+            expect.objectContaining({ front: true, chatRoomId: "!dm:chat" }),
+            false
+        );
+
+        // On the map with the panel closed, nobody is looking at it.
+        beforeMap.set(undefined);
+        expect(reportPushActivity).toHaveBeenLastCalledWith(expect.objectContaining({ chatRoomId: null }), false);
+
+        selectedRoomStore.set(undefined);
+        stop();
+        visibilitySpy.mockRestore();
+        focusSpy.mockRestore();
     });
 });
