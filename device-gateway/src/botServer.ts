@@ -1,6 +1,8 @@
 // The bot server's two doors for a spoken turn. The turn's one-time ticket from Orbit is all that opens them: the gateway
 // holds no token of the bot server's.
 
+import { readLimited } from "./limited.ts";
+
 export interface BotView {
     rev: number;
     state: "hearing" | "heard" | "thinking" | "working" | "done" | "failed";
@@ -17,6 +19,8 @@ export type Looked =
     | { kind: "down" };
 
 const MAX_VIEW_BYTES = 16 * 1024;
+/** An answer's sound: far above a few sentences of MP3, and the most the bot server makes of one. */
+export const MAX_SOUND_BYTES = 4 * 1024 * 1024;
 
 export class BotServer {
     constructor(private readonly url: string, private readonly timeoutMs = 30_000) {}
@@ -38,7 +42,7 @@ export class BotServer {
                 headers: { "Content-Type": "application/octet-stream" },
                 body: sound,
             });
-            await response.arrayBuffer();
+            await readLimited(response, MAX_VIEW_BYTES);
             return response.status;
         } catch {
             return 0;
@@ -49,10 +53,10 @@ export class BotServer {
     async look(ticket: string, after: number): Promise<Looked> {
         try {
             const response = await this.call(`?after=${after}`, ticket);
-            const text = await response.text();
+            const body = await readLimited(response, MAX_VIEW_BYTES);
             if (response.status === 404) return { kind: "gone" };
-            if (!response.ok || text.length > MAX_VIEW_BYTES) return { kind: "down" };
-            const view = JSON.parse(text) as BotView;
+            if (!response.ok || body === null) return { kind: "down" };
+            const view = JSON.parse(body.toString("utf8")) as BotView;
             return view && typeof view.rev === "number" && typeof view.state === "string"
                 ? { kind: "ok", view }
                 : { kind: "down" };
@@ -64,10 +68,11 @@ export class BotServer {
     /** The answer's sound, when it is exactly what the turn said it would be. */
     async sound(ticket: string, bytes: number): Promise<Buffer | null> {
         try {
+            if (!Number.isInteger(bytes) || bytes < 1 || bytes > MAX_SOUND_BYTES) return null;
             const response = await this.call("/sound", ticket);
-            if (!response.ok) return null;
-            const sound = Buffer.from(await response.arrayBuffer());
-            return sound.byteLength === bytes ? sound : null;
+            // Read no further than the length the turn named, whatever is sent
+            const sound = await readLimited(response, bytes);
+            return response.ok && sound?.byteLength === bytes ? sound : null;
         } catch {
             return null;
         }
@@ -77,7 +82,7 @@ export class BotServer {
     async tell(ticket: string, what: "stop" | "done"): Promise<void> {
         try {
             const response = await this.call(`/${what}`, ticket, { method: "POST" });
-            await response.arrayBuffer();
+            await readLimited(response, MAX_VIEW_BYTES);
         } catch {
             // The bot server lets go of the turn by itself in time
         }

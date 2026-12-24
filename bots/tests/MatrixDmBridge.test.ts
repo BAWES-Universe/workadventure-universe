@@ -5591,6 +5591,17 @@ describe('a turn spoken on a linked device, in the chat (device link part 8)', (
         expect(JSON.stringify(sends)).toContain('It is noon.');
     });
 
+    it('puts nothing in the chat once the turn is over, also while the name for a card was looked up', async () => {
+        const client = makeClient();
+        const bridge = new MatrixDmBridge(config, client as never, makeDeps());
+        const stillOn = vi.fn(async () => false);
+        await bridge.deliverSpokenReply(BOT, ROOM, brick, { text: 'It is noon.' }, stillOn);
+        await bridge.deliverSpokenReply(BOT, ROOM, brick, { text: '', replyLimit: { limit: 'universe-ai', resetsAt: '2027-01-01T00:00:00Z', who: 'member' } }, stillOn);
+        expect(stillOn).toHaveBeenCalledTimes(2);
+        expect(client.sendText).not.toHaveBeenCalled();
+        expect(client.sendMessage).not.toHaveBeenCalled();
+    });
+
     it('says whether the person may talk to the Brick, or that it cannot tell', async () => {
         const deps = makeDeps();
         const bridge = new MatrixDmBridge(config, makeClient() as never, deps);

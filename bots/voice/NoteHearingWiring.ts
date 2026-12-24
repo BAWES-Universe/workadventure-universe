@@ -189,11 +189,8 @@ export function buildNoteHearing(admin: AdminApiService, env: NodeJS.ProcessEnv 
         startCleaning: () => turns.startCleaning(),
         guest: turns,
         spoken: {
-            spokenNote: async (input) => {
-                // What the answer would run on, for the person's reply allowance, as for a voice note
-                const source = input.source ?? (await replySource(input.botId).catch(() => null)) ?? undefined;
-                return turns.spokenNote({ ...input, ...(source ? { source } : {}) });
-            },
+            // The caller says what the answer would run on: a device turn never guesses who pays
+            spokenNote: (input) => turns.spokenNote(input),
             answered: (turnId, generation, answer) => turns.answered(turnId, generation, answer),
             answerFailed: (turnId, generation) => turns.answerFailed(turnId, generation),
             delivered: (turnId) => turns.delivered(turnId),

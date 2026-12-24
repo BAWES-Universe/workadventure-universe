@@ -25,7 +25,8 @@ function harness(over: { source?: 'provider' | 'own-key'; resting?: string; allo
         resolveProvider: async () => (over.resting ? { resting: true, line: over.resting } : { resting: false, config: CONFIG, source: over.source ?? 'provider' }),
     });
     const stop = new AbortController();
-    const talk = () => service.talkOnly({ botId: 'b', providerId: 'p', instructions: 'Be brief.', words: 'what time is it', userId: 'u', signal: stop.signal });
+    const talk = (more: { stillOn?: () => Promise<boolean> } = {}) =>
+        service.talkOnly({ botId: 'b', providerId: 'p', instructions: 'Be brief.', words: 'what time is it', userId: 'u', signal: stop.signal, ...more });
     return { talk, stop, asked, stream, admin, trackUsage };
 }
 
@@ -53,7 +54,16 @@ describe('talk alone', () => {
     it('asks no model after a stop', async () => {
         const h = harness();
         h.stop.abort();
-        expect(await h.talk()).toEqual({ failed: true });
+        expect(await h.talk()).toEqual({ failed: true, unasked: true });
+        expect(h.stream).not.toHaveBeenCalled();
+        expect(h.trackUsage).not.toHaveBeenCalled();
+    });
+
+    it('asks no model once the turn is over, asked after the setting up', async () => {
+        const h = harness();
+        const stillOn = vi.fn(async () => false);
+        expect(await h.talk({ stillOn })).toEqual({ failed: true, unasked: true });
+        expect(stillOn).toHaveBeenCalledTimes(1);
         expect(h.stream).not.toHaveBeenCalled();
         expect(h.trackUsage).not.toHaveBeenCalled();
     });

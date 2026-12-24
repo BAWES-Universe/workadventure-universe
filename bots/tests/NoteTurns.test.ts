@@ -312,6 +312,25 @@ describe('a note for a bot', () => {
     });
 });
 
+describe('a turn spoken on a linked device that is over', () => {
+    const spoken = (stillOn: () => Promise<boolean>) =>
+        turns().spokenNote({ botId: 'bot-1', userId: 'uuid-sara', turnId: 'dev:d:s:t', deviceId: 'd', bytes: new Uint8Array([1, 2, 3]), contentHash: 'h', source: 'own-key', stillOn });
+
+    it('holds nothing when it ended while the sound was measured', async () => {
+        expect(await spoken(async () => false)).toEqual({ kind: 'refused', why: 'failed' });
+        expect(orbit.reserveVoiceNote).not.toHaveBeenCalled();
+        expect(hearer.hear).not.toHaveBeenCalled();
+    });
+
+    it('pays for no hearing when it ended while the turn was reserved, and says nothing was charged', async () => {
+        const stillOn = vi.fn(async () => false).mockResolvedValueOnce(true);
+        expect(await spoken(stillOn)).toEqual({ kind: 'refused', why: 'failed' });
+        expect(orbit.reserveVoiceNote).toHaveBeenCalledWith(expect.objectContaining({ source: 'own-key' }), expect.anything());
+        expect(hearer.hear).not.toHaveBeenCalled();
+        expect(events).toEqual([{ event: 'hearing-failed', generation: 1, charged: 'no' }]);
+    });
+});
+
 describe('whether a bot hears, for the mic', () => {
     it('follows Orbit\'s hearing answer, whatever the bot\'s Voice switch says, kept for a minute', async () => {
         const t = turns();

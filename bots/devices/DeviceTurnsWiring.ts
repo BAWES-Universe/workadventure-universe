@@ -16,7 +16,7 @@ const ORBIT_TIMEOUT_MS = 5000;
 
 export interface DeviceTurnsDeps {
     admin: AdminApiService;
-    ai: Pick<AIService, 'talkOnly'>;
+    ai: Pick<AIService, 'talkOnly' | 'deviceReplySource'>;
     notes: NoteHearingService['spoken'];
     replies: DmReplyService;
     chat?: SpokenChat;
@@ -34,7 +34,7 @@ export function buildDeviceTurns(deps: DeviceTurnsDeps): DeviceTurns {
         orbit: admin,
         allowance: admin,
         books: {
-            claim: (turnId) => admin.claimDeviceSpeech(turnId, ORBIT_TIMEOUT_MS),
+            claim: (turnId, maxSeconds, payer) => admin.claimDeviceSpeech(turnId, maxSeconds, payer, ORBIT_TIMEOUT_MS),
             spoken: (turnId, seconds, payer) => admin.recordDeviceSpeech(turnId, seconds, payer, ORBIT_TIMEOUT_MS),
         },
         preview: (request, timeoutMs, signal) => previewAtWorker(workerPreviewUrl(worker.url), worker.secret, request, timeoutMs, fetch, signal),
@@ -46,6 +46,7 @@ export function buildDeviceTurns(deps: DeviceTurnsDeps): DeviceTurns {
         live: (turnId) => admin.deviceTurnLive(turnId, ORBIT_TIMEOUT_MS),
         botConfig: (botId) => replies.getBotConfig(botId, true),
         notes: deps.notes,
+        replySource: (providerId, botId, userId) => deps.ai.deviceReplySource(providerId, botId, userId),
         talk: (input) => deps.ai.talkOnly(input),
         chat: deps.chat,
         speak: (input) => voice.speak(input),

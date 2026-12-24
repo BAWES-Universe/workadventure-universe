@@ -2827,20 +2827,24 @@ export class AdminApiService {
     }
 
     /** The one time a device turn's answer may be made into sound. False also when Orbit can't be asked: then it is not made. */
-    async claimDeviceSpeech(turnId: string, timeoutMs: number): Promise<boolean> {
+    async claimDeviceSpeech(turnId: string, seconds: number, payer: 'universe-ai' | 'owner', timeoutMs: number): Promise<boolean> {
         try {
-            const response = await axios.post(resolveAdminApiEndpoint(this.adminApiUrl, 'api/devices/turns/speak'), { turnId }, { headers: this.voiceHeaders(), timeout: timeoutMs });
+            const response = await axios.post(resolveAdminApiEndpoint(this.adminApiUrl, 'api/devices/turns/speak'), { turnId, seconds, payer }, { headers: this.voiceHeaders(), timeout: timeoutMs });
             return (response.data as { speak?: unknown } | null)?.speak === true;
         } catch {
             return false;
         }
     }
 
-    /** What a device turn's sound took, into Orbit's books. Safe to send again: Orbit counts a turn once. */
+    /**
+     * What a device turn's sound took, into Orbit's books. Safe to send again: Orbit counts a turn once. Only Orbit's own yes
+     * ends the tries; a claim it is never told about it counts itself, as the longest the sound may have been.
+     */
     async recordDeviceSpeech(turnId: string, seconds: number, payer: 'universe-ai' | 'owner', timeoutMs: number): Promise<void> {
         for (let attempt = 1; ; attempt++) {
             try {
-                await axios.post(resolveAdminApiEndpoint(this.adminApiUrl, 'api/devices/turns/spoken'), { turnId, seconds, payer }, { headers: this.voiceHeaders(), timeout: timeoutMs });
+                const response = await axios.post(resolveAdminApiEndpoint(this.adminApiUrl, 'api/devices/turns/spoken'), { turnId, seconds, payer }, { headers: this.voiceHeaders(), timeout: timeoutMs });
+                if ((response.data as { recorded?: unknown } | null)?.recorded !== true) throw new Error('not recorded');
                 return;
             } catch (error) {
                 if (attempt >= 3) throw new Error(`Orbit did not take a spoken answer's count (${(axios.isAxiosError(error) && error.response?.status) || 'no answer'})`);

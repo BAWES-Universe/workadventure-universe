@@ -345,7 +345,8 @@ function sentOnlyTo(options: TurnOptions | undefined, playerId: number | undefin
 /** A bot's provider, resolved by bot id (#374): the settings to call, where they came from, or "resting". */
 /** Where a reply was given and who it was for, sent with its usage (Orbit #491). */
 /** What a talk-only answer came to (`talkOnly`). */
-export type TalkAnswer = { text: string } | { replyLimit: ReplyLimitReached } | { failed: true };
+/** `unasked`: the model was never asked, so nothing was bought. */
+export type TalkAnswer = { text: string } | { replyLimit: ReplyLimitReached } | { failed: true; unasked?: true };
 
 type UsageTalker = { channel: 'dm' | 'nearby' | 'task'; userId?: string; isGuest?: boolean; greeting?: boolean; runId?: string; eventId?: string; imageRead?: boolean };
 
@@ -1144,6 +1145,19 @@ export class AIService {
             const owner = this.ownerRefOf(botId);
             const resolved = await this.resolveProvider(providerId, botId, owner ? this.brickAsk(botId, owner) : undefined);
             return resolved.resting ? null : resolved.source;
+        } catch {
+            return null;
+        }
+    }
+
+    /**
+     * As `replySource`, for a turn spoken on a device, asked for the person speaking. A Brick whose key is down asks no model
+     * (it only says so), so it is never held against Universe AI. Null only when it can't be told: nothing is paid for then.
+     */
+    async deviceReplySource(providerId: string, botId: string, userId: string): Promise<'universe-ai' | 'provider' | 'own-key' | null> {
+        try {
+            const resolved = await this.resolveProvider(providerId, botId, this.brickAsk(botId, userId));
+            return 'source' in resolved ? resolved.source : 'own-key';
         } catch {
             return null;
         }
@@ -8514,14 +8528,23 @@ Return JSON: { "action": "...", "message": "what to say as a followup" }`;
      * It is otherwise a reply like any other: the same provider and key, the same reply limit, one usage row, also when it
      * was stopped on the way (the provider was asked, so it counts).
      */
-    async talkOnly(input: { botId: string; providerId: string; instructions: string; words: string; userId: string; signal: AbortSignal }): Promise<TalkAnswer> {
+    async talkOnly(input: {
+        botId: string;
+        providerId: string;
+        instructions: string;
+        words: string;
+        userId: string;
+        signal: AbortSignal;
+        /** Asked right before the model is: false once the turn may not be worked on any more. */
+        stillOn?: () => Promise<boolean>;
+    }): Promise<TalkAnswer> {
         const { botId, providerId, userId, signal } = input;
         const startedAt = Date.now();
         const resolved = await this.resolveProvider(providerId, botId, this.brickAsk(botId, userId));
         if (resolved.resting) return { text: resolved.line };
         const allowance = await this.adminApiService.checkReplyAllowance?.(botId, { userId, isGuest: false, source: resolved.source });
         if (allowance && 'limit' in allowance) return { replyLimit: { limit: allowance.limit, resetsAt: allowance.resetsAt, who: allowance.who } };
-        if (signal.aborted) return { failed: true };
+        if (signal.aborted || (input.stillOn && !(await input.stillOn()))) return { failed: true, unasked: true };
 
         const { config } = resolved;
         const ledger = new UsageLedger();

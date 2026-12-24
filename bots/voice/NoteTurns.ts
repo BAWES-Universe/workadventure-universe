@@ -246,7 +246,7 @@ export class NoteTurns {
     private async hearStage(
         turnId: string,
         measured: { seconds: number; bytes: Uint8Array; filename: string },
-        context: { started: number; downloadMs: number; botId?: string; onStart?: () => void }
+        context: { started: number; downloadMs: number; botId?: string; onStart?: () => void; stillOn?: () => Promise<boolean> }
     ): Promise<HeardNote> {
         const { started, downloadMs, botId, onStart } = context;
         const turn = { id: turnId };
@@ -311,6 +311,11 @@ export class NoteTurns {
             },
         };
 
+        // The last wait before the provider gets the sound. A recording it already holds is only read back, and may be charged
+        if (context.stillOn && !(await context.stillOn())) {
+            await this.record(turn.id, { event: 'hearing-failed', generation: lease.generation, charged: lease.reconcile ? 'unknown' : 'no' });
+            return { ok: false, reason: 'failed' };
+        }
         onStart?.();
         try {
             const heard = lease.reconcile && hearer.reconcile ? await hearer.reconcile(settings, lease.reconcile, hooks) : await hearer.hear(settings, { bytes: measured.bytes, filename: measured.filename }, hooks);
@@ -400,13 +405,14 @@ export class NoteTurns {
     private async holdAnswer(
         reservation: Extract<Reservation, { ok: true }>,
         measured: { seconds: number; bytes: Uint8Array; filename: string },
-        botId?: string
+        botId?: string,
+        stillOn?: () => Promise<boolean>
     ): Promise<Extract<GuestNoteTurn, { kind: 'heard' | 'answered' | 'expired' | 'uncertain' }> | { kind: 'refused'; why: 'busy' | 'failed' }> {
         const turn = reservation.turn;
         if (reservation.answer?.answer !== undefined) return { kind: 'answered', turnId: turn.id, transcript: reservation.answer.transcript, answer: reservation.answer.answer };
         if (turn.state === 'reserved' || turn.state === 'hearing') {
             const started = this.now();
-            const heard = await this.hearStage(turn.id, measured, { started, downloadMs: 0, ...(botId ? { botId } : {}) });
+            const heard = await this.hearStage(turn.id, measured, { started, downloadMs: 0, ...(botId ? { botId } : {}), ...(stillOn ? { stillOn } : {}) });
             if ('reason' in heard) return { kind: 'refused', why: heard.reason === 'busy' ? 'busy' : 'failed' };
         } else if (turn.state === 'answering') {
             return { kind: 'refused', why: 'busy' };
@@ -436,7 +442,9 @@ export class NoteTurns {
         deviceId: string;
         bytes: Uint8Array;
         contentHash: string;
-        source?: NoteSender['source'];
+        source: NonNullable<NoteSender['source']>;
+        /** Asked after each wait, before anything more is held or paid for: false ends the turn. */
+        stillOn?: () => Promise<boolean>;
     }): Promise<SpokenTurn> {
         try {
             if (!needsAll(await this.capabilities())) return { kind: 'refused', why: 'no-hearing' };
@@ -452,6 +460,7 @@ export class NoteTurns {
                 if (measured.reason === 'unavailable') this.log('ffmpeg is not available: notes are not heard');
                 return { kind: 'refused', why: measured.reason === 'too-long' ? 'too-long' : 'failed' };
             }
+            if (input.stillOn && !(await input.stillOn())) return { kind: 'refused', why: 'failed' };
             const reservation = await this.options.orbit.reserveVoiceNote(
                 {
                     scope: 'bot',
@@ -462,7 +471,7 @@ export class NoteTurns {
                     contentHash: input.contentHash,
                     seconds: Math.max(1, Math.ceil(measured.seconds)),
                     adapters: this.adapters(),
-                    source: input.source ?? 'universe-ai',
+                    source: input.source,
                     deviceId: input.deviceId,
                 },
                 this.timeoutMs
@@ -483,7 +492,7 @@ export class NoteTurns {
                         return { kind: 'refused', why: 'failed' };
                 }
             }
-            return await this.holdAnswer(reservation, measured, input.botId);
+            return await this.holdAnswer(reservation, measured, input.botId, input.stillOn);
         } catch (error) {
             this.log(`could not hear a spoken turn (${describe(error)})`);
             return { kind: 'refused', why: 'failed' };

@@ -1452,12 +1452,19 @@ export class MatrixDmBridge implements MatrixEventHandler {
     /**
      * Puts the answer to a turn spoken on a linked device into the owner's own chat with the Brick, in a room `roomToSpeakIn`
      * gave: the words, or the reply limit card. A device turn is talk only, so there is nothing else to send, and the person's
-     * spoken words are not written there. Nothing goes once a purge has begun.
+     * spoken words are not written there. Nothing goes once a purge has begun, or once `stillOn` says the turn is over.
      */
-    async deliverSpokenReply(botId: string, roomId: string, config: BotConfiguration, reply: Pick<DmReply, 'text' | 'replyLimit'>): Promise<void> {
+    async deliverSpokenReply(
+        botId: string,
+        roomId: string,
+        config: BotConfiguration,
+        reply: Pick<DmReply, 'text' | 'replyLimit'>,
+        stillOn?: () => Promise<boolean>
+    ): Promise<void> {
         const botUserId = this.botUserId(botId);
-        if (reply.replyLimit) {
-            const card = replyLimitContent(reply.replyLimit, await this.botName(botId, config));
+        const card = reply.replyLimit ? replyLimitContent(reply.replyLimit, await this.botName(botId, config)) : null;
+        if (stillOn && !(await stillOn())) return;
+        if (card) {
             await this.say(botId, () => this.client.sendMessage(botUserId, roomId, card));
             return;
         }

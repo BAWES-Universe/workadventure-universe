@@ -34,7 +34,7 @@ export type { RedeemedTurn };
 export interface SpokenChat {
     mayTalk(botId: string, matrixUserId: string): Promise<boolean | null>;
     roomToSpeakIn(botId: string, matrixUserId: string): Promise<{ ok: true; roomId: string } | { ok: false; reason: string }>;
-    deliverSpokenReply(botId: string, roomId: string, config: BotConfiguration, reply: Pick<DmReply, 'text' | 'replyLimit'>): Promise<void>;
+    deliverSpokenReply(botId: string, roomId: string, config: BotConfiguration, reply: Pick<DmReply, 'text' | 'replyLimit'>, stillOn?: () => Promise<boolean>): Promise<void>;
 }
 
 export interface DeviceTurnsPorts {
@@ -44,7 +44,9 @@ export interface DeviceTurnsPorts {
     live(turnId: string): Promise<boolean | null>;
     botConfig(botId: string): Promise<BotConfiguration | null>;
     notes: SpokenNotes;
-    talk(input: { botId: string; providerId: string; instructions: string; words: string; userId: string; signal: AbortSignal }): Promise<TalkAnswer>;
+    /** What the answer would run on for this person, so the reply is counted against whoever pays. Null when it can't be told. */
+    replySource(providerId: string, botId: string, userId: string): Promise<'universe-ai' | 'provider' | 'own-key' | null>;
+    talk(input: { botId: string; providerId: string; instructions: string; words: string; userId: string; signal: AbortSignal; stillOn: () => Promise<boolean> }): Promise<TalkAnswer>;
     chat?: SpokenChat;
     speak(input: SpeakInput): Promise<Buffer | null>;
     now?: () => number;
@@ -307,6 +309,8 @@ export class DeviceTurns {
 
     private async run(turn: Turn, held: RedeemedTurn, bytes: Uint8Array): Promise<void> {
         const { botId } = held;
+        /** Handed to every step that waits before it pays for something or says something, to be asked right before it does. */
+        const stillOn = () => this.goOn(turn);
         const config = await this.ports.botConfig(botId);
         if (!config || config.brick?.deleted || config.enabled === false) return this.fail(turn, 'no-brick');
         const providerId = config.aiProviderRef;
@@ -324,10 +328,13 @@ export class DeviceTurns {
             const room = await chat.roomToSpeakIn(botId, chatId);
             if (!room.ok || turn.stop.signal.aborted) return;
             await chat
-                .deliverSpokenReply(botId, room.roomId, config, reply)
+                .deliverSpokenReply(botId, room.roomId, config, reply, stillOn)
                 .catch((error) => this.log(`could not put a spoken answer in the chat (${error instanceof Error ? error.name : 'unknown'})`));
         };
 
+        const source = await this.ports.replySource(providerId, botId, held.person.uuid);
+        // Who would pay can't be told: nothing is reserved or heard, and it may be sent again
+        if (!source) return this.fail(turn, 'failed');
         if (!(await this.goOn(turn))) return;
         const heard: SpokenTurn = await this.ports.notes.spokenNote({
             botId,
@@ -336,6 +343,8 @@ export class DeviceTurns {
             deviceId: held.deviceId,
             bytes,
             contentHash: held.contentHash,
+            source,
+            stillOn,
         });
 
         if (heard.kind === 'refused') {
@@ -374,6 +383,7 @@ export class DeviceTurns {
                 words,
                 userId: held.person.uuid,
                 signal: turn.stop.signal,
+                stillOn,
             });
         }
 
@@ -385,7 +395,7 @@ export class DeviceTurns {
         const text = 'text' in answer ? hideSecrets(parseEmotionsFromResponse(answer.text).cleanedResponse).trim() : '';
         if (!text) {
             // Stopped after the model was asked: that reply is bought, so it is never asked for again
-            if (turn.stop.signal.aborted) await this.ports.notes.answered(heard.turnId, heard.generation, '').catch(() => undefined);
+            if (turn.stop.signal.aborted && !('unasked' in answer && answer.unasked)) await this.ports.notes.answered(heard.turnId, heard.generation, '').catch(() => undefined);
             else await giveUp();
             return this.fail(turn, 'failed');
         }
@@ -399,7 +409,7 @@ export class DeviceTurns {
         if (!(await this.goOn(turn))) return;
         const spoken = spokenFrom(text);
         const sound = spoken.said
-            ? await this.ports.speak({ botId: held.botId, userId: held.person.uuid, turnId: held.turnId, text: spoken.said, defaultVoice: held.defaultVoice, signal: turn.stop.signal })
+            ? await this.ports.speak({ botId: held.botId, userId: held.person.uuid, turnId: held.turnId, text: spoken.said, defaultVoice: held.defaultVoice, signal: turn.stop.signal, stillOn: () => this.goOn(turn) })
             : null;
         if (turn.stop.signal.aborted) return;
         if (sound) this.keepSound(turn, sound);

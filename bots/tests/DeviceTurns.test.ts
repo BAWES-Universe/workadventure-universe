@@ -54,7 +54,9 @@ function harness(over: { transcript?: string; answer?: TalkAnswer; heard?: Spoke
     };
     const speak = vi.fn(async (): Promise<Buffer | null> => MP3);
     const live = vi.fn(async (): Promise<boolean | null> => true);
+    const replySource = vi.fn(async (): Promise<'universe-ai' | 'provider' | 'own-key' | null> => 'universe-ai');
     const ports: DeviceTurnsPorts = {
+        replySource,
         redeem: vi.fn(async (ticket: string) => {
             const found = tickets.get(ticket) ?? null;
             tickets.delete(ticket);
@@ -77,7 +79,7 @@ function harness(over: { transcript?: string; answer?: TalkAnswer; heard?: Spoke
         tickets.set(value, redeemed(over));
         return value;
     };
-    return { turns, ports, notes, talk, chat, speak, live, ticket, logs, config };
+    return { turns, ports, notes, talk, chat, speak, live, replySource, ticket, logs, config };
 }
 
 const read = (bytes: Buffer = SOUND) => vi.fn(async (max: number) => (bytes.byteLength > max ? null : bytes));
@@ -114,7 +116,7 @@ describe('a turn spoken on a linked device', () => {
         expect(h.notes.spokenNote).toHaveBeenCalledWith(expect.objectContaining({ botId: BOT, userId: 'uuid-sara', deviceId: 'd1', contentHash: sha(SOUND) }));
         expect(h.talk).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ botId: BOT, providerId: 'p', words: 'what is the time in Kuwait', userId: 'uuid-sara' }));
         expect(h.talk.mock.calls[0][0].instructions).toContain('Here you can only talk');
-        expect(h.chat.deliverSpokenReply).toHaveBeenCalledExactlyOnceWith(BOT, ROOM, h.config, { text: ANSWER });
+        expect(h.chat.deliverSpokenReply).toHaveBeenCalledExactlyOnceWith(BOT, ROOM, h.config, { text: ANSWER }, expect.any(Function));
         expect(h.notes.answered).toHaveBeenCalledExactlyOnceWith('note-1', 1, ANSWER);
         expect(h.speak).toHaveBeenCalledWith(expect.objectContaining({ text: 'It is noon. Have a good day.', userId: 'uuid-sara' }));
         expect(h.logs.join('\n')).not.toContain('Kuwait');
@@ -312,6 +314,50 @@ describe('a turn spoken on a linked device', () => {
         expect(h.speak).toHaveBeenCalledTimes(did.spoken);
     });
 
+    it.each(['own-key', 'provider'] as const)('counts the reply against what it really runs on (%s), never Universe AI in its place', async (source) => {
+        const h = harness();
+        h.replySource.mockResolvedValue(source);
+        expect(await run(h)).toMatchObject({ state: 'done' });
+        expect(h.replySource).toHaveBeenCalledWith('p', BOT, 'uuid-sara');
+        expect(h.notes.spokenNote).toHaveBeenCalledWith(expect.objectContaining({ source }));
+    });
+
+    it('reserves and hears nothing when who would pay cannot be told, and lets the turn be sent again', async () => {
+        const h = harness();
+        h.replySource.mockResolvedValueOnce(null);
+        expect(await run(h)).toMatchObject({ state: 'failed', reason: 'failed' });
+        expect(h.notes.spokenNote).not.toHaveBeenCalled();
+        expect(await run(h)).toMatchObject({ state: 'done' });
+    });
+
+    // Each step that waits is handed the same question, to ask right before it pays for or says something
+    it('gives the hearing a way to ask again, which turns no after a disconnect', async () => {
+        const h = harness();
+        const asked: boolean[] = [];
+        h.notes.spokenNote.mockImplementation(async (...args: unknown[]) => {
+            h.live.mockResolvedValue(false);
+            asked.push(await (args[0] as { stillOn: () => Promise<boolean> }).stillOn());
+            return { kind: 'refused', why: 'failed' };
+        });
+        expect(await run(h)).toMatchObject({ state: 'failed', reason: 'unknown' });
+        expect(asked).toEqual([false]);
+        expect(h.talk).not.toHaveBeenCalled();
+    });
+
+    it('records no bought answer when the model was never asked', async () => {
+        const h = harness();
+        h.talk.mockImplementation(async (input) => {
+            h.live.mockResolvedValue(false);
+            expect(await input.stillOn()).toBe(false);
+            return { failed: true, unasked: true };
+        });
+        expect(await run(h)).toMatchObject({ state: 'failed', reason: 'unknown' });
+        expect(h.notes.answerFailed).toHaveBeenCalledWith('note-1', 1);
+        expect(h.notes.answered).not.toHaveBeenCalled();
+        expect(h.chat.deliverSpokenReply).not.toHaveBeenCalled();
+        expect(h.speak).not.toHaveBeenCalled();
+    });
+
     it('does nothing when Orbit cannot say the link is still there, and lets the turn be sent again', async () => {
         const h = harness();
         h.live.mockResolvedValueOnce(null);
@@ -353,7 +399,7 @@ describe('a turn spoken on a linked device', () => {
         const replyLimit = { limit: 'universe-ai' as const, resetsAt: '2027-01-01T00:00:00Z', who: 'member' as const };
         const h = harness({ answer: { replyLimit } });
         expect(await run(h)).toMatchObject({ state: 'failed', reason: 'limit', resetsAt: replyLimit.resetsAt });
-        expect(h.chat.deliverSpokenReply).toHaveBeenCalledExactlyOnceWith(BOT, ROOM, h.config, { text: '', replyLimit });
+        expect(h.chat.deliverSpokenReply).toHaveBeenCalledExactlyOnceWith(BOT, ROOM, h.config, { text: '', replyLimit }, expect.any(Function));
         expect(h.speak).not.toHaveBeenCalled();
     });
 
