@@ -221,7 +221,7 @@
 
     const selectedChatChatMessageToReplyUnsubscriber = selectedChatMessageToReply.subscribe((chatMessage) => {
         if (chatMessage !== null) {
-            messageInput.focus();
+            focusMessageInputAtEnd();
             replyMessageId = chatMessage.id;
         }
     });
@@ -634,6 +634,7 @@
     onMount(async () => {
         // A request made before this box existed: the subscription ran before the input did.
         focusOnRequest(get(chatComposerFocusRequestStore));
+        if (get(selectedChatMessageToReply) !== null) focusMessageInputAtEnd();
         checkedTextOnly = textOnly;
         await checkUploads(textOnly);
         const draft = !keepsDraft
@@ -906,7 +907,7 @@
         }
 
         // Return focus to the message input so Enter sends the message instead of re-opening the file picker
-        messageInput.focus();
+        messageInput?.focus();
     }
 
     function addToPreviews(files: { id: string; file: File }[]) {
