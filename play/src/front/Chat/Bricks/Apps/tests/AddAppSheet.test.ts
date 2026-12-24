@@ -11,14 +11,16 @@ vi.hoisted(() => {
 });
 
 const game = vi.hoisted(() => ({
-    createBotMcpServer: vi.fn(async () => ({ id: "map-server" })),
-    deleteBotMcpServer: vi.fn(async () => undefined),
-    testBotMcpServer: vi.fn(async () => ({ success: true, toolNames: ["Read"] })),
-    getAppDirectory: vi.fn(async () => ({
-        total: 1,
-        apps: [{ key: "demo", name: "Demo App", connect: "signIn", connectionId: "personal" }],
-        nextCursor: null,
-    })),
+    createBotMcpServer: vi.fn(() => Promise.resolve({ id: "map-server" })),
+    deleteBotMcpServer: vi.fn(() => Promise.resolve(undefined)),
+    testBotMcpServer: vi.fn(() => Promise.resolve({ success: true, toolNames: ["Read"] })),
+    getAppDirectory: vi.fn(() =>
+        Promise.resolve({
+            total: 1,
+            apps: [{ key: "demo", name: "Demo App", connect: "signIn", connectionId: "personal" }],
+            nextCursor: null,
+        })
+    ),
     getMyApps: vi.fn<() => Promise<unknown>>(),
     discoverMcpOAuthEndpoints: vi.fn<(url: string, callback: string, signal?: AbortSignal) => Promise<unknown>>(),
     addMyApp: vi.fn<(app: unknown) => Promise<unknown>>(),

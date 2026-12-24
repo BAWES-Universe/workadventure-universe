@@ -1,8 +1,8 @@
 <script lang="ts">
     import { onMount } from "svelte";
+    import { get } from "svelte/store";
     import MapApps from "../../../Chat/Bricks/Apps/MapApps.svelte";
     import ManageMapApp from "../../../Chat/Bricks/Apps/ManageMapApp.svelte";
-    import { get } from "svelte/store";
     import { botApiService, type McpServer, type McpServerTestResult } from "../services/BotApiService";
     import LL, { locale } from "../../../../i18n/i18n-svelte";
     import { toolSignInSince } from "../../../Chat/Bots/BotToolSignIn";
@@ -137,7 +137,7 @@
             if (result.success) {
                 // Orbit only checked that the server answers. The bot server reads the whole list and saves it to Orbit
                 // (#1654): that is what fills the server's page, so wait for it before reading the page again.
-                const couldNotRead = words.checkFailed();
+                const couldNotRead = words.couldNotRead();
                 try {
                     const refreshed = await botApiService.refreshMcpServerTools(botId, serverId);
                     // The bot server answers 200 when it read the tools but Orbit did not get them: the page stays empty

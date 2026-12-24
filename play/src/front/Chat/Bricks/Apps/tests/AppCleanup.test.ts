@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const game = vi.hoisted(() => ({
-    createBotMcpServer: vi.fn(async () => ({ id: "grant" })),
-    deleteBotMcpServer: vi.fn(async () => undefined),
+    createBotMcpServer: vi.fn(() => Promise.resolve({ id: "grant" })),
+    deleteBotMcpServer: vi.fn(() => Promise.resolve(undefined)),
     addMyApp: vi.fn<(app: unknown) => Promise<unknown>>(),
     disconnectMyApp: vi.fn<(id: string) => Promise<unknown>>(),
 }));
