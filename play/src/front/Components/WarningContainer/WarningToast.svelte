@@ -9,14 +9,15 @@
     import { mapEditorSideBarWidthStore } from "../MapEditor/MapEditorSideBarWidthStore";
     import { IconX } from "@wa-icons";
 
-    // What can lie over the card on a higher layer: rings and their lines, received broadcasts, the Live pill where it
-    // floats over the map and, on a phone, the Places list of "Look around the map" (on a computer the card is over it).
-    const OVER_THE_CARD = [
-        '[data-testid="ringOverlay"] > *',
-        '[data-testid="broadcast-inbox"] > *',
-        '.fixed[data-testid="broadcast-live-pill"]',
-    ].join();
-    const OVER_THE_CARD_ON_A_PHONE = `${OVER_THE_CARD},[data-testid="look-around-places"]`;
+    // Much of the app can lie over the card on a higher layer (a window, the chat sheet, a ring, a broadcast), so the
+    // page is asked what is in front at the middle of the card and near its corners.
+    const PLACES_TO_LOOK = [
+        [0.5, 0.5],
+        [0.1, 0.25],
+        [0.9, 0.25],
+        [0.1, 0.75],
+        [0.9, 0.75],
+    ];
     const LOOK_EVERY_MS = 400;
 
     let card: HTMLDivElement | undefined;
@@ -26,14 +27,10 @@
 
     function isCovered(): boolean {
         if (!card) return false;
-        const mine = card.getBoundingClientRect();
-        const over = $mobileLayoutStore ? OVER_THE_CARD_ON_A_PHONE : OVER_THE_CARD;
-        return [...document.querySelectorAll(over)].some((element) => {
-            const other = element.getBoundingClientRect();
-            return (
-                other.left < mine.right && other.right > mine.left && other.top < mine.bottom && other.bottom > mine.top
-            );
-        });
+        const { left, top, width, height } = card.getBoundingClientRect();
+        return PLACES_TO_LOOK.some(
+            ([x, y]) => !card?.contains(document.elementFromPoint(left + width * x, top + height * y))
+        );
     }
 
     onMount(() => {

@@ -69,6 +69,7 @@ export const ROUTINE_WARNING_MS = 10000;
 /**
  * The warnings waiting to be read. One card shows the last of them (game, decision 109). A routine one clears by itself
  * after ROUTINE_WARNING_MS in sight; one marked `stays` (the person has to do something) is there until they close it.
+ * Routine ones come first, so none of them waits under one that stays and shows long after it was true.
  */
 function createWarningMessageStore() {
     const { subscribe, update } = writable<WarningMessage[]>([]);
@@ -121,12 +122,17 @@ function createWarningMessageStore() {
                 const message = e instanceof Error ? e.message : e;
                 const id = options?.id ?? uuid();
                 const same = messages.find((other) => other.message === message || other.id === id);
-                // Said again: the same warning comes back on the card
-                if (same) {
-                    const stays = same.stays || options?.stays;
-                    return [...messages.filter((other) => other !== same), { ...same, stays }];
+                // Said again: the same warning comes back on the card, and a routine one gets its whole while again
+                if (same && same.id === timedId) {
+                    clearTimeout(timer);
+                    timedId = undefined;
                 }
-                return [...messages, { message, closable: options?.closable ?? true, id, stays: options?.stays }];
+                const said = same
+                    ? { ...same, stays: same.stays || options?.stays }
+                    : { message, closable: options?.closable ?? true, id, stays: options?.stays };
+                const all = [...messages.filter((other) => other !== same), said];
+                // The card shows the last: those that stay go under the routine ones
+                return [...all.filter((other) => other.stays), ...all.filter((other) => !other.stays)];
             });
         },
     };

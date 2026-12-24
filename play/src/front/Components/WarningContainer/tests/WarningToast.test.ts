@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { get, type Writable } from "svelte/store";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { tick } from "svelte";
 import WarningToast from "../WarningToast.svelte";
 import { ROUTINE_WARNING_MS, warningMessageStore } from "../../../Stores/ErrorStore";
@@ -44,6 +44,11 @@ describe("the warning card", () => {
         document.body.innerHTML = "";
         vi.restoreAllMocks();
         vi.useRealTimers();
+    });
+
+    // jsdom lays nothing out and cannot say what is in front: each test that waits long enough says it
+    beforeEach(() => {
+        document.elementFromPoint = () => null;
     });
 
     function mount() {
@@ -96,49 +101,18 @@ describe("the warning card", () => {
         expect(part("warning-toast")?.classList).toContain("warning-toast-looking");
     });
 
-    it("keeps a routine warning while a ring lies over it, and clears it once it can be seen", () => {
+    it("keeps a routine warning while something lies over it, and clears it once it can be seen", () => {
         vi.useFakeTimers();
-        const ring = document.createElement("div");
-        ring.dataset.testid = "ringOverlay";
-        ring.append(document.createElement("section"));
-        document.body.append(ring);
-        // jsdom lays nothing out: every box is in the same place, so the ring lies over the card while it is there
-        vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue({
-            left: 0,
-            top: 0,
-            right: 100,
-            bottom: 50,
-        } as DOMRect);
+        const sheet = document.createElement("div");
+        let inFront: Element | null = sheet;
+        document.elementFromPoint = () => inFront;
         warningMessageStore.addWarningMessage("no access");
         mount();
 
         vi.advanceTimersByTime(ROUTINE_WARNING_MS * 3);
         expect(get(warningMessageStore)).toHaveLength(1);
 
-        ring.remove();
-        vi.advanceTimersByTime(ROUTINE_WARNING_MS + 500);
-        expect(get(warningMessageStore)).toHaveLength(0);
-    });
-
-    it("waits under the Places list on a phone only: on a computer the card lies over it", () => {
-        vi.useFakeTimers();
-        const places = document.createElement("div");
-        places.dataset.testid = "look-around-places";
-        document.body.append(places);
-        vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue({
-            left: 0,
-            top: 0,
-            right: 100,
-            bottom: 50,
-        } as DOMRect);
-        (layout.phone as Writable<boolean>).set(true);
-        warningMessageStore.addWarningMessage("no access");
-        mount();
-
-        vi.advanceTimersByTime(ROUTINE_WARNING_MS * 3);
-        expect(get(warningMessageStore)).toHaveLength(1);
-
-        (layout.phone as Writable<boolean>).set(false);
+        inFront = part("warning-toast-message");
         vi.advanceTimersByTime(ROUTINE_WARNING_MS + 500);
         expect(get(warningMessageStore)).toHaveLength(0);
     });

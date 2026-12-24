@@ -53,12 +53,22 @@ describe("the warnings waiting on the card", () => {
         expect(messages()).toEqual(["second", "first"]);
     });
 
-    it("does not put off a routine warning's end when it is said again on the card", () => {
+    it("gives a routine warning its whole while again when it is said again on the card", () => {
         warningMessageStore.addWarningMessage("no access");
         vi.advanceTimersByTime(ROUTINE_WARNING_MS - 100);
         warningMessageStore.addWarningMessage("no access");
-        vi.advanceTimersByTime(100);
+        vi.advanceTimersByTime(ROUTINE_WARNING_MS - 1);
+        expect(messages()).toEqual(["no access"]);
+        vi.advanceTimersByTime(1);
         expect(messages()).toEqual([]);
+    });
+
+    it("puts one that stays under a routine one already there, which does not show late", () => {
+        warningMessageStore.addWarningMessage("chats still loading");
+        warningMessageStore.addWarningMessage("camera off", { stays: true });
+        expect(messages()).toEqual(["camera off", "chats still loading"]);
+        vi.advanceTimersByTime(ROUTINE_WARNING_MS);
+        expect(messages()).toEqual(["camera off"]);
     });
 
     it("waits while another card lies over the warning card, then starts its while again", () => {
