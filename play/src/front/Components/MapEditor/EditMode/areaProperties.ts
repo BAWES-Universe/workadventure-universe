@@ -10,7 +10,6 @@ import { ADMIN_URL, FEATURE_FLAG_BROADCAST_AREAS, MATRIX_PUBLIC_URI } from "../.
 import { ABSOLUTE_PUSHER_URL } from "../../../Enum/ComputedConst";
 import { ON_ACTION_TRIGGER_ENTER } from "../../../WebRtc/LayoutManager";
 import { gameManager } from "../../../Phaser/Game/GameManager";
-import { linkedRooms, meetingRooms } from "../meetingLinks";
 import type { ExtensionModuleAreaProperty } from "../../../ExternalModule/ExtensionModule";
 import {
     IconDesk,
@@ -317,15 +316,6 @@ export function summarizeAreaProperty(
         case "listenerMegaphone": {
             const stage = (stages ?? speakerZones()).get(property.speakerZoneName)?.trim();
             return stage ? t.hears({ stage }) : fallbackText;
-        }
-        case "livekitRoomProperty": {
-            const areas = gameManager.tryGetCurrentGameScene()?.getGameMap().getGameMapAreas()?.getAreas();
-            const linked = linkedRooms(meetingRooms(areas?.values() ?? []), property);
-            return linked.length > 0
-                ? LL.mapEditor.properties.livekitRoomProperty.talksWith({
-                      rooms: linked.map((room) => room.name || LL.mapEditor.edit.areas.unnamed()).join(", "),
-                  })
-                : fallbackText;
         }
         case "restrictedRightsPropertyData": {
             const tags = [...new Set([...(property.readTags ?? []), ...(property.writeTags ?? [])])].filter(

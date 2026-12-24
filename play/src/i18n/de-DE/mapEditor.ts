@@ -269,14 +269,10 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
         livekitRoomProperty: {
             label: "Besprechungsraum",
             description: "Besprechung beim Betreten starten.",
+            roomNameLabel: "Raumname",
+            roomNamePlaceholder: "Raumname",
             highlightAreaOnEnter: "Bereich beim Betreten hervorheben",
             moreOptionsLabel: "Mehr Optionen",
-            talksWithLabel: "Spricht mit",
-            onlyThisArea: "Nur dieser Bereich",
-            talksWithHelp: "Wer hier und wer in {rooms} ist, hört und sieht sich gegenseitig.",
-            talksWith: "Spricht mit {rooms}",
-            openPrivateWarning:
-                "Wer in {open} ist, kann die Leute in {restricted} hören und sehen, obwohl nicht alle dort hineindürfen.",
             livekitRoomConfig: {
                 addConfig: "Option hinzufügen",
                 startWithAudioMuted: "Mit deaktiviertem Mikrofon starten",

@@ -92,7 +92,6 @@ import { setHandsOffHere } from "../../../Space/RaiseHand/RaiseHandStore";
 import { cameraOnStore, showCameraToSpeakers, stageSeesCamerasStore } from "../../../Space/AttendeeCamera";
 import { areaChatRooms, areaPresenceStore } from "../../../Chat/Stores/AreaPresenceStore";
 import { resolveMeetingAreaName } from "../../../Chat/Components/TopRow/TopRowSummary";
-import { setInsideMeetingRoom } from "../../../Stores/MeetingRoomLinksStore";
 import { leaveAreaSpaceIfJoined } from "./leaveAreaSpace";
 import { playableSoundLink } from "./uploadedSoundLink";
 
@@ -817,8 +816,6 @@ export class AreasPropertiesListener {
         inLivekitStore.set(true);
         // "Let people raise their hand" in the meeting room's More Options (#1625)
         setHandsOffHere(property.id, property.livekitRoomConfig?.raiseHandEnabled === false);
-        // The people inside see which other rooms share this call
-        setInsideMeetingRoom(property.id, true);
 
         const roomID = property.roomName.trim().length === 0 ? property.id : property.roomName;
 
@@ -1145,7 +1142,6 @@ export class AreasPropertiesListener {
 
     private async handleLivekitRoomPropertyOnLeave(property: LivekitRoomPropertyData): Promise<void> {
         setHandsOffHere(property.id, false);
-        setInsideMeetingRoom(property.id, false);
         const proximityRoom = this.scene.proximityChatRoom;
         const roomID = property.roomName.trim().length === 0 ? property.id : property.roomName;
         const roomName = areaSpaceName(roomID, this.scene.roomUrl);

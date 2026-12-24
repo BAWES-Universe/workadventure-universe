@@ -4283,13 +4283,13 @@
       "id": "ME-041",
       "area": "Map editor and Look around",
       "topic": "Area: meeting room",
-      "action": "Add \"Meeting room\"; see the \"Talks with\" list; open \"More options\". Then look at \"Add to this area\".",
-      "expected": "Page with \"Talks with\" (Only this area) and more options (start muted, chat). A Highlight is added by itself a moment later. Stage and Audience stay offered (B2p1 \"speaker and audience zones stay\"). (Runs: the editor part is yes; play effect needs-livekit.)",
+      "action": "Add \"Meeting room\"; set a room name; open \"More options\". Then look at \"Add to this area\".",
+      "expected": "Page with room name and more options (start muted, chat). A Highlight is added by itself a moment later. Stage and Audience stay offered (B2p1 \"speaker and audience zones stay\"). (Runs: the editor part is yes; play effect needs-livekit.)",
       "source": "prod + approved B2p1 frame 6",
       "runs": "yes",
       "runsNote": "yes",
       "knownGap": false,
-      "hooks": "`livekitRoomProperty`; `talksWith` LivekitRoomPropertyEditor.svelte; `livekitRoomMoreOptionsButton` :65; rule areaProperties.ts:88-105"
+      "hooks": "`livekitRoomProperty`; `#roomName` LivekitRoomPropertyEditor.svelte:54; `livekitRoomMoreOptionsButton` :65; rule areaProperties.ts:88-105"
     },
     {
       "id": "ME-042",

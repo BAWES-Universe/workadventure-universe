@@ -126,9 +126,6 @@ export function formatTypingLine(
     return templates.many({ count: names.length });
 }
 
-/** A Room Name we made up to keep a room to itself (see "Talks with"): never a name to show. */
-const GENERATED_ROOM_NAME = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
 /**
  * The name the top row shows for a meeting area: the area's name, else the meeting's room name, else the fallback.
  */
@@ -140,6 +137,6 @@ export function resolveMeetingAreaName(
     const trimmedAreaName = areaName?.trim();
     if (trimmedAreaName) return trimmedAreaName;
     const trimmedRoomName = roomName?.trim();
-    if (trimmedRoomName && !GENERATED_ROOM_NAME.test(trimmedRoomName)) return trimmedRoomName;
+    if (trimmedRoomName) return trimmedRoomName;
     return fallback;
 }

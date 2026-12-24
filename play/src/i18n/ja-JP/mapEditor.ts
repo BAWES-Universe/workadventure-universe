@@ -264,14 +264,10 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
         livekitRoomProperty: {
             label: "ミーティングルーム",
             description: "入室時にミーティングを開始。",
+            roomNameLabel: "ルーム名",
+            roomNamePlaceholder: "ルーム名",
             highlightAreaOnEnter: "入室時にエリアを強調表示",
             moreOptionsLabel: "その他のオプション",
-            talksWithLabel: "会話する相手",
-            onlyThisArea: "このエリアのみ",
-            talksWithHelp: "ここと{rooms}にいる人は、お互いの声と映像が届きます。",
-            talksWith: "{rooms}とつながっています",
-            openPrivateWarning:
-                "{open}にいる人は誰でも、入室が制限されている{restricted}の人の声と映像を視聴できます。",
             livekitRoomConfig: {
                 addConfig: "オプションの追加",
                 startWithAudioMuted: "マイクをミュートした状態で開始",
