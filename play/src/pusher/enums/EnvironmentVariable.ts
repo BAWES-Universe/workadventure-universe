@@ -155,6 +155,9 @@ export const MATRIX_ADMIN_PASSWORD: string | undefined = env.MATRIX_ADMIN_PASSWO
 export const MATRIX_ADMIN_TOKEN: string | undefined = env.MATRIX_ADMIN_TOKEN;
 export const MATRIX_DOMAIN: string | undefined = env.MATRIX_DOMAIN;
 
+// Where the files of chats and Bricks are kept (the browser is told the same address, below)
+export const UPLOADER_URL: string = env.UPLOADER_URL;
+
 export const ENABLE_SAY: boolean = env.ENABLE_SAY || true;
 export const ENABLE_ISSUE_REPORT: boolean = env.ENABLE_ISSUE_REPORT || true;
 // Front container:

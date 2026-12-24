@@ -3,15 +3,16 @@ import { Metadata } from "@grpc/grpc-js";
 import type { Application, Request, Response } from "express";
 import type { RoomDescription, RoomsList } from "@workadventure/messages";
 import { z } from "zod";
+import axios from "axios";
 import Debug from "debug";
 import { apiClientRepository } from "../services/ApiClientRepository";
 import { socketManager } from "../services/SocketManager";
 import { adminToken } from "../middlewares/AdminToken";
 import { validatePostQuery } from "../services/QueryValidator";
 import { toRoomDetails } from "../services/RoomDetails";
-import { ChatAccountJobs, ChatAccounts, NotTheirChatAccount } from "../services/ChatAccounts";
+import { ChatAccountJobs, ChatAccounts, NotTheirChatAccount, storedFileLink } from "../services/ChatAccounts";
 import { matrixProvider } from "../services/MatrixProvider";
-import { MATRIX_API_URI, MATRIX_DOMAIN } from "../enums/EnvironmentVariable";
+import { FRONT_URL, MATRIX_API_URI, MATRIX_DOMAIN, PUSHER_URL, UPLOADER_URL } from "../enums/EnvironmentVariable";
 import { BaseHttpController } from "./BaseHttpController";
 
 const debug = Debug("pusher:requests");
@@ -22,6 +23,16 @@ const chatPersonSchema = z.object({
     email: z.string().nullish(),
     chatId: z.string().nullish(),
     createdBefore: z.number().optional(),
+});
+
+const chatFileSchema = chatPersonSchema.extend({
+    id: z.string().min(1).optional(),
+    stored: z
+        .object({
+            bucket: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,254}$/),
+            fileId: z.string().regex(/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}(\.[a-z0-9]{1,16})?$/i),
+        })
+        .optional(),
 });
 
 const chatAccounts = (domain: string) =>
@@ -485,17 +496,29 @@ export class AdminController extends BaseHttpController {
         });
 
         this.app.post("/chat-account/file", [adminToken], async (req: Request, res: Response) => {
-            const body = validatePostQuery(req, res, chatPersonSchema.extend({ id: z.string().min(1) }));
+            const body = validatePostQuery(req, res, chatFileSchema);
             if (body === undefined) {
                 return;
             }
-            const { id, ...person } = body;
+            const { id, stored, ...person } = body;
             try {
-                if (!MATRIX_API_URI || !MATRIX_DOMAIN || !(await chatAccounts(MATRIX_DOMAIN).uploaded(person, id))) {
+                let file: NodeJS.ReadableStream;
+                if (stored) {
+                    // A file a Brick keeps for them: Orbit, which keeps that record, says which and that it is theirs
+                    const link = storedFileLink(stored, UPLOADER_URL, PUSHER_URL || FRONT_URL);
+                    file = (await axios.get<NodeJS.ReadableStream>(link, { responseType: "stream", timeout: 60_000 }))
+                        .data;
+                } else if (
+                    id &&
+                    MATRIX_API_URI &&
+                    MATRIX_DOMAIN &&
+                    (await chatAccounts(MATRIX_DOMAIN).uploaded(person, id))
+                ) {
+                    file = await matrixProvider.downloadFile(MATRIX_DOMAIN, id);
+                } else {
                     res.status(404).json({ error: "Not a file of theirs" });
                     return;
                 }
-                const file = await matrixProvider.downloadFile(MATRIX_DOMAIN, id);
                 res.setHeader("Cache-Control", "no-store");
                 res.setHeader("Content-Type", "application/octet-stream");
                 pipeline(file, res, (error) => {

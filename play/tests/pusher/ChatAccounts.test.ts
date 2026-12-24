@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { ChatAccountJobs, ChatAccounts, NotTheirChatAccount } from "../../src/pusher/services/ChatAccounts";
+import {
+    ChatAccountJobs,
+    ChatAccounts,
+    NotTheirChatAccount,
+    storedFileLink,
+} from "../../src/pusher/services/ChatAccounts";
 import type { ChatServerCall } from "../../src/pusher/services/ChatAccounts";
 
 /** A small stand-in for the chat server. The steps were also run against a real Synapse 1.140.0. */
@@ -320,5 +325,20 @@ describe("a long job", () => {
         });
         expect(() => jobs.ask("a", () => Promise.resolve())).toThrow("down");
         expect(jobs.ask("a", () => Promise.resolve())).toBe("working");
+    });
+});
+
+describe("a file a Brick keeps, asked for by where it is kept", () => {
+    const stored = { bucket: "refs", fileId: "0a1b2c3d-0a1b-0a1b-0a1b-0a1b2c3d4e5f.png" };
+    const end = `chat-file/refs/${stored.fileId}`;
+
+    it("is fetched from the uploader, whether its address is whole or relative to the game", () => {
+        expect(storedFileLink(stored, "https://up.example/uploader", "https://game.example")).toBe(
+            `https://up.example/uploader/${end}`
+        );
+        expect(storedFileLink(stored, "/uploader/", "https://game.example")).toBe(
+            `https://game.example/uploader/${end}`
+        );
+        expect(storedFileLink(stored, "http://uploader:8080", "")).toBe(`http://uploader:8080/${end}`);
     });
 });

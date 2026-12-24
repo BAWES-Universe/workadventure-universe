@@ -99,6 +99,20 @@ const encode = encodeURIComponent;
 const record = (value: unknown): Record<string, unknown> =>
     typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {};
 const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
+/**
+ * The uploader's lasting link to a file a Brick keeps as a bucket and id (it sends on to wherever the file is). The uploader's
+ * address may be given relative to where the game is served.
+ */
+export const storedFileLink = (
+    stored: { bucket: string; fileId: string },
+    uploaderUrl: string,
+    servedAt: string
+): string =>
+    new URL(
+        `chat-file/${encode(stored.bucket)}/${encode(stored.fileId)}`,
+        new URL(uploaderUrl.replace(/\/*$/, "/"), servedAt || undefined)
+    ).href;
+
 const sameEmail = (a: unknown, b: string | null | undefined): boolean =>
     typeof a === "string" && !!b && a.toLowerCase() === b.toLowerCase();
 
