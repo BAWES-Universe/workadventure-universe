@@ -3117,6 +3117,17 @@ export class MatrixDmBridge implements MatrixEventHandler {
             // The proof that the person was answered (GPT's seventh note G2): the link from this event to the reply Matrix took, kept on the durable entry. A server that takes the event over
             // after paid work began closes it quietly only with this link; without it (the answer never got out, or the link was not kept) the person is told once that it was not answered
             if (wordsEvent) await hooks?.answered?.(wordsEvent);
+            // "Memory updated" (universe-ux #135): the correction is kept once the answer is out, and the line shows only when it was. Never into a room someone else is in.
+            // Right after the words, so it sits under them and never hides a card (a card shows only while it is the newest message). A notice: it sends no sound or notification
+            const saved = wordsEvent && reply.saveCorrection && this.stillTheirs(event.room_id, botUserId, person.matrixUserId) ? await reply.saveCorrection() : null;
+            if (saved && this.stillTheirs(event.room_id, botUserId, person.matrixUserId)) {
+                const txnId = randomUUID();
+                const content = { msgtype: 'm.notice', body: 'Memory updated', [MEMORY_UPDATED_KEY]: { id: saved.id, text: saved.text } };
+                await out
+                    .sendMessage(botUserId, event.room_id, content, txnId)
+                    .catch(() => out.sendMessage(botUserId, event.room_id, content, txnId))
+                    .catch((error) => console.warn(`[MatrixDmBridge] Could not say what bot ${botId} saved:`, error?.message ?? error));
+            }
             // The receipts of this reply's notes to the Universe team rode on that event: Orbit is told once, so it keeps them (a note whose
             // receipt never got out, the send suppressed or failed, is withdrawn by Orbit after 15 minutes, like Take it back)
             if (wordsEvent && reportsHere.length > 0) void reply.reportsDelivered?.();
@@ -3184,16 +3195,6 @@ export class MatrixDmBridge implements MatrixEventHandler {
                         // The card never reached the person, so Orbit takes the claim back
                         await reply.releaseApp?.().catch(() => undefined);
                     });
-            }
-            // "Memory updated" (universe-ux #135): the correction is kept once the answer is out, and the line shows only when it was. Never into a room someone else is in
-            const saved = reply.text && reply.saveCorrection && this.stillTheirs(event.room_id, botUserId, person.matrixUserId) ? await reply.saveCorrection() : null;
-            if (saved && this.stillTheirs(event.room_id, botUserId, person.matrixUserId)) {
-                const txnId = randomUUID();
-                const content = { msgtype: 'm.text', body: 'Memory updated', [MEMORY_UPDATED_KEY]: { id: saved.id, text: saved.text } };
-                await out
-                    .sendMessage(botUserId, event.room_id, content, txnId)
-                    .catch(() => out.sendMessage(botUserId, event.room_id, content, txnId))
-                    .catch((error) => console.warn(`[MatrixDmBridge] Could not say what bot ${botId} saved:`, error?.message ?? error));
             }
             // Once the Brick carried on after an App was connected, what it may do with it (fixed words)
             const justConnected = reply.text ? connectedApp : null;

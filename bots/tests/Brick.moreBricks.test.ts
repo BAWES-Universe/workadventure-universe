@@ -813,8 +813,8 @@ describe("More Bricks in a Brick's chat", () => {
     it('saves a correction after the answer is out, and says "Memory updated" only when it was saved (universe-ux #135)', async () => {
         const { bridge, client, deps } = makeBridge();
         const order: string[] = [];
-        client.sendText.mockImplementation(async () => void order.push('answer'));
-        client.sendMessage.mockImplementation(async () => void order.push('line'));
+        client.sendText.mockImplementation(async () => (order.push('answer'), '$answer'));
+        client.sendMessage.mockImplementation(async () => (order.push('line'), '$line'));
         const saveCorrection = vi.fn(async () => {
             order.push('save');
             return { id: 'c1', text: 'Show dinars first, then dollars.' };
@@ -825,7 +825,7 @@ describe("More Bricks in a Brick's chat", () => {
         await bridge.onEvent(message('always show dinars first'));
 
         expect(order).toEqual(['answer', 'save', 'line']);
-        expect(client.sendMessage.mock.calls[0]).toEqual([BRICK_USER, ROOM, { msgtype: 'm.text', body: 'Memory updated', [MEMORY_UPDATED_KEY]: { id: 'c1', text: 'Show dinars first, then dollars.' } }, expect.any(String)]);
+        expect(client.sendMessage.mock.calls[0]).toEqual([BRICK_USER, ROOM, { msgtype: 'm.notice', body: 'Memory updated', [MEMORY_UPDATED_KEY]: { id: 'c1', text: 'Show dinars first, then dollars.' } }, expect.any(String)]);
 
         // Orbit would not keep it: the answer goes out alone, and nothing is claimed
         client.sendMessage.mockClear();

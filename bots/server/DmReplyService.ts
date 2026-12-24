@@ -1139,7 +1139,8 @@ export class DmReplyService extends BaseBehavior {
             const saved = await saveCorrectionNote(admin, botId, userId, note);
             // Kept as how they like things done, so not also as something they like or do not
             if (saved && memory && words) unlearnTastes(memory, words);
-            return saved;
+            // One they already had says nothing new
+            return note.again ? null : saved;
         };
     }
 

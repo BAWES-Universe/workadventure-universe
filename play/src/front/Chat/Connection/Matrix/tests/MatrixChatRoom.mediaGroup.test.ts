@@ -869,3 +869,23 @@ describe("files sent together: what the review of the first build asked for", ()
         expect(get(room.messages)).toHaveLength(0);
     });
 });
+
+describe('a Brick\'s "Memory updated" line (universe-ux #135)', () => {
+    it("is not told about, unlike the answer above it", () => {
+        const { room, notifyNewMessage } = roomHolding();
+        const BOT = "@bot_0b7c1d2e-1111-4222-8333-944455556666:domain";
+        const line = (id: string, content: Record<string, unknown>) =>
+            ({ getSender: () => BOT, getContent: () => content } as unknown as MatrixEvent);
+        const show = (id: string, content: Record<string, unknown>) =>
+            room["showLiveMessage"]({ id } as unknown as MatrixChatMessage, true, true, line(id, content));
+
+        show("$answer", { msgtype: "m.text", body: "Done." });
+        show("$saved", {
+            msgtype: "m.notice",
+            body: "Memory updated",
+            "universe.memory_updated": { id: "c1", text: "Keep answers short." },
+        });
+
+        expect(notifyNewMessage).toHaveBeenCalledTimes(1);
+    });
+});

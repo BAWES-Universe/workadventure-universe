@@ -26,12 +26,12 @@ const fact = { id: "f1", text: "Lina likes short answers.", offerId: "o1" };
 const refusal = (status: number) => Object.assign(new Error("no"), { status });
 
 describe("what a Brick's message says it kept", () => {
-    const content = { msgtype: "m.text", "universe.memory_updated": { id: "c1", text: " Keep answers  short. " } };
+    const content = { msgtype: "m.notice", "universe.memory_updated": { id: "c1", text: " Keep answers  short. " } };
 
     it("is read from a bot's message only", () => {
         expect(readMemoryUpdated(BOT, content)).toEqual({ id: "c1", text: "Keep answers short." });
         expect(readMemoryUpdated("@lina:chat.test", content)).toBeUndefined();
-        expect(readMemoryUpdated(BOT, { ...content, msgtype: "m.notice" })).toBeUndefined();
+        expect(readMemoryUpdated(BOT, { ...content, msgtype: "m.text" })).toBeUndefined();
         expect(
             readMemoryUpdated(BOT, { ...content, "universe.memory_updated": { id: "a b", text: "x" } })
         ).toBeUndefined();

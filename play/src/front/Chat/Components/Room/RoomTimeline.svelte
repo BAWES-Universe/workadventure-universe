@@ -704,7 +704,8 @@
         else if (shownHello?.key !== hello.key) shownHello = { key: hello.key, message: hello.make() };
     }
     const noneDeleted = readable(false);
-    $: newestMessage = $messages.length > 0 ? $messages[$messages.length - 1] : undefined;
+    // A Brick's "Memory updated" line is not a message of its own: a card stays with the answer above it (universe-ux #135)
+    $: newestMessage = [...$messages].reverse().find((message) => !message.memoryUpdated);
     // A deleted message drives no card: its ideas or suggestion went with it
     $: newestDeletedStore = newestMessage?.isDeleted ?? noneDeleted;
     $: newestLive = newestMessage && !$newestDeletedStore ? newestMessage : undefined;

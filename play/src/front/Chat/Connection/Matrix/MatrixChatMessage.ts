@@ -243,7 +243,7 @@ export class MatrixChatMessage implements ChatMessage {
     brickOffer: BrickOffer | undefined;
     /** A Brick's offer to connect an App (#2001): "Connect your calendar?". */
     appOffer: AppOffer | undefined;
-    /** "Let all your Bricks know?" (universe-ux #135). */
+    /** A Brick's "Memory updated" line (universe-ux #135). */
     memoryUpdated: MemoryUpdated | undefined;
     /** The job Orbit would not carry on (finding 6): the card under the answer offers starting it afresh. */
     newJobOffer: { title: string; ask?: true; running?: string } | undefined;

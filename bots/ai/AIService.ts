@@ -5639,7 +5639,7 @@ ${toolsOffClosing()}`;
         const memory = where.botId && where.playerId !== undefined ? this.conversationMemory?.getMemory(where.botId, where.playerId) : undefined;
         if (!memory?.ownWords || !this.ownBricks.has(where.botId!)) return { error: "That can't be done in this chat right now." };
         const at = memory.ownWords.at;
-        const earlier = memory.conversationHistory.filter((line) => line.sender === 'person' && line.timestamp < at).map((line) => line.message);
+        const earlier = memory.conversationHistory.filter((line) => line.sender === 'person' && line.timestamp < at).map((line) => ({ text: line.message, at: line.timestamp }));
         return runRememberHow(args, { words: memory.ownWords, earlier: earlier.slice(-30), corrections: memory.corrections, notes: (memory.pendingBricks ??= []) });
     }
 

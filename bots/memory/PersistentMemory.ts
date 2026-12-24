@@ -1472,6 +1472,8 @@ export class PersistentMemory extends ConversationMemory {
             },
             pendingMedia: memory.pendingMedia ? memory.pendingMedia.map(item => ({ ...item })) : [],
             // The turn being answered belongs to the chat it is in, never to a copy in another one
+            ownWords: undefined,
+            corrections: undefined,
             pendingArtifacts: undefined,
             pendingBricks: undefined,
             pendingNewJob: undefined,

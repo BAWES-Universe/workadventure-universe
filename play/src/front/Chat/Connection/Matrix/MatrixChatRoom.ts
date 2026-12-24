@@ -52,6 +52,7 @@ import {
     COMPUTER_NEW_JOB_KEY,
     STARTER_KEY,
     type BrickOffer,
+    readMemoryUpdated,
 } from "../../Bricks/Brick";
 import { selectedRoomStore } from "../../Stores/SelectRoomStore";
 import { gameManager } from "../../../Phaser/Game/GameManager";
@@ -762,7 +763,13 @@ export class MatrixChatRoom
             // A bot's steps line ("Using Generate music…") is not a message to be told about, nor one to open the chat
             // on: its answer follows (#1646). (Only a notice can be one: a gallery of files never is.)
             const content = event?.getContent();
-            if (!content || (!readBotSteps(senderID, content) && !readNoteTranscript(senderID, content))) {
+            // Nor is a Brick's quiet "Memory updated" line under its answer (universe-ux #135).
+            if (
+                !content ||
+                (!readBotSteps(senderID, content) &&
+                    !readNoteTranscript(senderID, content) &&
+                    !readMemoryUpdated(senderID, content))
+            ) {
                 this.notifyNewMessage(message);
                 message.notified = true;
                 if (!isAChatRoomIsVisible() && get(selectedRoomStore)?.id !== "proximity") {

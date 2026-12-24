@@ -1679,7 +1679,7 @@ export class AdminApiService {
     }
 
     /** Keeps one with the answer. Null when Orbit would not keep it: switched off, refused or not their Brick. */
-    async saveCorrection(viaBotId: string, userId: string, correction: { text: string; saidAt: number; replaces?: string }): Promise<{ id: string; text: string } | null> {
+    async saveCorrection(viaBotId: string, userId: string, correction: { text: string; saidAt: number; alsoSaidAt?: number[]; replaces?: string }): Promise<{ id: string; text: string } | null> {
         const response = await this.brickCall<{ item?: unknown }>('post', `api/bots/${encodeURIComponent(viaBotId)}/corrections`, { userId, ...correction }).catch((error: unknown) => {
             if (axios.isAxiosError(error) && [404, 409, 422].includes(error.response?.status ?? 0)) return null;
             throw error;

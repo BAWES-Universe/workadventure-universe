@@ -9,13 +9,14 @@
     import { correctionList } from "./BrickCorrections";
     import CorrectionField from "./CorrectionField.svelte";
     import { keepFocusInside } from "./keepFocusInside";
-    import { loadSharedFacts, saveSharedFact, sharedFacts } from "./SharedFacts";
+    import { editSharedFact, forgetSharedFact, loadSharedFacts, saveSharedFact, sharedFacts } from "./SharedFacts";
     import { IconX } from "@wa-icons";
     import "./BrickGroups.css";
 
     /**
      * What a tap on "Memory updated" opens (universe-ux #135): the words that were saved, "Use for all my Bricks", Edit and Undo.
-     * Only the person's own tap here gives it to their other Bricks.
+     * Only the person's own tap here gives it to their other Bricks, and Undo takes that copy back too. After an edit the
+     * copy still holds the old words until they tap again.
      */
     export let isOpen: boolean;
     export let botId: string;
@@ -26,7 +27,18 @@
     let busy = false;
 
     $: words = $list.items.find((one) => one.id === saved.id)?.text ?? saved.text;
-    $: forAll = $sharedFacts.facts.some((fact) => fact.offerId === saved.id || fact.text === words);
+    /** The one saved for all their Bricks from this, when there is one. */
+    $: copy = $sharedFacts.facts.find((fact) => fact.offerId === saved.id);
+    $: forAll = $sharedFacts.facts.some((fact) => compared(fact.text) === compared(words));
+
+    /** The same words, as Orbit tells them apart: spaces, case and a last full stop do not make a new one. */
+    const compared = (text: string) =>
+        text
+            .normalize("NFC")
+            .replace(/\s+/g, " ")
+            .trim()
+            .toLowerCase()
+            .replace(/[.!؟?]+$/u, "");
 
     onMount(() => {
         list.load().catch((error) => console.error(error));
@@ -36,7 +48,8 @@
     function useForAll() {
         if (busy) return;
         busy = true;
-        saveSharedFact(words, saved.id)
+        // Changed since it was shared: the copy takes the new words, rather than a second one beside it
+        (copy ? editSharedFact(copy.id, words) : saveSharedFact(words, saved.id))
             .then((refused) => {
                 if (!refused) return;
                 const shared = $LL.chat.brick.shared;
@@ -52,10 +65,19 @@
             .finally(() => (busy = false));
     }
 
+    /** The shared copy goes first: while this one is still here, a failure leaves the sheet open to try again. */
+    async function takeBack(): Promise<boolean> {
+        await loadSharedFacts();
+        if ($sharedFacts.state === "failed") return false;
+        const shared = $sharedFacts.facts.find((fact) => fact.offerId === saved.id);
+        if (shared && !(await forgetSharedFact(shared.id))) return false;
+        return list.forget(saved.id);
+    }
+
     function undo() {
         if (busy) return;
         busy = true;
-        list.forget(saved.id)
+        takeBack()
             .then((gone) => {
                 if (gone) closeModal();
                 else warningMessageStore.addWarningMessage($LL.chat.brick.corrections.failed());

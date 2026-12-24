@@ -13,6 +13,10 @@ const game = vi.hoisted(() => ({
     editCorrection: vi.fn<(botId: string, id: string, text: string) => Promise<unknown>>(),
     forgetCorrection: vi.fn<(botId: string, id: string) => Promise<unknown>>(),
     setLearnCorrections: vi.fn<(botId: string, learn: boolean) => Promise<unknown>>(),
+    getSharedFacts: vi.fn<() => Promise<unknown>>(),
+    saveSharedFact: vi.fn<(text: string, offerId: string) => Promise<unknown>>(),
+    editSharedFact: vi.fn<(id: string, text: string) => Promise<unknown>>(),
+    forgetSharedFact: vi.fn<(id: string) => Promise<unknown>>(),
     getBrickFiles: vi.fn<(brickId: string) => Promise<unknown>>(),
     getBrickFilesPage:
         vi.fn<
@@ -39,6 +43,10 @@ vi.mock("../../../external-modules/bots/services/BotApiService", () => ({
         editCorrection: game.editCorrection,
         forgetCorrection: game.forgetCorrection,
         setLearnCorrections: game.setLearnCorrections,
+        getSharedFacts: game.getSharedFacts,
+        saveSharedFact: game.saveSharedFact,
+        editSharedFact: game.editSharedFact,
+        forgetSharedFact: game.forgetSharedFact,
         onIdentityChange: () => () => undefined,
         getBrickFiles: game.getBrickFiles,
         getBrickFilesPage: game.getBrickFilesPage,
@@ -69,8 +77,10 @@ vi.mock("../../../Artifacts/openYourArtifacts", () => ({ openYourArtifacts: game
 import { loadLocale } from "../../../../i18n/i18n-util.sync";
 import { setLocale } from "../../../../i18n/i18n-svelte";
 import { forgetCorrectionLists } from "../BrickCorrections";
+import { forgetSharedFacts } from "../SharedFacts";
 import BrickFilesGroup from "../BrickFilesGroup.svelte";
 import BrickMemoryGroup from "../BrickMemoryGroup.svelte";
+import BrickSavedSheet from "../BrickSavedSheet.svelte";
 import MemorySheet from "../MemorySheet.svelte";
 
 const BOT = "0b7c1d2e-1111-4222-8333-944455556666";
@@ -777,6 +787,61 @@ describe("Memory and Files on a Brick's page (#2003)", () => {
             part = new MemorySheet({ target, props: { isOpen: true, botId: BOT, name: "Brick", own: true } });
             await settle();
             expect(all("correctionRow")).toHaveLength(1);
+        });
+    });
+
+    describe('the sheet under "Memory updated"', () => {
+        const saved = { id: "c1", text: "Keep answers short." };
+        const copy = { id: "f1", text: "Keep answers short.", offerId: "c1" };
+
+        beforeEach(() => {
+            forgetSharedFacts();
+            game.getCorrections.mockResolvedValue({ learn: true, items: [{ ...saved, saidAt: null }] });
+            game.forgetCorrection.mockResolvedValue({ forgotten: true });
+            game.getSharedFacts.mockResolvedValue({ facts: [copy] });
+            game.forgetSharedFact.mockResolvedValue({ forgotten: true });
+        });
+
+        async function openSheet() {
+            part = new BrickSavedSheet({ target, props: { isOpen: true, botId: BOT, saved } });
+            await settle();
+        }
+
+        it("takes back the copy for all Bricks too on Undo", async () => {
+            await openSheet();
+            expect(byId("brickSavedForAll")?.textContent).toContain("All your Bricks know this");
+            byId("brickSavedUndo")?.click();
+            await settle();
+            await settle();
+            expect(game.forgetSharedFact).toHaveBeenCalledWith("f1");
+            expect(game.forgetCorrection).toHaveBeenCalledWith(BOT, "c1");
+            expect(game.closeModal).toHaveBeenCalled();
+        });
+
+        it("says so and stays open when the copy cannot be taken back, with nothing undone by half", async () => {
+            game.forgetSharedFact.mockRejectedValue(Object.assign(new Error("down"), { status: 500 }));
+            await openSheet();
+            byId("brickSavedUndo")?.click();
+            await settle();
+            await settle();
+            expect(game.forgetCorrection).not.toHaveBeenCalled();
+            expect(game.closeModal).not.toHaveBeenCalled();
+            expect(game.warn).toHaveBeenCalled();
+        });
+
+        it("offers the new words to all Bricks after an edit, changing the copy rather than adding one", async () => {
+            game.getCorrections.mockResolvedValue({
+                learn: true,
+                items: [{ id: "c1", text: "Keep answers very short.", saidAt: null }],
+            });
+            game.editSharedFact.mockResolvedValue({ fact: { ...copy, text: "Keep answers very short." } });
+            await openSheet();
+            expect(byId("brickSavedForAll")?.textContent).not.toContain("All your Bricks know this");
+            byId("brickSavedForAll")?.click();
+            await settle();
+            expect(game.editSharedFact).toHaveBeenCalledWith("f1", "Keep answers very short.");
+            expect(game.saveSharedFact).not.toHaveBeenCalled();
+            expect(byId("brickSavedForAll")?.textContent).toContain("All your Bricks know this");
         });
     });
 });

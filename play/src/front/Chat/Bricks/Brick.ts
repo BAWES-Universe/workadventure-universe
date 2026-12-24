@@ -444,7 +444,7 @@ export function readMemoryUpdated(
     content: Record<string, unknown>
 ): MemoryUpdated | undefined {
     const saved = content[MEMORY_UPDATED_KEY];
-    if (botIdFromChatId(sender) === undefined || content.msgtype !== "m.text") return undefined;
+    if (botIdFromChatId(sender) === undefined || content.msgtype !== "m.notice") return undefined;
     if (!saved || typeof saved !== "object") return undefined;
     const { id, text: kept } = saved as Record<string, unknown>;
     const said = text(kept, CORRECTION_MAX);
