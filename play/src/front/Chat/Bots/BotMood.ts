@@ -182,6 +182,15 @@ export function clearBotWork(id: string): void {
     });
 }
 
+/** The OK a card waited for is answered: the waiting look ends. */
+function clearBotWaiting(id: string): void {
+    change(id, (feeling) => {
+        if (!feeling.waiting) return feeling;
+        const next = { ...feeling, waiting: false };
+        return worthKeeping(next) ? next : undefined;
+    });
+}
+
 /**
  * The bot's reply ended with its answer (or a wave, which has no words): its mood shows, and the tile plays what fits
  * the reply, once. An answer that comes before its steps line ends waits for that, so a celebration is only played
@@ -192,6 +201,8 @@ export function finishBotReply(id: string, mood: string | undefined, nowMs = Dat
     const reply = liveReply(id, nowMs);
     const face = moodNameOf(mood);
     if (!reply) {
+        // A plain answer with no steps line of its own: the card that waited for an OK was answered, so the waiting look ends
+        clearBotWaiting(id);
         playCue(
             id,
             cueForReply(

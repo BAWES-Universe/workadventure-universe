@@ -187,6 +187,23 @@ describe("what a Brick's tile plays for a reply (Living Bricks)", () => {
         expect(get(botFeeling("bot-k"))?.work).toBe("search");
     });
 
+    it("ends the waiting look when a plain answer comes after the OK, whichever came first on the waiting reply", () => {
+        // The answer asking for the OK came first, the steps line ended waiting just after
+        noteBotSteps("bot-ok", "steps-1", line("working", "waiting"));
+        finishBotReply("bot-ok", undefined);
+        noteBotSteps("bot-ok", "steps-1", line("done", "waiting"));
+        expect(get(botFeeling("bot-ok"))?.waiting).toBe(true);
+        // The person answered the card; the bot's next reply is a plain answer with no steps line
+        finishBotReply("bot-ok", "🙂");
+        expect(get(botFeeling("bot-ok"))?.waiting).toBeFalsy();
+    });
+
+    it("keeps the waiting look when the answer that asks for the OK comes after its steps line ended", () => {
+        noteBotSteps("bot-ask", "steps-1", line("done", "waiting"));
+        finishBotReply("bot-ask", undefined);
+        expect(get(botFeeling("bot-ask"))?.waiting).toBe(true);
+    });
+
     it("does not let one reply's steps colour the next reply, which has none", () => {
         noteBotSteps("bot-m", "steps-1", line("done", "done"));
         finishBotReply("bot-m", "😄");
