@@ -71,10 +71,14 @@
         overflow-wrap: anywhere;
         font-size: 0.875rem;
     }
+    /* One button to a line, the full width of the card (the approved drawing) */
     .actions {
         display: flex;
-        flex-wrap: wrap;
+        flex-direction: column;
         gap: 0.5rem;
+    }
+    .recovery > button {
+        width: 100%;
     }
     p {
         margin: 0.5rem 0;

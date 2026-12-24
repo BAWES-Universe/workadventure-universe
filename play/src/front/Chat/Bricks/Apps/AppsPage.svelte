@@ -121,6 +121,9 @@
     let ownFirst = false;
     $: if ($appsOwnStart) {
         ownFirst = true;
+        // The page may still be open beside the chat from before: a word left in Search, or a universe's page on top, would hide the row
+        query = "";
+        openUniverseId = undefined;
         openKey = undefined;
         openAppId = undefined;
         missing = false;

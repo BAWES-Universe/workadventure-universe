@@ -536,8 +536,8 @@ describe('what waits for usage is said once', () => {
         const one = heldNotice({ type: 'held', product: 'instant', resumesAt: '2026-12-31T21:00:00Z' });
         expect(heldNoticeOf(one)).toEqual(one);
         expect(heldText(one)).toBe('Your free web searches for December are used up. They come back on 1 January. Still working: chat with me, and any search App you connected yourself.');
-        expect(heldText({ ...one, product: 'apps' })).toBe('Your App allowance for December is used up. It comes back on 1 January. Still working: Apps you connected yourself, and chat with me.');
-        expect(heldText({ ...one, product: 'apps', shared: true })).toBe('The App allowance everyone shares is used up for December. It comes back on 1 January. Still working: Apps you connected yourself, and chat with me.');
+        expect(heldText({ ...one, product: 'apps' })).toBe('Your App allowance for December is used up. It comes back on 1 January.\n\nStill working: Apps you connected yourself, and chat with me.');
+        expect(heldText({ ...one, product: 'apps', shared: true })).toBe('The App allowance everyone shares is used up for December. It comes back on 1 January.\n\nStill working: Apps you connected yourself, and chat with me.');
         expect(heldNoticeOf({ ...one, type: 'held', product: 'apps', shared: true })).toMatchObject({ shared: true });
         expect(heldText({ ...one, timeZone: 'America/Los_Angeles' })).toContain('31 December');
         expect(heldNoticeOf({ ...one, product: 'unknown' })).toBeNull();

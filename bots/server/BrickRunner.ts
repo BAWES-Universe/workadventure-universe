@@ -360,10 +360,10 @@ export function heldText(notice: HeldNotice): string {
     }
     const { month, date } = monthlyReset(notice);
     if (product === 'apps' && notice.shared) {
-        return `The App allowance everyone shares is used up for ${month}. It comes back on ${date}. Still working: Apps you connected yourself, and chat with me.`;
+        return `The App allowance everyone shares is used up for ${month}. It comes back on ${date}.\n\nStill working: Apps you connected yourself, and chat with me.`;
     }
     return product === 'apps'
-        ? `Your App allowance for ${month} is used up. It comes back on ${date}. Still working: Apps you connected yourself, and chat with me.`
+        ? `Your App allowance for ${month} is used up. It comes back on ${date}.\n\nStill working: Apps you connected yourself, and chat with me.`
         : `Your free web searches for ${month} are used up. They come back on ${date}. Still working: chat with me, and any search App you connected yourself.`;
 }
 

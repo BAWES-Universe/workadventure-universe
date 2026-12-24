@@ -482,6 +482,16 @@ describe("the Apps pages (#2001)", () => {
             expect(byId("addAppSheet")).not.toBeNull();
         });
 
+        it("clears a search left on an open Apps page, so the notice still leads to Add a custom App", async () => {
+            page = new AppsPage({ target, props: { onBack: () => {} } });
+            await settle();
+            await searchFor("calendar");
+            appsOwnStart.set(true);
+            await settle();
+            expect(byId("appsOwnFirst")).not.toBeNull();
+            expect(document.querySelector<HTMLInputElement>('[data-testid="appsSearchInput"]')?.value).toBe("");
+        });
+
         it("says so when no Brick uses an app yet, and when its sign-in ended", async () => {
             game.getMyApps.mockResolvedValue({
                 apps: [tavily({ bricks: [] }), gmail && { ...gmail, reconnectRequired: true }],
