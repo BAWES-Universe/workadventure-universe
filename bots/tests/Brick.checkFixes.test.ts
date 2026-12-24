@@ -167,12 +167,50 @@ describe('what the second read found', () => {
     const reached = (raised: unknown[], evidence = 'Receipt') => ({ result: 'reached', message: 'Done.', evidence, raised, complete: true });
     const receipt = (status: string, date: string, id = 'inv_00042') => ({ id, status, date });
     const closed = expect.objectContaining({ result: expect.objectContaining({ kind: 'reached' }) });
-    const told = (state: string) => ({ lastCompleteAt: null, told: [{ source: 'app', ref: 'inv_00042', state, toldState: state, toldAt: '2026-12-20T00:00:00.000Z', settlement: 'open' as const, remindAt: null }] });
+    const told = (state: string) => ({ lastCompleteAt: null, told: [{ source: thing('inv_00042').source, ref: 'inv_00042', state, toldState: state, toldAt: '2026-12-20T00:00:00.000Z', settlement: 'open' as const, remindAt: null }] });
 
     it.each([['due', 'due', 'bill'], ['paid', 'settled', 'paid']])('does not tell again a thing told as %s when the receipt says %s and the model %s', async (was, receipts, said_) => {
         const page = { receipts: [receipt(receipts, '2026-12-20')] };
-        const { outcome } = await ends(page, [{ result: 'nothing_new', held: [thing('inv_00042', said_)], complete: true }, { result: 'nothing_new', held: [thing('inv_00042', said_)], complete: true }], { kind: 'watch', checkpoint: told(was) });
-        expect(outcome).toMatchObject({ kind: 'result', result: { kind: 'nothing_new' } });
+        const still = { result: 'nothing_new', held: [thing('inv_00042', said_)], complete: true };
+        const { outcome } = await ends(page, [still], { kind: 'watch', checkpoint: told(was) });
+        expect(outcome).toMatchObject({ kind: 'result', result: { kind: 'nothing_new', records: { held: [thing('inv_00042', was)] } } });
+    });
+
+    it('holds a thing under the word on record when the receipt now says the same in another word', async () => {
+        const page = { receipts: [receipt('settled', '2026-12-20')] };
+        const still = { result: 'nothing_new', held: [thing('inv_00042', 'paid')], complete: true };
+        const { outcome } = await ends(page, [still], { kind: 'watch', checkpoint: told('paid') });
+        if (outcome.kind !== 'result') throw new Error('no result');
+        expect('records' in outcome.result && outcome.result.records?.held).toEqual([thing('inv_00042', 'paid')]);
+    });
+
+    it('does not close when the only thing it could point to is dropped after its receipt was shown', async () => {
+        const page = { receipts: [receipt('paid', '2026-12-20'), receipt('reversed', '2026-12-22')] };
+        const { outcome } = await ends(page, [reached([], 'Receipt inv_00042'), reached([], 'Receipt')], goal);
+        expect(outcome).toEqual({ kind: 'result', result: { kind: 'cannot', reason: INCOMPLETE } });
+    });
+
+    it.each([['paid', 'cannot'], ['reversed', 'reached']])('judges a listed id the records never take by its receipt too (listed as %s)', async (state, kind) => {
+        const id = 'in_1NabcD2eZvKYlo2C';
+        const page = { receipts: [receipt('paid', '2026-12-20', id), receipt('reversed', '2026-12-22', id)] };
+        const finish = reached([thing(id, state)]);
+        const { outcome } = await ends(page, [finish, finish], goal);
+        expect(outcome).toMatchObject({ result: { kind } });
+    });
+
+    it('does not take a finish the model was never shown the receipt for, on the last round', async () => {
+        const runner = new ModelTaskRunner({
+            ai: {
+                runBrickTask: vi.fn(async (opts: any) => {
+                    await opts.runTool(READ_PAGE_TOOL, { url: 'https://billing.example/a' });
+                    await opts.runTool(FINISH_CHECK_TOOL, reached([], 'Charge ch_3NabcD2eZvKYlo2C'), true);
+                    return { ended: 'final' };
+                }),
+            } as never,
+            brick: async () => brick,
+            readPage: async () => ({ receipts: [receipt('reversed', '2026-12-22', 'ch_3NabcD2eZvKYlo2C')] }),
+        });
+        expect(await runner.run(run(goal), async () => true)).toEqual({ kind: 'result', result: { kind: 'cannot', reason: INCOMPLETE } });
     });
 
     it('closes over an id the records never take, once the model was shown its receipt', async () => {
@@ -236,6 +274,12 @@ describe('a long message', () => {
         const message = words(1200 - footer.length - 1);
         const result = said((await ends(page, [tell(message, [fresh])], briefing)).outcome);
         expect(result.message).toBe(`${message}\n${footer}`);
+    });
+
+    it('records no complete look when a briefing stays too long, whatever lines go out', async () => {
+        const long = tell(`${words(1300)} The office is closed tomorrow.`, [fresh]);
+        const result = said((await ends(page, [long, long], briefing)).outcome);
+        expect(result.records?.complete).toBe(false);
     });
 
     it('records no complete look when the words were cut and nothing was listed', async () => {

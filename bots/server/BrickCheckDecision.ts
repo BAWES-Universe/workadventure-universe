@@ -1,5 +1,5 @@
 /** The checks' final decision is local. Model text alone cannot establish a read, identify a sender or settle an item. */
-import { sameState, isRepeat, keyOf, MAX_RAISED, refOf, type CheckRecords, type RaisedRef } from './BrickCheckRecords';
+import { toldWord, sameState, keyOf, MAX_RAISED, refOf, type CheckRecords, type RaisedRef } from './BrickCheckRecords';
 import type { CheckReads } from './BrickCheckReads';
 import type { DueRun } from './BrickRunner';
 import type { TaskResult } from './BrickTaskRun';
@@ -107,8 +107,9 @@ export function decideCheck(run: DueRun, result: TaskResult, reads: CheckReads, 
             labels.set(key, { name: 'Payment', detail: changeLine(actual) });
             edit = true;
         }
-        if (isRepeat(checkpoint, actual)) {
-            held.set(key, actual);
+        const onRecord = toldWord(checkpoint, actual);
+        if (onRecord !== null) {
+            held.set(key, { ...actual, state: onRecord });
             if (named.includes(original)) edit = true;
         } else if (named.includes(original) || !sameState(actual.state, original.state) || checkpoint?.told.some((old) => keyOf(old) === key && old.toldState && !sameState(old.state, actual.state))) {
             if (!named.includes(original)) edit = true;
@@ -148,9 +149,9 @@ export function decideCheck(run: DueRun, result: TaskResult, reads: CheckReads, 
         const under = lines.join('\n');
         return under ? hideSecrets(`${words.slice(0, MESSAGE_MAX - under.length - 1)}\n${under}`).slice(0, MESSAGE_MAX) : words;
     };
+    // What was cut off may have carried news: it is no complete look, whatever was listed
+    if (cut) records.complete = false;
     if (result.kind === 'ask' || result.kind === 'reached') {
-        // What was cut off may have carried news: it is no complete look, whatever was listed
-        if (cut) records.complete = false;
         if (!cut || !raised.length) return { ...result, ...facts, ...extras };
         // Nothing is recorded as told, so a later check can say it again. A goal that reached its outcome has none: it says the things now
         return { ...result, message: result.kind === 'reached' ? withLines(result.message) : result.message, records: { ...records, raised: [], complete: false } };
@@ -207,7 +208,6 @@ export function decideCheck(run: DueRun, result: TaskResult, reads: CheckReads, 
     while (rebuild && fit > 0 && message.length > MESSAGE_MAX) message = compose(--fit);
     // A watch ends once it has spoken: what its cut words lost is written under them now
     if (untold && run.kind === 'watch') message = withLines(message);
-    if (untold) records.complete = false;
     const carried = untold ? [] : rebuild ? raised.slice(0, fit) : raised;
     if (carried.length < raised.length) {
         records.raised = carried;

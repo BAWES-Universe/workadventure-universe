@@ -185,17 +185,27 @@ export const meaning = (state?: string | null): string | undefined => (state && 
 /** The same state, whichever of its words each side used. */
 export const sameState = (a?: string | null, b?: string | null): boolean => a === b || (!!meaning(a) && meaning(a) === meaning(b));
 
-/** Whether the person was already told this very thing in this very state. */
-export function isRepeat(checkpoint: Checkpoint | null, one: RaisedRef): boolean {
-    if (!checkpoint) return false;
+/**
+ * The word on record for this very thing in this very state, when the person was already told of it; null when they were not. The word
+ * on record is the one to hold it under: Orbit takes another word for a change.
+ */
+export function toldWord(checkpoint: Checkpoint | null, one: RaisedRef): string | null {
+    if (!checkpoint) return null;
     const record = checkpoint.told.find((kept) => keyOf(kept) === keyOf(one));
     if (!record && one.state && checkpoint.repeats?.length) {
-        const digest = createHash('sha256').update(JSON.stringify([one.source, one.ref, one.state])).digest('hex');
-        return checkpoint.repeats.includes(digest);
+        const words = [one.state, ...Object.keys(SAME_STATE).filter((word) => sameState(word, one.state))];
+        return words.find((word) => checkpoint.repeats!.includes(createHash('sha256').update(JSON.stringify([one.source, one.ref, word])).digest('hex'))) ?? null;
     }
-    if (!record || !record.toldAt || !one.state) return false;
+    if (!record || !record.toldAt || !one.state) return null;
     // A reversal after an intervening observation is a change, even if the old and new words match.
-    return sameState(record.state, one.state) && (sameState(record.toldState, one.state) || record.settlement === 'done' || record.settlement === 'got_it' || record.settlement === 'remind');
+    return sameState(record.state, one.state) && (sameState(record.toldState, one.state) || record.settlement === 'done' || record.settlement === 'got_it' || record.settlement === 'remind')
+        ? record.state
+        : null;
+}
+
+/** Whether the person was already told this very thing in this very state. */
+export function isRepeat(checkpoint: Checkpoint | null, one: RaisedRef): boolean {
+    return toldWord(checkpoint, one) !== null;
 }
 
 /** Whether a message that carries these things says nothing new: there are some, and each is a repeat. */

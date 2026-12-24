@@ -116,23 +116,26 @@ export class CheckReads {
     }
 
     /**
-     * What the receipts read hold against closing a goal. For a thing listed: a later receipt that means something else than the
-     * state given, or, with no state the receipts know, one that is not paid. For an id listed under an App that does not hold it, or only
-     * named in the words: a latest receipt that is not paid. `state` is null when two receipts of one time disagree, so none can be called
-     * the later. `listed`: the model listed it, not only wrote it.
+     * What the receipts read hold against closing a goal. For a thing listed: a later receipt that means something else than the state
+     * given, or, with no state the receipts know, one that is not paid. That goes too for one listed under an App that does not hold it, and
+     * for one whose id the records never take (`unrecorded`, judged by the latest receipt any App has for it). For an id only named in the
+     * words: a latest receipt that is not paid. `state` is null when two receipts of one time disagree, so none can be called the later.
+     * `listed`: the model listed it, not only wrote it.
      */
-    against(cited: RaisedRef[], words: string): { ref: string; state: string | null; listed: boolean }[] {
+    against(cited: RaisedRef[], words: string, unrecorded: { ref: string; state?: string }[] = []): { ref: string; state: string | null; listed: boolean }[] {
         const out: { ref: string; state: string | null; listed: boolean }[] = [];
+        const judge = (ref: string, latest: Payment, given: string | undefined, listed: boolean) => {
+            const said = meaning(given);
+            if (latest.tie) out.push({ ref, state: null, listed });
+            else if (said ? said !== meaning(latest.state) : meaning(latest.state) !== 'paid') out.push({ ref, state: latest.state, listed });
+        };
         const placed = this.verify(cited);
         for (const { original, actual } of placed) {
             const latest = this.latest(actual.ref, actual.source, this.reads.filter((read) => read.ids.has(actual.ref)));
-            if (!latest) continue;
-            const said = meaning(original.state);
-            if (latest.tie) out.push({ ref: actual.ref, state: null, listed: true });
-            else if (said ? said !== meaning(latest.state) : meaning(latest.state) !== 'paid') out.push({ ref: actual.ref, state: latest.state, listed: true });
+            if (latest) judge(actual.ref, latest, original.state, true);
         }
         const known = new Set(placed.map((one) => one.original.ref));
-        const listed = new Set(cited.map((one) => one.ref));
+        const listed = new Map([...unrecorded, ...cited].map((one) => [one.ref, one.state]));
         for (const ref of new Set(this.reads.flatMap((read) => [...read.payments.keys()]))) {
             if (ref.length < 4 || known.has(ref)) continue;
             // A word with no digit in it ("production") is an ordinary word far more often than a reference
@@ -141,7 +144,7 @@ export class CheckReads {
                 const payment = read.payments.get(ref);
                 return payment ? later(found, payment) : found;
             }, undefined);
-            if (latest && (latest.tie || meaning(latest.state) !== 'paid')) out.push({ ref, state: latest.tie ? null : latest.state, listed: listed.has(ref) });
+            if (latest) judge(ref, latest, listed.get(ref), listed.has(ref));
         }
         return out;
     }

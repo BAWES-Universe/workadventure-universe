@@ -87,7 +87,12 @@ export class ModelTaskRunner implements BrickTaskModel {
                 }
                 if (read.result.kind === 'reached' && !apps?.waiting()) {
                     const cited = [...(read.result.records?.raised ?? []), ...(read.result.records?.held ?? [])];
-                    const stands = reads.against(cited, `${String(args.message ?? '')}\n${String(args.evidence ?? '')}`);
+                    // Listed, but under an id the records never take: still a thing the model says it rests on
+                    const unrecorded = [args.raised, args.held].flatMap((rows) => (Array.isArray(rows) ? rows : [])).flatMap((row: unknown) => {
+                        const { ref, state } = (row ?? {}) as { ref?: unknown; state?: unknown };
+                        return typeof ref === 'string' && !refOf(row) ? [{ ref: ref.trim(), ...(typeof state === 'string' ? { state: state.trim() } : {}) }] : [];
+                    });
+                    const stands = reads.against(cited, `${String(args.message ?? '')}\n${String(args.evidence ?? '')}`, unrecorded);
                     const fresh = stands.filter((one) => !disputes.has(one.ref));
                     for (const one of fresh) disputes.set(one.ref, one.listed);
                     if (!last && fresh.length) {
@@ -99,11 +104,14 @@ export class ModelTaskRunner implements BrickTaskModel {
                         return JSON.stringify({ error: 'A reference you listed is not in anything you read. Look again, or leave it out.' });
                     }
                     // Each thing it was shown is listed now, with the state the receipts give it
-                    const listed = new Set(reads.verify(cited).map((one) => one.original.ref));
-                    disputed = [...disputes].some(([ref, wasListed]) => {
-                        // A thing that cannot be listed (its id is one the records never take) was shown to the model, which is all that can be asked
-                        if (!refOf({ source: 'app', ref })) return false;
-                        return (wasListed && !listed.has(ref)) || stands.some((one) => one.ref === ref && one.state !== null);
+                    const listed = new Set([...reads.verify(cited).map((one) => one.original.ref), ...unrecorded.map((one) => one.ref)]);
+                    // One the model was never shown, there being no round left to show it in, stands
+                    disputed = (last && fresh.length > 0) || [...disputes].some(([ref, wasListed]) => {
+                        // A thing that cannot be listed (its id is one the records never take), only written, was shown to the model: all that can be asked
+                        const listable = !!refOf({ source: 'app', ref });
+                        // Leaving out what it rested on does not answer a later receipt: what it listed, or the only thing it could point to
+                        if (!listed.has(ref) && (wasListed || (listable && listed.size === 0))) return true;
+                        return stands.some((one) => one.ref === ref && one.state !== null && (listable || one.listed));
                     });
                 }
                 finish = args;
