@@ -427,28 +427,28 @@ export function readBrickOffer(
     return read.topic && read.ask && read.name ? read : undefined;
 }
 
-/** "Let all your Bricks know?" (universe-ux #135), on its own message after an answer. Only the person's tap saves it. */
-export const FACT_OFFER_KEY = "universe.fact_offer";
+/** A Brick kept how its owner likes something done, with its answer (universe-ux #135): the quiet line under it. */
+export const MEMORY_UPDATED_KEY = "universe.memory_updated";
 
-/** The fact a Brick asks about, and the card's own id: Orbit keeps the person's answer under it. */
-export interface FactOffer {
+/** What it kept, and its own id. */
+export interface MemoryUpdated {
     id: string;
-    fact: string;
+    text: string;
 }
 
-const FACT_MAX = 200;
+const CORRECTION_MAX = 200;
 
-/** The question a bot's message carries; undefined for anyone else's message or one that lacks a part. */
-export function readFactOffer(
+/** What a bot's message says it kept; undefined for anyone else's message or one that lacks a part. */
+export function readMemoryUpdated(
     sender: string | null | undefined,
     content: Record<string, unknown>
-): FactOffer | undefined {
-    const offer = content[FACT_OFFER_KEY];
+): MemoryUpdated | undefined {
+    const saved = content[MEMORY_UPDATED_KEY];
     if (botIdFromChatId(sender) === undefined || content.msgtype !== "m.text") return undefined;
-    if (!offer || typeof offer !== "object") return undefined;
-    const { id, fact } = offer as Record<string, unknown>;
-    const said = text(fact, FACT_MAX);
-    return typeof id === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(id) && said ? { id, fact: said } : undefined;
+    if (!saved || typeof saved !== "object") return undefined;
+    const { id, text: kept } = saved as Record<string, unknown>;
+    const said = text(kept, CORRECTION_MAX);
+    return typeof id === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(id) && said ? { id, text: said } : undefined;
 }
 
 /**

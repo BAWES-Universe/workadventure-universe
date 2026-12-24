@@ -9,6 +9,10 @@ const bricks = vi.hoisted(() => ({
 const game = vi.hoisted(() => ({
     getMyMemory: vi.fn<(botId: string) => Promise<unknown>>(),
     forgetMyMemory: vi.fn<(botId: string, what: unknown) => Promise<unknown>>(),
+    getCorrections: vi.fn<(botId: string) => Promise<unknown>>(),
+    editCorrection: vi.fn<(botId: string, id: string, text: string) => Promise<unknown>>(),
+    forgetCorrection: vi.fn<(botId: string, id: string) => Promise<unknown>>(),
+    setLearnCorrections: vi.fn<(botId: string, learn: boolean) => Promise<unknown>>(),
     getBrickFiles: vi.fn<(brickId: string) => Promise<unknown>>(),
     getBrickFilesPage:
         vi.fn<
@@ -31,6 +35,11 @@ vi.mock("../../../external-modules/bots/services/BotApiService", () => ({
     botApiService: {
         getMyMemory: game.getMyMemory,
         forgetMyMemory: game.forgetMyMemory,
+        getCorrections: game.getCorrections,
+        editCorrection: game.editCorrection,
+        forgetCorrection: game.forgetCorrection,
+        setLearnCorrections: game.setLearnCorrections,
+        onIdentityChange: () => () => undefined,
         getBrickFiles: game.getBrickFiles,
         getBrickFilesPage: game.getBrickFilesPage,
         deleteBrickFile: game.deleteBrickFile,
@@ -50,11 +59,16 @@ vi.mock("../BrickFiles", async (original) => ({
     downloadEverything: game.zip,
 }));
 vi.mock("../../../Enum/EnvironmentVariable", () => ({ UPLOADER_URL: "http://uploader.test" }));
+vi.mock("../../../Stores/MenuStore", async () => {
+    const store = await import("svelte/store");
+    return { userIsConnected: store.writable(true) };
+});
 vi.mock("../../../Stores/ErrorStore", () => ({ warningMessageStore: { addWarningMessage: game.warn } }));
 vi.mock("../../../Artifacts/openYourArtifacts", () => ({ openYourArtifacts: game.openYourArtifacts }));
 
 import { loadLocale } from "../../../../i18n/i18n-util.sync";
 import { setLocale } from "../../../../i18n/i18n-svelte";
+import { forgetCorrectionLists } from "../BrickCorrections";
 import BrickFilesGroup from "../BrickFilesGroup.svelte";
 import BrickMemoryGroup from "../BrickMemoryGroup.svelte";
 import MemorySheet from "../MemorySheet.svelte";
@@ -113,6 +127,9 @@ describe("Memory and Files on a Brick's page (#2003)", () => {
         bricks.value = [];
         game.getMyMemory.mockResolvedValue({ items: FIVE });
         game.forgetMyMemory.mockResolvedValue({ forgotten: 1 });
+        // As an Orbit that keeps no corrections answers, so the group looks as it did
+        game.getCorrections.mockRejectedValue(Object.assign(new Error("Not found"), { status: 404 }));
+        forgetCorrectionLists();
         target = document.createElement("div");
         document.body.appendChild(target);
     });
@@ -690,6 +707,76 @@ describe("Memory and Files on a Brick's page (#2003)", () => {
             byId("filesRetry")?.click();
             await settle();
             expect(all("filesMadeRow")).toHaveLength(2);
+        });
+    });
+
+    describe("How you like things done (universe-ux #135)", () => {
+        const kept = (id: string, words: string) => ({ id, text: words, saidAt: "2026-11-06T10:00:00.000Z" });
+
+        beforeEach(() => {
+            game.getCorrections.mockResolvedValue({ learn: true, items: [kept("c1", "Keep answers short.")] });
+            game.forgetCorrection.mockResolvedValue({ forgotten: true });
+            game.setLearnCorrections.mockResolvedValue({ learn: false });
+        });
+
+        async function openGroup() {
+            part = new BrickMemoryGroup({
+                target,
+                props: { botId: BOT, name: "Brick", open: true, onToggle: () => undefined },
+            });
+            await settle();
+        }
+
+        it("sits above what it remembers about you, counted with it, each with Edit and Forget", async () => {
+            await openGroup();
+            expect(text()).toContain("How you like things done");
+            expect(text()).toContain("About you");
+            expect(text().indexOf("Keep answers short.")).toBeLessThan(text().indexOf("Likes lo-fi"));
+            expect(rowsText("correctionRow")).toEqual(["Keep answers short. From a chat on 6 Nov Edit Forget"]);
+            expect(byId("bot-page-group-memory")?.textContent).toContain("6 things about you");
+            byId("correctionForget")?.click();
+            await settle();
+            expect(game.forgetCorrection).toHaveBeenCalledWith(BOT, "c1");
+            expect(all("correctionRow")).toHaveLength(0);
+            expect(text()).not.toContain("How you like things done");
+        });
+
+        it("changes one in place", async () => {
+            game.editCorrection.mockResolvedValue({ item: kept("c1", "Keep answers very short.") });
+            await openGroup();
+            byId("correctionEdit")?.click();
+            await tick();
+            const field = byId<HTMLTextAreaElement>("correctionField")!;
+            field.value = "Keep answers very short.";
+            field.dispatchEvent(new Event("input"));
+            await tick();
+            byId("correctionSave")?.click();
+            await settle();
+            expect(game.editCorrection).toHaveBeenCalledWith(BOT, "c1", "Keep answers very short.");
+            expect(rowsText("correctionRow")[0]).toContain("Keep answers very short.");
+        });
+
+        it("can stop learning, and keeps the switch shown while it is off", async () => {
+            await openGroup();
+            const learn = byId<HTMLInputElement>("learnCorrections")!;
+            expect(learn.checked).toBe(true);
+            learn.click();
+            await settle();
+            expect(game.setLearnCorrections).toHaveBeenCalledWith(BOT, false);
+            byId("correctionForget")?.click();
+            await settle();
+            expect(byId("learnCorrections")).not.toBeNull();
+        });
+
+        it("shows in the chat menu of your own Brick only", async () => {
+            part = new MemorySheet({ target, props: { isOpen: true, botId: BOT, name: "Pip" } });
+            await settle();
+            expect(game.getCorrections).not.toHaveBeenCalled();
+            expect(all("correctionRow")).toHaveLength(0);
+            part.$destroy();
+            part = new MemorySheet({ target, props: { isOpen: true, botId: BOT, name: "Brick", own: true } });
+            await settle();
+            expect(all("correctionRow")).toHaveLength(1);
         });
     });
 });

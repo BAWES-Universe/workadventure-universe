@@ -2094,17 +2094,36 @@ export class BotApiService {
         return await this.brickWrite("/api/me/shared-facts", {});
     }
 
-    /** "Save for all my Bricks". */
-    async saveSharedFact(text: string, offerId: string): Promise<unknown> {
-        return await this.brickWrite("/api/me/shared-facts", {
-            method: "POST",
-            body: JSON.stringify({ text, offerId }),
+    /** How the person likes things done in their own Brick (universe-ux #135), and whether it learns. */
+    async getCorrections(botId: string): Promise<unknown> {
+        return await this.brickWrite(`/api/bots/${encodeURIComponent(botId)}/my-memory/corrections`, {});
+    }
+
+    async setLearnCorrections(botId: string, learn: boolean): Promise<unknown> {
+        return await this.brickWrite(`/api/bots/${encodeURIComponent(botId)}/my-memory/corrections`, {
+            method: "PATCH",
+            body: JSON.stringify({ learn }),
         });
     }
 
-    /** "Not now": these words are not offered again. */
-    async dismissSharedFact(text: string, offerId: string): Promise<unknown> {
-        return await this.brickWrite("/api/me/shared-facts/dismiss", {
+    async editCorrection(botId: string, id: string, text: string): Promise<unknown> {
+        return await this.brickWrite(
+            `/api/bots/${encodeURIComponent(botId)}/my-memory/corrections/${encodeURIComponent(id)}`,
+            { method: "PATCH", body: JSON.stringify({ text }) }
+        );
+    }
+
+    /** Forget, or Undo. */
+    async forgetCorrection(botId: string, id: string): Promise<unknown> {
+        return await this.brickWrite(
+            `/api/bots/${encodeURIComponent(botId)}/my-memory/corrections/${encodeURIComponent(id)}`,
+            { method: "DELETE" }
+        );
+    }
+
+    /** "Use for all my Bricks". */
+    async saveSharedFact(text: string, offerId: string): Promise<unknown> {
+        return await this.brickWrite("/api/me/shared-facts", {
             method: "POST",
             body: JSON.stringify({ text, offerId }),
         });

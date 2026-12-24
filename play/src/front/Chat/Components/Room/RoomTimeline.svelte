@@ -112,7 +112,7 @@
     import { signInInPopup } from "../../Bricks/Apps/Reconnect";
     import { loadMyApps } from "../../Bricks/Apps/AppsStore";
     import { warningMessageStore } from "../../../Stores/ErrorStore";
-    import BrickFactCard from "../../Bricks/BrickFactCard.svelte";
+    import BrickMemoryUpdated from "../../Bricks/BrickMemoryUpdated.svelte";
     import BrickMadeLinks from "../../Bricks/BrickMadeLinks.svelte";
     import BrickReportLine from "../../Bricks/BrickReportLine.svelte";
     import { GuestBrickChatRoom } from "../../Bricks/GuestBrickChatRoom";
@@ -1819,11 +1819,11 @@
                         {:else if (shownOffer?.id === entry.message.id || shownApp?.id === entry.message.id) && brickCard}
                             <!-- A Brick's suggestion (#1996) is the card above the message box while it waits there,
                                  so the chat does not say it twice. -->
-                        {:else if entry.message.factOffer && ownBrick && partner}
-                            <!-- "Let all your Bricks know?" (universe-ux #135): the card stands where the question was asked -->
-                            <BrickFactCard
-                                offer={entry.message.factOffer}
-                                name={ownBrick.name}
+                        {:else if entry.message.memoryUpdated && ownBrick && partner}
+                            <!-- "Memory updated" (universe-ux #135): one quiet line under the answer, tapped to change or undo -->
+                            <BrickMemoryUpdated
+                                botId={ownBrick.id}
+                                saved={entry.message.memoryUpdated}
                                 deleted={entry.message.isDeleted}
                             />
                         {:else if entry.message.keyRefused}

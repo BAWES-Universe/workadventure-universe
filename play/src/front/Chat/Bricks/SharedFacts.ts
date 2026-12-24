@@ -3,15 +3,14 @@ import { botApiService } from "../../external-modules/bots/services/BotApiServic
 import { userIsConnected } from "../../Stores/MenuStore";
 
 /**
- * What all of the person's Bricks know (universe-ux #135): the list on a Brick's page, and whether a "Let all your Bricks know?"
- * card in a chat was answered. One copy for the whole game, read from Orbit: it is the person's own list, and only their own taps
- * change it.
+ * What all of the person's Bricks know (universe-ux #135): the list on a Brick's page. One copy for the whole game, read from
+ * Orbit: it is the person's own list, and only their own taps change it.
  */
 
 export interface SharedFact {
     id: string;
     text: string;
-    /** The card it was saved from, so that card shows it was saved. */
+    /** What it was saved from (an overnight note, a correction), so that shows it was saved. */
     offerId: string | null;
 }
 
@@ -19,8 +18,6 @@ export interface SharedFacts {
     /** "unavailable": this Orbit keeps no such list, so nothing about it is shown. */
     state: "loading" | "ready" | "failed" | "unavailable";
     facts: SharedFact[];
-    /** The cards answered "Not now". */
-    declined: string[];
 }
 
 /** Why Orbit would not keep the words. */
@@ -32,16 +29,13 @@ function parseFact(value: unknown): SharedFact | undefined {
     return { id, text, offerId: typeof offerId === "string" ? offerId : null };
 }
 
-export function parseSharedFacts(value: unknown): { facts: SharedFact[]; declined: string[] } | undefined {
-    const { facts, declined } = (value ?? {}) as { facts?: unknown; declined?: unknown };
+export function parseSharedFacts(value: unknown): { facts: SharedFact[] } | undefined {
+    const { facts } = (value ?? {}) as { facts?: unknown };
     if (!Array.isArray(facts)) return undefined;
-    return {
-        facts: facts.map(parseFact).filter((fact): fact is SharedFact => fact !== undefined),
-        declined: Array.isArray(declined) ? declined.filter((id): id is string => typeof id === "string") : [],
-    };
+    return { facts: facts.map(parseFact).filter((fact): fact is SharedFact => fact !== undefined) };
 }
 
-const store = writable<SharedFacts>({ state: "loading", facts: [], declined: [] });
+const store = writable<SharedFacts>({ state: "loading", facts: [] });
 
 export const sharedFacts: Readable<SharedFacts> = { subscribe: store.subscribe };
 
@@ -56,7 +50,7 @@ let generation = 0;
 export function forgetSharedFacts(): void {
     generation++;
     reading = undefined;
-    store.set({ state: "loading", facts: [], declined: [] });
+    store.set({ state: "loading", facts: [] });
 }
 
 let watching = false;
@@ -135,22 +129,6 @@ export async function saveSharedFact(text: string, offerId: string): Promise<Sha
     }
 }
 
-/** "Not now". The card closes at once; returns false when Orbit did not keep the answer. */
-export async function dismissSharedFact(text: string, offerId: string): Promise<boolean> {
-    const asked = generation;
-    changes++;
-    store.update((now) => ({ ...now, declined: [...now.declined, offerId] }));
-    try {
-        await botApiService.dismissSharedFact(text, offerId);
-        return true;
-    } catch (error) {
-        console.warn("Could not keep a Not now", error);
-        if (asked !== generation) return false;
-        store.update((now) => ({ ...now, declined: now.declined.filter((id) => id !== offerId) }));
-        return false;
-    }
-}
-
 export async function editSharedFact(id: string, text: string): Promise<SharedFactRefusal | undefined> {
     const asked = generation;
     try {
@@ -164,17 +142,10 @@ export async function editSharedFact(id: string, text: string): Promise<SharedFa
     }
 }
 
-/** A forgotten fact leaves the list, and the card it came from stays closed. */
+/** A forgotten fact leaves the list. */
 function drop(id: string): void {
     changes++;
-    store.update((now) => {
-        const offerId = now.facts.find((one) => one.id === id)?.offerId;
-        return {
-            ...now,
-            facts: now.facts.filter((one) => one.id !== id),
-            declined: offerId ? [...now.declined, offerId] : now.declined,
-        };
-    });
+    store.update((now) => ({ ...now, facts: now.facts.filter((one) => one.id !== id) }));
 }
 
 /** Forget: gone from every Brick. Returns false when it could not be done. */
