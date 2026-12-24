@@ -23,6 +23,8 @@ const card = z.object({
     makerName: z.string().nullable(),
     makerHandle: z.string().nullable(),
     brickName: z.string().nullable(),
+    // A listed Brick template's "first thing to try", for its cover. Orbit sends it only for a checked, listed version.
+    firstThing: z.string().nullish(),
     starred: z.boolean(),
 });
 export type DiscoverCard = z.infer<typeof card>;
