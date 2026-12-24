@@ -17,7 +17,7 @@ vi.mock("../../Services/Authentication", () => ({
     passportAuthenticator: (_req: unknown, _res: unknown, next: () => void) => next(),
 }));
 vi.mock("../../Services/UploadDetector", () => ({
-    uploadDetector: { refresh: vi.fn().mockResolvedValue(undefined) },
+    uploadDetector: { refresh: () => Promise.resolve() },
 }));
 
 const key = "universe/world/room/map.wam";
@@ -41,7 +41,9 @@ describe("a map switch whose write reply is lost, on a store without ETags", () 
             stored = content;
             return Promise.resolve();
         });
+        vi.spyOn(fileSystem, "writeStringAsFileIfAbsent").mockResolvedValue(true);
         vi.spyOn(console, "error").mockImplementation(() => undefined);
+        vi.spyOn(console, "warn").mockImplementation(() => undefined);
         vi.spyOn(console, "info").mockImplementation(() => undefined);
         const app = express();
         app.use(express.json({ type: ["application/json", "application/json-patch+json"] }));
@@ -86,6 +88,19 @@ describe("a map switch whose write reply is lost, on a store without ETags", () 
             body: JSON.stringify([{ op: "replace", path: "/mapUrl", value: "new.tmj" }]),
         });
     }
+
+    it("merges a switch that lands after it was read back as missing, instead of saving the old map over it", async () => {
+        let late = "";
+        const response = await switchMap(() => {
+            late = stored;
+            stored = initial;
+        });
+        expect(response.status).toBe(500);
+        stored = late;
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(JSON.parse(stored)).toMatchObject(written());
+        expect((await mapsManager.getOrLoadGameMap(key)).getWam()).toMatchObject(written());
+    });
 
     const written = () => ({ mapUrl: "new.tmj", entities: { chair: { x: 1 } } });
 

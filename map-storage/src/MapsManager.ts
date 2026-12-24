@@ -75,6 +75,7 @@ class MapsManager {
     // Recovery checks: the latest one per map, and the one among them that has not started yet.
     private readonly confirmations = new Map<string, Promise<void>>();
     private readonly waitingConfirmations = new Map<string, Promise<void>>();
+    private readonly distrusted = new WeakSet<GameMap>();
     private readonly pendingPatches = new WeakMap<
         GameMap,
         { editor: string; published: string; onConfirmed?: () => void }
@@ -174,6 +175,15 @@ class MapsManager {
                 onConfirmed,
             });
         }
+    }
+
+    /**
+     * A write whose reply was lost can land after it was read back as missing. Every later save of this copy reads
+     * the file first, so a late write is merged in rather than overwritten, on a store without ETags too.
+     */
+    public distrustResident(key: string): void {
+        const map = this.getGameMap(key);
+        if (map) this.distrusted.add(map);
     }
 
     // The PATCH reply and immediate readback both failed. Resolve the uncertain write under
@@ -378,7 +388,10 @@ class MapsManager {
             if (onlyIfChanged && fingerprint(JSON.stringify(gameMap.getWam())) === previous.loaded) return;
             WAMFileFormat.parse(gameMap.getWam());
             // A failed S3 response can mean the write succeeded. Verify before adopting a new ETag.
-            if ("etag" in previous.version && (previous.pending || !previous.version.etag)) {
+            if (
+                this.distrusted.has(gameMap) ||
+                ("etag" in previous.version && (previous.pending || !previous.version.etag))
+            ) {
                 const version: FileVersion = {};
                 let stored: string;
                 try {

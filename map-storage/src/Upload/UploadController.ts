@@ -219,6 +219,19 @@ export class UploadController {
                         .filter((zipEntry) => zipEntry.path.includes(".wam") || zipEntry.path.includes(".tmj"))
                         .map((zipEntry) => zipEntry.path);
 
+                    // A map without a WAM gets one below. Find out now whether it can, before anything is deleted.
+                    for (const zipEntry of zipEntries) {
+                        if (path.extname(zipEntry.path) !== ".tmj") continue;
+                        const wamPath = mapPath(path.join(directory, zipEntry.path), req).replace(".tmj", ".wam");
+                        const inZip = zipEntries.some((other) => other.path === zipEntry.path.replace(".tmj", ".wam"));
+                        // eslint-disable-next-line no-await-in-loop
+                        if (!inZip && !(await this.fileSystem.isFile(wamPath))) {
+                            // eslint-disable-next-line no-await-in-loop
+                            await this.fileSystem.assertCanCreate();
+                            break;
+                        }
+                    }
+
                     // Delete all files in the given filesystem (disk or s3) with the exception of some .wam files
                     await this.removeDirectory(virtualDirectory, storageDomain(req), filesPathsFromZip);
 
@@ -486,11 +499,16 @@ export class UploadController {
             try {
                 current = await this.fileSystem.readFileAsString(key);
             } catch (readError) {
+                if (resident) mapsManager.distrustResident(key);
                 Sentry.captureException(readError);
                 throw writeError;
             }
             if (resident) mapsManager.reconcilePendingPatch(key, current);
-            if (current !== content) throw writeError;
+            if (current !== content) {
+                // It read as not written, but the request can still land.
+                if (resident) mapsManager.distrustResident(key);
+                throw writeError;
+            }
             return;
         }
         mapsManager.clearAfterUpload(key);
@@ -591,10 +609,16 @@ export class UploadController {
                             current = await this.fileSystem.readFileAsString(virtualPath);
                         } catch (readError) {
                             mapsManager.markPendingPatch(virtualPath, patchedContentString, notifyLater);
+                            mapsManager.distrustResident(virtualPath);
                             Sentry.captureException(readError);
                             throw error;
                         }
-                        if (current !== patchedContentString) throw error;
+                        if (current !== patchedContentString) {
+                            // Still the old bytes, but the request can land later. Not on a partly written file:
+                            // there the next save repairs it.
+                            if (current === stored) mapsManager.distrustResident(virtualPath);
+                            throw error;
+                        }
                     }
                     mapsManager.clearAfterUpload(virtualPath);
 

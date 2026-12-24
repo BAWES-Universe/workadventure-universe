@@ -625,6 +625,31 @@ describe("folder changes and unsaved edits", () => {
         expect(await disk.readFileAsString(key)).toContain("unsaved");
     });
 
+    it("deletes nothing when a ZIP needs a new room file and the store cannot create one safely", async () => {
+        await disk.writeStringAsFile("rooms/a/old.png", "kept");
+        vi.spyOn(disk, "assertCanCreate").mockRejectedValueOnce(new Error("cannot create"));
+        vi.spyOn(console, "error").mockImplementation(() => undefined);
+        const archive = archiver("zip");
+        const chunks: Buffer[] = [];
+        archive.on("data", (chunk: Buffer) => chunks.push(chunk));
+        const map = await readFile(
+            path.join(__dirname, "../../../tests/assets/maps/tests/entity_open_tab_interaction.tmj"),
+            "utf8"
+        );
+        archive.append(map.replace("../../assets/tileset1.png", "tileset1.png"), { name: "new.tmj" });
+        archive.append("tiles", { name: "tileset1.png" });
+        await archive.finalize();
+        const body = new FormData();
+        body.append("directory", "/rooms/a");
+        body.append("file", new Blob([new Uint8Array(Buffer.concat(chunks))]), "maps.zip");
+
+        const upload = await fetch(url + "/upload", { method: "POST", body });
+
+        expect(upload.status).toBe(500);
+        expect(await disk.readFileAsString("rooms/a/old.png")).toBe("kept");
+        expect(await disk.exist("rooms/a/new.tmj")).toBe(false);
+    });
+
     it("creates the room's file from a ZIP on S3 although a recovery copy starts with its name", async () => {
         const objects = new Set([`${key}.unsaved-${"0".repeat(64)}.bak`]);
         const send = (command: unknown) => {

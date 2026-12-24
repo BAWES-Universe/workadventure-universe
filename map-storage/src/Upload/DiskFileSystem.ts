@@ -160,6 +160,10 @@ export class DiskFileSystem implements FileSystemInterface {
         });
     }
 
+    assertCanCreate(): Promise<void> {
+        return Promise.resolve();
+    }
+
     async writeStringAsFileIfAbsent(virtualPath: string, content: string): Promise<boolean> {
         const fullPath = this.getFullPath(virtualPath);
         // Refuse an existing file even when the disk is full or read-only.

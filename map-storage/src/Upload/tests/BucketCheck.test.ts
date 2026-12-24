@@ -126,6 +126,65 @@ describe("the startup bucket check", () => {
         }
     );
 
+    // One 501 from something in the way, and then the check fails on a later step.
+    function failOnce(files: S3FileSystem) {
+        let step = 0;
+        s3.middlewareStack.add(
+            (next) => (args) => {
+                const input = args.input as { Key?: string; IfNoneMatch?: string; Body?: unknown };
+                if (!input.Key?.startsWith(".conditional-write-probe-") || step > 1) return next(args);
+                if (step === 0 && input.IfNoneMatch) {
+                    step = 1;
+                    return Promise.reject(
+                        new S3ServiceException({
+                            name: "NotImplemented",
+                            $fault: "server",
+                            $metadata: { httpStatusCode: 501 },
+                        })
+                    );
+                }
+                if (step === 1 && !input.Body) {
+                    step = 2;
+                    return Promise.reject(new Error("unreachable"));
+                }
+                return next(args);
+            },
+            { step: "initialize", name: "failOnce" }
+        );
+        return files.checkBucket();
+    }
+
+    it("lets a check that failed part way change nothing", async () => {
+        vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        const files = await bucket("none");
+        await files.checkBucket();
+        await failOnce(files);
+        await files.writeStringAsFileIfAbsent("new.wam", "{}");
+        expect(puts[puts.length - 1]).toMatchObject({ key: "new.wam", ifNoneMatch: "*" });
+    });
+
+    it("is not left refusing creates by a check that failed part way", async () => {
+        vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        const files = await bucket("none");
+        await failOnce(files);
+        await expect(files.writeStringAsFileIfAbsent("new.wam", "{}")).resolves.toBe(true);
+    });
+
+    it("checks a refusing bucket again, so fixing it needs no restart", async () => {
+        const files = await bucket("none");
+        let ignoring = true;
+        s3.middlewareStack.add(
+            (next) => (args) => {
+                if (ignoring) delete (args.input as { IfNoneMatch?: string }).IfNoneMatch;
+                return next(args);
+            },
+            { step: "initialize" }
+        );
+        await expect(files.writeStringAsFileIfAbsent("new.wam", "{}")).rejects.toThrow("does not honour");
+        ignoring = false;
+        await expect(files.writeStringAsFileIfAbsent("new.wam", "{}")).resolves.toBe(true);
+    });
+
     it("checks the bucket before a create that arrives first", async () => {
         const files = await bucket("none");
         await expect(files.writeStringAsFileIfAbsent("new.wam", "{}")).resolves.toBe(true);

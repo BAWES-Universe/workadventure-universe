@@ -65,8 +65,11 @@ export class S3FileSystem implements FileSystemInterface {
             this.s3.send(new PutObjectCommand({ ...target, ...condition, Body: "{}" }));
         const unsupported = (error: unknown) => statusOf(error) === 400 || statusOf(error) === 501;
         const problems: string[] = [];
-        // Believed only once the whole check has passed: failing credentials also answer 403.
+        // Believed only once the whole check has passed: a store that fails part way through (failing credentials also
+        // answer 403, a proxy can answer 400 once) must not change how anything is saved.
         let forbiddenIfMissing = false;
+        let ifMatch = true;
+        let ifNoneMatch = true;
         try {
             try {
                 await this.s3.send(new HeadObjectCommand(target));
@@ -85,16 +88,16 @@ export class S3FileSystem implements FileSystemInterface {
             } catch (error) {
                 if (!unsupported(error)) throw error;
                 written = (await put()).ETag;
-                this.ifNoneMatch = false;
+                ifNoneMatch = false;
                 problems.push("rejects If-None-Match");
             }
-            if (this.ifNoneMatch) {
+            if (ifNoneMatch) {
                 try {
                     await put({ IfNoneMatch: "*" });
                     problems.push("ignores If-None-Match");
                 } catch (error) {
                     if (unsupported(error)) {
-                        this.ifNoneMatch = false;
+                        ifNoneMatch = false;
                         problems.push("rejects If-None-Match");
                     } else if (statusOf(error) !== 412 && statusOf(error) !== 409) {
                         throw error;
@@ -106,7 +109,7 @@ export class S3FileSystem implements FileSystemInterface {
             await read.Body?.transformToString();
             if (!written) problems.push("returns no ETag on write");
             if (!read.ETag) {
-                this.ifMatch = false;
+                ifMatch = false;
                 problems.push("returns no ETag on read");
             } else {
                 try {
@@ -114,26 +117,29 @@ export class S3FileSystem implements FileSystemInterface {
                     problems.push("ignores If-Match");
                 } catch (error) {
                     if (unsupported(error)) {
-                        this.ifMatch = false;
+                        ifMatch = false;
                         problems.push("rejects If-Match");
                     } else if (statusOf(error) !== 412) {
                         throw error;
                     }
                 }
-                if (this.ifMatch) {
+                if (ifMatch) {
                     const current = await this.s3.send(new HeadObjectCommand(target));
                     try {
                         await put({ IfMatch: current.ETag });
                     } catch (error) {
                         if (!unsupported(error) && statusOf(error) !== 412) throw error;
-                        this.ifMatch = false;
+                        ifMatch = false;
                         problems.push("refuses a current If-Match");
                     }
                 }
             }
 
             this.missingIsForbidden = forbiddenIfMissing;
-            this.createsOnce = this.ifNoneMatch && !problems.includes("ignores If-None-Match");
+            this.ifMatch = ifMatch;
+            this.ifNoneMatch = ifNoneMatch;
+            this.createsOnce = ifNoneMatch && !problems.includes("ignores If-None-Match");
+            clearTimeout(this.nextCheck);
             if (problems.length) {
                 const creating = this.createsOnce ? "" : " New map files cannot be created until this is fixed.";
                 const message = `Map storage bucket ${problems.join(
@@ -503,7 +509,8 @@ export class S3FileSystem implements FileSystemInterface {
 
         // Another process can create and furnish the file between the HEAD and our PUT, and a PUT can arrive late.
         // Only the store can refuse it then. A recovery copy is named by its content, so a late one changes nothing.
-        if (!isRecoveryCopy(virtualPath)) await this.requireCreateOnce();
+        const copy = isRecoveryCopy(virtualPath);
+        if (!copy) await this.assertCanCreate();
 
         try {
             await s3UploadConcurrencyLimit(() =>
@@ -512,7 +519,8 @@ export class S3FileSystem implements FileSystemInterface {
                         ...target,
                         Body: content,
                         ContentType: mime.getType(virtualPath) ?? undefined,
-                        IfNoneMatch: this.ifNoneMatch ? "*" : undefined,
+                        // Always sent for a room's file: only a copy is written where the store rejects it.
+                        IfNoneMatch: !copy || this.ifNoneMatch ? "*" : undefined,
                     })
                 )
             );
@@ -523,8 +531,9 @@ export class S3FileSystem implements FileSystemInterface {
         }
     }
 
-    private async requireCreateOnce(): Promise<void> {
-        if (this.createsOnce === undefined) await this.checkBucket();
+    /** Throws unless the bucket was seen to refuse a second create. A "no" is checked again: it may be fixed. */
+    async assertCanCreate(): Promise<void> {
+        if (!this.createsOnce) await this.checkBucket();
         if (this.createsOnce) return;
         throw new Error(
             this.createsOnce === undefined
