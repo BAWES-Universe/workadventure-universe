@@ -14,7 +14,7 @@ import { plainWords } from '../ai/ComputerTryAgain';
 import { hideSecrets } from '../server/hideSecretsInChat';
 import { spokenVersion } from '../voice/SpokenText';
 import type { AskLine } from './ApprovalCard';
-import { priceOf, spendKind } from './SaidBack';
+import { buysAtAShop, holdsAnId, priceOf, spendKind } from './SaidBack';
 
 /* -------------------------------------- the question -------------------------------------- */
 
@@ -46,8 +46,18 @@ export const notRecordedLine = (arabic: boolean): string =>
 
 const SENDS = ['send', 'sends', 'reply', 'forward', 'publish', 'share', 'invite', 'post', 'message'];
 const WHO_LABEL = /\b(to|recipients?|attendees?|channel|e-?mails?|phone|users?|chat|contact)\b/i;
-/** Who is paid, when no App names it. */
-const PAID_LABEL = /\b(merchant|payee|vendor|seller|store|shop|customer|beneficiary)\b/i;
+/** Who is paid. */
+const PAID_LABEL = /\b(merchant|payee|vendor|seller|store|shop|customer|beneficiary|receiver)\b/i;
+
+/** Whether a line says who in words a person can know by ear: a name, an address, a phone number. Not a number or a code. */
+function namesSomeone(line: { label: string; text: string }): boolean {
+    if (!WHO_LABEL.test(line.label) && !PAID_LABEL.test(line.label)) return false;
+    const text = line.text.replace(/[.!؟?]+$/, '');
+    if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(text) || /^\+\d[\d\s-]{6,}$/.test(text) || (/phone/i.test(line.label) && /^\d[\d\s-]{6,}$/.test(text))) return true;
+    if (/^(me|my|self|default|primary)$/i.test(text) || !/\p{L}{2}/u.test(text)) return false;
+    // "acct_1NvXy", "KW81CBKU00000000" and the like are codes
+    return !/^[a-z]+_(?=[A-Za-z0-9]*[A-Z0-9])[A-Za-z0-9]{4,}$|^(?=.*\d)[A-Z0-9]{8,}$|^(?=.*\d)[0-9a-f-]{8,}$/.test(text);
+}
 const ARABIC_LABELS: Readonly<Record<string, string>> = {
     to: 'إلى',
     recipient: 'إلى',
@@ -81,11 +91,12 @@ const UNSAYABLE = /https?:\/\/|www\.|[{}[\]…]|(?=[A-Za-z0-9_-]*\d)[A-Za-z0-9_-
 
 /**
  * The question for a card, or null when it can't be said from the card's own facts: a tool nobody reviewed, a line too long or
- * not sayable, an id, a send with no one named, a payment whose call holds no one price with its currency or says neither who is
- * paid nor through which App, or words the voice would not say exactly as written. A spend whose price nobody knows says so.
+ * not sayable, an id, a send with no one named, a payment whose call holds no one price with its currency or does not say who is
+ * paid (a purchase at a shop may name the App alone), or words the voice would not say exactly as written. A spend whose price
+ * nobody knows says so.
  */
 export function composeQuestion(facts: QuestionFacts, arabic: boolean): string | null {
-    if (facts.notReviewed || facts.lines.length > MAX_LINES) return null;
+    if (facts.notReviewed || facts.lines.length > MAX_LINES || holdsAnId(facts.args)) return null;
     const oneLine = (value: string) => value.replace(/\s+/g, ' ').trim();
     const lines = facts.lines.map((line) => ({ label: oneLine(line.label ?? ''), text: oneLine(line.text) }));
     for (const line of lines) {
@@ -98,8 +109,8 @@ export function composeQuestion(facts: QuestionFacts, arabic: boolean): string |
     if (!title || UNSAYABLE.test(title)) return null;
     const app = oneLine(facts.actsAs ?? '');
     const spend = facts.priceSaid ? null : spendKind(facts.toolName, facts.title);
-    const price = spend ? priceOf(facts.toolName, facts.args) : null;
-    if (spend === 'money' && (!price || (!app && !lines.some((line) => WHO_LABEL.test(line.label) || PAID_LABEL.test(line.label))))) return null;
+    const price = spend ? priceOf(facts.toolName, facts.args, app) : null;
+    if (spend === 'money' && (!price || (!lines.some(namesSomeone) && !(app && buysAtAShop(facts.toolName, facts.title))))) return null;
     const details = lines.map((line) => {
         const label = arabic ? (ARABIC_LABELS[line.label.toLowerCase()] ?? line.label) : line.label;
         const text = line.text.replace(/[.!؟?]+$/, '');
@@ -134,6 +145,7 @@ const REFUSING_OR_CHANGING = new RegExp(
             'no|nope|nah|not|never|cancel|stop|abort|wait|hold on|hang on|actually|instead|rather|change|changed|make (?:it|that)|i meant|i mean',
             'forget|scratch|undo|wrong|mistake|later|leave it|drop it|skip|don t|dont|won t|can t|doesn t|isn t|shouldn t',
             '[وف]?(?:لا|مو|مش|مب|بلاش|خلاص|لحظه|لحظة|استني|استنا|انتظر|اصبر|اوقف|وقف|وقفه|وقفها|الغ|الغي|الغه|الغها|الغيه|الغيها|الغاء)',
+            '[وف]?(?:انسي|انسه|انسها|انساه|انساها|انسوا)',
             '[وف]?(?:غير|غيره|غيرها|غيري|بدل|بداله|بدالها|بدله|بدلها|خلها|خليها|خله|خليه|قصدي|اقصد|غلط|غلطت|بعدين|لاحقا)',
             '[وف]?ما (?:ابي|ابغي|ابغا|اريد|بدي|ابيه|ابيها|تسوي|ترسل|ترسله|ترسلها|تدفع|تحجز|تشتري)',
         ].join('|') +
@@ -143,6 +155,12 @@ const REFUSING_OR_CHANGING = new RegExp(
 export const refusesOrChanges = (words: string): boolean => REFUSING_OR_CHANGING.test(plainWords(words));
 
 const YES = ['yes', 'yeah', 'yep', 'yup', 'sure', 'ok', 'okay', 'go ahead', 'do it', 'please do', 'please do it', 'go for it', 'of course', 'yes i do', 'yes do that', 'confirm', 'confirmed', 'approved', 'absolutely', 'نعم', 'ايه', 'اي', 'ايوه', 'ايوا', 'ايوة', 'يب', 'اوكي', 'اوك', 'تمام', 'يلا', 'موافق', 'موافقه', 'موافقة', 'اكيد', 'طيب', 'زين', 'ماشي', 'سوها', 'سويها', 'سوه'];
+/** A plain "yes", which alone may be followed by a verb of calling off or taking away. */
+const STRONG_YES = new Set(['yes', 'yeah', 'نعم', 'اي', 'ايه'].map((word) => plainWords(word).trim()));
+const AFTER_A_STRONG_YES: readonly AskVerb[] = ['cancel', 'stop', 'forget', 'delete', 'remove'];
+/** Words that only take note. With thanks beside them they are as likely "leave it" as a yes, so it is asked again. */
+const WEAK_YES = new Set(['ok', 'okay', 'طيب', 'تمام', 'اوكي', 'اوك', 'زين', 'ماشي'].map((word) => plainWords(word).trim()));
+const THANKS = new Set(['thanks', 'thank you', 'شكرا'].map((words) => plainWords(words).trim()));
 /** A yes only to a question about sending something. */
 const YES_SEND = ['send it', 'ارسلها', 'ارسله', 'ارسل'];
 /** Words that may stand beside a yes and change nothing. Alone they are not one. */
@@ -213,8 +231,17 @@ const VERBS_OF: Readonly<Record<string, readonly AskVerb[]>> = {
     run: ['run', 'start'],
 };
 
+/** Words of taking away or calling off. Where an action has one, a yes repeats that and not what it undoes ("yes, order it" is no yes to cancelling an order). */
+const UNDOING = new Set(
+    'cancel cancels stop stops forget delete deletes remove removes trash erase purge clear clears wipe destroy drop reset empty void revoke unsubscribe terminate archive decline reject discard deactivate disable kill unpublish unfollow leave'.split(
+        ' '
+    )
+);
+
 export function askVerbs(...named: string[]): AskVerb[] {
-    const words = named.join(' ').toLowerCase().split(/[^a-z]+/);
+    const all = named.join(' ').toLowerCase().split(/[^a-z]+/);
+    const undoes = all.filter((word) => UNDOING.has(word));
+    const words = undoes.length ? undoes : all;
     return [...new Set(words.flatMap((word) => (Object.prototype.hasOwnProperty.call(VERBS_OF, word) ? VERBS_OF[word] : [])))];
 }
 
@@ -222,21 +249,32 @@ export function askVerbs(...named: string[]): AskVerb[] {
 function wholeYes(words: string, sends: boolean, verbs: readonly AskVerb[]): boolean {
     const said = plainWords(words).trim().split(' ').filter(Boolean);
     if (said.length === 0 || said.length > MAX_YES_WORDS) return false;
-    const phrases = (list: readonly string[], kind: 'yes' | 'verb' | 'polite') => list.map((phrase) => ({ kind, words: plainWords(phrase).trim().split(' ') }));
+    const phrases = (list: readonly string[], kind: 'yes' | 'verb' | 'guarded' | 'polite') => list.map((phrase) => ({ kind, words: plainWords(phrase).trim().split(' ') }));
     const known = [
         ...phrases([...YES_WHOLE, ...YES, ...(sends ? YES_SEND : [])], 'yes'),
-        ...phrases(verbs.flatMap((verb) => VERB_PHRASES[verb]), 'verb'),
+        ...phrases(verbs.filter((verb) => !AFTER_A_STRONG_YES.includes(verb)).flatMap((verb) => VERB_PHRASES[verb]), 'verb'),
+        ...phrases(verbs.filter((verb) => AFTER_A_STRONG_YES.includes(verb)).flatMap((verb) => VERB_PHRASES[verb]), 'guarded'),
         ...phrases(POLITE, 'polite'),
     ].sort((a, b) => b.words.length - a.words.length);
     let agreed = false;
+    let strong = false;
+    let firm = false;
+    let thanked = false;
     for (let at = 0; at < said.length; ) {
-        // A verb counts only after a yes
-        const found = known.find((one) => (one.kind !== 'verb' || agreed) && one.words.every((word, i) => said[at + i] === word));
+        // A verb counts only after a yes, and one that calls off or takes away only after a plain "yes"
+        const found = known.find((one) => (one.kind !== 'verb' || agreed) && (one.kind !== 'guarded' || strong) && one.words.every((word, i) => said[at + i] === word));
         if (!found) return false;
-        if (found.kind === 'yes') agreed = true;
+        if (found.kind === 'yes') {
+            agreed = true;
+            if (found.words.some((word) => STRONG_YES.has(word))) strong = true;
+            if (found.words.length > 1 || !WEAK_YES.has(found.words[0])) firm = true;
+        }
+        if (found.kind === 'verb' || found.kind === 'guarded') firm = true;
+        if (THANKS.has(found.words.join(' '))) thanked = true;
         at += found.words.length;
     }
-    return agreed;
+    // "OK thanks" takes note and ends the matter as often as it agrees
+    return agreed && (firm || !thanked);
 }
 
 /**

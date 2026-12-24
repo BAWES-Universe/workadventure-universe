@@ -26,26 +26,52 @@ const saysNothing = (value: unknown): boolean =>
 
 const saysNo = (value: unknown): boolean => value === false || value === 0 || (typeof value === 'string' && ['', 'false', 'none', 'no', '0', 'off', 'never'].includes(value.trim().toLowerCase()));
 
-/** Every input of a call, nested ones and those written as JSON text included: its name (lower case, letters and digits only) and value. */
-function inputsOf(value: unknown, key = '', depth = 0, found: Array<[string, unknown]> = []): Array<[string, unknown]> {
-    if (key) found.push([key, value]);
+type Input = [key: string, value: unknown, written: string];
+
+/**
+ * Every input of a call, nested ones and those written as JSON text included: its name (lower case, letters and digits only), its
+ * value, and the name as written.
+ */
+function inputsOf(value: unknown, key = '', depth = 0, found: Input[] = [], written = key): Input[] {
+    if (key) found.push([key, value, written]);
     if (depth > 8) return found;
     if (typeof value === 'string' && /^\s*[[{]/.test(value)) {
         try {
             const parsed = JSON.parse(value) as unknown;
             // A list written as text goes by the same name as a list
-            return inputsOf(parsed, Array.isArray(parsed) ? key : '', depth + 1, found);
+            return inputsOf(parsed, Array.isArray(parsed) ? key : '', depth + 1, found, written);
         } catch {
             return found;
         }
     }
     if (Array.isArray(value)) {
         // The items of a list go by the list's name
-        for (const item of value) inputsOf(item, typeof item === 'string' ? key : '', depth + 1, found);
+        for (const item of value) inputsOf(item, typeof item === 'string' ? key : '', depth + 1, found, written);
     } else if (value && typeof value === 'object') {
-        for (const [name, inner] of Object.entries(value)) inputsOf(inner, name.toLowerCase().replace(/[^a-z0-9]/g, ''), depth + 1, found);
+        for (const [name, inner] of Object.entries(value)) inputsOf(inner, name.toLowerCase().replace(/[^a-z0-9]/g, ''), depth + 1, found, name);
     }
     return found;
+}
+
+/** A name run together that names an id ("taskid"), where the words can't be told apart. */
+const RUN_TOGETHER_ID =
+    /^(account|user|chat|channel|message|msg|event|file|task|order|page|document|doc|customer|recipient|payment|transfer|target|source|list|board|card|project|thread|item|contact|company|deal|ticket|issue|record|post|video|team|org|workspace|folder|sheet|spreadsheet|calendar|invoice|subscription|product|price|charge|refund|payout|destination|profile|member|group|guild|server|repo|object|entity|booking)ids?$/;
+/** Values of an id input that are words a person knows: their own, the main one, an address. */
+const PLAIN_ID_VALUE = /^(me|primary|@?default|self|[^\s@]+@[^\s@]+\.[^\s@]+)$/i;
+const isAnId = (value: unknown, label: boolean): boolean => {
+    if (typeof value === 'number') return true;
+    if (Array.isArray(value)) return value.some((item) => isAnId(item, label));
+    // Gmail's own labels are names ("STARRED")
+    return typeof value === 'string' && !!value.trim() && !PLAIN_ID_VALUE.test(value.trim()) && !(label && /^[A-Z_]+$/.test(value.trim()));
+};
+
+/** Whether an input carries an id, judged by its name as written: nobody can check one by ear, so it is never read out. */
+export function holdsAnId(args: unknown): boolean {
+    return inputsOf(args).some(([key, value, written]) => {
+        const words = wordsOf(written);
+        const named = ['ID', 'IDS', 'UUID', 'GUID'].includes(words[words.length - 1] ?? '') || RUN_TOGETHER_ID.test(key);
+        return named && isAnId(value, key.includes('label'));
+    });
 }
 
 /* ------------------------------------ sending ------------------------------------ */
@@ -87,6 +113,14 @@ const EVENT_MAKE = set('CREATE INSERT ADD QUICK');
 
 /** An @name in the text tells that person. */
 const AT_SOMEONE = /(^|[\s(<])@[\p{L}\p{N}_]|<![a-z]+>/u;
+/** Apps that tell nobody for an @name: there it is a place or a note of their own ("buy milk @home"). */
+const QUIET_APPS = set('TODOIST GOOGLETASKS GOOGLECALENDAR HOMEASSISTANT GOOGLEKEEP APPLENOTES EVERNOTE TICKTICK');
+/** Inputs that name people who then hear of it, however the App spells them. A yes-or-no flag is not one. */
+const PEOPLE_INPUTS = /^(assignee[a-z]*|followers?[a-z]*|watchers?[a-z]*|subscribers?[a-z]*|[a-z]*invitees?[a-z]*|attendees?[a-z]*|guests|guestemails|members?(ids?|emails?)?|collaborators?(ids?|emails?)?|participants?[a-z]*)$/;
+/** Inputs that write to others: a comment, a reply, a forward, an automatic answer, an address that is called. */
+const WRITES_INPUTS = /^(comments?|reply|replytext|replymessage|replybody|forward[a-z]*|enableautoreply)$|webhook|callbackurl/;
+/** Things moved along: "to" is then the place they go, not a person. */
+const MOVED_THINGS = set('CARD CARDS TASK TASKS ISSUE ISSUES TICKET TICKETS FILE FILES PAGE PAGES ITEM ITEMS');
 
 function sendsSomething(name: string, title: string, args: unknown): boolean {
     const slug = wordsOf(name);
@@ -111,11 +145,18 @@ function sendsSomething(name: string, title: string, args: unknown): boolean {
     if (words.includes('QUICK') && words.includes('ADD') && (event || /CALENDAR/.test(name.toUpperCase())) && inputs.some(([, value]) => typeof value === 'string' && /\S@\S/.test(value))) return true;
     // An event made with no guests tells nobody, whatever it says about updates
     const tellsNobody = event && !guests && has(words, EVENT_MAKE);
+    const quiet = QUIET_APPS.has(slug[0] ?? '');
+    const moves = words.includes('MOVE') && has(words, MOVED_THINGS) && !has(words, SPENDS) && !has(words, MESSAGING);
     return inputs.some(([key, value]) => {
-        if (typeof value === 'string' && AT_SOMEONE.test(value)) return true;
+        if (!quiet && typeof value === 'string' && AT_SOMEONE.test(value)) return true;
+        // A draft taken off "draft" goes out
+        if ((key === 'isdraft' || key === 'draft') && (value === false || value === 'false')) return true;
         if (saysNothing(value)) return false;
+        if (moves && key === 'to' && typeof value === 'string' && !/@|\d{5}/.test(value)) return false;
         if (GUEST_INPUTS.has(key) || RECIPIENT_INPUTS.has(key)) return true;
-        if (NOTIFY_INPUTS.has(key)) return !saysNo(value) && !tellsNobody;
+        if (PEOPLE_INPUTS.test(key) && typeof value !== 'boolean') return !saysNo(value);
+        if (WRITES_INPUTS.test(key)) return !saysNo(value);
+        if (NOTIFY_INPUTS.has(key) || (key.includes('notify') && !/^(dont|donot|disable|suppress|skip|nonotif)/.test(key))) return !saysNo(value) && !tellsNobody;
         if (PUBLIC_FLAGS.has(key)) return !saysNo(value);
         if (PRIVATE_FLAGS.has(key)) return value === false || value === 'false';
         if (typeof value !== 'string') return false;
@@ -135,7 +176,7 @@ export const SPENDS = set(
         'DONATE DONATION TOPUP BID ' +
         // Ads, plans, reservations, shipping labels and paid look-ups: they cost money without saying so
         'AD ADS ADSET ADGROUP GOOGLEADS METAADS BUDGET BOOST PROMOTE SPONSOR RENEW UPGRADE RESERVE RESERVATION RENT HIRE RIDE DEPOSIT ' +
-        'PLEDGE TIP REDEEM SETTLE BILL SHIPMENT SHIPPING ENRICH'
+        'PLEDGE TIP REDEEM SETTLE BILL SHIPMENT SHIPPING ENRICH BET BETS WAGER STAKE FUND DELIVERY DELIVERIES'
 );
 const SPENDS_INSIDE = /PAYMENT|PAYOUT|PURCHASE|CHECKOUT|CHARGE|REFUND|INVOICE|SUBSCRIPTION|(CREATE|NEW|PLACE|SUBMIT)ORDER/;
 const MONEY_INPUTS = set('amount unitamount amountmicros price priceid unitprice totalprice currency budget budgetmicros dailybudget lifetimebudget bid bidamount fee');
@@ -157,8 +198,8 @@ const DELETES = set(
 const DELETES_INSIDE =
     /DELETE|REMOVE|PURGE|DESTROY|TRASH|TRUNCATE|TERMINATE|REVOKE|UNSUBSCRIBE|ERASE|CANCEL|(?<!S)WIPE|CLEAR(?!BIT|ANCE|ANCING|LY|VIEW|SCOPE|WATER|WAY|IF|INGHOUSE)|^DROP(?!BOX|DOWN|LET|SHIP|SHOT|OFF|IN|CONTACT)|(?<!P)RESET|EMPTY(TRASH|FOLDER|BIN|BUCKET|CART|ALL)/;
 /** Inputs that, when set, delete. */
-const DELETE_FLAGS = set('trashed deleted istrashed isdeleted trash delete remove purge erase destroy wipe clear clearall permanent permanentlydelete harddelete movetotrash');
-const TRASH_PLACE = /^(\[gmail\]\/)?(trash|deleted ?items?|bin)$/i;
+const DELETE_FLAGS = set('trashed deleted istrashed isdeleted trash delete remove purge erase destroy wipe clear clearall permanent permanentlydelete harddelete movetotrash intrash isintrash totrash movetobin');
+const TRASH_PLACE = /^(\[gmail\]\/)?(trash|spam|junk( ?e-?mail)?|deleted ?items?|bin)$/i;
 const DELETED_STATE = /^(deleted|trash|trashed|cancell?ed|removed)$/i;
 /** Inputs that carry a statement for a database. */
 const STATEMENT_INPUTS = set('sql query statement command script code');
@@ -186,7 +227,7 @@ function inputsDeleteOrAct(name: string, args: unknown): boolean {
         if (sql && /\b(delete|drop|truncate)\b/i.test(value)) return true;
         if (STATEMENT_INPUTS.has(key) && STATEMENT_DELETES.test(value)) return true;
         if ((key === 'status' || key === 'state') && DELETED_STATE.test(value.trim())) return true;
-        if (/label|folder|mailbox|destination/.test(key) && !key.startsWith('remove') && TRASH_PLACE.test(value.trim())) return true;
+        if (/label|folder|mailbox|destination|parent/.test(key) && !key.startsWith('remove') && TRASH_PLACE.test(value.trim())) return true;
         if (!VERB_INPUTS.has(key)) return false;
         const words = wordsOf(value);
         // "list_orders" reads; what it names is not what it does
@@ -207,7 +248,7 @@ const ABOUT = set('HISTORY STATUS DETAIL DETAILS INFO INFORMATION SUMMARY');
 /** Things that are listed: as the last word of a look-up they name what is read ("LINEAR_COMMENTS"), not what is done. */
 const LISTED = set(
     'COMMENTS INVITES INVITATIONS REPLIES POSTS TWEETS REVIEWS MEMBERS REACTIONS MESSAGES NOTIFICATIONS PERMISSIONS PAYMENTS CHARGES ' +
-        'INVOICES ORDERS PAYOUTS PURCHASES SUBSCRIPTIONS BOOKINGS REFUNDS TRANSFERS TRANSACTIONS CALLS'
+        'INVOICES ORDERS PAYOUTS PURCHASES SUBSCRIPTIONS BOOKINGS REFUNDS TRANSFERS TRANSACTIONS CALLS FOLLOWERS WATCHERS WEBHOOKS WORKFLOWS ALERTS ROLES INSTANCES DELIVERIES'
 );
 /** What it does, as a verb: these win over a word further on that says reading ("PAY_AND_GET_RECEIPT"). */
 const ACT_VERBS = set('SEND DELETE REMOVE PAY BUY PURCHASE CHARGE BOOK PLACE SUBMIT REFUND TRANSFER WITHDRAW DONATE SUBSCRIBE PUBLISH POST CANCEL SHARE INVITE REPLY FORWARD ENRICH PURGE WIPE ERASE DESTROY DROP TRUNCATE TERMINATE REVOKE');
@@ -260,7 +301,7 @@ export function spendsMoney(name: string, args?: unknown, title = ''): boolean {
 const MOVES_MONEY = set(
     'PAY PAYS PAYMENT PAYMENTS PAYOUT PAYOUTS PURCHASE PURCHASES BUY BUYS ORDER ORDERS CHECKOUT CHECKOUTS CHARGE CHARGES INVOICE INVOICES ' +
         'REFUND REFUNDS TRANSFER TRANSFERS TRANSACT TRANSACTS TRANSACTION TRANSACTIONS TRADE TRADES SWAP SWAPS WITHDRAW WITHDRAWS WITHDRAWAL ' +
-        'WITHDRAWALS DONATE DONATION TOPUP BID TIP DEPOSIT PLEDGE SETTLE BILL BOOK BOOKING BOOKINGS SUBSCRIBE SUBSCRIPTION SUBSCRIPTIONS REDEEM MONEY FUNDS'
+        'WITHDRAWALS DONATE DONATION TOPUP BID TIP DEPOSIT PLEDGE SETTLE BILL BOOK BOOKING BOOKINGS SUBSCRIBE SUBSCRIPTION SUBSCRIPTIONS REDEEM MONEY FUNDS BET BETS WAGER STAKE FUND'
 );
 /** Ending or removing something spends nothing ("cancel the subscription"), and neither does reading about it. */
 const UNDOES = set('CANCEL CANCELS DELETE DELETES REMOVE REMOVES TRASH VOID UNSUBSCRIBE ARCHIVE');
@@ -273,11 +314,20 @@ export function spendKind(name: string, title = ''): 'money' | 'other' | null {
     return spendsByWords(words) ? 'other' : null;
 }
 
+/** Buying at a shop, where the App it goes through says who is paid. */
+const PURCHASING = set('ORDER ORDERS PURCHASE PURCHASES BUY BUYS CHECKOUT CHECKOUTS BOOK BOOKING BOOKINGS SUBSCRIBE SUBSCRIPTION SUBSCRIPTIONS');
+/** Money that goes to someone, who must then be named. */
+const TO_SOMEONE = set('PAY PAYS PAYOUT PAYOUTS TRANSFER TRANSFERS REFUND REFUNDS DONATE DONATION WITHDRAW WITHDRAWS WITHDRAWAL WITHDRAWALS TIP DEPOSIT PLEDGE SETTLE BILL SEND TOPUP INVOICE INVOICES CHARGE CHARGES MONEY FUND FUNDS');
+
+export function buysAtAShop(name: string, title = ''): boolean {
+    const words = [...wordsOf(name), ...wordsOf(title)];
+    return has(words, PURCHASING) && !has(words, TO_SOMEONE);
+}
+
 /** Inputs that hold what is paid. A total wins over what one item costs. */
 const TOTAL_INPUTS = set('total totalamount totalprice totalcost grandtotal amounttotal');
 const PRICE_INPUTS = set('amount price cost priceamount amountmicros unitprice unitamount');
 const CURRENCY_INPUTS = set('currency currencycode currencyiso');
-const QUANTITY_INPUTS = set('quantity qty count itemcount');
 const CODE = /^[A-Z]{3}$/;
 
 /** One amount with its currency as text, or null. */
@@ -292,26 +342,68 @@ function moneyText(amount: string, currency: string | undefined): string | null 
     return unit ? `${own[2]} ${unit}` : null;
 }
 
+/** Counts that multiply a price: nights, people, items. More than one, or one that isn't a number, and the price isn't the whole. */
+const COUNTS = /^(items|nights?|rooms|passengers|seats|guests|adults|tickets|travell?ers|people|pax|units|copies)$|quantity$|qty$|^(number|num)of|(?<!dis|ac)count$/;
+/** Charged on top, and only said by the one who sells. */
+const ON_TOP = /(?<!cof|tof)fees?($|amount|total|price|cost)|surcharge|tax(es)?($|amount|total)|^vat|(shipping|delivery|service)(cost|price|amount|fee|charge)/;
+/** Any input that holds an amount of money. */
+const AN_AMOUNT = /amount|price|cost|total/;
+/** Providers that count money in small units (cents, paise, fils), under their own name or the App's. */
+const SMALL_UNITS = /stripe|razorpay|adyen|square|paystack|chargebee|paddle|lemon ?_?squeezy|mollie_?minor/i;
+
+/** The number in an amount as written, or null. */
+const numberIn = (value: unknown): number | null => {
+    if (typeof value === 'number') return value;
+    const found = typeof value === 'string' ? /\d+(?:,\d{3})*(?:\.\d+)?/.exec(value) : null;
+    return found ? Number(found[0].replace(/,/g, '')) : null;
+};
+
+/** Whether something beside the price changes what is paid: a count, a fee, or another amount that disagrees. */
+function moreThanOnePrice(inputs: readonly Input[]): boolean {
+    const amounts = new Set<number>();
+    for (const [key, value, written] of inputs) {
+        // A price's id is no amount ("amount_paid" is one)
+        if (saysNothing(value) || /^IDS?$/.test(wordsOf(written).pop() ?? '') || /(price|amount|total|cost|fee)ids?$/.test(key)) continue;
+        if (/^(children|infants)$/.test(key) && !saysNo(value) && Number(value) !== 0) return true;
+        if (COUNTS.test(key)) {
+            if (Array.isArray(value) ? value.length > 1 : typeof value !== 'object' && !(Number(value) <= 1)) return true;
+            continue;
+        }
+        if (typeof value === 'object') {
+            if (ON_TOP.test(key)) return true;
+            continue;
+        }
+        if (ON_TOP.test(key)) {
+            if (numberIn(value) !== 0 && !saysNo(value)) return true;
+            continue;
+        }
+        if (!AN_AMOUNT.test(key)) continue;
+        const amount = numberIn(value);
+        if (amount !== null) amounts.add(amount);
+    }
+    return amounts.size > 1;
+}
+
 /**
  * The price a call pays, read from the call's own inputs: one amount with its currency ("4.5 KWD"). Null when there is none, when
- * there are several, when it is one item's price of several items, or when it may be in cents.
+ * there are several or they disagree, when a count or a fee may change it, or when it may be in small units. `app`: the App it
+ * goes through.
  */
-export function priceOf(name: string, args: unknown): string | null {
+export function priceOf(name: string, args: unknown, app = ''): string | null {
     const inputs = inputsOf(args);
     const currencies = new Set(
         inputs
             .filter(([key, value]) => CURRENCY_INPUTS.has(key) && typeof value === 'string' && CODE.test(value.trim().toUpperCase()))
             .map(([, value]) => (value as string).trim().toUpperCase())
     );
-    if (currencies.size > 1) return null;
+    if (currencies.size > 1 || moreThanOnePrice(inputs)) return null;
     const [currency] = currencies;
     const totals = inputs.filter(([key, value]) => TOTAL_INPUTS.has(key) && !saysNothing(value));
     const found = totals.length ? totals : inputs.filter(([key, value]) => PRICE_INPUTS.has(key) && !saysNothing(value));
-    if (found.length !== 1) return null;
+    if (!found.length || (!totals.length && found.length !== 1) || totals.length > 1) return null;
     const [key, value] = found[0];
-    if (!totals.length && inputs.some(([other, quantity]) => QUANTITY_INPUTS.has(other) && Number(quantity) > 1)) return null;
-    // Stripe and "unit amount" count in cents, and nothing says how many of them make one
-    if (/^stripe/i.test(name) || key === 'unitamount' || inputs.some(([other]) => /cents|minorunits?/.test(other))) return null;
+    // Small units and "unit amount", and nothing says how many of them make one
+    if (SMALL_UNITS.test(name) || SMALL_UNITS.test(app) || key === 'unitamount' || inputs.some(([other]) => /cents|minorunits?|amountmoney/.test(other))) return null;
     if (key === 'amountmicros') return Number(value) > 0 ? moneyText(String(Number(value) / 1_000_000), currency) : null;
     if (typeof value === 'number') return moneyText(String(value), currency);
     return typeof value === 'string' ? moneyText(value, currency) : null;
@@ -321,6 +413,8 @@ export function priceOf(name: string, args: unknown): string | null {
 
 /** Whether this call is said back and needs a yes when asked for aloud. A batch is when any of its actions is. */
 export function alwaysSaidBack(name: string, args?: unknown, title = ''): boolean {
+    // "Call service" is how a light is switched there: it calls nobody
+    if (lightSwitch(name, args)) return false;
     const calls = batchCalls(args);
     if (calls?.some((call) => alwaysSaidBack(call.slug, call.args))) return true;
     // The batch tool is only what is in it; one whose actions can't be read could hold anything
@@ -335,4 +429,128 @@ export function alwaysSaidBack(name: string, args?: unknown, title = ''): boolea
         (/^notion/i.test(name) && wordsOf(name).includes('ARCHIVE')) ||
         inputsDeleteOrAct(name, args)
     );
+}
+
+/* ------------------------------------ what is known to be plain ------------------------------------ */
+
+/*
+ * The guard the other way round: word lists of what sends, spends or deletes will always miss something. So a spoken request runs
+ * with no question only when it is known to be plain: a plain verb of making or changing (or of looking up, for a look-up), no
+ * word and no input that says more, and no tool that runs whatever it is given. Anything else is asked about.
+ */
+
+/** Verbs that plainly make or change something a person can see and change back. */
+const PLAIN_VERBS = set(
+    'CREATE ADD APPEND UPDATE EDIT SET RENAME LABEL MARK MOVE COMPLETE DRAFT SAVE PIN UNPIN STAR UNSTAR ARCHIVE UNARCHIVE INSERT MAKE PATCH MODIFY ' +
+        'UPSERT TAG UNTAG DUPLICATE COPY SNOOZE REORDER SORT BOOKMARK LOG REOPEN UNCOMPLETE UPLOAD'
+);
+/** Verbs that are plain only with what they act on: a task is closed, music is paused, a light is turned on. */
+const PLAIN_WITH: ReadonlyArray<readonly [ReadonlySet<string>, ReadonlySet<string>]> = [
+    [set('CLOSE'), set('TASK TASKS')],
+    [set('PLAY PAUSE RESUME SKIP START STOP'), set('PLAYBACK PLAYER TIMER TRACK TRACKS MUSIC SONG SONGS VOLUME NEXT PREVIOUS')],
+    [set('SEEK TOGGLE'), set('PLAYBACK SHUFFLE REPEAT POSITION')],
+    [set('TURN TOGGLE DIM'), set('LIGHT LIGHTS')],
+    [set('FORMAT'), set('CELL CELLS TEXT PARAGRAPH RANGE')],
+];
+/** Tools that run whatever they are given. */
+const RUNNERS = 'TRIGGER RUN RUNS EXECUTE EXEC INVOKE SEND EVAL SHELL BASH SCRIPT COMMAND HTTP GRAPHQL MUTATION RAW PROXY';
+const LOOK_UP_RUNNERS = set(RUNNERS);
+/** Words that say a change does more than change: it reaches someone, gives access, starts something, or cannot be taken back. */
+const RISKY = set(
+    `${RUNNERS} SQL CALL CALLS SEQUENCE SEQUENCES CADENCE ENROLL ENROLLMENT WORKFLOW WORKFLOWS AUTOMATION AUTOMATIONS WEBHOOK WEBHOOKS FORWARDING ` +
+        'VACATION AUTOREPLY DELIVERY DELIVERIES ASSIGN UNASSIGN FOLLOWER FOLLOWERS WATCHER WATCHERS BET BETS WAGER STAKE FUND FUNDS WALLET ' +
+        'APPROVE ACCEPT REJECT DECLINE SIGN SIGNATURE FULFILL FULFILLMENT DEACTIVATE ACTIVATE DISABLE ENABLE KILL FLUSH FLUSHALL FLUSHDB ' +
+        'DISCARD UNPUBLISH OVERWRITE MERGE ROLLBACK REVERT INSTANCE INSTANCES DROPLET DROPLETS CLUSTER PREDICTION LAUNCH PROVISION BOOT SPAWN ' +
+        'LOCK UNLOCK DOOR GARAGE ARM DISARM ALERT ALERTS PING FOLLOW UNFOLLOW LIKE VOTE APPLY JOIN LEAVE PASSWORD ROLE ROLES ACCESS OWNERSHIP'
+);
+/** A mail filter or rule acts on its own on every mail to come. */
+const MAIL_RULES = set('FILTER FILTERS RULE RULES');
+const HTTP_INPUTS = set('method httpmethod requestmethod verb httpverb');
+const HTTP_WRITES = /^(post|put|patch|delete)$/i;
+const RUNNER_INPUTS = set('command script shell bash');
+const SQL_WRITE =
+    'delete\\s+from|insert\\s+into|replace\\s+into|merge\\s+into|update\\s+[\\w."`\\[\\]]+\\s+set|truncate\\s+(table\\s+)?[\\w."`]+|(drop|alter)\\s+(table|database|schema|view|index|column|constraint|trigger|function|procedure|type|role|user)|create\\s+(or\\s+replace\\s+)?(table|database|schema|view|index|function|trigger|role|user|procedure)|(grant|revoke)\\s+[\\w ,]+\\s+on';
+/** A statement that writes, at the start of one (a search for "how to drop table habits" is none). */
+const SQL_STATEMENT_WRITES = new RegExp(`(^|;|\\))\\s*(${SQL_WRITE})\\b`, 'i');
+/** The same anywhere, for a tool that is named as a database's. */
+const SQL_WRITES_ANYWHERE = new RegExp(`\\b(${SQL_WRITE})\\b`, 'i');
+const DATABASE_TOOL = /sql|postgres|supabase|database|bigquery|snowflake|mongo|redis|(^|_)db($|_)/i;
+/** Flags that ask for something to be removed, unlike "trashed", which a search filters by. */
+const REMOVE_ORDERS = set('delete remove purge erase destroy wipe clear clearall permanentlydelete harddelete movetotrash movetobin');
+/** Words that say a call only reads, beside READS. */
+const READS_TOO = set('EXPORT SEE INSPECT SUGGEST TRANSLATE CALCULATE AUTOCOMPLETE GEOCODE GEOCODING PARSE AGGREGATE SCRAPE EXTRACT');
+/** Names of things that are only there to be read ("current_weather"). */
+const READ_NOUNS = set('CURRENT CURRENTLY LATEST RECENT WEATHER FORECAST BALANCE AVAILABILITY STATS STATISTICS ANALYTICS METRICS POLICY WHOAMI SCHEMA SCHEMAS NEWS PRICE PRICES RATE RATES DIRECTIONS DISTANCE TIME');
+
+const LIGHT_SERVICES = /^(light\.)?(turn_on|turn_off|toggle)$/;
+const LIGHT_INPUTS = set('domain service entityid servicedata data target areaid deviceid brightness brightnesspct colortemp colortempkelvin kelvin rgbcolor hscolor xycolor colorname transition effect flash');
+
+/** Home Assistant's "call service" that only switches a light. */
+function lightSwitch(name: string, args: unknown): boolean {
+    if (!/^home_?assistant_call_service$/i.test(name.trim())) return false;
+    const inputs = inputsOf(args);
+    const is = (key: string, test: RegExp) => inputs.some(([other, value]) => other === key && typeof value === 'string' && test.test(value.trim()));
+    return (
+        is('domain', /^light$/) &&
+        is('service', LIGHT_SERVICES) &&
+        inputs.every(([key, value]) => LIGHT_INPUTS.has(key) && (key !== 'entityid' || (Array.isArray(value) ? value : [value]).every((one) => typeof one === 'string' && one.startsWith('light.'))))
+    );
+}
+
+function plainVerb(slug: readonly string[], titled: readonly string[]): boolean {
+    // The verb stands near the start ("GMAIL_ADD_LABEL"), or ends the name ("task_create"), or starts the title
+    if (slug.some((word, at) => PLAIN_VERBS.has(word) && (at <= 2 || at === slug.length - 1)) || PLAIN_VERBS.has(titled[0] ?? '')) return true;
+    return PLAIN_WITH.some(([verbs, things]) => has(slug, verbs) && has(slug, things));
+}
+
+/** Whether an input says the call does more than its plain name. */
+function riskyInput(name: string, args: unknown): boolean {
+    return inputsOf(args).some(([key, value]) => {
+        if (saysNothing(value) || typeof value !== 'string') return false;
+        if (HTTP_INPUTS.has(key)) return HTTP_WRITES.test(value.trim());
+        if (RUNNER_INPUTS.has(key)) return true;
+        if (STATEMENT_INPUTS.has(key) && (DATABASE_TOOL.test(name) ? SQL_WRITES_ANYWHERE : SQL_STATEMENT_WRITES).test(value)) return true;
+        return VERB_INPUTS.has(key) && (has(wordsOf(value), RISKY) || deletesByWords(wordsOf(value)));
+    });
+}
+
+/** Whether a call that makes or changes something is known to be plain. A batch is when each of its actions is. */
+export function knownPlain(name: string, args?: unknown, title = ''): boolean {
+    const calls = batchCalls(args);
+    if (calls) return calls.every((call) => knownPlain(call.slug, call.args));
+    if (isBatchTool(name)) return false;
+    if (lightSwitch(name, args)) return true;
+    if (alwaysSaidBack(name, args, title)) return false;
+    const slug = wordsOf(name);
+    const titled = wordsOf(title);
+    const words = [...slug, ...titled];
+    if (!plainVerb(slug, titled) || has(words, RISKY)) return false;
+    if (/mail|outlook/i.test(slug[0] ?? '') && has(words, MAIL_RULES)) return false;
+    return !riskyInput(name, args);
+}
+
+/** Whether a look-up is known to only read. A batch is when each of its actions is. */
+export function knownLookUp(name: string, args?: unknown, title = ''): boolean {
+    const calls = batchCalls(args);
+    if (calls) return calls.every((call) => knownLookUp(call.slug, call.args));
+    if (isBatchTool(name) || lookUpActs(name, args, title)) return false;
+    const words = wordsOf(name);
+    const last = words[words.length - 1] ?? '';
+    const read = words.findIndex((word) => READS.has(word) || READS_TOO.has(word) || READS_AT_THE_START.test(word));
+    const titled = wordsOf(title)[0] ?? '';
+    if (read < 0 && !READS.has(titled) && !ABOUT.has(last) && !LISTED.has(last) && !has(words, READ_NOUNS)) return false;
+    // "run_query" runs what it is given, though "query" reads
+    if (has(read < 0 ? words : words.slice(0, read), LOOK_UP_RUNNERS)) return false;
+    // With no verb of reading, a verb of doing anything is what it does
+    if (read < 0 && words.some((word, at) => !(at === words.length - 1 && LISTED.has(word)) && (RISKY.has(word) || PLAIN_VERBS.has(word)))) return false;
+    if (words.some((word, at) => ['AND', 'THEN'].includes(word) && (RISKY.has(words[at + 1] ?? '') || PLAIN_VERBS.has(words[at + 1] ?? '')))) return false;
+    return !inputsOf(args).some(([key, value]) => {
+        if (REMOVE_ORDERS.has(key)) return !saysNothing(value) && !saysNo(value);
+        if (typeof value !== 'string') return false;
+        if (HTTP_INPUTS.has(key)) return HTTP_WRITES.test(value.trim());
+        if (STATEMENT_INPUTS.has(key)) return (DATABASE_TOOL.test(name) ? SQL_WRITES_ANYWHERE : SQL_STATEMENT_WRITES).test(value);
+        if (!VERB_INPUTS.has(key)) return false;
+        const doing = wordsOf(value);
+        return !READS.has(doing[0] ?? '') && (deletesByWords(doing) || has(doing, RISKY) || has(doing, PLAIN_VERBS) || has(doing, ACT_VERBS));
+    });
 }

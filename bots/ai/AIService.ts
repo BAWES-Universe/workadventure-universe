@@ -178,7 +178,7 @@ import { appActionMakesFiles, appFileLinksOf, fileLinksOf } from './ToolFileLink
 import { FORGET_MEMORY_TOOL, WHAT_I_REMEMBER_TOOL, isMemoryTool, memoryToolDefinitions, memoryToolsNote, runMemoryTool } from './MemoryTools';
 import type { StartKeyStore } from '../server/ComputerStartKeys';
 import { CANCEL_JOB_TOOL, COMPUTER_JOBS_TOOL, JOB_FIRST_TOOL, PAUSE_JOB_TOOL, RESUME_JOB_TOOL, STOP_COMPUTER_TOOL, TELL_JOB_TOOL, computerControlToolDefinitions, findJob, newControlState, runComputerControlTool, startControlTurn } from './ComputerControlTools';
-import { acceptedOfferArgs, askBeforeNewJob, blockedComputerCall, computerRequest, NEW_JOB_ASK_NOTE, NEW_JOB_CARD_NOTE, newJobAskSaid, settleCarryOn, READ_ONLY_NOTE, unavailableForRequest, newJobQuestion, retryQuestion, SPOKEN_CONSENT_NOTE, TYPED_ONLY_CONTROLS, type ComputerRequest } from './ComputerRequest';
+import { acceptedOfferArgs, askBeforeNewJob, blockedComputerCall, computerRequest, NEW_JOB_ASK_NOTE, NEW_JOB_CARD_NOTE, newJobAskSaid, settleCarryOn, READ_ONLY_NOTE, unavailableForRequest, newJobCard, newJobQuestion, retryQuestion, SPOKEN_CONSENT_NOTE, TYPED_ONLY_CONTROLS, type ComputerRequest } from './ComputerRequest';
 import { asksToTryAgain, offersTryAgain, tryAgainNote, type RetryJob } from './ComputerTryAgain';
 import { SPOKEN_NOT_RUN_NOTE, waitsForTyping } from './SpokenTurn';
 import { runsFromSpeech } from '../mcp/Undoable';
@@ -5185,12 +5185,13 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
     }
 
     /** Runs use_computer for the person in this direct message. Orbit starts the job and only for the Brick's owner. */
-    private async runComputerToolCall(args: Record<string, unknown>, where: { adminApiService?: AdminApiService; botId?: string; playerId?: number; apps?: string[]; reviewed?: ReadonlySet<string> }): Promise<Record<string, unknown>> {
+    private async runComputerToolCall(args: Record<string, unknown>, where: { adminApiService?: AdminApiService; botId?: string; playerId?: number; apps?: string[]; reviewed?: ReadonlySet<string>; /** The “Start a new job?” they said yes to, by its title. */ taken?: string }): Promise<Record<string, unknown>> {
         const admin = where.adminApiService ?? this.adminApiService;
         const memory = where.botId && where.playerId !== undefined ? this.conversationMemory?.getMemory(where.botId, where.playerId) : undefined;
         const userId = memory?.userUuid;
         if (!admin || !where.botId || !userId || !this.ownBricks.has(where.botId)) return { error: "That can't be done in this chat right now." };
         const botId = where.botId;
+        const card = where.taken ? newJobCard(memory.dmRoomId, where.taken) : undefined;
         const result = await runComputerTool(args, {
             admin,
             botId,
@@ -5203,6 +5204,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
             ...(memory?.dmRoomId && memory.dmEventId ? { inbound: { roomId: memory.dmRoomId, eventId: memory.dmEventId, ...(memory.dmEventTs !== undefined ? { ts: memory.dmEventTs } : {}) } } : {}),
             apps: where.apps,
             reviewed: where.reviewed,
+            ...(card ? { newJobCard: card } : {}),
             // The job "try again" carries on in this turn, when the person asked for it (piece 8)
             ...(memory?.computerRetry ? { retry: memory.computerRetry } : {}),
             // The same ask again in this turn (the reply written again, a tool call retried) sends the first ask's key: one job, never two
@@ -6792,7 +6794,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                         result = await this.runComputerToolCall(
                             acceptedTask ? acceptedOfferArgs(acceptedTask, typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : toolCall.arguments) :
                                 typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : toolCall.arguments || {},
-                            { adminApiService, botId, playerId, reviewed: reviewedApps, apps: [...new Set([...(toolServerMap?.values() ?? [])].flatMap(appsOf).filter((entry) => entry.connectionId || entry.readyMade).map((entry) => entry.serverName).filter((name): name is string => !!name))] }
+                            { adminApiService, botId, playerId, reviewed: reviewedApps, ...(acceptedTask ? { taken: acceptedTask } : {}), apps: [...new Set([...(toolServerMap?.values() ?? [])].flatMap(appsOf).filter((entry) => entry.connectionId || entry.readyMade).map((entry) => entry.serverName).filter((name): name is string => !!name))] }
                         );
                         break;
 
@@ -7020,6 +7022,8 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
             if (!chat?.person.signedIn || !chat.person.identifier) return false;
             const person = { uuid: chat.person.identifier, name: chat.person.name, playerId };
             approvals.touch(botId, spaceName, person);
+            // A no or a wait right after their yes, said or typed, holds back what has not started yet, though no card waits any more
+            approvals.typedWords?.(botId, spaceName, person, message);
             const taken = botClient.takeSpoken?.(spaceName, playerId);
             const how = taken || turnSaidAloud() ? 'spoken' : 'typed';
             // A line written before their card appeared (it waited behind the answer that showed the card) is not their answer

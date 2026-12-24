@@ -35,7 +35,9 @@ const FROM_SPEECH: readonly string[] = [
     'send_image', 'send_file', 'send_audio', 'send_video',
     SET_REMINDER_TOOL, MY_TASKS_TOOL, KEEP_WORKDAYS_TOOL,
     OFFER_APP_TOOL, ASK_FOR_KEY_TOOL, ASK_PERSON_TOOL, WHAT_I_REMEMBER_TOOL,
-    // Each can be stopped or taken back afterwards; the file offer only shows a card
+    // The first three can be stopped afterwards. A note to the Universe team (ReportTools) goes with the Brick's own words about
+    // the product, with “Take it back” under it in the chat for 24 hours; their own words never go without their Send. The file
+    // offer only shows a card
     SET_BRIEFING_TOOL, SET_WATCH_TOOL, SET_GOAL_TOOL, REPORT_TOOL, OFFER_FILE_TOOL,
 ];
 

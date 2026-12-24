@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ToolApprovals, type Outcome, type ProposeInput } from '../ToolApprovals';
 import { FakeOrbit } from './FakeOrbit';
 import { ASK_KEY, type AskField } from '../ApprovalCard';
-import { cannotSayLine, composeQuestion, parseSpokenAnswer, SpokenAsks } from '../SpokenAsk';
+import { cannotSayLine, composeQuestion, notRecordedLine, parseSpokenAnswer, SpokenAsks } from '../SpokenAsk';
 import type { GateDecision } from '../ToolGate';
 import { MCPConnector, type ToolServerEntry } from '../MCPConnector';
 import { ToolGate } from '../ToolGate';
@@ -535,6 +535,24 @@ describe('in a held turn, from the tool call to the yes', () => {
         return { ...s, approvals, service, toolCall, line, playedWhole };
     }
 
+    it.each([
+        ['said', true],
+        ['typed', false],
+    ])('does not start it when "no" follows the yes at once, %s', async (_how, aloud) => {
+        const h = held();
+        await h.toolCall();
+        h.playedWhole();
+        let open!: () => void;
+        const waits = new Promise<void>((resolve) => (open = resolve));
+        Object.assign(h.approvals['deps'], { gate: { decide: async () => (await waits, ASK) } });
+        expect(await h.line('yes')).toBe(true);
+        if (aloud) await h.line('no, wait');
+        else await h.service['whileCardWaits']('b1', 7, 'no, wait', 'p', SPACE, { getPersonForArtifacts: () => ({ signedIn: true, identifier: SARA.uuid, name: 'Sara' }) } as never);
+        open();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(h.run).not.toHaveBeenCalled();
+    });
+
     it('takes the holder\'s yes once the question was heard, and runs the call once', async () => {
         const h = held();
         const question = (await h.toolCall()).sharedLine as string;
@@ -667,7 +685,7 @@ describe('a spend is asked with its price', () => {
         expect(composeQuestion(facts('SHOP_PLACE_ORDER', { total: '4.5', currency: 'KWD' }), false)).toBe("I'll do this: shop place order in Shop. Price: 4.5 KWD. Shall I go ahead?");
         expect(composeQuestion(facts('SHOP_PLACE_ORDER', { amount: '$20' }), false)).toContain('Price: 20 $.');
         expect(composeQuestion(facts('SHOP_PLACE_ORDER', { total_price: { amount: 5, currency: 'USD' } }), true)).toBeNull();
-        expect(composeQuestion(facts('BANK_CREATE_TRANSFER', { amount: 7, currency: 'KWD' }), true)).toContain('السعر: 7 KWD.');
+        expect(composeQuestion(facts('BANK_CREATE_TRANSFER', { amount: 7, currency: 'KWD' }, { actsAs: 'Shop', lines: [{ label: 'To', text: 'Omar' }] }), true)).toContain('السعر: 7 KWD.');
     });
 
     it.each([
@@ -719,6 +737,7 @@ describe('no or wait after the yes, or heard only in part', () => {
         ['said', (s: ReturnType<typeof setup>) => s.approvals.onPersonMessage('b1', ROOM, SARA, 'no, wait')],
         ['half heard', (s: ReturnType<typeof setup>) => s.approvals.halfHeard('b1', ROOM, SARA, 'wait')],
         ['typed', (s: ReturnType<typeof setup>) => s.approvals.typedWords('b1', ROOM, SARA, 'no, wait')],
+        ['tapped “Don’t” late', (s: ReturnType<typeof setup>) => s.approvals.handleTap('b1', ROOM, SARA, { ask: 'act_1', revision: 1, tap: { action: 'decide', option: 'decline' } })],
     ])('does not start the action when they say no, %s', async (_how, then) => {
         const s = await afterTheYes(then);
         expect(s.run).not.toHaveBeenCalled();
@@ -761,6 +780,19 @@ describe('no or wait after the yes, or heard only in part', () => {
         ask();
         expect(await s.say('yes')).toEqual({ computer: { kind: 'control' } });
         expect(s.approvals.calledOff('b1', ROOM, SARA)).toBe(false);
+    });
+});
+
+describe('a yes that fails', () => {
+    it('is answered aloud also on an error nobody expected, and nothing runs', async () => {
+        const s = setup();
+        await s.propose();
+        s.heard();
+        s.orbit.decide = async () => {
+            throw new TypeError('unexpected');
+        };
+        expect(await s.say('yes')).toEqual({ again: notRecordedLine(false) });
+        expect(s.run).not.toHaveBeenCalled();
     });
 });
 

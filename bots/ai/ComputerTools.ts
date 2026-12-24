@@ -277,6 +277,8 @@ export interface ComputerToolContext {
     onStarted?: (jobId: string) => void;
     /** Set where a spoken yes allowed this start: whether they have said no or wait since. Asked right before anything is sent. */
     calledOff?: () => boolean;
+    /** Set where this start takes up a “Start a new job?” card: the card's button and a yes to it share the key kept here. */
+    newJobCard?: { key?: string };
     /**
      * "Try again" (piece 8): the ended job Orbit named for this turn, only when the person's words ask to try again or this is their first message since Brick told them how it ended
      * (`ComputerTryAgain`). A `use_computer` with `try_again: true` carries THAT job on, under its title; without it (or without `try_again`) a start is an ordinary fresh job.
@@ -723,6 +725,13 @@ export async function runComputerTool(args: Record<string, unknown>, context: Co
     const current: StoredStartPayload = { title: job, ...(brief ? { brief } : {}), ...(args.reads_only === true ? { writes: false } : {}), ...(plan ? { plan } : {}), ...(context.origin ? { origin: context.origin } : {}), ...(carryOn ? { continues: carryOn.id } : {}) };
     // A new start of THIS inbound event has the key its event, chat and ordinal make (the same event again, the same key); a start the chat did not come from has a random one
     const newKey = (): string => {
+        const card = context.newJobCard;
+        if (card?.key) return card.key;
+        const key = freshKey();
+        if (card) card.key = key;
+        return key;
+    };
+    const freshKey = (): string => {
         if (!context.inbound || !context.confirmations) return timedKey(Date.now(), randomUUID().replace(/-/g, ''));
         // A reply written again has a new queue that counts from 0, but the starts the first one made are kept (their entries stay for the turn): a new start never takes the key of a kept one
         const kept = new Set<string>();
@@ -795,6 +804,8 @@ export async function runComputerTool(args: Record<string, unknown>, context: Co
             // Only a record this call stored (the one another server stored for the same key is that server's: its send may be open), and then only while no other server has been given it since:
             // one that was may be sending the same key right now, and the record is what lets the next ask find that start
             if (ownsRecord) await context.startKeyStore?.delete(scope, startKey, { unlessRead: true }).catch(() => undefined);
+            // Nothing was made under it: a later yes to the card is a new start
+            if (context.newJobCard?.key === startKey) delete context.newJobCard.key;
             leave();
         };
         let looked: StartAnswer | undefined;
@@ -932,6 +943,7 @@ export async function runComputerTool(args: Record<string, unknown>, context: Co
             context.startKeys?.set(keptAsked, entry);
             context.startKeys?.set(FOUND_EARLIER_SLOT, { key: startKey, at: now, open: false, found: started.reason, ...(title ? { title } : {}) });
             await context.startKeyStore?.delete(scope, startKey).catch(() => undefined);
+            if (context.newJobCard?.key === startKey) delete context.newJobCard.key;
             return terminalAnswer(started.reason, title, context);
         }
         // The words that went out are an EARLIER ask's (the resend of a start the game could not settle, while the person asks something else now), and they made a job: that job is what every call

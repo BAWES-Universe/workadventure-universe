@@ -4,6 +4,7 @@ import { COMPUTER_TOOL, isComputerTool } from './ComputerTools';
 import { NEW_JOB_ASK_NOTE, NEW_JOB_CARD_NOTE, newJobAskSaid, stillRunningLine } from './ComputerTryAgainWords';
 import { quotedTitle } from './JobStatusLine';
 import type { BotPlayerMemory, ConversationMessage } from '../memory/ConversationMemory';
+import { hideSecrets } from '../server/hideSecretsInChat';
 
 export const CARRY_ON_NOTE = 'They wrote about carrying on but did not ask to try the failed job again. No new computer job was started. Pass their words to a waiting job, answer from the record, ask whether to try it again, or offer to start a new job.';
 // The person's own words for “not the old job”: an ORDER for a new job, and only one that OPENS its sentence (“Start a new job and continue the booking”, “Forget the old one. Book…”, ابدأ مهمة جديدة…), or that
@@ -185,6 +186,25 @@ function asksForWork(command: string): boolean {
     return /^(?:get me|fetch|find|collect|look up|open|start a new job|search|make(?! sure| certain)|research|compare|book|download|check prices|create|build|write|prepare|send|جيب لي|جيبلي|هات|اجمع|افتح|ابحث|دور|قارن|احجز|نزل|اكتب|جهز|ارسل) .+/.test(command);
 }
 
+/**
+ * The “Start a new job?” cards that were sent, by chat and title: the card's button and a yes to it (said or typed) start it under
+ * one key, so it is one paid job. In memory alone: after a restart each starts under its own, as before.
+ */
+const newJobCards = new Map<string, { key?: string }>();
+const MAX_NEW_JOB_CARDS = 500;
+const newJobCardId = (room: string, title: string): string => JSON.stringify([room, hideSecrets(title).replace(/\s+/g, ' ').trim().slice(0, 200)]);
+
+/** A card went out: it is a new offer, also of a title offered before. */
+export function rememberNewJobCard(room: string | undefined, title: string): void {
+    if (!room || !title.trim()) return;
+    const id = newJobCardId(room, title);
+    newJobCards.delete(id);
+    newJobCards.set(id, {});
+    if (newJobCards.size > MAX_NEW_JOB_CARDS) newJobCards.delete(newJobCards.keys().next().value as string);
+}
+
+export const newJobCard = (room: string | undefined, title: string): { key?: string } | undefined => (room ? newJobCards.get(newJobCardId(room, title)) : undefined);
+
 // Only the DM delivery callback can tag an offer. Reconstructed history, tool output and pasted text have no tag.
 const deliveredOffers = new WeakMap<ConversationMessage, { room: string; task: string; at: number; answeredBy?: string }>();
 
@@ -197,6 +217,8 @@ export function rememberComputerOffer(line: ConversationMessage | undefined, roo
     const task = /^(?:(?:do you )?want me to|shall i|should i|would you like me to) (?:start|run) a new (?:computer )?job to (.+)\?$/i.exec(offer)?.[1]
         ?? /^(?:تبيني|هل تريد ان|هل تريدني ان) (?:أ|ا)بدأ مهمة جديدة (.+)[؟?]$/.exec(offer)?.[1];
     if (task && !asksToTryAgain(task) && !/ (?:retry|try again|again|or|او|عيدها|مرة ثانية) /.test(plainWords(task))) {
+        // An offer in words is not the card of an earlier one
+        newJobCards.delete(newJobCardId(room, task));
         deliveredOffers.set(line, { room, task, at });
     }
 }

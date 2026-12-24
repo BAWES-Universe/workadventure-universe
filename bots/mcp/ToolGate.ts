@@ -28,7 +28,7 @@ import type { AdminApiService, BotAccessPerson } from '../server/AdminApiService
 import type { BotAccessGate } from '../server/BotAccessGate';
 import { batchParts, isBatchTool, judgeAction, linkToolHeading, offLine, strictestOf, type BatchPart } from './AppActions';
 import { type ToolHeading } from './ToolCatalog';
-import { alwaysSaidBack, lookUpActs } from './SaidBack';
+import { knownLookUp, knownPlain } from './SaidBack';
 import { hasWayBack, ownerChoseRightAway, runsFromSpeech } from './Undoable';
 import { ToolPolicySource, type ServerPolicy } from './ToolPolicy';
 import { WORKFLOW_TOOLS, type WorkflowCheck } from './GitHubWorkflowCheck';
@@ -222,11 +222,11 @@ export class ToolGate {
         const refused = await this.missingPermission(call, heading);
         if (refused) return refused;
 
-        const saidBack = heading === 'looksUp' && lookUpActs(call.toolName, call.args, call.toolTitle) ? { saidBack: true } : {};
+        const saidBack = heading === 'looksUp' && !knownLookUp(call.toolName, call.args, call.toolTitle) ? { saidBack: true } : {};
         if (setting === 'asksFirst') {
             return { kind: 'ask', heading, notReviewed: false, policyRevision: policy.policyRevision, fingerprint: tool.fingerprint, ...saidBack };
         }
-        const fromSpeech = !alwaysSaidBack(call.toolName, call.args, call.toolTitle) && ownerChoseRightAway(tool.setting, policy.settings[heading], heading, call.toolName);
+        const fromSpeech = knownPlain(call.toolName, call.args, call.toolTitle) && ownerChoseRightAway(tool.setting, policy.settings[heading], heading, call.toolName);
         return { kind: 'run', heading, policyRevision: policy.policyRevision, fingerprint: tool.fingerprint, ...(fromSpeech ? { fromSpeech } : {}), ...saidBack };
     }
 
@@ -336,11 +336,11 @@ export class ToolGate {
         const fingerprint = call.fingerprint ?? '';
         const aloud =
             verdict.heading !== 'deletesOrSends' &&
-            !alwaysSaidBack(part.slug, part.args, verdict.title) &&
+            knownPlain(part.slug, part.args, verdict.title) &&
             (ownerChoseRightAway(verdict.own, policy.settings[verdict.heading], verdict.heading, part.slug) || hasWayBack(part.slug, part.args))
                 ? { fromSpeech: true }
                 : {};
-        const saidBack = verdict.heading === 'looksUp' && lookUpActs(part.slug, part.args, verdict.title) ? { saidBack: true } : {};
+        const saidBack = verdict.heading === 'looksUp' && !knownLookUp(part.slug, part.args, verdict.title) ? { saidBack: true } : {};
         if (verdict.setting === 'asksFirst') return judged({ kind: 'ask', heading: verdict.heading, notReviewed: false, policyRevision: policy.policyRevision, fingerprint, ...aloud, ...saidBack });
         return judged({ kind: 'run', heading: verdict.heading, policyRevision: policy.policyRevision, ...(fingerprint ? { fingerprint } : {}), ...aloud, ...saidBack });
     }

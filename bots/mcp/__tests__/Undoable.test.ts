@@ -167,10 +167,10 @@ describe('the owner’s own Right away on what makes or changes', () => {
     it('cannot tell a chosen Right away from the starting one on “Makes new things”, or on GitHub: the stricter reading asks', async () => {
         expect(await gate('appActions', [['CRM_CREATE_CONTACT', {}]]).decide(call('CRM_CREATE_CONTACT', {}))).toMatchObject({ kind: 'ask' });
         expect(await gate('tools', [['create_contact', {}]]).decide(call('create_contact', {}))).toMatchObject({ kind: 'ask' });
-        const github = gate('appActions', [['github_merge_pull_request', { heading: 'changesThings' }]]);
-        expect(await github.decide(call('github_merge_pull_request', {}))).toMatchObject({ kind: 'ask' });
-        const theirs = gate('appActions', [['github_merge_pull_request', chose('changesThings')]]);
-        expect(await theirs.decide(call('github_merge_pull_request', {}))).toMatchObject({ kind: 'run' });
+        const github = gate('appActions', [['github_add_labels_to_an_issue', { heading: 'changesThings' }]]);
+        expect(await github.decide(call('github_add_labels_to_an_issue', {}))).toMatchObject({ kind: 'ask' });
+        const theirs = gate('appActions', [['github_add_labels_to_an_issue', chose('changesThings')]]);
+        expect(await theirs.decide(call('github_add_labels_to_an_issue', {}))).toMatchObject({ kind: 'run' });
         expect(ownerChoseRightAway(null, 'rightAway', 'makesNew', 'CRM_CREATE_CONTACT')).toBe(false);
         expect(ownerChoseRightAway(null, 'rightAway', 'changesThings', 'CRM_UPDATE_CONTACT')).toBe(true);
         expect(ownerChoseRightAway('asksFirst', 'rightAway', 'changesThings', 'CRM_UPDATE_CONTACT')).toBe(false);
@@ -308,7 +308,6 @@ const QUIET: Case[] = [
     ['LINEAR_CREATE_LINEAR_ISSUE', { title: 'x' }],
     ['NOTION_CREATE_NOTION_PAGE', { title: 'x', visibility: 'private' }],
     ['GITHUB_ADD_LABELS_TO_AN_ISSUE', { labels: ['bug'] }],
-    ['github_merge_pull_request', { pull_number: 1 }],
     ['TODOIST_CREATE_TASK', { content: 'write to bob@x.com' }],
     ['SHAREPOINT_CREATE_FOLDER', { name: 'x' }],
 ];
@@ -341,8 +340,8 @@ describe.each([
             expect(await app.decide(call(name, args, false))).toMatchObject({ kind: 'run' });
             expect(await own.decide(call(name, args, false))).toMatchObject({ kind: 'run' });
         }
-        // A look-up never asks
-        expect(await gate('appActions', [['X_LOOK', { heading: 'looksUp' }]]).decide(call('X_LOOK', args))).toMatchObject({ kind: 'run' });
+        // A look-up never asks for its inputs, unless they say it writes (an HTTP method)
+        expect(await gate('appActions', [['X_LOOK', { heading: 'looksUp' }]]).decide(call('X_LOOK', args))).toMatchObject({ kind: 'method' in args ? 'ask' : 'run' });
     });
 });
 
@@ -355,7 +354,9 @@ describe('what tells nobody and costs nothing', () => {
 
     it('reads a tool’s title too, as a key App names its operation there', async () => {
         const g = gate('tools', [['tap_newone_ab12', chose('makesNew')]]);
-        expect(await g.decide(call('tap_newone_ab12', {}))).toMatchObject({ kind: 'run' });
+        // Its name says nothing plain, so on its own it asks
+        expect(await g.decide(call('tap_newone_ab12', {}))).toMatchObject({ kind: 'ask' });
+        expect(await g.decide({ ...call('tap_newone_ab12', {}), toolTitle: 'Create a note' })).toMatchObject({ kind: 'run' });
         expect(await g.decide({ ...call('tap_newone_ab12', {}), toolTitle: 'Create a charge' })).toMatchObject({ kind: 'ask' });
         expect(await g.decide({ ...call('tap_newone_ab12', {}), toolTitle: 'Send the receipt' })).toMatchObject({ kind: 'ask' });
     });

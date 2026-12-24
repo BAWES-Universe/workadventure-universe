@@ -955,9 +955,9 @@ export class ToolApprovals {
             return await inTurn(turn, () => this.actOnTap(botId, roomId, person, found, tap, spoken));
         } catch (error) {
             console.warn(`[ToolApprovals] Could not take the tap on ${tap.ask}:`, errorText(error));
+            // A spoken yes is answered aloud by its caller, in its own words, whatever went wrong: never with silence
+            if (spoken) return 'unrecorded';
             if (error instanceof OrbitActionsUnavailable) {
-                // A spoken yes is answered aloud by its caller, in its own words
-                if (spoken) return 'unrecorded';
                 await this.tell(botId, roomId, person, "I couldn't record that. Tap again in a moment.").catch(() => undefined);
             }
         }
@@ -971,6 +971,8 @@ export class ToolApprovals {
         switch (tap.tap.action) {
             case 'decide': {
                 const option: AskDecision = tap.tap.option;
+                // “Don’t” right after a yes said out loud: what that yes allowed and has not started stays unstarted
+                if (option === 'decline' && card.saidYes) this.callOff(SpokenAsks.key(botId, roomId, person.uuid));
                 // "Allow more" lasts as this bot's own setting says; the server's own times only when Orbit can't be read
                 const times = option === 'approveAndRemember' ? allowMoreTimesOf(await this.settings(botId)) : undefined;
                 const answer = await orbit.decide(botId, id, {
@@ -1528,7 +1530,8 @@ export class ToolApprovals {
 
     /** A typed line of theirs: a no or a wait in it also holds back what their last spoken yes has not started yet. */
     typedWords(botId: string, roomId: string, person: Asker, words: string): void {
-        if (refusesOrChanges(words)) this.callOff(SpokenAsks.key(botId, roomId, person.uuid));
+        const key = SpokenAsks.key(botId, roomId, person.uuid);
+        if (closesAsk(words, this.spokenAsks.get(key))) this.callOff(key);
     }
 
     /** Whether they said no or wait after their last spoken yes: asked right before what that yes allowed is started. */

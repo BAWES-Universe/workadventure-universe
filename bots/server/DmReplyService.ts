@@ -15,7 +15,7 @@ import { BaseBehavior } from '../behaviors/BaseBehavior';
 import { BotClient } from '../client/BotClient';
 import { parseEmotionsFromResponse, appendStreamedChunk, moodOf } from '../ai/EmotionParser';
 import { cardTextsOf, wholeReplyOf, cardsForReply, shieldCards, type PendingCards, type ReplyCardsToSend } from '../ai/ReplyCards';
-import { rememberAskedNewJob, rememberComputerOffer } from '../ai/ComputerRequest';
+import { rememberAskedNewJob, rememberComputerOffer, rememberNewJobCard } from '../ai/ComputerRequest';
 import { ROOM_CARD_MARK } from '../ai/AIService';
 import type { ConversationMessage, PendingMedia } from '../memory/ConversationMemory';
 import type { ArtifactCard } from '../ai/ArtifactTools';
@@ -1117,6 +1117,7 @@ export class DmReplyService extends BaseBehavior {
             ...(readItAll ? { readItAll: true } : {}),
             media,
             newJobDelivered: () => {
+                if (newJob) rememberNewJobCard(hooks.roomId, newJob.title);
                 if (newJob?.ask && askedLine) rememberAskedNewJob(askedLine, hooks.roomId, newJob.title);
             },
             keep: (...args: Parameters<typeof keep>) => {
