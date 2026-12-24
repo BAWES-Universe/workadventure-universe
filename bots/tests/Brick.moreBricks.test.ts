@@ -395,6 +395,17 @@ describe('A reply that made a Brick, or suggests one', () => {
         expect(changedItself).toHaveBeenCalledWith(BRICK, 'user-alice');
     });
 
+    it('does not drop the reply after a change of voice alone, and says something', async () => {
+        const note: BrickNote = { kind: 'changed', voice: true };
+        const { service, generate } = makeReplies(brickConfig);
+        generate.mockImplementationOnce(async function* () {
+            const memory = (service as unknown as { conversationMemory: ConversationMemory }).conversationMemory;
+            (memory.getMemory(BRICK, service.playerIdFor(ALICE))!.pendingBricks ??= []).push(note);
+            yield { content: '', done: true, metadata: {} };
+        });
+        expect(await service.reply(BRICK, person, 'talk like before', [], { roomId: ROOM })).toMatchObject({ text: 'Done.', bricks: [note] });
+    });
+
     it('still sends the card when the model fails after the Brick changed itself, and does not count their own voice note as outside words', async () => {
         const note: BrickNote = { kind: 'changed', name: { before: 'Brick', after: 'Chef' } };
         const { service, generate } = makeReplies(brickConfig);

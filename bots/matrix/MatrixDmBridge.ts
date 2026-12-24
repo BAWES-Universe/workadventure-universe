@@ -3080,7 +3080,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
             const reportField = reportsHere.length > 0 ? { [BRICK_REPORTS_KEY]: reportsHere } : {};
             // What it changed about itself names what it is told to be like, so it rides only into a chat still theirs and the Brick's alone
             const changed = reply.bricks?.find((note) => note.kind === 'changed');
-            const changedHere = changed?.kind === 'changed' && this.stillTheirs(event.room_id, botUserId, person.matrixUserId) ? changed : undefined;
+            // A change of voice alone has no card
+            const changedHere = changed?.kind === 'changed' && (changed.name || changed.look || changed.personality) && this.stillTheirs(event.room_id, botUserId, person.matrixUserId) ? changed : undefined;
             const changedField = changedHere ? { [BRICK_CHANGED_KEY]: { name: changedHere.name, look: changedHere.look, personality: changedHere.personality } } : {};
             if (reply.roomLink && reply.text) {
                 // A reply that names the bot's room carries it, so the game shows a card to go there.

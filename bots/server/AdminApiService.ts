@@ -1035,7 +1035,18 @@ export type AiHealthReport = ({ ok: true } | { ok: false; rejected: boolean; sta
 };
 
 type BrickSelfPart = { before: string | null; after: string };
-export type BrickSelfChanged = { name?: BrickSelfPart; characterTextureId?: BrickSelfPart; chatInstructions?: BrickSelfPart };
+export type BrickSelfChanged = { name?: BrickSelfPart; characterTextureId?: BrickSelfPart; chatInstructions?: BrickSelfPart; voice?: BrickVoiceNow };
+/** What a Brick asks Orbit to change about its voice: a change, or going back. */
+export type BrickVoiceAsk = { voiceId?: string; language?: string; expression?: 'restrained' | 'natural' | 'expressive'; on?: true } | { back: true };
+/** A Brick's voice as the chat says it: its name (null when it has none yet) and whether voice is on. */
+export type BrickVoiceNow = { name: string | null; on: boolean };
+export type BrickVoices = { voice: BrickVoiceNow; canPick: boolean; languageListed: boolean; voices: { voiceId: string; name: string; description: string }[] };
+
+const brickVoiceNow = (value: unknown): BrickVoiceNow | undefined => {
+    const one = value as { name?: unknown; on?: unknown } | null | undefined;
+    if (!one || typeof one.on !== 'boolean') return undefined;
+    return { name: typeof one.name === 'string' ? one.name : null, on: one.on };
+};
 
 export class AdminApiService {
     private adminApiUrl: string;
@@ -1568,18 +1579,19 @@ export class AdminApiService {
     }
 
     /**
-     * A Brick changes its own name, look or personality at its owner's ask (bots/ai/BrickSelf.ts): Orbit answers each changed
+     * A Brick changes its own name, look, personality or voice at its owner's ask (bots/ai/BrickSelf.ts): Orbit answers each changed
      * part as it was and is now, or why it would not (its words, for the Brick to say). Throws when it cannot be reached.
      */
     async changeBrickItself(
         botId: string,
         userId: string,
-        change: { name?: string; characterTextureId?: string; personality?: { mode: 'add' | 'replace'; text: string } }
+        change: { name?: string; characterTextureId?: string; personality?: { mode: 'add' | 'replace'; text: string }; voice?: BrickVoiceAsk }
     ): Promise<{ changed: BrickSelfChanged } | { refused: string }> {
         const response = await this.brickCall<{ changed?: unknown }>('post', `api/bots/${encodeURIComponent(botId)}/self`, { userId, ...change }).catch((error: unknown) => {
             const answer = (error as { response?: { status?: number; data?: { error?: unknown; details?: unknown } } }).response;
-            // A 400 with words and no field list is Orbit saying no in its own words ("Its personality is full")
-            if (answer?.status === 400 && typeof answer.data?.error === 'string' && !answer.data.details) return { data: { refused: answer.data.error } };
+            // A 400 with words and no field list is Orbit saying no in its own words ("Its personality is full"); so is a voice
+            // that cannot be changed just now (409, or 502 with words: its company did not answer)
+            if ([400, 409, 502].includes(answer?.status ?? 0) && typeof answer?.data?.error === 'string' && !answer.data.details) return { data: { refused: answer.data.error } };
             throw error;
         });
         const data = response.data as { changed?: Record<string, unknown>; refused?: string };
@@ -1593,7 +1605,34 @@ export class AdminApiService {
         const name = part(data.changed.name);
         const characterTextureId = part(data.changed.characterTextureId);
         const chatInstructions = part(data.changed.chatInstructions);
-        return { changed: { ...(name ? { name } : {}), ...(characterTextureId ? { characterTextureId } : {}), ...(chatInstructions ? { chatInstructions } : {}) } };
+        const voice = brickVoiceNow((data.changed.voice as { after?: unknown } | undefined)?.after);
+        return { changed: { ...(name ? { name } : {}), ...(characterTextureId ? { characterTextureId } : {}), ...(chatInstructions ? { chatInstructions } : {}), ...(voice ? { voice } : {}) } };
+    }
+
+    /**
+     * The voices a person's own Brick can change to (bots/ai/BrickSelf.ts): Orbit answers at most six of its company's own,
+     * the ones that fit the wish first, or why it cannot. Throws when it cannot be reached.
+     */
+    async voicesForBrick(botId: string, userId: string, ask: { language?: string; wish?: string }): Promise<BrickVoices | { refused: string }> {
+        let response: AxiosResponse<Record<string, unknown>>;
+        try {
+            response = await this.brickCall<Record<string, unknown>>('get', `api/bots/${encodeURIComponent(botId)}/self/voices`, undefined, { userId, ...ask });
+        } catch (error) {
+            const answer = (error as { response?: { status?: number; data?: { error?: unknown; details?: unknown } } }).response;
+            if ([409, 502].includes(answer?.status ?? 0) && typeof answer?.data?.error === 'string') return { refused: answer.data.error };
+            throw error;
+        }
+        const data = response.data ?? {};
+        const voice = brickVoiceNow(data.voice);
+        if (!voice || !Array.isArray(data.voices)) throw new Error('Orbit answered without the voices');
+        const words = (value: unknown, max: number) => (typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().slice(0, max) : '');
+        const voices = data.voices.slice(0, 6).flatMap((one: unknown) => {
+            const listed = one as { voiceId?: unknown; name?: unknown; description?: unknown } | null;
+            return typeof listed?.voiceId === 'string' && listed.voiceId
+                ? [{ voiceId: listed.voiceId, name: words(listed.name, 80), description: words(listed.description, 160) }]
+                : [];
+        });
+        return { voice, canPick: data.canPick === true, languageListed: data.languageListed !== false, voices };
     }
 
     /** How often a job has to come back before a Brick is suggested for it, and every topic already suggested to this person (#1996). */

@@ -44,7 +44,7 @@ import { quantityOf, type BatchKind } from '../mcp/ToolQuantity';
 import { CONFIRM_SYSTEM, isConfirm, tapInstead } from '../mcp/NearbyWords';
 import { ASK_PERSON_TOOL, NEVER_ASK_RULE, askPersonDefinition, readQuestion, type QuestionAsked } from '../mcp/QuestionCard';
 import { SHOW_CARDS_TOOL, isShowCardsTool, linksIn, reportLine, runShowCards, showCardsDefinition } from './ReplyCards';
-import { CHANGE_MYSELF_TOOL, isSelfTool, readsOutside, runSelfTool, selfToolDefinition } from './BrickSelf';
+import { CHANGE_MYSELF_TOOL, VOICES_FOR_ME_TOOL, isSelfTool, readsOutside, runSelfTool, runVoicesTool, selfToolDefinition, voicesToolDefinition } from './BrickSelf';
 import { BRICK_ORIGIN, UNIVERSE_GUIDE_TOOL, formatUniverseGuide, readUniverseGuide, universeGuideDefinition } from './UniverseGuide';
 import type { BotAsksPort } from '../mcp/NearbyAsks';
 import { appendStreamedChunk, parseEmotionsFromResponse } from './EmotionParser';
@@ -76,7 +76,7 @@ const RECENT_FILES_WAIT_MS = 2000;
 const MAX_MADE_MEDIA = 500;
 /** Tools that send or look things up, and never make a file. */
 // (read_web_page is READ_WEB_PAGE_TOOL, named here as it is declared at the end of the file; universe_guide is UNIVERSE_GUIDE_TOOL)
-const MADE_NOTHING_TOOLS = new Set(['send_image', 'send_file', 'send_audio', 'send_video', 'get_people_on_map', 'get_bot_position', 'get_areas_on_map', 'navigate_to', 'read_web_page', 'universe_guide']);
+const MADE_NOTHING_TOOLS = new Set(['send_image', 'send_file', 'send_audio', 'send_video', 'get_people_on_map', 'get_bot_position', 'get_areas_on_map', 'navigate_to', 'read_web_page', 'universe_guide', 'voices_for_me']);
 /** A tool named like this lists or reads what was made before (list_imagines), so it didn't make what it returns. */
 const LOOKS_UP = /^(list|get|search|find|read|fetch|query|show)_/i;
 /** The answer of an App's link (a GitHub page, an email, a chat): data somebody else wrote, never a file the Brick's own tool made. */
@@ -2337,7 +2337,10 @@ export class AIService {
             }
             if (taskSettings && !forOthers) this.offerTaskTools(tools, toolServerMap);
             // Change its own name, look or personality: a person's own Brick, in its owner's direct messages only
-            if (brickChat && this.appToolsOn(botId, botClient, adminApiService) && !toolServerMap.has(CHANGE_MYSELF_TOOL)) tools.push(selfToolDefinition());
+            if (brickChat && this.appToolsOn(botId, botClient, adminApiService) && !toolServerMap.has(CHANGE_MYSELF_TOOL)) {
+                tools.push(selfToolDefinition());
+                if (!toolServerMap.has(VOICES_FOR_ME_TOOL)) tools.push(voicesToolDefinition());
+            }
             // A tool whose sign-in expired, or that did not answer: the bot is told which, and the people who manage it get the card (#1819).
             // Never for an answer for one person alone or for a Brick standing in for others: they use none of the owner's apps (#1993, #2005)
             const toolSignIn = options?.onlyForThem || forOthers ? undefined : await this.toolSignInFor(botId, toolIssues, channel, botClient, spaceName, playerId);
@@ -6529,6 +6532,20 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                                       userId: memory.userUuid,
                                       notes: (memory.pendingBricks ??= []),
                                       readOutside: readOutsideBefore,
+                                  })
+                                : { error: "That can't be done in this chat right now." };
+                        break;
+                    }
+
+                    case VOICES_FOR_ME_TOOL: {
+                        const admin = adminApiService ?? this.adminApiService;
+                        const memory = turnMemory;
+                        result =
+                            admin && botId && memory?.userUuid
+                                ? await runVoicesTool(typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : toolCall.arguments || {}, {
+                                      admin,
+                                      botId,
+                                      userId: memory.userUuid,
                                   })
                                 : { error: "That can't be done in this chat right now." };
                         break;
