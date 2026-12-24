@@ -7,7 +7,7 @@ rows = [json.loads(line) for line in (run / 'record.jsonl').read_text().splitlin
 head = next(row for row in rows if row['kind'] == 'run')
 key_file = results.parent / 'key-do-not-open-before-scoring.json'
 key = json.loads(key_file.read_text()) if key_file.exists() else {}
-HIDE = [(r'(?:/home/node|~)/[^\s`"\')]*', lambda m: '(folder)/' + m[0].rstrip('/').rsplit('/', 1)[-1]), (r'(?i)\bhermes\b', 'the assistant'), (r'(?i)\bagent37\b', 'the computer')]
+HIDE = [(r'(?:/home/node|~)/[^\s`"\')]*', lambda m: '(folder)/' + m[0].rstrip('/').rsplit('/', 1)[-1]), (r'/home/node\b', '(home folder)'), (r'(?i)\bhermes\b', 'the assistant'), (r'(?i)\bagent37\b', 'the computer')]
 # The line on a page's card (today's way) says no more than the file it came with
 CARD = re.compile(r'^.* · [\w ]+ · Version \d+$')
 # Anything that looks like a key stops the packing: it is looked at by hand
@@ -27,11 +27,14 @@ for folder in sorted(run.glob('task-*')):
         if line.get('id'): last[line['id']] = n
     start = lines[0]['at'] if lines else 0
     chat = [f"# Task {folder.name[5:]}", '']
+    # The title of a question card, which the person answered with a tap
+    asked_on_cards = {line['tap'].rsplit(': ', 1)[0].strip() for line in lines if ': ' in (line.get('tap') or '')}
     names, delivery = {}, 0
     for n, line in enumerate(lines):
         if line.get('tap') and line['tap'] not in ('Stop', 'Take over', 'Hand back'): continue
         if line.get('id') and last[line['id']] != n: continue
         if line.get('step') and not line['files']: continue
+        if line['from'] == 'brick' and line['text'].strip() in asked_on_cards: continue
         if not (line['text'].strip() or line['files'] or line.get('tap')): continue
         who = 'Person' if line['from'] == 'person' else 'Brick'
         text = '' if line['files'] and CARD.match(line['text'].strip()) else clean(line['text'])
