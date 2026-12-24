@@ -77,7 +77,7 @@ export interface RunReport {
 }
 
 /** How a run that said something was to be reported, kept with where its message went so a run handed out again after a restart reports that. */
-export type KeptReport = Pick<RunReport, 'outcome' | 'result' | 'progress' | 'reached' | 'raised'>;
+export type KeptReport = Pick<RunReport, 'outcome' | 'result' | 'progress' | 'reached' | 'raised' | 'held' | 'complete'>;
 
 /** What a run says about the things it saw, as the report carries it (nothing when it said none). */
 function recordsOfReport(records: CheckRecords | undefined): Pick<RunReport, 'raised' | 'held' | 'complete'> {
@@ -211,7 +211,8 @@ function keptReportOf(raw: unknown): KeptReport | null {
     if ((kept.outcome !== 'spoke' && kept.outcome !== 'waiting') || typeof kept.result !== 'string' || kept.result.length === 0) return null;
     const progress = typeof kept.progress === 'object' && kept.progress !== null ? (kept.progress as NonNullable<KeptReport['progress']>) : undefined;
     const raised = refsOf(kept.raised);
-    return { outcome: kept.outcome, result: hideSecrets(kept.result).slice(0, RESULT_MAX), ...(progress ? { progress } : {}), ...(kept.reached === true ? { reached: true } : {}), ...(raised.length > 0 ? { raised } : {}) };
+    const held = refsOf(kept.held);
+    return { outcome: kept.outcome, result: hideSecrets(kept.result).slice(0, RESULT_MAX), ...(progress ? { progress } : {}), ...(kept.reached === true ? { reached: true } : {}), ...(raised.length > 0 ? { raised } : {}), ...(held.length > 0 ? { held } : {}), ...(kept.complete === true ? { complete: true } : {}) };
 }
 
 /** One held notice of Orbit's answer, kept only when it has what saying it needs. */
@@ -599,7 +600,7 @@ export class BrickRunner {
         };
         // Kept with where the message went, so a run handed out again after a restart is reported as this, not as a plain "said". What the message carried
         // (its things, by id) is TOLD from the moment it was delivered: Orbit keeps that with the delivery, whatever the run does afterwards
-        const said = await this.say(run, result.message, transactionIdOfRun(run.runId), true, { outcome: report.outcome, result: report.result, progress: report.progress, reached: report.reached, ...(report.raised?.length ? { raised: report.raised } : {}) }, result.names);
+        const said = await this.say(run, result.message, transactionIdOfRun(run.runId), true, { outcome: report.outcome, result: report.result, progress: report.progress, reached: report.reached, ...(report.raised?.length ? { raised: report.raised } : {}), ...(report.held?.length ? { held: report.held } : {}), ...(report.complete ? { complete: true } : {}) }, result.names);
         if (said === 'left') {
             // What the run meant to report goes with the receipt: it is reported when Orbit has the delivery
             const pending = this.receipts.get(run.runId);
@@ -639,7 +640,7 @@ export class BrickRunner {
             return;
         }
         if (check) {
-            const kept: KeptReport = { outcome: 'waiting', result: result.message.slice(0, RESULT_MAX), raised: result.records?.raised };
+            const kept: KeptReport = { outcome: 'waiting', result: result.message.slice(0, RESULT_MAX), ...recordsOfReport(result.records) };
             // Written down before Orbit is asked: the question is out and the run is reported, so only the receipt is left to settle
             this.keepReceipt(run.runId, { eventId: spoke.eventId, kept, asked: true });
             if (!(await this.api.keepDelivered(run.runId, spoke.eventId, kept))) {

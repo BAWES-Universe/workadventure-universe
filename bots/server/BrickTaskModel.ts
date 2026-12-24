@@ -9,7 +9,8 @@ import type { TaskApps, TaskAppsSession } from './BrickTaskApps';
 import { cutWithNote } from './BrickAppAnswer';
 import { NO_TOOLS_REFUSAL } from '../ai/replyProblem';
 import { CheckReads } from './BrickCheckReads';
-import { decideCheck } from './BrickCheckDecision';
+import { contradictedBy, decideCheck } from './BrickCheckDecision';
+import { keyOf } from './BrickCheckRecords';
 import { FINISH_CHECK_TOOL, NO_FINISH_REASON, READ_PAGE_TOOL, TASK_MAX_STEPS, readFinish, taskPrompt, taskToolDefinitions, type TaskResult } from './BrickTaskRun';
 
 /** What the model of a Brick is told about the Brick itself. */
@@ -57,6 +58,10 @@ export class ModelTaskRunner implements BrickTaskModel {
         let result: TaskResult | null = null;
         const reads = new CheckReads();
         let finish: Record<string, unknown> = {};
+        // A goal that says it reached its outcome against a later receipt is shown the receipt once; the state it must then give is kept here
+        const disputes = new Map<string, string | undefined>();
+        let disputed = false;
+        let askedToShow = false;
         const runTool = async (name: string, args: Record<string, unknown>): Promise<string> => {
             if (name === READ_PAGE_TOOL) {
                 try {
@@ -71,6 +76,20 @@ export class ModelTaskRunner implements BrickTaskModel {
                 if ('error' in read) return JSON.stringify({ error: read.error });
                 if (read.result.kind !== 'cannot' && !apps?.waiting() && reads.needsReceiptLookup([...(read.result.records?.raised ?? []), ...(read.result.records?.held ?? [])])) {
                     return JSON.stringify({ error: 'Look again in that App for a later receipt or reversal for the same reference before reporting a bill. If you cannot check, use cannot.' });
+                }
+                if (read.result.kind === 'reached' && !apps?.waiting()) {
+                    const cited = [...(read.result.records?.raised ?? []), ...(read.result.records?.held ?? [])];
+                    const seen = reads.verify(cited);
+                    const later = seen.filter((one) => contradictedBy(one) && !disputes.has(keyOf(one.actual)));
+                    if (later.length) {
+                        for (const one of later) disputes.set(keyOf(one.actual), one.actual.state);
+                        return JSON.stringify({ error: `A later receipt says otherwise: ${later.map((one) => `${one.actual.ref} is now ${one.actual.state}`).join(', ')}. If the outcome is not reached after all, do not use reached. If it still is, keep each of these listed with its latest state.` });
+                    }
+                    if (seen.length < cited.length && !askedToShow) {
+                        askedToShow = true;
+                        return JSON.stringify({ error: 'A reference you listed is not in anything you read. Look again, or leave it out.' });
+                    }
+                    disputed = [...disputes].some(([key, state]) => !seen.some((one) => keyOf(one.actual) === key && one.original.state === state));
                 }
                 finish = args;
                 result = read.result;
@@ -110,7 +129,7 @@ export class ModelTaskRunner implements BrickTaskModel {
                 // A briefing is always delivered, so it keeps its own message.
                 const held = result as TaskResult;
                 if (apps?.waiting() && held.kind !== 'cannot' && run.kind !== 'schedule') return { kind: 'result', result: { kind: 'nothing_new', progress: held.progress } };
-                return { kind: 'result', result: decideCheck(run, held, reads, finish, apps?.waiting() ?? false) };
+                return { kind: 'result', result: decideCheck(run, held, reads, finish, apps?.waiting() ?? false, disputed) };
             }
             case 'not_permitted':
                 return { kind: 'stopped' };

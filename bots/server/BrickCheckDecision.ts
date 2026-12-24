@@ -75,7 +75,11 @@ export function itemReminder(run: DueRun): TaskResult | null {
     };
 }
 
-export function decideCheck(run: DueRun, result: TaskResult, reads: CheckReads, args: Record<string, unknown>, waiting: boolean): TaskResult {
+/** Whether a later receipt says something else than the state the model gave for a thing. */
+export const contradictedBy = ({ original, actual }: { original: RaisedRef; actual: RaisedRef }): boolean => actual.state !== original.state;
+
+/** `disputed`: the run was shown a later receipt against something it cited, and its final word did not take that state on. */
+export function decideCheck(run: DueRun, result: TaskResult, reads: CheckReads, args: Record<string, unknown>, waiting: boolean, disputed = false): TaskResult {
     const schedule = run.kind === 'schedule';
     if (result.kind === 'cannot') {
         if (!schedule) return result;
@@ -88,6 +92,8 @@ export function decideCheck(run: DueRun, result: TaskResult, reads: CheckReads, 
     const named = result.records?.raised ?? [];
     const verified = reads.verify(named);
     const heldRefs = reads.verify(result.records?.held ?? []);
+    // A goal never closes against a later receipt
+    if (result.kind === 'reached' && (disputed || [...heldRefs, ...verified].some(contradictedBy))) return { kind: 'cannot', reason: INCOMPLETE };
     const held = new Map<string, RaisedRef>();
     const fresh = new Map<string, RaisedRef>();
     const labels = new Map<string, Display>();
@@ -128,7 +134,13 @@ export function decideCheck(run: DueRun, result: TaskResult, reads: CheckReads, 
     if (result.kind === 'nothing_new' && !raised.length) return { ...bare, ...facts };
     const names = raised.map((one) => labels.get(keyOf(one))?.name ?? null);
     const extras = raised.length ? { names } : {};
-    if (result.kind === 'ask' || result.kind === 'reached') return { ...result, ...facts, ...extras };
+    // The model's own message can be longer than a chat message holds; it was cut when its finish was read
+    const cut = typeof args.message === 'string' && hideSecrets(args.message).trim().length > MESSAGE_MAX;
+    if (result.kind === 'ask' || result.kind === 'reached') {
+        // What was cut off may have carried an item: nothing is recorded as told, so a later check can say it again
+        if (cut && raised.length) return { ...result, records: { ...records, raised: [], complete: false } };
+        return { ...result, ...facts, ...extras };
+    }
 
     // Mixed news cannot safely reuse prose about both old and new items. Compose from the fresh lines only.
     const clean = (text: string) => text.replace(/^\s*Still open:.*$/gim, '').trim();
@@ -136,7 +148,7 @@ export function decideCheck(run: DueRun, result: TaskResult, reads: CheckReads, 
         const label = labels.get(keyOf(one));
         return clean(label?.detail || [label?.name ?? 'New item', one.state?.replace(/_/g, ' ')].filter(Boolean).join(' · ')) || 'New item';
     });
-    const rebuild = edit || partial || result.kind === 'nothing_new';
+    let rebuild = edit || partial || result.kind === 'nothing_new';
     let still = '';
     if (schedule && checkpoint) {
         const open = checkpoint.told.filter((one) => one.toldAt && one.toldState && (!one.settlement || one.settlement === 'open') &&
@@ -145,6 +157,12 @@ export function decideCheck(run: DueRun, result: TaskResult, reads: CheckReads, 
             const openNames = open.map((one) => labels.get(keyOf(one))?.name ?? nameFrom(one.toldAt!, run.timeZone));
             still = line('Still open: ' + openNames.join(', '), LINE_MAX);
         }
+    }
+    // The model's own words would lose their end here (to the chat limit or to the footer), and with it news that would then count as told.
+    // With new items, whole item lines are written instead; with none, the words are kept and the footer goes.
+    if (!rebuild && (cut || (still && clean(result.kind === 'tell' ? result.message : '').length + still.length + 1 > MESSAGE_MAX))) {
+        if (raised.length) rebuild = true;
+        else still = '';
     }
     const head = rebuild && schedule && !partial ? [clean(line(args.briefing, LINE_MAX))].filter(Boolean) : [];
     const tail = rebuild ? [...(partial ? [INCOMPLETE] : []), ...(still ? [still] : [])] : [];

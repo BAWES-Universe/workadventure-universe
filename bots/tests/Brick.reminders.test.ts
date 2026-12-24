@@ -243,6 +243,13 @@ describe('the Brick speaks in the owner’s own chat, on its own account', () =>
         expect(sendMessage).toHaveBeenCalledWith(BRICK_USER, ROOM, { msgtype: 'm.text', body: 'Reminder: Pick up the car', 'net.bawes.universe.alone': true }, 'brick-run:run-1');
     });
 
+    it('carries which check and items a check’s message tells, and nothing extra on other messages', async () => {
+        const { bridge, sendMessage } = bridgeWith({});
+        const check = { v: 1 as const, runId: 'run-1', itemId: 'item-1', items: [{ name: 'Postline' }, { name: null }] };
+        await bridge.speakInDirectChat(BRICK, SARA, 'Two payments failed.', 'brick-run:run-1', { check });
+        expect(sendMessage).toHaveBeenCalledWith(BRICK_USER, ROOM, { msgtype: 'm.text', body: 'Two payments failed.', 'net.bawes.universe.alone': true, 'universe.check': check }, 'brick-run:run-1');
+    });
+
     it('puts a "Worked on its computer" line above a finished computer job, as a notice under its own transaction id, then says the text', async () => {
         const { bridge, sendMessage } = bridgeWith({});
         const field = { v: 1, state: 'done', line: 'Worked on its computer', startedAt: 1, tookMs: 540_000, steps: [] } as never;
@@ -609,6 +616,8 @@ describe('the bot server asks Orbit only for what it can run', () => {
         expect(sent.method).toBe('post');
         expect(sent.url).toContain('api/bricks/items/due');
         expect(sent.data).toEqual({ kinds: ['reminder'] });
+        // Said in a header, which an Orbit from before ignores, and with longer to answer than other calls
+        expect(sent).toMatchObject({ headers: { 'X-Brick-Accepts': 'item_reminder' }, timeout: 30_000 });
         request.mockRestore();
         vi.unstubAllEnvs();
     });

@@ -591,6 +591,10 @@ export type GuestBrickAllowance =
     | { allowed: false; limit: 'guest' | 'universe'; resetsAt: string };
 
 const BRICK_CALL_TIMEOUT_MS = 8_000;
+/** Claiming due checks reads what each was told before, for a batch of up to fifty. */
+const BRICK_CLAIM_TIMEOUT_MS = 30_000;
+/** What this bot server can do that Orbit must know before it hands the work out. */
+export const BRICK_ACCEPTS_HEADER = 'X-Brick-Accepts';
 /** Ending a computer job: Orbit hands its files over before it answers, which can take up to about four minutes. */
 const COMPUTER_FINISH_TIMEOUT_MS = 6 * 60_000;
 /**
@@ -1812,7 +1816,10 @@ export class AdminApiService {
      * be asked: nothing is lost, the runs are handed out again.
      */
     async claimDueItems(kinds: readonly DueRun['kind'][]): Promise<{ runs: DueRun[]; held: HeldNotice[]; failed: FailedNotice[] }> {
-        const response = await this.brickCall<{ runs?: unknown; held?: unknown; failed?: unknown }>('post', 'api/bricks/items/due', { kinds });
+        // Up to fifty checks come back with what each was told before, so this call has longer than the others (polls never overlap).
+        // The header says this server sends a picked reminder without a model: Orbit hands those out only to a server that says so. A header,
+        // not a body field, because an Orbit from before refuses a body field it does not know.
+        const response = await this.brickCall<{ runs?: unknown; held?: unknown; failed?: unknown }>('post', 'api/bricks/items/due', { kinds }, undefined, BRICK_CLAIM_TIMEOUT_MS, { [BRICK_ACCEPTS_HEADER]: 'item_reminder' });
         const runs = Array.isArray(response.data?.runs) ? response.data.runs : [];
         const held = Array.isArray(response.data?.held) ? response.data.held : [];
         // An Orbit from before has no `failed`: none

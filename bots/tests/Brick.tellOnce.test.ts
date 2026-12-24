@@ -267,7 +267,7 @@ describe('what a check reports about what it told', () => {
         const { runner, api, reports } = setUp(async () => outcome);
         await runner.tick();
         await runner.idle();
-        expect(api.keepDelivered).toHaveBeenCalledWith('run-1', '$e1', { outcome: 'spoke', result: 'A payment failed.', raised: records.raised });
+        expect(api.keepDelivered).toHaveBeenCalledWith('run-1', '$e1', { outcome: 'spoke', result: 'A payment failed.', raised: records.raised, held: records.held, complete: true });
         expect(reports[0].report).toMatchObject({ state: 'done', outcome: 'spoke', raised: records.raised, held: records.held, complete: true });
     });
 
