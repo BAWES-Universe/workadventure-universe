@@ -5,15 +5,21 @@
  *
  * It is a list of what is kept, not of what is removed, so a header the app or a proxy adds later is left out too.
  *
- * No imports: every server and the browser use this one file. discord-bot is built from its own folder and holds a copy
- * (discord-bot/src/sentryRequest.ts), which a test keeps the same.
+ * Credentials by name or by how they are written (a bearer token, a key in a body kept as text) are taken out by
+ * Sentry/withoutCredentials, which also gives the copy that is cleaned here: a log's values are the very objects the
+ * server is still using.
+ *
+ * Nothing else is imported: every server and the browser use this one file. discord-bot is built from its own folder and
+ * holds copies (discord-bot/src/sentryRequest.ts and src/Sentry), which a test keeps the same.
  */
+
+import { withoutCredentials } from "./Sentry/withoutCredentials";
 
 const KEPT_HEADERS = new Set(["user-agent", "content-type", "content-length", "accept", "host"]);
 
 // Span and breadcrumb attributes (and anything somebody logged) that are a header, a body, a query or a visitor's address
 const DROPPED_KEY =
-    /^(?:http\.(?:request|response)\.(?:header|body)(?:\..*)?|(?:url|http)\.(?:query|fragment)|http\.client_ip|client\.(?:address|port)|user\.ip_address|(?:net|network)(?:\.sock)?\.peer\.(?:addr|address|ip)|ip_address|cookies?|set-cookie|authorization|proxy-authorization|x-forwarded-for|x-real-ip|cf-connecting-ip|true-client-ip|forwarded|x-hub-signature(?:-256)?|query_string|request_body|response_body)$/i;
+    /^(?:http\.(?:request|response)\.(?:header|body)(?:\..*)?|(?:url|http)\.(?:query|fragment)|http\.client_ip|client\.(?:address|port)|user\.ip_address|(?:net|network)(?:\.sock)?\.peer\.(?:addr|address|ip)|ip_address|cookies?|set-cookie|authorization|proxy-authorization|x-forwarded-for|x-real-ip|cf-connecting-ip|true-client-ip|forwarded|x-hub-signature(?:-256)?|query_string|body|request_?body|response_?body)$/i;
 
 // Attributes whose whole value is one address
 const ADDRESS_KEY = /^(?:url|url\.full|http\.url|http\.target|request_path)$/;
@@ -163,10 +169,14 @@ type Sent = {
 
 /**
  * For Sentry's beforeSend, beforeSendTransaction and, where used, beforeSendSpan and beforeSendLog: a record with a request's private parts left out, wherever they
- * are written. Error text, stack traces and route names stay.
+ * are written. Error text, stack traces and route names stay. What is handed in is not changed.
  */
 export function cleanSentryRequest<E extends object>(event: E): E {
-    const record = event as Sent;
+    // A log's message can be a String object, which a copy would take apart letter by letter
+    const { message } = event as { message?: unknown };
+    const record = withoutCredentials(
+        message instanceof String ? { ...event, message: String(message) } : event
+    ) as Sent;
     if (record.request) {
         const { method, url, headers } = record.request;
         record.request = {
@@ -179,7 +189,7 @@ export function cleanSentryRequest<E extends object>(event: E): E {
     const trace = record.sdkProcessingMetadata?.dynamicSamplingContext;
     if (trace?.transaction) trace.transaction = withoutPeople(withoutQueries(trace.transaction));
     clean(record as Record<string, unknown>, 0, new WeakSet());
-    return event;
+    return record as E;
 }
 
 /**

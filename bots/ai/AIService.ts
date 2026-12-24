@@ -8309,8 +8309,7 @@ ${toolsOffClosing()}`;
                 }
 
                 if (!uploadResponse.ok) {
-                    const errorText = await uploadResponse.text();
-                    console.warn(`[AIService] MCP resource blob upload failed (${uploadResponse.status}): ${errorText}`);
+                    console.warn(`[AIService] MCP resource blob upload failed (${uploadResponse.status})`);
                     // Keep the original item on failure — better than silently dropping
                     processed.push(item);
                     continue;

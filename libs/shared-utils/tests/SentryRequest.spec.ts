@@ -260,6 +260,33 @@ describe("who a person is", () => {
     });
 });
 
+describe("credentials and what was handed in", () => {
+    it("takes out credentials under a name at any depth, a bearer token in words, and a kept body", () => {
+        const event = cleanSentryRequest({
+            message: "Orbit refused Bearer abcdefgh12345678",
+            extra: { job: { config: [{ apiKey: "KEYSECRET", password: "PASSSECRET", body: "BODYSECRET" }] } },
+            breadcrumbs: [
+                { category: "fetch", data: { body: "BODYSECRET", requestBody: "BODYSECRET", status_code: 500 } },
+            ],
+        });
+        expect(JSON.stringify(event)).not.toMatch(/abcdefgh12345678|KEYSECRET|PASSSECRET|BODYSECRET/);
+        expect(event.breadcrumbs[0].data).toEqual({ status_code: 500 });
+    });
+
+    it("cleans a copy: a logged object is still the server's own", () => {
+        const player = {
+            email: "sara@example.test",
+            url: "https://o.test/a?b=1",
+            authorization: "Bearer abcdefgh12345678",
+        };
+        const before = structuredClone(player);
+        const log = { message: "who", attributes: { "sentry.message.parameter.0": player } };
+        const cleaned = cleanSentryRequest(log);
+        expect(player).toEqual(before);
+        expect(JSON.stringify(cleaned)).not.toMatch(/sara|abcdefgh12345678|b=1/);
+    });
+});
+
 describe("withoutConsoleLines", () => {
     it("drops console lines and keeps every other breadcrumb", () => {
         const request = { category: "http", data: { method: "GET" } };
@@ -305,7 +332,17 @@ describe("every Sentry setup in the repository", () => {
         expect(read(file)).toContain("beforeBreadcrumb: withoutConsoleLines,");
     });
 
-    it("discord-bot's copy is the same file", () => {
+    it("discord-bot's copies are the same files", () => {
         expect(read("discord-bot/src/sentryRequest.ts")).toBe(read("libs/shared-utils/src/SentryRequest.ts"));
+        expect(read("discord-bot/src/Sentry/withoutCredentials.ts")).toBe(
+            read("libs/shared-utils/src/Sentry/withoutCredentials.ts")
+        );
+    });
+
+    it("both uploader images take both files", () => {
+        for (const file of ["uploader/Dockerfile", "uploader/Dockerfile.universe"]) {
+            expect(read(file)).toContain("COPY libs/shared-utils/src/SentryRequest.ts ");
+            expect(read(file)).toContain("COPY libs/shared-utils/src/Sentry/withoutCredentials.ts ");
+        }
     });
 });

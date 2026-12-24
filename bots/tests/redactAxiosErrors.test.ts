@@ -19,7 +19,8 @@ beforeAll(async () => {
     server = http.createServer((request, response) => {
         response.statusCode = request.url?.startsWith('/missing') ? 404 : 500;
         response.setHeader('content-type', 'application/json');
-        response.end(JSON.stringify({ error: 'Internal server error' }));
+        const said = request.url === '/quotes' ? { said: TRANSCRIPT } : {};
+        response.end(JSON.stringify({ error: 'Internal server error', ...said }));
     });
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
     baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -95,6 +96,18 @@ describe('a failed axios call keeps tokens and message text out of the logs', ()
         expect(error.response?.status).toBe(404);
         expect(error.response?.data).toEqual({ error: 'Internal server error' });
         expect(format(error)).toContain('/missing');
+    });
+
+    it('the answer is not logged, only its reason: it can quote what was sent', async () => {
+        const error = await failingCall(axios.get(`${baseUrl}/quotes`));
+        const response = (error as { response?: unknown }).response;
+        for (const logged of [format(error), sentryLogAttribute(error), format(response)]) {
+            expect(logged).not.toContain(TRANSCRIPT);
+        }
+        expect(format(response)).toContain('Internal server error');
+        if (axios.isAxiosError(error)) {
+            expect(error.response?.data).toEqual({ error: 'Internal server error', said: TRANSCRIPT });
+        }
     });
 
     it('redactUrl keeps an address without secrets exactly as it was', () => {
