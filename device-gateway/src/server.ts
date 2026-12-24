@@ -3,16 +3,23 @@ import http from "node:http";
 import { type AddressInfo, isIPv6 } from "node:net";
 import type { Duplex } from "node:stream";
 import { WebSocketServer } from "ws";
+import { BotServer } from "./botServer.ts";
 import { Connection, DEFAULT_TIMINGS, type Host, type Timings } from "./connection.ts";
 import { Counts } from "./log.ts";
 import { MAX_FRAME_BYTES } from "./messages.ts";
 import { Orbit } from "./orbit.ts";
+import { DEFAULT_TURN_LIMITS, DEFAULT_TURN_TIMINGS, type TurnLimits, type TurnTimings, Turns } from "./turns.ts";
 
 export interface GatewayOptions {
     port: number;
     host: string;
     orbitUrl: string;
     token: string;
+    /** Where spoken turns are answered. Without it a device can link, and a turn is told it failed. */
+    botUrl?: string;
+    turnTimings?: Partial<TurnTimings>;
+    turnLimits?: Partial<TurnLimits>;
+    botTimeoutMs?: number;
     /** How many proxies of ours stand in front. 0: the address is the connection's own. */
     trustedProxies: number;
     /** Connections not yet linked, from one address and in all. */
@@ -65,6 +72,7 @@ export class DeviceGateway implements Host {
     readonly counts = new Counts();
     readonly orbit: Orbit;
     readonly timings: Timings;
+    readonly turns: Turns;
     private readonly server = http.createServer((req, res) => this.onHttp(req, res));
     private readonly wss = new WebSocketServer({
         noServer: true,
@@ -81,6 +89,13 @@ export class DeviceGateway implements Host {
     constructor(private readonly options: GatewayOptions) {
         this.orbit = new Orbit(options.orbitUrl, options.token, options.orbitTimeoutMs);
         this.timings = { ...DEFAULT_TIMINGS, ...options.timings };
+        this.turns = new Turns(
+            this.orbit,
+            options.botUrl ? new BotServer(options.botUrl, options.botTimeoutMs) : null,
+            this.counts,
+            { ...DEFAULT_TURN_TIMINGS, ...options.turnTimings },
+            { ...DEFAULT_TURN_LIMITS, ...options.turnLimits }
+        );
         this.server.on("upgrade", (req, socket, head) => this.onUpgrade(req, socket, head));
     }
 
@@ -113,6 +128,7 @@ export class DeviceGateway implements Host {
         clearInterval(this.pingTimer);
         clearInterval(this.reportTimer);
         for (const connection of [...this.connections]) connection.close(1001);
+        this.turns.close();
         for (const ws of this.wss.clients) ws.terminate();
         this.wss.close();
         this.server.closeAllConnections();

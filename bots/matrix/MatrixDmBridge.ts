@@ -1443,6 +1443,34 @@ export class MatrixDmBridge implements MatrixEventHandler {
         return 'reason' in room && room.reason === 'origin_gone' ? { ok: false, reason: 'unsure' } : (room as { ok: true; roomId: string } | { ok: false; reason: 'no_chat' | 'not_allowed' | 'unsure' });
     }
 
+    /** Whether Orbit lets this person message this bot now, asked as for a typed message. Null when it can't be asked. */
+    async mayTalk(botId: string, matrixUserId: string): Promise<boolean | null> {
+        const access = await this.access(botId, matrixUserId, true);
+        return accessCheckFailed(access) ? null : mayChat(access);
+    }
+
+    /**
+     * Puts the answer to a turn spoken on a linked device into the owner's own chat with the Brick, in a room `roomToSpeakIn`
+     * gave: the words, or the reply limit card. A device turn is talk only, so there is nothing else to send, and the person's
+     * spoken words are not written there. Nothing goes once a purge has begun, or once `stillOn` says the turn is over.
+     */
+    async deliverSpokenReply(
+        botId: string,
+        roomId: string,
+        config: BotConfiguration,
+        reply: Pick<DmReply, 'text' | 'replyLimit'>,
+        stillOn?: () => Promise<boolean>
+    ): Promise<void> {
+        const botUserId = this.botUserId(botId);
+        const card = reply.replyLimit ? replyLimitContent(reply.replyLimit, await this.botName(botId, config)) : null;
+        if (stillOn && !(await stillOn())) return;
+        if (card) {
+            await this.say(botId, () => this.client.sendMessage(botUserId, roomId, card));
+            return;
+        }
+        if (reply.text) await this.say(botId, () => this.client.sendText(botUserId, roomId, reply.text));
+    }
+
     /**
      * Like `roomToSpeakIn`, for something that belongs to the conversation it began in (a computer job's result): when `expectedRoomId` is given, only that
      * chat will do. If the person's chat with the Brick is not that one any more (it was left and made again, or another one is the one they share now), the

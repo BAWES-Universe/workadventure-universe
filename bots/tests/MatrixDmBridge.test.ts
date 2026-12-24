@@ -5576,3 +5576,39 @@ describe('MatrixDmBridge a reply made from a file review\'s notes, and a third p
         expect(keep).toHaveBeenCalledTimes(1);
     });
 });
+
+describe('a turn spoken on a linked device, in the chat (device link part 8)', () => {
+    const brick = { botId: BOT, name: 'Guide', enabled: true, aiProviderRef: 'p' } as never;
+
+    it("puts the answer in the person's own chat and nothing of what they said, in no other room", async () => {
+        const client = makeClient();
+        const deps = makeDeps();
+        const bridge = new MatrixDmBridge(config, client as never, deps);
+        await bridge.deliverSpokenReply(BOT, ROOM, brick, { text: 'It is noon.' });
+        const sends = [...client.sendText.mock.calls, ...client.sendMessage.mock.calls] as unknown[][];
+        expect(sends.length).toBeGreaterThan(0);
+        expect(sends.every((call) => call[0] === BOT_USER && call[1] === ROOM)).toBe(true);
+        expect(JSON.stringify(sends)).toContain('It is noon.');
+    });
+
+    it('puts nothing in the chat once the turn is over, also while the name for a card was looked up', async () => {
+        const client = makeClient();
+        const bridge = new MatrixDmBridge(config, client as never, makeDeps());
+        const stillOn = vi.fn(async () => false);
+        await bridge.deliverSpokenReply(BOT, ROOM, brick, { text: 'It is noon.' }, stillOn);
+        await bridge.deliverSpokenReply(BOT, ROOM, brick, { text: '', replyLimit: { limit: 'universe-ai', resetsAt: '2027-01-01T00:00:00Z', who: 'member' } }, stillOn);
+        expect(stillOn).toHaveBeenCalledTimes(2);
+        expect(client.sendText).not.toHaveBeenCalled();
+        expect(client.sendMessage).not.toHaveBeenCalled();
+    });
+
+    it('says whether the person may talk to the Brick, or that it cannot tell', async () => {
+        const deps = makeDeps();
+        const bridge = new MatrixDmBridge(config, makeClient() as never, deps);
+        expect(await bridge.mayTalk(BOT, ALICE)).toBe(true);
+        deps.checkAccess.mockResolvedValue({ allowed: false, reason: 'restricted', user: null });
+        expect(await bridge.mayTalk(BOT, ALICE)).toBe(false);
+        deps.checkAccess.mockResolvedValue({ allowed: false, reason: 'admin_api_unreachable', user: null });
+        expect(await bridge.mayTalk(BOT, ALICE)).toBeNull();
+    });
+});

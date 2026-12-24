@@ -44,6 +44,8 @@ export interface ReserveInput {
     seconds: number;
     adapters: string[];
     source?: 'universe-ai' | 'provider' | 'own-key';
+    /** A turn spoken on a linked device: that device's id, which its `clientTurnId` names. */
+    deviceId?: string;
 }
 
 export type Reservation =

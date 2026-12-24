@@ -15,7 +15,7 @@ import type { AdminApiService, AIProviderCredentials, BotAccessPerson, BotAiCred
 import { KEY_NOT_LENT_LINE, reachFor } from '../server/AdminApiService';
 import { BotAccessGate } from '../server/BotAccessGate';
 import { BotClient } from '../client/BotClient';
-import type { AIProviderConfig, AIResponse, AIStreamChunk, AIUsageMetadata, BotLimits, ToolCall } from './types';
+import type { AIProviderConfig, AIResponse, AIStreamChunk, AIUsageMetadata, BotLimits, ReplyLimitReached, ToolCall } from './types';
 import { BOT_LIMIT_DEFAULTS, readBotLimits } from './types';
 import type { AIProvider } from './AIProvider';
 import { decryptApiKey } from './encryption';
@@ -344,6 +344,10 @@ function sentOnlyTo(options: TurnOptions | undefined, playerId: number | undefin
 
 /** A bot's provider, resolved by bot id (#374): the settings to call, where they came from, or "resting". */
 /** Where a reply was given and who it was for, sent with its usage (Orbit #491). */
+/** What a talk-only answer came to (`talkOnly`). */
+/** `unasked`: the model was never asked, so nothing was bought. */
+export type TalkAnswer = { text: string } | { replyLimit: ReplyLimitReached } | { failed: true; unasked?: true };
+
 type UsageTalker = { channel: 'dm' | 'nearby' | 'task'; userId?: string; isGuest?: boolean; greeting?: boolean; runId?: string; eventId?: string; imageRead?: boolean };
 
 /**
@@ -1141,6 +1145,19 @@ export class AIService {
             const owner = this.ownerRefOf(botId);
             const resolved = await this.resolveProvider(providerId, botId, owner ? this.brickAsk(botId, owner) : undefined);
             return resolved.resting ? null : resolved.source;
+        } catch {
+            return null;
+        }
+    }
+
+    /**
+     * As `replySource`, for a turn spoken on a device, asked for the person speaking. A Brick whose key is down asks no model
+     * (it only says so), so it is never held against Universe AI. Null only when it can't be told: nothing is paid for then.
+     */
+    async deviceReplySource(providerId: string, botId: string, userId: string): Promise<'universe-ai' | 'provider' | 'own-key' | null> {
+        try {
+            const resolved = await this.resolveProvider(providerId, botId, this.brickAsk(botId, userId));
+            return 'source' in resolved ? resolved.source : 'own-key';
         } catch {
             return null;
         }
@@ -8503,6 +8520,69 @@ Return JSON: { "action": "...", "message": "what to say as a followup" }`;
             return { action: trimmed as InterruptionAction, message: '' };
         }
         return { action: 'queue', message: '' };
+    }
+
+    /**
+     * The answer to something said aloud on a linked device: talk only. No tool is offered to the model, so nothing can be run,
+     * changed, sent or bought by what was said, and nothing is read from or added to memory, history, files, Apps or a room.
+     * It is otherwise a reply like any other: the same provider and key, the same reply limit, one usage row, also when it
+     * was stopped on the way (the provider was asked, so it counts).
+     */
+    async talkOnly(input: {
+        botId: string;
+        providerId: string;
+        instructions: string;
+        words: string;
+        userId: string;
+        signal: AbortSignal;
+        /** Asked right before the model is: false once the turn may not be worked on any more. */
+        stillOn?: () => Promise<boolean>;
+    }): Promise<TalkAnswer> {
+        const { botId, providerId, userId, signal } = input;
+        const startedAt = Date.now();
+        const resolved = await this.resolveProvider(providerId, botId, this.brickAsk(botId, userId));
+        if (resolved.resting) return { text: resolved.line };
+        const allowance = await this.adminApiService.checkReplyAllowance?.(botId, { userId, isGuest: false, source: resolved.source });
+        if (allowance && 'limit' in allowance) return { replyLimit: { limit: allowance.limit, resetsAt: allowance.resetsAt, who: allowance.who } };
+        if (signal.aborted || (input.stillOn && !(await input.stillOn()))) return { failed: true, unasked: true };
+
+        const { config } = resolved;
+        const ledger = new UsageLedger();
+        let text = '';
+        let counts: { tokensUsed: number; promptTokens: number; completionTokens: number } = { tokensUsed: 0, promptTokens: 0, completionTokens: 0 };
+        let failed = false;
+        let status: number | undefined;
+        try {
+            for await (const chunk of this.meteredStream(ledger, providerId, input.instructions, input.words, config, undefined, signal)) {
+                if (signal.aborted) break;
+                if (chunk.content) text = appendStreamedChunk(text, chunk.content);
+                const said = chunk.metadata;
+                counts = {
+                    tokensUsed: said?.tokensUsed || counts.tokensUsed,
+                    promptTokens: said?.promptTokens || counts.promptTokens,
+                    completionTokens: said?.completionTokens || counts.completionTokens,
+                };
+                if (said?.error) failed = true;
+                status = (said as { errorStatus?: number } | undefined)?.errorStatus ?? status;
+                if (chunk.done) break;
+            }
+        } catch {
+            failed = !signal.aborted;
+        }
+
+        // A call stopped before the provider said what it used is still a reply that was asked for: its cost is not known, not nothing
+        const cost: TurnCost | null =
+            ledger.summary() ??
+            (signal.aborted
+                ? { basis: 'unknown', micros: null, source: null, version: null, usage: { inputTokens: 0, cachedTokens: 0, cacheWriteTokens: 0, outputTokens: 0, reasoningTokens: 0 } }
+                : null);
+        await this.trackUsage(botId, config.providerId, { ...counts, latency: Date.now() - startedAt, error: failed }, cost, { channel: 'dm', userId, isGuest: false });
+        if (resolved.source === 'own-key' && !signal.aborted) {
+            // 401 and 403 mean the provider turned the key down
+            const report = failed ? ({ ok: false, rejected: status === 401 || status === 403, ...(status ? { status } : {}) } as const) : ({ ok: true } as const);
+            this.adminApiService.reportAiHealth(botId, { ...report, ...(shortText(config.providerId, 100) ? { providerId: config.providerId } : {}) }).catch(() => {});
+        }
+        return failed || signal.aborted ? { failed: true } : { text: text.trim() };
     }
 
     /**

@@ -312,6 +312,65 @@ describe('a note for a bot', () => {
     });
 });
 
+describe('a turn spoken on a linked device that is over', () => {
+    const spoken = (stillOn: () => Promise<boolean>) =>
+        turns().spokenNote({ botId: 'bot-1', userId: 'uuid-sara', turnId: 'dev:d:s:t', deviceId: 'd', bytes: new Uint8Array([1, 2, 3]), contentHash: 'h', source: 'own-key', stillOn });
+
+    it('holds nothing when it ended while the sound was measured', async () => {
+        expect(await spoken(async () => false)).toEqual({ kind: 'refused', why: 'failed' });
+        expect(orbit.reserveVoiceNote).not.toHaveBeenCalled();
+        expect(hearer.hear).not.toHaveBeenCalled();
+    });
+
+    it('pays for no hearing when it ended while the turn was reserved, and says nothing was charged', async () => {
+        const stillOn = vi.fn(async () => false).mockResolvedValueOnce(true);
+        expect(await spoken(stillOn)).toEqual({ kind: 'refused', why: 'failed' });
+        expect(orbit.reserveVoiceNote).toHaveBeenCalledWith(expect.objectContaining({ source: 'own-key' }), expect.anything());
+        expect(hearer.hear).not.toHaveBeenCalled();
+        expect(events).toEqual([{ event: 'hearing-failed', generation: 1, charged: 'no' }]);
+    });
+
+    it('goes on telling Orbit that nothing was heard until it takes it', async () => {
+        orbit.recordVoiceNote.mockRejectedValueOnce(new Error('away'));
+        const stillOn = vi.fn(async () => false).mockResolvedValueOnce(true);
+        await turns({ sleep: async () => undefined }).spokenNote({ botId: 'bot-1', userId: 'uuid-sara', turnId: 'dev:d:s:t', deviceId: 'd', bytes: new Uint8Array([1]), contentHash: 'h', source: 'own-key', stillOn });
+        expect(orbit.recordVoiceNote).toHaveBeenCalledTimes(2);
+        expect(events).toEqual([{ event: 'hearing-failed', generation: 1, charged: 'no' }]);
+    });
+
+    it('has what a lost hearing left at the provider deleted all the same', async () => {
+        orbit.leaseVoiceNote.mockResolvedValue({ granted: true, generation: 2, leaseUntil: 'later', hearing: UNIVERSE_AI, reconcile: { file: 'f-9', transcription: 't-9' } });
+        const stillOn = vi.fn(async () => false).mockResolvedValueOnce(true);
+        expect(await spoken(stillOn)).toEqual({ kind: 'refused', why: 'failed' });
+        expect(hearer.reconcile).not.toHaveBeenCalled();
+        expect(orbit.addVoiceNoteCleanup.mock.calls.map((call) => (call[0] as { objectId: string }).objectId).sort()).toEqual(['f-9', 't-9']);
+        expect(events).toEqual([{ event: 'hearing-failed', generation: 2, charged: 'unknown' }]);
+    });
+
+    it('leaves a lost hearing where it can still be read while Orbit cannot be told it is over', async () => {
+        orbit.leaseVoiceNote.mockResolvedValue({ granted: true, generation: 2, leaseUntil: 'later', hearing: UNIVERSE_AI, reconcile: { file: 'f-9', transcription: 't-9' } });
+        orbit.recordVoiceNote.mockRejectedValue(new Error('away'));
+        const stillOn = vi.fn(async () => false).mockResolvedValueOnce(true);
+        await turns({ sleep: async () => undefined }).spokenNote({ botId: 'bot-1', userId: 'uuid-sara', turnId: 'dev:d:s:t', deviceId: 'd', bytes: new Uint8Array([1]), contentHash: 'h', source: 'own-key', stillOn });
+        expect(orbit.addVoiceNoteCleanup).not.toHaveBeenCalled();
+        expect(hearer.remove).not.toHaveBeenCalled();
+    });
+
+    it('counts nothing when it ended while the sound was on its way to the provider', async () => {
+        hearer.hear.mockImplementation(async (_settings, _clip, hooks) => {
+            const on = await hooks.stillOn();
+            await hooks.cleanup?.({ file: 'f-1' });
+            if (!on) throw new HearingError('called off');
+            return { text: 'never', seconds: 1, uploadMs: 1, waitMs: 1 };
+        });
+        const stillOn = vi.fn(async () => false).mockResolvedValueOnce(true).mockResolvedValueOnce(true);
+        expect(await spoken(stillOn)).toEqual({ kind: 'refused', why: 'failed' });
+        expect(events).toEqual([{ event: 'hearing-failed', generation: 1, charged: 'no' }]);
+        expect(orbit.addVoiceNoteCleanup).toHaveBeenCalledTimes(1);
+        expect(report).not.toHaveBeenCalled();
+    });
+});
+
 describe('whether a bot hears, for the mic', () => {
     it('follows Orbit\'s hearing answer, whatever the bot\'s Voice switch says, kept for a minute', async () => {
         const t = turns();

@@ -1,6 +1,8 @@
 // The only address the gateway calls: Orbit's device routes (docs/DEVICE-LINK.md in Orbit), with the gateway's own
 // token. Every answer is turned into what it means for the device.
 
+import { readLimited } from "./limited.ts";
+
 export interface Seat {
     seat: string;
     name: string;
@@ -18,7 +20,7 @@ export type OrbitAnswer =
     /** Anything else: limits, trouble, a wrong setting. Nothing is forgotten. */
     | { kind: "busy"; retryIn: number };
 
-export type Route = "challenge" | "start" | "state" | "confirm" | "signin" | "device";
+export type Route = "challenge" | "start" | "state" | "confirm" | "signin" | "device" | "turn" | "turn-live";
 
 /** Seconds a device waits after trouble, and after too many tries (Orbit counts them in windows of ten minutes). */
 export const RETRY_SECONDS = 15;
@@ -40,7 +42,7 @@ export class Orbit {
                 redirect: "error",
                 signal: AbortSignal.timeout(this.timeoutMs),
             });
-            const text = await readLimited(response);
+            const text = (await readLimited(response, MAX_ANSWER_BYTES))?.toString("utf8") ?? null;
             const data = text === null ? null : parseObject(text);
             if (response.ok) return data ? { kind: "ok", data } : { kind: "busy", retryIn: RETRY_SECONDS };
             // Orbit's own words as well as the status: a proxy or a login page answering 401 must not unlink anything
@@ -54,24 +56,6 @@ export class Orbit {
         } catch {
             return { kind: "busy", retryIn: RETRY_SECONDS };
         }
-    }
-}
-
-/** The answer's text, or null once it passes the limit: the rest of it is not read. */
-async function readLimited(response: Response): Promise<string | null> {
-    const reader = response.body?.getReader();
-    if (!reader) return "";
-    const chunks: Uint8Array[] = [];
-    let size = 0;
-    for (;;) {
-        const { done, value } = await reader.read();
-        if (done) return Buffer.concat(chunks).toString("utf8");
-        size += value.byteLength;
-        if (size > MAX_ANSWER_BYTES) {
-            await reader.cancel().catch(() => undefined);
-            return null;
-        }
-        chunks.push(value);
     }
 }
 

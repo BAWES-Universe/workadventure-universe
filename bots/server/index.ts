@@ -61,6 +61,8 @@ import { FileReadingWatch } from '../services/filereading/FileReadingWatch';
 import { ParserPool } from '../services/filereading/ParserPool';
 import { VoiceLoadWatch, readWorkerLoad, voiceLoadSettings, workerStatsUrl } from '../voice/VoiceLoad';
 import { voiceWorkerSettings } from '../voice/settings';
+import { buildDeviceTurns } from '../devices/DeviceTurnsWiring';
+import { createDeviceTurnRoutes } from '../devices/deviceRoutes';
 import { sharedNoteHearing, type NoteHearingService } from '../voice/NoteHearingWiring';
 import { captureServerEvent } from '../ai/PostHogClient';
 
@@ -350,6 +352,15 @@ async function setupMatrix(): Promise<void> {
     // instead of being lost behind a marker (GPT's sixth answer, finding 9)
     matrixRouter = createMatrixAppServiceRouter(matrixConfig, matrixBridge, { inbox: createEventInbox(() => botRegistry.evidenceClient(), { expected: () => botRegistry.sharedStoreExpected() }) });
     preRouters.push(matrixRouter);
+    // What is said on a linked device (the device gateway hands it over with a one-time ticket): heard and answered like a
+    // direct message. Where notes can't be heard there is nothing to hand it to, and the device is told it failed
+    if (noteHearing) {
+        preRouters.push(
+            createDeviceTurnRoutes(
+                buildDeviceTurns({ admin: adminApiService, ai: aiService, notes: noteHearing.spoken, replies: dmReplyService, chat: matrixBridge })
+            )
+        );
+    }
     // Every half minute: the events whose server went away are taken up here, oldest first
     matrixRecoverInterval = setInterval(() => void matrixRouter?.recover(), RECOVER_EVERY_MS);
     matrixRecoverInterval.unref?.();

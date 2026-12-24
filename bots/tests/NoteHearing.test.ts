@@ -32,6 +32,15 @@ describe('Soniox note hearing', () => {
     const run = (fake: ReturnType<typeof fakeSoniox>) =>
         new SonioxNotes({ fetch: fake.fetcher, sleep: async () => undefined }).hear(soniox, { bytes: new Uint8Array([1, 2, 3]), filename: 'Voice message.m4a' });
 
+    it('orders no words when the hearing is called off while the sound is uploading, and lets the upload go', async () => {
+        const fake = fakeSoniox();
+        await expect(
+            new SonioxNotes({ fetch: fake.fetcher, sleep: async () => undefined }).hear(soniox, { bytes: new Uint8Array([1]), filename: 'note.ogg' }, { stillOn: async () => false })
+        ).rejects.toThrow('called off');
+        expect(fake.calls.some((call) => call.url === '/transcriptions')).toBe(false);
+        expect(fake.calls.filter((call) => call.method === 'DELETE').map((call) => call.url)).toEqual(['/files/file-1']);
+    });
+
     it('uploads the clip, reads the words, and deletes both from Soniox', async () => {
         const fake = fakeSoniox();
         const heard = await run(fake);
