@@ -1,5 +1,5 @@
 import axios from 'axios';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PersistentMemory } from '../memory/PersistentMemory';
 import { AdminApiService } from '../server/AdminApiService';
 import { playerIdOf } from '../utils/playerId';
@@ -56,6 +56,57 @@ describe('a thing forgotten by a person known here by their email', () => {
         expect(post).toHaveBeenCalled();
         vi.restoreAllMocks();
         vi.unstubAllEnvs();
+    });
+});
+
+/** A shared store from before may hold one forget under both names. */
+describe('a thing forgotten under both names, come back from Orbit', () => {
+    const lofi = memoryItemKey('pref', null, 'lo-fi');
+    const T = Date.now() - 1_000_000;
+    const ID = playerIdOf(EMAIL);
+    const held = () => {
+        vi.stubEnv('BOT_SERVICE_TOKEN', 'service-secret');
+        vi.spyOn(axios, 'post').mockResolvedValue({ data: {} });
+        vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        const memory: any = new PersistentMemory({ adminApiUrl: 'http://orbit.local' });
+        memory.addMessage(BOT, SARA, 'x', 'person', 'dm', false);
+        memory.setUserUuid(BOT, SARA, EMAIL, true);
+        const one = memory.getMemory(BOT, SARA);
+        one.personalInfo.preferences = ['lo-fi'];
+        return { memory, one };
+    };
+    const put = (map: Map<string, unknown>, userUuid: string, since: number) => map.set(`${BOT}|${userUuid}|${lofi}`, { botId: BOT, userUuid, itemKey: lofi, kind: 'pref', since, first: since });
+    const told = (memory: any) => [...memory.unreportedItemForgets.values()].map((entry: any) => (entry.since === 0 ? 0 : entry.since - T));
+    afterEach(() => {
+        vi.restoreAllMocks();
+        vi.unstubAllEnvs();
+    });
+
+    for (const [name, first, second, latest] of [
+        ['the email earlier', [EMAIL, T + 100], [ID, T + 200], 200],
+        ['the saved id first', [ID, T + 200], [EMAIL, T + 100], 200],
+        ['one of them "whenever it was said"', [EMAIL, T + 100], [ID, 0], 0],
+    ] as const) {
+        it(`tells Orbit the latest ask, ${name}`, () => {
+            const { memory, one } = held();
+            put(memory.forgottenLedger, first[0], first[1]);
+            put(memory.forgottenLedger, second[0], second[1]);
+            memory.dropRecordedForgets(BOT, one, EMAIL);
+            expect(one.personalInfo.preferences).toEqual([]);
+            expect(told(memory)).toContain(latest);
+        });
+    }
+
+    it('tells the later ask where an earlier one is still owed, and only once', () => {
+        const { memory, one } = held();
+        put(memory.unreportedItemForgets, EMAIL, T + 100);
+        put(memory.forgottenLedger, ID, T + 200);
+        memory.dropRecordedForgets(BOT, one, EMAIL);
+        expect(Math.max(...told(memory))).toBe(200);
+        const owed = memory.unreportedItemForgets.size;
+        one.personalInfo.preferences = ['lo-fi'];
+        memory.dropRecordedForgets(BOT, one, EMAIL);
+        expect(memory.unreportedItemForgets.size).toBe(owed);
     });
 });
 

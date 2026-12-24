@@ -323,14 +323,14 @@ export class PersistentMemory extends ConversationMemory {
                 .map((item) => item.id)
         );
         dropItems(memory, keys, at);
-        // What is owed already is not told twice, whichever id it is owed under
+        // What is owed already, as the latest ask, is not told twice, whichever id it is owed under; Orbit is told the latest time of all
         const owed = new Set<string>();
-        for (const entry of this.unreportedItemForgets.values()) if (entry.botId === botId && this.personIdOfEntry(entry) === person) owed.add(entry.itemKey);
+        for (const entry of this.unreportedItemForgets.values()) if (entry.botId === botId && this.personIdOfEntry(entry) === person && entry.since === at.get(entry.itemKey)) owed.add(entry.itemKey);
         for (const entry of returned) {
             if (!back.has(entry.itemKey) || !entry.kind || owed.has(entry.itemKey)) continue;
             owed.add(entry.itemKey);
             console.warn(`[PersistentMemory] A thing forgotten by a person came back from Orbit for bot ${botId}; dropped again and Orbit told again`);
-            void this.keepToReport({ botId: entry.botId, userUuid: entry.userUuid, itemKey: entry.itemKey, kind: entry.kind!, since: entry.since });
+            void this.keepToReport({ botId: entry.botId, userUuid: entry.userUuid, itemKey: entry.itemKey, kind: entry.kind!, since: at.get(entry.itemKey)! });
         }
     }
 
