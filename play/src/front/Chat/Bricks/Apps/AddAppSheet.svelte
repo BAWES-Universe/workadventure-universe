@@ -72,7 +72,9 @@
                 data-testid="addAppLink"
             />
         </label>
+        {#if !address}<small data-testid="addAppLinkHelp">{text.linkHelp()}</small>{/if}
         <small>{text.publicLink()}</small>
+        {#if !address}<p class="warn" data-testid="addAppWarning">⚠ {text.warning()}</p>{/if}
         {#if address}
             <strong dir="ltr">{site}</strong>
             <span dir="ltr">{address}</span>
@@ -81,7 +83,7 @@
                 <input bind:value={name} maxlength="60" placeholder={site} disabled={busy} data-testid="addAppName" />
             </label>
             <label>
-                {text.sentAs()}
+                {text.howTitle()}
                 <select bind:value={authType} disabled={busy} data-testid="addAppAuth">
                     <option value="oauth">{text.howOauth()}</option>
                     <option value="bearer">{text.bearer()}</option>
@@ -108,14 +110,46 @@
         min-width: 0;
         overflow-wrap: anywhere;
     }
+    /* The page's global form styles paint fields white, and the sheet's words are white: set both here */
     input,
     select {
         width: 100%;
         min-width: 0;
-        border-radius: 8px;
-        padding: 10px;
+        height: 44px;
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0 12px;
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        border-radius: 12px;
+        background-color: rgba(255, 255, 255, 0.04);
+        font: inherit;
+        font-size: 14px;
+        color: #fff;
+    }
+    select {
+        padding-right: 40px;
+    }
+    option {
+        background-color: #1e1c2e;
+        color: #fff;
+    }
+    input::placeholder {
+        color: rgba(244, 242, 250, 0.4);
+    }
+    input:focus,
+    select:focus {
+        outline: none;
+        box-shadow: none;
+        border-color: rgba(167, 139, 250, 0.7);
     }
     p {
         margin: 6px 0;
+    }
+    .warn {
+        padding: 9px 11px;
+        border-radius: 10px;
+        background: #2b2416;
+        font-size: 12.5px;
+        line-height: 1.4;
     }
 </style>
