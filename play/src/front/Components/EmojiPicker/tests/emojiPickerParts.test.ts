@@ -1,8 +1,8 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fromRows, searchEmojis, withTone, type EmojiRow } from "../emojiData";
 import rows from "../emojiData.json";
 import { emojiNeighbour, layoutEmojiList, rowsBetween, sectionAt } from "../emojiLayout";
-import { frequentEmojis, recordUse } from "../emojiUsage";
+import { frequentEmojis, importOldChoices, recordUse } from "../emojiUsage";
 
 const all = fromRows(rows as unknown as EmojiRow[], { version: Infinity, joins: () => true });
 const chars = (query: string) => searchEmojis(all, query).map((emoji) => emoji.char);
@@ -84,5 +84,76 @@ describe("often used emoji", () => {
         recordUse("💩");
         recordUse("🔥");
         expect(frequentEmojis(all, 3).map((emoji) => emoji.char)).toEqual(["💩", "🔥", "👍"]);
+    });
+});
+
+/** Just enough of IndexedDB for the old picker's database: `state` says how opening it goes. */
+function oldPickerDatabase(state: "there" | "missing" | "broken", favorites: Record<string, number> = {}) {
+    const answer = (value: unknown) => {
+        const asked: { result: unknown; onsuccess?: () => void } = { result: value };
+        queueMicrotask(() => asked.onsuccess?.());
+        return asked;
+    };
+    const database = {
+        close: vi.fn(),
+        transaction: () => ({
+            objectStore: () => ({
+                get: () => answer(undefined),
+                getAllKeys: () => answer(Object.keys(favorites)),
+                getAll: () => answer(Object.values(favorites)),
+            }),
+        }),
+    };
+    return {
+        open: () => {
+            const request: {
+                result: unknown;
+                transaction: { abort: () => void };
+                onupgradeneeded?: () => void;
+                onsuccess?: () => void;
+                onerror?: (event: { preventDefault: () => void }) => void;
+            } = { result: database, transaction: { abort: () => {} } };
+            queueMicrotask(() => {
+                if (state === "there") return request.onsuccess?.();
+                if (state === "missing") request.onupgradeneeded?.();
+                request.onerror?.({ preventDefault: () => {} });
+            });
+            return request;
+        },
+    };
+}
+
+describe("choices from the picker used before", () => {
+    beforeEach(() => localStorage.clear());
+    afterEach(() => vi.unstubAllGlobals());
+    const stored = () => JSON.parse(localStorage.getItem("emojiUses") ?? "{}") as Record<string, number>;
+    const done = () => localStorage.getItem("emojiChoicesImported");
+
+    it("are brought over, and a second run counts nothing twice", async () => {
+        vi.stubGlobal("indexedDB", oldPickerDatabase("there", { "🫡": 5, "🎉": 1 }));
+        recordUse("🎉");
+        recordUse("🎉");
+        await importOldChoices();
+        expect(stored()).toEqual({ "🫡": 5, "🎉": 2 });
+        expect(done()).toBe("1");
+        localStorage.removeItem("emojiChoicesImported");
+        await importOldChoices();
+        expect(stored()).toEqual({ "🫡": 5, "🎉": 2 });
+    });
+
+    it("are tried again after the old database fails to open", async () => {
+        vi.stubGlobal("indexedDB", oldPickerDatabase("broken"));
+        await expect(importOldChoices()).rejects.toThrow();
+        expect(done()).toBeNull();
+        vi.stubGlobal("indexedDB", oldPickerDatabase("there", { "🫡": 3 }));
+        await importOldChoices();
+        expect(stored()).toEqual({ "🫡": 3 });
+        expect(done()).toBe("1");
+    });
+
+    it("are marked done when there was never an old picker", async () => {
+        vi.stubGlobal("indexedDB", oldPickerDatabase("missing"));
+        await importOldChoices();
+        expect(done()).toBe("1");
     });
 });

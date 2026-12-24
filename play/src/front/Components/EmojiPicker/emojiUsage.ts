@@ -18,11 +18,13 @@ function read(key: string): string | null {
     }
 }
 
-function write(key: string, value: string): void {
+function write(key: string, value: string): boolean {
     try {
         localStorage.setItem(key, value);
+        return true;
     } catch {
         // Storage off or full: the choice lasts until the page closes.
+        return false;
     }
 }
 
@@ -75,43 +77,60 @@ function request<T>(from: IDBRequest<T>): Promise<T> {
     });
 }
 
-/** The database of the picker the chat used before (emoji-picker-element), or undefined when there is none. */
-function openOldDatabase(): Promise<IDBDatabase | undefined> {
-    return new Promise((resolve) => {
+/** The database of the picker the chat used before (emoji-picker-element), or null when there is none. */
+function openOldDatabase(): Promise<IDBDatabase | null> {
+    return new Promise((resolve, reject) => {
+        let missing = false;
         const open = indexedDB.open("emoji-picker-element-en");
         // Only asked for a database that is not there: don't leave an empty one behind.
-        open.onupgradeneeded = () => open.transaction?.abort();
+        open.onupgradeneeded = () => {
+            missing = true;
+            open.transaction?.abort();
+        };
         open.onsuccess = () => resolve(open.result);
         open.onerror = (event) => {
             event.preventDefault();
-            resolve(undefined);
+            if (missing) resolve(null);
+            else reject(open.error ?? new Error("IndexedDB would not open"));
         };
     });
 }
 
-/** Brings over the skin tone and the often used emoji chosen in the picker used before, once. */
+/** False when what was read could not be saved. Running it twice leaves the same choices as running it once. */
+async function copyOldChoices(database: IDBDatabase): Promise<boolean> {
+    const transaction = database.transaction(["keyvalue", "favorites"], "readonly");
+    const favorites = transaction.objectStore("favorites");
+    const [tone, chars, counts] = await Promise.all([
+        request(transaction.objectStore("keyvalue").get("skinTone")),
+        request(favorites.getAllKeys()),
+        request(favorites.getAll()),
+    ]);
+    if (read(TONE_KEY) === null && asTone(tone) > 0) chooseSkinTone(asTone(tone));
+    const old: Record<string, number> = {};
+    chars.forEach((char, index) => {
+        if (typeof char !== "string") return;
+        const key = standardForm(char);
+        old[key] = (old[key] ?? 0) + Number(counts[index] ?? 0);
+    });
+    const merged = uses();
+    // The higher count, not the sum: a second run must not count the old picks again.
+    for (const [char, count] of Object.entries(old)) merged[char] = Math.max(merged[char] ?? 0, count);
+    return write(USES_KEY, JSON.stringify(merged));
+}
+
+/**
+ * Brings over the skin tone and the often used emoji chosen in the picker used before. Marked as done only once they are
+ * saved, so a failure is tried again the next time the panel is opened.
+ */
 export async function importOldChoices(): Promise<void> {
     if (read(IMPORTED_KEY) !== null || typeof indexedDB === "undefined") return;
-    write(IMPORTED_KEY, "1");
     const database = await openOldDatabase();
-    if (!database) return;
-    try {
-        const transaction = database.transaction(["keyvalue", "favorites"], "readonly");
-        const favorites = transaction.objectStore("favorites");
-        const [tone, chars, counts] = await Promise.all([
-            request(transaction.objectStore("keyvalue").get("skinTone")),
-            request(favorites.getAllKeys()),
-            request(favorites.getAll()),
-        ]);
-        if (read(TONE_KEY) === null && asTone(tone) > 0) chooseSkinTone(asTone(tone));
-        const merged = uses();
-        chars.forEach((char, index) => {
-            if (typeof char !== "string") return;
-            const key = standardForm(char);
-            merged[key] = (merged[key] ?? 0) + Number(counts[index] ?? 0);
-        });
-        write(USES_KEY, JSON.stringify(merged));
-    } finally {
-        database.close();
+    if (database) {
+        try {
+            if (!(await copyOldChoices(database))) return;
+        } finally {
+            database.close();
+        }
     }
+    write(IMPORTED_KEY, "1");
 }
