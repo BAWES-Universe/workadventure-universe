@@ -148,6 +148,8 @@ export class S3FileSystem implements FileSystemInterface {
                 )}. Saving continues with less protection.${creating}`;
                 console.error(`[${new Date().toISOString()}] ${message}`);
                 Sentry.captureMessage(message, { level: "error", extra: { problems } });
+            } else if (!this.ifMatch) {
+                console.warn(`[${new Date().toISOString()}] Bucket is fixed. Restart to save with If-Match again.`);
             } else {
                 console.info(`[${new Date().toISOString()}] Bucket supports conditional writes`);
             }

@@ -504,12 +504,10 @@ export class UploadController {
                 Sentry.captureException(readError);
                 throw writeError;
             }
+            // Not there, but the request can still land. Marked first: reconciling can throw.
+            if (current !== content) mapsManager.distrustFile(key);
             if (resident) mapsManager.reconcilePendingPatch(key, current);
-            if (current !== content) {
-                // It read as not written, but the request can still land.
-                mapsManager.distrustFile(key);
-                throw writeError;
-            }
+            if (current !== content) throw writeError;
             return;
         }
         mapsManager.clearAfterUpload(key);
