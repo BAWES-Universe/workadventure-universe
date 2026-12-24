@@ -69,6 +69,8 @@ export class PersistentMemory extends ConversationMemory {
      */
     private forgottenAt: Map<string, number> = new Map();
     private forgetCount = 0;
+    /** Saves that may still ask whether a Forget came after they began: once there is none, the notes above are dropped. */
+    private savesAsking = 0;
     private forgetQueue: ForgetQueueStore | null = null;
     /** What the shared store is known to hold, by entry name (as the JSON written), so each write sends only what changed. */
     private queueSynced = { pending: new Map<string, { json: string; since: number }>(), ledger: new Map<string, { json: string; since: number }>() };
@@ -722,8 +724,11 @@ export class PersistentMemory extends ConversationMemory {
         const forgotten = new Set(userUuids.map(playerIdOf));
         for (const seen of this.forgetsDuringLoad) seen.push({ botId, everyone, userUuids: forgotten, items: new Map() });
         const at = ++this.forgetCount;
-        if (everyone) this.forgottenAt.set(`${botId}|*`, at);
-        for (const userUuid of forgotten) this.forgottenAt.set(`${botId}|${userUuid}`, at);
+        // Noted only for a save that is under way: one that begins later already comes after this Forget
+        if (this.savesAsking > 0) {
+            if (everyone) this.forgottenAt.set(`${botId}|*`, at);
+            for (const userUuid of forgotten) this.forgottenAt.set(`${botId}|${userUuid}`, at);
+        }
         const isForgotten = (userUuid: string | undefined) => everyone || (!!userUuid && forgotten.has(playerIdOf(userUuid)));
 
         for (const [key, memory] of this.getAllMemories().entries()) {
@@ -1200,10 +1205,15 @@ export class PersistentMemory extends ConversationMemory {
      * A check for a save about to be sent: false once a Forget of this person, or of everyone, has been applied since this
      * was called, so what the save holds is not written back.
      */
-    private standsFrom(botId: string, userUuid: string): () => boolean {
+    private async whileAsking(botId: string, userUuid: string, save: (stands: () => boolean) => Promise<void>): Promise<void> {
         const since = this.forgetCount;
         const last = (who: string) => this.forgottenAt.get(`${botId}|${who}`) ?? 0;
-        return () => last('*') <= since && last(playerIdOf(userUuid)) <= since;
+        this.savesAsking++;
+        try {
+            await save(() => last('*') <= since && last(playerIdOf(userUuid)) <= since);
+        } finally {
+            if (--this.savesAsking === 0) this.forgottenAt.clear();
+        }
     }
 
     /**
@@ -1270,15 +1280,16 @@ export class PersistentMemory extends ConversationMemory {
 
         // Save to storage (periodic save for conversation history)
         try {
-            const stands = this.standsFrom(botId, uuidInfo.userUuid);
-            await this.reportUnreportedForgets(botId);
-            // A Forget of the whole person that came while Orbit was being told is not written over by what this save holds
-            if (!stands()) return;
-            if (!(await this.memoryStorage.saveMemory(botId, memory, 'periodic', stands))) return;
-            
-            if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
-                console.log(`[PersistentMemory] Saved conversation history for bot ${botId}, player ${playerId}`);
-            }
+            await this.whileAsking(botId, uuidInfo.userUuid, async (stands) => {
+                await this.reportUnreportedForgets(botId);
+                // A Forget of the whole person that came while Orbit was being told is not written over by what this save holds
+                if (!stands()) return;
+                if (!(await this.memoryStorage.saveMemory(botId, memory, 'periodic', stands))) return;
+
+                if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
+                    console.log(`[PersistentMemory] Saved conversation history for bot ${botId}, player ${playerId}`);
+                }
+            });
         } catch (error) {
             if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
                 console.error('[PersistentMemory] Error flushing debounced save:', error);
@@ -1307,14 +1318,15 @@ export class PersistentMemory extends ConversationMemory {
             }
             
             // Use "immediate" saveType for emotion-only updates
-            const stands = this.standsFrom(botId, uuidInfo.userUuid);
-            await this.reportUnreportedForgets(botId);
-            if (!stands()) return;
-            if (!(await this.memoryStorage.saveMemory(botId, memory, 'immediate', stands))) return;
-            
-            if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
-                console.log(`[PersistentMemory] Immediately saved emotions for bot ${botId}, player ${memory.playerId}`);
-            }
+            await this.whileAsking(botId, uuidInfo.userUuid, async (stands) => {
+                await this.reportUnreportedForgets(botId);
+                if (!stands()) return;
+                if (!(await this.memoryStorage.saveMemory(botId, memory, 'immediate', stands))) return;
+
+                if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
+                    console.log(`[PersistentMemory] Immediately saved emotions for bot ${botId}, player ${memory.playerId}`);
+                }
+            });
         } catch (error) {
             if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
                 console.error('[PersistentMemory] Error saving memory immediately:', error);

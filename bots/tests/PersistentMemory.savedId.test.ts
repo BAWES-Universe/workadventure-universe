@@ -60,6 +60,29 @@ describe('a thing forgotten by a person known here by their email', () => {
     });
 });
 
+/** A Forget is noted only for the saves under way, so the notes do not grow for as long as the process runs. */
+describe('the note of a Forget, kept for a save under way', () => {
+    it('holds that save back, and is dropped once no save is under way', async () => {
+        const memory: any = new PersistentMemory({ adminApiUrl: 'http://orbit.local' });
+        memory.addMessage(BOT, SARA, 'I love lo-fi', 'person', 'dm', false);
+        memory.setUserUuid(BOT, SARA, EMAIL, true);
+        const one = memory.getMemory(BOT, SARA);
+        memory.forget(BOT, { everyone: false, userUuids: ['uuid-somebody'] });
+        expect(memory.forgottenAt.size).toBe(0);
+        let release: () => void = () => undefined;
+        memory.reportUnreportedForgets = () => new Promise<void>((resolve) => (release = resolve));
+        const sent = vi.fn(async () => true);
+        memory.memoryStorage.saveMemory = sent;
+        const saving = memory.saveMemoryImmediately(BOT, one);
+        memory.forget(BOT, { everyone: false, userUuids: [playerIdOf(EMAIL)] });
+        expect(memory.forgottenAt.size).toBe(1);
+        release();
+        await saving;
+        expect(sent).not.toHaveBeenCalled();
+        expect(memory.forgottenAt.size).toBe(0);
+    });
+});
+
 /** A shared store from before may hold one forget under both names. */
 describe('a thing forgotten under both names, come back from Orbit', () => {
     const lofi = memoryItemKey('pref', null, 'lo-fi');

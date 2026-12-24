@@ -1,3 +1,5 @@
+import { playerIdOf } from '../utils/playerId';
+
 /**
  * Forgets a person asked for that Orbit has not taken yet (#2031), and a record of every thing that was forgotten (the
  * ledger), kept in the bot servers' shared store (Redis) so neither a restart nor a redeploy loses them, and every bot
@@ -91,12 +93,15 @@ export interface ForgetQueueRedis {
 }
 
 /**
- * Puts an entry unless the one stored is a later ask (0, "whenever it was said", is later than any time). Run in Redis, so two bot servers cannot cross.
+ * Puts an entry, made one with what is stored under its name: the later ask stands (0, "whenever it was said", is later than any time), with the
+ * kind either of them knows and the earlier time it first failed. So an entry moved in from another name (an email, #505) loses nothing to one
+ * stored meanwhile. Run in Redis, so two bot servers cannot cross.
  * With a fourth argument of "existing" it only updates: an entry that is gone (another server saw Orbit take it) is not created again.
  */
 export const PUT_SCRIPT = `
 local cur = redis.call('HGET', KEYS[1], ARGV[1])
 if not cur and ARGV[4] == 'existing' then return 0 end
+local value = ARGV[2]
 if cur then
   local ok, entry = pcall(cjson.decode, cur)
   if ok and type(entry) == 'table' and type(entry.since) == 'number' then
@@ -104,10 +109,17 @@ if cur then
     local mine = tonumber(ARGV[3])
     if stored == 0 then stored = math.huge end
     if mine == 0 then mine = math.huge end
-    if stored > mine then return 0 end
+    local later = cjson.decode(ARGV[2])
+    local other = entry
+    local kept = stored > mine
+    if kept then later, other = entry, later end
+    local patched = false
+    if not later.kind and other.kind then later.kind, patched = other.kind, true end
+    if type(later.first) == 'number' and type(other.first) == 'number' and other.first < later.first then later.first, patched = other.first, true end
+    if patched then value = cjson.encode(later) elseif kept then return 0 end
   end
 end
-redis.call('HSET', KEYS[1], ARGV[1], ARGV[2])
+redis.call('HSET', KEYS[1], ARGV[1], value)
 return 1
 `;
 
@@ -193,13 +205,17 @@ export class RedisForgetQueue implements ForgetQueueStore {
         // What Orbit has not taken yet is never let go for size: it is the promise that a forgotten thing stays forgotten, and it can only grow
         // as far as what people actually had remembered. The ledger is a second protection (Orbit keeps the forget too), so its oldest
         // beyond a safety limit are let go, and only if still the ask that was read: an entry another server replaced meanwhile is left.
-        const extra = forgotten.slice(0, Math.max(0, forgotten.length - MAX_FORGOTTEN_ITEMS));
+        // Counted by thing, not by field: one still also kept under an email takes one place (#505)
+        const thing = (entry: ForgottenItem) => forgetKeyOf({ ...entry, userUuid: playerIdOf(entry.userUuid) });
+        const newest = new Set<string>();
+        for (let i = forgotten.length - 1; i >= 0 && newest.size < MAX_FORGOTTEN_ITEMS; i--) newest.add(thing(forgotten[i].entry));
+        const extra = forgotten.filter(({ entry }) => !newest.has(thing(entry)));
         if (extra.length > 0) {
             const cut = client.multi();
             for (const { field, entry } of extra) cut.eval(REMOVE_SCRIPT, { keys: [LEDGER_KEY], arguments: [field, String(entry.since)] });
             await this.within(cut.exec()).catch(() => undefined);
         }
-        return { pending: waiting.map((one) => one.entry), ledger: forgotten.slice(-MAX_FORGOTTEN_ITEMS).map((one) => one.entry) };
+        return { pending: waiting.map((one) => one.entry), ledger: forgotten.filter(({ entry }) => newest.has(thing(entry))).map((one) => one.entry) };
     }
 
     async write(changes: ForgetQueueChanges): Promise<void> {
