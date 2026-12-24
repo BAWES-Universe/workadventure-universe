@@ -9,7 +9,7 @@
 ### Standard Pattern (USE THIS)
 
 ```bash
-curl -s -X POST http://bot-server.workadventure.localhost/api/test/conversation \
+printf 'x-bot-service-token: %s\n' "$BOT_TEST_TOKEN" | curl -H @- -s -X POST http://bot-server.workadventure.localhost/api/test/conversation \
   -H "Content-Type: application/json" \
   -d '{
     "botId": "75f5ac5e-ea6b-482f-902b-714806b20424",
@@ -26,13 +26,13 @@ curl -s -X POST http://bot-server.workadventure.localhost/api/test/conversation 
 
 ```bash
 # Check for emotion block leakage
-curl -s -X POST http://bot-server.workadventure.localhost/api/test/conversation \
+printf 'x-bot-service-token: %s\n' "$BOT_TEST_TOKEN" | curl -H @- -s -X POST http://bot-server.workadventure.localhost/api/test/conversation \
   -H "Content-Type: application/json" \
   -d '{"botId": "BOT_ID", "messages": ["test"]}' | \
   jq '.conversationFlow[] | {turn, hasLeakage: (.botResponse | contains("[EMOTION_UPDATE]"))}'
 
 # Check repetition scores (if available in results)
-curl -s -X POST http://bot-server.workadventure.localhost/api/test/run \
+printf 'x-bot-service-token: %s\n' "$BOT_TEST_TOKEN" | curl -H @- -s -X POST http://bot-server.workadventure.localhost/api/test/run \
   -H "Content-Type: application/json" \
   -d '{"botId": "BOT_ID"}' | \
   jq '.results[] | {testCaseId, repetitionScore: .metrics.repetitionScore}'
@@ -43,7 +43,7 @@ curl -s -X POST http://bot-server.workadventure.localhost/api/test/run \
 ### 1. Test Current State
 
 ```bash
-curl -s -X POST http://bot-server.workadventure.localhost/api/test/conversation \
+printf 'x-bot-service-token: %s\n' "$BOT_TEST_TOKEN" | curl -H @- -s -X POST http://bot-server.workadventure.localhost/api/test/conversation \
   -H "Content-Type: application/json" \
   -d '{
     "botId": "BOT_ID",
@@ -78,7 +78,7 @@ Look for:
 ### 4. Verify Fix
 
 ```bash
-curl -s -X POST http://bot-server.workadventure.localhost/api/test/conversation \
+printf 'x-bot-service-token: %s\n' "$BOT_TEST_TOKEN" | curl -H @- -s -X POST http://bot-server.workadventure.localhost/api/test/conversation \
   -H "Content-Type: application/json" \
   -d '{
     "botId": "BOT_ID",

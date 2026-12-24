@@ -153,7 +153,7 @@ Content-Type: application/json
 ### Basic Test Run
 
 ```bash
-curl -X POST http://bot-server.workadventure.localhost/api/test/run \
+printf 'x-bot-service-token: %s\n' "$BOT_TEST_TOKEN" | curl -H @- -X POST http://bot-server.workadventure.localhost/api/test/run \
   -H "Content-Type: application/json" \
   -d '{"botId": "75f5ac5e-ea6b-482f-902b-714806b20424"}'
 ```
@@ -161,7 +161,7 @@ curl -X POST http://bot-server.workadventure.localhost/api/test/run \
 ### Custom Test Cases
 
 ```bash
-curl -X POST http://bot-server.workadventure.localhost/api/test/run \
+printf 'x-bot-service-token: %s\n' "$BOT_TEST_TOKEN" | curl -H @- -X POST http://bot-server.workadventure.localhost/api/test/run \
   -H "Content-Type: application/json" \
   -d '{
     "botId": "75f5ac5e-ea6b-482f-902b-714806b20424",
@@ -187,7 +187,7 @@ curl -X POST http://bot-server.workadventure.localhost/api/test/run \
 ### Conversation Test
 
 ```bash
-curl -X POST http://bot-server.workadventure.localhost/api/test/conversation \
+printf 'x-bot-service-token: %s\n' "$BOT_TEST_TOKEN" | curl -H @- -X POST http://bot-server.workadventure.localhost/api/test/conversation \
   -H "Content-Type: application/json" \
   -d '{
     "botId": "75f5ac5e-ea6b-482f-902b-714806b20424",
@@ -209,14 +209,14 @@ The AI assistant (Cursor) uses these endpoints to:
 
 ```bash
 # 1. Run initial tests
-curl -X POST http://bot-server.workadventure.localhost/api/test/run \
+printf 'x-bot-service-token: %s\n' "$BOT_TEST_TOKEN" | curl -H @- -X POST http://bot-server.workadventure.localhost/api/test/run \
   -H "Content-Type: application/json" \
   -d '{"botId": "bot-123"}' > before.json
 
 # 2. AI makes code changes...
 
 # 3. Run tests again to verify
-curl -X POST http://bot-server.workadventure.localhost/api/test/run \
+printf 'x-bot-service-token: %s\n' "$BOT_TEST_TOKEN" | curl -H @- -X POST http://bot-server.workadventure.localhost/api/test/run \
   -H "Content-Type: application/json" \
   -d '{"botId": "bot-123"}' > after.json
 
