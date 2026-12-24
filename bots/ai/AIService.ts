@@ -2304,11 +2304,11 @@ export class AIService {
                 recentFiles: await recentFiles,
                 // A voice bot with others in the bubble tells, by its own judgement, when this person is done talking with it (#1670)
                 endFollowUp: channel === 'world' && !!spaceName && playerId !== undefined && !!botClient?.mayEndFollowUp?.(spaceName, playerId),
-                // Where it is speaking, it can be asked to read a reply in full: in a bubble, and for words said to it in a call
+                // Where a reply can be read to them, it can be asked to read one in full: in a bubble they hear it in, and in a live call
                 speaking:
                     channel === 'world'
-                        ? !!spaceName && !!botClient?.speaksIn?.(spaceName)
-                        : !!botId && voiceSpeaks(botId) && this.saidOutLoud(botId, playerId, botClient),
+                        ? !!spaceName && playerId !== undefined && !!botClient?.readsTo?.(spaceName, playerId)
+                        : !!botId && playerId !== undefined && voiceSpeaks(botId) && this.conversationMemory?.getMemory(botId, playerId)?.dmInCall === true,
             });
 
             // Check if Qwen model (for /no_think directive)

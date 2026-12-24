@@ -129,3 +129,67 @@ describe("AIService – system prompt handed to the provider", () => {
         expect(prompt.indexOf("**BEFORE YOU ANSWER:**")).toBeGreaterThan(prompt.indexOf(notice));
     });
 });
+
+describe("AIService – the \"read it all\" rule is given only where a reply can be read", () => {
+    let AIService: any;
+    let READ_IT_ALL_RULE: string;
+    let speaks: { mockRestore(): void };
+
+    beforeEach(async () => {
+        vi.clearAllMocks();
+        AIService = (await import("../ai/AIService")).AIService;
+        READ_IT_ALL_RULE = (await import("../ai/systemPrompt")).READ_IT_ALL_RULE;
+        speaks = vi.spyOn(await import("../voice/VoiceSettings"), "voiceSpeaks").mockReturnValue(true);
+    });
+
+    afterEach(() => {
+        speaks.mockRestore();
+        vi.resetModules();
+    });
+
+    async function prompt(memory: object, botClient: object | undefined, channel: "world" | "dm"): Promise<string> {
+        const admin: any = {
+            getAIProviderCredentials: vi.fn().mockResolvedValue({
+                providerId: "p", name: "B", type: "openai", enabled: true, endpoint: "http://x", apiKeyEncrypted: null,
+                model: "llama3", temperature: 0.7, maxTokens: 512, supportsStreaming: true, settings: {},
+            }),
+            trackAIUsage: vi.fn().mockResolvedValue(undefined),
+            getRoomMetadata: vi.fn().mockResolvedValue(null),
+            getAvailableAIProviders: vi.fn().mockResolvedValue([]),
+        };
+        mockGenerateStream.mockReset();
+        mockGenerateStream.mockImplementationOnce(plainStream);
+        const svc = new AIService({ getMemory: vi.fn(() => memory), getPendingMediaNotice: vi.fn(() => ""), getConversationContext: vi.fn(() => "") }, admin, "http://admin.local");
+        // Only the prompt is looked at here: no tools
+        vi.spyOn(svc as any, "buildTools").mockResolvedValue({ tools: [], toolServerMap: new Map() });
+        const args = ["bot-1", 42, "hi", "You are Zed.", "p", "space-1", "", botClient, undefined, undefined, undefined, channel];
+        for await (const _ of svc.streamBotResponse(...args)) { /* drain */ }
+        expect(mockGenerateStream).toHaveBeenCalled();
+        return mockGenerateStream.mock.calls[0][1];
+    }
+
+    it("in a direct message: during a live call, never for words merely marked as said", async () => {
+        expect(await prompt({ userUuid: "u", dmSpoken: true }, undefined, "dm")).not.toContain(READ_IT_ALL_RULE);
+        expect(await prompt({ userUuid: "u", dmSpoken: true, dmInCall: true }, undefined, "dm")).toContain(READ_IT_ALL_RULE);
+    });
+
+    it("nearby: only when it can be read to this person", async () => {
+        const client = (readsTo: boolean) => ({
+            isVoiceBot: () => true,
+            getRoomUrl: () => "http://play.example.test/_/global/maps/lobby.tmj",
+            getFullConfig: () => undefined,
+            getBotId: () => "bot-1",
+            getState: () => "idle",
+            getAllPeople: () => [],
+            holdSpeech: vi.fn(),
+            isInSpace: () => true,
+            getPersonForArtifacts: () => ({ signedIn: true, identifier: "u", name: "Sam" }),
+            readsTo: vi.fn((_space: string, player: number) => readsTo && player === 42),
+            releaseSpeech: vi.fn(),
+            replyStarts: vi.fn(),
+            answersHeld: () => true,
+        });
+        expect(await prompt({ userUuid: "u" }, client(false), "world")).not.toContain(READ_IT_ALL_RULE);
+        expect(await prompt({ userUuid: "u" }, client(true), "world")).toContain(READ_IT_ALL_RULE);
+    });
+});

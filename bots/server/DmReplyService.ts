@@ -138,6 +138,8 @@ export interface DmReplyHooks {
     onMoreWords?: () => void;
     /** Says an answer in the call: for a spoken line answered together with an earlier typed one, whose own reply knows of no call. */
     sayAnswer?: (answer: DmReply) => Promise<void>;
+    /** The answer will be said in a live call, by `sayAnswer` or by the one of a line that waits with it. Set here, not by callers. */
+    inCall?: boolean;
     /** Text the bot says before it runs a tool ("Let me look that up"), sent as its own message like a bubble. */
     /** `fromReview` is true when the reply so far was made from a file review's notes (the person's own file material): the chat sends it only while the room is still theirs alone. */
     onInterimMessage?: (text: string, fromReview?: boolean) => Promise<void>;
@@ -440,7 +442,7 @@ export class DmReplyService extends BaseBehavior {
             .then(() => {
                 if (this.waiting.get(key) === batch) this.waiting.delete(key);
                 const pointedArtifactIds = [...new Set(batch.pointed)];
-                const merged = { ...hooks, ...(batch.outLoud ? { outLoud: true } : {}), ...(batch.noteSpoken ? { noteSpoken: true } : {}), noteAskedAt: batch.noteAskedAt };
+                const merged = { ...hooks, ...(batch.saysItself || batch.say ? { inCall: true } : {}), ...(batch.outLoud ? { outLoud: true } : {}), ...(batch.noteSpoken ? { noteSpoken: true } : {}), noteAskedAt: batch.noteAskedAt };
                 return this.replyNow(botId, person, batch.texts.join('\n'), attachments, pointedArtifactIds.length ? { ...merged, pointedArtifactIds } : merged);
             })
             .then(async (reply) => {
@@ -576,6 +578,7 @@ export class DmReplyService extends BaseBehavior {
         const held = this.conversationMemory?.getMemory(botId, playerId);
         const spoken = this.spokenTurn(botId, person, hooks);
         if (held) held.dmSpoken = spoken;
+        if (held) held.dmInCall = hooks.inCall === true;
         // Only words said now are stamped: a system line counted as spoken for want of a mark says nothing about what was said
         if (spoken && !hooks.note) (this.lastSpokenAt ??= new Map()).set(`${botId}|${person.matrixUserId}`, Date.now());
     }

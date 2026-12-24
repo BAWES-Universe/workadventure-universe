@@ -216,7 +216,7 @@ export interface SystemPromptParts {
     recentFiles?: string;
     /** Only a voice bot with other people in the bubble (#1670): how the bot tells that this person is done talking with it. */
     endFollowUp?: boolean;
-    /** Only a voice bot, on a turn that is said out loud: it can be asked to read a reply in full. */
+    /** Only a voice bot, where a reply can be read to this person: it can be asked to read one in full. */
     speaking?: boolean;
 }
 
@@ -245,7 +245,7 @@ export function visitingRule(ownerName: string | null, forOthers: boolean, share
 export const END_FOLLOW_UP_RULE = `\n\n**WHEN THIS PERSON IS DONE TALKING WITH YOU (other people are here too):** If this person is clearly telling YOU that they are done talking with you right now (a natural "stop", "we're done", "that's all", "please stay quiet", "enough", in any language), write NO reply text at all: only the [EMOTION_UPDATE] block, with "doneTalking": true added to its JSON. Do not say goodbye, do not confirm, do not ask anything. In every other case leave "doneTalking" out. These are NOT a request to stop talking with you, so answer them as usual: someone quoting the word, telling another person to stop, a request about something else ("stop the music", "how do I stop the build?"), or a question about the word. Stopping never cancels anything you are already working on for anyone.`;
 
 /**
- * A Brick that is speaking where this is said. A long reply is only heard from its start (voice/SpokenText.ts); whether they asked
+ * A Brick whose reply can be read to this person. A long reply is only heard from its start (voice/SpokenText.ts); whether they asked
  * to hear it all is the Brick's own judgement, in any language.
  */
 export const READ_IT_ALL_RULE = `\n\n**IF THEY ASK TO HEAR IT ALL:** If this person asks you to read it all or to hear the whole of what you just wrote (in any language), reply with one short sentence in their language saying you will, and add "readItAll": true to the JSON of your [EMOTION_UPDATE] block. In every other case leave "readItAll" out.`;

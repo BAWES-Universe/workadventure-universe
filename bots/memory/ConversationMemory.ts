@@ -169,6 +169,8 @@ export interface BotPlayerMemory {
     dmEventTs?: number;
     /** That message was said in a call, not typed (game #2004): it never agrees to computer work. Runtime only. */
     dmSpoken?: boolean;
+    /** This direct-message turn belongs to a live call, so its answer is said there and can be read in full. Runtime only. */
+    dmInCall?: boolean;
     /** What a direct-message turn did about Bricks (game #1996): one it made, a suggestion to show. Goes out with the reply. Runtime only. */
     pendingBricks?: import('../ai/BrickTools').BrickNote[];
     /**
