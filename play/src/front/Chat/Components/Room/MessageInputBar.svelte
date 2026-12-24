@@ -952,7 +952,12 @@
         selectedChatChatMessageToReplyUnsubscriber();
         openBoxes.splice(openBoxes.indexOf(thisBox), 1);
         // A reply that goes with this box's files is not left to another box of the chat either
-        if (goesWithFiles || !openBoxes.some((box) => box.roomId === draftRoomId)) selectedChatMessageToReply.set(null);
+        const staying = openBoxes.find((box) => box.roomId === draftRoomId);
+        if (goesWithFiles || !staying) selectedChatMessageToReply.set(null);
+        // A reply not on screen yet (still being looked up) moves to the box that stays, which looks it up itself
+        if (staying && savedReply && get(selectedChatMessageToReply) === null) {
+            staying.restoreReply(savedReply).catch((error) => console.error(error));
+        }
     });
 
     // The picker is built once and then shown and hidden. Built again on each open, a new picker could find its

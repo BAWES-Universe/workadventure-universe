@@ -591,6 +591,26 @@ describe("a reply picked in one chat, when another chat is opened", () => {
         expect(replyShown(second.target)).toContain("words of $one");
     });
 
+    it("moves a reply still being looked up to the box that stays", async () => {
+        vi.spyOn(console, "error").mockImplementation(() => {});
+        const uploading = held<number[]>();
+        const looking = held<ChatMessage>();
+        drafts.set("!a-0", { id: "!a-0", message: "look at this", replyingToMessageId: "$one" });
+        const room = chat("!a", () => looking.promise);
+        Object.assign(room, { sendFilesWithWords: () => uploading.promise });
+        const first = await openBox(room);
+        await sendFile(first.box, first.target);
+        const second = await openBox(room);
+        uploading.reject(new Error("offline"));
+        await settle();
+
+        closeBox(first.box);
+        looking.resolve(message("$one"));
+        await settle();
+
+        expect(replyShown(second.target)).toContain("words of $one");
+    });
+
     it("keeps the reply in the draft when the chat is left after the slide, before the upload fails", async () => {
         const { first, second, fail } = await slideDuringUpload(null);
         closeBox(first.box);
