@@ -399,13 +399,16 @@ describe('change cells in a copy', () => {
             ['number', '00456', 'number_would_change'],
             ['number', '1234567890123456789', 'number_would_change'],
             ['number', '0x1F', 'number_would_change'],
+            ['number', '+96551234567', 'number_would_change'],
+            ['number', '1e-400', 'number_would_change'],
+            ['date', '0026-03-09', 'bad_value'],
             ['date', '2026-02-30', 'bad_value'],
             ['date', 'next Friday', 'bad_value'],
         ] as const) {
             const result = await run(book, edit([{ cell: 'A1', type, value }]));
             expect(result, value).toMatchObject({ status: 'declined', problems: [{ reason }] });
         }
-        for (const value of ['0', '0.50', '-1', '1000000000000000000', '3.14', '1e3']) expect((await run(book, edit([{ cell: 'A1', type: 'number', value }]))).status, value).toBe('ok');
+        for (const value of ['0', '0.50', '-1', '1000000000000000000', '3.14', '1e3', '33.333333333333336', '0.30000000000000004', '0.000']) expect((await run(book, edit([{ cell: 'A1', type: 'number', value }]))).status, value).toBe('ok');
     });
 
     it('makes all the changes or none: a duplicate, a wrong tab, an address that is none, or a bad value refuses the lot', async () => {
