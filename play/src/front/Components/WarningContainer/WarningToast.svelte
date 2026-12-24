@@ -2,7 +2,10 @@
     import { onMount } from "svelte";
     import { fly } from "svelte/transition";
     import LL from "../../../i18n/i18n-svelte";
+    import { chatSheetLayoutStore } from "../../Chat/ChatSheetStore";
+    import { chatFloatInsetStore, chatSidebarWidthStore } from "../../Chat/ChatSidebarWidthStore";
     import { cameraTilesClearStore } from "../../Stores/CameraTilesClearStore";
+    import { chatVisibilityStore } from "../../Stores/ChatStore";
     import { warningMessageStore } from "../../Stores/ErrorStore";
     import { mapEditorToolbarInUseStore, mapExplorationModeStore } from "../../Stores/MapEditorStore";
     import { mobileLayoutStore } from "../../Stores/MobileLayoutStore";
@@ -24,6 +27,11 @@
 
     $: shown = $warningMessageStore[$warningMessageStore.length - 1];
     $: waiting = $warningMessageStore.length - 1;
+    // On a desktop the chat floats over the start side of the game: how far in it reaches.
+    $: chatEdge =
+        $chatVisibilityStore && !$chatSheetLayoutStore && $chatFloatInsetStore > 0
+            ? $chatSidebarWidthStore + $chatFloatInsetStore
+            : 0;
 
     function isCovered(): boolean {
         if (!card) return false;
@@ -50,7 +58,8 @@
         class:warning-toast-phone={$mobileLayoutStore}
         class:warning-toast-editing={$mapEditorToolbarInUseStore}
         class:warning-toast-looking={$mapExplorationModeStore}
-        style="--tiles-clear: {$cameraTilesClearStore}px; --editor-panel-width: {Math.max(
+        class:warning-toast-by-chat={chatEdge > 0}
+        style="--tiles-clear: {$cameraTilesClearStore}px; --chat-edge: {chatEdge}px; --editor-panel-width: {Math.max(
             300,
             $mapEditorSideBarWidthStore
         )}px"

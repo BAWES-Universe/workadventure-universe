@@ -15,6 +15,7 @@ const layout = vi.hoisted(() => ({
     editing: undefined as unknown,
     looking: undefined as unknown,
     phone: undefined as unknown,
+    chat: undefined as unknown,
 }));
 vi.mock("../../../Stores/MapEditorStore", async () => {
     const { writable } = await import("svelte/store");
@@ -25,6 +26,19 @@ vi.mock("../../../Stores/MapEditorStore", async () => {
 vi.mock("../../MapEditor/MapEditorSideBarWidthStore", async () => {
     const { writable } = await import("svelte/store");
     return { mapEditorSideBarWidthStore: writable(448) };
+});
+vi.mock("../../../Stores/ChatStore", async () => {
+    const { writable } = await import("svelte/store");
+    layout.chat = writable(false);
+    return { chatVisibilityStore: layout.chat };
+});
+vi.mock("../../../Chat/ChatSheetStore", async () => {
+    const { writable } = await import("svelte/store");
+    return { chatSheetLayoutStore: writable(false) };
+});
+vi.mock("../../../Chat/ChatSidebarWidthStore", async () => {
+    const { writable } = await import("svelte/store");
+    return { chatSidebarWidthStore: writable(335), chatFloatInsetStore: writable(16) };
 });
 vi.mock("../../../Stores/MobileLayoutStore", async () => {
     const { writable } = await import("svelte/store");
@@ -41,6 +55,7 @@ describe("the warning card", () => {
         (layout.editing as Writable<boolean>).set(false);
         (layout.phone as Writable<boolean>).set(false);
         (layout.looking as Writable<boolean>).set(false);
+        (layout.chat as Writable<boolean>).set(false);
         document.body.innerHTML = "";
         vi.restoreAllMocks();
         vi.useRealTimers();
@@ -99,6 +114,17 @@ describe("the warning card", () => {
         (layout.looking as Writable<boolean>).set(true);
         await tick();
         expect(part("warning-toast")?.classList).toContain("warning-toast-looking");
+    });
+
+    it("is told how far in the floating chat reaches", async () => {
+        warningMessageStore.addWarningMessage("no access", { stays: true });
+        mount();
+        expect(part("warning-toast")?.classList).not.toContain("warning-toast-by-chat");
+
+        (layout.chat as Writable<boolean>).set(true);
+        await tick();
+        expect(part("warning-toast")?.classList).toContain("warning-toast-by-chat");
+        expect(part("warning-toast")?.getAttribute("style")).toContain("--chat-edge: 351px");
     });
 
     it("keeps a routine warning while something lies over it, and clears it once it can be seen", () => {
