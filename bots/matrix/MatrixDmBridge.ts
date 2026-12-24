@@ -4457,6 +4457,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
                     new Promise<boolean>((resolve) => {
                         timer = setTimeout(() => {
                             lookTimedOut = true;
+                            // The deadline's own timer is cleared once this method returns, so end the job here or the slow read is never cancelled
+                            job.abort();
                             resolve(false);
                         }, ms);
                     }),
