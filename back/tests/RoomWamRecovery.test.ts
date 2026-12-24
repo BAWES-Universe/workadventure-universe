@@ -899,6 +899,7 @@ describe("GameRoom after a map-storage restart", () => {
         );
         expect((await room.getAreaSpacePolicyFor(visitor)).areaSpacesUnknown).toBe(false);
 
+        const occupancy = vi.spyOn(room["areaOccupancy"], "setAreas");
         await room.reloadWamRules();
         // The rules read before the replacement are out of date, so nothing is claimed to be known.
         expect((await room.getAreaSpacePolicyFor(visitor)).areaSpacesUnknown).toBe(true);
@@ -911,6 +912,40 @@ describe("GameRoom after a map-storage restart", () => {
         expect(write).toHaveBeenCalled();
         expect(room.wamSettings).toEqual(replaced.settings);
         expect((await room.getAreaSpacePolicyFor(visitor)).refusedAreaSpaces).toHaveLength(1);
+        // "Max people" and locks are counted again from the file just read.
+        expect(occupancy).toHaveBeenLastCalledWith(replaced.areas, expect.anything());
+        socketManager.leaveRoom(room, user);
+    });
+
+    it("keeps reading a replaced file for an editor who is alone in the room", async () => {
+        vi.useFakeTimers();
+        vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        vi.spyOn(console, "error").mockImplementation(() => undefined);
+        const id = roomId + "-replaced-editor";
+        vi.spyOn(adminApi, "fetchMapDetails").mockResolvedValue(restored);
+        const replaced: WAMFileFormat = { ...closed, settings: { megaphone: { enabled: true, title: "new" } } };
+        let confirmed = (): Promise<WAMFileFormat> => Promise.reject(new Error("503"));
+        vi.spyOn(mapFetcher, "fetchWamFile").mockImplementation((url) =>
+            url.includes("_wamRetry") ? confirmed() : Promise.resolve(open)
+        );
+        const room = await socketManager.getOrCreateRoom(id);
+        const write = vi.fn<(message: ServerToClientMessage) => boolean>(() => true);
+        const user = await room.join(
+            { write, writable: true } as unknown as UserSocket,
+            JoinRoomMessage.fromPartial({
+                roomId: id,
+                userUuid: "editor",
+                canEdit: true,
+                positionMessage: { x: 32, y: 32 },
+            })
+        );
+        await room.reloadWamRules();
+        write.mockClear();
+        confirmed = () => Promise.resolve(replaced);
+        await vi.advanceTimersByTimeAsync(10_000);
+
+        expect(write).toHaveBeenCalled();
+        expect(room.wamSettings).toEqual(replaced.settings);
         socketManager.leaveRoom(room, user);
     });
 

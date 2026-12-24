@@ -1132,6 +1132,8 @@ export class GameRoom implements BrothersFinder {
                 (wam) => {
                     if (confirm && this.confirmWamFrom !== undefined && version >= this.confirmWamFrom) {
                         this.confirmWamFrom = undefined;
+                        // "Max people" and locks were last counted from the file that was replaced.
+                        void this.refreshAreaOccupancy();
                     }
                     // An older read that finishes after a newer one must not replace what the newer one found
                     if (version >= this.lastGoodWamVersion) {
@@ -1704,12 +1706,13 @@ export class GameRoom implements BrothersFinder {
                 console.warn(`Could not apply the earlier areas of ${this._roomUrl} either`, e);
             }
         }
+        // Asked for everyone: editors alone in a room still wait for its broadcast settings and Stage cameras.
+        this.scheduleAreaPolicyRetry();
         if (bypassesAreaSpaceRights(user)) {
             // Nothing in the map changes where they may go, so a map that cannot be read changes nothing for them
             // (only showing a camera on a Stage waits until the map says which Stages allow it)
             return compute(undefined);
         }
-        this.scheduleAreaPolicyRetry();
         return {
             refusedAreaSpaces: [],
             listenOnlyAreaSpaces: [],

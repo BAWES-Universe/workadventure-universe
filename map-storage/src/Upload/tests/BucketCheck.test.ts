@@ -321,10 +321,21 @@ describe("the startup bucket check", () => {
         }
     );
 
+    it("takes a 404 as proof that a file is missing", async () => {
+        const files = await bucket("none");
+        await files.checkBucket();
+        const inferred = vi.fn();
+        await expect(files.isFile("absent.wam", inferred)).resolves.toBe(false);
+        expect(inferred).not.toHaveBeenCalled();
+    });
+
     it("reads 403 as missing when that is how the bucket answers for a missing key", async () => {
         const files = await bucket("403 if missing");
         await files.checkBucket();
-        await expect(files.isFile("absent.wam")).resolves.toBe(false);
+        const inferred = vi.fn();
+        await expect(files.isFile("absent.wam", inferred)).resolves.toBe(false);
+        // A refusal is all the store said, so the caller is told the absence is not proven.
+        expect(inferred).toHaveBeenCalledOnce();
         await expect(files.readFileAsString("absent.wam")).rejects.toBeInstanceOf(FileNotFoundError);
         await expect(files.writeStringAsFileIfAbsent("absent.wam", "{}")).resolves.toBe(true);
         // The keys written to tell a missing file from a refused one are removed again.

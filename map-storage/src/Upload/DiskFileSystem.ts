@@ -1,5 +1,6 @@
 import path from "path";
 import { randomUUID } from "node:crypto";
+import { pipeline } from "node:stream/promises";
 import type { Archiver } from "archiver";
 import type { NextFunction, Response } from "express";
 import * as fs from "fs-extra";
@@ -9,6 +10,8 @@ import { FileNotFoundError } from "./FileNotFoundError";
 import type { FileSystemInterface, FileVersion } from "./FileSystemInterface";
 import { NodeError } from "./NodeError";
 import { RECOVERY_COPY } from "./RecoveryCopy";
+
+const TEMPORARY_NAME = /^\.wam-create-[0-9a-f-]{36}\.tmp$/;
 
 export class DiskFileSystem implements FileSystemInterface {
     public constructor(private baseDirectory: string) {}
@@ -65,7 +68,8 @@ export class DiskFileSystem implements FileSystemInterface {
         return await fs.pathExists(fullPath);
     }
 
-    async isFile(virtualPath: string): Promise<boolean> {
+    // A missing file is certain on a disk, so nothing is ever only inferred here.
+    async isFile(virtualPath: string, _inferred?: () => void): Promise<boolean> {
         try {
             return (await fs.promises.stat(this.getFullPath(virtualPath))).isFile();
         } catch (error) {
@@ -85,20 +89,45 @@ export class DiskFileSystem implements FileSystemInterface {
         const fullPath = this.getFullPath(virtualPath);
         const newFullPath = this.getFullPath(newVirtualPath);
 
-        await fs.copy(fullPath, newFullPath, { recursive: true, errorOnExist: true });
+        await fs.copy(fullPath, newFullPath, {
+            recursive: true,
+            errorOnExist: true,
+            // A file being written right now can be renamed away before it is copied.
+            filter: (source) => !TEMPORARY_NAME.test(path.basename(source)),
+        });
     }
 
     async writeFile(zipEntry: unzipper.File, targetFilePath: string): Promise<void> {
-        const fullPath = this.getFullPath(targetFilePath);
-        const dir = path.dirname(fullPath);
-        await fs.mkdirp(dir);
+        return this.replaceFile(this.getFullPath(targetFilePath), (temporary) =>
+            pipeline(zipEntry.stream(), fs.createWriteStream(temporary, { flags: "wx" }))
+        );
+    }
 
-        const writeStream = fs.createWriteStream(fullPath, { flags: "w" });
-        zipEntry.stream().pipe(writeStream);
-        await new Promise((resolve, reject) => {
-            writeStream.on("finish", resolve);
-            writeStream.on("error", reject);
-        });
+    /** A name no listing shows (see getAllFilesWithin). */
+    private temporaryPath(directory: string): string {
+        return path.join(directory, `.wam-create-${randomUUID()}.tmp`);
+    }
+
+    /** Replaces a file in one step: a write that stops partway (a full disk) leaves the earlier file as it was. */
+    private async replaceFile(fullPath: string, write: (temporary: string) => Promise<void>): Promise<void> {
+        await fs.mkdirp(path.dirname(fullPath));
+        // As a plain write would: through a link to its target, and keeping who may read the file.
+        const target = await fs.promises.realpath(fullPath).catch(() => fullPath);
+        const mode = await fs.promises.stat(target).then(
+            (stat) => (stat.isFile() ? stat.mode : undefined),
+            () => undefined
+        );
+        const temporary = this.temporaryPath(path.dirname(target));
+        try {
+            await write(temporary);
+            if (mode !== undefined) await fs.promises.chmod(temporary, mode);
+            await fs.promises.rename(temporary, target);
+        } catch (error) {
+            await fs.promises
+                .rm(temporary, { force: true })
+                .catch((cleanupError) => console.error("Failed to clean up", temporary, cleanupError));
+            throw error;
+        }
     }
 
     async listFiles(virtualDirectory: string, extension?: string): Promise<string[]> {
@@ -152,12 +181,9 @@ export class DiskFileSystem implements FileSystemInterface {
     }
 
     async writeStringAsFile(virtualPath: string, content: string, _version?: FileVersion): Promise<void> {
-        const fullPath = this.getFullPath(virtualPath);
-        const dir = path.dirname(fullPath);
-        await fs.mkdirp(dir);
-        return fs.writeFile(fullPath, content, {
-            encoding: "utf-8",
-        });
+        return this.replaceFile(this.getFullPath(virtualPath), (temporary) =>
+            fs.promises.writeFile(temporary, content, { encoding: "utf-8", flag: "wx" })
+        );
     }
 
     assertCanCreate(): Promise<void> {
@@ -177,7 +203,7 @@ export class DiskFileSystem implements FileSystemInterface {
         await fs.mkdirp(dir);
         // Publish a complete file in one step. Unlike rename, link cannot replace the winner of a race.
         // On a filesystem without hard links, fail safely instead of exposing a partial or overwritten WAM.
-        const temporary = path.join(dir, `.wam-create-${randomUUID()}.tmp`);
+        const temporary = this.temporaryPath(dir);
         const handle = await fs.promises.open(temporary, "wx");
         try {
             try {
@@ -198,10 +224,9 @@ export class DiskFileSystem implements FileSystemInterface {
     }
 
     async writeByteArrayAsFile(virtualPath: string, content: Uint8Array): Promise<void> {
-        const fullPath = this.getFullPath(virtualPath);
-        const dir = path.dirname(fullPath);
-        await fs.mkdirp(dir);
-        return fs.writeFile(fullPath, Buffer.from(content), { encoding: "utf-8" });
+        return this.replaceFile(this.getFullPath(virtualPath), (temporary) =>
+            fs.promises.writeFile(temporary, content, { flag: "wx" })
+        );
     }
 
     archiveDirectory(archiver: Archiver, virtualPath: string): Promise<void> {
@@ -216,7 +241,7 @@ export class DiskFileSystem implements FileSystemInterface {
             const list = await fs.promises.readdir(dir);
             for (let file of list) {
                 // A concurrent create may unlink its temporary file before stat, invalidating this whole listing.
-                if (/^\.wam-create-[0-9a-f-]{36}\.tmp$/.test(file)) continue;
+                if (TEMPORARY_NAME.test(file)) continue;
                 file = path.resolve(dir, file);
                 // TODO: Optimize this by using a Promise.all
                 // eslint-disable-next-line no-await-in-loop

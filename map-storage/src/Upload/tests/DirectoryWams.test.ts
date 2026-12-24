@@ -578,7 +578,7 @@ describe("folder changes and unsaved edits", () => {
             vi.spyOn(disk, "deleteFiles").mockRejectedValueOnce(new Error("delete failed"));
             vi.mocked(fileSystem.isFile).mockRejectedValueOnce(new Error("unavailable"));
             expect((await fetch(url + "/" + target, { method: "DELETE" })).status).toBe(500);
-            expect(fileSystem.isFile).toHaveBeenCalledWith(key);
+            expect(fileSystem.isFile).toHaveBeenCalledWith(key, expect.any(Function));
             expect(mapsManager.getGameMap(key)).toBeDefined();
             await mapsManager.flushLoadedMaps();
             expect(await disk.readFileAsString(key)).toContain("unsaved");

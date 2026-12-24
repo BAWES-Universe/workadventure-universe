@@ -228,12 +228,14 @@ export class S3FileSystem implements FileSystemInterface {
         } while (listObjectsResponse.IsTruncated);
     }
 
-    async isFile(path: string): Promise<boolean> {
+    async isFile(path: string, inferred?: () => void): Promise<boolean> {
         try {
             await this.s3.send(new HeadObjectCommand({ Bucket: this.bucketName, Key: path }));
             return true;
         } catch (e) {
-            if (e instanceof NoSuchKey || (await this.confirmsMissing(e))) {
+            if (e instanceof NoSuchKey) return false;
+            if (await this.confirmsMissing(e)) {
+                if (statusOf(e) === 403) inferred?.();
                 return false;
             }
             throw e;

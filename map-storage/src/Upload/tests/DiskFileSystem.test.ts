@@ -1,0 +1,92 @@
+import os from "node:os";
+import path from "node:path";
+import { Readable } from "node:stream";
+import * as fs from "fs-extra";
+import type * as unzipper from "unzipper";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { DiskFileSystem } from "../DiskFileSystem";
+
+vi.hoisted(() => {
+    process.env.API_URL = "localhost:50051";
+    process.env.PUSHER_URL = "http://localhost";
+    process.env.MAP_STORAGE_API_TOKEN = "test";
+});
+
+describe("a disk write that stops partway", () => {
+    let directory: string;
+    let disk: DiskFileSystem;
+
+    beforeEach(async () => {
+        directory = await fs.mkdtemp(path.join(os.tmpdir(), "map-storage-"));
+        disk = new DiskFileSystem(directory);
+        await disk.writeStringAsFile("room/map.wam", "earlier");
+    });
+    afterEach(async () => {
+        vi.restoreAllMocks();
+        await fs.rm(directory, { recursive: true, force: true });
+    });
+
+    const untouched = async () => {
+        expect(await disk.readFileAsString("room/map.wam")).toBe("earlier");
+        expect(await fs.readdir(path.join(directory, "room"))).toEqual(["map.wam"]);
+    };
+
+    it("leaves the earlier file when a ZIP entry breaks off", async () => {
+        const entry = {
+            stream: () =>
+                Readable.from(
+                    (function* () {
+                        yield "half";
+                        throw new Error("disk full");
+                    })()
+                ),
+        } as unknown as unzipper.File;
+        await expect(disk.writeFile(entry, "room/map.wam")).rejects.toThrow("disk full");
+        await untouched();
+    });
+
+    it.each(["text", "bytes"])("leaves the earlier file when %s cannot be put in place", async (kind) => {
+        vi.spyOn(fs.promises, "rename").mockRejectedValueOnce(new Error("disk full"));
+        const write =
+            kind === "text"
+                ? disk.writeStringAsFile("room/map.wam", "later")
+                : disk.writeByteArrayAsFile("room/map.wam", new TextEncoder().encode("later"));
+        await expect(write).rejects.toThrow("disk full");
+        await untouched();
+    });
+
+    it.each(["text", "bytes", "ZIP entry"])("rejects, never throws, for a bad path (%s)", async (kind) => {
+        const bad = "room/a..b.png";
+        const write = () =>
+            kind === "text"
+                ? disk.writeStringAsFile(bad, "x")
+                : kind === "bytes"
+                ? disk.writeByteArrayAsFile(bad, new Uint8Array())
+                : disk.writeFile({} as unzipper.File, bad);
+        // A throw here would skip the caller's wait for the writes already started.
+        const started = write();
+        await expect(started).rejects.toThrow("Invalid path");
+    });
+
+    it("keeps who may read a file, and writes through a link", async () => {
+        const file = path.join(directory, "room/map.wam");
+        await fs.chmod(file, 0o666);
+        await fs.symlink(file, path.join(directory, "linked.wam"));
+        await disk.writeStringAsFile("linked.wam", "later");
+        expect((await fs.lstat(path.join(directory, "linked.wam"))).isSymbolicLink()).toBe(true);
+        expect(await disk.readFileAsString("room/map.wam")).toBe("later");
+        expect((await fs.stat(file)).mode & 0o777).toBe(0o666);
+    });
+
+    it("does not copy a file that is still being written", async () => {
+        await fs.writeFile(path.join(directory, "room/.wam-create-00000000-0000-0000-0000-000000000000.tmp"), "half");
+        await disk.copy("room", "copy");
+        expect(await fs.readdir(path.join(directory, "copy"))).toEqual(["map.wam"]);
+    });
+
+    it("replaces the file when the write completes", async () => {
+        await disk.writeStringAsFile("room/map.wam", "later");
+        expect(await disk.readFileAsString("room/map.wam")).toBe("later");
+        expect(await disk.listFiles("room")).toEqual(["map.wam"]);
+    });
+});

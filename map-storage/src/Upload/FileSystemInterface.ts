@@ -15,8 +15,11 @@ export interface FileSystemInterface {
 
     exist(virtualPath: string): Promise<boolean>;
 
-    /** Exact key only. A storage failure must reject, never count as absence. */
-    isFile(virtualPath: string): Promise<boolean>;
+    /**
+     * Exact key only. A storage failure must reject, never count as absence. Some stores answer a missing file as a
+     * refused one: `inferred` is called when "false" rests on such an answer.
+     */
+    isFile(virtualPath: string, inferred?: () => void): Promise<boolean>;
 
     move(virtualPath: string, newVirtualPath: string): Promise<void>;
 

@@ -1,3 +1,4 @@
+import { setTimeout as delay } from "node:timers/promises";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { UpdateWAMMetadataCommand } from "@workadventure/map-editor";
 import { WAMVersionHash } from "@workadventure/map-editor/src/WAMVersionHash";
@@ -246,13 +247,42 @@ describe("saving loaded maps", () => {
     it("keeps unsaved edits when a file reads as removed after a lost reply", async () => {
         await edit();
         // A store that answers "refused" for a missing file cannot tell the two apart.
-        vi.spyOn(fileSystem, "isFile").mockResolvedValue(false);
+        vi.spyOn(fileSystem, "isFile").mockImplementation((_key: string, inferred?: () => void) => {
+            inferred?.();
+            return Promise.resolve(false);
+        });
         await mapsManager.recheckRemoval(key);
         expect(mapsManager.getGameMap(key)).toBeUndefined();
         expect(fileSystem.writeStringAsFileIfAbsent).toHaveBeenCalledWith(
             expect.stringMatching(/map\.wam\.unsaved-[0-9a-f]{64}\.bak$/),
             expect.stringContaining('"chair"')
         );
+    });
+
+    it("keeps no copy when a lost delete is known to have removed the file", async () => {
+        await edit();
+        vi.spyOn(fileSystem, "isFile").mockResolvedValue(false);
+        await mapsManager.recheckRemoval(key);
+        expect(mapsManager.getGameMap(key)).toBeUndefined();
+        expect(fileSystem.writeStringAsFileIfAbsent).not.toHaveBeenCalled();
+    });
+
+    it("does not hold the shutdown for a second look at a room with nothing unsaved", async () => {
+        vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        // Its own room: a file stays marked for a second look for as long as the process runs.
+        const other = "universe/world/other/map.wam";
+        await mapsManager.getOrLoadGameMap(other);
+        mapsManager.distrustFile(other);
+        vi.mocked(fileSystem.readFileAsString).mockRejectedValue(new Error("unreachable"));
+        const flushed = vi.fn();
+        const flush = mapsManager.flushLoadedMaps().then(flushed);
+        // The pause between attempts is a real one; only the clock is moved.
+        await delay(700);
+        expect(flushed).not.toHaveBeenCalled();
+        vi.setSystemTime(Date.now() + 31_000);
+        await flush;
+        expect(flushed).toHaveBeenCalled();
+        mapsManager.clearAfterUpload(other);
     });
 
     it("does not write a stale clean copy over a file updated elsewhere", async () => {

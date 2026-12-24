@@ -1,4 +1,5 @@
 import { once } from "node:events";
+import { setTimeout as delay } from "node:timers/promises";
 import type { Server } from "node:http";
 import express from "express";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -27,6 +28,7 @@ const initial = JSON.stringify({ version: "1.0.0", mapUrl: "old.tmj", entities: 
 
 // A store that returns no ETag, so no write can be made conditional. The write lands, then its reply is lost.
 describe("a map switch whose write reply is lost, on a store without ETags", () => {
+    const lateWriteChecksMs = UploadController.lateWriteChecksMs;
     let server: Server;
     let url: string;
     let stored: string;
@@ -63,6 +65,7 @@ describe("a map switch whose write reply is lost, on a store without ETags", () 
     });
 
     afterEach(() => {
+        UploadController.lateWriteChecksMs = lateWriteChecksMs;
         server.close();
         server.closeAllConnections();
         mapsManager.clearAfterUpload(key);
@@ -127,6 +130,41 @@ describe("a map switch whose write reply is lost, on a store without ETags", () 
         stored = late;
         await vi.advanceTimersByTimeAsync(60_000);
         expect(JSON.parse(stored)).toMatchObject(written());
+    });
+
+    it("announces a switch that lands late on a room nobody has open", async () => {
+        UploadController.lateWriteChecksMs = [20, 20, 20, 20, 20];
+        let late = "";
+        vi.mocked(fileSystem.writeStringAsFile).mockImplementationOnce((...[, content]) => {
+            late = content;
+            return Promise.reject(new Error("reply lost"));
+        });
+        const response = await fetch(url, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json-patch+json" },
+            body: JSON.stringify([{ op: "replace", path: "/mapUrl", value: "new.tmj" }]),
+        });
+        expect(response.status).toBe(500);
+        expect(refresh).not.toHaveBeenCalled();
+        queueRemovalRepairs.mockClear();
+        stored = late;
+        await vi.waitFor(() => expect(refresh).toHaveBeenCalledOnce());
+        expect(queueRemovalRepairs).toHaveBeenCalledWith(expect.any(String), [key]);
+    });
+
+    it("stops watching for a lost switch once a retry succeeds", async () => {
+        UploadController.lateWriteChecksMs = [50];
+        const patch = () =>
+            fetch(url, {
+                method: "PATCH",
+                headers: { "Content-Type": "application/json-patch+json" },
+                body: JSON.stringify([{ op: "replace", path: "/mapUrl", value: "new.tmj" }]),
+            });
+        vi.mocked(fileSystem.writeStringAsFile).mockRejectedValueOnce(new Error("reply lost"));
+        expect((await patch()).status).toBe(500);
+        expect((await patch()).status).toBe(200);
+        await delay(150);
+        expect(refresh).toHaveBeenCalledOnce();
     });
 
     it("still repairs a half written file after a lost reply", async () => {

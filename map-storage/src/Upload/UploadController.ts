@@ -65,6 +65,11 @@ const upload = multer({
 });
 
 export class UploadController {
+    // When to look again for a write that had not shown up: see announceIfItLands.
+    public static lateWriteChecksMs = [30_000, 300_000];
+    // The writes still being watched for. A later write that succeeds ends the watch.
+    private readonly lateWrites = new Map<string, string>();
+
     /**
      * A map containing a limiter. For a given directory, one cannot upload if another upload is in process.
      * This is not perfect (because we should actually forbid an upload on "/" if "/foo" is being uploaded), but it's
@@ -533,6 +538,27 @@ export class UploadController {
         this.mapListService.queueRemovalRepairs(domain, [key]).catch((err) => Sentry.captureException(err));
     }
 
+    /** A request can still land after its reply is lost. If this one does, tells Back and the map list then. */
+    private announceIfItLands(
+        key: string,
+        content: string,
+        announce: () => void,
+        [wait, ...later]: number[] = UploadController.lateWriteChecksMs
+    ): void {
+        if (wait === undefined) return;
+        this.lateWrites.set(key, content);
+        const again = () => this.announceIfItLands(key, content, announce, later);
+        const stillWatched = () => this.lateWrites.get(key) === content;
+        setTimeout(() => {
+            if (!stillWatched()) return;
+            this.fileSystem.readFileAsString(key, undefined, true).then((current) => {
+                if (!stillWatched()) return;
+                if (current === content) announce();
+                else again();
+            }, again);
+        }, wait).unref();
+    }
+
     private async writeWamReplacement(
         key: string,
         content: string,
@@ -562,11 +588,14 @@ export class UploadController {
                 mapsManager.distrustFile(key);
                 // A half written file cannot be listed: checking it would fail until someone replaces it.
                 if (isJson(current)) this.queueMapListCheck(domain, key);
+                // An open room is read again at its next save. Nothing else would look at a closed one.
+                if (!resident) this.announceIfItLands(key, content, announce);
             }
             if (resident) mapsManager.reconcilePendingPatch(key, current);
             if (current !== content) throw writeError;
             return;
         }
+        this.lateWrites.delete(key);
         mapsManager.clearAfterUpload(key);
     }
 
@@ -683,10 +712,18 @@ export class UploadController {
                             if (current === stored) {
                                 mapsManager.distrustFile(virtualPath);
                                 this.queueMapListCheck(storageDomain(req), virtualPath);
+                                if (!mapsManager.getGameMap(virtualPath)) {
+                                    const wamUrl = this.getFullUrlFromRequest(req);
+                                    const domain = storageDomain(req);
+                                    this.announceIfItLands(virtualPath, patchedContentString, () =>
+                                        this.announceReplacement(wamUrl, domain, virtualPath)
+                                    );
+                                }
                             }
                             throw error;
                         }
                     }
+                    this.lateWrites.delete(virtualPath);
                     mapsManager.clearAfterUpload(virtualPath);
 
                     // A cache rebuild can outlast Orbit's timeout. Acknowledge a durable map switch

@@ -374,10 +374,11 @@ class MapsManager {
         const map = this.loadedMaps.get(key);
         if (!map) return false;
         this.unconfirmedDeletes.add(map);
-        const present = await fileSystem.isFile(key);
+        let refused = false;
+        const present = await fileSystem.isFile(key, () => (refused = true));
         if (this.loadedMaps.get(key) !== map) return false;
         // A refused read can look the same as a missing file: never drop unsaved edits on its word.
-        const unsaved = present ? undefined : this.getUnsavedWam(key);
+        const unsaved = !present && refused ? this.getUnsavedWam(key) : undefined;
         if (unsaved) await this.keepCopy(key, "unsaved", JSON.stringify(unsaved));
         if (this.loadedMaps.get(key) !== map) return false;
         this.unconfirmedDeletes.delete(map);
@@ -466,7 +467,7 @@ class MapsManager {
         await Promise.all(this.getLoadedMaps().map((key) => this.flushMap(key)));
     }
 
-    private async flushMap(key: string): Promise<void> {
+    private async flushMap(key: string, since = Date.now()): Promise<void> {
         this.clearSaveMapInterval(key);
         try {
             await editionLocks.waitForLock(key, async () => {
@@ -476,8 +477,11 @@ class MapsManager {
         } catch (error) {
             console.error(`Failed to flush ${key} on shutdown. Retrying.`, error);
             Sentry.captureException(error);
+            // With nothing unsaved, this was only a second look at the file: do not hold the shutdown for it.
+            // Shutdown flushes twice, so this is half of what one room can cost it.
+            if (Date.now() - since >= 15_000 && !this.getUnsavedWam(key)) return;
             await delay(500);
-            return this.flushMap(key);
+            return this.flushMap(key, since);
         }
     }
 
