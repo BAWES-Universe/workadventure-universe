@@ -424,6 +424,22 @@ describe('change cells in a copy', () => {
         const copied = made(await run(book, { op: 'copy' }));
         expect(copied.files[0].tabs[0].addressCells).toBe(1);
         expect([result.facts.links, copied.facts.links]).toEqual([1, 1]);
+        for (const tab of [result.files[0].tabs[0], copied.files[0].tabs[0]]) expect(tab).toMatchObject({ rowsWithData: 2, hyperlinkCells: 1 });
+    });
+
+    it('leaves an empty cell with its own number format as it is under a link', async () => {
+        const made_ = workbook([{ name: 'S', rows: [['Title', ''], ['Desk', 2]], with: (s) => { s.A1.l = { Target: 'https://a.example.test/' }; s.B1 = { t: 'z', z: '0.00' }; } }]);
+        const book = await patched(made_, (parts) => swap(parts, 'xl/worksheets/sheet1.xml', /(<hyperlink[^>]*ref=")A1(")/, '$1A1:B1$2'));
+        const result = made(await run(book, edit([{ cell: 'B2', type: 'number', value: '3' }])));
+        const sheet = XLSX.read(bytesOf(result.files[0]), { type: 'array', sheetStubs: true }).Sheets.S;
+        expect([sheet.B1.t, sheet.B1.l?.Target]).toEqual(['z', 'https://a.example.test/']);
+        expect(made(await run(book, { op: 'copy' })).files[0].tabs[0]).toMatchObject({ addressCells: 1, hyperlinkCells: 1 });
+    });
+
+    it('counts two separate links to one address on empty cells as two', async () => {
+        const link = { Target: 'https://a.example.test/' };
+        const book = workbook([{ name: 'S', rows: [['a']], with: (s) => { s.A3 = { t: 's', v: '', l: link }; s.C5 = { t: 's', v: '', l: link }; s['!ref'] = 'A1:C5'; } }]);
+        expect(made(await run(book, { op: 'copy' })).files[0].tabs[0]).toMatchObject({ addressCells: 2, hyperlinkCells: 2, rowsWithData: 3 });
     });
 
     it('makes all the changes or none: a duplicate, a wrong tab, an address that is none, or a bad value refuses the lot', async () => {
