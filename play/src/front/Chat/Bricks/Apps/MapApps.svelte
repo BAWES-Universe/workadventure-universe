@@ -59,9 +59,10 @@
         }
     }
 
-    async function connected(connectionId: string) {
-        const name = opened?.name ?? "";
+    /** An App of the person's that was just connected: who may use it is chosen next */
+    async function connected(connectionId: string, name = opened?.name ?? "") {
         opened = undefined;
+        adding = false;
         await loadShares();
         sharing = shares?.mine.find((app) => app.connectionId === connectionId) ?? { connectionId, name };
         feed.retry();
@@ -76,7 +77,7 @@
 </script>
 
 {#if adding}
-    <AddAppSheet mapBotId={botId} {onDone} {onClose} />
+    <AddAppSheet mapBotId={botId} {onDone} {onClose} onShare={(app) => void connected(app.connectionId, app.name)} />
 {:else if sharing && shares}
     <MapShareSheet
         {botId}

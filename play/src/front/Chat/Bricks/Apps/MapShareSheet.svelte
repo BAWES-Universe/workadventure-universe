@@ -61,6 +61,12 @@
                 roleIds: audience === "roles" ? roleIds : [],
                 settings,
             });
+            // Others will ask them for their OK in their own chat with this Brick
+            // (Loaded here: the chat client is heavy and nothing else in this sheet needs it)
+            if (audience !== "onlyMe")
+                import("../BrickChat")
+                    .then(({ makeSureOfBrickChat }) => makeSureOfBrickChat(botId))
+                    .catch(() => undefined);
             onSaved(serverId);
         } catch (error) {
             console.warn("Could not share the App", error);

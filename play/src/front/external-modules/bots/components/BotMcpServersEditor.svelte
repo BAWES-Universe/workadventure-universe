@@ -363,7 +363,7 @@
                                       bot: botName,
                                   })}</span
                         >
-                    {:else if server.authType === "bearer" || server.authType === "api-key"}
+                    {:else if (server.authType === "bearer" || server.authType === "api-key") && (server.mapApp || !server.connectionId)}
                         <label class="mcp-keylab" for="mcp-newkey"
                             >{server.authType === "bearer"
                                 ? $LL.mapEditor.edit.bots.page.tools.newToken({ server: server.name })

@@ -183,32 +183,50 @@ describe("Add your own app (#2001, mock Part 13)", () => {
         expect(onDone).not.toHaveBeenCalled();
     });
 
-    it("creates, signs in and tests on the selected map bot only", async () => {
-        sheet = new AddAppSheet({ target, props: { onClose, onDone, mapBotId: "map" } });
+    it("adds a signed-in App for a map Brick as the person's own, then asks who may use it", async () => {
+        const onShare = vi.fn();
+        sheet = new AddAppSheet({ target, props: { onClose, onDone, onShare, mapBotId: "map" } });
         await settle();
         await paste("https://fixture.example.org/app");
         await click("addAppSignIn");
-        expect(game.createBotMcpServer).toHaveBeenCalledWith(
-            "map",
-            expect.objectContaining({ requestKey: expect.any(String) })
+        expect(game.addMyApp).toHaveBeenCalledWith(
+            expect.objectContaining({ authType: "oauth", requestKey: expect.any(String) })
         );
-        expect(game.reconnect).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ mapBotId: "map" }));
-        expect(game.testBotMcpServer).toHaveBeenCalledWith("map", "map-server");
-        expect(game.addMyApp).not.toHaveBeenCalled();
-        expect(game.getMyApps).not.toHaveBeenCalled();
+        expect(game.reconnect).toHaveBeenCalledWith(
+            expect.anything(),
+            expect.not.objectContaining({ mapBotId: "map" })
+        );
+        expect(game.createBotMcpServer).not.toHaveBeenCalled();
+        expect(game.testBotMcpServer).not.toHaveBeenCalled();
         await click("addAppDone");
-        expect(onDone).toHaveBeenCalledWith("map-server");
+        expect(onShare).toHaveBeenCalledWith(expect.objectContaining({ connectionId: expect.any(String) }));
+        expect(onDone).not.toHaveBeenCalled();
     });
 
-    it("removes a stopped map sign-in only from that bot", async () => {
+    it("takes a stopped sign-in for a map Brick away from the person's own Apps", async () => {
         game.reconnect.mockResolvedValueOnce("stopped");
         sheet = new AddAppSheet({ target, props: { onClose, onDone, mapBotId: "map" } });
         await settle();
         await paste("https://fixture.example.org/app");
         await click("addAppSignIn");
         await click("addAppCancel");
-        expect(game.deleteBotMcpServer).toHaveBeenCalledWith("map", "map-server");
-        expect(game.disconnectMyApp).not.toHaveBeenCalled();
+        expect(game.disconnectMyApp).toHaveBeenCalled();
+        expect(game.deleteBotMcpServer).not.toHaveBeenCalled();
+    });
+
+    it("keeps an App reached by a key on the map Brick itself", async () => {
+        game.discoverMcpOAuthEndpoints.mockResolvedValue({ discovered: false });
+        sheet = new AddAppSheet({ target, props: { onClose, onDone, mapBotId: "map" } });
+        await settle();
+        await paste("https://tools.example.com/mcp");
+        await click("addAppHowKey");
+        await type("addAppKey", "sk-1");
+        await click("addAppAdd");
+        expect(game.createBotMcpServer).toHaveBeenCalledWith("map", expect.objectContaining({ authType: "bearer" }));
+        expect(game.testBotMcpServer).toHaveBeenCalledWith("map", "map-server");
+        expect(game.addMyApp).not.toHaveBeenCalled();
+        await click("addAppDone");
+        expect(onDone).toHaveBeenCalledWith("map-server");
     });
 
     it("starts with only the link, and Next waits for a link", async () => {

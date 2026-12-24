@@ -48,8 +48,9 @@
      * A key typed here goes straight to Orbit, which keeps it locked; it is never sent through a chat, and no Brick sees it.
      * The sheet is the place a later "Add a key" for a service with no link of its own plugs into.
      */
-    // No target means the person's own Apps. Map grants are created, signed in, tested
-    // and removed only through their own bot, including after this sheet was closed.
+    // No target means the person's own Apps. With a map Brick, an App reached by a key or by nothing is that Brick's: created,
+    // tested and removed only through it, also after this sheet was closed. An App the person signs in to is their own, and
+    // they then choose who may use it on the Brick (approved 24 Dec 2026).
     export let mapBotId: string | undefined = undefined;
     export let mapAppName = "";
     export let onClose: () => void;
@@ -57,6 +58,8 @@
     export let onDone: (appId: string) => void;
     /** The address typed is the website of an App that is already in the list: "open Buffer" goes to its page */
     export let onOpenListed: ((app: { key: string; name: string }) => void) | undefined = undefined;
+    /** Done with a signed-in App added for a map Brick: who may use it there is chosen next */
+    export let onShare: ((app: { connectionId: string; name: string }) => void) | undefined = undefined;
 
     type Phase = "empty" | "checking" | "found" | "pick" | "connected";
     type Trouble = "" | "failed" | "unsure" | "stopped" | "blocked" | "reserved" | "refused" | "test";
@@ -85,6 +88,8 @@
     let reserved = "";
     /** The app Orbit made for this sheet, kept so that a second tap on the sign-in button does not make a second one */
     let createdId: string | undefined;
+    /** The map Brick that app is on: none when it is the person's own */
+    let createdBrick: string | undefined;
     /** What that app was made from: if the person changes any of it before trying again, the old app is replaced */
     let createdFrom = "";
     /**
@@ -150,7 +155,7 @@
         keyFrom = "";
         if (signedIn || phase === "connected") return;
         // The clean-up outlives the sheet and tries again until Orbit says the app is gone (or was never there)
-        void removeApp(id, mapBotId);
+        void removeApp(id, createdBrick);
     }
 
     /**
@@ -164,7 +169,7 @@
         if (pending.length > 0) {
             // Those keys are about to be freed (their apps taken away): a form that goes back to the same content makes a new app with a new key
             keyFrom = "";
-            for (const body of pending) void findAndRemove(body, mapBotId);
+            for (const body of pending) void findAndRemove(body, brickFor(body));
         }
         await settledCleanups();
     }
@@ -339,21 +344,28 @@
         return settled.then(async () => await create(sent, from));
     }
 
+    /** Where an app made from this lives: a sign-in is the person's own, everything else belongs to the map Brick */
+    function brickFor(body: NewApp): string | undefined {
+        return body.authType === "oauth" ? undefined : mapBotId;
+    }
+
     /** Makes the app in Orbit, with the way in the person gave */
     async function create(body: NewApp, from: string): Promise<string> {
         let known = false;
+        const brick = brickFor(body);
         try {
             const id = parseNewAppId(
-                mapBotId ? await botApiService.createBotMcpServer(mapBotId, body) : await botApiService.addMyApp(body)
+                brick ? await botApiService.createBotMcpServer(brick, body) : await botApiService.addMyApp(body)
             );
             if (!id) throw new Error("Orbit did not say which app it made");
             known = true;
             if (closed) {
                 // The sheet was closed while Orbit was making it: nobody is left to finish it
-                void removeApp(id, mapBotId);
+                void removeApp(id, brick);
                 throw new Error("The sheet was closed");
             }
             createdId = id;
+            createdBrick = brick;
             createdFrom = from;
             uncertain = uncertain.filter((earlier) => earlier.requestKey !== body.requestKey);
             return id;
@@ -408,7 +420,7 @@
         const controller = new AbortController();
         signInAbort = controller;
         try {
-            const result = await signInInPopup(creating, { signal: controller.signal, mapBotId });
+            const result = await signInInPopup(creating, { signal: controller.signal });
             // A window that could not open answers before the app is made: the sheet stays busy until Orbit has answered, so a
             // second tap cannot make a second app
             await creating.catch(() => undefined);
@@ -449,9 +461,9 @@
         // Done is there and the Apps are read again at once: what the app can do is asked for apart, and only said when it
         // comes back while the sheet still shows this app. Orbit may not say (yet): the sheet then just says "Connected".
         phase = "connected";
-        if (mapBotId) {
+        if (createdBrick) {
             void botApiService
-                .testBotMcpServer(mapBotId, id)
+                .testBotMcpServer(createdBrick, id)
                 .then((result) => {
                     if (closed || createdId !== id) return;
                     if (result.success) things = parseThings({ things: result.toolNames });
@@ -481,8 +493,9 @@
     }
 
     function done() {
-        if (createdId) onDone(createdId);
-        else onClose();
+        if (!createdId) onClose();
+        else if (mapBotId && !createdBrick) onShare?.({ connectionId: createdId, name: appBody().name });
+        else onDone(createdId);
     }
 
     function addHeader() {

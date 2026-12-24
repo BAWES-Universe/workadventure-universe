@@ -2099,7 +2099,7 @@ const chat: BaseTranslation = {
             },
             mapForm: {
                 title: "Add a custom App",
-                sub: "Add a link for this Brick. Personal sign-ins stay private.",
+                sub: "Add a link for this Brick. If it needs a sign-in, you choose who can use it.",
                 close: "Close",
                 link: "MCP server URL",
                 linkHelp: "Find the link in the App’s guide under AI assistants. The website address won’t work here.",
