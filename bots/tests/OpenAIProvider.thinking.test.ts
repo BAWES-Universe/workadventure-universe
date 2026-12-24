@@ -70,3 +70,33 @@ describe("OpenAIProvider and a non-streaming call that needs thinking off", () =
         expect(sent(fetchMock, 0)).not.toHaveProperty("enable_thinking");
     });
 });
+
+describe("OpenAIProvider and how a streamed reply ended (#2346)", () => {
+    const originalFetch = global.fetch;
+    afterEach(() => {
+        global.fetch = originalFetch;
+    });
+
+    const lastMeta = async (...lines: string[]) => {
+        const body = new ReadableStream({
+            start(controller) {
+                for (const line of lines) controller.enqueue(new TextEncoder().encode(`data: ${line}\n\n`));
+                controller.close();
+            },
+        });
+        global.fetch = vi.fn().mockResolvedValue({ ok: true, status: 200, body }) as unknown as typeof fetch;
+        let meta: unknown;
+        for await (const chunk of new OpenAIProvider().generateStream("s", "hi", config())) if (chunk.done) meta = chunk.metadata;
+        return meta;
+    };
+    const words = '{"choices":[{"delta":{"content":"hi"}}]}';
+    const ended = (reason: string) => `{"choices":[{"delta":{},"finish_reason":"${reason}"}]}`;
+
+    it("tells a finish, a stream closed with no reason, and one that just stopped apart", async () => {
+        expect(await lastMeta(words, ended("stop"), "[DONE]")).toMatchObject({ whole: true, error: false });
+        expect(await lastMeta(words, ended("stop"), "[DONE]")).not.toHaveProperty("noReason");
+        expect(await lastMeta(words, "[DONE]")).toMatchObject({ whole: false, noReason: true, error: false });
+        expect(await lastMeta(words)).toMatchObject({ whole: false, error: true });
+        expect(await lastMeta(words)).not.toHaveProperty("noReason");
+    });
+});

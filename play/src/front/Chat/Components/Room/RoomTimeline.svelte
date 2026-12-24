@@ -84,6 +84,7 @@
     import { isTouchScreen, SETTLE_CHECKS_MS } from "../../../Utils/ViewportGuard";
     import { ARTIFACT_CHAT_CONTEXT, type ArtifactChatOf } from "../../../Artifacts/artifactChatContext";
     import { REPLY_CARDS_CONTEXT, type ReplyCardsActions } from "../../Bots/ReplyCards/replyCardsContext";
+    import { BOT_REPLY_CONTEXT, type BotReplyActions } from "../../Bots/botReply";
     import PrivateReplyNote from "../../Bots/PrivateReplyNote.svelte";
     import { STARTER_IDEAS, brickChatId } from "../../Bricks/Brick";
     import {
@@ -219,6 +220,28 @@
             return ref ? { kind: "nearby", ref } : undefined;
         }
         return room instanceof MatrixChatRoom && room.type === "direct" ? { kind: "dm", ref: room.id } : undefined;
+    });
+
+    // Stop and "Finish it" on a bot's steps line (#2346): a bubble sends both as the person's own words (the bot reads
+    // "Stop" there, and stops by the mark on it), a direct chat stops with an event of its own.
+    setContext<BotReplyActions>(BOT_REPLY_CONTEXT, {
+        isMine: (askedBy) => {
+            if (room instanceof ProximityChatRoom)
+                return askedBy !== undefined && askedBy === gameManager.getCurrentGameScene().connection?.getUserId();
+            return (
+                room instanceof MatrixChatRoom &&
+                room.type === "direct" &&
+                (askedBy === undefined || askedBy === room.accountId())
+            );
+        },
+        stop: () => {
+            if (room instanceof ProximityChatRoom) return room.sendBotStop(get(LL).chat.botSteps.stop());
+            return room instanceof MatrixChatRoom ? room.stopBotReply() : Promise.reject(new Error("no chat"));
+        },
+        say: (words) => room.sendMessageTracked?.(words) ?? Promise.reject(new Error("no chat")),
+        get named() {
+            return room instanceof ProximityChatRoom;
+        },
     });
 
     // The cards of a Brick's reply act in this chat only: a direct chat, for the account it is open for, while that account is in it. A tap

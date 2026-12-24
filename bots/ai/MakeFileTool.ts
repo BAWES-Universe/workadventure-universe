@@ -60,7 +60,7 @@ export const TOO_BIG_LINE =
     'That would be too big for a chat file. Say so in one plain sentence, and offer to split it into smaller files (for example one file per section or per tab) and ask if they want that. Do not make an app or a Doc instead.';
 /** The model's reply was cut off at its length cap: the file it was writing may be cut short, so nothing is made. */
 export const MAKE_FILE_CUT_OFF_MESSAGE =
-    'The reply reached its length limit, so the file could be cut short. Nothing was sent. Say so in one plain sentence, and offer to make it again in a shorter form or in smaller files.';
+    'The reply reached its length limit, so the file could be cut short. Nothing was sent. Say so in one plain sentence, and offer to make it again as several smaller files.';
 export const NOT_MADE_LINE = 'The file could not be made just now. Nothing was sent. Say so in one plain sentence and offer to try again in a moment. Do not make an app or a Doc instead.';
 
 export function makeFileToolDefinition(): { type: 'function'; function: { name: string; description: string; parameters: object } } {

@@ -1,0 +1,262 @@
+/**
+ * A long file written in parts (#2346): it waits in a private draft until no part is left, and only then is saved once.
+ */
+import { describe, expect, it, vi } from 'vitest';
+import { fillPart, MemoryDraftStore, newDraftTurn, partsOf, RedisDraftStore, unfinishedLine, withDraftLock, type ArtifactDraft } from '../ai/ArtifactDrafts';
+import { formatArtifactResult, runArtifactTool, type ArtifactContext } from '../ai/ArtifactTools';
+
+const SKELETON = '<style>/* [[PART: style]] */</style>\n<script>\n// [[PART: game]]\n</script>\n<!-- [[PART: help]] -->';
+const summary = { id: 'art-1', title: 'Tap', kind: 'app' as const, makerName: 'Scout', version: 1 };
+
+function setup(admin: Record<string, unknown> = {}, store = new MemoryDraftStore()) {
+    const orbit = {
+        makeArtifact: vi.fn(async () => ({ artifact: summary, version: { number: 1, summary: null }, hidden: false })),
+        changeArtifact: vi.fn(async () => ({ artifact: summary, version: { number: 2, summary: null }, hidden: false })),
+        readArtifact: vi.fn(async () => ({ artifact: summary, version: { number: 1, summary: null }, content: '<h1>Hi</h1>\n<p>old</p>', hidden: false })),
+        listArtifactsInChat: vi.fn(async () => ({ artifacts: [], hidden: false })),
+        ...admin,
+    };
+    const turn = newDraftTurn();
+    const context = {
+        admin: orbit as never,
+        botId: 'bot1',
+        person: { signedIn: true, identifier: 'uuid-1', name: 'Alice' },
+        chat: { kind: 'dm' as const, ref: '!dm' },
+        drafts: { store, scope: 'bot1|uuid-1|dm', turn },
+    } satisfies ArtifactContext;
+    return { orbit, turn, store, context };
+}
+const start = (context: ArtifactContext) => runArtifactTool('make_artifact', { title: 'Tap', kind: 'app', content: SKELETON }, context);
+const write = (context: ArtifactContext, id: unknown, part: string, content: string) => runArtifactTool('change_artifact', { id, part, content }, context);
+
+describe('parts in a file', () => {
+    it('reads the names in order', () => {
+        expect(partsOf(SKELETON)).toEqual(['style', 'game', 'help']);
+        expect(partsOf('<h1>[[not one]]</h1>')).toEqual([]);
+    });
+
+    it('takes the comment around a marker with it, so a part is never left commented out', () => {
+        expect(fillPart(SKELETON, 'style', 'body{}')).toContain('<style>body{}</style>');
+        expect(fillPart(SKELETON, 'game', 'start()')).toContain('<script>\nstart()\n</script>');
+        expect(fillPart(SKELETON, 'HELP', '<p>?</p>')).toContain('\n<p>?</p>');
+        expect(fillPart(SKELETON, 'help', '<p>?</p>')).not.toContain('<!--');
+    });
+
+    it('writes the text exactly, dollar signs and all, and leaves an address alone', () => {
+        expect(fillPart('a [[PART: x]] b', 'x', "$& $1 $'")).toBe("a $& $1 $' b");
+        expect(fillPart('https://[[PART: x]]', 'x', 'host')).toBe('https://host');
+        expect(fillPart('a', 'x', 'y')).toBeUndefined();
+    });
+});
+
+describe('a file written in parts', () => {
+    it('saves nothing until the last part, then saves it once and shows its card', async () => {
+        const { orbit, turn, context, store } = setup();
+        const started = await start(context);
+        expect(started.result).toMatchObject({ draft: true, done: 0, total: 3, parts: ['style', 'game', 'help'] });
+        expect(started.card).toBeUndefined();
+        const id = started.result.id as string;
+
+        const first = await write(context, id, 'style', 'body{}');
+        expect(first.result).toMatchObject({ draft: true, written: 'style', done: 1, total: 3 });
+        expect(formatArtifactResult('change_artifact', first.result)).toContain('Now write part "game"');
+        await write(context, id, 'game', 'start()');
+        expect(orbit.makeArtifact).not.toHaveBeenCalled();
+        expect([...turn.open.values()]).toMatchObject([{ id, done: 2, total: 3 }]);
+
+        const last = await write(context, id, 'help', '<p>?</p>');
+        expect(orbit.makeArtifact).toHaveBeenCalledTimes(1);
+        expect((orbit.makeArtifact.mock.calls[0] as unknown[])[1]).toMatchObject({ title: 'Tap', kind: 'app', content: '<style>body{}</style>\n<script>\nstart()\n</script>\n<p>?</p>' });
+        expect(last.card).toMatchObject({ id: 'art-1', version: 1 });
+        expect(last.result).toMatchObject({ success: true, finishedDraft: id });
+        expect(turn.open.size).toBe(0);
+        expect(await store.list('bot1|uuid-1|dm')).toEqual([]);
+    });
+
+    it('is found again in a later reply, for "Finish it"', async () => {
+        const first = setup();
+        const id = (await start(first.context)).result.id as string;
+        await write(first.context, id, 'style', 'a');
+        const later = setup({}, first.store);
+        const next = await write(later.context, id, 'game', 'b');
+        expect(next.result).toMatchObject({ done: 2, total: 3 });
+    });
+
+    it('counts a part split into smaller ones as not written yet', async () => {
+        const { context } = setup();
+        const id = (await start(context)).result.id as string;
+        const split = await write(context, id, 'game', '// [[PART: moves]]\n// [[PART: score]]');
+        expect(split.result).toMatchObject({ done: 0, total: 4, parts: ['style', 'moves', 'score', 'help'] });
+    });
+
+    it('stops after two writes in a row that save nothing, and keeps what was written', async () => {
+        const { context, turn } = setup();
+        const id = (await start(context)).result.id as string;
+        await write(context, id, 'style', 'a');
+        const once = await write(context, id, 'nope', 'b');
+        expect(once.result.error).toContain('There is no part named "nope"');
+        const twice = await write(context, id, 'nope', 'b');
+        expect(twice.result.error).toContain('Stop writing this file now');
+        expect((await write(context, id, 'game', 'c')).result.error).toContain('No more of this file');
+        expect(turn.open.get(id)).toMatchObject({ done: 1, total: 3 });
+    });
+
+    it('never lets an edit take a part out', async () => {
+        const { context } = setup();
+        const id = (await start(context)).result.id as string;
+        const run = await runArtifactTool('change_artifact', { id, edits: [{ old: '<!-- [[PART: help]] -->', new: '' }] }, context);
+        expect(run.result.error).toContain("can't take a part out");
+    });
+
+    it('leaves the version people have as it is while a change is written in parts', async () => {
+        const { orbit, context } = setup();
+        const started = await runArtifactTool('change_artifact', { id: 'art-1', edits: [{ old: '<p>old</p>', new: '<p>[[PART: new]]</p>' }] }, context);
+        expect(started.result).toMatchObject({ draft: true, total: 1 });
+        expect(orbit.changeArtifact).not.toHaveBeenCalled();
+        await write(context, started.result.id, 'new', 'fresh');
+        expect((orbit.changeArtifact.mock.calls[0] as unknown[])[0]).toBe('art-1');
+        expect((orbit.changeArtifact.mock.calls[0] as unknown[])[2]).toMatchObject({ content: '<h1>Hi</h1>\n<p>fresh</p>', baseVersion: 1 });
+    });
+
+    it('keeps the draft when Orbit does not take the save, and saves it on the next call', async () => {
+        const makeArtifact = vi.fn().mockRejectedValueOnce(new Error('down')).mockResolvedValue({ artifact: summary, version: { number: 1 }, hidden: false });
+        const { context } = setup({ makeArtifact });
+        const id = (await runArtifactTool('make_artifact', { title: 'Tap', kind: 'app', content: '[[PART: a]]' }, context)).result.id as string;
+        expect((await write(context, id, 'a', 'x')).result.error).toBeTruthy();
+        const again = await runArtifactTool('change_artifact', { id }, context);
+        expect(again.card).toBeTruthy();
+        expect(makeArtifact.mock.calls[1][1]).toMatchObject({ content: 'x' });
+    });
+
+    /** A draft with every part written whose first save failed with `failure`. */
+    async function unsaved(admin: Record<string, unknown>) {
+        const t = setup(admin);
+        const id = (await runArtifactTool('make_artifact', { title: 'Tap', kind: 'app', content: '[[PART: a]]' }, t.context)).result.id as string;
+        expect((await write(t.context, id, 'a', 'x')).result.error).toBeTruthy();
+        return { ...t, id };
+    }
+    const lostThenOk = () => vi.fn().mockRejectedValueOnce(new Error('no answer')).mockResolvedValue({ artifact: summary, version: { number: 1 }, hidden: false });
+    const holds = (content: string) => vi.fn(async () => ({ artifact: summary, version: { number: 1, summary: null }, content, hidden: false }));
+
+    it('never saves twice when the save landed and only its answer was lost', async () => {
+        const { context, orbit, id, store } = await unsaved({ makeArtifact: lostThenOk(), readArtifact: holds('x'), listArtifactsInChat: vi.fn(async () => ({ artifacts: [summary], hidden: false })) });
+        const again = await runArtifactTool('change_artifact', { id }, context);
+        expect(again.card).toMatchObject({ id: 'art-1', version: 1 });
+        expect(again.result).toMatchObject({ success: true, finishedDraft: id });
+        expect(orbit.makeArtifact).toHaveBeenCalledTimes(1);
+        expect(await store.list('bot1|uuid-1|dm')).toEqual([]);
+    });
+
+    it('saves nothing again while Orbit cannot say whether the last save landed', async () => {
+        const { context, orbit, id, store } = await unsaved({ makeArtifact: lostThenOk(), listArtifactsInChat: vi.fn().mockRejectedValue(new Error('down')) });
+        const again = await runArtifactTool('change_artifact', { id }, context);
+        expect(again.card).toBeUndefined();
+        expect(orbit.makeArtifact).toHaveBeenCalledTimes(1);
+        expect(await store.list('bot1|uuid-1|dm')).toHaveLength(1);
+    });
+
+    it('takes a smaller file, or an edit, for a draft Orbit turned down with every part written', async () => {
+        const { context, orbit, id } = await unsaved({ makeArtifact: lostThenOk() });
+        const again = await runArtifactTool('change_artifact', { id, content: 'small' }, context);
+        expect(again.card).toBeTruthy();
+        expect((orbit.makeArtifact.mock.calls[1] as unknown[])[1]).toMatchObject({ content: 'small' });
+    });
+
+    it('never takes the text sent for a part as the whole file', async () => {
+        const { context, orbit, id } = await unsaved({ makeArtifact: lostThenOk() });
+        await write(context, id, 'a', 'only a piece');
+        expect((orbit.makeArtifact.mock.calls[1] as unknown[])[1]).toMatchObject({ content: 'x' });
+    });
+
+    it('tells a change the artifact moved on under it, and saves it on the newer version', async () => {
+        const readArtifact = vi.fn(async () => ({ artifact: summary, version: { number: 1, summary: null }, content: '<p>old</p>', hidden: false }));
+        const changeArtifact = vi.fn().mockRejectedValueOnce(new Error('stale')).mockResolvedValue({ artifact: summary, version: { number: 4 }, hidden: false });
+        const { context } = setup({ readArtifact, changeArtifact });
+        const id = (await runArtifactTool('change_artifact', { id: 'art-1', content: '[[PART: new]]' }, context)).result.id as string;
+        readArtifact.mockResolvedValue({ artifact: summary, version: { number: 3, summary: null }, content: '<p>theirs</p>', hidden: false });
+        const refused = await write(context, id, 'new', 'mine');
+        expect(refused.result.error).toContain('on version 3 now');
+        const saved = await runArtifactTool('change_artifact', { id, content: 'theirs and mine', baseVersion: 3 }, context);
+        expect(saved.card).toBeTruthy();
+        expect(changeArtifact.mock.calls[1][2]).toMatchObject({ content: 'theirs and mine', baseVersion: 3 });
+    });
+
+    it('is not named to a reply other people read, unless it was started in front of them', async () => {
+        const { context } = setup();
+        const id = (await start(context)).result.id as string;
+        const run = await write({ ...context, everyoneHere: true }, id, 'style', 'a');
+        expect(run.result.error).toContain("isn't here");
+    });
+});
+
+describe('who a draft is named to', () => {
+    it('is named again only where everyone now there was there when it was started', async () => {
+        const { context } = setup();
+        const together = (...present: string[]) => ({ ...context, everyoneHere: true, present });
+        const id = (await start(together('uuid-bob', 'uuid-carol'))).result.id as string;
+        expect((await write(together('uuid-bob'), id, 'style', 'a')).result).toMatchObject({ done: 1 });
+        for (const present of [['uuid-dan'], ['uuid-bob', 'uuid-dan'], ['?']]) {
+            expect((await write(together(...present), id, 'game', 'b')).result.error).toContain("isn't here");
+        }
+        // Alone again, it is theirs as before
+        expect((await write(context, id, 'game', 'b')).result).toMatchObject({ done: 2 });
+    });
+
+    it('keeps nothing unfinished for someone there is no lasting way to know, and never saves a skeleton as the file', async () => {
+        const { orbit, store, context } = setup();
+        const { drafts: _none, ...without } = context;
+        const run = await start({ ...without, noDrafts: true } as ArtifactContext);
+        expect(run.result.error).toContain('Write the whole file in one call');
+        expect(orbit.makeArtifact).not.toHaveBeenCalled();
+        expect(await store.list('bot1|uuid-1|dm')).toEqual([]);
+    });
+});
+
+describe('where drafts are kept', () => {
+    const draft = (id: string, updatedAt: number): ArtifactDraft => ({ id, title: id, kind: 'app', content: '[[PART: a]]', summary: null, media: [], mediaNames: [], done: 0, updatedAt });
+
+    it('keeps the newest three and lets a day-old one go', async () => {
+        let now = 1_000_000_000;
+        const store = new MemoryDraftStore(10, () => now);
+        for (let i = 1; i <= 4; i++) await store.save('s', draft(`d${i}`, now + i));
+        expect((await store.list('s')).map((one) => one.id)).toEqual(['d4', 'd3', 'd2']);
+        now += 25 * 60 * 60 * 1000;
+        expect(await store.list('s')).toEqual([]);
+    });
+
+    it('uses the shared store, and this process while it is away', async () => {
+        const hash = new Map<string, string>();
+        const redis = {
+            hGetAll: vi.fn(async () => Object.fromEntries(hash)),
+            hSet: vi.fn(async (_key: string, field: string, value: string) => void hash.set(field, value)),
+            hDel: vi.fn(async (_key: string, fields: string | string[]) => void [fields].flat().forEach((field) => hash.delete(field))),
+            expire: vi.fn(async () => undefined),
+        };
+        await new RedisDraftStore(() => redis).save('s', draft('kept', Date.now()));
+        // Another server, or this one after a restart
+        expect((await new RedisDraftStore(() => redis).list('s')).map((one) => one.id)).toEqual(['kept']);
+        expect(redis.expire).toHaveBeenCalled();
+        const alone = new RedisDraftStore(() => null);
+        await alone.save('s', draft('here', Date.now()));
+        expect((await alone.list('s')).map((one) => one.id)).toEqual(['here']);
+    });
+
+    it('runs one step of a scope at a time', async () => {
+        const order: string[] = [];
+        await Promise.all([
+            withDraftLock('s', async () => {
+                await new Promise((resolve) => setTimeout(resolve, 5));
+                order.push('first');
+            }),
+            withDraftLock('s', async () => void order.push('second')),
+        ]);
+        expect(order).toEqual(['first', 'second']);
+    });
+
+    it('words the line for a file left unfinished', () => {
+        expect(unfinishedLine({ title: 'Tap', done: 2 }, false)).toBe("I couldn't finish Tap. The 2 parts I finished are kept.");
+        expect(unfinishedLine({ title: 'Tap', done: 1 }, false)).toContain('The part I finished is kept.');
+        expect(unfinishedLine({ title: 'Tap', done: 0 }, false)).toBe("I couldn't finish Tap.");
+        expect(unfinishedLine({ title: 'Tap', done: 2 }, true)).toBe('لم أتمكن من إكمال Tap. ما أنجزته محفوظ.');
+    });
+});

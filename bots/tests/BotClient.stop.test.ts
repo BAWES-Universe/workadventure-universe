@@ -419,3 +419,63 @@ describe('a person who TYPES while a voice bot answers them, with others in the 
         await new Promise((resolve) => setTimeout(resolve, 50));
     });
 });
+
+/** The line the game's Stop button sends: the same word, marked. */
+function stopPress(id: number) {
+    const line = chatFrom(id, 'Stop');
+    Object.assign(line.publicEvent.spaceEvent.event.spaceMessage, { id: `universe-stop-${++turn}` });
+    return line;
+}
+
+describe('the Stop button of the steps line (#2346)', () => {
+    /** Khalid's answer is being written and stays unfinished until `release`. */
+    async function answering() {
+        const t = setup();
+        await t.receive(joined(KHALID));
+        await t.receive(joined(SARA));
+        let release: () => void = () => undefined;
+        const held = new Promise<void>((resolve) => (release = resolve));
+        t.ai.generateBotResponseStream.mockImplementationOnce((async function* () {
+            await held;
+            yield { content: '', done: true };
+        }) as never);
+        await t.receive(chatFrom(KHALID, 'Nora, write me a long one'));
+        const state = (t.behavior as any).activeConversations.get(KHALID);
+        const signal = state.abortController.signal as AbortSignal;
+        expect(state.isGenerating).toBe(true);
+        return { ...t, state, signal, release };
+    }
+
+    it('ends the answer at once with no model call, and is never read, kept or answered', async () => {
+        const t = await answering();
+        t.memory.addMessage.mockClear();
+        await t.receive(stopPress(KHALID));
+        expect(t.signal.aborted).toBe(true);
+        expect(t.state.isGenerating).toBe(false);
+        expect(t.state.messageQueue).toEqual([]);
+        expect(t.ai.quickClassify).not.toHaveBeenCalled();
+        expect(t.ai.quickGenerate).not.toHaveBeenCalled();
+        expect(t.memory.addMessage).not.toHaveBeenCalled();
+        expect(t.onChatMessage).toHaveBeenCalledTimes(1);
+        t.release();
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        expect(t.ai.generateBotResponseStream).toHaveBeenCalledTimes(1);
+    });
+
+    it('from someone else leaves the answer alone', async () => {
+        const t = await answering();
+        await t.receive(stopPress(SARA));
+        expect(t.signal.aborted).toBe(false);
+        expect(t.state.isGenerating).toBe(true);
+        t.release();
+    });
+
+    it('pressed after the answer ended does nothing at all', async () => {
+        const t = setup();
+        await t.receive(joined(KHALID));
+        await t.receive(stopPress(KHALID));
+        t.nothingKept();
+        expect(t.ai.quickClassify).not.toHaveBeenCalled();
+        expect(t.said).not.toHaveBeenCalled();
+    });
+});

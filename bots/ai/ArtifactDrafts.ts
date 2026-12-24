@@ -1,0 +1,256 @@
+/**
+ * A long file written in parts (#2346): the Brick first sends the file with a line `[[PART: name]]` where each large
+ * section goes, then writes one section per call. The draft lives only here, in the bot server's store, so no card and no
+ * link can open it. It is saved to Orbit, as one version, once no part is left.
+ */
+import { randomUUID } from 'crypto';
+import type { TurnMedia } from './ArtifactMedia';
+import { SOMEONE_UNKNOWN } from '../memory/Heard';
+import type { ArtifactKind } from '../server/AdminApiService';
+
+export const DRAFT_ID_PREFIX = 'draft-';
+/** An unfinished draft is kept this long after its last part, for "Finish it". */
+export const DRAFT_KEEP_SECONDS = 24 * 60 * 60;
+/** The newest unfinished drafts kept for one person with one Brick. */
+export const DRAFTS_KEPT = 3;
+/** A draft past this is not taken: far above what Orbit saves, so it only stops a runaway. */
+export const DRAFT_MAX_CHARS = 8 * 1024 * 1024;
+/** Writes that save nothing, in a row, before the reply stops trying. */
+export const DRAFT_MISSES = 2;
+
+export interface ArtifactDraft {
+    id: string;
+    title: string;
+    kind: ArtifactKind;
+    content: string;
+    summary: string | null;
+    /** Set when the draft changes an artifact that exists: its current version stays as it is until the draft is whole. */
+    of?: { id: string; baseVersion: number };
+    /** The songs, images and videos named for it, kept with where they were, for the save that may come in a later reply. */
+    media: TurnMedia[];
+    mediaNames: Array<{ file: string; name: string }>;
+    /** Parts written so far. */
+    done: number;
+    /** Set once a save was asked of Orbit: hashes of the text sent and of the draft it came from. A lost answer is looked up by them, never saved twice. */
+    sent?: { text: string; from: string };
+    /** Who else was reading when it was started (#1993): it is named again only where each of them now there was there then. Unset: the person was alone. */
+    audience?: string[];
+    updatedAt: number;
+}
+
+export interface DraftStore {
+    list(scope: string): Promise<ArtifactDraft[]>;
+    save(scope: string, draft: ArtifactDraft): Promise<void>;
+    remove(scope: string, id: string): Promise<void>;
+}
+
+/**
+ * Whether a draft may be named to the others who read this reply (`present`; undefined when the person is alone): only where every one
+ * of them was there when it was started. Someone the bot cannot name can't be told apart from anyone, so nothing is named to them.
+ */
+export function mayNameTo(draft: Pick<ArtifactDraft, 'audience'>, present: readonly string[] | undefined): boolean {
+    if (present === undefined) return true;
+    const audience = draft.audience;
+    return !!audience && present.every((id) => id !== SOMEONE_UNKNOWN && audience.includes(id));
+}
+
+const newestFirst = (a: ArtifactDraft, b: ArtifactDraft) => b.updatedAt - a.updatedAt;
+
+/** For a server with no shared store: kept in this process. */
+export class MemoryDraftStore implements DraftStore {
+    private readonly scopes = new Map<string, Map<string, ArtifactDraft>>();
+
+    constructor(private readonly maxScopes = 500, private readonly now: () => number = Date.now) {}
+
+    async list(scope: string): Promise<ArtifactDraft[]> {
+        const drafts = this.scopes.get(scope);
+        if (!drafts) return [];
+        const oldest = this.now() - DRAFT_KEEP_SECONDS * 1000;
+        for (const [id, draft] of drafts) if (draft.updatedAt < oldest) drafts.delete(id);
+        if (drafts.size === 0) this.scopes.delete(scope);
+        return [...drafts.values()].sort(newestFirst);
+    }
+
+    async save(scope: string, draft: ArtifactDraft): Promise<void> {
+        const drafts = this.scopes.get(scope) ?? new Map<string, ArtifactDraft>();
+        drafts.set(draft.id, draft);
+        for (const old of [...drafts.values()].sort(newestFirst).slice(DRAFTS_KEPT)) drafts.delete(old.id);
+        this.scopes.delete(scope);
+        this.scopes.set(scope, drafts);
+        while (this.scopes.size > this.maxScopes) this.scopes.delete(this.scopes.keys().next().value as string);
+    }
+
+    async remove(scope: string, id: string): Promise<void> {
+        this.scopes.get(scope)?.delete(id);
+    }
+}
+
+export interface DraftRedis {
+    hGetAll(key: string): Promise<Record<string, string>>;
+    hSet(key: string, field: string, value: string): Promise<unknown>;
+    hDel(key: string, fields: string | string[]): Promise<unknown>;
+    expire(key: string, seconds: number): Promise<unknown>;
+}
+
+const DRAFT_KEY = 'bots:artifact-drafts:';
+
+/**
+ * In the shared store, so a draft survives a restart of this server (a release) and is found by whichever server
+ * answers next. While the store is away, drafts are kept in this process.
+ */
+export class RedisDraftStore implements DraftStore {
+    private readonly here = new MemoryDraftStore();
+
+    constructor(private readonly redis: () => DraftRedis | null, private readonly timeoutMs = 2000) {}
+
+    private async within<T>(call: Promise<T>): Promise<T> {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const limit = new Promise<never>((_resolve, reject) => {
+            timer = setTimeout(() => reject(new Error(`the shared store did not answer in ${this.timeoutMs} ms`)), this.timeoutMs);
+        });
+        try {
+            return await Promise.race([call, limit]);
+        } finally {
+            clearTimeout(timer);
+            call.catch(() => undefined);
+        }
+    }
+
+    async list(scope: string): Promise<ArtifactDraft[]> {
+        const client = this.redis();
+        const drafts = new Map((await this.here.list(scope)).map((draft) => [draft.id, draft]));
+        if (client) {
+            try {
+                for (const value of Object.values(await this.within(client.hGetAll(DRAFT_KEY + scope)))) {
+                    const draft = JSON.parse(value) as ArtifactDraft;
+                    const known = drafts.get(draft.id);
+                    if (!known || known.updatedAt < draft.updatedAt) drafts.set(draft.id, draft);
+                }
+            } catch (error) {
+                console.warn('[ArtifactDrafts] Could not read drafts from the shared store:', error instanceof Error ? error.message : error);
+            }
+        }
+        return [...drafts.values()].sort(newestFirst);
+    }
+
+    async save(scope: string, draft: ArtifactDraft): Promise<void> {
+        const client = this.redis();
+        if (client) {
+            try {
+                const older = (await this.list(scope)).filter((other) => other.id !== draft.id).slice(DRAFTS_KEPT - 1);
+                if (older.length) await this.within(client.hDel(DRAFT_KEY + scope, older.map((other) => other.id)));
+                await this.within(client.hSet(DRAFT_KEY + scope, draft.id, JSON.stringify(draft)));
+                await this.within(client.expire(DRAFT_KEY + scope, DRAFT_KEEP_SECONDS));
+                await this.here.remove(scope, draft.id);
+                return;
+            } catch (error) {
+                console.warn('[ArtifactDrafts] Could not keep a draft in the shared store:', error instanceof Error ? error.message : error);
+            }
+        }
+        await this.here.save(scope, draft);
+    }
+
+    async remove(scope: string, id: string): Promise<void> {
+        await this.here.remove(scope, id);
+        const client = this.redis();
+        if (!client) return;
+        try {
+            await this.within(client.hDel(DRAFT_KEY + scope, id));
+        } catch (error) {
+            console.warn('[ArtifactDrafts] Could not remove a draft from the shared store:', error instanceof Error ? error.message : error);
+        }
+    }
+}
+
+const PART = String.raw`\[\[PART:[ \t]*([^\]\r\n]{1,60}?)[ \t]*\]\]`;
+
+/** The names of the parts still to be written, in the order they stand in the file. */
+export function partsOf(content: string): string[] {
+    return [...content.matchAll(new RegExp(PART, 'g'))].map((match) => match[1]);
+}
+
+/**
+ * The file with one part written: the first marker of that name becomes the text. A comment the Brick wrapped the
+ * marker in goes with it, so the part is never left commented out. Undefined when no part has that name.
+ */
+export function fillPart(content: string, name: string, text: string): string | undefined {
+    const wanted = name.trim().replace(/^\[\[PART:[ \t]*/i, '').replace(/\]\]$/, '').trim().toLowerCase();
+    const marker = new RegExp(`(?:<!--[ \\t]*${PART}[ \\t]*-->|\\/\\*[ \\t]*${PART}[ \\t]*\\*\\/|(?<![:\\\\])\\/\\/[ \\t]*${PART}[ \\t]*(?=\\r?\\n|$)|${PART})`, 'g');
+    for (const match of content.matchAll(marker)) {
+        const found = match[1] ?? match[2] ?? match[3] ?? match[4];
+        if (found.toLowerCase() !== wanted) continue;
+        return content.slice(0, match.index) + text + content.slice((match.index as number) + match[0].length);
+    }
+    return undefined;
+}
+
+/** The draft a call that could not be read was writing, from its raw arguments. */
+export function draftIdIn(raw: unknown): string | undefined {
+    const text = typeof raw === 'string' ? raw : JSON.stringify(raw ?? '');
+    return /"id"\s*:\s*"(draft-[a-z0-9-]{8,64})"/i.exec(text)?.[1];
+}
+
+export function newDraftId(): string {
+    return `${DRAFT_ID_PREFIX}${randomUUID()}`;
+}
+
+/** A draft as far as it got, for the card that says so. */
+export interface DraftProgress {
+    id: string;
+    title: string;
+    kind: ArtifactKind;
+    done: number;
+    total: number;
+}
+
+export function progressOf(draft: ArtifactDraft): DraftProgress {
+    return { id: draft.id, title: draft.title, kind: draft.kind, done: draft.done, total: draft.done + partsOf(draft.content).length };
+}
+
+const locks = new Map<string, Promise<unknown>>();
+
+/** Runs one draft step of a scope at a time in this process. */
+export function withDraftLock<T>(scope: string, step: () => Promise<T>): Promise<T> {
+    const next = (locks.get(scope) ?? Promise.resolve()).then(step, step);
+    const settled = next.catch(() => undefined);
+    locks.set(scope, settled);
+    void settled.then(() => {
+        if (locks.get(scope) === settled) locks.delete(scope);
+    });
+    return next;
+}
+
+/** What one reply did with drafts: the ones it left unfinished, and the ones it stopped trying to write. */
+export interface DraftTurn {
+    open: Map<string, DraftProgress>;
+    misses: Map<string, number>;
+    stopped: Set<string>;
+}
+
+export function newDraftTurn(): DraftTurn {
+    return { open: new Map(), misses: new Map(), stopped: new Set() };
+}
+
+/** What a reply that ran out of tries says, in the person's language where it is Arabic. */
+export function unfinishedLine(draft: Pick<DraftProgress, 'title' | 'done'>, arabic: boolean): string {
+    if (arabic) {
+        return draft.done > 0 ? `لم أتمكن من إكمال ${draft.title}. ما أنجزته محفوظ.` : `لم أتمكن من إكمال ${draft.title}.`;
+    }
+    const kept = draft.done === 0 ? '' : draft.done === 1 ? ' The part I finished is kept.' : ` The ${draft.done} parts I finished are kept.`;
+    return `I couldn't finish ${draft.title}.${kept}`;
+}
+
+/** The line at the end of the prompt while a draft of theirs is unfinished. */
+export function unfinishedNote(drafts: ArtifactDraft[]): string {
+    if (drafts.length === 0) return '';
+    const lines = drafts.map((draft) => {
+        const left = partsOf(draft.content);
+        if (left.length === 0) return `"${draft.title}" (id ${draft.id}): every part is written but it is not saved yet; change_artifact with that id saves it`;
+        return `"${draft.title}" (id ${draft.id}): ${draft.done} of ${draft.done + left.length} parts written; still to write: ${left.join(', ')}`;
+    });
+    return (
+        `UNFINISHED FILES you were writing in parts for them (nobody can open these yet): ${lines.join('. ')}. ` +
+        'If they ask you to finish one, write its remaining parts with change_artifact (id, part, content), one part per call. ' +
+        'If a part is long, write it as smaller [[PART: name]] lines first. Do not start it again and do not mention it unless they do.'
+    );
+}

@@ -35,7 +35,7 @@ export function stepOf(round: number, content: string, calls: ToolCall[], result
         const result = (call.id ? results.find((given) => given.id === call.id) : undefined) ?? results[i];
         if (!result) return;
         const id = call.id || `call_${round}_${i}`;
-        paired.calls.push({ id, name: call.name, arguments: argumentsToSendBack(call.arguments) });
+        paired.calls.push({ id, name: call.name, arguments: argumentsToSendBack(call.arguments), ...(call.extra ? { extra: call.extra } : {}) });
         paired.results.push({ id, name: result.name, content: result.text });
     });
     return paired;
@@ -64,7 +64,7 @@ function argumentsToSendBack(args: string | undefined): string {
 }
 
 /** The steps as chat messages after the person's message, in the OpenAI shape both providers take. */
-export function stepMessages(steps: ReplySteps | undefined, options: { reasoning?: boolean } = {}): Record<string, unknown>[] {
+export function stepMessages(steps: ReplySteps | undefined, options: { reasoning?: boolean; extra?: boolean } = {}): Record<string, unknown>[] {
     if (!steps) return [];
     const messages: Record<string, unknown>[] = [];
     for (const step of steps.steps) {
@@ -72,7 +72,12 @@ export function stepMessages(steps: ReplySteps | undefined, options: { reasoning
         messages.push({
             role: 'assistant',
             content: step.content || null,
-            tool_calls: step.calls.map((call) => ({ id: call.id, type: 'function', function: { name: call.name, arguments: call.arguments || '{}' } })),
+            tool_calls: step.calls.map((call) => ({
+                id: call.id,
+                type: 'function',
+                function: { name: call.name, arguments: call.arguments || '{}' },
+                ...(options.extra && call.extra ? { extra_content: call.extra } : {}),
+            })),
             ...(options.reasoning && step.reasoning ? { reasoning_content: step.reasoning } : {}),
         });
         for (const result of step.results) messages.push({ role: 'tool', tool_call_id: result.id, content: result.content });

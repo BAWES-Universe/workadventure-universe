@@ -27,14 +27,14 @@ export function brickChangedEverywhere(
 export function listenForBrickChanges(
     registry: Pick<BotRegistry, 'onBrickChanged'>,
     heard: (botId: string, ownerId: string) => void,
-    { firstRetryMs = 1_000, maxRetryMs = 60_000 }: { firstRetryMs?: number; maxRetryMs?: number } = {}
+    { firstRetryMs = 1_000, maxRetryMs = 60_000, stopped: replyStopped }: { firstRetryMs?: number; maxRetryMs?: number; stopped?: (roomId: string, sender: string) => void } = {}
 ): { stop: () => void; firstTry: Promise<void> } {
     let stopped = false;
     let timer: NodeJS.Timeout | undefined;
     const attempt = async (retryMs: number): Promise<void> => {
         if (stopped) return;
         try {
-            await registry.onBrickChanged(heard);
+            await (replyStopped ? registry.onBrickChanged(heard, replyStopped) : registry.onBrickChanged(heard));
         } catch (error) {
             if (stopped) return;
             console.warn(`[BotServer] Not hearing Brick changes from other bot servers, trying again in ${Math.round(retryMs / 1000)} s:`, error);

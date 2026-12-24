@@ -380,7 +380,7 @@
                 {/if}
 
                 {#if isSteps}
-                    <BotStepsLine {steps} />
+                    <BotStepsLine {steps} botName={sender?.username ?? ""} />
                 {:else if !notSent}
                     {#if $content?.forwarded && !isQuotedMessage && replyDepth === 0}
                         <MessageForwarded forwarded={$content.forwarded} part="label" />

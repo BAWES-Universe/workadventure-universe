@@ -1,3 +1,4 @@
+import type { ArtifactKind } from "../../Artifacts/artifactCard";
 import { botIdFromChatId } from "./BotChatStatus";
 
 /**
@@ -46,9 +47,37 @@ export interface BotSteps {
     /** Once the reply is over: how long the steps took in all, in seconds (#2061). */
     took?: number;
     steps: BotStep[];
+    /** While working: the model is thinking, or has said nothing for a while (#2346). `since` is the bot server's clock. */
+    now?: { what: "thinking" | "working"; since: number };
+    /** A file written in parts, and how far it has got. */
+    build?: BotBuild;
+    /** An artifact is being made or changed in one piece right now. */
+    making?: "new" | "change";
+    /** How long the model thought in this reply, in seconds. */
+    thought?: number;
+    /** The person who asked stopped the reply. */
+    byPerson?: boolean;
+    /** Whose reply it is: their room user id in a bubble, their chat id in a direct message. */
+    askedBy?: number | string;
+}
+
+export interface BotBuild {
+    /** The same for every reply that works on this file, so a newer card takes an older one's place. */
+    id: string;
+    title: string;
+    kind?: ArtifactKind;
+    done: number;
+    total: number;
+    /** done: saved, and its own card follows. */
+    state: "building" | "unfinished" | "done";
 }
 
 const STATES = ["working", "done", "stopped"];
+const WAITS = ["thinking", "working"];
+const BUILD_STATES = ["building", "unfinished", "done"];
+const ARTIFACT_KINDS = ["app", "page", "markdown", "svg"];
+/** A file has at most this many parts; a larger number is not one the bot server writes. */
+const PARTS_MAX = 1000;
 const STEP_STATES = ["running", "done", "failed", "unknown", "waiting"];
 /** A step opens to at most this many lines. */
 const SHOWS_MAX = 8;
@@ -95,7 +124,44 @@ export function parseBotSteps(value: unknown): BotSteps | undefined {
         startedAt: typeof field.startedAt === "number" && Number.isFinite(field.startedAt) ? field.startedAt : 0,
         took: fromMs(field.tookMs) ?? seconds(field.took),
         steps,
+        now: waitOf(field.now),
+        build: buildOf(field.build),
+        making: field.making === "new" || field.making === "change" ? field.making : undefined,
+        thought: fromMs(field.thoughtMs),
+        byPerson: field.byPerson === true || undefined,
+        askedBy: typeof field.askedBy === "number" || typeof field.askedBy === "string" ? field.askedBy : undefined,
     };
+}
+
+function waitOf(value: unknown): BotSteps["now"] {
+    if (!value || typeof value !== "object") return undefined;
+    const raw = value as Record<string, unknown>;
+    if (!WAITS.includes(raw.what as string) || typeof raw.since !== "number" || !Number.isFinite(raw.since))
+        return undefined;
+    return { what: raw.what as "thinking" | "working", since: raw.since };
+}
+
+function buildOf(value: unknown): BotBuild | undefined {
+    if (!value || typeof value !== "object") return undefined;
+    const raw = value as Record<string, unknown>;
+    const id = text(raw.id);
+    const title = text(raw.title);
+    const done = parts(raw.done);
+    const total = parts(raw.total);
+    if (!id || !title || done === undefined || total === undefined || !BUILD_STATES.includes(raw.state as string))
+        return undefined;
+    return {
+        id,
+        title,
+        kind: ARTIFACT_KINDS.includes(raw.kind as string) ? (raw.kind as ArtifactKind) : undefined,
+        done: Math.min(done, total),
+        total,
+        state: raw.state as BotBuild["state"],
+    };
+}
+
+function parts(value: unknown): number | undefined {
+    return typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= PARTS_MAX ? value : undefined;
 }
 
 /**
@@ -103,7 +169,8 @@ export function parseBotSteps(value: unknown): BotSteps | undefined {
  * still runs, else writing the answer. Nothing once the line is done or stopped.
  */
 export function workKindOf(steps: BotSteps): BotStepKind | undefined {
-    if (steps.state !== "working") return undefined;
+    // Thinking is not writing: the Woka shows nothing for it
+    if (steps.state !== "working" || steps.now?.what === "thinking") return undefined;
     return currentStep(steps)?.kind ?? "write";
 }
 
@@ -138,7 +205,19 @@ export function stoppedIfStale(steps: BotSteps, nowMs: number): { steps: BotStep
         return { steps, stale: false };
     }
     const finished = [...new Set(steps.steps.filter((step) => step.state === "done").map((step) => step.done))];
-    return { steps: { ...steps, state: "stopped", line: finished.join(" · ") }, stale: true };
+    const build: BotBuild | undefined =
+        steps.build?.state === "building" ? { ...steps.build, state: "unfinished" } : steps.build;
+    return {
+        steps: {
+            ...steps,
+            state: "stopped",
+            line: finished.join(" · "),
+            now: undefined,
+            making: undefined,
+            build,
+        },
+        stale: true,
+    };
 }
 
 /** How long until a working line goes stale (for a timer that clears what it drives), or undefined when it is not working or has no start. */

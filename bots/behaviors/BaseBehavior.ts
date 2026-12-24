@@ -1675,6 +1675,7 @@ export abstract class BaseBehavior {
                 this.bot?.sendStreamMessage(spaceName, responseId, '', isFinal, text, false, undefined, false, JSON.stringify(field)),
             newResponseId: () => `bot-${botId}-player-${playerId}-steps-${crypto.randomUUID()}`,
             aborted: () => abortSignal?.aborted === true,
+            askedBy: playerId,
         });
     }
 
@@ -2189,6 +2190,31 @@ export abstract class BaseBehavior {
     }
 
     /**
+     * The Stop button on the steps line (#2346): ends the reply being made for this person, there and then. Nothing is read, judged by a
+     * model, queued or answered, so a press costs nothing; with no reply running for them here it does nothing at all.
+     */
+    stopReply(spaceName: string, senderId: number): void {
+        const state = this.activeConversations.get(senderId);
+        if (!state?.isGenerating || state.spaceName !== spaceName) return;
+        this.cancelReply(senderId, state.generation);
+    }
+
+    /** Ends the running reply and drops what waited behind it: what the person asked for by stopping. */
+    private cancelReply(senderId: number, generation: number): void {
+        const state = this.activeConversations.get(senderId);
+        if (!state) return;
+        this.abortCurrentStream(senderId);
+        // Pass expectedGen AND invalidate the aborted generation so the original stream's stale .finally() (carrying capturedGen ===
+        // generation) is dropped by the guard instead of running the normal-completion path (drain answers + flush queue). Cancel is
+        // the one path where generation would otherwise never advance.
+        this.finishGeneration(senderId, true, generation);
+        state.generation = generation + 1;
+        state.messageQueue = [];
+        state.pendingAnswers = [];
+        state.pendingUpdateMessage = undefined;
+    }
+
+    /**
      * Abort the current stream for a player.
      */
     protected abortCurrentStream(senderId: number, finalContent?: string): void {
@@ -2309,17 +2335,7 @@ export abstract class BaseBehavior {
 
         switch (result.action) {
             case 'cancel': {
-                this.abortCurrentStream(senderId);
-                // Pass expectedGen AND invalidate the aborted generation so the
-                // original stream's stale .finally() (carrying capturedGen ===
-                // interruptedGen) is dropped by the guard instead of running the
-                // normal-completion path (drain answers + flush queue). Cancel is
-                // the one path where generation would otherwise never advance.
-                this.finishGeneration(senderId, true, interruptedGen);
-                currentState.generation = interruptedGen + 1;
-                currentState.messageQueue = [];
-                currentState.pendingAnswers = [];
-                currentState.pendingUpdateMessage = undefined;
+                this.cancelReply(senderId, interruptedGen);
                 if (result.message) {
                     this.sendStatusAck(currentState.spaceName, result.message);
                 }

@@ -5,7 +5,8 @@
  * line still reads it.
  */
 import type { AIStreamChunk } from '../ai/types';
-import { ReplySteps, type StepsField } from '../ai/ToolSteps';
+import type { StepsField } from '../ai/ToolSteps';
+import { ReplyProgress } from '../ai/ReplyProgress';
 
 export interface NearbyStepsLine {
     /** Whether this bot shows its tool calls, its own "Show tool calls" switch (#742). Asked once per reply. */
@@ -16,38 +17,49 @@ export interface NearbyStepsLine {
     newResponseId: () => string;
     /** The reply was cut off, e.g. the person walked away or spoke again. */
     aborted?: () => boolean;
+    /** The player who asked: only they are offered Stop (#2346). */
+    askedBy?: number;
 }
 
 export async function* withNearbySteps(stream: AsyncIterable<AIStreamChunk>, line: NearbyStepsLine): AsyncGenerator<AIStreamChunk> {
-    let steps: ReplySteps | undefined;
     let shown: boolean | undefined;
     let responseId: string | undefined;
     // The answer came: the stream ran out, or gave its last chunk. A reply that stops before that didn't finish.
     let answered = false;
     const show = () => {
-        if (!steps) return;
+        // A reply cut off while something was being read shows nothing new
+        if (!progress.steps || (line.aborted?.() && progress.steps.field().state === 'working')) return;
         responseId ??= line.newResponseId();
-        const field = steps.field();
-        line.send(responseId, steps.text(), field.state !== 'working', field);
+        const field = { ...progress.steps.field(), ...(line.askedBy !== undefined ? { askedBy: line.askedBy } : {}) };
+        line.send(responseId, progress.steps.text(), field.state !== 'working', field);
     };
+    // What the line says while no call runs: thinking, or how far a file written in parts has got (#2346)
+    const progress = new ReplyProgress(show);
     try {
         for await (const chunk of stream) {
+            if (chunk.thinking) {
+                if (!line.aborted?.()) progress.thinking();
+                continue;
+            }
+            if (chunk.build) {
+                if (!line.aborted?.()) progress.build(chunk.build);
+                continue;
+            }
             if (chunk.toolSteps?.length) {
                 shown ??= await line.shouldShow();
+                const waited = progress.moved();
                 // A reply cut off while the switch was read shows nothing
-                if (shown && !line.aborted?.()) {
-                    steps ??= new ReplySteps();
-                    steps.start(chunk.toolSteps);
-                    show();
-                }
+                if (shown && !line.aborted?.()) progress.line().start(chunk.toolSteps);
+                if (shown || waited) show();
                 // Calls that only began: the reply's bubbles wait for the reset that comes with their arguments
                 if (!chunk.reset) continue;
             }
             if (chunk.toolStepResults) {
-                if (steps?.finish(chunk.toolStepResults)) show();
+                if (progress.steps?.finish(chunk.toolStepResults)) show();
                 // Only the line needs it: the reply goes on without it
                 continue;
             }
+            if (chunk.content && progress.moved()) show();
             // A provider that failed part-way ends with an error on its last chunk: that is no answer
             if (chunk.done && !chunk.metadata?.error) answered = true;
             yield chunk;
@@ -55,9 +67,11 @@ export async function* withNearbySteps(stream: AsyncIterable<AIStreamChunk>, lin
         answered = true;
     } finally {
         // Also runs when the reply's loop stops early: after its last chunk, when it was cut off, or when it failed
-        if (steps) {
-            if (!answered || line.aborted?.()) steps.stop();
-            else steps.end();
+        progress.close();
+        if (progress.steps) {
+            if (line.aborted?.()) progress.steps.stop(Date.now(), true);
+            else if (!answered) progress.steps.stop();
+            else progress.steps.end();
             show();
         }
     }

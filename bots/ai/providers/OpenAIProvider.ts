@@ -17,6 +17,7 @@ import * as Sentry from '@sentry/node';
 import { providerFailureLine } from '../../utils/sanitizedError';
 import { asChatResponse, requiresResponses, responsesBody, responsesStream } from './openAIResponses';
 import { stepMessages, tooLongOf, type ReplySteps } from '../replySteps';
+import { endedWhole } from '../replyEnding';
 
 /**
  * True only for OpenAI's own API. The prompt-cache hints below are OpenAI
@@ -26,6 +27,15 @@ import { stepMessages, tooLongOf, type ReplySteps } from '../replySteps';
 export function isOpenAIHost(endpoint: string | undefined): boolean {
     try {
         return new URL(endpoint || 'https://api.openai.com/v1').hostname === 'api.openai.com';
+    } catch {
+        return false;
+    }
+}
+
+/** Google's own OpenAI-compatible address, which wants each tool call's `extra_content` (the thought signature) sent back. */
+export function isGeminiHost(endpoint: string | undefined): boolean {
+    try {
+        return new URL(endpoint ?? '').hostname === 'generativelanguage.googleapis.com';
     } catch {
         return false;
     }
@@ -404,7 +414,8 @@ export class OpenAIProvider implements AIProvider {
                 { role: 'system', content: systemPrompt },
                 { role: 'user', content: userMessage },
                 // The reply's steps so far, with the reasoning a thinking model gave for each (it wants it back)
-                ...stepMessages(steps, { reasoning: true }),
+                // Gemini alone takes its own extra field back; another endpoint may refuse a field it doesn't know
+                ...stepMessages(steps, { reasoning: true, extra: isGeminiHost(config.endpoint) }),
             ],
             stream,
         };
@@ -489,6 +500,7 @@ export class OpenAIProvider implements AIProvider {
         let tokensUsed = 0;
         let promptTokens = 0;
         let reasoning = '';
+        let thought = false;
         let usageDetail: AIUsageDetail = {};
         let completionTokens = 0;
         let responseModel = '';
@@ -582,6 +594,11 @@ export class OpenAIProvider implements AIProvider {
                             if (typeof delta?.reasoning_content === 'string') {
                                 reasoning += delta.reasoning_content;
                             }
+                            // Said once a call, never with what was thought: the chat shows that the model is thinking (#2346)
+                            if (!thought && (delta?.reasoning_content || delta?.reasoning)) {
+                                thought = true;
+                                yield {content: '', done: false, thinking: true};
+                            }
 
                             // YIELD directly per-chunk with event-loop yield so the frontend
                             // can render each token before the next arrives
@@ -599,6 +616,7 @@ export class OpenAIProvider implements AIProvider {
                                     id: tc.id,
                                     name: tc.function?.name || '',
                                     arguments: tc.function?.arguments || '',
+                                    ...(tc.extra_content ? { extra: tc.extra_content } : {}),
                                 }));
                                 yield {content: '', done: false, toolCalls};
                             }
@@ -628,6 +646,8 @@ export class OpenAIProvider implements AIProvider {
                     latency,
                     error: !streamEnded && !finishReason,
                     truncated: finishReason === 'length',
+                    whole: endedWhole(finishReason),
+                    ...(streamEnded && !finishReason ? { noReason: true } : {}),
                     ...(finishReason ? { finishReason } : {}),
                 },
             };

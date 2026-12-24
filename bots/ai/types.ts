@@ -128,12 +128,24 @@ export interface ToolCall {
     id: string;
     name: string;
     arguments: string; // JSON string
+    /** What the provider put on the call and wants back with it: Gemini's `extra_content` holds the thought signature, and Gemini 3 refuses the next round without it. */
+    extra?: Record<string, unknown>;
     /**
      * Set by a provider that knows a call has begun while its arguments are still being written (Claude's `content_block_start`):
      * it only names the call so the steps line can start now. It is never run or stored as a call; the complete call that follows
      * with the same id is. A broken stream therefore never leaves a half-written call behind.
      */
     began?: true;
+}
+
+/** A file written in parts, as far as it got: `done` of `total` parts. */
+export interface DraftBuild {
+    id: string;
+    title: string;
+    kind: 'app' | 'page' | 'markdown' | 'svg';
+    done: number;
+    total: number;
+    state: 'building' | 'unfinished' | 'done';
 }
 
 /**
@@ -186,6 +198,10 @@ export interface AIStreamChunk {
      * without `reset`, when calls begin: their name is known and their arguments are still coming in.
      */
     toolSteps?: ToolStep[];
+    /** How far a file written in parts has got (#2346): after each part, and once when it is saved or left unfinished. */
+    build?: DraftBuild;
+    /** The model is thinking: sent when its provider first says so in a call, never with what it thinks. */
+    thinking?: true;
     /** How the calls of the last round ended: sent once they ran, before the bot carries on. */
     toolStepResults?: ToolStepResult[];
     toolCalls?: ToolCall[]; // Tool calls requested by AI
@@ -220,6 +236,10 @@ export interface AIStreamChunk {
         context?: { limit: number; asked: number };
         /** Why the provider ended the call ('stop', 'length', 'tool_calls', ...), when it said. */
         finishReason?: string;
+        /** A streamed reply the model finished the ordinary way (see endedWhole). False: nothing is written from its tool calls. */
+        whole?: boolean;
+        /** The stream was closed the ordinary way but the provider never said why: a call is written only if its arguments read as they came. */
+        noReason?: boolean;
         /** What the provider said when the call failed, short and without logins (see providerErrorText). */
         errorText?: string;
         // MultiPromptAIService analysis metadata
