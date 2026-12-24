@@ -2,7 +2,7 @@
  * Hold to talk: what a person said while holding the bot's voice button arrives as one clip, for this bot alone, and is turned
  * into words by the voice worker's /hear with the hearing the bot speaks with. Nothing of it is played to anyone or kept.
  */
-import type { RecognitionConfig } from './protocol';
+import type { RecognitionConfig, SpeechEvidence } from './protocol';
 
 /** The clip is 16 kHz mono, one byte a sample (G.711 mu-law): this many bytes a millisecond. */
 export const HELD_BYTES_PER_MS = 16;
@@ -23,6 +23,8 @@ export interface HeldRequest {
 export interface HeldAnswer {
     ok: boolean;
     text?: string;
+    /** With `ok`: whether the worker heard a voice in the clip. Left out by an older worker, which means `unknown`. */
+    speech?: SpeechEvidence;
     provider?: boolean;
     status?: number;
     rejected?: boolean;
@@ -50,9 +52,12 @@ export async function hearAtWorker(hearUrl: string, secret: string | undefined, 
             body: JSON.stringify({ recognition: request.recognition, audio: Buffer.from(request.audio).toString('base64') }),
             signal: AbortSignal.timeout(Math.min(Math.ceil(request.audio.length / HELD_BYTES_PER_MS) + HEAR_WAIT_MS, Math.ceil(withinMs ?? Infinity))),
         });
-        const body = (await response.json()) as { text?: unknown; error?: unknown; status?: unknown; rejected?: unknown };
+        const body = (await response.json()) as { text?: unknown; speech?: unknown; error?: unknown; status?: unknown; rejected?: unknown };
         const text = typeof body.text === 'string' ? body.text : '';
-        if (response.ok) return { ok: true, text };
+        if (response.ok) {
+            const speech = body.speech === 'heard' || body.speech === 'none' || body.speech === 'unknown' ? body.speech : undefined;
+            return { ok: true, text, ...(speech ? { speech } : {}) };
+        }
         return {
             ok: false,
             text,

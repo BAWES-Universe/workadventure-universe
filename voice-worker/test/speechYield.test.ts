@@ -508,6 +508,7 @@ function controlled(policy: YieldPolicy = 'hold', settings: { silenceMs?: number
         baseline: () => undefined,
         close: () => undefined,
         heard: (p) => views.get(p),
+        stretch: () => () => undefined,
         confirm: (p, _, go) => {
             const ask = { go, cancelled: false };
             asks.set(p, ask);
@@ -824,6 +825,7 @@ describe('going on needs the whole stretch: words or lost audio from before the 
             baseline: () => undefined,
             close: () => undefined,
             heard: () => view,
+            stretch: () => () => undefined,
             confirm: () => () => undefined,
         };
         const control = new YieldControl({ policy: 'hold', counters, speaker, observer, silenceMs: 300, freshMs: 300, watchdogMs: 1500 });

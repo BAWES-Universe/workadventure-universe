@@ -68,6 +68,7 @@ export function optionsFromEnv(env: NodeJS.ProcessEnv = process.env): WorkerOpti
                   speechObserver: {
                       load: sileroLoader({ modelPath: env.VOICE_SPEECH_OBSERVER_MODEL, runtime: env.VOICE_SPEECH_OBSERVER_RUNTIME, env }),
                       maxStreams: int(env.VOICE_SPEECH_OBSERVER_MAX_STREAMS, DEFAULT_SPEECH_OBSERVER_MAX_STREAMS),
+                      stretchTimeoutMs: int(env.VOICE_SPEECH_EVIDENCE_TIMEOUT_MS, 300),
                   },
                   ...yieldFromEnv(env),
               }

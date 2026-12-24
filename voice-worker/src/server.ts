@@ -343,6 +343,7 @@ export class VoiceWorker {
             // The connector has its own shorter wait for the last words: this is the net under it
             finalTimeoutMs: ((options.recognitionFinalTimeoutSeconds ?? DEFAULT_SONIOX_FINAL_TIMEOUT_MS / 1000) + 5) * 1000,
             inc: (counter, by) => this.counters.inc(counter, by),
+            ...(this.observer ? { judge: (pcm: Int16Array) => this.observer!.clip(pcm) } : {}),
         });
         this.server.on('upgrade', (req, socket, head) => this.onUpgrade(req, socket, head));
     }

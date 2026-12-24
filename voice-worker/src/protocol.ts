@@ -123,11 +123,17 @@ export interface UserSpeechStarted extends Base { type: 'user.speech_started'; p
 export interface UserPartial extends Base { type: 'user.partial'; participantId: string; epoch: number; turnId: string; text: string }
 export type LostReason = 'cap' | 'gap' | 'path' | 'stopped' | 'provider';
 /**
+ * Whether the speech detector heard a person's voice in the audio of one stretch or clip. `unknown`: it is off, failed, did
+ * not answer in time, or did not get all of that audio. A worker from before this leaves the field out, which means `unknown`.
+ */
+export type SpeechEvidence = 'heard' | 'none' | 'unknown';
+/**
  * How a stretch of speech ended. `final`: every word came through, so it becomes the person's own chat line.
  * `lost`: the words (so far) did not all come through, so they are only offered back, never sent. `cleared`: nothing to keep.
  */
 export interface UserTurn extends Base {
     type: 'user.turn'; participantId: string; epoch: number; turnId: string; outcome: 'final' | 'lost' | 'cleared'; text?: string; reason?: LostReason; audioMs: number;
+    speech?: SpeechEvidence;
 }
 /** A provider call worked. For speech: one per spoken reply. For recognition: one per stretch of speech the provider answered. */
 export interface ProviderOk extends Base { type: 'provider.ok'; part: ProviderPart; adapter: string }
