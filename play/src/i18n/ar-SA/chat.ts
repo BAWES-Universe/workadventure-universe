@@ -18,6 +18,10 @@ const chat: DeepPartial<Translation["chat"]> = {
         addFriend: "إضافة صديق",
     },
     loader: "جار التحميل...",
+    fileViewer: {
+        downloadAll: "نزّل الملف لرؤية الكل",
+        tabNotShown: "لا يمكن عرض تلك الورقة هنا.",
+    },
     typing: "يكتب...",
     users: "المستخدمون",
     chat: "الدردشة",
