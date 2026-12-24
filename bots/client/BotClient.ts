@@ -64,6 +64,7 @@ import type { PrivateEventPusherToFront } from '@workadventure/messages';
 import { audioFileNameFor } from '../utils/audioFileName';
 import { isGreetingReply } from './GreetingReply';
 import { playerOfReply, ReplyReaders } from './ReplyReaders';
+import { inAloudTurn } from './AloudTurn';
 import { heldTurn, inArrivedTurn, inTurn, keepTurnToOne, privateTurn, type PrivateTurn } from './PrivateTurn';
 import { isCallSpaceName, parseCallSpaceName } from '../../libs/shared-utils/src/Space/callSpaceName';
 
@@ -4290,12 +4291,17 @@ export class BotClient {
                         }
                         // Heard once, here; the people who got the note see what was heard under it
                         let lineText = spaceMessage.message;
+                        // Said out loud: a line spoken near the bot, or a voice note it heard. It goes with the turn (see AloudTurn)
+                        let aloud = !!spaceMessage.spoken;
                         if (noteForBot) {
                             // Counted on the person as Orbit knows them (their uuid), like their replies; unknown yet: not heard
                             const talker = this.behavior?.getTalker(senderId) ?? null;
                             const heard = await this.hearNearbyNote(spaceName, senderUserId, spaceMessage, talker ?? {}, arrived);
                             if (heard === 'unheard') break;
-                            if (heard) lineText = lineText ? `${lineText}\n${heard}` : heard;
+                            if (heard) {
+                                lineText = lineText ? `${lineText}\n${heard}` : heard;
+                                aloud = true;
+                            }
                         }
                         // Said out loud, not typed, to this bot and let through: a card waiting for an answer says so (#1661)
                         if (spaceMessage.spoken) this.noteSpoken(spaceName, senderId);
@@ -4322,7 +4328,7 @@ export class BotClient {
                             ? await this.inferMimeTypeFromUrl(detectedUrl)
                             : spaceMessage.mimeType;
                         const behavior = this.behavior;
-                        inArrivedTurn(arrived, () => behavior.onChatMessage(
+                        inAloudTurn(aloud, () => inArrivedTurn(arrived, () => behavior.onChatMessage(
                             spaceName,
                             lineText,
                             senderId,
@@ -4332,7 +4338,7 @@ export class BotClient {
                             galleryUrls.length > 0 ? galleryUrls : undefined,
                             BotClient.uploadsOf(spaceMessage, detectedMime),
                             heardAt
-                        )).catch(error => {
+                        ))).catch(error => {
                             // What went wrong while answering, not its words: an error message can quote what was said (#1841)
                             console.error(`[Bot ${this.config.botId}] onChatMessage error: ${error?.name ?? 'Error'}`);
                             Sentry.captureException(sanitizedError(error, `onChatMessage failed (${error?.name ?? 'Error'})`));

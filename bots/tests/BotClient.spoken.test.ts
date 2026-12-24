@@ -4,6 +4,7 @@
  * the line but does not take it for a new request, and the bot it is for answers it once.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { turnSaidAloud } from '../client/AloudTurn';
 import { BotClient } from '../client/BotClient';
 import type { BotConfiguration } from '../server/AdminApiService';
 
@@ -200,5 +201,20 @@ describe('a spoken line is for the bot that heard it', () => {
             await t.receive(line('room_3', 'stop'));
             expect(t.bot.saidOutLoud(SPACE, 3)).toBe(false);
         });
+    });
+});
+
+describe('the turn a line starts says whether it was said out loud', () => {
+    it('is a spoken turn for a spoken line, and not for a typed one', async () => {
+        const t = await voiceBot();
+        const seen: boolean[] = [];
+        t.behavior.onChatMessage.mockImplementation(async () => {
+            await Promise.resolve();
+            seen.push(turnSaidAloud());
+        });
+        await t.receive(line('room_3', 'Send it to Ali', { botId: 'voice-1', turnId: '9-1' }));
+        await t.receive(line('room_3', 'Send it to Sara'));
+        await vi.waitFor(() => expect(seen).toHaveLength(2));
+        expect(seen).toEqual([true, false]);
     });
 });

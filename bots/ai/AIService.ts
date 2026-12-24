@@ -182,6 +182,7 @@ import { acceptedOfferArgs, askBeforeNewJob, blockedComputerCall, computerReques
 import { asksToTryAgain, offersTryAgain, tryAgainNote, type RetryJob } from './ComputerTryAgain';
 import { SPOKEN_NOT_RUN_NOTE, waitsForTyping } from './SpokenTurn';
 import { canBeUndone } from '../mcp/Undoable';
+import { turnSaidAloud } from '../client/AloudTurn';
 import { NO_COMPUTER_NOTE, computerJobsNote, type ComputerJobsNow } from './ComputerJobsNow';
 import { COMPUTER_TOOL, ConfirmationQueue, computerToolDefinitions, computerToolsNote, forgetSettledStarts, isComputerTool, reviewAppSteps, runComputerTool, withReviewNote, type AppStepReview } from './ComputerTools';
 import { pretendRunnerOn, runPretendJob } from './ComputerPretendRunner';
@@ -982,10 +983,10 @@ export class AIService {
         return `guest:${this.chatCallFor(botId, playerId, botClient, spaceName)?.person.identifier || (playerUuid && !playerUuid.startsWith('temp-') ? playerUuid : playerId)}`;
     }
 
-    /** Whether the words of this turn were said out loud: in a call (game #2004, a direct message) or by holding the button. */
+    /** Whether the words of this turn were said out loud: in a call (game #2004, a direct message), in a voice note, or near the bot. */
     private saidOutLoud(botId: string | undefined, playerId: number | undefined, botClient?: BotClient): boolean {
-        // In nearby chat: a turn said by holding the bot's button
-        if (botClient) return playerId !== undefined && botClient.answersHeld?.(playerId) === true;
+        // In nearby chat: a turn said by holding the bot's button, a line spoken near it, or a voice note it heard
+        if (botClient) return playerId !== undefined && (botClient.answersHeld?.(playerId) === true || turnSaidAloud());
         return !!botId && playerId !== undefined && this.conversationMemory?.getMemory(botId, playerId)?.dmSpoken === true;
     }
 
@@ -6821,7 +6822,8 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
             if (!chat?.person.signedIn || !chat.person.identifier) return false;
             const person = { uuid: chat.person.identifier, name: chat.person.name, playerId };
             approvals.touch(botId, spaceName, person);
-            const how = botClient.takeSpoken?.(spaceName, playerId) ? 'spoken' : 'typed';
+            const taken = botClient.takeSpoken?.(spaceName, playerId);
+            const how = taken || turnSaidAloud() ? 'spoken' : 'typed';
             // A line written before their card appeared (it waited behind the answer that showed the card) is not their answer
             // to it, nor does it close it: the card waits on, and the line is answered as any other
             const heardAt = botClient.lineHeardAt?.(playerId);

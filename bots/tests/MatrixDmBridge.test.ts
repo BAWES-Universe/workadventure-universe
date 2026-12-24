@@ -3294,6 +3294,8 @@ describe('MatrixDmBridge', () => {
             expect(listening['universe.transcript']).toEqual({ v: 1, for: '$note1', state: 'listening' });
             expect(heard['m.new_content']['universe.transcript']).toEqual({ v: 1, for: '$note1', state: 'heard', text: 'Remind me about the meeting' });
             expect(deps.reply.mock.calls.at(-1)[2]).toBe('[Voice note] Remind me about the meeting');
+            // Said out loud: what it asks for is held as speech is (the voice rule of 24 Dec)
+            expect(deps.reply.mock.calls.at(-1)[4]).toMatchObject({ outLoud: true });
         });
 
         it('holds back a key read out in a note: no words shown, nothing given to the bot, and it says where keys go (game #2044)', async () => {

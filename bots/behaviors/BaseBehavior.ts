@@ -3,6 +3,7 @@
  */
 
 import { BotClient } from '../client/BotClient';
+import { inAloudTurn, turnSaidAloud } from '../client/AloudTurn';
 import { heldTurn, inTurn, inTypedTurn, onTurnKept, privateTurn, type PrivateTurn } from '../client/PrivateTurn';
 import type { PositionInterface } from '../../play/src/front/Connection/ConnexionModels';
 import type { SpaceUser } from '@workadventure/messages';
@@ -65,6 +66,10 @@ export interface ConversationState {
     held?: boolean;
     /** That private turn, so that what is done about it from outside (stopping it) stays in it */
     turn?: PrivateTurn;
+    /** The turn being answered was said out loud (see AloudTurn) */
+    aloud?: boolean;
+    /** The answer a new line is correcting was to words said out loud: the corrected one is too */
+    correctsAloud?: boolean;
 }
 
 /**
@@ -120,6 +125,8 @@ export interface QueuedMessage {
     held?: boolean;
     /** The private turn it came in, when it was held or its person was alone as it arrived: it is answered in that turn (see PrivateTurn) */
     turn?: PrivateTurn;
+    /** Said out loud (see AloudTurn) */
+    aloud?: boolean;
 }
 
 export interface BehaviorConfig {
@@ -2218,9 +2225,13 @@ export abstract class BaseBehavior {
             convState.pendingUpdateMessage = undefined;
         }
 
+        // A correction of an answer to spoken words still acts on what was said
+        const aloud = turnSaidAloud() || convState?.correctsAloud === true;
+        if (convState) convState.correctsAloud = undefined;
         this.startGeneration(senderId, spaceName, originalMessage);
         const started = this.activeConversations.get(senderId);
         if (started) {
+            started.aloud = aloud;
             started.heardAt = heardAt;
             started.held = held;
             started.turn = privateTurn();
@@ -2242,7 +2253,7 @@ export abstract class BaseBehavior {
             const imageUrls = await this.collectImageUrls(url, mediaType, mimeType, galleryUrls);
             // What this answer's analysis finds (a wound) is heard where the answered line was, not where a later one is (#1993)
             this.conversationMemory?.turnAnswers?.(botId, senderId, heard);
-            await generator(abortSignal, imageUrls);
+            await inAloudTurn(aloud, () => generator(abortSignal, imageUrls));
         } catch (error) {
             // A stale generation means cancel/update already aborted this stream
             // and sent its own acknowledgment. Do not add a confusing error bubble.
@@ -2311,6 +2322,8 @@ export abstract class BaseBehavior {
             if (words.length > 1) {
                 queued = {
                     ...first,
+                    // Any of the words said out loud: the one answer acts on them
+                    ...(words.some((item) => item.aloud) ? { aloud: true } : {}),
                     originalMessage: words.map((item) => item.originalMessage).join('\n'),
                     message: words.map((item) => item.message).join('\n'),
                     // Answered as one: the words came when the last of them did
@@ -2322,7 +2335,7 @@ export abstract class BaseBehavior {
 
         const botId = this.bot?.getBotId() || '';
         // In the turn the words were said in, never the one whose end let them through
-        void inTurn(queued.turn, () => {
+        void inAloudTurn(queued.aloud === true, () => inTurn(queued.turn, () => {
             this.bot?.startTyping(state.spaceName);
             return this.safeGenerateResponse(
                 state.spaceName,
@@ -2339,7 +2352,7 @@ export abstract class BaseBehavior {
                 queued.heard ?? [undefined],
                 queued.held === true
             );
-        });
+        }));
     }
 
     /** Whether the answer that was running has ended, with no newer one started in its place. */
@@ -2447,6 +2460,7 @@ export abstract class BaseBehavior {
                 currentState.pendingAnswers = [];
                 // Store acknowledgment to be sent before new generation starts
                 currentState.pendingUpdateMessage = quiet ? undefined : result.message;
+                currentState.correctsAloud = currentState.aloud === true;
                 return 'proceed';
             }
             case 'answer': {
@@ -2511,7 +2525,7 @@ export abstract class BaseBehavior {
         }
 
         const turn = privateTurn();
-        state.messageQueue.push({ originalMessage, message, url, mediaType, mimeType, galleryUrls, classification, timestamp: heardAt, heard, ...(held ? { held } : {}), ...(turn ? { turn } : {}) });
+        state.messageQueue.push({ originalMessage, message, url, mediaType, mimeType, galleryUrls, classification, timestamp: heardAt, heard, ...(held ? { held } : {}), ...(turn ? { turn } : {}), ...(turnSaidAloud() ? { aloud: true } : {}) });
     }
 
     /**

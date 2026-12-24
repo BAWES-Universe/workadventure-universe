@@ -2891,6 +2891,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
         }
         // Their words came as a voice note the bot heard: the answer may be listened to
         let heardNote = false;
+        // Words of this turn were said out loud (a note the bot heard, theirs or forwarded), so what they ask for is held as speech is
+        let saidInNote = false;
         if (read.note && this.deps.noteHearing) {
             // A voice note is heard once, here: the bot answers the words, and the note shows what was heard (or that it could not be)
             const heard = await this.hearNote(botUserId, botId, event, read.note, { userId: user.uuid, isGuest: user.isGuest });
@@ -2904,6 +2906,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 // The words heard in a forwarded note are material the person showed, like the rest of what was forwarded
                 const line = forwardedOf(content) ? forwardedHeard(heard) : `[Voice note] ${heard}`;
                 text = text ? `${text}\n${line}` : line;
+                saidInNote = true;
                 // A forwarded note is someone else's words, and a guest has no session to ask for the audio with
                 heardNote = !forwardedOf(content) && !user.isGuest;
             }
@@ -2975,7 +2978,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
             const spokenTurn = catchUp ? undefined : saidInCall?.turnId;
             const reply = await this.deps.reply(botId, person, text, attachments, {
                 ...(spokenTurn ? { spoken: { turnId: spokenTurn, words: String(content.body ?? '') } } : {}),
-                ...(saidInCall ? { outLoud: true } : {}),
+                ...(saidInCall || saidInNote ? { outLoud: true } : {}),
                 roomId: event.room_id,
                 ...(event.event_id ? { eventId: event.event_id } : {}),
                 // The moment of consent a start key carries (GPT's seventh and eighth notes, A2): the event's own time, and nothing else. An event with no time of its own, or one kept for a
