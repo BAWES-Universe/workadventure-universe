@@ -710,6 +710,35 @@ const chat: DeepPartial<Translation["chat"]> = {
         onlyYou: "Alleen jij ziet deze kaart. {bot} is van jou.",
         close: "Sluiten",
     },
+    emojiPicker: {
+        title: "Emojikiezer",
+        search: "Emoji's zoeken",
+        results: "Resultaten",
+        noResults: "Geen emoji gevonden",
+        frequentlyUsed: "Vaak gebruikt",
+        skinTone: "Huidskleur",
+        loading: "Laden…",
+        loadError: "Kan emoji's niet laden",
+        retry: "Opnieuw proberen",
+        skinTones: {
+            default: "Standaard",
+            light: "Licht",
+            mediumLight: "Middellicht",
+            medium: "Gemiddeld",
+            mediumDark: "Middeldonker",
+            dark: "Donker",
+        },
+        groups: {
+            smileysPeople: "Smileys en mensen",
+            animalsNature: "Dieren en natuur",
+            foodDrink: "Eten en drinken",
+            travelPlaces: "Reizen en plaatsen",
+            activities: "Activiteiten",
+            objects: "Objecten",
+            symbols: "Symbolen",
+            flags: "Vlaggen",
+        },
+    },
 };
 
 export default chat;

@@ -695,6 +695,35 @@ const chat: DeepPartial<Translation["chat"]> = {
         onlyYou: "Nur du siehst diese Karte. {bot} gehört dir.",
         close: "Schließen",
     },
+    emojiPicker: {
+        title: "Emoji-Auswahl",
+        search: "Emojis suchen",
+        results: "Ergebnisse",
+        noResults: "Kein Emoji gefunden",
+        frequentlyUsed: "Häufig verwendet",
+        skinTone: "Hautton",
+        loading: "Wird geladen…",
+        loadError: "Emojis konnten nicht geladen werden",
+        retry: "Erneut versuchen",
+        skinTones: {
+            default: "Standard",
+            light: "Hell",
+            mediumLight: "Mittelhell",
+            medium: "Mittel",
+            mediumDark: "Mitteldunkel",
+            dark: "Dunkel",
+        },
+        groups: {
+            smileysPeople: "Smileys & Personen",
+            animalsNature: "Tiere & Natur",
+            foodDrink: "Essen & Trinken",
+            travelPlaces: "Reisen & Orte",
+            activities: "Aktivitäten",
+            objects: "Objekte",
+            symbols: "Symbole",
+            flags: "Flaggen",
+        },
+    },
 };
 
 export default chat;

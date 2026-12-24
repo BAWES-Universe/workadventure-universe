@@ -929,6 +929,35 @@ const chat: DeepPartial<Translation["chat"]> = {
         onlyYou: "Só você vê este cartão. {bot} é seu.",
         close: "Fechar",
     },
+    emojiPicker: {
+        title: "Seletor de emojis",
+        search: "Buscar emojis",
+        results: "Resultados",
+        noResults: "Nenhum emoji encontrado",
+        frequentlyUsed: "Usados com frequência",
+        skinTone: "Tom de pele",
+        loading: "Carregando…",
+        loadError: "Não foi possível carregar os emojis",
+        retry: "Tentar novamente",
+        skinTones: {
+            default: "Padrão",
+            light: "Claro",
+            mediumLight: "Médio claro",
+            medium: "Médio",
+            mediumDark: "Médio escuro",
+            dark: "Escuro",
+        },
+        groups: {
+            smileysPeople: "Carinhas e pessoas",
+            animalsNature: "Animais e natureza",
+            foodDrink: "Comidas e bebidas",
+            travelPlaces: "Viagens e lugares",
+            activities: "Atividades",
+            objects: "Objetos",
+            symbols: "Símbolos",
+            flags: "Bandeiras",
+        },
+    },
 };
 
 export default chat;

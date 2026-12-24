@@ -1308,6 +1308,35 @@ const chat: DeepPartial<Translation["chat"]> = {
         onlyYou: "أنت وحدك ترى هذه البطاقة. {bot} لك.",
         close: "إغلاق",
     },
+    emojiPicker: {
+        title: "منتقي رموز المشاعر",
+        search: "ابحث عن رمز",
+        results: "النتائج",
+        noResults: "لا توجد رموز مطابقة",
+        frequentlyUsed: "المستخدمة كثيرًا",
+        skinTone: "درجة لون البشرة",
+        loading: "جارٍ التحميل…",
+        loadError: "تعذر تحميل رموز المشاعر",
+        retry: "حاول مرة أخرى",
+        skinTones: {
+            default: "افتراضي",
+            light: "فاتح",
+            mediumLight: "فاتح متوسط",
+            medium: "متوسط",
+            mediumDark: "داكن متوسط",
+            dark: "داكن",
+        },
+        groups: {
+            smileysPeople: "الوجوه والأشخاص",
+            animalsNature: "الحيوانات والطبيعة",
+            foodDrink: "الطعام والشراب",
+            travelPlaces: "السفر والأماكن",
+            activities: "الأنشطة",
+            objects: "الأشياء",
+            symbols: "الرموز",
+            flags: "الأعلام",
+        },
+    },
 };
 
 export default chat;

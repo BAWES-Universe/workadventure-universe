@@ -938,6 +938,35 @@ const chat: DeepPartial<Translation["chat"]> = {
         onlyYou: "이 카드는 나만 볼 수 있어요. {bot}은(는) 내 것이에요.",
         close: "닫기",
     },
+    emojiPicker: {
+        title: "이모지 선택기",
+        search: "이모지 검색",
+        results: "검색 결과",
+        noResults: "이모지를 찾을 수 없습니다",
+        frequentlyUsed: "자주 사용함",
+        skinTone: "피부색",
+        loading: "불러오는 중…",
+        loadError: "이모지를 불러올 수 없습니다",
+        retry: "다시 시도",
+        skinTones: {
+            default: "기본",
+            light: "밝은",
+            mediumLight: "약간 밝은",
+            medium: "중간",
+            mediumDark: "약간 어두운",
+            dark: "어두운",
+        },
+        groups: {
+            smileysPeople: "표정 및 사람",
+            animalsNature: "동물 및 자연",
+            foodDrink: "음식 및 음료",
+            travelPlaces: "여행 및 장소",
+            activities: "활동",
+            objects: "사물",
+            symbols: "기호",
+            flags: "깃발",
+        },
+    },
 };
 
 export default chat;

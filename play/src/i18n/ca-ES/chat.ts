@@ -474,6 +474,35 @@ const chat: DeepPartial<Translation["chat"]> = {
         onlyYou: "Només tu veus aquesta targeta. {bot} és teu.",
         close: "Tancar",
     },
+    emojiPicker: {
+        title: "Selector d'emojis",
+        search: "Cerca emojis",
+        results: "Resultats",
+        noResults: "No s'ha trobat cap emoji",
+        frequentlyUsed: "Utilitzats sovint",
+        skinTone: "To de pell",
+        loading: "S'està carregant…",
+        loadError: "No s'han pogut carregar els emojis",
+        retry: "Torna-ho a provar",
+        skinTones: {
+            default: "Per defecte",
+            light: "Clar",
+            mediumLight: "Mitjà clar",
+            medium: "Mitjà",
+            mediumDark: "Mitjà fosc",
+            dark: "Fosc",
+        },
+        groups: {
+            smileysPeople: "Cares i persones",
+            animalsNature: "Animals i natura",
+            foodDrink: "Menjar i beguda",
+            travelPlaces: "Viatges i llocs",
+            activities: "Activitats",
+            objects: "Objectes",
+            symbols: "Símbols",
+            flags: "Banderes",
+        },
+    },
 };
 
 export default chat;
