@@ -87,12 +87,16 @@ export class ModelTaskRunner implements BrickTaskModel {
                 // Asked once for a message that fits, so no end is cut off (decideCheck handles one that still does not)
                 if (!last && !askedShorter && read.result.kind !== 'cannot' && read.result.kind !== 'nothing_new' && typeof args.message === 'string' && args.message.trim().length > MESSAGE_MAX) {
                     askedShorter = true;
-                    return JSON.stringify({ error: `The message is longer than ${MESSAGE_MAX} characters, so its end would be lost. Call finish_check again with a shorter one that keeps every item.` });
+                    return JSON.stringify({ error: `The message is longer than ${MESSAGE_MAX} characters, so its end would be lost. Call finish_check again with a shorter one that keeps every item, and give every raised item a short name and detail.` });
                 }
                 if (read.result.kind === 'reached' && !apps?.waiting()) {
                     const cited = [...(read.result.records?.raised ?? []), ...(read.result.records?.held ?? [])];
                     const unrecorded = unrecordedOf(args);
-                    const stands = reads.against(cited, `${String(args.message ?? '')}\n${String(args.evidence ?? '')}`, unrecorded);
+                    // Listed under the very word the receipt gives ("refunded" for a refund): the model has seen it, and the person is asked
+                    const said = [...cited, ...unrecorded];
+                    const stands = reads
+                        .against(cited, `${String(args.message ?? '')}\n${String(args.evidence ?? '')}`, unrecorded)
+                        .filter((one) => one.state === null || !said.some((row) => row.ref === one.ref && row.state === one.state));
                     const fresh = stands.filter((one) => !disputes.has(one.ref));
                     for (const one of fresh) disputes.set(one.ref, one.listed);
                     if (!last && fresh.length) {

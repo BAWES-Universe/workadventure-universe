@@ -346,11 +346,25 @@ describe('a long message', () => {
         expect(result.more).toBe(true);
     });
 
-    it('ends a watch whose cut message told nothing, so the same words are not sent at every check', async () => {
+    it('keeps a watch on one more time when its cut message could record nothing, and no longer', async () => {
         const bare = [thing('shp_00001', 'seen'), thing('shp_00002', 'seen')];
-        const { outcome } = await ends(page, [tell(words(2000), bare), tell(words(2000), bare)]);
-        expect(said(outcome).records?.raised).toEqual([]);
-        expect(said(outcome)).not.toHaveProperty('more');
+        const finish = [tell(words(2000), bare), tell(words(2000), bare)];
+        const first = said((await ends(page, finish)).outcome);
+        expect(first.records?.raised).toEqual([]);
+        expect(first.more).toBe(true);
+        // The run before reads as partial: it was that cut message
+        const history = { lastRun: { at: '2026-12-07T08:00:00.000Z', outcome: 'partial' as const, complete: false }, lastMessage: null };
+        expect(said((await ends(page, finish, { history })).outcome)).not.toHaveProperty('more');
+    });
+
+    it.each([
+        ['the check says it did not read everything', page, false],
+        ['the App answer was paged', { ...page, has_more: true }, true],
+    ])('keeps a watch on when %s', async (_name, read, complete) => {
+        const result = said((await ends(read, [{ ...tell('One shipment arrived.', [fresh]), complete }])).outcome);
+        expect(result.message).toContain(INCOMPLETE);
+        expect(result.records?.raised).toEqual([thing('shp_00002', 'seen')]);
+        expect(result.more).toBe(true);
     });
 
     it('records the lines written under a cut message as told, so the next check gets further and then stops', async () => {
@@ -480,10 +494,49 @@ describe('a goal whose evidence is not plain', () => {
         ['a reversed record with no date', { id: 'inv_00042', status: 'Reversed' }, 'paid'],
         ['a failed record timed in seconds', { id: 'inv_00042', status: 'failed', created: 1766400000 }, 'paid'],
         ['a refunded record listed as paid', { id: 'inv_00042', status: 'refunded', date: '2026-12-22' }, 'paid'],
-        ['a refunded record listed as refunded', { id: 'inv_00042', status: 'refunded', date: '2026-12-22' }, 'refunded'],
     ])('stays open over %s', async (_name, record, state) => {
         const { outcome } = await ends({ receipts: [record] }, twice(reached([thing('inv_00042', state)])), goal);
         open(outcome);
+    });
+
+    // A refund may be the very outcome: the person is asked, and the check is never reported as one that could not be done
+    it.each(['refunded', 'partially_refunded', 'void', 'voided', 'declined', 'disputed', 'chargeback', 'overdue'])('asks about a thing listed as %s, as its receipt says', async (state) => {
+        const page = { receipts: [{ id: 'INV-2041', status: state, date: '2026-12-22' }] };
+        const finish = { result: 'reached', message: 'Refund issued.', evidence: 'INV-2041', raised: [thing('INV-2041', state)], complete: true };
+        const { outcome, answers } = await ends(page, [finish, finish], { ...goal, words: 'Refund issued for INV-2041' });
+        expect(answers).toEqual(['{"ok":true}']);
+        expect(outcome).toEqual(asked(CHANGED));
+    });
+
+    it.each([
+        ['open', 'paid'], ['uncollectible', 'paid'], ['pending', 'paid'], ['open', 'open'], ['pending', 'pending'],
+        ['partially_paid', 'partially_paid'], ['canceled', 'canceled'],
+    ])('stays open over an invoice the App gives as %s (listed as %s)', async (status, state) => {
+        const { outcome } = await ends({ invoices: [{ id: 'inv_00042', status }] }, twice(reached([thing('inv_00042', state)])), goal);
+        expect(outcome).toEqual(asked(CHANGED));
+    });
+
+    it.each(['paid', 'succeeded'])('stays open over a payment the App gives as %s and as given back', async (status) => {
+        const page = { payments: [{ id: 'pay_00042', status, refunded: true, date: '2026-12-22' }] };
+        const { outcome } = await ends(page, twice(reached([thing('pay_00042', 'paid')])), goal);
+        open(outcome);
+    });
+
+    it('stays open over a web page that says the payment was reversed', async () => {
+        const page = { title: 'Account', content: 'The payment for your order was reversed on 22 December.' };
+        const { outcome } = await ends(page, twice(reached([])), goal);
+        expect(outcome).toEqual(asked(REVERSED));
+    });
+
+    it('closes over an invoice the App gives as paid, however it writes the word', async () => {
+        const { outcome } = await ends({ invoices: [{ id: 'inv_00042', status: 'Paid' }] }, [reached([thing('inv_00042', 'paid')])], goal);
+        expect(outcome).toMatchObject({ kind: 'result', result: { kind: 'reached' } });
+    });
+
+    it('does not ask about a word that is not about money on a goal that is not', async () => {
+        const finish = { result: 'reached', message: 'The ticket is filed.', evidence: 'Ticket T-90012', raised: [thing('T-90012', 'open')], complete: true };
+        const { outcome } = await ends({ issues: [{ id: 'T-90012', status: 'open' }] }, [finish], { ...goal, words: 'File a ticket for the bug' });
+        expect(outcome).toMatchObject({ kind: 'result', result: { kind: 'reached' } });
     });
 
     it('asks when it points at nothing and a payment it read is not settled', async () => {
@@ -497,7 +550,8 @@ describe('a goal whose evidence is not plain', () => {
     });
 
     it('closes over a thing its person called off', async () => {
-        const { outcome } = await ends({ plans: [{ id: 'sub_00042', status: 'canceled' }] }, [reached([thing('sub_00042', 'canceled')], 'The plan record')], goal);
+        const finish = { ...reached([thing('sub_00042', 'canceled')], 'The plan record'), message: 'The plan is cancelled.' };
+        const { outcome } = await ends({ plans: [{ id: 'sub_00042', status: 'canceled' }] }, [finish], { ...goal, words: 'Cancel the plan' });
         expect(outcome).toMatchObject({ kind: 'result', result: { kind: 'reached' } });
     });
 

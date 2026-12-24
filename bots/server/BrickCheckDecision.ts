@@ -31,13 +31,16 @@ export function unrecordedOf(args: Record<string, unknown>): { ref: string; stat
     });
 }
 
+/** Words that make a goal one about money arriving or a bill, in English or Arabic. */
+const ABOUT_MONEY = /\b(?:paid|unpaid|pay|pays|paying|payments?|settled?|invoices?|bills?|money)\b|دفع|سداد|مدفوع|فاتور/i;
+
 /**
  * A goal closes on its own only over evidence that plainly shows it. A payment that was turned back, failed or is still owed may be what
  * the person wanted (a refund) or the very opposite ("Invoice paid"), and a reference found nowhere shows nothing: what to add to the
  * question the person is asked then, with the things it is about, or null when the goal may close. What a thing's receipts say counts
  * whatever state the model gave it, and a goal that points at nothing answers for every payment it read that is not settled.
  */
-function doubtAbout(result: TaskResult, verified: { original: RaisedRef; actual: RaisedRef }[], reads: CheckReads, args: Record<string, unknown>): { line: string; refs: string[] } | null {
+function doubtAbout(run: DueRun, result: TaskResult, verified: { original: RaisedRef; actual: RaisedRef }[], reads: CheckReads, args: Record<string, unknown>): { line: string; refs: string[] } | null {
     const cited = [...(('records' in result && result.records?.raised) || []), ...(('records' in result && result.records?.held) || [])];
     const unrecorded = unrecordedOf(args);
     const words = `${String(args.message ?? '')}\n${String(args.evidence ?? '')}`;
@@ -51,9 +54,14 @@ function doubtAbout(result: TaskResult, verified: { original: RaisedRef; actual:
         ...cited.map((one) => ({ ref: one.ref, state: verified.find((pair) => pair.original === one)?.actual.state ?? one.state })),
         ...unrecorded,
     ].filter(({ state }) => meaning(state) && meaning(state) !== 'paid');
-    const not = [...receipts, ...unasked, ...states];
+    // About money: any word an App gives the thing that does not say it was paid keeps the goal open, and so does a page that says it was not
+    const money = ABOUT_MONEY.test([run.words, run.outcome, run.condition, args.message, args.evidence].join('\n'));
+    const named = [...cited.map((one) => one.ref), ...unrecorded.map((one) => one.ref), ...written];
+    const page = money ? reads.pageTurnedBack() : null;
+    const unpaid = money ? [...reads.notPaid(named.length ? named : undefined), ...(page ? [{ ref: '', state: page }] : [])] : [];
+    const not = [...receipts, ...unasked, ...states, ...unpaid];
     if (not.length) return { line: changeLine({ source: '', ref: '', state: not[0].state ?? 'unclear' }), refs: not.map((one) => one.ref) };
-    const nowhere = [...cited.map((one) => one.ref), ...unrecorded.map((one) => one.ref), ...written].filter((ref) => !reads.mentions(ref));
+    const nowhere = named.filter((ref) => !reads.mentions(ref));
     return nowhere.length ? { line: UNMATCHED, refs: nowhere } : null;
 }
 
@@ -175,7 +183,7 @@ export function decideCheck(run: DueRun, result: TaskResult, reads: CheckReads, 
     if (result.kind === 'reached') {
         // Nothing read at all shows nothing
         if (!reads.readAnything) return { kind: 'cannot', reason: INCOMPLETE };
-        const doubt = doubtAbout(result, [...heldRefs, ...verified], reads, args);
+        const doubt = doubtAbout(run, result, [...heldRefs, ...verified], reads, args);
         // It stays open and they say: the same question a goal that is not sure asks
         if (doubt) {
             doubted = doubt.refs;
@@ -273,9 +281,12 @@ export function decideCheck(run: DueRun, result: TaskResult, reads: CheckReads, 
         records.raised = carried;
         records.complete = false;
     }
-    // A watch speaks once: when its news did not go out whole, Orbit keeps it on until the rest is said. Only after a message that told
-    // something, so each round gets further and the same words are never sent at every check
-    const more = run.kind === 'watch' && carried.length > 0 && (carried.length < raised.length || overflowed(args.raised));
+    // A watch speaks once: when its news did not go out whole, or not everything could be checked, Orbit keeps it on for the rest. What
+    // was told is on record, so it is not said again. A cut message that could record nothing keeps it on one time only (the run before
+    // then reads as partial), so the same words are never sent at every check
+    const left = carried.length > 0 && (partial || carried.length < raised.length || overflowed(args.raised));
+    const unrecordedCut = untold && carried.length === 0 && run.history?.lastRun?.outcome !== 'partial';
+    const more = run.kind === 'watch' && (left || unrecordedCut);
     return {
         kind: 'tell', progress: result.progress, needsYou: result.kind === 'tell' && result.needsYou, ...(more ? { more: true } : {}),
         message: message.slice(0, MESSAGE_MAX), ...facts, ...(carried.length ? { names: at.map((index) => names[index]) } : {}),

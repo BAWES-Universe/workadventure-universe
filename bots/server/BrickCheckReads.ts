@@ -11,6 +11,12 @@ const RECEIPT_STATES = new Set([
     'paid', 'settled', 'reversed', 'failed', 'payment_failed', 'unpaid', 'due', 'overdue', 'refunded', 'partially_refunded',
     'void', 'voided', 'declined', 'canceled', 'cancelled', 'disputed', 'chargeback', 'charged_back',
 ]);
+/** The only words that say money arrived. Any other word an App gives a thing does not show a payment. */
+const PAID_WORDS = new Set(['paid', 'settled', 'succeeded', 'success', 'successful', 'complete', 'completed']);
+/** A web page that says in words that a payment did not go through, or came back. */
+const MONEY = '(?:payment|invoice|charge|transfer|transaction)';
+const TURNED = '(?:reversed|refunded|declined|failed|charged back|disputed|overdue|unpaid|uncollectible)';
+const PAGE_TURNED_BACK = new RegExp(`\\b${MONEY}\\b[^.\\n"]{0,60}?\\b(${TURNED})\\b|\\b(${TURNED})\\b[^.\\n"]{0,30}?\\b${MONEY}\\b`, 'i');
 /** A called-off thing the person's Brick calls called off too holds nothing against what it says. */
 const CALLED_OFF = new Set(['canceled', 'cancelled']);
 export const calledOff = (state?: string | null): boolean => !!state && CALLED_OFF.has(state);
@@ -24,7 +30,14 @@ const timeOf = (date: unknown): number | null => {
     return Number.isFinite(at) ? at : null;
 };
 const differs = (a: string, b: string): boolean => (meaning(a) ?? a) !== (meaning(b) ?? b);
-type Read = { source?: string; ids: Set<string>; payments: Map<string, Payment>; lookup: string; complete: boolean; text: string };
+/** Every word an App gave a thing, payment or not: the latest ones, or all of them when time does not tell. */
+type Standing = { at: number | null; states: Set<string> };
+type Read = { source?: string; ids: Set<string>; payments: Map<string, Payment>; standing: Map<string, Standing>; lookup: string; complete: boolean; text: string };
+const stands = (held: Standing | undefined, next: Standing): Standing => {
+    if (!held) return next;
+    if (held.at !== null && next.at !== null && held.at !== next.at) return next.at > held.at ? next : held;
+    return { at: held.at === null || next.at === null ? null : held.at, states: new Set([...held.states, ...next.states]) };
+};
 
 /** The one of two receipts that counts: the later; of two at one time that disagree, neither. */
 const later = (held: Payment | undefined, next: Payment): Payment => {
@@ -50,7 +63,7 @@ const ID_FIELD = /^(?:id|ids|ref|uid|(?:invoice|payment|transaction|thread|messa
  * Inspect structured answers (including JSON inside App text blocks). Never infer a receipt from a sender,
  * subject or a nearby amount. A later timestamp and the same invoice/payment reference are both required.
  */
-function inspect(text: string, { ids, payments }: Read): 'ok' | 'partial' | 'failed' {
+function inspect(text: string, { ids, payments, standing }: Read): 'ok' | 'partial' | 'failed' {
     if (!text.trim() || text.trim() === 'null') return 'failed';
     let partial = /Only the first [\d,]+ of [\d,]+ characters fit|left out because the whole answer was too long/.test(text);
     const pending: unknown[] = [text];
@@ -80,9 +93,12 @@ function inspect(text: string, { ids, payments }: Read): 'ok' | 'partial' | 'fai
         const ref = row.invoiceId ?? row.invoice_id ?? row.paymentId ?? row.payment_id ?? row.id;
         const date = row.timestamp ?? row.paid_at ?? row.updated_at ?? row.created_at ?? row.date ?? row.at ?? row.created;
         const said = row.payment_status ?? row.status ?? row.state;
-        const state = typeof said === 'string' ? said.toLowerCase() : '';
-        if (typeof ref !== 'string' || !RECEIPT_STATES.has(state)) continue;
+        // "paid" or "succeeded" on a thing marked as given back says nothing about money that stayed
+        const state = row.refunded === true ? 'refunded' : row.disputed === true ? 'disputed' : typeof said === 'string' ? said.toLowerCase() : '';
+        if (typeof ref !== 'string' || !state) continue;
         const at = timeOf(date);
+        standing.set(ref, stands(standing.get(ref), { at, states: new Set([state]) }));
+        if (!RECEIPT_STATES.has(state)) continue;
         payments.set(ref, later(payments.get(ref), { at, state, dated: at !== null }));
     }
     return partial ? 'partial' : 'ok';
@@ -95,7 +111,7 @@ export class CheckReads {
 
     /** An error is never evidence, however confidently a model says it finished. */
     add(text: string, source?: string | null, args?: Record<string, unknown>): string {
-        const read: Read = { source: source ?? undefined, ids: new Set(), payments: new Map(), lookup: JSON.stringify(args ?? {}), complete: false, text };
+        const read: Read = { source: source ?? undefined, ids: new Set(), payments: new Map(), standing: new Map(), lookup: JSON.stringify(args ?? {}), complete: false, text };
         const status = inspect(text, read);
         // A cut or paged answer proves nothing about what it does not show: only a whole one can say there is no later receipt
         read.complete = status === 'ok';
@@ -181,6 +197,31 @@ export class CheckReads {
             }, undefined)!;
             return latest.tie || meaning(latest.state) !== 'paid' ? [{ ref, state: latest.tie ? null : latest.state }] : [];
         });
+    }
+
+    /**
+     * For a claim that money arrived: which of `refs` an App gives a word that does not say so ("open", "pending", "canceled"). With no
+     * `refs`, every numbered thing read.
+     */
+    notPaid(refs?: string[]): { ref: string; state: string }[] {
+        const wanted = refs ?? [...new Set(this.reads.flatMap((read) => [...read.standing.keys()]))].filter((ref) => /\d/.test(ref));
+        return [...new Set(wanted)].flatMap((ref) => {
+            const latest = this.reads.reduce<Standing | undefined>((found, read) => {
+                const one = read.standing.get(ref);
+                return one ? stands(found, one) : found;
+            }, undefined);
+            const state = [...(latest?.states ?? [])].find((word) => !PAID_WORDS.has(word));
+            return state ? [{ ref, state }] : [];
+        });
+    }
+
+    /** The word a web page read uses for a payment that did not go through or came back, or null. */
+    pageTurnedBack(): string | null {
+        for (const read of this.reads) {
+            const found = read.source === undefined ? PAGE_TURNED_BACK.exec(read.text) : null;
+            if (found) return (found[1] ?? found[2]).toLowerCase();
+        }
+        return null;
     }
 
     /** Whether anything read shows this id, in an id field or in its text (a web page has no id fields). */
