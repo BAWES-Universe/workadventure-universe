@@ -50,6 +50,7 @@ const row = (over: Record<string, unknown> = {}): Record<string, unknown> => ({
     result: null,
     doneAt: null,
     heldSince: null,
+    noUsage: false,
     asking: null,
     group: "scheduled",
     checks: [],
@@ -265,6 +266,9 @@ describe("goals and tasks on a Brick's page (#2002)", () => {
             expect(sayStatus(item({ kind: "goal", heldSince: "2026-11-14T00:00:00.000Z" }), ll())).toBe(
                 "Waiting until your usage for goals and tasks comes back"
             );
+            expect(sayStatus(item({ kind: "goal", heldSince: "2026-11-14T00:00:00.000Z", noUsage: true }), ll())).toBe(
+                "Waiting. Your account has no Universe AI usage right now"
+            );
         });
 
         it("says when a done one was done, and its result", () => {
@@ -390,6 +394,8 @@ describe("goals and tasks on a Brick's page (#2002)", () => {
             expect(await list.tap("i1", "run")).toBe("busy");
             refuse("no_room");
             expect(await list.tap("i1", "run")).toBe("no_room");
+            refuse("no_usage");
+            expect(await list.tap("i1", "run")).toBe("no_usage");
             refuse("runs_a_day");
             expect(await list.tap("i1", "run")).toBe("runs_a_day");
             refuse("off");
@@ -402,6 +408,9 @@ describe("goals and tasks on a Brick's page (#2002)", () => {
             expect(sayTapProblem("busy", ll())).toBe("It's running right now.");
             expect(sayTapProblem("no_room", ll())).toMatch(/^Your usage for goals and tasks is used up/);
             expect(sayTapProblem("runs_a_day", ll())).toBe("That's the most runs for today.");
+            expect(sayTapProblem("no_usage", ll())).toBe(
+                "Your account has no Universe AI usage right now. Use your own AI key to run this."
+            );
             expect(sayTapProblem("refused", ll())).toBe("Couldn't do that. Try again.");
             expect(sayTapProblem("started", ll())).toBeNull();
             expect(sayTapProblem("taken", ll())).toBeNull();

@@ -42,6 +42,7 @@ const row = (over: Record<string, unknown> = {}) => ({
     result: null,
     doneAt: null,
     heldSince: null,
+    noUsage: false,
     asking: null,
     ...over,
 });

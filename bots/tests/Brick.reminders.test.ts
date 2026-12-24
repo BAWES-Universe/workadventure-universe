@@ -617,7 +617,7 @@ describe('the bot server asks Orbit only for what it can run', () => {
         expect(sent.url).toContain('api/bricks/items/due');
         expect(sent.data).toEqual({ kinds: ['reminder'] });
         // Said in a header, which an Orbit from before ignores, and with longer to answer than other calls
-        expect(sent).toMatchObject({ headers: { 'X-Brick-Accepts': 'item_reminder' }, timeout: 30_000 });
+        expect(sent).toMatchObject({ headers: { 'X-Brick-Accepts': 'item_reminder, no_usage_notice' }, timeout: 30_000 });
         request.mockRestore();
         vi.unstubAllEnvs();
     });

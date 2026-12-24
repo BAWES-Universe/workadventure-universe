@@ -528,6 +528,15 @@ describe('what waits for usage is said once', () => {
         expect(text).toContain('You can still chat with me as usual');
     });
 
+    it('for a person with no usage at all, names no time it carries on and says what to do', () => {
+        const notice = heldNoticeOf({ ...heldNotice(), noUsage: true })!;
+        expect(notice.noUsage).toBe(true);
+        expect(heldText(notice)).toBe(
+            '"Watch the flight price to London" can\'t run: your account has no Universe AI usage right now. Nothing is lost. To run it, switch me to your own AI key.'.replace('Watch the flight price to London', heldNotice().words.trim())
+        );
+        expect(heldText(notice)).not.toMatch(/carries on|11:20/);
+    });
+
     it('does not keep it as told when it could not be said just now, so it is handed out again', async () => {
         const blip = setUp([], result({ kind: 'unsure' }), { held: [heldNotice()], say: async () => ({ ok: false, reason: 'unsure' }) });
         await blip.runner.tick();

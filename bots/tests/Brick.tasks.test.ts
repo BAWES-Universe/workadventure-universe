@@ -722,6 +722,7 @@ describe('seeing and changing what is kept', () => {
             ['busy', 'running right now'],
             ['no_room', 'usage for goals and tasks is used up'],
             ['runs_a_day', 'most runs for today'],
+            ['no_usage', 'no Universe AI usage'],
             ['needs_setup', 'not turned on yet'],
             ['needs_goal', 'goal that is paused'],
         ] as const) {

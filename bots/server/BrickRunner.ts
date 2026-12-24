@@ -107,6 +107,8 @@ export interface HeldNotice {
     resumesAt: string;
     timeZone: string | null;
     waitId: string;
+    /** The person has no Universe AI usage at all: there is no time it carries on, so none is said. */
+    noUsage?: true;
 }
 
 /** A run Orbit gave up on without a report (a one-off reminder that failed every try): its person is told once, then Orbit is told they were. */
@@ -232,6 +234,7 @@ export function heldNoticeOf(raw: unknown): HeldNotice | null {
         resumesAt: one.resumesAt,
         timeZone: typeof one.timeZone === 'string' && one.timeZone ? one.timeZone : null,
         waitId: one.waitId,
+        ...(one.noUsage === true ? { noUsage: true as const } : {}),
     };
 }
 
@@ -303,7 +306,10 @@ const FAILED_WORDS: Record<'no_chat' | 'not_allowed', string> = {
 };
 
 /** A goal or task that waits for usage, said once: the check waits, nothing is lost, and when it carries on. */
-export function heldText(notice: Pick<HeldNotice, 'words' | 'resumesAt' | 'timeZone'>): string {
+export function heldText(notice: Pick<HeldNotice, 'words' | 'resumesAt' | 'timeZone' | 'noUsage'>): string {
+    if (notice.noUsage) {
+        return `"${notice.words.trim()}" can't run: your account has no Universe AI usage right now. Nothing is lost. To run it, switch me to your own AI key.`;
+    }
     return `"${notice.words.trim()}" has to wait: goals and tasks have used their part of your usage for now. Nothing is lost, and it carries on at ${clockTime(notice.resumesAt, notice.timeZone ?? 'UTC')}. You can still chat with me as usual.`;
 }
 

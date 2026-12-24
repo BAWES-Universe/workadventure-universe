@@ -1819,7 +1819,7 @@ export class AdminApiService {
         // Up to fifty checks come back with what each was told before, so this call has longer than the others (polls never overlap).
         // The header says this server sends a picked reminder without a model: Orbit hands those out only to a server that says so. A header,
         // not a body field, because an Orbit from before refuses a body field it does not know.
-        const response = await this.brickCall<{ runs?: unknown; held?: unknown; failed?: unknown }>('post', 'api/bricks/items/due', { kinds }, undefined, BRICK_CLAIM_TIMEOUT_MS, { [BRICK_ACCEPTS_HEADER]: 'item_reminder' });
+        const response = await this.brickCall<{ runs?: unknown; held?: unknown; failed?: unknown }>('post', 'api/bricks/items/due', { kinds }, undefined, BRICK_CLAIM_TIMEOUT_MS, { [BRICK_ACCEPTS_HEADER]: 'item_reminder, no_usage_notice' });
         const runs = Array.isArray(response.data?.runs) ? response.data.runs : [];
         const held = Array.isArray(response.data?.held) ? response.data.held : [];
         // An Orbit from before has no `failed`: none
