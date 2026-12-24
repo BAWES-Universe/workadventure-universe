@@ -173,7 +173,16 @@ export class PersistentMemory extends ConversationMemory {
     }
 
     /** What the store holds is taken in: an entry this process holds already is kept if it is the later ask, and the store is known to hold what it answered. */
-    private mergeStored(kept: ForgetFileContents, gone: ReadonlyMap<string, number> = new Map()): void {
+    private mergeStored(kept: ForgetFileContents, gone: ReadonlyMap<string, number> = new Map()): boolean {
+        // An entry an earlier release kept under an email is taken in under the saved id, and its old field goes with the next write (#505)
+        let renamed = false;
+        const taken = <T extends { botId: string; userUuid: string; itemKey: string }>(stored: T) => {
+            const entry = { ...stored, userUuid: playerIdOf(stored.userUuid) };
+            const at = forgetKeyOf(stored);
+            const key = forgetKeyOf(entry);
+            if (key !== at) renamed = true;
+            return { entry, at, key };
+        };
         // 0 is "whenever it was said", the latest of all
         const rank = (since: number) => (since === 0 ? Infinity : since);
         // Let go here while the store was being read (Orbit took it): a read that is not newer than what was let go is older than that, and it
@@ -182,9 +191,9 @@ export class PersistentMemory extends ConversationMemory {
             const released = gone.get(`${kind}|${key}`);
             return released !== undefined && rank(released) >= rank(since);
         };
-        for (const entry of kept.pending) {
-            const key = forgetKeyOf(entry);
-            this.queueSynced.pending.set(key, { json: JSON.stringify(entry), since: entry.since });
+        for (const stored of kept.pending) {
+            const { entry, at, key } = taken(stored);
+            this.queueSynced.pending.set(at, { json: JSON.stringify(stored), since: stored.since });
             if (letGoHere('pending', key, entry.since)) continue;
             const mine = this.unreportedItemForgets.get(key);
             if (!mine) this.unreportedItemForgets.set(key, entry);
@@ -194,14 +203,18 @@ export class PersistentMemory extends ConversationMemory {
                 this.unreportedItemForgets.set(key, { ...later, first: Math.min(entry.first, mine.first) });
             }
         }
-        for (const entry of kept.ledger) {
-            const key = forgetKeyOf(entry);
-            this.queueSynced.ledger.set(key, { json: JSON.stringify(entry), since: entry.since });
+        for (const stored of kept.ledger) {
+            const { entry, at, key } = taken(stored);
+            this.queueSynced.ledger.set(at, { json: JSON.stringify(stored), since: stored.since });
             if (letGoHere('ledger', key, entry.since)) continue;
             const mine = this.forgottenLedger.get(key);
-            if (!mine || (mine.since !== 0 && (entry.since === 0 || mine.since < entry.since))) this.forgottenLedger.set(key, entry);
+            const later = !mine || (mine.since !== 0 && (entry.since === 0 || mine.since < entry.since)) ? entry : mine;
+            // Its kind is kept, whichever of the two knew it
+            const known = later.kind ?? mine?.kind ?? entry.kind;
+            if (later !== mine || known !== mine.kind) this.forgottenLedger.set(key, known ? { ...later, kind: known } : later);
         }
         this.capLedger();
+        return renamed;
     }
 
     /** A late read of the store may bring forgets that apply to what is already held: they are applied to it now. */
@@ -241,7 +254,7 @@ export class PersistentMemory extends ConversationMemory {
                 // those writes are out is noted too: the watch starts before the wait)
                 const { kept, gone } = await this.loadQueue(store, true);
                 if (store !== this.forgetQueue) return;
-                this.mergeStored(kept, gone);
+                if (this.mergeStored(kept, gone)) void this.persistUnreported();
                 // What another server forgot applies to what this one already holds (a restore does the same)
                 this.dropRecordedForgetsFromHeld();
                 // The half minute starts when the read is done; a read that failed is tried again at the next load
@@ -549,7 +562,8 @@ export class PersistentMemory extends ConversationMemory {
     async forgetThingsReported(botId: string, playerId: number, keys: ReadonlySet<string>, kinds: ReadonlyMap<string, string>): Promise<{ went: number; waiting: number; durable: boolean }> {
         const memory = this.getMemory(botId, playerId);
         if (!memory || keys.size === 0) return { went: 0, waiting: 0, durable: true };
-        const userUuid = this.personOf(`${botId}_${playerId}`, memory);
+        // Their saved id, so what waits for Orbit is never kept under an email
+        const userUuid = playerIdOf(this.personOf(`${botId}_${playerId}`, memory));
         const removed = dropItems(memory, keys);
         // The snapshots of this person are dropped from too, so joining again does not bring a thing back
         const snapshot = this.loadedMemoriesByUuid.get(savedKey(botId, userUuid));
@@ -606,7 +620,8 @@ export class PersistentMemory extends ConversationMemory {
 
     /** Notes this forget as owed to Orbit, and in the ledger. It is written to the shared store by `persistUnreported`. */
     private recordForget(entry: { botId: string; userUuid: string; itemKey: string; kind: string; since?: number; first?: number }): void {
-        const mapKey = `${entry.botId}|${entry.userUuid}|${entry.itemKey}`;
+        const userUuid = playerIdOf(entry.userUuid);
+        const mapKey = `${entry.botId}|${userUuid}|${entry.itemKey}`;
         const before = this.unreportedItemForgets.get(mapKey);
         const now = Date.now();
         // "since" is when the person last asked for it to go, and is what Orbit is told: a later ask must not be reported as
@@ -615,8 +630,8 @@ export class PersistentMemory extends ConversationMemory {
         const asked = entry.since ?? now;
         const since = asked === 0 || before?.since === 0 ? 0 : Math.max(asked, before?.since ?? 0);
         this.unreportedItemForgets.delete(mapKey);
-        this.unreportedItemForgets.set(mapKey, { ...entry, since, first: before?.first ?? entry.first ?? entry.since ?? now });
-        this.ledgerForget({ botId: entry.botId, userUuid: entry.userUuid, itemKey: entry.itemKey, kind: entry.kind, since });
+        this.unreportedItemForgets.set(mapKey, { ...entry, userUuid, since, first: before?.first ?? entry.first ?? entry.since ?? now });
+        this.ledgerForget({ botId: entry.botId, userUuid, itemKey: entry.itemKey, kind: entry.kind, since });
         // Nothing waiting for Orbit is ever let go for size: it can only be as many as the things people had remembered
     }
 

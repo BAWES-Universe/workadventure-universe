@@ -4,6 +4,7 @@ import { PersistentMemory } from '../memory/PersistentMemory';
 import { AdminApiService } from '../server/AdminApiService';
 import { playerIdOf } from '../utils/playerId';
 import { memoryItemKey } from '../memory/MemoryItems';
+import type { ForgetQueueChanges } from '../memory/ForgetQueue';
 
 const BOT = 'bot-1';
 const SARA = 7;
@@ -107,6 +108,62 @@ describe('a thing forgotten under both names, come back from Orbit', () => {
         one.personalInfo.preferences = ['lo-fi'];
         memory.dropRecordedForgets(BOT, one, EMAIL);
         expect(memory.unreportedItemForgets.size).toBe(owed);
+    });
+});
+
+/** What waits for Orbit, and the record of what was forgotten, is kept in the shared store under the saved id (#505). */
+describe('forgets kept in the shared store', () => {
+    const lofi = memoryItemKey('pref', null, 'lo-fi');
+    const ID = playerIdOf(EMAIL);
+    const entry = (userUuid: string, since: number, kind?: string) => ({ botId: BOT, userUuid, itemKey: lofi, since, ...(kind ? { kind } : {}) });
+    const store = (pending: object[], ledger: object[]) => {
+        const writes: ForgetQueueChanges[] = [];
+        return { writes, load: async () => ({ pending, ledger }) as never, write: async (changes: ForgetQueueChanges) => void writes.push(changes) };
+    };
+    const open = async (queue: ReturnType<typeof store>) => {
+        const memory: any = new PersistentMemory({ adminApiUrl: 'http://orbit.local', forgetQueue: queue });
+        await memory.forgetQueueReady;
+        await memory.queueWriting;
+        clearTimeout(memory.unreportedRetryTimer);
+        return memory;
+    };
+    afterEach(() => {
+        vi.restoreAllMocks();
+        vi.unstubAllEnvs();
+    });
+
+    it('moves what an earlier release kept under an email to the saved id, and takes the email out of the store', async () => {
+        const queue = store([{ ...entry(EMAIL, 300, 'pref'), first: 100 }], [entry(EMAIL, 300, 'pref'), entry(ID, 0)]);
+        const memory = await open(queue);
+        expect([...memory.unreportedItemForgets.values()]).toEqual([{ ...entry(ID, 300, 'pref'), first: 100 }]);
+        // "Whenever it was said" stands, and the kind the other one knew is kept
+        expect([...memory.forgottenLedger.values()]).toEqual([entry(ID, 0, 'pref')]);
+        const [written] = queue.writes;
+        const at = `${BOT}|${EMAIL}|${lofi}`;
+        expect(written.pending.del).toEqual([{ key: at, since: 300 }]);
+        expect(written.ledger.del).toEqual([{ key: at, since: 300 }]);
+        expect(JSON.stringify([written.pending.put, written.ledger.put])).not.toContain(EMAIL);
+        expect([written.pending.put.length, written.ledger.put.length]).toEqual([1, 1]);
+    });
+
+    it('keeps what Orbit has not taken under the saved id, for a person known here by their email', async () => {
+        vi.stubEnv('BOT_SERVICE_TOKEN', 'service-secret');
+        vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        const post = vi.spyOn(axios, 'post').mockRejectedValue(new Error('down'));
+        const queue = store([], []);
+        const memory = await open(queue);
+        memory.addMessage(BOT, SARA, 'I love lo-fi', 'person', 'dm', false);
+        memory.setUserUuid(BOT, SARA, EMAIL, true);
+        memory.getMemory(BOT, SARA).personalInfo.preferences = ['lo-fi'];
+        expect(await memory.forgetThingsReported(BOT, SARA, new Set([lofi]), new Map([[lofi, 'pref']]))).toMatchObject({ went: 1, waiting: 1 });
+        clearTimeout(memory.unreportedRetryTimer);
+        expect([...memory.unreportedItemForgets.keys()]).toEqual([`${BOT}|${ID}|${lofi}`]);
+        expect(JSON.stringify(queue.writes)).not.toContain(EMAIL);
+        expect(JSON.stringify(post.mock.calls.map((call) => call[1]))).not.toContain(EMAIL);
+        // Taken on the next try, it is let go of
+        post.mockResolvedValue({ data: {} });
+        await memory.reportUnreportedForgets();
+        expect(memory.unreportedItemForgets.size).toBe(0);
     });
 });
 
