@@ -1,6 +1,6 @@
 import * as dotenv from "dotenv";
 import * as Sentry from "@sentry/node";
-import { cleanSentryRequest } from "./sentryRequest";
+import { cleanSentryRequest, withoutConsoleLines } from "./sentryRequest";
 
 dotenv.config();
 
@@ -21,6 +21,7 @@ if (SENTRY_DSN) {
             tracesSampleRate: SENTRY_TRACES_SAMPLE_RATE,
             attachStacktrace: true,
             // A request goes to Sentry as its method, path and a few harmless headers; its body is never read
+            beforeBreadcrumb: withoutConsoleLines,
             beforeSend: cleanSentryRequest,
             beforeSendTransaction: cleanSentryRequest,
             integrations: [Sentry.httpIntegration({ maxIncomingRequestBodySize: "none" })],

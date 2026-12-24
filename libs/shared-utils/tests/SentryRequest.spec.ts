@@ -4,7 +4,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { cleanSentryRequest, withoutQueries } from "../src/SentryRequest";
+import { cleanSentryRequest, withoutConsoleLines, withoutQueries } from "../src/SentryRequest";
 
 const HEADERS = {
     authorization: "Bearer AUTHSECRET",
@@ -155,6 +155,15 @@ describe("addresses and long texts", () => {
     });
 });
 
+describe("withoutConsoleLines", () => {
+    it("drops console lines and keeps every other breadcrumb", () => {
+        const request = { category: "http", data: { method: "GET" } };
+        expect(withoutConsoleLines({ category: "console", message: "a token" })).toBeNull();
+        expect(withoutConsoleLines(request)).toBe(request);
+        expect(withoutConsoleLines({})).toEqual({});
+    });
+});
+
 describe("every Sentry setup in the repository", () => {
     const read = (file: string) => readFileSync(path.join(__dirname, "../../..", file), "utf8");
 
@@ -177,6 +186,18 @@ describe("every Sentry setup in the repository", () => {
         for (const hook of ["beforeSend", "beforeSendTransaction", "beforeSendSpan"]) {
             expect(source).toContain(`${hook}: cleanSentryRequest,`);
         }
+    });
+
+    // bots has its own rule, which also drops console lines (bots/utils/sentryBreadcrumbs.ts)
+    it.each([
+        "play/src/server.ts",
+        "back/src/server.ts",
+        "map-storage/src/index.ts",
+        "uploader/server.ts",
+        "discord-bot/src/instrument.ts",
+        "play/src/front/Components/App.svelte",
+    ])("%s keeps no console lines for its reports", (file) => {
+        expect(read(file)).toContain("beforeBreadcrumb: withoutConsoleLines,");
     });
 
     it("discord-bot's copy is the same file", () => {

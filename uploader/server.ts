@@ -1,5 +1,5 @@
 import * as Sentry from "@sentry/node";
-import { cleanSentryRequest } from "../libs/shared-utils/src/SentryRequest";
+import { cleanSentryRequest, withoutConsoleLines } from "../libs/shared-utils/src/SentryRequest";
 import App from "./src/App";
 import {
     SENTRY_DSN,
@@ -18,6 +18,7 @@ if (SENTRY_DSN) {
             tracesSampleRate: SENTRY_TRACES_SAMPLE_RATE,
             attachStacktrace: true,
             // A request goes to Sentry as its method, path and a few harmless headers; its body is never read
+            beforeBreadcrumb: withoutConsoleLines,
             beforeSend: cleanSentryRequest,
             beforeSendTransaction: cleanSentryRequest,
             integrations: [Sentry.httpIntegration({ maxIncomingRequestBodySize: "none" })],

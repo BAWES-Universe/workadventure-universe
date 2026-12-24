@@ -4,7 +4,7 @@ import * as Sentry from "@sentry/node";
 import * as grpc from "@grpc/grpc-js";
 import { RoomApiService } from "@workadventure/messages/src/ts-proto-generated/room-api";
 import { setErrorHandler } from "@workadventure/shared-utils";
-import { cleanSentryRequest } from "@workadventure/shared-utils/src/SentryRequest";
+import { cleanSentryRequest, withoutConsoleLines } from "@workadventure/shared-utils/src/SentryRequest";
 import app from "./pusher/app";
 import {
     PUSHER_HTTP_PORT,
@@ -34,6 +34,7 @@ if (SENTRY_DSN != undefined) {
             tracesSampleRate: SENTRY_TRACES_SAMPLE_RATE,
             attachStacktrace: true,
             // A request goes to Sentry as its method, path and a few harmless headers; its body is never read
+            beforeBreadcrumb: withoutConsoleLines,
             beforeSend: cleanSentryRequest,
             beforeSendTransaction: cleanSentryRequest,
             integrations: [Sentry.httpIntegration({ maxIncomingRequestBodySize: "none" })],

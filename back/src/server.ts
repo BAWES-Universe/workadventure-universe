@@ -1,6 +1,6 @@
 // lib/server.ts
 import * as Sentry from "@sentry/node";
-import { cleanSentryRequest } from "@workadventure/shared-utils/src/SentryRequest";
+import { cleanSentryRequest, withoutConsoleLines } from "@workadventure/shared-utils/src/SentryRequest";
 import App from "./App";
 import {
     ENABLE_TELEMETRY,
@@ -25,6 +25,7 @@ if (SENTRY_DSN != undefined) {
             tracesSampleRate: SENTRY_TRACES_SAMPLE_RATE,
             attachStacktrace: true,
             // A request goes to Sentry as its method, path and a few harmless headers; its body is never read
+            beforeBreadcrumb: withoutConsoleLines,
             beforeSend: cleanSentryRequest,
             beforeSendTransaction: cleanSentryRequest,
             integrations: [Sentry.httpIntegration({ maxIncomingRequestBodySize: "none" })],

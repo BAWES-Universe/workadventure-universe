@@ -2,7 +2,7 @@
     /* eslint no-undef: 0 */
     import { onDestroy, onMount } from "svelte";
     import * as Sentry from "@sentry/svelte";
-    import { cleanSentryRequest } from "@workadventure/shared-utils/src/SentryRequest";
+    import { cleanSentryRequest, withoutConsoleLines } from "@workadventure/shared-utils/src/SentryRequest";
     import WebFontLoaderPlugin from "phaser3-rex-plugins/plugins/webfontloader-plugin.js";
     import AwaitLoaderPlugin from "phaser3-rex-plugins/plugins/awaitloader-plugin.js";
     import OutlinePipelinePlugin from "phaser3-rex-plugins/plugins/outlinepipeline-plugin.js";
@@ -123,6 +123,7 @@
                     tracesSampleRate: 0.2,
                     attachStacktrace: true,
                     // The page's address and the addresses it calls go without their query and fragment
+                    beforeBreadcrumb: withoutConsoleLines,
                     beforeSend: cleanSentryRequest,
                     beforeSendTransaction: cleanSentryRequest,
                     beforeSendSpan: cleanSentryRequest,
