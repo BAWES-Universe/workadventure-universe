@@ -302,7 +302,12 @@ describe("the screen", () => {
         viewer.connects = false;
         try {
             await showScreen(inHand);
-            expect((find("brickScreenBrowserAddress") as HTMLInputElement).disabled).toBe(true);
+            const box = find("brickScreenBrowserAddress") as HTMLInputElement;
+            // Read-only, not turned off: a box that is turned off loses focus, and with it what was typed
+            expect([box.readOnly, box.disabled]).toEqual([true, false]);
+            (box.form as HTMLFormElement).dispatchEvent(new Event("submit", { cancelable: true }));
+            await settle();
+            expect(viewer.key).not.toHaveBeenCalled();
             expect((find("brickScreenBrowserBack") as HTMLButtonElement).disabled).toBe(true);
             expect((find("brickScreenBrowserReload") as HTMLButtonElement).disabled).toBe(true);
         } finally {

@@ -170,6 +170,8 @@
         addressBox?.select();
     }
     function goToAddress() {
+        // Not connected yet, or the connection dropped: what was typed stays for when it is back
+        if (!screenLive) return;
         const strokes = keysForAddress(address);
         addressBox?.blur();
         if (strokes.length > 0) browse(strokes);
@@ -468,7 +470,7 @@
                     autocomplete="off"
                     spellcheck="false"
                     maxlength={ADDRESS_MAX}
-                    disabled={!screenLive}
+                    readonly={!screenLive}
                     aria-label={$LL.chat.brick.browser.address()}
                     placeholder={$LL.chat.brick.browser.addressPlaceholder()}
                     data-testid="brickScreenBrowserAddress"
@@ -867,7 +869,7 @@
         gap: 8px;
     }
     .bs-nav .bs-key:disabled,
-    .bs-address input:disabled {
+    .bs-address input:read-only {
         opacity: 0.5;
         cursor: default;
     }
