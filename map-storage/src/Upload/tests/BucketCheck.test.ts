@@ -185,6 +185,34 @@ describe("the startup bucket check", () => {
         await expect(files.writeStringAsFileIfAbsent("new.wam", "{}")).resolves.toBe(true);
     });
 
+    it("goes on saving an open map after a recheck finds the bucket fixed", async () => {
+        const files = await bucket("none");
+        let broken = true;
+        s3.middlewareStack.add(
+            (next) => (args) => {
+                const input = args.input as { IfMatch?: string; IfNoneMatch?: string };
+                if (broken && (input.IfMatch || input.IfNoneMatch)) {
+                    return Promise.reject(
+                        new S3ServiceException({
+                            name: "NotImplemented",
+                            $fault: "server",
+                            $metadata: { httpStatusCode: 501 },
+                        })
+                    );
+                }
+                return next(args);
+            },
+            { step: "initialize" }
+        );
+        await files.checkBucket();
+        objects.set("map.wam", '"current"');
+        const version: FileVersion = {};
+        await files.readFileAsString("map.wam", version);
+        broken = false;
+        await files.assertCanCreate();
+        await files.writeStringAsFile("map.wam", "{}", version);
+    });
+
     it("checks the bucket before a create that arrives first", async () => {
         const files = await bucket("none");
         await expect(files.writeStringAsFileIfAbsent("new.wam", "{}")).resolves.toBe(true);

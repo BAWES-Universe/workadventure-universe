@@ -136,7 +136,8 @@ export class S3FileSystem implements FileSystemInterface {
             }
 
             this.missingIsForbidden = forbiddenIfMissing;
-            this.ifMatch = ifMatch;
+            // Never back on while running: maps already open were read without an ETag and could not be saved again.
+            this.ifMatch &&= ifMatch;
             this.ifNoneMatch = ifNoneMatch;
             this.createsOnce = ifNoneMatch && !problems.includes("ignores If-None-Match");
             clearTimeout(this.nextCheck);

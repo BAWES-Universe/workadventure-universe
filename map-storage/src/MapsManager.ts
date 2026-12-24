@@ -46,6 +46,15 @@ function fingerprint(content: string): string {
     return createHash("sha256").update(content).digest("hex");
 }
 
+function isJson(content: string): boolean {
+    try {
+        JSON.parse(content);
+        return true;
+    } catch {
+        return false;
+    }
+}
+
 /** The store refused a conditional write: the file is no longer the one we read. */
 function isWriteConflict(error: unknown): boolean {
     const status = (error as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode;
@@ -75,7 +84,8 @@ class MapsManager {
     // Recovery checks: the latest one per map, and the one among them that has not started yet.
     private readonly confirmations = new Map<string, Promise<void>>();
     private readonly waitingConfirmations = new Map<string, Promise<void>>();
-    private readonly distrusted = new WeakSet<GameMap>();
+    // Keys of files a lost write may still land on. Kept until restart, whether or not the map is in memory.
+    private readonly distrusted = new Set<string>();
     private readonly pendingPatches = new WeakMap<
         GameMap,
         { editor: string; published: string; onConfirmed?: () => void }
@@ -178,12 +188,11 @@ class MapsManager {
     }
 
     /**
-     * A write whose reply was lost can land after it was read back as missing. Every later save of this copy reads
-     * the file first, so a late write is merged in rather than overwritten, on a store without ETags too.
+     * A write whose reply was lost can land after it was read back as missing. Every later save of this map reads the
+     * file first, so a late write is merged in rather than overwritten, on a store without ETags too.
      */
-    public distrustResident(key: string): void {
-        const map = this.getGameMap(key);
-        if (map) this.distrusted.add(map);
+    public distrustFile(key: string): void {
+        this.distrusted.add(key);
     }
 
     // The PATCH reply and immediate readback both failed. Resolve the uncertain write under
@@ -388,10 +397,8 @@ class MapsManager {
             if (onlyIfChanged && fingerprint(JSON.stringify(gameMap.getWam())) === previous.loaded) return;
             WAMFileFormat.parse(gameMap.getWam());
             // A failed S3 response can mean the write succeeded. Verify before adopting a new ETag.
-            if (
-                this.distrusted.has(gameMap) ||
-                ("etag" in previous.version && (previous.pending || !previous.version.etag))
-            ) {
+            const conditional = "etag" in previous.version;
+            if (this.distrusted.has(mapKey) || (conditional && (previous.pending || !previous.version.etag))) {
                 const version: FileVersion = {};
                 let stored: string;
                 try {
@@ -404,7 +411,9 @@ class MapsManager {
                     throw new Error("Map replaced during save: " + mapKey, { cause: error });
                 }
                 const current = fingerprint(stored);
-                if (current !== previous.file && current !== previous.pending) {
+                // A disk can leave a file half written, which only writing it again repairs.
+                const broken = !conditional && !isJson(stored);
+                if (!broken && current !== previous.file && current !== previous.pending) {
                     await this.adoptReplacement(mapKey, gameMap, stored, version);
                     if (this.getGameMap(mapKey) === gameMap) throw new Error("Map replaced during save: " + mapKey);
                     continue;

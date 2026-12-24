@@ -65,8 +65,8 @@ describe("a map switch whose write reply is lost, on a store without ETags", () 
         vi.useRealTimers();
     });
 
-    async function switchMap(replyLost: () => void) {
-        // An edit waiting for the next autosave.
+    // An edit waiting for the next autosave.
+    async function placeChair() {
         const map = await mapsManager.getOrLoadGameMap(key);
         await mapsManager.executeCommand(key, "localhost", {
             commandId: "place-chair",
@@ -77,6 +77,10 @@ describe("a map switch whose write reply is lost, on a store without ETags", () 
                 return Promise.resolve();
             },
         });
+    }
+
+    async function switchMap(replyLost: () => void) {
+        await placeChair();
         vi.mocked(fileSystem.writeStringAsFile).mockImplementationOnce((...[, content]) => {
             stored = content;
             replyLost();
@@ -100,6 +104,32 @@ describe("a map switch whose write reply is lost, on a store without ETags", () 
         await vi.advanceTimersByTimeAsync(60_000);
         expect(JSON.parse(stored)).toMatchObject(written());
         expect((await mapsManager.getOrLoadGameMap(key)).getWam()).toMatchObject(written());
+    });
+
+    it("protects a map that was not in memory when the reply was lost", async () => {
+        let late = "";
+        vi.mocked(fileSystem.writeStringAsFile).mockImplementationOnce((...[, content]) => {
+            late = content;
+            return Promise.reject(new Error("reply lost"));
+        });
+        const response = await fetch(url, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json-patch+json" },
+            body: JSON.stringify([{ op: "replace", path: "/mapUrl", value: "new.tmj" }]),
+        });
+        expect(response.status).toBe(500);
+        await placeChair();
+        stored = late;
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(JSON.parse(stored)).toMatchObject(written());
+    });
+
+    it("still repairs a half written file after a lost reply", async () => {
+        expect((await switchMap(() => (stored = initial))).status).toBe(500);
+        // The next save stops half way, as on a full disk.
+        stored = initial.slice(0, 10);
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(JSON.parse(stored)).toMatchObject({ mapUrl: "old.tmj", entities: { chair: { x: 1 } } });
     });
 
     const written = () => ({ mapUrl: "new.tmj", entities: { chair: { x: 1 } } });
