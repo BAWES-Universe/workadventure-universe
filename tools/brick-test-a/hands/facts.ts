@@ -32,7 +32,7 @@ export function describe(m: Measured): string {
 }
 
 const HEDGE = /not (?:entirely |fully |completely )?(?:sure|certain)|unsure|uncertain|could (?:also )?be|can(?:'t|not) (?:tell|say)|might be|may be|maybe|unclear|possibly/i;
-const TEMPO = [/(\d{2,3}(?:\.\d+)?)(?:\s*(?:→|->|–|—|-|\/|to|then|and|or)\s*(\d{2,3}(?:\.\d+)?))?\s*bpm\b/gi, /\bbpm["'\s:=>]{1,4}(\d{2,3}(?:\.\d+)?)(?![\d*/])/gi];
+const TEMPO = [/(?<![:.\d])(\d{2,3}(?:\.\d+)?)(?:\s*(?:→|->|–|—|-|\/|to|then|and|or)\s*(\d{2,3}(?:\.\d+)?))?\s*bpm\b/gi, /\bbpm["'\s:=>]{1,4}(\d{2,3}(?:\.\d+)?)(?![\d*/])/gi];
 const KEY = /\b(?:key|scale|tonality|in)\b[^\w]{0,6}(?:of |is |looks like )?([A-G])\s?(#|♯|b|♭|-sharp|-flat| sharp| flat)?\s?(major|minor)\b/g;
 const PART = /\b(?:drops?|sections?|verse|chorus|intro|outro|break(?:down|beat)?|build|bridge|rhythm|tempo|beat|switch(?:es)?|changes?|part)\b/i;
 const NOTE: Record<string, string> = { "C#": "Db", "D#": "Eb", "F#": "Gb", "G#": "Ab", "A#": "Bb" };

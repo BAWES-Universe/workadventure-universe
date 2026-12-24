@@ -231,7 +231,7 @@ async function main() {
 
     // 13. What may be said about a song
     const song = [measured as any];
-    for (const [text, fine] of [["It holds 96 BPM.", true], ["96–144 BPM", false], ["bpm: 96, x", true], ["bpm: 128", false], ["About 144 BPM, though it could also be 72 BPM.", true], ["The breakdown starts at 1:15.", false], ["The rhythm changes at 2:20.", true], ["It is 2:48 long.", true], ["We meet at 1:15.", true], ["in D minor", false], ["a minor fix in the code", true]] as [string, boolean][])
+    for (const [text, fine] of [["It holds 96 BPM.", true], ["0:00-2:20 - 96 BPM", true], ["1:10 / 72 BPM", false], ["96–144 BPM", false], ["bpm: 96, x", true], ["bpm: 128", false], ["About 144 BPM, though it could also be 72 BPM.", true], ["The breakdown starts at 1:15.", false], ["The rhythm changes at 2:20.", true], ["It is 2:48 long.", true], ["We meet at 1:15.", true], ["in D minor", false], ["a minor fix in the code", true]] as [string, boolean][])
         assert.equal(unsupported(text, song).length === 0, fine, text);
 
     console.log("steering checks passed");
