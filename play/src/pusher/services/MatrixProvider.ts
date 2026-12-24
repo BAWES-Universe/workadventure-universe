@@ -95,6 +95,30 @@ class MatrixProvider {
         return instance;
     }
 
+    /** One call to the chat server's API, as its admin or with the token given. Only a fault throws. */
+    async call(
+        method: "get" | "post" | "put" | "delete",
+        path: string,
+        body?: unknown,
+        token?: string
+    ): Promise<{ status: number; data: unknown }> {
+        const request = { method, url: path, data: body, timeout: 60_000 };
+        const response = token
+            ? await axios
+                  .request({
+                      ...request,
+                      baseURL: MATRIX_API_URI,
+                      headers: { Authorization: `Bearer ${token}` },
+                      validateStatus: () => true,
+                  })
+                  .catch((error: unknown) => {
+                      throw keepSecretsOutOfLogs(error);
+                  })
+            : // A refused admin token still throws, so that it signs in again
+              await (await this.getAxios()).request({ ...request, validateStatus: (status) => status !== 401 });
+        return { status: response.status, data: response.data };
+    }
+
     getMatrixIdFromEmail(email: string): string {
         return "@" + this.getBareMatrixIdFromEmail(email) + ":" + MATRIX_DOMAIN;
     }

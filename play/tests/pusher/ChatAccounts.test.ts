@@ -1,0 +1,156 @@
+import { describe, expect, it } from "vitest";
+import { ChatAccountJobs, ChatAccounts, NotTheirChatAccount } from "../../src/pusher/services/ChatAccounts";
+import type { ChatServerCall } from "../../src/pusher/services/ChatAccounts";
+
+/** A small stand-in for the chat server. The steps were also run against a real Synapse 1.140.0. */
+function chatServer(users: Record<string, Record<string, unknown>>) {
+    const calls: { method: string; path: string; body?: unknown; token?: string }[] = [];
+    const rooms: Record<string, { members: string[]; events: Record<string, unknown>[]; openToAll?: boolean }> = {};
+    const joined = new Map<string, Set<string>>();
+    const call: ChatServerCall = (method, path, body, token) => {
+        calls.push({ method, path, body, token });
+        const url = decodeURIComponent(path.split("?")[0]);
+        const ok = (data: unknown) => Promise.resolve({ status: 200, data });
+        const no = (status: number) => Promise.resolve({ status, data: {} });
+        let match: RegExpMatchArray | null;
+        if ((match = url.match(/threepid\/email\/users\/(.+)$/))) {
+            const found = Object.entries(users).find(([, user]) =>
+                (user.threepids as { address: string }[] | undefined)?.some((t) => t.address === match![1])
+            );
+            return found ? ok({ user_id: found[0] }) : no(404);
+        }
+        if ((match = url.match(/admin\/v2\/users\/(.+)$/))) {
+            const user = users[match[1]];
+            if (!user) return no(404);
+            if (method === "put") Object.assign(user, body);
+            return ok(user);
+        }
+        if (url.endsWith("/redact")) return ok({ redact_id: "r1" });
+        if (url.includes("redact_status")) return ok({ status: "complete", failed_redactions: {} });
+        if (url.endsWith("/login")) return ok({ access_token: `token of ${url.split("/").at(-2)}` });
+        if (url.endsWith("account/whoami")) return ok({ user_id: "@admin:chat" });
+        if (url.endsWith("joined_rooms")) return ok({ joined_rooms: [...(joined.get(token ?? "admin") ?? [])] });
+        if (url === "_synapse/admin/v1/rooms") {
+            return ok({
+                rooms: Object.entries(rooms).map(([id, room]) => ({
+                    room_id: id,
+                    joined_local_members: room.members.length,
+                })),
+            });
+        }
+        if ((match = url.match(/admin\/v1\/rooms\/([^/]+)\/members$/))) return ok({ members: rooms[match[1]].members });
+        if ((match = url.match(/admin\/v1\/rooms\/([^/]+)\/messages$/))) return ok({ chunk: rooms[match[1]].events });
+        if ((match = url.match(/v3\/join\/(.+)$/))) {
+            const room = rooms[match[1]];
+            const invited = calls.some((c) => c.path.includes("/invite"));
+            return room.openToAll || invited ? ok({}) : no(403);
+        }
+        if (url.endsWith("/media")) return ok({ deleted_media: [], media: [] });
+        if (url.includes("/profile/")) return ok({});
+        return ok({});
+    };
+    const chat = new ChatAccounts(call, "chat", { pollMs: 1, now: () => 1_000_000 });
+    const did = (part: string) => calls.filter((c) => decodeURIComponent(c.path).includes(part));
+    return { chat, calls, did, rooms, joined };
+}
+
+const me = () => ({
+    creation_ts: 100,
+    deactivated: false,
+    external_ids: [{ auth_provider: "oidc", external_id: "sam@corp.com" }],
+    threepids: [{ medium: "email", address: "sam@corp.com" }],
+});
+const person = { subject: "sam@corp.com", email: "sam@corp.com", chatId: "@sam:chat" };
+
+describe("the chat side of deleting an account", () => {
+    it("touches nothing of an account it cannot show is theirs", async () => {
+        const { chat, calls } = chatServer({ "@sam:chat": { ...me(), external_ids: [], threepids: [] } });
+        await expect(chat.remove(person, true)).rejects.toBeInstanceOf(NotTheirChatAccount);
+        expect(calls.every((c) => c.method === "get")).toBe(true);
+    });
+
+    it("leaves alone an account made after they asked", async () => {
+        const { chat, calls } = chatServer({ "@sam1:chat": me() });
+        await chat.remove({ ...person, chatId: null, createdBefore: 50_000 }, true);
+        expect(calls.every((c) => c.method === "get")).toBe(true);
+    });
+
+    it("locks and unlocks", async () => {
+        const { chat, did } = chatServer({ "@sam:chat": me() });
+        await chat.lock(person, true);
+        await chat.lock(person, false);
+        expect(did("admin/v2/users/@sam:chat").flatMap((c) => (c.method === "put" ? [c.body] : []))).toEqual([
+            { locked: true },
+            { locked: false },
+        ]);
+    });
+
+    it("erases, closes and cuts the sign-in link", async () => {
+        const { chat, did, calls, rooms } = chatServer({ "@sam:chat": me() });
+        rooms["!a:chat"] = { members: ["@kim:chat"], events: [] };
+        await chat.remove(person, true);
+        expect(did("/redact")[0]?.path).toContain("_synapse/admin/v1/user/");
+        expect(did("deactivate")[0]?.body).toEqual({ erase: true });
+        expect(did("admin/v2/users/@sam:chat").at(-1)?.body).toEqual({ external_ids: [] });
+        const order = calls.map((c) => decodeURIComponent(c.path));
+        expect(order.findIndex((p) => p.includes("/redact"))).toBeLessThan(
+            order.findIndex((p) => p.includes("deactivate"))
+        );
+    });
+
+    it("keeps messages when asked to", async () => {
+        const { chat, did } = chatServer({ "@sam:chat": me() });
+        await chat.remove(person, false);
+        expect(did("admin/v1/user/@sam:chat/redact")).toEqual([]);
+        expect(did("deactivate")[0]?.body).toEqual({ erase: false });
+    });
+
+    it("goes back into a room they left to take their name off it, invited by somebody still there", async () => {
+        const { chat, did, rooms } = chatServer({ "@sam:chat": me() });
+        rooms["!left:chat"] = {
+            members: ["@kim:chat"],
+            events: [
+                { event_id: "$join", type: "m.room.member", content: { membership: "join", displayname: "Sam" } },
+                { event_id: "$leave", type: "m.room.member", content: { membership: "leave" } },
+            ],
+        };
+        await chat.remove(person, false);
+        expect(did("/invite").map((c) => [c.token, c.body])).toEqual([
+            ["token of @kim:chat", { user_id: "@sam:chat" }],
+        ]);
+        expect(did("rooms/!left:chat/redact/").map((c) => [c.path.includes("join"), c.token])).toEqual([
+            [true, "token of @sam:chat"],
+        ]);
+        expect(did("rooms/!left:chat/leave")).toHaveLength(1);
+        // The other person's token is given up straight away
+        expect(did("logout").map((c) => c.token)).toContain("token of @kim:chat");
+    });
+});
+
+describe("a long job", () => {
+    it("is working until it finishes, then says so once", async () => {
+        const jobs = new ChatAccountJobs();
+        let finish = () => {};
+        const work = () =>
+            new Promise<void>((resolve) => {
+                finish = resolve;
+            });
+        expect(jobs.ask("a", work)).toBe("working");
+        expect(jobs.ask("a", work)).toBe("working");
+        finish();
+        await new Promise((resolve) => {
+            setTimeout(resolve, 0);
+        });
+        expect(jobs.ask("a", work)).toBe("done");
+    });
+
+    it("hands on a failure, and can be asked again", async () => {
+        const jobs = new ChatAccountJobs();
+        jobs.ask("a", () => Promise.reject(new Error("down")));
+        await new Promise((resolve) => {
+            setTimeout(resolve, 0);
+        });
+        expect(() => jobs.ask("a", () => Promise.resolve())).toThrow("down");
+        expect(jobs.ask("a", () => Promise.resolve())).toBe("working");
+    });
+});

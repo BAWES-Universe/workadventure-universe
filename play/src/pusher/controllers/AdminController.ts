@@ -8,6 +8,9 @@ import { socketManager } from "../services/SocketManager";
 import { adminToken } from "../middlewares/AdminToken";
 import { validatePostQuery } from "../services/QueryValidator";
 import { toRoomDetails } from "../services/RoomDetails";
+import { ChatAccountJobs, ChatAccounts, NotTheirChatAccount } from "../services/ChatAccounts";
+import { matrixProvider } from "../services/MatrixProvider";
+import { MATRIX_API_URI, MATRIX_DOMAIN } from "../enums/EnvironmentVariable";
 import { BaseHttpController } from "./BaseHttpController";
 
 const debug = Debug("pusher:requests");
@@ -22,6 +25,8 @@ function roomPath(roomId: string): string {
 }
 
 export class AdminController extends BaseHttpController {
+    private readonly chatAccountJobs = new ChatAccountJobs();
+
     constructor(app: Application, private readonly GRPC_MAX_MESSAGE_SIZE: number) {
         super(app);
     }
@@ -35,6 +40,7 @@ export class AdminController extends BaseHttpController {
         this.dispatchGlobalEvent();
         this.dispatchExternalModuleEvent();
         this.banKickUser();
+        this.chatAccount();
     }
 
     /**
@@ -399,6 +405,74 @@ export class AdminController extends BaseHttpController {
             debug(`AdminController => [${req.method}] ${req.originalUrl} — IP: ${req.ip} — Time: ${Date.now()}`);
             res.setHeader("Cache-Control", "no-store");
             res.json(toRoomDetails(await this.describeOpenRooms()));
+        });
+    }
+
+    /**
+     * @openapi
+     * /chat-account:
+     *   post:
+     *     description: The chat side of deleting an account. "lock" and "unlock" answer "done". "keep" and "erase" take a
+     *       while and answer "working" until asked again after they finish.
+     *     tags:
+     *      - Admin endpoint
+     *     parameters:
+     *      - name: "authorization"
+     *        in: "header"
+     *        required: true
+     *        type: "string"
+     *        description: The token to be allowed to access this API (in ADMIN_API_TOKEN environment variable)
+     *     responses:
+     *       200:
+     *         description: '{ "state": "done" } or { "state": "working" }'
+     *       409:
+     *         description: The recorded chat account could not be checked as theirs, so nothing was touched
+     */
+    chatAccount(): void {
+        this.app.post("/chat-account", [adminToken], async (req: Request, res: Response) => {
+            const body = validatePostQuery(
+                req,
+                res,
+                z.object({
+                    action: z.enum(["lock", "unlock", "keep", "erase"]),
+                    subject: z.string().min(1),
+                    email: z.string().nullish(),
+                    chatId: z.string().nullish(),
+                    createdBefore: z.number().optional(),
+                })
+            );
+            if (body === undefined) {
+                return;
+            }
+            res.setHeader("Cache-Control", "no-store");
+            // No chat server, no chat account
+            if (!MATRIX_API_URI) {
+                res.json({ state: "done" });
+                return;
+            }
+            const { action, ...person } = body;
+            try {
+                if (!MATRIX_DOMAIN) {
+                    throw new Error("MATRIX_DOMAIN is not set");
+                }
+                const accounts = new ChatAccounts(
+                    (method, path, data, token) => matrixProvider.call(method, path, data, token),
+                    MATRIX_DOMAIN
+                );
+                if (action === "lock" || action === "unlock") {
+                    await accounts.lock(person, action === "lock");
+                    res.json({ state: "done" });
+                    return;
+                }
+                const state = this.chatAccountJobs.ask(JSON.stringify([action, person.subject]), () =>
+                    accounts.remove(person, action === "erase")
+                );
+                res.json({ state });
+            } catch (error) {
+                const message = error instanceof Error ? error.message : "Unknown failure";
+                console.error(`A chat account could not be ${action}ed:`, message);
+                res.status(error instanceof NotTheirChatAccount ? 409 : 502).json({ error: message });
+            }
         });
     }
 
