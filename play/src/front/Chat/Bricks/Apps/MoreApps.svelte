@@ -20,9 +20,12 @@
     export let botName: string;
     /** Told after a bot started using an app, so the bot's own list of apps reads again */
     export let onLet: () => void;
+    /** Apps already offered under "Your connected Apps", where the person also chooses who may use each */
+    export let hidden: string[] = [];
 
     $: text = $LL.chat.brick.apps;
     let apps: AvailableApp[] = [];
+    $: shown = apps.filter((app) => app.kind !== "lent" || !hidden.includes(app.connectionId));
     let busyId: string | undefined;
 
     async function load() {
@@ -58,10 +61,10 @@
     });
 </script>
 
-{#if apps.length > 0}
+{#if shown.length > 0}
     <div class="ma" data-testid="moreApps">
         <div class="ma-sec">{text.moreApps()}</div>
-        {#each apps as app (app.connectionId)}
+        {#each shown as app (app.connectionId)}
             <AppRow
                 title={app.name}
                 icon={appIcon(app.name)}

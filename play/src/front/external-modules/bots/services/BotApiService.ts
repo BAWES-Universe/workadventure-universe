@@ -1,4 +1,5 @@
 import { savedNearbyPage, type SavedNearbyItem } from "../../../Chat/Components/Room/Details/NearbySaved";
+import type { ShareChange } from "../../../Chat/Bricks/Apps/MapShare";
 import type { BotAiOptions, BotData, BrickChange } from "../types";
 import {
     readPermissions,
@@ -1799,6 +1800,21 @@ export class BotApiService {
             method: "POST",
             body: JSON.stringify({ botId }),
         });
+    }
+
+    /** A map Brick's shared Apps, who may use each, and the person's own connected Apps it does not have yet. */
+    async getSharedApps(botId: string): Promise<unknown> {
+        return await this.appsCall(`/api/bots/${encodeURIComponent(botId)}/shared-apps`);
+    }
+
+    /** Let a map Brick use one of the person's connected Apps, or change who may use it. Answers the grant's id. */
+    async setSharedApp(botId: string, connectionId: string, change: ShareChange): Promise<string> {
+        const answer = (await this.appsCall(
+            `/api/bots/${encodeURIComponent(botId)}/shared-apps/${encodeURIComponent(connectionId)}`,
+            { method: "PUT", body: JSON.stringify(change) }
+        )) as { serverId?: unknown } | undefined;
+        if (typeof answer?.serverId !== "string") throw new Error("The App was not shared");
+        return answer.serverId;
     }
 
     /** "Remove": the Brick stops using the app at once, also in a chat that is already open. */

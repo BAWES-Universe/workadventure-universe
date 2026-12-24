@@ -174,11 +174,10 @@ describe("Add your own app (#2001, mock Part 13)", () => {
         sheet = new MapApps({ target, props: { botId: "map", onClose, onDone } });
         await settle();
         expect(game.getAppDirectory).toHaveBeenCalledOnce();
-        await click("map-app-row");
         expect(words(byId("map-app-directory"))).toContain("Demo App");
-        await click("map-app-custom");
-        expect((byId("addAppName") as HTMLInputElement).value).toBe("Demo App");
-        expect((byId("addAppLink") as HTMLInputElement).value).toBe("");
+        // A tap opens the App's own page, to sign in: the Brick is given nothing
+        await click("map-app-row");
+        expect(byId("map-app-page")).not.toBeNull();
         expect(game.createBotMcpServer).not.toHaveBeenCalled();
         expect(game.addMyApp).not.toHaveBeenCalled();
         expect(onDone).not.toHaveBeenCalled();

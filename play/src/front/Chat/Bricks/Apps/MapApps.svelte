@@ -4,10 +4,20 @@
     import PageButton from "../../../external-modules/bots/components/page/PageButton.svelte";
     import { botApiService } from "../../../external-modules/bots/services/BotApiService";
     import AddAppSheet from "./AddAppSheet.svelte";
+    import AppDirectoryPage from "./AppDirectoryPage.svelte";
     import AppListRow from "./AppListRow.svelte";
     import AppSheet from "./AppSheet.svelte";
+    import { listedTwinOf, parseCatalog, type Connectable } from "./Connectable";
+    import type { DirectoryApp } from "./Directory";
     import { createDirectoryFeed } from "./DirectoryFeed";
+    import { parseMapShares, type MapShares, type MyShareable } from "./MapShare";
+    import MapShareSheet from "./MapShareSheet.svelte";
+    import MapYourApps from "./MapYourApps.svelte";
 
+    /**
+     * Adding an App to a map Brick (approved 24 Dec 2026): the person's own connected Apps, each with Add, then every other App,
+     * each to sign in to first. Nothing is given to the Brick until the person chooses who may use it.
+     */
     export let botId: string;
     export let onClose: () => void;
     export let onDone: (serverId: string) => void;
@@ -16,33 +26,98 @@
     $: directory = $LL.chat.brick.apps.directory;
     $: form = $LL.chat.brick.apps.mapForm;
     const feed = createDirectoryFeed((query) => botApiService.getAppDirectory(query));
-    let selected = "";
     let adding = false;
-    onMount(() => feed.retry());
+    let shares: MapShares | undefined;
+    let query = "";
+    /** The App whose own page is open, to sign in to it */
+    let opened: DirectoryApp | undefined;
+    /** The App being given to the Brick */
+    let sharing: MyShareable | undefined;
+    let catalogue: Connectable[] | undefined;
+    let catalogueSettled = false;
+
+    $: has = new Set([...(shares?.shares ?? []), ...(shares?.mine ?? [])].map((app) => app.connectionId));
+    $: yours = (shares?.mine ?? []).filter((app) => app.name.toLowerCase().includes(query.trim().toLowerCase()));
+    // An App the person has connected is listed above, or is on the Brick already
+    $: others = $feed.apps.filter((app) => !app.connectionId || !has.has(app.connectionId));
+
+    async function loadShares() {
+        try {
+            shares = parseMapShares(await botApiService.getSharedApps(botId));
+        } catch (error) {
+            console.warn("Could not read the Brick's shared Apps", error);
+        }
+    }
+
+    async function loadCatalogue() {
+        try {
+            catalogue = parseCatalog(await botApiService.getAppCatalog()) ?? catalogue;
+        } catch (error) {
+            console.warn("Could not read the Apps to connect", error);
+        } finally {
+            catalogueSettled = true;
+        }
+    }
+
+    async function connected(connectionId: string) {
+        const name = opened?.name ?? "";
+        opened = undefined;
+        await loadShares();
+        sharing = shares?.mine.find((app) => app.connectionId === connectionId) ?? { connectionId, name };
+        feed.retry();
+    }
+
+    onMount(() => {
+        feed.retry();
+        loadShares().catch((error) => console.error(error));
+        loadCatalogue().catch((error) => console.error(error));
+    });
     onDestroy(() => feed.destroy());
 </script>
 
 {#if adding}
-    <AddAppSheet mapBotId={botId} mapAppName={selected} {onDone} {onClose} />
+    <AddAppSheet mapBotId={botId} {onDone} {onClose} />
+{:else if sharing && shares}
+    <MapShareSheet
+        {botId}
+        botName={shares.botName}
+        connectionId={sharing.connectionId}
+        appName={sharing.name}
+        roles={shares.roles}
+        onClose={() => (sharing = undefined)}
+        onSaved={onDone}
+    />
+{:else if opened}
+    <AppSheet title={opened.name} hideTitle fill testId="map-app-page" onClose={() => (opened = undefined)}>
+        {#key opened.key}
+            <AppDirectoryPage
+                appKey={opened.key}
+                row={opened}
+                connectAs={listedTwinOf(catalogue, opened.key)}
+                connectReady={catalogueSettled}
+                listRead={catalogue !== undefined}
+                onReadListAgain={loadCatalogue}
+                onBack={() => (opened = undefined)}
+                onConnected={(appId) => void connected(appId)}
+                onConnectedQuietly={() => void loadShares()}
+            />
+        {/key}
+    </AppSheet>
 {:else}
-    <AppSheet
-        title={words.title()}
-        sub={words.private()}
-        {onClose}
-        closeLabel={form.close()}
-        testId="map-app-directory"
-        stickyButtons
-    >
+    <AppSheet title={words.title()} {onClose} closeLabel={form.close()} testId="map-app-directory" stickyButtons>
         <input
             type="search"
             aria-label={directory.search()}
             placeholder={directory.search()}
             data-testid="map-app-search"
+            value={query}
             on:input={(event) => {
-                selected = "";
-                feed.setQuery(event.currentTarget.value);
+                query = event.currentTarget.value;
+                feed.setQuery(query);
             }}
         />
+        <MapYourApps apps={yours} onAdd={(app) => (sharing = app)} />
+        <span class="sec">{words.moreApps()}</span>
         {#if $feed.loading}
             <p role="status">{directory.loadingList()}</p>
         {:else if $feed.failed}
@@ -50,18 +125,15 @@
             <PageButton on:click={() => feed.retry()}>{form.tryAgain()}</PageButton>
         {:else}
             <div>
-                {#each $feed.apps as app (app.key)}
-                    <!-- A directory connectionId belongs to the viewer. Never grant it to this bot. -->
+                {#each others as app (app.key)}
                     <AppListRow
                         name={app.name}
                         logo={app.logo}
                         hint={app.blurb}
+                        badge={{ label: words.signIn(), tone: "plain" }}
                         testId="map-app-row"
-                        onTap={() => (selected = app.name)}
+                        onTap={() => (opened = app)}
                     />
-                    {#if selected === app.name}
-                        <p role="status">{words.listed({ name: selected })}</p>
-                    {/if}
                 {:else}
                     <p>{directory.noAppCalled({ query: $feed.q })}</p>
                 {/each}
@@ -91,6 +163,11 @@
     }
     input:focus-visible {
         outline: 2px solid #a78bfa;
+    }
+    .sec {
+        font-size: 13px;
+        font-weight: 600;
+        color: rgba(244, 242, 250, 0.64);
     }
     p {
         margin: 0;

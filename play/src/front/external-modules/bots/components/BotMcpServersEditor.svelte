@@ -2,6 +2,9 @@
     import { onMount } from "svelte";
     import { get } from "svelte/store";
     import MapApps from "../../../Chat/Bricks/Apps/MapApps.svelte";
+    import { parseMapShares, whoLine, type MapShares, type SharedApp } from "../../../Chat/Bricks/Apps/MapShare";
+    import MapShareSheet from "../../../Chat/Bricks/Apps/MapShareSheet.svelte";
+    import MapYourApps from "../../../Chat/Bricks/Apps/MapYourApps.svelte";
     import ManageMapApp from "../../../Chat/Bricks/Apps/ManageMapApp.svelte";
     import { botApiService, type McpServer, type McpServerTestResult } from "../services/BotApiService";
     import LL, { locale } from "../../../../i18n/i18n-svelte";
@@ -23,6 +26,8 @@
     export let onRemoved: (() => void) | undefined = undefined;
     /** The bot's name, for the lines that say what a lost sign-in means for it (#1819) */
     export let botName = "This Brick";
+    /** Told the connected Apps the person can still add, so "More apps it can use here" does not offer them a second time */
+    export let onYourApps: ((connectionIds: string[]) => void) | undefined = undefined;
 
     // ─── State ─────────────────────────────────────────────────────────────────────
 
@@ -31,6 +36,12 @@
     let loadError: string | null = null;
 
     let browsing = false;
+    /** Who may use each App people shared with this map Brick; none while it could not be read, or for a Brick with no map */
+    let sharesRead: { botId: string; read: MapShares | undefined } | undefined;
+    // Never another Brick's: what was read for the Brick on screen, or nothing
+    $: shares = sharesRead?.botId === botId ? sharesRead.read : undefined;
+    /** The App the sheet "who can use it" is open for */
+    let sharing: { connectionId: string; name: string; share?: SharedApp } | undefined;
     let editing: McpServer | undefined;
     $: words = $LL.chat.brick.apps.mapBot;
     $: form = $LL.chat.brick.apps.mapForm;
@@ -59,6 +70,7 @@
         lastBotId = botId;
         browsing = false;
         editing = undefined;
+        sharing = undefined;
         void loadServers();
     }
 
@@ -75,6 +87,20 @@
 
     // ─── API calls ──────────────────────────────────────────────────────────────────
 
+    async function loadShares() {
+        const asked = botId;
+        let read: MapShares | undefined;
+        try {
+            read = parseMapShares(await botApiService.getSharedApps(asked));
+        } catch (error) {
+            // A Brick with no map, or a person who cannot manage it, is answered 404: the list is shown without it
+            console.warn("[BotMcpServersEditor] Could not read the shared Apps:", error);
+        }
+        if (asked !== botId) return;
+        sharesRead = { botId: asked, read };
+        onYourApps?.(read?.mine.map((app) => app.connectionId) ?? []);
+    }
+
     async function loadServers() {
         if (!botApiService.isInitialized()) {
             loadError = words.checkFailed();
@@ -86,6 +112,7 @@
         loadError = null;
         // Claim the Tools store now, not when the answer lands: a slow answer for a bot left behind must not take it back
         beginBot(botId);
+        void loadShares();
 
         try {
             const asked = botId;
@@ -110,6 +137,7 @@
             servers = servers.filter((s) => s.id !== serverId);
             setServers(botId, servers);
             onServers?.(servers);
+            void loadShares();
             // Clean up error state (reassign to trigger Svelte reactivity)
             testError = Object.fromEntries(Object.entries(testError).filter(([id]) => id !== serverId));
             removingServerId = null;
@@ -240,6 +268,14 @@
         }
     }
 
+    function shareOf(server: McpServer, from: MapShares | undefined): SharedApp | undefined {
+        return from?.shares.find((share) => share.serverId === server.id);
+    }
+
+    function accountLine(share: SharedApp): string {
+        return share.mine ? words.yourAccount() : words.theirAccount({ name: share.ownerName ?? "?" });
+    }
+
     function statusLine(server: McpServer, head = false): string {
         const live = liveLine(server, head);
         if (live) return live;
@@ -272,6 +308,8 @@
         </div>
     {:else if onlyServerId}
         {#each servers.filter((one) => one.id === onlyServerId) as server (server.id)}
+            {@const share = shareOf(server, shares)}
+            {@const theirs = !!share && !share.mine}
             <div class="mcp-body mcp-single" data-testid="bot-tools-server-head">
                 <div class="mcp-state">
                     <i class="mcp-dot-inline {getStatusDot(server)}" />
@@ -280,13 +318,29 @@
                         class:mcp-live={!!liveLine(server, true)}>{statusLine(server, true)}</span
                     >
                 </div>
-                <div class="mcp-url" title={server.serverUrl}>{server.serverUrl}</div>
+                {#if server.serverUrl}<div class="mcp-url" title={server.serverUrl}>{server.serverUrl}</div>{/if}
+                {#if share && shares}
+                    <div class="mcp-share" data-testid="bot-tools-share">
+                        <span class="mcp-tx">
+                            <span class="mcp-t">{words.whoCanUse({ who: whoLine(share, shares.roles, words) })}</span>
+                            <span class="mcp-m">{accountLine(share)}</span>
+                        </span>
+                        {#if share.mine}
+                            <PageButton
+                                testId="bot-tools-share-change"
+                                on:click={() =>
+                                    (sharing = { connectionId: share.connectionId, name: server.name, share })}
+                                >{words.changeWho()}</PageButton
+                            >
+                        {/if}
+                    </div>
+                {/if}
                 {#if server.signInLostAt}
                     <!-- The bot server found the sign-in refused while answering -->
                     <p class="mcp-why">
                         {$LL.mapEditor.edit.bots.page.tools.untilReconnected({ bot: botName, server: server.name })}
                     </p>
-                    {#if server.authType === "oauth"}
+                    {#if server.authType === "oauth" && !theirs}
                         <PageButton
                             go
                             tall
@@ -348,7 +402,7 @@
                     </div>
                 {/if}
                 <div class="mcp-actions">
-                    {#if server.authType !== "oauth" || server.oauthConnected}
+                    {#if !theirs && (server.authType !== "oauth" || server.oauthConnected)}
                         <button
                             type="button"
                             class="mcp-chip"
@@ -359,7 +413,7 @@
                             {testingServerId === server.id ? words.testing() : words.test()}
                         </button>
                     {/if}
-                    {#if server.authType === "oauth" && !server.oauthConnected && !server.signInLostAt}
+                    {#if !theirs && server.authType === "oauth" && !server.oauthConnected && !server.signInLostAt}
                         <button
                             type="button"
                             class="mcp-chip mcp-good"
@@ -412,13 +466,16 @@
     {:else}
         <!-- The list's own heading carries Add, so it sits where the list starts rather than after it -->
         <div class="mcp-head">
-            <span class="mcp-label">{words.title()} · {servers.length}</span>
+            <span class="mcp-label"
+                >{shares ? words.appsOn({ name: shares.botName }) : `${words.title()} · ${servers.length}`}</span
+            >
             <PageButton testId="bot-add-tool" on:click={() => (browsing = true)}
                 ><IconPlus font-size="16" />{words.add()}</PageButton
             >
         </div>
         <!-- One row per server: tapping it opens the server's own page, where its tools sit under four headings -->
         {#each servers as server (server.id)}
+            {@const share = shareOf(server, shares)}
             {@const unchecked = server.notCheckedYet === true}
             {@const waiting = unchecked
                 ? 0
@@ -434,12 +491,18 @@
                     <i class="mcp-dot {getStatusDot(server)}" />
                 </span>
                 <span class="mcp-tx">
-                    <span class="mcp-t">{server.name}</span>
+                    <span class="mcp-t"
+                        >{server.name}{#if share && shares}<span class="mcp-who">
+                                &nbsp;· {whoLine(share, shares.roles, words)}</span
+                            >{/if}</span
+                    >
                     <span
                         class="mcp-m"
                         class:mcp-bad={getStatusDot(server) === "failed" && !liveLine(server, false)}
                         class:mcp-live={!!liveLine(server, false)}
-                        >{statusLine(server)}{#if unchecked}<span class="mcp-warn">
+                        >{share && getStatusDot(server) !== "failed"
+                            ? accountLine(share)
+                            : statusLine(server)}{#if unchecked}<span class="mcp-warn">
                                 · {$LL.mapEditor.edit.bots.page.tools.notChecked()}</span
                             >{:else if waiting > 0}<span class="mcp-warn">
                                 · {$LL.mapEditor.edit.bots.page.tools.toCheck({ count: waiting })}</span
@@ -450,10 +513,27 @@
             </button>
         {/each}
     {/if}
+    {#if !onlyServerId && !isLoading && !loadError}
+        <MapYourApps apps={shares?.mine ?? []} onAdd={(app) => (sharing = app)} />
+    {/if}
 </div>
 
 {#key botId}
-    {#if browsing}
+    {#if sharing && shares}
+        <MapShareSheet
+            {botId}
+            botName={shares.botName}
+            connectionId={sharing.connectionId}
+            appName={sharing.name}
+            share={sharing.share}
+            roles={shares.roles}
+            onClose={() => (sharing = undefined)}
+            onSaved={() => {
+                sharing = undefined;
+                void loadServers();
+            }}
+        />
+    {:else if browsing}
         <MapApps
             {botId}
             onDone={added}
@@ -661,6 +741,14 @@
     .mcp-t {
         font-size: 14px;
         font-weight: 600;
+    }
+    .mcp-who {
+        color: #c4b5fd;
+    }
+    .mcp-share {
+        display: flex;
+        align-items: center;
+        gap: 10px;
     }
     .mcp-m {
         font-size: 12.5px;
