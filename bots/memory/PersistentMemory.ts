@@ -323,8 +323,12 @@ export class PersistentMemory extends ConversationMemory {
                 .map((item) => item.id)
         );
         dropItems(memory, keys, at);
-        const retold = returned.filter((entry) => back.has(entry.itemKey) && entry.kind && !this.unreportedItemForgets.has(`${entry.botId}|${entry.userUuid}|${entry.itemKey}`));
-        for (const entry of retold) {
+        // What is owed already is not told twice, whichever id it is owed under
+        const owed = new Set<string>();
+        for (const entry of this.unreportedItemForgets.values()) if (entry.botId === botId && this.personIdOfEntry(entry) === person) owed.add(entry.itemKey);
+        for (const entry of returned) {
+            if (!back.has(entry.itemKey) || !entry.kind || owed.has(entry.itemKey)) continue;
+            owed.add(entry.itemKey);
             console.warn(`[PersistentMemory] A thing forgotten by a person came back from Orbit for bot ${botId}; dropped again and Orbit told again`);
             void this.keepToReport({ botId: entry.botId, userUuid: entry.userUuid, itemKey: entry.itemKey, kind: entry.kind!, since: entry.since });
         }
@@ -400,14 +404,18 @@ export class PersistentMemory extends ConversationMemory {
         return true;
     }
 
-    /** Keeps this forget in the ledger (a later ask for the same thing moves it later, never earlier). */
+    /**
+     * Keeps this forget in the ledger (a later ask for the same thing moves it later, never earlier), under the person's saved
+     * id: the game may name them by their email and Orbit by the saved id, and that is one forget, not two.
+     */
     private ledgerForget(item: ForgottenItem): void {
-        const mapKey = `${item.botId}|${item.userUuid}|${item.itemKey}`;
+        const userUuid = playerIdOf(item.userUuid);
+        const mapKey = `${item.botId}|${userUuid}|${item.itemKey}`;
         const before = this.forgottenLedger.get(mapKey);
         const since = item.since <= 0 || before?.since === 0 ? 0 : Math.max(item.since, before?.since ?? 0);
         const kind = item.kind ?? before?.kind;
         this.forgottenLedger.delete(mapKey);
-        this.forgottenLedger.set(mapKey, { botId: item.botId, userUuid: item.userUuid, itemKey: item.itemKey, ...(kind ? { kind } : {}), since });
+        this.forgottenLedger.set(mapKey, { botId: item.botId, userUuid, itemKey: item.itemKey, ...(kind ? { kind } : {}), since });
         this.capLedger();
     }
 

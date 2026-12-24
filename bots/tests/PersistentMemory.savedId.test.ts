@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { PersistentMemory } from '../memory/PersistentMemory';
 import { AdminApiService } from '../server/AdminApiService';
 import { playerIdOf } from '../utils/playerId';
+import { memoryItemKey } from '../memory/MemoryItems';
 
 const BOT = 'bot-1';
 const SARA = 7;
@@ -36,6 +37,25 @@ describe('a saved memory of a person known here by their email', () => {
         memory.forget(BOT, { everyone: false, userUuids: [playerIdOf(EMAIL)] });
         expect(memory.getMemory(BOT, SARA)?.conversationHistory ?? []).toEqual([]);
         expect(memory.getMemoryByUserUuid(BOT, EMAIL)).toBeNull();
+    });
+});
+
+/** The game names such a person by their email and Orbit by the saved id: the ledger keeps one forget of one thing (#505). */
+describe('a thing forgotten by a person known here by their email', () => {
+    it('takes one place in the ledger, whichever id it came under, and no email', async () => {
+        const post = vi.spyOn(axios, 'post').mockResolvedValue({ data: {} });
+        vi.stubEnv('BOT_SERVICE_TOKEN', 'service-secret');
+        const memory: any = new PersistentMemory({ adminApiUrl: 'http://orbit.local' });
+        memory.addMessage(BOT, SARA, 'I love lo-fi', 'person', 'dm', false);
+        memory.setUserUuid(BOT, SARA, EMAIL, true);
+        memory.getMemory(BOT, SARA).personalInfo.preferences = ['lo-fi'];
+        const lofi = memoryItemKey('pref', null, 'lo-fi');
+        expect(await memory.forgetThings(BOT, SARA, new Set([lofi]), new Map([[lofi, 'pref']]))).toBe(1);
+        memory.forgetItems(BOT, [{ id: 'f1', userUuid: playerIdOf(EMAIL), itemKey: lofi, at: Date.now() }]);
+        expect([...memory.forgottenLedger.values()].map((entry: any) => [entry.userUuid, entry.itemKey])).toEqual([[playerIdOf(EMAIL), lofi]]);
+        expect(post).toHaveBeenCalled();
+        vi.restoreAllMocks();
+        vi.unstubAllEnvs();
     });
 });
 
