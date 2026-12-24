@@ -827,9 +827,7 @@ export class IoSocketController {
                                     .record(z.string(), z.unknown())
                                     .safeParse(JSON.parse(message.message.updateSpaceMetadataMessage.metadata));
                                 if (!isMetadata.success) {
-                                    Sentry.captureException(
-                                        `Invalid metadata received. ${message.message.updateSpaceMetadataMessage.metadata}`
-                                    );
+                                    Sentry.captureException("Invalid metadata received.");
                                     console.error(
                                         "Invalid metadata received.",
                                         message.message.updateSpaceMetadataMessage.metadata

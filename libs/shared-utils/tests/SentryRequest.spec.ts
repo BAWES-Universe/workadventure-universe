@@ -4,7 +4,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { cleanSentryRequest, withoutConsoleLines, withoutQueries } from "../src/SentryRequest";
+import { cleanSentryRequest, withoutConsoleLines, withoutPeople, withoutQueries } from "../src/SentryRequest";
 
 const HEADERS = {
     authorization: "Bearer AUTHSECRET",
@@ -152,6 +152,45 @@ describe("addresses and long texts", () => {
             request: { headers: { "user-agent": "/".repeat(100_000), accept: "a".repeat(501) } },
         });
         expect(event.request.headers).toEqual({ "user-agent": "/".repeat(500), accept: "a".repeat(500) });
+    });
+});
+
+describe("who a person is", () => {
+    it.each([
+        ["PUT /api/members/sara%40example.test/chatId", "PUT /api/members/[email]/chatId"],
+        ["/api/members/sara.al+x@example.test", "/api/members/[email]"],
+        [
+            "/_matrix/client/v3/user/%40sara_example.test%3Achat.test/account_data",
+            "/_matrix/client/v3/user/[chat id]/account_data",
+        ],
+        ["/profile/@sara_example.test:chat.test:8448/x", "/profile/[chat id]/x"],
+        ["no such person: Sara@Example.Test.", "no such person: [email]."],
+        [
+            "node_modules/@sentry/node and @scope/pkg@1.2.3 at /_/global/maps/@/uni/world",
+            "node_modules/@sentry/node and @scope/pkg@1.2.3 at /_/global/maps/@/uni/world",
+        ],
+    ])("%s", (text, expected) => {
+        expect(withoutPeople(text)).toBe(expected);
+    });
+
+    it("is masked in addresses too: the request, the trace's name, a span and a breadcrumb", () => {
+        const address = "https://o.test/api/members/sara%40example.test/chatId";
+        const event = cleanSentryRequest({
+            request: { method: "PUT", url: address },
+            transaction: "PUT /api/members/sara@example.test/chatId",
+            sdkProcessingMetadata: { dynamicSamplingContext: { transaction: "PUT /api/members/sara@example.test" } },
+            spans: [{ description: "GET /profile/@sara_example.test:chat.test", data: { "http.url": address } }],
+            breadcrumbs: [{ category: "fetch", data: { url: address } }],
+        });
+        expect(JSON.stringify(event)).not.toMatch(/sara/i);
+        expect(event.request.url).toBe("https://o.test/api/members/[email]/chatId");
+    });
+
+    it.each(["a", "a@", "@a:", "@a.", "a.", "a@a.", "@a:a.", ".%40"])("reads a long run of %s quickly", (part) => {
+        const text = part.repeat(Math.ceil(100_000 / part.length));
+        const started = performance.now();
+        withoutPeople(text);
+        expect(performance.now() - started).toBeLessThan(250);
     });
 });
 
