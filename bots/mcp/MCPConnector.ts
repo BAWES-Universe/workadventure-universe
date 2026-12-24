@@ -71,6 +71,8 @@ export interface McpServerConfig {
     noAnswerAt?: string | null;
     /** The jobs its owner lets other people ask this Brick for, with the inputs people may fill in and what may come back (#2006). Only an App on a person's connection has any. */
     shared?: { jobs: SharedJob[] };
+    /** A person's App on a map Brick with the people who may use it chosen: an Ask on it goes to the App's owner, not the person talking. */
+    sharedByOwner?: boolean;
 }
 
 /** A ready-made App whose person also has their own copy of it on this Brick (Orbit says which): only their own copy is offered. */
@@ -152,6 +154,8 @@ export interface ToolServerEntry {
     orbitUrl?: string;
     /** An App with a key (#2044): the operation and the version of its definition. Every call goes through Orbit, which holds the key; there is no address here. */
     keyApp?: { definitionHash: string; operation: string };
+    /** Its server's `sharedByOwner`: an Ask goes to the App's owner. */
+    sharedByOwner?: boolean;
     /** Set when its owner shared this tool as a job other people may ask for (#2006): the inputs people may fill in. Nobody but its owner is offered a tool without it. */
     sharedJob?: { inputs: string[] };
     /** Another App's job of the same name that its owner shared, when this entry (the one the owner is offered) is not shared: it is what someone else is offered instead (#2006). */
@@ -999,6 +1003,7 @@ export class MCPConnector {
                 headers: server.headers,
                 serverName: server.name,
                 ...(server.connectionId ? { connectionId: server.connectionId } : {}),
+                ...(server.sharedByOwner === true ? { sharedByOwner: true } : {}),
                 ...(server.readyMade === true && server.orbitUrl ? { readyMade: true, orbitUrl: server.orbitUrl } : {}),
                 ...(server.readyMade === true && ownCopyApps.length > 0 ? { ownCopyApps } : {}),
                 ...(raw ? { fingerprint: fingerprintTool(raw, server) } : {}),

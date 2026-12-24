@@ -1,0 +1,194 @@
+/**
+ * An App its owner shared on a map Brick (approved 24 Dec 2026): an Ask goes to the owner in the owner's own chat, not to the person
+ * talking; only the owner's tap runs it; the person who asked hears how it ended.
+ */
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { ToolApprovals } from '../ToolApprovals';
+import type { SavedAction } from '../OrbitActions';
+import type { AppUseAnswer } from '../AppUse';
+import { ASK_KEY, type AskField } from '../ApprovalCard';
+import type { GateDecision } from '../ToolGate';
+import type { ToolServerEntry } from '../MCPConnector';
+
+const ROOM = '!sara:matrix.test';
+const OWNER_ROOM = '!owner:matrix.test';
+const SARA = { uuid: 'uuid-sara', name: 'Sara', matrixUserId: '@sara:matrix.test', isGuest: false };
+const OWNER = { uuid: 'uuid-owner', name: 'Omar', matrixUserId: '@owner:matrix.test', isGuest: false };
+const ENTRY: ToolServerEntry = { serverId: 'grant-1', serverUrl: '', authType: 'oauth', fingerprint: 'fp-1', serverName: 'Gmail', title: 'Send email', connectionId: 'c1', sharedByOwner: true };
+const ASK: Extract<GateDecision, { kind: 'ask' }> = { kind: 'ask', heading: 'deletesOrSends', notReviewed: false, policyRevision: 4, fingerprint: 'fp-1' };
+const ARGS = { to: 'supplier@example.com', subject: 'Delivery on Monday' };
+const ALLOWED: AppUseAnswer = { allowed: true, askOwner: { ownerUuid: OWNER.uuid, ownerMatrixUserId: OWNER.matrixUserId, askerLabel: 'Sara (Staff)', place: 'Headquarters' } };
+
+class FakeOrbit {
+    actions = new Map<string, SavedAction>();
+    created: Array<Record<string, any>> = [];
+    cancelled: string[] = [];
+    superseded: Array<Record<string, any>> = [];
+    async cardSettings() {
+        return { cardWaitMinutes: 10 };
+    }
+    async createOrJoin(_bot: string, input: Record<string, any>) {
+        const waiting = [...this.actions.values()].find((action) => action.status === 'waiting' && action.conversationKey === input.conversationKey);
+        if (waiting) return { action: waiting, created: false };
+        this.created.push(input);
+        const action = {
+            id: `act_${this.actions.size + 1}`,
+            botId: 'b1',
+            status: 'waiting',
+            closedReason: null,
+            revision: 1,
+            reviewExpiresAt: new Date(3_600_000).toISOString(),
+            ...input,
+            asked: { key: input.askedByKey, in: input.askedIn, label: 'Sara (Staff)', place: 'Headquarters' },
+        } as unknown as SavedAction;
+        this.actions.set(action.id, action);
+        return { action, created: true };
+    }
+    async read(_bot: string, id: string) {
+        return this.actions.get(id) ?? null;
+    }
+    private put(id: string, change: Partial<SavedAction>) {
+        const action = this.actions.get(id)!;
+        const next = { ...action, ...change, revision: action.revision + 1 };
+        this.actions.set(id, next);
+        return next;
+    }
+    async decide(_bot: string, id: string, input: { decision: string }) {
+        const action = input.decision === 'decline' ? this.put(id, { status: 'closed', closedReason: 'declined' }) : this.put(id, { status: 'approved' });
+        return { outcome: 'decided' as const, action, grantId: null };
+    }
+    async claim(_bot: string, id: string) {
+        return { claimed: true as const, action: this.put(id, { status: 'running' }), attemptId: `att_${id}` };
+    }
+    async finish(_bot: string, id: string) {
+        return this.put(id, { status: 'done' });
+    }
+    async cancel(_bot: string, id: string) {
+        this.cancelled.push(id);
+        return { outcome: 'changed' as const, action: this.put(id, { status: 'closed', closedReason: 'declined' }) };
+    }
+    async supersede(_bot: string, input: Record<string, any>) {
+        this.superseded.push(input);
+        return [] as string[];
+    }
+    async touchGrants() {}
+    async findGrant() {
+        return null;
+    }
+}
+
+function setup(use: AppUseAnswer = ALLOWED, over: { ownerRoom?: boolean } = {}) {
+    const orbit = new FakeOrbit();
+    const sent: Array<{ room: string; content: Record<string, any> }> = [];
+    const said: Array<{ room: string; text: string }> = [];
+    const run = vi.fn(async () => [{ type: 'text', text: 'Sent' }]);
+    const followUp = vi.fn(async () => undefined);
+    const appUse = vi.fn(async () => use);
+    const approvals = new ToolApprovals({
+        orbit: orbit as never,
+        cards: {
+            send: async (_bot, room, content) => {
+                sent.push({ room, content });
+                return `$card${sent.length}`;
+            },
+            say: async (_bot, room, text) => {
+                said.push({ room, text });
+            },
+        },
+        gate: { decide: vi.fn(async () => ASK) } as never,
+        tools: { find: async () => ENTRY, run },
+        followUp,
+        appUse,
+        ownerRoom: async () => (over.ownerRoom === false ? { ok: false } : { ok: true, roomId: OWNER_ROOM }),
+        now: () => 1_000,
+    });
+    const propose = (person = SARA) => approvals.propose({ botId: 'b1', roomId: ROOM, person, toolName: 'send_email', toolTitle: 'Send email', entry: ENTRY, args: ARGS, decision: ASK });
+    const tap = (option: 'approve' | 'decline', person = OWNER, room = OWNER_ROOM) =>
+        approvals.handleTap('b1', room, person, { ask: 'act_1', revision: 1, tap: { action: 'decide', option } });
+    return { approvals, orbit, sent, said, run, followUp, appUse, propose, tap };
+}
+
+const field = (content: Record<string, any>): AskField => (content['m.new_content'] ?? content)[ASK_KEY];
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+beforeEach(() => {
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+});
+
+describe('an Ask on an App shared on a map Brick', () => {
+    it('puts the card in the owner’s chat, naming who asked, and tells the asker’s run that nothing is done yet', async () => {
+        const s = setup();
+        const result = await s.propose();
+        expect(result).toMatchObject({ kind: 'waiting', result: { status: 'waiting_for_ok' } });
+        expect(JSON.stringify(result)).toContain('asked the owner');
+        expect(s.sent).toHaveLength(1);
+        expect(s.sent[0].room).toBe(OWNER_ROOM);
+        const card = field(s.sent[0].content);
+        expect(card.lines[0]).toEqual({ text: 'Sara (Staff) asked in Headquarters' });
+        expect(card.options.map((option) => option.label)).toEqual(['Allow once', 'No']);
+        expect(s.orbit.created[0]).toMatchObject({ requesterKey: OWNER.uuid, askedByKey: SARA.uuid, askedIn: `dm:${ROOM}`, conversationKey: `owner:${SARA.uuid}`, rememberScope: null });
+        expect(s.run).not.toHaveBeenCalled();
+    });
+
+    it('does not ask the owner twice for the same thing', async () => {
+        const s = setup();
+        await s.propose();
+        await s.propose();
+        expect(s.sent).toHaveLength(1);
+    });
+
+    it('asks nobody and runs nothing when the person may not use the App, or the owner cannot be reached', async () => {
+        const refused = setup({ allowed: false, reason: 'not_owner' });
+        expect((await refused.propose()).kind).toBe('failed');
+        expect(refused.orbit.created).toHaveLength(0);
+        const unreachable = setup(ALLOWED, { ownerRoom: false });
+        expect((await unreachable.propose()).kind).toBe('failed');
+        expect(unreachable.orbit.created).toHaveLength(0);
+    });
+
+    it('runs only on the owner’s tap, and tells the person who asked how it ended', async () => {
+        const s = setup();
+        await s.propose();
+        // The asker cannot answer it, from their own chat or the owner's
+        await s.tap('approve', SARA, ROOM);
+        await s.tap('approve', SARA, OWNER_ROOM);
+        await settle();
+        expect(s.run).not.toHaveBeenCalled();
+        await s.tap('approve');
+        await settle();
+        await settle();
+        expect(s.run).toHaveBeenCalledTimes(1);
+        expect(s.run.mock.calls[0]).toEqual(expect.arrayContaining(['b1', ENTRY, 'send_email', ARGS, OWNER.uuid]));
+        expect(s.followUp).toHaveBeenCalledWith(expect.objectContaining({ roomId: ROOM, person: expect.objectContaining({ uuid: SARA.uuid }), state: 'done' }));
+    });
+
+    it('tells the person who asked when the owner says no', async () => {
+        const s = setup();
+        await s.propose();
+        await s.tap('decline');
+        await settle();
+        expect(s.run).not.toHaveBeenCalled();
+        expect(s.said).toContainEqual({ room: ROOM, text: 'The owner said no, so nothing was done.' });
+    });
+
+    it('is not closed by what the owner writes in their chat', async () => {
+        const s = setup();
+        await s.propose();
+        await s.approvals.onPersonMessage('b1', OWNER_ROOM, OWNER);
+        await s.tap('approve');
+        await settle();
+        expect(s.run).toHaveBeenCalledTimes(1);
+    });
+
+    it('still knows who asked after a restart', async () => {
+        const first = setup();
+        await first.propose();
+        const later = setup();
+        later.orbit.actions = first.orbit.actions;
+        await later.tap('approve');
+        await settle();
+        await settle();
+        expect(later.run).toHaveBeenCalledTimes(1);
+        expect(later.followUp).toHaveBeenCalledWith(expect.objectContaining({ roomId: ROOM, person: { uuid: SARA.uuid } }));
+    });
+});

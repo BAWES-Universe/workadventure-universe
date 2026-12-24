@@ -28,6 +28,7 @@ import { COMPUTER_FILE_JOB_FINGERPRINT, COMPUTER_FILE_OFF_FINGERPRINT } from './
 import type { ToolServerEntry } from './MCPConnector';
 import type { ToolHeading } from './ToolCatalog';
 import { DEFAULT_CARD_SETTINGS, OrbitActionsUnavailable, type CardSettings, type OrbitActions, type SavedAction } from './OrbitActions';
+import { appNotUsedLine, type AppUseCheck, type AskOwner } from './AppUse';
 import type { QuestionField } from './QuestionCard';
 import { QuestionCards, type Asked, type AskInput } from './QuestionCards';
 import { batchWords, MakeCounts, quantityOf, type BatchKind } from './ToolQuantity';
@@ -126,6 +127,13 @@ export interface ApprovalDeps {
      */
     gitHubCard?: (place: { botId: string; roomId: string; person: Asker; nearby: boolean }, card: GitHubAccessCard) => Promise<void>;
     now?: () => number;
+    /**
+     * Orbit's use check, asked before a card for an App shared on a map Brick: whether this person may use it at all, and whether
+     * its owner is the one to ask. Without it such a card is not shown and nothing runs.
+     */
+    appUse?: AppUseCheck;
+    /** The owner's direct chat with the Brick, found or made, for the card that asks them. */
+    ownerRoom?: (botId: string, matrixUserId: string) => Promise<{ ok: true; roomId: string } | { ok: false }>;
 }
 
 export interface ProposeInput {
@@ -194,6 +202,11 @@ interface Card {
     batch?: BatchKind;
     /** What a bubble's lines call this card when its title holds an amount: the tool's own title. */
     lineTitle?: string;
+    /**
+     * The card asks the owner of a shared App, in the owner's own chat: who asked and where, so they are told how it ended. Then
+     * `person` and `roomId` are the owner's. No `tell` when they asked in a bubble that a restart has since forgotten.
+     */
+    asker?: { person: Asker; roomId: string; tell: boolean };
 }
 
 /** A card of the built-in file actions (a job that uses the person's file, the computer being off for it): its words name the file, the job and the brief. */
@@ -221,6 +234,20 @@ const ALREADY_ASKED_TASK_RESULT = {
         'The person was already asked this, and the card still waits for them. Nothing was done, and nothing new is said to them. ' +
         'Do not call this tool again. End this check now with finish_check, and say in waiting_for what you wait for.',
 };
+
+/** What the model is told when the card went to the App's owner and not to the person talking. */
+const WAITING_OWNER_RESULT = {
+    status: 'waiting_for_ok',
+    message:
+        "The owner of this App was asked for their OK. Nothing was done yet. Tell the person in one short line that you asked the owner and nothing is done until they say yes. " +
+        'Do not show what you would send, and do not call the tool again.',
+};
+
+const OWNER_NOT_ASKED_RESULT = { error: 'The owner of this App could not be asked, so nothing was done. Tell the person in one plain line.' };
+
+/** What the person who asked reads when the owner's card ends without the call running. */
+const OWNER_SAID_NO = 'The owner said no, so nothing was done.';
+const OWNER_NO_ANSWER = 'The owner did not answer in time, so nothing was done. You can ask me again.';
 
 /** The same, in a bubble: the line everyone reads is the bot's whole reply, and nothing from the card goes in it. */
 const WAITING_NEARBY_RESULT = {
@@ -326,6 +353,11 @@ export class ToolApprovals {
         // A goal's card goes to the person's own direct message, never to a bubble
         const nearby = task ? false : person.playerId !== undefined;
         if (nearby && !this.deps.nearby) return { kind: 'failed', result: NO_CARD_RESULT };
+        // An App shared on a map Brick: whether this person may use it, and whether its owner is the one to ask
+        if (entry.sharedByOwner && !task) {
+            const owners = await this.askOwnerFirst(input);
+            if (owners) return owners;
+        }
         const base = {
             requesterKey: person.uuid,
             conversationKey: task ? taskKeyOf(task.itemId) : conversationKeyOf(roomId, nearby),
@@ -442,6 +474,88 @@ export class ToolApprovals {
             console.warn(`[ToolApprovals] Could not ask for an OK for ${toolName}:`, errorText(error));
             return { kind: 'failed', result: NO_CARD_RESULT };
         }
+    }
+
+    /** Null when the person talking is the App's owner, who is asked as usual. Fails closed: anything unsure shows no card. */
+    private async askOwnerFirst(input: ProposeInput): Promise<Proposed | null> {
+        const { botId, entry, person, decision } = input;
+        try {
+            if (!this.deps.appUse) return { kind: 'failed', result: OWNER_NOT_ASKED_RESULT };
+            const use = await this.deps.appUse(botId, entry.serverId, { requesterKey: person.uuid, callId: randomKey(), heading: decision.heading });
+            if (!use.allowed) return { kind: 'failed', result: { error: appNotUsedLine(use.reason ?? 'gone') } };
+            return use.askOwner ? await this.proposeToOwner(input, use.askOwner) : null;
+        } catch (error) {
+            console.warn(`[ToolApprovals] Could not ask an App's owner about ${input.toolName}:`, errorText(error));
+            return { kind: 'failed', result: OWNER_NOT_ASKED_RESULT };
+        }
+    }
+
+    /** The card goes into the owner's own chat with the Brick, where only their tap counts, and waits as a goal's card does. */
+    private async proposeToOwner(input: ProposeInput, ask: AskOwner): Promise<Proposed> {
+        const { botId, roomId, person, entry, toolName, args, decision } = input;
+        const failed: Proposed = { kind: 'failed', result: OWNER_NOT_ASKED_RESULT };
+        if (!ask.ownerMatrixUserId || !this.deps.ownerRoom) return failed;
+        const room = await this.deps.ownerRoom(botId, ask.ownerMatrixUserId);
+        if (!room.ok) return failed;
+        const saved = await this.deps.orbit.createOrJoin(botId, {
+            proposalKey: randomKey(),
+            requesterKey: ask.ownerUuid,
+            conversationKey: `owner:${person.uuid}`,
+            connectionRef: entry.serverId,
+            toolName,
+            heading: decision.heading,
+            toolFingerprint: decision.fingerprint,
+            policyRevision: decision.policyRevision,
+            arguments: args,
+            rememberScope: null,
+            askedByKey: person.uuid,
+            askedIn: conversationKeyOf(roomId, person.playerId !== undefined),
+            ...(decision.coversWorkflows ? { coversWorkflows: true as const } : {}),
+        });
+        // The same thing asked again while the card waits: it is that card, and the owner is not told twice
+        if (!saved.created) return { kind: 'waiting', result: WAITING_OWNER_RESULT };
+        const { action } = saved;
+        const said = cardWords(toolName, input.toolTitle, args, entry.inputSchema, entry.serverName, entry.serverId);
+        const facts: CardFacts = {
+            action,
+            title: said.title,
+            ...(entry.serverName ? { actsAs: entry.serverName } : {}),
+            lines: ownerLines(ask.askerLabel, ask.place, withWorkflowLine(said.lines, decision.coversWorkflows === true, decision.workflowUnchecked === true)),
+            offer: null,
+            notReviewed: decision.notReviewed,
+            waitMinutes: Math.max(1, Math.round((Date.parse(action.reviewExpiresAt) - this.now()) / 60_000)),
+            buttons: OWNER_BUTTONS,
+            ...(said.unfolded ? { unfolded: true } : {}),
+            ...appOf(entry, botId),
+        };
+        const card: Card = {
+            botId,
+            roomId: room.roomId,
+            person: { uuid: ask.ownerUuid, matrixUserId: ask.ownerMatrixUserId, isGuest: false },
+            facts,
+            waiting: true,
+            nearby: false,
+            ownersCard: true,
+            asker: { person, roomId, tell: true },
+        };
+        try {
+            card.eventId = await this.sendCard(card, buildAsk(facts, this.now()), false);
+        } catch (error) {
+            console.warn(`[ToolApprovals] Could not show the owner's card for ${toolName}:`, errorText(error));
+            await this.deps.orbit.cancel(botId, action.id, { actorKey: ask.ownerUuid, revision: action.revision }).catch(() => undefined);
+            return failed;
+        }
+        card.shownAt = this.now();
+        this.keep(action.id, card);
+        this.scheduleExpiry(action.id, card);
+        return { kind: 'waiting', result: WAITING_OWNER_RESULT };
+    }
+
+    /** One plain line to the person who asked for what the owner's card was about. Never throws. */
+    private async tellAsker(card: Card, line: string): Promise<void> {
+        const asker = card.asker;
+        if (!asker?.tell) return;
+        await this.tell(card.botId, asker.roomId, asker.person, line).catch((error) => console.warn(`[ToolApprovals] Could not tell who asked in ${asker.roomId}:`, errorText(error)));
     }
 
     /**
@@ -588,11 +702,13 @@ export class ToolApprovals {
     private async rebuild(botId: string, roomId: string, person: Asker, id: string): Promise<{ card: Card; action: SavedAction } | null> {
         const action = await this.deps.orbit.read(botId, id);
         const nearby = person.playerId !== undefined;
-        // A card of a goal or task is in that goal's own conversation, and is tapped in the person's direct message all the same
-        const own = action?.conversationKey === conversationKeyOf(roomId, nearby) || (!nearby && !!action && taskItemOf(action.conversationKey) !== null);
+        // A card of a goal or task is in that goal's own conversation, and is tapped in the person's direct message all the same. So is a
+        // card that asks the owner of a shared App about someone else's request
+        const elsewhere = !nearby && !!action && (taskItemOf(action.conversationKey) !== null || !!action.asked);
+        const own = elsewhere || (!action?.asked && action?.conversationKey === conversationKeyOf(roomId, nearby));
         if (!action || action.requesterKey !== person.uuid || !own) return null;
         // A goal's card went to the person's own direct message only: a tap from any other room is not on this card
-        if (!nearby && taskItemOf(action.conversationKey) !== null && this.deps.directRoomIs) {
+        if (elsewhere && this.deps.directRoomIs) {
             const theirs = person.matrixUserId ? await this.deps.directRoomIs(botId, roomId, person.matrixUserId).catch(() => false) : false;
             if (!theirs) return null;
         }
@@ -613,15 +729,15 @@ export class ToolApprovals {
             action,
             title: said.title,
             ...(entry?.serverName ? { actsAs: entry.serverName } : {}),
-            lines: withWorkflowLine(said.lines, action.coversWorkflows === true, again.unchecked),
-            ...(said.buttons ? { buttons: said.buttons } : {}),
+            lines: action.asked ? ownerLines(action.asked.label, action.asked.place, withWorkflowLine(said.lines, action.coversWorkflows === true, again.unchecked)) : withWorkflowLine(said.lines, action.coversWorkflows === true, again.unchecked),
+            ...(action.asked ? { buttons: OWNER_BUTTONS } : said.buttons ? { buttons: said.buttons } : {}),
             ...(said.unfolded ? { unfolded: true } : {}),
             offer: action.rememberScope ? { scope: action.rememberScope, phrase: '' } : null,
             notReviewed,
             waitMinutes: wait,
             ...(entry ? appOf(entry, botId) : {}),
         };
-        const card: Card = { botId, roomId, person, facts, waiting: action.status === 'waiting', nearby };
+        const card: Card = { botId, roomId, person, facts, waiting: action.status === 'waiting', nearby, ...(action.asked ? { asker: askerOf(action.asked), ownersCard: true } : {}) };
         this.keep(id, card);
         return { card, action };
     }
@@ -680,6 +796,7 @@ export class ToolApprovals {
                     card.waiting = false;
                     if (option === 'decline') {
                         await this.redraw(id, card, answer.action, { option: 'decline' });
+                        await this.tellAsker(card, OWNER_SAID_NO);
                         return void (await this.endLine(card, 'notDone'));
                     }
                     const allowedMore = option === 'approveAndRemember' && answer.grantId ? allowedMoreLine(times) : undefined;
@@ -693,6 +810,7 @@ export class ToolApprovals {
                     card.waiting = false;
                     if (answer.outcome === 'changed') {
                         await this.redraw(id, card, answer.action, { closed: true });
+                        await this.tellAsker(card, OWNER_SAID_NO);
                         await this.endLine(card, 'notDone');
                     } else if (answer.action) await this.redrawFor(id, card, answer.action);
                     return;
@@ -738,7 +856,10 @@ export class ToolApprovals {
         if (!action || action.requesterKey !== person.uuid || action.status !== 'closed' || action.closedReason === 'declined') return;
         const entry = await this.deps.tools.find(botId, action.toolName, action.connectionRef ?? undefined);
         const stale = !entry || entry.fingerprint !== action.toolFingerprint;
-        const checked = stale ? null : await this.deps.gate.decide(gateCall(botId, action.toolName, entry, person, action.arguments));
+        // A card that asked the App's owner asks again for the person who wanted it, so they are still told how it ends
+        const forPerson = card.asker?.tell ? card.asker.person : person;
+        const forRoom = card.asker?.tell ? card.asker.roomId : roomId;
+        const checked = stale ? null : await this.deps.gate.decide(gateCall(botId, action.toolName, entry, forPerson, action.arguments));
         // A card before making more than the limit comes from a tool that runs right away: it asks again as it did
         // A goal's card for a step that makes, sends or deletes asks again too: its run never does those by itself
         const taskCard = !!taskItemOf(action.conversationKey);
@@ -753,8 +874,8 @@ export class ToolApprovals {
         }
         const proposed = await this.propose({
             botId,
-            roomId,
-            person,
+            roomId: forRoom,
+            person: forPerson,
             toolName: action.toolName,
             toolTitle: entry.title,
             entry,
@@ -963,6 +1084,14 @@ export class ToolApprovals {
     }
 
     private async afterRun(card: Card, outcome: Outcome): Promise<void> {
+        // The owner's card shows the owner how it went; the person who asked hears it in their own chat
+        if (card.asker) {
+            const { person, roomId, tell } = card.asker;
+            if (!tell) return;
+            if (person.playerId === undefined) return void (await this.deps.followUp?.({ ...outcome, roomId, person }).catch(() => undefined));
+            const line = outcome.state === 'done' ? 'The owner said yes, and it is done.' : outcome.state === 'failed' ? 'The owner said yes, but it did not work.' : 'The owner said yes, but I cannot tell whether it worked.';
+            return void (await this.tellAsker(card, line));
+        }
         // The follow-up reply is told the card's title, which names the file: for a file card it goes only while the chat is still only theirs
         if (!card.nearby && isFileCard(card) && !this.fileRoomIsTheirs(card)) return;
         if (!card.nearby) return void (await this.deps.followUp?.(isFileCard(card) ? { ...outcome, namesFile: true } : outcome).catch(() => undefined));
@@ -985,7 +1114,7 @@ export class ToolApprovals {
 
     /** A card nobody answers in a bubble ends on its own: the card says so, and everyone reads one line. */
     private scheduleExpiry(id: string, card: Card): void {
-        if (!card.nearby) return;
+        if (!card.nearby && !card.asker) return;
         clearTimeout(card.timer);
         const wait = Date.parse(card.facts.action.reviewExpiresAt) - this.now() + 1500;
         const timer = setTimeout(() => void this.expire(id, card), Math.min(Math.max(wait, 1000), 2 ** 31 - 1));
@@ -1011,6 +1140,7 @@ export class ToolApprovals {
             }
             card.waiting = false;
             await this.redraw(id, card, { ...action, revision: action.revision + 1 }, { expired: true });
+            await this.tellAsker(card, OWNER_NO_ANSWER);
             await this.endLine(card, 'notDone');
         } catch (error) {
             console.warn(`[ToolApprovals] Could not end the card ${id} that nobody answered:`, errorText(error));
@@ -1148,7 +1278,7 @@ export class ToolApprovals {
         const nearby = person.playerId !== undefined;
         const conversationKey = conversationKeyOf(roomId, nearby);
         void this.deps.orbit.touchGrants(botId, { requesterKey: person.uuid, conversationKey }).catch(() => undefined);
-        const waiting = [...this.cards.entries()].filter(([, card]) => card.waiting && card.botId === botId && card.roomId === roomId && card.person.uuid === person.uuid);
+        const waiting = [...this.cards.entries()].filter(([, card]) => card.waiting && !card.asker && card.botId === botId && card.roomId === roomId && card.person.uuid === person.uuid);
         for (const [, card] of waiting) card.closing = true;
         try {
             // Orbit closes every card of theirs still waiting here, also ones this server no longer holds (after a restart)
@@ -1172,6 +1302,19 @@ export class ToolApprovals {
 }
 
 /* -------------------------------------- helpers -------------------------------------- */
+
+const OWNER_BUTTONS = { approve: 'Allow once', decline: 'No' };
+
+/** The owner's card says first who asked and where, then what would be done. */
+function ownerLines(label: string, place: string, lines: AskLine[]): AskLine[] {
+    return [{ text: `${label} asked in ${place}` }, ...lines].slice(0, CARD_LINES_MAX);
+}
+
+/** Who asked, read back from the saved card. A bubble is gone after a restart, so nobody there is told. */
+function askerOf(asked: { key: string; in: string }): { person: Asker; roomId: string; tell: boolean } {
+    const split = asked.in.indexOf(':');
+    return { person: { uuid: asked.key }, roomId: asked.in.slice(split + 1), tell: asked.in.startsWith('dm:') };
+}
 
 /** A direct message's room, or a bubble's space: a card belongs to one or the other, never both. */
 const conversationKeyOf = (roomId: string, nearby = false) => `${nearby ? 'near' : 'dm'}:${roomId}`;

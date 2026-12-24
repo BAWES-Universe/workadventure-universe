@@ -41,6 +41,8 @@ export interface SavedAction {
     reviewExpiresAt: string;
     /** When the person's tap was saved, on Orbit's clock (kept with the action, so it is the same on every replay and after a restart). Older Orbits leave it out. */
     approvedAt?: string | null;
+    /** Set on a card that asks the owner of a shared App: who asked, in which chat, and how the card names them. */
+    asked?: { key: string; in: string; label: string; place: string };
 }
 
 export interface NewAction {
@@ -56,6 +58,9 @@ export interface NewAction {
     rememberScope: RememberScope | null;
     /** The card shows the line about changing a GitHub Actions workflow: its tap is that OK too. Sent only when true. */
     coversWorkflows?: true;
+    /** An owner's card (a shared App on a map Brick): `requesterKey` is the owner who answers, and these say who asked and where. */
+    askedByKey?: string;
+    askedIn?: string;
     reviewMinutes?: number;
 }
 
