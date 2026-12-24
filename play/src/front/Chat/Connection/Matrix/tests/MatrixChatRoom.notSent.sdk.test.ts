@@ -38,6 +38,7 @@ vi.mock("../MatrixChatUser", () => ({ chatUserFactory: () => undefined }));
 vi.mock("../MatrixChatMessageReaction", () => ({ MatrixChatMessageReaction: class {} }));
 
 import { MatrixChatRoom } from "../MatrixChatRoom";
+import { SLOW_SEND_MS } from "../NotSentOutbox";
 import { forgetNotSentMessages } from "../notSentStorage";
 import type { ForwardMaterial } from "../../../Forward/forwardWire";
 
@@ -52,7 +53,7 @@ interface Sent {
 /** Every send request made, in order. */
 let requests: Sent[] = [];
 /** What the server says to a send: taken, refused, or no answer at all. */
-let answer: (content: Record<string, unknown>) => "take" | "refuse" | "offline" = () => "take";
+let answer: (content: Record<string, unknown>) => "take" | "refuse" | "offline" | "trouble" = () => "take";
 
 function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
@@ -64,6 +65,7 @@ function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Respon
         said = answer(content);
     }
     if (said === "offline") return Promise.reject(new TypeError("Failed to fetch"));
+    if (said === "trouble") return Promise.resolve(new Response("{}", { status: 502 }));
     return Promise.resolve(
         new Response(
             JSON.stringify(said === "refuse" ? { errcode: "M_FORBIDDEN" } : { event_id: `$sent${requests.length}` }),
@@ -200,6 +202,39 @@ describe("a message the chat server does not take", () => {
         await settle();
         expect(listed(chat)).toEqual(["second"]);
     });
+
+    it("shows a message the server is slow to take as on its way, then as sent, never as both", async () => {
+        const { chat, room } = open();
+        answer = () => "trouble";
+        chat.sendMessage("slow");
+        await settle();
+        expect(words(chat)).toEqual([]);
+        await vi.waitFor(() => expect(words(chat)).toEqual(["slow"]), { timeout: SLOW_SEND_MS + 1_000 });
+        expect(sendingNow(chat)).toEqual([true]);
+        answer = () => "take";
+        // The SDK's own next try
+        await vi.waitFor(() => expect(requests.length).toBeGreaterThan(1), { timeout: 6_000 });
+        await settle();
+        await echo(room, requests[requests.length - 1]);
+        await settle();
+        expect(new Set(requests.map((request) => request.txnId)).size).toBe(1);
+        expect(words(chat)).toEqual([]);
+        expect(listed(chat)).toEqual(["slow"]);
+    }, 15_000);
+
+    it("turns a slow message that is refused in the end into Not sent, and keeps it over a reload", async () => {
+        const { chat, room } = open();
+        answer = () => "trouble";
+        chat.sendMessage("slow");
+        await vi.waitFor(() => expect(sendingNow(chat)).toEqual([true]), { timeout: SLOW_SEND_MS + 1_000 });
+        answer = () => "refuse";
+        await vi.waitFor(() => expect(sendingNow(chat)).toEqual([false]), { timeout: 6_000 });
+        expect(room.getPendingEvents()).toHaveLength(0);
+        chat.destroy();
+        const again = open();
+        await settle();
+        expect(words(again.chat)).toEqual(["slow"]);
+    }, 15_000);
 
     it("is kept for each refused file of a send, while the others go", async () => {
         const { chat } = open();

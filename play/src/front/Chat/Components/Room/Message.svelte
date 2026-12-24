@@ -172,10 +172,10 @@
 
     // A message still on its way to the chat server (words written while a Brick's chat was being made): faded until it is there
     const sending = message.sending ?? readable(false);
-    // A delete on its way ("Deleting…") or one that did not go through ("Couldn't delete" with Try again)
     // Mine that the chat server did not take: "Not sent" with Try again and Delete, and nothing else to do with it
     const unsent = message.unsent;
     $: showNotSentLine = unsent !== undefined && !$sending;
+    // A delete on its way ("Deleting…") or one that did not go through ("Couldn't delete" with Try again)
     const deleteState = message.deleteState ?? readable<DeleteState | undefined>(undefined);
     $: deleting = $deleteState?.kind === "deleting" ? $deleteState : undefined;
     $: deleteFailed = $deleteState?.kind === "failed" ? $deleteState : undefined;

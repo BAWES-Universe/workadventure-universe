@@ -10,6 +10,9 @@
  * A kept event is not cancelled: it stays NOT_SENT and known by its transaction id, so `resendEvent` sends the same event again
  * (never a double when only the answer was lost) and the server's copy still replaces it when it turns out to have arrived.
  *
+ * A message that is only slow to go (the SDK tries again by itself for about half a minute when the server is in trouble) is shown too,
+ * faded, once it has waited `SLOW_SEND_MS`: until it goes, or becomes "Not sent".
+ *
  * There is one outbox for each SDK room, however many times the chat's own room object is made for it.
  */
 import { EventStatus, EventType, RelationType, RoomEvent } from "matrix-js-sdk";
@@ -21,7 +24,7 @@ import { notSentGeneration, readNotSent, writeNotSent } from "./notSentStorage";
 export interface NotSentEntry {
     txnId: string;
     event: MatrixEvent;
-    /** NOT_SENT: it waits for the person. Anything else: it is on its way again. */
+    /** NOT_SENT: it waits for the person. Anything else: it is on its way. */
     status: EventStatus | null;
 }
 
@@ -30,6 +33,9 @@ export interface NotSentEntry {
  * to be sent again by that code (a forward).
  */
 export type OwnedSend = "drop" | "keep";
+
+/** How long a message may be on its way before it is shown as such. A normal send is over sooner and is never drawn twice. */
+export const SLOW_SEND_MS = 2_000;
 
 const outboxes = new WeakMap<Room, NotSentOutbox>();
 
@@ -72,9 +78,11 @@ export class NotSentOutbox {
         this.owned.set(txnId, how);
     }
 
-    /** The transaction ids and contents of the kept messages. */
+    /** The contents of the messages that were not sent. */
     contents(): Record<string, unknown>[] {
-        return Array.from(this.records.values()).flatMap(({ event }) => (event ? [event.getContent()] : []));
+        return Array.from(this.records.values()).flatMap(({ event }) =>
+            event && !this.isFirstTry(event) ? [event.getContent()] : []
+        );
     }
 
     /** Sends a kept message again, as the same event under the same transaction id. Nothing happens while it is on its way. */
@@ -132,17 +140,31 @@ export class NotSentOutbox {
             } else if (this.records.has(txnId)) {
                 if (event.status === null || event.status === EventStatus.CANCELLED) this.forget(txnId);
                 else this.changed();
+            } else if (oldStatus === undefined && isMessage(event) && !this.owned.has(txnId)) {
+                setTimeout(() => this.showIfSlow(txnId, event), SLOW_SEND_MS);
             }
         } catch (error) {
             console.warn("Unable to look after an unsent message", error);
         }
     };
 
+    /** Still on its way after a while: shown, so the person does not take it for lost. */
+    private showIfSlow(txnId: string, event: MatrixEvent): void {
+        if (this.records.has(txnId) || !this.isFirstTry(event)) return;
+        this.records.set(txnId, { event });
+        this.changed();
+    }
+
+    /** In the SDK's own list, which looks after it: it has not been refused. */
+    private isFirstTry(event: MatrixEvent): boolean {
+        return this.room.hasPendingEvent(event.getId() ?? "");
+    }
+
     private onNotSent(txnId: string, event: MatrixEvent, readBack: boolean): void {
         if (this.restoring.has(txnId)) return;
         if (this.records.has(txnId)) {
-            this.changed();
             this.unlist(event);
+            this.changed();
             return;
         }
         const owned = this.owned.get(txnId);
@@ -161,8 +183,8 @@ export class NotSentOutbox {
 
     private keep(txnId: string, event: MatrixEvent): void {
         this.records.set(txnId, { event });
-        this.changed();
         this.unlist(event);
+        this.changed();
     }
 
     /** Out of the SDK's list of pending events, which holds back every later send while one in it is not sent. */
@@ -196,6 +218,8 @@ export class NotSentOutbox {
             }
             // Taken by the server, only waiting for its copy to come back: nothing to bring back after a reload
             if (event.status === EventStatus.SENT) continue;
+            // The SDK saves its own
+            if (this.isFirstTry(event)) continue;
             if (encryptedRoom && event.event.type !== EventType.RoomMessageEncrypted) continue;
             kept.push({ ...event.event, txn_id: txnId });
         }

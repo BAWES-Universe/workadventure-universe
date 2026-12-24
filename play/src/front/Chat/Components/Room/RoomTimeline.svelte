@@ -1349,9 +1349,9 @@
         if (
             pinnedToBottom ||
             (event.detail != undefined &&
-                $messages.length > 0 &&
-                event.detail.id === $messages[$messages.length - 1].id &&
-                $messages[$messages.length - 1].sender?.chatId === myChatID)
+                drawnMessages.length > 0 &&
+                event.detail.id === drawnMessages[drawnMessages.length - 1].id &&
+                drawnMessages[drawnMessages.length - 1].sender?.chatId === myChatID)
         ) {
             // At the newest message, its text showing stays put; from higher up, your own message slides in.
             scrollToMessageListBottom(!pinnedToBottom);
