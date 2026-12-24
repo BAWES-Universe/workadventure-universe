@@ -1,15 +1,20 @@
 <script lang="ts">
     import { onMount } from "svelte";
+    import { get } from "svelte/store";
+    import type { Readable } from "svelte/store";
     import { openModal } from "svelte-modals";
     import LL, { locale } from "../../../i18n/i18n-svelte";
     import PanelHeader from "../../Components/MapEditor/EditMode/PanelHeader.svelte";
     import PageSwitch from "../../external-modules/bots/components/page/PageSwitch.svelte";
     import { warningMessageStore } from "../../Stores/ErrorStore";
     import { bricksPageOpenStore } from "../Stores/ChatStore";
+    import { selectedRoomStore } from "../Stores/SelectRoomStore";
+    import { leaveChat } from "../ChatBack";
+    import { localUserStore } from "../../Connection/LocalUserStore";
     import PageButton from "../../external-modules/bots/components/page/PageButton.svelte";
     import PageGroup from "../../external-modules/bots/components/page/PageGroup.svelte";
     import { openNextOn } from "../../external-modules/bots/components/BotDetailView.svelte";
-    import { shortDay, type BrickCard, type DeletedBrickCard } from "./Brick";
+    import { brickChatId, shortDay, type BrickCard, type DeletedBrickCard } from "./Brick";
     import BrickPage from "./BrickPage.svelte";
     import { openBrickChat } from "./BrickChat";
     import BrickPicture from "./BrickPicture.svelte";
@@ -60,6 +65,8 @@
     let pageOfId: string | undefined;
     // Opened from the Brick's chat (its profile's Settings row): the page says "Chat with {name}" and Back returns there
     let pageFromChat = false;
+    // The chat that stayed open beside the page (a wide panel): while it is still there, Back has no chat to open again
+    let pageKeptChatId: string | undefined;
     let undoing = new Set<string>();
     // The Usage page, open over the list. A link in a Brick's answer ("What it used") asks for it, with one receipt open.
     let usageOpen = false;
@@ -98,7 +105,9 @@
         usageOpen = false;
         goalsOpen = false;
         pageOfId = $brickPageRequest;
-        pageFromChat = takeBrickPageRequest().backToChat;
+        const taken = takeBrickPageRequest();
+        pageFromChat = taken.backToChat;
+        pageKeptChatId = taken.chatKept ? get(selectedRoomStore)?.id : undefined;
     }
 
     $: list = $LL.mapEditor.edit.bots.page.list;
@@ -215,7 +224,24 @@
         if (!pageFromChat || !brickId) return;
         pageFromChat = false;
         bricksPageOpenStore.set(false);
+        // Closed meanwhile (‹ on the chat), or another chat stands there now: this one is opened again
+        const keptChatId = pageKeptChatId;
+        pageKeptChatId = undefined;
+        if (keptChatId !== undefined && get(selectedRoomStore)?.id === keptChatId) return;
         openBrickChat(brickId).catch((error) => console.error(error));
+    }
+
+    /**
+     * The Brick was deleted: its page closes, and so does its chat when that stands open beside the page (a wide panel),
+     * as the chat is out of Chats until Undo. Any other chat stays.
+     */
+    function onBrickDeleted(brickId: string) {
+        pageOfId = undefined;
+        const open = get(selectedRoomStore);
+        const chatId = brickChatId(brickId, localUserStore.getChatId());
+        const members = (open as Partial<{ members: Readable<{ id: string }[]> }> | undefined)?.members;
+        if (open?.type !== "direct" || !chatId || !members) return;
+        if (get(members).some((member) => member.id === chatId)) leaveChat();
     }
 
     function onRowKey(event: KeyboardEvent, brick: BrickCard) {
@@ -239,12 +265,7 @@
         looks={brickLooks}
     />
 {:else if pageOf}
-    <BrickPage
-        brick={pageOf}
-        backTitle={pageBackTitle}
-        onBack={backFromPage}
-        onDeleted={() => (pageOfId = undefined)}
-    />
+    <BrickPage brick={pageOf} backTitle={pageBackTitle} onBack={backFromPage} onDeleted={onBrickDeleted} />
 {:else if goalsOpen}
     <GoalsPage onBack={() => (goalsOpen = false)} onOpen={openGoalOn} looks={brickLooks} names={brickNames} />
 {:else}
