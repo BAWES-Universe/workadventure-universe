@@ -72,19 +72,20 @@ export function withoutQueries(value: string): string {
  * finds @example.test:443, and masking that first would leave sara behind.
  */
 function masked(text: string): string {
-    const found: [number, number, string][] = [];
+    // Objects, not tuples: the uploader lints with a parser too old for a tuple type
+    const found: { start: number; end: number; mask: string }[] = [];
     for (const [pattern, mask] of [
         [CHAT_ID, "[chat id]"],
         [EMAIL, "[email]"],
     ] as const) {
         for (const match of text.matchAll(pattern))
-            found.push([match.index ?? 0, (match.index ?? 0) + match[0].length, mask]);
+            found.push({ start: match.index ?? 0, end: (match.index ?? 0) + match[0].length, mask });
     }
     if (found.length === 0) return text;
-    found.sort((a, b) => a[0] - b[0]);
+    found.sort((a, b) => a.start - b.start);
     let out = "";
     let done = 0;
-    for (const [start, end, mask] of found) {
+    for (const { start, end, mask } of found) {
         if (start >= done) out += text.slice(done, start) + mask;
         done = Math.max(done, end);
     }
