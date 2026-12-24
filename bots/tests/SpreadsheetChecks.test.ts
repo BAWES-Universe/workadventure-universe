@@ -558,3 +558,22 @@ describe('what a second read found', () => {
         }
     });
 });
+
+describe('what counts as data, and as one link', () => {
+    it('leaves out a formula filled down with nothing to show, and counts a bare www. address as an address', async () => {
+        const book = workbook([{ name: 'S', rows: [['Name', 'Total', 'Site'], ['Desk', 2, 'www.example.test']], with: (s) => {
+            s.B3 = { t: 's', v: '', f: 'IF(A3="","",1)' };
+            s.B4 = { t: 's', v: '', f: 'IF(A4="","",1)' };
+            s['!ref'] = 'A1:C4';
+        } }]);
+        const [tab] = (await counts(book)).result.tabs;
+        expect([tab.rows, tab.addressCells, tab.clickable, tab.destinations, tab.mentioned]).toEqual([2, 1, 0, 1, 0]);
+    });
+
+    it('counts a link laid over several cells once', async () => {
+        const made = workbook([{ name: 'S', rows: [['Open', '', ''], ['Desk']], with: (s) => (s.A1.l = { Target: 'https://a.example.test/' }) }]);
+        const book = await patched(made, (parts) => swap(parts, 'xl/worksheets/sheet1.xml', /(<hyperlink[^>]*ref=")A1(")/, '$1A1:C1$2'));
+        const [tab] = (await counts(book)).result.tabs;
+        expect([tab.addressCells, tab.clickable, tab.destinations]).toEqual([1, 1, 1]);
+    });
+});

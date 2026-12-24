@@ -23,6 +23,7 @@ import {
     hasContent,
     loadBook,
     position,
+    range,
     readsAgree,
     sameText,
     visibleNames,
@@ -155,6 +156,24 @@ function inReadingOrder(refs: Iterable<string>): string[] {
 
 /** A web address somewhere in a longer text. Such a cell is not one "with a web address" as they are counted, and is said apart. */
 const ADDRESS_IN_TEXT = /(?:https?:\/\/[^\s/$.?#][^\s]*|\bwww\.[^\s/$.?#]+\.[^\s]+)/i;
+/** A cell that is one address written without "http". */
+const BARE_ADDRESS = /^www\.[^\s/$.?#]+\.\S+$/i;
+
+/** The cells a link over several cells repeats on, after its first: the library puts the link on each, and it is one link. */
+function repeatedLinks(sheet: Sheet, refs: readonly string[]): Set<string> {
+    const areas = sheet.raw.links.filter((link) => link.ref.includes(':')).map((link) => range(link.ref));
+    const out = new Set<string>();
+    if (areas.length === 0) return out;
+    const met = new Set<number>();
+    for (const ref of refs) {
+        const at = position(ref);
+        const within = areas.findIndex((area) => at.r >= area.s.r && at.r <= area.e.r && at.c >= area.s.c && at.c <= area.e.c);
+        if (within < 0) continue;
+        if (met.has(within)) out.add(ref);
+        else met.add(within);
+    }
+    return out;
+}
 
 function countTab(sheet: Sheet): TabCount {
     const rows = new Set<number>();
@@ -163,21 +182,27 @@ function countTab(sheet: Sheet): TabCount {
     let clickable = 0;
     let mentioned = 0;
     const uncounted: string[] = [];
-    for (const ref of inReadingOrder(refsOf(sheet))) {
+    const refs = inReadingOrder(refsOf(sheet));
+    const repeated = repeatedLinks(sheet, refs);
+    for (const ref of refs) {
         const cell = sheet.tab.cells.get(ref);
         const one = seen(sheet, ref);
-        const content = one.formula || !!one.link || (!!cell && cell.t !== 'z' && !(cell.t === 's' && String(cell.v ?? '').trim() === ''));
+        const link = repeated.has(ref) ? '' : one.link;
+        const shows = !!cell && cell.t !== 'z' && String(cell.v ?? '').trim() !== '';
+        // A formula counts when its saved result shows something, or when the file saved none
+        const content = !!link || shows || (one.formula && (one.unknown || !cell || cell.t === 'z'));
         if (content) rows.add(position(ref).r);
         if (one.unknown) uncounted.push(ref);
-        const opens = describeLink(one.link)?.kind === 'web';
-        const typed = one.kind === 's' && isWebAddressText(String(one.value)) ? String(one.value).trim() : '';
+        const opens = describeLink(link)?.kind === 'web';
+        const text = one.kind === 's' ? String(one.value).trim() : '';
+        const typed = text && !repeated.has(ref) && (isWebAddressText(text) || BARE_ADDRESS.test(text)) ? text : '';
         if (!opens && !typed) {
             if (one.kind === 's' && ADDRESS_IN_TEXT.test(String(one.value))) mentioned += 1;
             continue;
         }
         addressCells += 1;
         if (opens) clickable += 1;
-        addresses.add(opens ? one.link : typed);
+        addresses.add(opens ? link : typed);
     }
     return { name: oneLineName(sheet.tab.name), rows: rows.size, addressCells, clickable, destinations: addresses.size, mentioned, uncounted: uncounted.slice(0, listed()), uncountedCount: uncounted.length };
 }

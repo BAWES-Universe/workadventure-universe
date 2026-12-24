@@ -87,7 +87,9 @@ const rangeText = (r: { s: { r: number; c: number }; e: { r: number; c: number }
 
 /** Something a person would see in the cell. */
 export function hasContent(cell: Cell): boolean {
-    if (cell.link || cell.notes || cell.f) return true;
+    if (cell.link || cell.notes) return true;
+    // A formula filled down a column with nothing to show yet is not data; one with no saved result may show something
+    if (cell.f) return cell.v === undefined || String(cell.v).trim() !== '';
     if (cell.t === 'z') return false;
     return !(cell.t === 's' && String(cell.v ?? '').trim() === '');
 }
