@@ -11,6 +11,7 @@
 import { ConversationMemory, type BotPlayerMemory, type ConversationMessage, type EmotionalState, type PersonalInfo } from './ConversationMemory';
 import { copyHeard, type Heard } from './Heard';
 import { MemoryStorage } from './MemoryStorage';
+import { DISLIKE_LABEL, dislikeLabel, plainThing } from './PersonalInfoRules';
 import type { ItemForgetNotice, MemoryForgetNotice } from './ForgetNotice';
 import { dropItems, memoryItemsOf } from './MemoryItems';
 import { playerIdOf } from '../utils/playerId';
@@ -77,6 +78,8 @@ export class PersistentMemory extends ConversationMemory {
     private savesAsking = 0;
     /** Bots whose saved memories could not be read: nothing of theirs is saved until they are, or it would replace what Orbit holds. */
     private readonly unread = new Set<string>();
+    /** Bots read at least once: what is held of their people began from what Orbit had. */
+    private readonly readOnce = new Set<string>();
     /** The people whose save waits for that read, by "botId_saved id". */
     private readonly waitingForRead = new Map<string, { botId: string; userUuid: string }>();
     private readonly reading = new Map<string, Promise<void>>();
@@ -1541,8 +1544,9 @@ export class PersistentMemory extends ConversationMemory {
                 this.forgetsDuringLoad.delete(seen);
             }
             memories = this.withoutForgotten(botId, memories, seen);
-            // Read late: what people have said since was said to a bot that knew nothing of them
-            const late = this.unread.has(botId);
+            // Read late: what people have said since was said to a bot that knew nothing of them. Not so for a bot read before:
+            // its copies go on from what Orbit had, and what was dropped or felt since must not be undone
+            const late = this.unread.has(botId) && !this.readOnce.has(botId);
             
             // Store memories temporarily by userUuid (not playerId)
             // They will be restored when setUserUuid is called (when user joins)
@@ -1581,6 +1585,7 @@ export class PersistentMemory extends ConversationMemory {
             this.armReadAgain();
             throw error;
         }
+        this.readOnce.add(botId);
         if (this.unread.delete(botId)) await this.sendWaiting(botId);
     }
 
@@ -1632,18 +1637,27 @@ export class PersistentMemory extends ConversationMemory {
     private putUnder(memory: BotPlayerMemory, saved: BotPlayerMemory, max: number): void {
         const now = memory.personalInfo;
         const then = saved.personalInfo;
-        const preferences = [...new Set([...(then.preferences ?? []), ...(now.preferences ?? [])])];
+        // A like and a dislike of one thing do not stand together: what they said last does
+        const same = (a: string, b: string) => plainThing(a).toLowerCase() === plainThing(b).toLowerCase();
+        const likes = (then.preferences ?? []).filter((like) => !now.facts.has(dislikeLabel(plainThing(like))));
+        const facts = [...then.facts].filter(([label, value]) => !label.startsWith(DISLIKE_LABEL) || !now.preferences?.some((like) => same(like, value)));
+        const gone = new Set([
+            ...(then.preferences ?? []).filter((like) => !likes.includes(like)).map((like) => `pref:${like}`),
+            ...[...then.facts.keys()].filter((label) => !facts.some(([kept]) => kept === label)).map((label) => `fact:${label}`),
+        ]);
+        const standing = <T>(stamps: Record<string, T> | undefined) => Object.fromEntries(Object.entries(stamps ?? {}).filter(([key]) => !gone.has(key)));
+        const preferences = [...new Set([...likes, ...(now.preferences ?? [])])];
         memory.personalInfo = {
             ...now,
             name: now.name || then.name,
             birthday: now.birthday || then.birthday,
             preferences: preferences.length > 0 ? preferences : now.preferences,
-            facts: new Map([...then.facts, ...now.facts]),
+            facts: new Map([...facts, ...now.facts]),
             lastInfoUpdate: Math.max(now.lastInfoUpdate || 0, then.lastInfoUpdate || 0),
             ...(then.heard || now.heard
-                ? { heard: Object.fromEntries(Object.entries({ ...then.heard, ...now.heard }).map(([key, stamp]) => [key, copyHeard(stamp)!])) }
+                ? { heard: Object.fromEntries(Object.entries({ ...standing(then.heard), ...now.heard }).map(([key, stamp]) => [key, copyHeard(stamp)!])) }
                 : {}),
-            ...(then.drawnFrom || now.drawnFrom ? { drawnFrom: { ...then.drawnFrom, ...now.drawnFrom } } : {}),
+            ...(then.drawnFrom || now.drawnFrom ? { drawnFrom: { ...standing(then.drawnFrom), ...now.drawnFrom } } : {}),
         };
         const events = [...saved.relationship.importantEvents, ...memory.relationship.importantEvents];
         memory.relationship = {

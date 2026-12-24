@@ -3,6 +3,7 @@
  * replace what Orbit holds: it saves nothing until it has read, and then saves both.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import axios from 'axios';
 import { PersistentMemory } from '../memory/PersistentMemory';
 import type { BotPlayerMemory } from '../memory/ConversationMemory';
 
@@ -120,5 +121,63 @@ describe('PersistentMemory: saved memories that could not be read', () => {
         await vi.advanceTimersByTimeAsync(31_000);
 
         expect(saved).toEqual([]);
+    });
+
+    it('does not hold a like and a dislike of one thing', async () => {
+        annaSays("I don't like tea");
+        away = false;
+        await vi.advanceTimersByTimeAsync(31_000);
+
+        const info = saved.at(-1)!.personalInfo;
+        expect(info.preferences ?? []).not.toContain('tea');
+        expect([...info.facts.values()]).toEqual(['Miso', 'tea']);
+    });
+
+    it('undoes nothing from since for a bot read before, whose later read failed', async () => {
+        away = false;
+        await memory.loadMemories(BOT);
+        annaSays('hi');
+        const held = memory.getMemory(BOT, NUMBER)!;
+        held.emotions.botEmotion.familiarity = 95;
+        held.personalInfo.preferences = ['coffee'];
+        away = true;
+        await expect(memory.loadMemories(BOT)).rejects.toThrow('Orbit is away');
+        annaSays('again');
+        await vi.advanceTimersByTimeAsync(31_000);
+        expect(saved).toEqual([]);
+
+        away = false;
+        await vi.advanceTimersByTimeAsync(31_000);
+
+        const last = saved.at(-1)!;
+        expect(lines(last)).toEqual(['my cat is Miso', 'hi', 'again']);
+        expect(last.emotions.botEmotion.familiarity).toBe(95);
+        expect(last.personalInfo.preferences).toEqual(['coffee']);
+    });
+});
+
+describe('MemoryStorage: an answer that is not a list of memories', () => {
+    beforeEach(() => vi.stubEnv('BOT_SERVICE_TOKEN', 's'));
+    afterEach(() => {
+        vi.unstubAllEnvs();
+        vi.restoreAllMocks();
+    });
+    const storage = () => new PersistentMemory({ adminApiUrl: 'http://orbit.local' }).getMemoryStorage();
+
+    it.each([404, 405, 503])('a %i does not mean the bot knows nobody', async (status) => {
+        vi.spyOn(console, 'error').mockImplementation(() => undefined);
+        vi.spyOn(axios, 'get').mockRejectedValue(Object.assign(new Error('refused'), { response: { status } }));
+        await expect(storage().loadMemories(BOT)).rejects.toThrow('refused');
+    });
+
+    it('nor does a page', async () => {
+        vi.spyOn(console, 'error').mockImplementation(() => undefined);
+        vi.spyOn(axios, 'get').mockResolvedValue({ status: 200, data: '<html></html>' });
+        await expect(storage().loadMemories(BOT)).rejects.toThrow('No memories in the answer');
+    });
+
+    it('an empty list does', async () => {
+        vi.spyOn(axios, 'get').mockResolvedValue({ status: 200, data: { memories: [] } });
+        await expect(storage().loadMemories(BOT)).resolves.toEqual([]);
     });
 });

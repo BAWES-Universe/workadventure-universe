@@ -15,6 +15,9 @@ export type { MemoryForgetNotice, MemoryForgetHandler, ItemForgetNotice, ItemFor
 /** Answers from Orbit that no retry will change. A busy or unreachable Orbit, a refused token, or an Orbit that does not have the route yet (400, 404) is tried again. */
 const PERMANENT_REFUSALS = new Set([410, 422]);
 
+/** A Brick with many people has a big answer, so this is longer than for the small calls below. */
+const LOAD_TIMEOUT_MS = 30_000;
+
 /** A failed save in words, without the request it carried. */
 function describeSaveError(error: unknown): string {
     if (axios.isAxiosError(error)) {
@@ -310,13 +313,15 @@ export class MemoryStorage {
                     Authorization: `Bearer ${authToken}`,
                     ...SAVED_IDS_HEADERS,
                 },
+                // Saves wait for this answer: one that never comes must not hold them for good
+                timeout: LOAD_TIMEOUT_MS,
             });
 
             if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
                 console.log(`[MemoryStorage] Admin API response for bot ${botId}: status=${response.status}, hasMemories=${!!response.data?.memories}, count=${response.data?.memories?.length || 0}`);
             }
 
-            if (response.data && response.data.memories) {
+            if (Array.isArray(response.data?.memories)) {
                 const deserialized = response.data.memories.map((mem: any) => this.deserializeMemory(mem));
                 if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
                     const uuids = deserialized.map(m => m.userUuid).filter(Boolean);
@@ -325,24 +330,10 @@ export class MemoryStorage {
                 return deserialized;
             }
 
-            if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
-                console.warn(`[MemoryStorage] Admin API returned no memories data for bot ${botId}:`, response.data ? JSON.stringify(response.data).substring(0, 200) : 'empty body');
-            }
-
-            return [];
+            // Orbit answers for a bot nobody has talked to with an empty list. Anything else (a proxy's 404 or its own page while
+            // Orbit restarts) says nothing about what is saved, and taken as "nobody" it would have the next save replace it.
+            throw new Error(`No memories in the answer for bot ${botId} (status ${response.status})`);
         } catch (error: any) {
-            if (error.response?.status === 404) {
-                if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
-                    console.warn(`[MemoryStorage] Admin API returned 404 for bot ${botId} (no memories yet)`);
-                }
-                return [];
-            }
-            if (error.response?.status === 405) {
-                if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
-                    console.warn('[MemoryStorage] Admin API returned 405 - endpoint may not be available');
-                }
-                return [];
-            }
             if (error.response) {
                 console.error(`[MemoryStorage] Admin API error loading memories for bot ${botId}: status=${error.response.status}, body=${JSON.stringify(error.response.data || '')}`);
             } else {
