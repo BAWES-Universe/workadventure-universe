@@ -1,70 +1,133 @@
+import type { Readable } from "svelte/store";
 import type { Subscription } from "rxjs";
 import { blackListManager } from "../../WebRtc/BlackListManager";
 import type { BlackListManager } from "../../WebRtc/BlackListManager";
 import { friendsStore } from "../Stores/FriendsStore";
 import type { createFriendsStore } from "../Stores/FriendsStore";
 
-let started: (() => void) | undefined;
+/** How long a choice that did not get through waits before it is sent again; the last one repeats. */
+const RETRY_MS = [5_000, 15_000, 60_000, 300_000];
+
+export interface RequestBlockSync {
+    /** Chat blocks name people by chat address, also people who are away. Call it once the chat is there. */
+    watchChatBlocks(ignored: Readable<string[]>): void;
+    stop(): void;
+}
+
+let started: RequestBlockSync | undefined;
 
 /** Once per page: blocks and the friends list both outlive a room. */
-export function ensureRequestBlockSync(): void {
+export function ensureRequestBlockSync(): RequestBlockSync {
     started ??= startRequestBlockSync();
+    return started;
 }
 
 /**
  * A Block also stops that person's friend requests, which only Orbit can do: every block and unblock made here (card,
- * chat, or lifted from another device) is told to it, and the blocks it kept are put back after a reload.
+ * chat, or lifted from another device) is told to it, and the blocks it kept are put back after a reload. A person is
+ * named by account id from the map, and by chat address ("@...") from a chat.
  */
 export function startRequestBlockSync(
     store: Pick<ReturnType<typeof createFriendsStore>, "subscribe" | "act"> = friendsStore,
     blocks: BlackListManager = blackListManager
-): () => void {
+): RequestBlockSync {
     /** What was last chosen on this page, per person: it wins over a list read before Orbit took it. */
     const chosen = new Map<string, boolean>();
     /** Choices Orbit has not answered yet (not connected, or the call failed). */
     const unsent = new Set<string>();
     const sending = new Set<string>();
+    /** Blocks put back here from Orbit's list. */
+    const restored = new Set<string>();
     let restoring = false;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    let failures = 0;
 
-    function send(uuid: string): void {
-        if (sending.has(uuid)) return;
-        const block = chosen.get(uuid) === true;
-        sending.add(uuid);
-        // Any answer, a refusal too (no account to block), ends it; only a call that did not get through is tried again
-        Promise.resolve()
-            .then(() => store.act(uuid, block ? "block_requests" : "unblock_requests"))
-            .then(() => {
-                sending.delete(uuid);
-                // Changed again while this one was on its way
-                if ((chosen.get(uuid) === true) !== block) send(uuid);
-                else unsent.delete(uuid);
-            })
-            .catch(() => sending.delete(uuid));
+    function sendLater(): void {
+        if (retry !== undefined) return;
+        const wait = RETRY_MS[Math.min(failures, RETRY_MS.length - 1)];
+        failures += 1;
+        retry = setTimeout(() => {
+            retry = undefined;
+            for (const who of unsent) send(who);
+        }, wait);
     }
 
-    function choose(uuid: string, block: boolean): void {
+    function send(who: string): void {
+        if (sending.has(who)) return;
+        const block = chosen.get(who) === true;
+        sending.add(who);
+        // Any answer, a refusal too (no account to block), ends it; only a call that did not get through is tried again
+        Promise.resolve()
+            .then(() => store.act(who, block ? "block_requests" : "unblock_requests"))
+            .then((answer) => {
+                if (answer.error === "rate_limited") throw new Error(answer.error);
+                sending.delete(who);
+                failures = 0;
+                // Changed again while this one was on its way
+                if ((chosen.get(who) === true) !== block) send(who);
+                else unsent.delete(who);
+            })
+            .catch(() => {
+                sending.delete(who);
+                sendLater();
+            });
+    }
+
+    function choose(who: string, block: boolean): void {
         if (restoring) return;
-        chosen.set(uuid, block);
-        unsent.add(uuid);
-        send(uuid);
+        chosen.set(who, block);
+        unsent.add(who);
+        send(who);
     }
 
     const subscriptions: Subscription[] = [
         blocks.onBlockStream.subscribe((uuid) => choose(uuid, true)),
         blocks.onUnBlockStream.subscribe((uuid) => choose(uuid, false)),
     ];
-    const unsubscribe = store.subscribe((state) => {
-        if (state.status !== "ready") return;
-        restoring = true;
-        for (const uuid of state.list.requestBlocked) {
-            if (!chosen.has(uuid)) blocks.blackList(uuid);
-        }
-        restoring = false;
-        for (const uuid of unsent) send(uuid);
-    });
+    const unsubscribers: (() => void)[] = [];
+    unsubscribers.push(
+        store.subscribe((state) => {
+            if (state.status !== "ready") return;
+            const kept = new Set(state.list.requestBlocked);
+            restoring = true;
+            for (const uuid of kept) {
+                if (chosen.has(uuid) || blocks.isBlackListed(uuid)) continue;
+                blocks.blackList(uuid);
+                restored.add(uuid);
+            }
+            // Lifted somewhere else: the list no longer names them
+            for (const uuid of restored) {
+                if (kept.has(uuid) || chosen.has(uuid)) continue;
+                restored.delete(uuid);
+                blocks.cancelBlackList(uuid);
+            }
+            restoring = false;
+            for (const who of unsent) send(who);
+        })
+    );
 
-    return () => {
-        for (const subscription of subscriptions) subscription.unsubscribe();
-        unsubscribe();
+    let watched: Readable<string[]> | undefined;
+
+    return {
+        watchChatBlocks(ignored) {
+            if (watched === ignored) return;
+            watched = ignored;
+            let known = new Set<string>();
+            unsubscribers.push(
+                ignored.subscribe((list) => {
+                    const next = new Set(list);
+                    // The first list includes Blocks made before Orbit was told of any
+                    for (const chatId of next) if (!known.has(chatId)) choose(chatId, true);
+                    for (const chatId of known) if (!next.has(chatId)) choose(chatId, false);
+                    known = next;
+                })
+            );
+        },
+        stop() {
+            for (const subscription of subscriptions) subscription.unsubscribe();
+            for (const unsubscribe of unsubscribers) unsubscribe();
+            clearTimeout(retry);
+            retry = undefined;
+        },
     };
 }

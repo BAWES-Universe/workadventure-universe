@@ -21,8 +21,8 @@ function setup() {
     const state = writable<FriendsState>({ status: "signedOut" });
     const act = vi.fn().mockResolvedValue({ relationship: "none", error: "" });
     const blocks = new BlackListManager();
-    startRequestBlockSync({ subscribe: state.subscribe, act }, blocks);
-    return { state, act, blocks };
+    const sync = startRequestBlockSync({ subscribe: state.subscribe, act }, blocks);
+    return { state, act, blocks, sync };
 }
 
 describe("startRequestBlockSync", () => {
@@ -78,5 +78,47 @@ describe("startRequestBlockSync", () => {
         await settle();
         await settle();
         expect(act.mock.calls.at(-1)).toEqual(["omar", "unblock_requests"]);
+    });
+
+    it("tries a failed call again on a timer, with no new list", async () => {
+        vi.useFakeTimers();
+        const { act, blocks } = setup();
+        act.mockRejectedValueOnce(new Error("Orbit is down"));
+        act.mockResolvedValueOnce({ relationship: "", error: "rate_limited" });
+        blocks.blackList("omar");
+        await vi.advanceTimersByTimeAsync(5_000);
+        await vi.advanceTimersByTimeAsync(15_000);
+        expect(act.mock.calls).toHaveLength(3);
+        await vi.advanceTimersByTimeAsync(600_000);
+        expect(act.mock.calls).toHaveLength(3);
+        vi.useRealTimers();
+    });
+
+    it("lifts a block it put back once the list drops it, but not one chosen here", async () => {
+        const { state, blocks, act } = setup();
+        blocks.blackList("lina");
+        state.set(ready(["omar"]));
+        await settle();
+        state.set(ready([]));
+        await settle();
+        expect(blocks.isBlackListed("omar")).toBe(false);
+        expect(blocks.isBlackListed("lina")).toBe(true);
+        expect(act.mock.calls).toEqual([["lina", "block_requests"]]);
+    });
+
+    it("tells Orbit of chat blocks by chat address: older ones, new ones and lifted ones, with the person away", async () => {
+        const { act, sync } = setup();
+        const ignored = writable(["@old:chat"]);
+        sync.watchChatBlocks(ignored);
+        await settle();
+        ignored.set(["@old:chat", "@omar:chat"]);
+        await settle();
+        ignored.set(["@omar:chat"]);
+        await settle();
+        expect(act.mock.calls).toEqual([
+            ["@old:chat", "block_requests"],
+            ["@omar:chat", "block_requests"],
+            ["@old:chat", "unblock_requests"],
+        ]);
     });
 });

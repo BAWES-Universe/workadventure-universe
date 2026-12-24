@@ -2267,6 +2267,7 @@ export class GameScene extends DirtyScene {
                     })
                     .then((chatConnection) => {
                         this._chatConnection = chatConnection;
+                        ensureRequestBlockSync().watchChatBlocks(chatConnection.ignoredUsers);
                         const connection = this.connection;
                         const allUserSpace = this.allUserSpace;
 
