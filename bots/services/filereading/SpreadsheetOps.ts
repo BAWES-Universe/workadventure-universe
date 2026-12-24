@@ -945,17 +945,19 @@ interface Edit {
 }
 
 /**
- * A number only as it was written: a leading zero ("00456") or more than the 15 digits a spreadsheet keeps (a long ID) would be changed
- * by writing it as a number. Null when it is no number at all.
+ * A number only as it was written: a leading zero ("00456") or plus ("+965"), a whole number of more than the 15 digits a spreadsheet
+ * keeps (a long ID), or one too small to keep would be changed by writing it as a number. A worked-out decimal that reads back the same
+ * is kept. Null when it is no number at all.
  */
 function numberOf(written: string): number | 'would_change' | null {
     const text = written.trim();
     const value = Number(text);
     if (text === '' || !Number.isFinite(value)) return null;
     const parts = /^[+-]?(\d*)(?:\.(\d*))?(?:e[+-]?\d+)?$/i.exec(text);
-    if (!parts || /^0\d/.test(parts[1])) return 'would_change';
+    if (!parts || /^0\d/.test(parts[1]) || text.startsWith('+')) return 'would_change';
     const digits = `${parts[1]}${parts[2] ?? ''}`.replace(/^0+/, '').replace(/0+$/, '');
-    return digits.length > 15 ? 'would_change' : value;
+    if (value === 0 && digits !== '') return 'would_change';
+    return digits.length > 15 && (Number.isInteger(value) || String(value) !== text) ? 'would_change' : value;
 }
 
 /** Whether a number format shows a date: it has a day or a year in it, outside its quoted words and marks. */
@@ -968,7 +970,8 @@ function dateOf(written: string, before: Cell | undefined, date1904: boolean): E
     const [year, month, day, hour, minute] = match.slice(1).map((part) => Number(part ?? 0));
     const at = Date.UTC(year, month - 1, day);
     // The 30th of February is no date; before March 1900 the two calendars a spreadsheet uses disagree
-    if (new Date(at).getUTCDate() !== day || month < 1 || month > 12 || hour > 23 || minute > 59) return undefined;
+    // Date.UTC reads the years 0 to 99 as 1900 to 1999
+    if (new Date(at).getUTCFullYear() !== year || new Date(at).getUTCDate() !== day || month < 1 || month > 12 || hour > 23 || minute > 59) return undefined;
     if (at < (date1904 ? Date.UTC(1904, 0, 1) : Date.UTC(1900, 2, 1))) return undefined;
     const days = (at - (date1904 ? Date.UTC(1904, 0, 1) : Date.UTC(1899, 11, 30))) / 86_400_000;
     const timed = match[4] !== undefined;

@@ -376,8 +376,8 @@ function why(problem: Problem, names: readonly string[]): Line {
         duplicate_cell: { en: `${cell} was listed twice, so I changed nothing. Which value do you want?`, ar: `ذُكرت الخلية ${cell} مرتين، لذلك لم أغيّر شيئاً. أي قيمة تريد؟` },
         merged_cell: { en: `${cell} is inside a merged block. Give me the block’s first cell.`, ar: `الخلية ${cell} داخل خلايا مدمجة. أعطني أول خلية فيها.` },
         number_would_change: {
-            en: `${cell} wouldn’t keep that number as written (a zero in front, or too many digits), so I changed nothing. Should it go in as text?`,
-            ar: `لن تحتفظ الخلية ${cell} بهذا الرقم كما كُتب (صفر في أوله أو أرقام كثيرة جداً)، لذلك لم أغيّر شيئاً. هل أكتبه كنص؟`,
+            en: `${cell} wouldn’t keep that number as written (a zero or a plus in front, or too many digits), so I changed nothing. Should it go in as text?`,
+            ar: `لن تحتفظ الخلية ${cell} بهذا الرقم كما كُتب (صفر أو علامة + في أوله، أو أرقام كثيرة جداً)، لذلك لم أغيّر شيئاً. هل أكتبه كنص؟`,
         },
         bad_value: { en: `I didn’t get a value ${cell} can take, so I changed nothing.`, ar: `لم تصلني قيمة صالحة للخلية ${cell}، لذلك لم أغيّر شيئاً.` },
     };
