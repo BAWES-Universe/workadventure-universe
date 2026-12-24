@@ -22,6 +22,7 @@ import {
     fold,
     blankRepeats,
     hasContent,
+    linkedBlank,
     loadBook,
     position,
     readsAgree,
@@ -119,7 +120,8 @@ function seen(sheet: Sheet, ref: string): Seen {
         else if (!link) link = plain[1].replace(/""/g, '"');
     }
     const formula = !!cell.f || !!raw?.formula;
-    if (cell.t === 'z') return { ...none, link, unknown, formula };
+    // A copy holds an empty linked cell as an empty text: the two are the same cell
+    if (cell.t === 'z' || linkedBlank(cell)) return { ...none, link, unknown, formula };
     const date = cell.t === 'n' && showsDate(sheet, cell.z);
     // The same day is another number in a file that counts from 1904
     const value = date && sheet.date1904 ? Number(cell.v) + DATE_1904_OFFSET : cell.v;

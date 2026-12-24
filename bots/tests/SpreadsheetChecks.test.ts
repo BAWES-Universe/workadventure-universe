@@ -596,6 +596,16 @@ describe('what counts as data, and as one link', () => {
         }
     });
 
+    it('finds no difference between a linked title over empty cells and the copy that holds them as empty text', async () => {
+        const made = workbook([{ name: 'S', rows: [['Title'], ['Desk', 2]], with: (s) => (s.A1.l = { Target: 'https://a.example.test/' }) }]);
+        const source = await patched(made, (parts) => swap(parts, 'xl/worksheets/sheet1.xml', /(<hyperlink[^>]*ref=")A1(")/, '$1A1:C1$2'));
+        const copy = workbook([{ name: 'S', rows: [['Title', '', ''], ['Desk', 2]], with: (s) => ['A1', 'B1', 'C1'].forEach((ref) => (s[ref].l = { Target: 'https://a.example.test/' })) }]);
+        const { result } = await against(copy, source);
+        expect(result.verdict).toBe('matched');
+        const [tab] = (await counts(copy)).result.tabs;
+        expect([tab.rows, tab.addressCells, tab.clickable]).toEqual([2, 1, 1]);
+    });
+
     it('matches rows by a column without leaving out an unnamed formula whose result was not saved', async () => {
         const source = workbook([{ name: 'S', rows: [['Id'], ['1'], ['2']] }]);
         const made = workbook([{ name: 'S', rows: [['Id'], ['1', 'x'], ['2']] }]);
