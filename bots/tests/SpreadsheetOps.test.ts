@@ -436,6 +436,12 @@ describe('change cells in a copy', () => {
         expect(made(await run(book, { op: 'copy' })).files[0].tabs[0]).toMatchObject({ addressCells: 1, hyperlinkCells: 1 });
     });
 
+    it('copies a linked formula whose saved result shows nothing', async () => {
+        const made_ = workbook([{ name: 'S', rows: [['a', '']], with: (s) => (s.B1 = { t: 's', v: '', f: 'IF(A1="","",A1)', l: { Target: 'https://a.example.test/' } }) }]);
+        const book = await patched(made_, (parts) => swap(parts, 'xl/worksheets/sheet1.xml', /<c r="B1"[^>]*?(\/>|>.*?<\/c>)/, '<c r="B1" t="str"><f>IF(A1="","",A1)</f><v></v></c>'));
+        for (const op of [{ op: 'copy' } as const, { ...edit([{ cell: 'A1', type: 'text', value: 'b' }]), valuesOnly: true }]) expect(await run(book, op)).toMatchObject({ status: 'ok' });
+    });
+
     it('counts two separate links to one address on empty cells as two', async () => {
         const link = { Target: 'https://a.example.test/' };
         const book = workbook([{ name: 'S', rows: [['a']], with: (s) => { s.A3 = { t: 's', v: '', l: link }; s.C5 = { t: 's', v: '', l: link }; s['!ref'] = 'A1:C5'; } }]);
