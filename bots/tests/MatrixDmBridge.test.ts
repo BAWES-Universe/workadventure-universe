@@ -5576,3 +5576,57 @@ describe('MatrixDmBridge a reply made from a file review\'s notes, and a third p
         expect(keep).toHaveBeenCalledTimes(1);
     });
 });
+
+describe('a turn spoken on a linked device, in the chat (device link part 8)', () => {
+    const person = { matrixUserId: ALICE, uuid: 'uuid-alice', name: 'Alice', isGuest: false };
+    const brick = { botId: BOT, name: 'Guide', enabled: true, aiProviderRef: 'p' } as never;
+
+    it('is answered without a word in the conversation log, on its own, with instructions to be read aloud', async () => {
+        const { DmReplyService } = await import('../server/DmReplyService');
+        const { ConversationMemory } = await import('../memory/ConversationMemory');
+        const service = Object.create(DmReplyService.prototype) as InstanceType<typeof DmReplyService>;
+        const storage = { startConversation: vi.fn(), addMessage: vi.fn(async () => undefined) };
+        const asked: string[] = [];
+        const stream = vi.fn(async function* (_bot: string, _player: number, _text: string, instructions: string) {
+            asked.push(instructions);
+            yield { content: 'It is noon.', done: true };
+        });
+        Object.assign(service, {
+            playerIds: new Map(),
+            nextPlayerId: -1,
+            loadedBots: new Set([BOT]),
+            botManager: { getBot: () => null },
+            getBotConfig: async () => brick,
+            aiService: { generateBotResponseStream: stream },
+            conversationMemory: new ConversationMemory(),
+            conversationStorage: storage,
+        });
+        await (service as any).replyNow(BOT, person, 'what time is it', [], { spoken: true });
+        expect(asked[0]).toContain('through their linked device');
+        await (service as any).replyNow(BOT, person, 'and tomorrow', [], {});
+        expect(asked[1]).not.toContain('through their linked device');
+        expect(storage.startConversation).not.toHaveBeenCalled();
+        expect(storage.addMessage).not.toHaveBeenCalled();
+    });
+
+    it("puts the answer in the person's own chat and nothing of what they said, in no other room", async () => {
+        const client = makeClient();
+        const deps = makeDeps();
+        const bridge = new MatrixDmBridge(config, client as never, deps);
+        await bridge.deliverSpokenReply(BOT, ROOM, person, brick, { text: 'It is noon.', media: [] });
+        const sends = [...client.sendText.mock.calls, ...client.sendMessage.mock.calls] as unknown[][];
+        expect(sends.length).toBeGreaterThan(0);
+        expect(sends.every((call) => call[0] === BOT_USER && call[1] === ROOM)).toBe(true);
+        expect(JSON.stringify(sends)).toContain('It is noon.');
+    });
+
+    it('says whether the person may talk to the Brick, or that it cannot tell', async () => {
+        const deps = makeDeps();
+        const bridge = new MatrixDmBridge(config, makeClient() as never, deps);
+        expect(await bridge.mayTalk(BOT, ALICE)).toBe(true);
+        deps.checkAccess.mockResolvedValue({ allowed: false, reason: 'restricted', user: null });
+        expect(await bridge.mayTalk(BOT, ALICE)).toBe(false);
+        deps.checkAccess.mockResolvedValue({ allowed: false, reason: 'admin_api_unreachable', user: null });
+        expect(await bridge.mayTalk(BOT, ALICE)).toBeNull();
+    });
+});

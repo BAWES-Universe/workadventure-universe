@@ -7,7 +7,7 @@ import type { AdminApiService } from '../server/AdminApiService';
 import { FileParser } from '../services/FileParser';
 import { NoteHearing, type Clip, type HearingSettings, type NoteAllowance } from './NoteHearing';
 import { NoteLength } from './NoteLength';
-import { NoteTurns, needsAll, type GuestNotes, type NoteSender, type TurnHeard } from './NoteTurns';
+import { NoteTurns, needsAll, type GuestNotes, type NoteSender, type SpokenNotes, type TurnHeard } from './NoteTurns';
 import { SonioxNotes } from './SonioxNotes';
 import { ListeningBudget } from './VoiceListening';
 import { BotVoiceSettings } from './VoiceSettings';
@@ -61,6 +61,8 @@ export interface NoteHearingService {
     readonly limits: NoteLimits;
     /** Voice notes to the Brick for guests: always the turns at Orbit (an Orbit from before has none, so it hears none). */
     readonly guest: GuestNotes;
+    /** Turns spoken on a linked device, for a bot: the same turns at Orbit, so none with an Orbit from before. */
+    readonly spoken: SpokenNotes;
 }
 
 /** Null where hearing can't work: no Orbit set up for voice. */
@@ -186,6 +188,16 @@ export function buildNoteHearing(admin: AdminApiService, env: NodeJS.ProcessEnv 
         },
         startCleaning: () => turns.startCleaning(),
         guest: turns,
+        spoken: {
+            spokenNote: async (input) => {
+                // What the answer would run on, for the person's reply allowance, as for a voice note
+                const source = input.source ?? (await replySource(input.botId).catch(() => null)) ?? undefined;
+                return turns.spokenNote({ ...input, ...(source ? { source } : {}) });
+            },
+            answered: (turnId, generation, answer) => turns.answered(turnId, generation, answer),
+            answerFailed: (turnId, generation) => turns.answerFailed(turnId, generation),
+            delivered: (turnId) => turns.delivered(turnId),
+        },
     };
 }
 

@@ -44,6 +44,15 @@ export type GuestNoteTurn =
     /** It may have been heard or answered by a server that is gone: never run again on its own. "Couldn't finish this one." */
     | { kind: 'uncertain' };
 
+/** Where a turn spoken on a linked device stands: heard, or why not. */
+export type SpokenTurn =
+    | Extract<GuestNoteTurn, { kind: 'heard' | 'answered' | 'expired' | 'uncertain' }>
+    /** `limit`: the person's replies or note minutes are used up until `resetsAt`; `replyLimit` is there when the chat has a card for it. */
+    | { kind: 'refused'; why: 'too-long' | 'busy' | 'failed' | 'no-hearing' | 'limit'; resetsAt?: string; replyLimit?: { limit: string; resetsAt: string; who: string } };
+
+/** What a spoken turn needs of note turns. */
+export type SpokenNotes = Pick<NoteTurns, 'spokenNote' | 'answered' | 'answerFailed' | 'delivered'>;
+
 const GUEST_BRICK = 'guest-brick';
 
 /** What the Brick for guests needs of note turns. */
@@ -380,28 +389,103 @@ export class NoteTurns {
                 if (reservation.reason === 'too-long') return { kind: 'refused', why: 'too-long', longestSeconds: (reservation as Extract<Reservation, { reason: 'too-long' }>).longestSeconds };
                 return { kind: 'refused', why: reservation.reason === 'busy' ? 'busy' : 'failed' };
             }
-            const turn = reservation.turn;
-            if (reservation.answer?.answer !== undefined) return { kind: 'answered', turnId: turn.id, transcript: reservation.answer.transcript, answer: reservation.answer.answer };
-            if (turn.state === 'reserved' || turn.state === 'hearing') {
-                const started = this.now();
-                const heard = await this.hearStage(turn.id, measured, { started, downloadMs: 0 });
-                if ('reason' in heard) return { kind: 'refused', why: heard.reason === 'busy' ? 'busy' : 'failed' };
-            } else if (turn.state === 'answering') {
-                return { kind: 'refused', why: 'busy' };
-            } else if (turn.state === 'answered' || turn.state === 'delivered') {
-                return { kind: 'expired' };
-            } else if (turn.state !== 'heard') {
-                return { kind: 'uncertain' };
-            }
-            const lease = await this.options.orbit.leaseVoiceNote(turn.id, { stage: 'answer' }, this.timeoutMs);
-            if (!('generation' in lease)) {
-                const reason = (lease as { reason: string }).reason;
-                return reason === 'held' ? { kind: 'refused', why: 'busy' } : reason === 'expired' ? { kind: 'expired' } : { kind: 'uncertain' };
-            }
-            if (typeof lease.transcript !== 'string') return { kind: 'uncertain' };
-            return { kind: 'heard', turnId: turn.id, generation: lease.generation, transcript: lease.transcript };
+            return await this.holdAnswer(reservation, measured);
         } catch (error) {
             this.log(`could not hear a note for the Brick for guests (${describe(error)})`);
+            return { kind: 'refused', why: 'failed' };
+        }
+    }
+
+    /** A reserved turn whose caller answers it: its kept answer, or its words with the answer stage held for the caller. */
+    private async holdAnswer(
+        reservation: Extract<Reservation, { ok: true }>,
+        measured: { seconds: number; bytes: Uint8Array; filename: string },
+        botId?: string
+    ): Promise<Extract<GuestNoteTurn, { kind: 'heard' | 'answered' | 'expired' | 'uncertain' }> | { kind: 'refused'; why: 'busy' | 'failed' }> {
+        const turn = reservation.turn;
+        if (reservation.answer?.answer !== undefined) return { kind: 'answered', turnId: turn.id, transcript: reservation.answer.transcript, answer: reservation.answer.answer };
+        if (turn.state === 'reserved' || turn.state === 'hearing') {
+            const started = this.now();
+            const heard = await this.hearStage(turn.id, measured, { started, downloadMs: 0, ...(botId ? { botId } : {}) });
+            if ('reason' in heard) return { kind: 'refused', why: heard.reason === 'busy' ? 'busy' : 'failed' };
+        } else if (turn.state === 'answering') {
+            return { kind: 'refused', why: 'busy' };
+        } else if (turn.state === 'answered' || turn.state === 'delivered') {
+            return { kind: 'expired' };
+        } else if (turn.state !== 'heard') {
+            return { kind: 'uncertain' };
+        }
+        const lease = await this.options.orbit.leaseVoiceNote(turn.id, { stage: 'answer' }, this.timeoutMs);
+        if (!('generation' in lease)) {
+            const reason = (lease as { reason: string }).reason;
+            return reason === 'held' ? { kind: 'refused', why: 'busy' } : reason === 'expired' ? { kind: 'expired' } : { kind: 'uncertain' };
+        }
+        if (typeof lease.transcript !== 'string') return { kind: 'uncertain' };
+        return { kind: 'heard', turnId: turn.id, generation: lease.generation, transcript: lease.transcript };
+    }
+
+    /**
+     * A turn spoken on a linked device (device link contract v2.2, part 8): measured, reserved as a voice note to the bot with the
+     * turn id and the device, heard, and then the answer stage is held for the caller, who says `answered` or `answerFailed`. The
+     * same turn asked again gives back its kept answer, or its words without a second hearing.
+     */
+    async spokenNote(input: {
+        botId: string;
+        userId: string;
+        turnId: string;
+        deviceId: string;
+        bytes: Uint8Array;
+        contentHash: string;
+        source?: NoteSender['source'];
+    }): Promise<SpokenTurn> {
+        try {
+            if (!needsAll(await this.capabilities())) return { kind: 'refused', why: 'no-hearing' };
+            const free = this.admit();
+            if (!free) return { kind: 'refused', why: 'busy' };
+            let measured: Awaited<ReturnType<NoteTurnsOptions['length']['measure']>>;
+            try {
+                measured = await this.options.length.measure(input.bytes, await this.options.longestSeconds());
+            } finally {
+                free();
+            }
+            if ('reason' in measured) {
+                if (measured.reason === 'unavailable') this.log('ffmpeg is not available: notes are not heard');
+                return { kind: 'refused', why: measured.reason === 'too-long' ? 'too-long' : 'failed' };
+            }
+            const reservation = await this.options.orbit.reserveVoiceNote(
+                {
+                    scope: 'bot',
+                    botId: input.botId,
+                    userId: input.userId,
+                    isGuest: false,
+                    clientTurnId: clientTurnIdOf(input.turnId),
+                    contentHash: input.contentHash,
+                    seconds: Math.max(1, Math.ceil(measured.seconds)),
+                    adapters: this.adapters(),
+                    source: input.source ?? 'universe-ai',
+                    deviceId: input.deviceId,
+                },
+                this.timeoutMs
+            );
+            if ('reason' in reservation) {
+                switch (reservation.reason) {
+                    case 'expired':
+                        return { kind: 'expired' };
+                    case 'reply-limit':
+                        return { kind: 'refused', why: 'limit', resetsAt: reservation.allowance.resetsAt, replyLimit: reservation.allowance };
+                    case 'note-minutes':
+                        return { kind: 'refused', why: 'limit', resetsAt: reservation.resetsAt };
+                    case 'too-long':
+                    case 'busy':
+                    case 'no-hearing':
+                        return { kind: 'refused', why: reservation.reason };
+                    default:
+                        return { kind: 'refused', why: 'failed' };
+                }
+            }
+            return await this.holdAnswer(reservation, measured, input.botId);
+        } catch (error) {
+            this.log(`could not hear a spoken turn (${describe(error)})`);
             return { kind: 'refused', why: 'failed' };
         }
     }
