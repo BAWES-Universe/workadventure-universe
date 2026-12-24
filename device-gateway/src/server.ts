@@ -74,6 +74,7 @@ export class DeviceGateway implements Host {
     private readonly held = new Map<string, Connection>();
     private readonly unlinked = new Map<string, number>();
     private unlinkedTotal = 0;
+    private accepted = 0;
     private pingTimer?: NodeJS.Timeout;
     private reportTimer?: NodeJS.Timeout;
 
@@ -118,13 +119,19 @@ export class DeviceGateway implements Host {
         await new Promise((resolve) => this.server.close(resolve));
     }
 
-    hold(publicKey: string, connection: Connection): void {
-        const older = this.held.get(publicKey);
-        this.held.set(publicKey, connection);
-        if (older && older !== connection) {
+    hold(publicKey: string, connection: Connection): boolean {
+        const other = this.held.get(publicKey);
+        if (other && other.order > connection.order) {
             this.counts.add("replaced");
-            older.close(4000);
+            connection.close(4000);
+            return false;
         }
+        this.held.set(publicKey, connection);
+        if (other && other !== connection) {
+            this.counts.add("replaced");
+            other.close(4000);
+        }
+        return true;
     }
 
     release(publicKey: string, connection: Connection): void {
@@ -164,7 +171,7 @@ export class DeviceGateway implements Host {
         this.wss.handleUpgrade(req, socket, head, (ws) => {
             this.unlinked.set(address ?? "", from + 1);
             this.unlinkedTotal++;
-            const connection = new Connection(this, ws, address);
+            const connection = new Connection(this, ws, address, ++this.accepted);
             connection.onSettled = () => {
                 const left = (this.unlinked.get(address ?? "") ?? 1) - 1;
                 if (left > 0) this.unlinked.set(address ?? "", left);
