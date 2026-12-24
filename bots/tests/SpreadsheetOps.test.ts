@@ -384,6 +384,30 @@ describe('change cells in a copy', () => {
         expect(result.facts).toMatchObject({ linksKept: ['B1'], linksRemoved: ['C1'] });
     });
 
+    it('writes a date as a date, keeping how the cell showed dates', async () => {
+        const book = workbook([{ name: 'S', rows: [['a', 45000, 'b']], with: (s) => (s['B1'] = { t: 'n', v: 45000, z: 'dd/mm/yyyy' }) }]);
+        const result = made(await run(book, edit([{ cell: 'A1', type: 'date', value: '2026-03-09' }, { cell: 'B1', type: 'date', value: '2026-03-10' }, { cell: 'C1', type: 'date', value: '2026-03-09 14:30' }])));
+        const sheet = XLSX.read(bytesOf(result.files[0]), { type: 'array', cellNF: true }).Sheets.S;
+        expect([sheet.A1.t, sheet.A1.v, sheet.A1.z]).toEqual(['n', 46090, 'yyyy-mm-dd']);
+        expect([sheet.B1.v, sheet.B1.z]).toEqual([46091, 'dd/mm/yyyy']);
+        expect(sheet.C1.v).toBeCloseTo(46090 + 14.5 / 24, 8);
+    });
+
+    it('refuses a number that would not be kept as written, and a date that is no date', async () => {
+        const book = workbook([{ name: 'S', rows: [['a', 'b']] }]);
+        for (const [type, value, reason] of [
+            ['number', '00456', 'number_would_change'],
+            ['number', '1234567890123456789', 'number_would_change'],
+            ['number', '0x1F', 'number_would_change'],
+            ['date', '2026-02-30', 'bad_value'],
+            ['date', 'next Friday', 'bad_value'],
+        ] as const) {
+            const result = await run(book, edit([{ cell: 'A1', type, value }]));
+            expect(result, value).toMatchObject({ status: 'declined', problems: [{ reason }] });
+        }
+        for (const value of ['0', '0.50', '-1', '1000000000000000000', '3.14', '1e3']) expect((await run(book, edit([{ cell: 'A1', type: 'number', value }]))).status, value).toBe('ok');
+    });
+
     it('makes all the changes or none: a duplicate, a wrong tab, an address that is none, or a bad value refuses the lot', async () => {
         const book = workbook([{ name: 'S', rows: [['a', 'b']], with: (s) => (s['!merges'] = [XLSX.utils.decode_range('A2:B2')]) }]);
         for (const [change, reason] of [

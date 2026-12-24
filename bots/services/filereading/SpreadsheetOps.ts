@@ -939,7 +939,39 @@ interface Edit {
     tab: number;
     ref: string;
     /** The cell's new value, or null to clear it. */
-    value: { t: 's' | 'n' | 'b'; v: string | number | boolean } | null;
+    value: { t: 's' | 'n' | 'b'; v: string | number | boolean; z?: string } | null;
+}
+
+/**
+ * A number only as it was written: a leading zero ("00456") or more than the 15 digits a spreadsheet keeps (a long ID) would be changed
+ * by writing it as a number. Null when it is no number at all.
+ */
+function numberOf(written: string): number | 'would_change' | null {
+    const text = written.trim();
+    const value = Number(text);
+    if (text === '' || !Number.isFinite(value)) return null;
+    const parts = /^[+-]?(\d*)(?:\.(\d*))?(?:e[+-]?\d+)?$/i.exec(text);
+    if (!parts || /^0\d/.test(parts[1])) return 'would_change';
+    const digits = `${parts[1]}${parts[2] ?? ''}`.replace(/^0+/, '').replace(/0+$/, '');
+    return digits.length > 15 ? 'would_change' : value;
+}
+
+/** Whether a number format shows a date: it has a day or a year in it, outside its quoted words and marks. */
+const showsDate = (format: string): boolean => /[dy]/i.test(format.replace(/"[^"]*"|\[[^\]]*\]|\\./g, ''));
+
+/** "2026-03-09" (or with " 14:30") as the number a spreadsheet keeps for it, shown as the cell showed dates or else as it was written. */
+function dateOf(written: string, before: Cell | undefined, date1904: boolean): Edit['value'] | undefined {
+    const match = /^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2}))?$/.exec(written.trim());
+    if (!match) return undefined;
+    const [year, month, day, hour, minute] = match.slice(1).map((part) => Number(part ?? 0));
+    const at = Date.UTC(year, month - 1, day);
+    // The 30th of February is no date; before March 1900 the two calendars a spreadsheet uses disagree
+    if (new Date(at).getUTCDate() !== day || month < 1 || month > 12 || hour > 23 || minute > 59) return undefined;
+    if (at < (date1904 ? Date.UTC(1904, 0, 1) : Date.UTC(1900, 2, 1))) return undefined;
+    const days = (at - (date1904 ? Date.UTC(1904, 0, 1) : Date.UTC(1899, 11, 30))) / 86_400_000;
+    const timed = match[4] !== undefined;
+    const kept = before?.t === 'n' && before.z && showsDate(before.z) && (!timed || /h/i.test(before.z)) ? before.z : undefined;
+    return { t: 'n', v: days + (hour * 60 + minute) / 1440, z: kept ?? (timed ? 'yyyy-mm-dd hh:mm' : 'yyyy-mm-dd') };
 }
 
 /** The changes asked for, each checked against the workbook; all of them or none. */
@@ -976,7 +1008,14 @@ function editsOf(source: Source, changes: readonly CellChange[]): Edit[] | Probl
         const text = change.value;
         if (change.type === 'clear') value = null;
         else if (change.type === 'text' && typeof text === 'string' && text.length <= MAX_SHEET_CELL_CHARS) value = { t: 's', v: text };
-        else if (change.type === 'number' && typeof text === 'string' && text.trim() !== '' && Number.isFinite(Number(text.trim()))) value = { t: 'n', v: Number(text.trim()) };
+        else if (change.type === 'number' && typeof text === 'string') {
+            const number = numberOf(text);
+            if (number === 'would_change') {
+                problems.push({ reason: 'number_would_change', tab: tab.name, cell: ref });
+                continue;
+            }
+            if (number !== null) value = { t: 'n', v: number };
+        } else if (change.type === 'date' && typeof text === 'string') value = dateOf(text, tab.cells.get(ref), source.book.date1904);
         else if (change.type === 'yes_no' && /^\s*(true|false|yes|no)\s*$/i.test(text ?? '')) value = { t: 'b', v: /^\s*(true|yes)\s*$/i.test(text as string) };
         if (value === undefined) problems.push({ reason: 'bad_value', tab: tab.name, cell: ref });
         else edits.push({ tab: found, ref, value });
@@ -985,7 +1024,7 @@ function editsOf(source: Source, changes: readonly CellChange[]): Edit[] | Probl
 }
 
 const holds = (cell: Cell | undefined, value: Edit['value']): boolean =>
-    value === null ? !cell || (cell.t === 'z' && !cell.link) : !!cell && !cell.f && cell.t === value.t && cell.v === value.v;
+    value === null ? !cell || (cell.t === 'z' && !cell.link) : !!cell && !cell.f && cell.t === value.t && cell.v === value.v && (!value.z || cell.z === value.z);
 
 /**
  * What becomes of a cell's link when its value changes: a cell that showed its own address follows the new address, or loses the
@@ -1004,7 +1043,8 @@ function cellAfter(before: Cell | undefined, value: Edit['value']): Cell | undef
     const { link } = linkAfter(before, value);
     const notes = before?.notes;
     if (value === null) return notes ? { t: 'z', notes } : undefined;
-    return { t: value.t, v: value.v, ...(value.t === 'n' && before?.t === 'n' && before.z ? { z: before.z } : {}), ...(link ? { link } : {}), ...(notes ? { notes } : {}) };
+    const z = value.z ?? (value.t === 'n' && before?.t === 'n' ? before.z : undefined);
+    return { t: value.t, v: value.v, ...(z ? { z } : {}), ...(link ? { link } : {}), ...(notes ? { notes } : {}) };
 }
 
 /** The source's tabs with the changes made: what the new file must be. */
