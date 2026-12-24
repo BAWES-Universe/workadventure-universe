@@ -117,6 +117,8 @@ export interface HeldFacts {
     share: number;
     held: number;
     chatLeft: number;
+    /** When it can be checked again: later than `resumesAt` when the day's runs are used up too. */
+    eligibleAt?: string;
 }
 
 /** The field of a held notice's message that the game draws as its card (universe-ux #71). */
@@ -125,16 +127,20 @@ export const HELD_KEY = 'universe.held';
 const HELD_WORDS_MAX = 4000;
 
 export function heldFieldOf(notice: HeldNotice): Record<string, unknown> {
-    return { v: 1, kind: notice.kind, resumesAt: notice.resumesAt, words: notice.words.trim().slice(0, HELD_WORDS_MAX), ...(notice.facts ?? {}) };
+    const { eligibleAt, ...figures } = notice.facts ?? {};
+    // The words are cleaned here as any message's are: the chat's own guard reads the body, not this field
+    const words = hideSecrets(notice.words.trim()).slice(0, HELD_WORDS_MAX);
+    return { v: 1, kind: notice.kind, resumesAt: eligibleAt ?? notice.resumesAt, words, ...figures };
 }
 
 function heldFactsOf(raw: unknown): HeldFacts | undefined {
     if (typeof raw !== 'object' || raw === null) return undefined;
-    const { reason, used, share, held, chatLeft } = raw as Record<string, unknown>;
+    const { reason, used, share, held, chatLeft, eligibleAt } = raw as Record<string, unknown>;
     const figure = (value: unknown): value is number => typeof value === 'number' && Number.isInteger(value) && value >= 0;
     if (reason !== 'window_full' && reason !== 'share_full') return undefined;
     if (!figure(used) || !figure(share) || !figure(held) || !figure(chatLeft)) return undefined;
-    return { reason, used, share, held, chatLeft };
+    const later = typeof eligibleAt === 'string' && !Number.isNaN(Date.parse(eligibleAt)) ? eligibleAt : undefined;
+    return { reason, used, share, held, chatLeft, ...(later ? { eligibleAt: later } : {}) };
 }
 
 /** A run Orbit gave up on without a report (a one-off reminder that failed every try): its person is told once, then Orbit is told they were. */
@@ -333,14 +339,22 @@ const FAILED_WORDS: Record<'no_chat' | 'not_allowed', string> = {
 const HELD_WHAT: Record<DueRun['kind'], string> = { reminder: 'task', schedule: 'scheduled task', watch: 'check', goal: 'goal' };
 
 /**
- * A goal or task that waits for usage, said once and short: what waits, why, and when it carries on. The task's own words are
- * never pasted in; the card holds them behind "See the task". Chat is only promised while the person has replies left for it.
+ * A goal or task that waits for usage, said once and short: what waits, why, and when it can be checked again. The task's own
+ * words are never pasted in; the card holds them behind "See the task". Only what the figures show is claimed: with none, no
+ * reason and nothing about chat.
  */
 export function heldText(notice: Pick<HeldNotice, 'kind' | 'resumesAt' | 'timeZone' | 'facts'>): string {
-    const out = notice.facts?.chatLeft === 0;
-    const why = out ? 'your replies for this window are used up' : 'goals and tasks have used their part of your usage for now';
-    const chat = out ? '' : ' You can still chat with me as usual.';
-    return `A ${HELD_WHAT[notice.kind]} has to wait: ${why}. Nothing is lost, and it carries on at ${clockTime(notice.resumesAt, notice.timeZone ?? 'UTC')}.${chat}`;
+    const { facts } = notice;
+    const why = !facts
+        ? 'it is waiting for usage'
+        : facts.reason === 'share_full'
+        ? 'goals and tasks have used their part of your usage for now'
+        : facts.chatLeft === 0
+        ? 'your replies for this window are used up'
+        : 'there is no room left for goals and tasks in this window';
+    const chat = facts && facts.chatLeft > 0 ? ' You can still chat with me as usual.' : '';
+    const at = clockTime(facts?.eligibleAt ?? notice.resumesAt, notice.timeZone ?? 'UTC');
+    return `A ${HELD_WHAT[notice.kind]} has to wait: ${why}. Nothing is lost, and it is eligible to be checked again at ${at}.${chat}`;
 }
 
 /**

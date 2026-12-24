@@ -95,10 +95,39 @@ describe("the card for a check that waits for usage", () => {
         expect(open.usage).toHaveBeenCalled();
     });
 
-    it("promises no chat when the replies are used up, and no time once it has passed", () => {
-        show({ reason: "window_full", chatLeft: 0, resumesAt: new Date(Date.now() - 1000).toISOString() });
+    it("promises no chat when the replies are used up", () => {
+        show({ reason: "window_full", chatLeft: 0 });
         expect(target.textContent).toContain("whyWindow");
         expect(byId("botHeldChat")).toBeNull();
-        expect(target.textContent).not.toContain("nextRun");
+    });
+
+    it("says only what was so once its time has passed, with no figures and no ways out", () => {
+        show({ resumesAt: new Date(Date.now() - 1000).toISOString() });
+        expect(target.textContent).toContain('waited{"brick":"Email Brick"}');
+        expect(target.textContent).not.toContain("whyShare");
+        expect(byId("botHeldChat")).toBeNull();
+        expect(byId("botHeldKey")).toBeNull();
+        expect(byId("botHeldSee")).not.toBeNull();
+    });
+
+    it("turns over by itself when its time comes while the chat is open", async () => {
+        vi.useFakeTimers();
+        try {
+            show({ resumesAt: new Date(Date.now() + 60_000).toISOString() });
+            expect(byId("botHeldKey")).not.toBeNull();
+            vi.advanceTimersByTime(61_000);
+            await tick();
+            expect(byId("botHeldKey")).toBeNull();
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it("shows nothing of the task once the notice is deleted", () => {
+        const held = readBotHeld(SENDER, content(), "Email Brick");
+        if (!held) throw new Error("not read");
+        card = new BotHeldCard({ target, props: { held, deleted: readable(true) } });
+        expect(byId("botHeldDeleted")).not.toBeNull();
+        expect(byId("botHeldSee")).toBeNull();
     });
 });

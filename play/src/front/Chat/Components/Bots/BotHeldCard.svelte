@@ -1,21 +1,38 @@
 <script lang="ts">
+    import { onDestroy } from "svelte";
+    import { readable, type Readable } from "svelte/store";
     import LL, { locale } from "../../../../i18n/i18n-svelte";
     import PageButton from "../../../external-modules/bots/components/page/PageButton.svelte";
     import type { BotHeld, HeldKind } from "../../Bots/BotHeld";
     import { replyLimitTime } from "../../Bots/BotReplyLimit";
     import { openUsagePage } from "../../Bricks/OpenUsage";
     import { openBrickMind } from "../../Bricks/Templates/OpenBrick";
+    import { IconTrash } from "@wa-icons";
 
     /**
      * The card for a goal or task that waits for usage (universe-ux #71, step 1): what waits, why, what still works, when it can be
      * checked again and the ways out. The task's own words are behind "See the task"; only its owner is in this chat.
      */
     export let held: BotHeld;
+    /** When the notice was sent: its figures are of that moment */
+    export let sentAt: Date | undefined = undefined;
+    /** A deleted notice shows nothing of the task, as any deleted message */
+    export let deleted: Readable<boolean> = readable(false);
 
     $: text = $LL.chat.brick.usage.goals;
     $: figures = held.figures;
-    $: ahead = Date.parse(held.resumesAt) > Date.now();
     let showTask = false;
+
+    // Past its time the card says only what was so: no figures, no buttons. It turns over by itself in an open chat
+    let now = Date.now();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    $: ahead = Date.parse(held.resumesAt) > now;
+    $: wakeAt(Date.parse(held.resumesAt));
+    function wakeAt(at: number) {
+        clearTimeout(timer);
+        if (at > Date.now()) timer = setTimeout(() => (now = Date.now()), Math.min(at - Date.now() + 50, 2 ** 31 - 1));
+    }
+    onDestroy(() => clearTimeout(timer));
 
     type Words = typeof $LL.chat.brick.usage.goals;
     function title(kind: HeldKind, brick: string, text: Words): string {
@@ -30,32 +47,49 @@
     }
 </script>
 
-<div class="held mx-3 mb-3 flex flex-col" data-testid="botHeldCard">
-    <b class="title" dir="auto">{title(held.kind, held.botName, text)}</b>
-    <p class="line" dir="auto">{why(figures, text)}</p>
-    {#if figures && figures.held > 0}
-        <p class="line" dir="auto">{text.held({ count: figures.held })}</p>
-    {/if}
-    {#if figures && figures.chatLeft > 0}
-        <p class="ok" dir="auto" data-testid="botHeldChat">✓ {text.chatStill({ count: figures.chatLeft })}</p>
-    {/if}
-    {#if ahead}
-        <p class="next" dir="auto">{text.nextRun({ when: replyLimitTime(held.resumesAt, $locale) })}</p>
-    {/if}
-    {#if showTask}
-        <p class="task" data-testid="botHeldTask"><bdi>{held.words}</bdi></p>
-    {/if}
-    <div class="btns">
-        <PageButton tall go testId="botHeldKey" on:click={() => openBrickMind(held.botId, "pick-model")}>
-            {text.useOwnKey()}
-        </PageButton>
-        <PageButton tall testId="botHeldUsage" on:click={() => openUsagePage()}>{text.viewUsage()}</PageButton>
-        <PageButton tall testId="botHeldSee" on:click={() => (showTask = !showTask)}>
-            {showTask ? text.hideTask() : text.seeTask()}
-        </PageButton>
+{#if $deleted}
+    <p class="mx-3 mb-3 py-2 px-2 m-0 text-xs flex items-center italic gap-2 opacity-50" data-testid="botHeldDeleted">
+        <IconTrash font-size={12} />
+        {$LL.chat.messageDeleted()}
+    </p>
+{:else}
+    <div class="held mx-3 mb-3 flex flex-col" data-testid="botHeldCard">
+        {#if ahead}
+            <b class="title" dir="auto">{title(held.kind, held.botName, text)}</b>
+            <p class="line" dir="auto">{why(figures, text)}</p>
+            {#if figures && figures.held > 0}
+                <p class="line" dir="auto">{text.held({ count: figures.held })}</p>
+            {/if}
+            {#if figures && figures.chatLeft > 0}
+                <p class="ok" dir="auto" data-testid="botHeldChat">✓ {text.chatStill({ count: figures.chatLeft })}</p>
+            {/if}
+            <p class="next" dir="auto">{text.nextRun({ when: replyLimitTime(held.resumesAt, $locale) })}</p>
+            {#if figures && sentAt}
+                <p class="note" dir="auto">{text.asOf({ when: replyLimitTime(sentAt.toISOString(), $locale) })}</p>
+            {/if}
+        {:else}
+            <b class="title" dir="auto">{text.waited({ brick: held.botName })}</b>
+            <p class="line" dir="auto">{text.waitedFrom({ when: replyLimitTime(held.resumesAt, $locale) })}</p>
+        {/if}
+        {#if showTask}
+            <p class="task" data-testid="botHeldTask"><bdi>{held.words}</bdi></p>
+        {/if}
+        <div class="btns">
+            {#if ahead}
+                <PageButton tall go testId="botHeldKey" on:click={() => openBrickMind(held.botId, "pick-model")}>
+                    {text.useOwnKey()}
+                </PageButton>
+                <PageButton tall testId="botHeldUsage" on:click={() => openUsagePage()}>{text.viewUsage()}</PageButton>
+            {/if}
+            <PageButton tall testId="botHeldSee" on:click={() => (showTask = !showTask)}>
+                {showTask ? text.hideTask() : text.seeTask()}
+            </PageButton>
+        </div>
+        {#if ahead}
+            <p class="note" dir="auto">{text.ownKeyNote()}</p>
+        {/if}
     </div>
-    <p class="note" dir="auto">{text.ownKeyNote()}</p>
-</div>
+{/if}
 
 <style>
     .held {

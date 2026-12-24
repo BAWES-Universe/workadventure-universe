@@ -1800,7 +1800,11 @@
                         {:else if entry.message.type === "outcoming" || entry.message.type === "incoming"}
                             <MessageSystem message={entry.message} />
                         {:else if entry.message.held}
-                            <BotHeldCard held={entry.message.held} />
+                            <BotHeldCard
+                                held={entry.message.held}
+                                sentAt={entry.message.date ?? undefined}
+                                deleted={entry.message.isDeleted}
+                            />
                         {:else if entry.message.replyLimit}
                             {#if shownReplyLimits.has(entry.message.id)}
                                 <BotReplyLimitCard replyLimit={entry.message.replyLimit} />

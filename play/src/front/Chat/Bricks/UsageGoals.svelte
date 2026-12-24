@@ -32,7 +32,7 @@
     }
     function why(reason: string, goals: GoalUsage, chatLeft: number | undefined, text: Words): string {
         // Chat can have a bigger amount of its own: then it is only goals and tasks that have no room
-        if (reason === "window_full") return chatLeft ? text.whyWindowGoals() : text.whyWindow();
+        if (reason === "window_full") return chatLeft === 0 ? text.whyWindow() : text.whyWindowGoals();
         if (reason === "daily_runs") return text.whyDaily({ used: goals.runsToday.used, max: goals.runsToday.max });
         return text.whyShare({ used: goals.split.tasks, share: goals.share });
     }

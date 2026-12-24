@@ -17,6 +17,7 @@ import {
     failedNoticeOf,
     failedText,
     heldNoticeOf,
+    heldFieldOf,
     heldText,
     type BrickRunnerApi,
     type BrickSpeaker,
@@ -522,14 +523,33 @@ describe('what waits for usage is said once', () => {
         expect(api.keepHeldTold).toHaveBeenCalledWith('item-9', 'wait-1');
     });
 
-    it('says when it carries on, in the person’s own zone, and that nothing is lost and chat still works', () => {
-        const text = heldText(heldNotice());
+    const shared = { reason: 'share_full' as const, used: 18, share: 18, held: 0, chatLeft: 26 };
+
+    it('says when it can be checked again, in the person’s own zone, and that nothing is lost and chat still works', () => {
+        const text = heldText(heldNotice({ facts: shared }));
         expect(text).toContain('goals and tasks have used their part of your usage for now');
         expect(text).toContain('Nothing is lost');
-        expect(text).toContain('carries on at 11:20 AM');
+        expect(text).toContain('eligible to be checked again at 11:20 AM');
         expect(text).toContain('You can still chat with me as usual');
         // The task's own words are never pasted in: the card holds them behind "See the task"
         expect(text).not.toContain('Visa in hand');
+    });
+
+    it('claims no reason and no chat without the figures, and gives the later time when the runs of a day are used up too', () => {
+        const bare = heldText(heldNotice());
+        expect(bare).toContain('it is waiting for usage');
+        expect(bare).not.toContain('chat');
+        const later = { ...shared, reason: 'window_full' as const, eligibleAt: '2026-11-15T12:00:00.000Z' };
+        expect(heldText(heldNotice({ facts: later }))).toContain('no room left for goals and tasks');
+        expect(heldText(heldNotice({ facts: later }))).toContain('3:00 PM');
+        expect(heldFieldOf(heldNotice({ facts: later }))).toMatchObject({ resumesAt: '2026-11-15T12:00:00.000Z' });
+        expect(heldNoticeOf({ ...heldNotice(), facts: later })?.facts).toEqual(later);
+    });
+
+    it('hides passwords and codes in the words the card carries, as in any message', () => {
+        const field = heldFieldOf(heldNotice({ words: 'Sign in with password: hunter2horse and check my visa' }));
+        expect(field.words).not.toContain('hunter2horse');
+        expect(field.words).toContain('check my visa');
     });
 
     it('promises no chat when the replies are used up, and sends the card its figures', async () => {
