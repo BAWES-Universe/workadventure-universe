@@ -1,7 +1,6 @@
 import path from "node:path";
-import type { Request, Response, NextFunction } from "express";
+import type { Request, Response, NextFunction, RequestHandler } from "express";
 import { mapPath, mapPathUsingDomain, storageDomain } from "../Services/PathMapper";
-import { passportAuthenticator } from "../Services/Authentication";
 import type { FileSystemInterface } from "../Upload/FileSystemInterface";
 import { isRecoveryCopy } from "../Upload/RecoveryCopy";
 import { CACHE_CONTROL } from "../Enum/EnvironmentVariable";
@@ -12,7 +11,8 @@ const staticFileExtensions = ["png", "css", "js", "jpg", "jpeg", "ico", "svg", "
 // the picture draws the same, and browsers ignore it where an SVG is used as a picture.
 export const SVG_NO_CODE_POLICY = "script-src 'none'; object-src 'none'";
 
-export function checkWam(fileSystem: FileSystemInterface) {
+// The authenticator is passed in, so that serving files does not load the sign-in code with this module.
+export function checkWam(fileSystem: FileSystemInterface, authenticate: RequestHandler) {
     return (req: Request, res: Response, next: NextFunction) => {
         if (req.path.includes("..") || req.hostname.includes("..")) {
             res.status(400).send("Invalid request");
@@ -24,7 +24,7 @@ export function checkWam(fileSystem: FileSystemInterface) {
 
         res.set("Cache-Control", "no-store");
         const key = mapPath(req.path, req); // Use the same raw path and forwarded host as PATCH.
-        passportAuthenticator(req, res, (error?: unknown) => {
+        authenticate(req, res, (error?: unknown) => {
             if (error) return next(error);
             fileSystem.serveStaticFile(key, res, (readError?: unknown) => {
                 if (readError) return next(readError);

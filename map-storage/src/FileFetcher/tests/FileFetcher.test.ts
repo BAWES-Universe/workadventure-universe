@@ -14,7 +14,7 @@ vi.hoisted(() => {
     process.env.USE_DOMAIN_NAME_IN_PATH = "false";
 });
 
-import { passportStrategies } from "../../Services/Authentication";
+import { passportAuthenticator, passportStrategies } from "../../Services/Authentication";
 import type { FileSystemInterface } from "../../Upload/FileSystemInterface";
 import { S3FileSystem } from "../../Upload/S3FileSystem";
 import { checkWam, noStoreOnError, noStoreWhenNotServed, proxyFiles, SVG_NO_CODE_POLICY } from "../FileFetcher";
@@ -45,7 +45,7 @@ it("checks only the exact S3 key after PATCH even when the decoded key exists", 
         const storage = new S3FileSystem(s3, "bucket");
         for (const strategy of passportStrategies) passport.use(strategy);
         app.use(passport.initialize());
-        app.get(/.*\.wam$/, checkWam(storage));
+        app.get(/.*\.wam$/, checkWam(storage, passportAuthenticator));
         app.use(proxyFiles(storage));
 
         const url = `${endpoint}/room%20one.wam?_wamCheck=1`;

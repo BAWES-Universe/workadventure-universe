@@ -13,7 +13,7 @@ import { DRAIN_LIMIT_MS, registerShutdown } from "./Shutdown";
 import { checkWam, noStoreOnError, noStoreWhenNotServed, proxyFiles, serveWam } from "./FileFetcher/FileFetcher";
 import { UploadController } from "./Upload/UploadController";
 import { fileSystem } from "./fileSystem";
-import { passportStrategies } from "./Services/Authentication";
+import { passportAuthenticator, passportStrategies } from "./Services/Authentication";
 import { S3FileSystem } from "./Upload/S3FileSystem";
 import { ValidatorController } from "./Upload/ValidatorController";
 import {
@@ -99,7 +99,7 @@ app.use(passport.initialize());
 
 app.get(
     /.*\.wam$/,
-    checkWam(fileSystem),
+    checkWam(fileSystem, passportAuthenticator),
     serveWam(
         fileSystem,
         (key) => {
