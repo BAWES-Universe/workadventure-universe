@@ -5180,6 +5180,18 @@ describe('MatrixDmBridge cards for tools that ask first (#1657)', () => {
         expect(client.sendText).toHaveBeenCalledWith(BOT_USER, ROOM, 'Done: WEB-12 is filed.');
     });
 
+    it('finds who asked from their chat when an App owner said yes, and only when Orbit says that chat ID is theirs', async () => {
+        await bridge.onEvent(message('hello'));
+        deps.checkAccess.mockImplementation(async () => ({ allowed: true, reason: null, user: { uuid: 'uuid-alice', name: 'Alice', isGuest: false } }));
+        deps.reply.mockResolvedValue({ text: 'It was sent.', media: [] });
+        client.sendText.mockClear();
+        await bridge.sayHowItEnded({ botId: BOT, roomId: ROOM, title: 'Send email', state: 'done', byOwner: true, person: { uuid: 'uuid-bob' } });
+        expect(client.sendText).not.toHaveBeenCalled();
+        await bridge.sayHowItEnded({ botId: BOT, roomId: ROOM, title: 'Send email', state: 'done', byOwner: true, person: { uuid: 'uuid-alice' } });
+        expect(deps.reply.mock.calls.at(-1)[2]).toContain("The App's owner said yes");
+        expect(client.sendText).toHaveBeenCalledWith(BOT_USER, ROOM, 'It was sent.');
+    });
+
     it('GPT/CodeRabbit: the reply of an approved action that names a computer job is kept with the id Matrix gave its event (the job is confirmed by that event)', async () => {
         const keep = vi.fn();
         client.sendText.mockResolvedValueOnce('$howitended');

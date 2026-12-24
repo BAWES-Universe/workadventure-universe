@@ -4,7 +4,7 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ToolApprovals } from '../ToolApprovals';
-import type { SavedAction } from '../OrbitActions';
+import { OrbitActionsUnavailable, type SavedAction } from '../OrbitActions';
 import type { AppUseAnswer } from '../AppUse';
 import { ASK_KEY, type AskField } from '../ApprovalCard';
 import type { GateDecision } from '../ToolGate';
@@ -12,7 +12,7 @@ import type { ToolServerEntry } from '../MCPConnector';
 
 const ROOM = '!sara:matrix.test';
 const OWNER_ROOM = '!owner:matrix.test';
-const SARA = { uuid: 'uuid-sara', name: 'Sara', matrixUserId: '@sara:matrix.test', isGuest: false };
+const SARA = { uuid: 'uuid-sara', name: 'Sara' };
 const OWNER = { uuid: 'uuid-owner', name: 'Omar', matrixUserId: '@owner:matrix.test', isGuest: false };
 const ENTRY: ToolServerEntry = { serverId: 'grant-1', serverUrl: '', authType: 'oauth', fingerprint: 'fp-1', serverName: 'Gmail', title: 'Send email', connectionId: 'c1', sharedByOwner: true };
 const ASK: Extract<GateDecision, { kind: 'ask' }> = { kind: 'ask', heading: 'deletesOrSends', notReviewed: false, policyRevision: 4, fingerprint: 'fp-1' };
@@ -77,13 +77,15 @@ class FakeOrbit {
     }
 }
 
-function setup(use: AppUseAnswer = ALLOWED, over: { ownerRoom?: boolean } = {}) {
-    const orbit = new FakeOrbit();
+function setup(use: AppUseAnswer = ALLOWED, over: { ownerRoom?: boolean; ownChat?: boolean; orbit?: FakeOrbit } = {}) {
+    const orbit = over.orbit ?? new FakeOrbit();
     const sent: Array<{ room: string; content: Record<string, any> }> = [];
     const said: Array<{ room: string; text: string }> = [];
     const run = vi.fn(async () => [{ type: 'text', text: 'Sent' }]);
     const followUp = vi.fn(async () => undefined);
     const appUse = vi.fn(async () => use);
+    const followUpPrivately = vi.fn(async () => over.ownChat === true);
+    const replies: string[] = [];
     const approvals = new ToolApprovals({
         orbit: orbit as never,
         cards: {
@@ -98,14 +100,21 @@ function setup(use: AppUseAnswer = ALLOWED, over: { ownerRoom?: boolean } = {}) 
         gate: { decide: vi.fn(async () => ASK) } as never,
         tools: { find: async () => ENTRY, run },
         followUp,
+        followUpPrivately,
         appUse,
+        nearby: {
+            reply: async (_bot: string, _space: string, _person: unknown, text: string) => {
+                replies.push(text);
+            },
+            say: async () => {},
+        } as never,
         ownerRoom: async () => (over.ownerRoom === false ? { ok: false } : { ok: true, roomId: OWNER_ROOM }),
         now: () => 1_000,
     });
-    const propose = (person = SARA) => approvals.propose({ botId: 'b1', roomId: ROOM, person, toolName: 'send_email', toolTitle: 'Send email', entry: ENTRY, args: ARGS, decision: ASK });
-    const tap = (option: 'approve' | 'decline', person = OWNER, room = OWNER_ROOM) =>
+    const propose = (person: Parameters<ToolApprovals['propose']>[0]['person'] = SARA) => approvals.propose({ botId: 'b1', roomId: ROOM, person, toolName: 'send_email', toolTitle: 'Send email', entry: ENTRY, args: ARGS, decision: ASK });
+    const tap = (option: 'approve' | 'decline', person: Parameters<ToolApprovals['handleTap']>[2] = OWNER, room = OWNER_ROOM) =>
         approvals.handleTap('b1', room, person, { ask: 'act_1', revision: 1, tap: { action: 'decide', option } });
-    return { approvals, orbit, sent, said, run, followUp, appUse, propose, tap };
+    return { approvals, orbit, sent, said, run, followUp, followUpPrivately, replies, appUse, propose, tap };
 }
 
 const field = (content: Record<string, any>): AskField => (content['m.new_content'] ?? content)[ASK_KEY];
@@ -159,7 +168,7 @@ describe('an Ask on an App shared on a map Brick', () => {
         await settle();
         expect(s.run).toHaveBeenCalledTimes(1);
         expect(s.run.mock.calls[0]).toEqual(expect.arrayContaining(['b1', ENTRY, 'send_email', ARGS, OWNER.uuid]));
-        expect(s.followUp).toHaveBeenCalledWith(expect.objectContaining({ roomId: ROOM, person: expect.objectContaining({ uuid: SARA.uuid }), state: 'done' }));
+        expect(s.followUp).toHaveBeenCalledWith(expect.objectContaining({ roomId: ROOM, person: expect.objectContaining({ uuid: SARA.uuid }), state: 'done', byOwner: true }));
     });
 
     it('tells the person who asked when the owner says no', async () => {
@@ -190,5 +199,39 @@ describe('an Ask on an App shared on a map Brick', () => {
         await settle();
         expect(later.run).toHaveBeenCalledTimes(1);
         expect(later.followUp).toHaveBeenCalledWith(expect.objectContaining({ roomId: ROOM, person: { uuid: SARA.uuid } }));
+    });
+
+    it('takes what came back to the own chat of someone who asked in a bubble, and says so to them alone', async () => {
+        for (const ownChat of [true, false]) {
+            const s = setup(ALLOWED, { ownChat });
+            await s.propose({ ...SARA, playerId: 7, matrixUserId: '@sara:matrix.test' });
+            await s.tap('approve');
+            await settle();
+            await settle();
+            expect(s.followUpPrivately).toHaveBeenCalledWith(expect.objectContaining({ state: 'done', byOwner: true, person: expect.objectContaining({ uuid: SARA.uuid, matrixUserId: '@sara:matrix.test' }) }));
+            expect(s.followUp).not.toHaveBeenCalled();
+            expect(s.replies).toEqual([ownChat ? 'The owner said yes, and it is done. The details are in our chat.' : 'The owner said yes, and it is done.']);
+        }
+    });
+
+    it('never gives a guest a card of their own', async () => {
+        const guest = { uuid: 'guest:7', name: 'Visitor', playerId: 7, isGuest: true };
+        const asks = setup();
+        expect((await asks.propose(guest)).kind).toBe('waiting');
+        expect(asks.sent.map((message) => message.room)).toEqual([OWNER_ROOM]);
+        const open = setup({ allowed: true });
+        expect((await open.propose(guest)).kind).toBe('failed');
+        expect(open.sent).toHaveLength(0);
+        expect(open.orbit.created).toHaveLength(0);
+    });
+
+    it('says requests are already waiting when Orbit takes no more', async () => {
+        const orbit = new FakeOrbit();
+        orbit.createOrJoin = async () => {
+            throw new OrbitActionsUnavailable('to save the action', { response: { status: 429 } });
+        };
+        const result = await setup(ALLOWED, { orbit }).propose();
+        expect(result.kind).toBe('failed');
+        expect(JSON.stringify(result)).toContain('already waiting');
     });
 });

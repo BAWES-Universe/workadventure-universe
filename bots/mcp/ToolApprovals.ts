@@ -93,6 +93,8 @@ export interface Outcome {
     result?: string;
     /** The title names the person's file (a file card): the reply written about it goes only while the chat is still only theirs, checked right before it is sent. */
     namesFile?: boolean;
+    /** The App's owner approved it on their card, and `person` is who had asked. */
+    byOwner?: boolean;
 }
 
 export interface ApprovalDeps {
@@ -121,6 +123,8 @@ export interface ApprovalDeps {
     unshownCards?: { mark(actionId: string): Promise<void>; marked(actionId: string): Promise<boolean>; clear(actionId: string): Promise<void> };
     /** The bot tells the person how an approved action ended. Never throws. */
     followUp?: (outcome: Outcome) => Promise<void>;
+    /** Says how it ended in the asker's own chat with the Brick, for someone who asked in a bubble. False when they have no such chat. */
+    followUpPrivately?: (outcome: Outcome) => Promise<boolean>;
     /**
      * GitHub said no to an approved call (permission card, 7 Dec 2026): the owner's card, where the card that asked was: to them alone in
      * the bubble, or a notice in their direct chat while it is still only theirs. Never throws.
@@ -244,6 +248,8 @@ const WAITING_OWNER_RESULT = {
 };
 
 const OWNER_NOT_ASKED_RESULT = { error: 'The owner of this App could not be asked, so nothing was done. Tell the person in one plain line.' };
+const OWNER_BUSY_RESULT = { error: 'Requests are already waiting for the owner of this App, so nothing new was asked. Tell the person in one plain line to wait for an answer.' };
+const OWNER_ONLY_ACCOUNTS_RESULT = { error: 'Only people with an account can do this, so nothing was done. Tell the person in one plain line.' };
 
 /** What the person who asked reads when the owner's card ends without the call running. */
 const OWNER_SAID_NO = 'The owner said no, so nothing was done.';
@@ -357,6 +363,8 @@ export class ToolApprovals {
         if (entry.sharedByOwner && !task) {
             const owners = await this.askOwnerFirst(input);
             if (owners) return owners;
+            // A guest is never the App's owner, so they never get a card of their own on it
+            if (person.isGuest) return { kind: 'failed', result: OWNER_ONLY_ACCOUNTS_RESULT };
         }
         const base = {
             requesterKey: person.uuid,
@@ -486,7 +494,7 @@ export class ToolApprovals {
             return use.askOwner ? await this.proposeToOwner(input, use.askOwner) : null;
         } catch (error) {
             console.warn(`[ToolApprovals] Could not ask an App's owner about ${input.toolName}:`, errorText(error));
-            return { kind: 'failed', result: OWNER_NOT_ASKED_RESULT };
+            return { kind: 'failed', result: error instanceof OrbitActionsUnavailable && error.status === 429 ? OWNER_BUSY_RESULT : OWNER_NOT_ASKED_RESULT };
         }
     }
 
@@ -1088,9 +1096,12 @@ export class ToolApprovals {
         if (card.asker) {
             const { person, roomId, tell } = card.asker;
             if (!tell) return;
-            if (person.playerId === undefined) return void (await this.deps.followUp?.({ ...outcome, roomId, person }).catch(() => undefined));
+            const theirs: Outcome = { ...outcome, roomId, person, byOwner: true };
+            if (person.playerId === undefined) return void (await this.deps.followUp?.(theirs).catch(() => undefined));
+            // In a bubble the line is private but says no more than how it ended: what came back goes to their own chat, when they have one
+            const inChat = (await this.deps.followUpPrivately?.(theirs).catch(() => false)) === true;
             const line = outcome.state === 'done' ? 'The owner said yes, and it is done.' : outcome.state === 'failed' ? 'The owner said yes, but it did not work.' : 'The owner said yes, but I cannot tell whether it worked.';
-            return void (await this.tellAsker(card, line));
+            return void (await this.tellAsker(card, inChat ? `${line} The details are in our chat.` : line));
         }
         // The follow-up reply is told the card's title, which names the file: for a file card it goes only while the chat is still only theirs
         if (!card.nearby && isFileCard(card) && !this.fileRoomIsTheirs(card)) return;

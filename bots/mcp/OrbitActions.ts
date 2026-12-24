@@ -116,9 +116,13 @@ export interface OrbitSide {
 }
 
 export class OrbitActionsUnavailable extends Error {
+    /** The status Orbit answered with, when it answered at all. */
+    readonly status: number | undefined;
+
     constructor(what: string, cause?: unknown) {
         super(`Orbit could not be asked ${what}${cause instanceof Error ? `: ${cause.message}` : ''}`);
         this.name = 'OrbitActionsUnavailable';
+        this.status = (cause as { response?: { status?: number } } | undefined)?.response?.status;
     }
 }
 
