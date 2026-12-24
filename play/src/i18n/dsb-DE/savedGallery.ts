@@ -35,6 +35,7 @@ const savedGallery: typeof en = {
     confirmDelete: "Toś tu zběrku wulašowaś? Originale wóstanu, źož su.",
     copy: "Adresu kopěrowaś",
     copied: "Adresa kopěrowana",
+    copyFailed: "Njejo se dał kopěrowaś. Kopěruj link wót how:",
     byTeam: "Wót Universe-teama",
     maker: "Bok stwóriśela",
     yourPage: "Twój bok stwóriśela",

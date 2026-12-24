@@ -10,9 +10,11 @@
         listCollections,
         move,
         refusal,
+        sameReview,
         versions,
         type Collection,
         type Entry,
+        type Reviewed,
     } from "./api";
     import ShareAddress from "./ShareAddress.svelte";
     import CollectionForm from "./CollectionForm.svelte";
@@ -24,7 +26,7 @@
     let collection: Collection | undefined;
     let mode: "read" | "edit" | "delete" = "read";
     let busy = false;
-    export let reviewed: Pick<Entry, "kind" | "subjectId" | "version"> | undefined;
+    export let reviewed: Reviewed | undefined;
     export let review: (entry: Entry) => void;
     export let forget: () => void;
     let error: "failed" | "unavailable" | "reviewAgain" | ReturnType<typeof refusal> | undefined;
@@ -209,7 +211,7 @@
                     </div>
                     {#if owner}
                         {#if entry.reviewReplacement}
-                            {#if !entry.unavailable && reviewed?.kind === entry.kind && reviewed.subjectId === entry.subjectId && reviewed.version === entry.version}
+                            {#if !entry.unavailable && sameReview(reviewed, entry)}
                                 <button type="button" class="primary" disabled={busy} on:click={() => replace(entry)}
                                     >{w.accept}</button
                                 >

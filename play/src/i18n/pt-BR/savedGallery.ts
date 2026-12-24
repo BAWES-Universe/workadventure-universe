@@ -35,6 +35,7 @@ const savedGallery: typeof en = {
     confirmDelete: "Excluir esta coleção? Os originais continuam onde estão.",
     copy: "Copiar endereço",
     copied: "Endereço copiado",
+    copyFailed: "Não foi possível copiar. Copie o link daqui:",
     byTeam: "Da equipe Universe",
     maker: "Página de criador",
     yourPage: "Sua página de criador",

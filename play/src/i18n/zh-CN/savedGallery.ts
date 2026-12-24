@@ -35,6 +35,7 @@ const savedGallery: typeof en = {
     confirmDelete: "删除此合集？原作品保持不变。",
     copy: "复制地址",
     copied: "地址已复制",
+    copyFailed: "无法复制。请从这里复制链接：",
     byTeam: "来自 Universe 团队",
     maker: "作者页",
     yourPage: "你的作者页",

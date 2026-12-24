@@ -269,6 +269,83 @@ describe("Saving in Discover", () => {
         expect(fixture.share).toHaveBeenCalledWith("https://orbit.example/collections/arcade");
         expect(called("get")).toHaveLength(2);
     });
+    it("starts the copy inside the tap, and hands it the address once Orbit has answered", async () => {
+        // Safari refuses a copy that starts after a request, so what counts is that it was asked for by then
+        const written: Promise<Blob>[] = [];
+        const write = vi.fn(async ([item]: { data: Record<string, Promise<Blob>> }[]) => {
+            written.push(item.data["text/plain"]);
+            await item.data["text/plain"];
+        });
+        vi.stubGlobal(
+            "ClipboardItem",
+            class {
+                constructor(public data: Record<string, Promise<Blob>>) {}
+            }
+        );
+        Object.defineProperty(navigator, "clipboard", {
+            configurable: true,
+            value: { write, writeText: fixture.share },
+        });
+        mount();
+        await click("curatedCollection");
+        await shown(w.byTeam);
+        const asked = called("get").length;
+        required(w.copy).click();
+        expect(write).toHaveBeenCalledOnce();
+        expect(called("get")).toHaveLength(asked);
+        await shown(w.copied);
+        const reader = new FileReader();
+        reader.readAsText(await written[0]);
+        await vi.waitFor(() => expect(reader.result).toBe("https://orbit.example/collections/arcade"));
+        expect(fixture.share).not.toHaveBeenCalled();
+        expect(lookup(w.copy)).toBeUndefined();
+        expect(document.querySelector('[data-testid="savedAddress"]')).toBeNull();
+    });
+    it("shows the address to copy by hand when the browser refuses", async () => {
+        fixture.share.mockRejectedValue(new DOMException("Refused", "NotAllowedError"));
+        mount();
+        await click("curatedCollection");
+        await click(w.copy);
+        await shown(w.copyFailed);
+        expect(document.querySelector('[data-testid="savedAddress"]')?.textContent).toBe(
+            "https://orbit.example/collections/arcade"
+        );
+        expect(document.body.textContent).not.toContain(w.failed);
+        expect(required(w.copy).disabled).toBe(false);
+    });
+    it("shows no address when the collection is not public any more", async () => {
+        mount();
+        await click("curatedCollection");
+        await shown(w.byTeam);
+        refusals.get = "refused";
+        await click(w.copy);
+        await shown(w.failed);
+        expect(document.querySelector('[data-testid="savedAddress"]')).toBeNull();
+        expect(fixture.share).not.toHaveBeenCalled();
+    });
+    it("keeps Escape in the picker, away from the window behind it", async () => {
+        mount();
+        await click("discoverMenu");
+        await click("collectionAdd");
+        await shown(w.privateNote);
+        const behind = vi.fn();
+        window.addEventListener("keydown", behind);
+        try {
+            const press = (key: string) =>
+                document
+                    .querySelector("dialog button")
+                    ?.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
+            press("Escape");
+            expect(behind).not.toHaveBeenCalled();
+            press("Tab");
+            expect(behind).toHaveBeenCalledOnce();
+        } finally {
+            window.removeEventListener("keydown", behind);
+        }
+        document.querySelector("dialog")?.dispatchEvent(new Event("cancel", { cancelable: true }));
+        await tick();
+        expect(document.querySelector("dialog")).toBeNull();
+    });
     it("creates from a card and adds only the selected subject and version", async () => {
         mount();
         await click("discoverMenu");
@@ -482,7 +559,11 @@ describe("Saving in Discover", () => {
         }
         await shown(words);
     });
-    it("a second replacement needs a fresh review, and access loss hides the acceptance action", async () => {
+    it.each([
+        ["version", { version: 4 }],
+        ["listing", { listingId: "listed-again" }],
+        ["epoch", { epoch: 2 }],
+    ])("a second replacement needs a fresh review (%s), and access loss hides acceptance", async (_, second) => {
         current = { ...current, state: "public", entries: [{ ...page, reviewReplacement: true }] };
         const gallery = mount();
         await click("myCollections");
@@ -492,7 +573,7 @@ describe("Saving in Discover", () => {
         await shown(w.accept);
         gallery.$set({ visible: false });
         await tick();
-        current = { ...current, entries: [{ ...page, reviewReplacement: true, version: 4 }] };
+        current = { ...current, entries: [{ ...page, reviewReplacement: true, ...second }] };
         gallery.$set({ visible: true });
         await shown(w.replacement);
         expect(lookup(w.accept)).toBeUndefined();

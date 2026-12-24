@@ -35,6 +35,7 @@ const savedGallery: typeof en = {
     confirmDelete: "Tutu zběrku zhašeć? Originale wostanu, hdźež su.",
     copy: "Adresu kopěrować",
     copied: "Adresa kopěrowana",
+    copyFailed: "Njeje so dało kopěrować. Kopěruj link wotsady:",
     byTeam: "Wot Universe-teama",
     maker: "Strona tworićela",
     yourPage: "Twoja strona tworićela",

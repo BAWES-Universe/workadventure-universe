@@ -35,6 +35,7 @@ const savedGallery: typeof en = {
     confirmDelete: "이 컬렉션을 삭제할까요? 원본은 그대로 남습니다.",
     copy: "주소 복사",
     copied: "주소를 복사했습니다",
+    copyFailed: "복사하지 못했습니다. 여기에서 링크를 복사하세요:",
     byTeam: "Universe 팀 제공",
     maker: "제작자 페이지",
     yourPage: "내 제작자 페이지",

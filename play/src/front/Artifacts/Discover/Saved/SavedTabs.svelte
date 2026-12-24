@@ -5,7 +5,7 @@
     import { localUserStore } from "../../../Connection/LocalUserStore";
     import type { DiscoverCard } from "../api";
     import ListedCard from "./ListedCard.svelte";
-    import type { Entry, Collection } from "./api";
+    import type { Collection, Reviewed } from "./api";
     import { requestedMaker } from "./navigation";
     import Starred from "./Starred.svelte";
     import Curated from "./Curated.svelte";
@@ -29,7 +29,7 @@
     let history: Tab[] = [];
     let panel: HTMLElement;
     let depth = 1;
-    let reviewed: Pick<Entry, "kind" | "subjectId" | "version"> | undefined;
+    let reviewed: Reviewed | undefined;
     let signedIn = false;
     $: w = savedWords($locale);
     $: tab = history[history.length - 1];
@@ -81,7 +81,7 @@
                         id={tab.id}
                         owner={tab.owner}
                         {reviewed}
-                        review={({ kind, subjectId, version }) => (reviewed = { kind, subjectId, version })}
+                        review={(entry) => (reviewed = entry)}
                         forget={() => (reviewed = undefined)}
                         close={back}
                     />
