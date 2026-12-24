@@ -481,13 +481,13 @@
                             >{$LL.chat.messageNotSent()}
                             <button
                                 type="button"
-                                class="m-0 ms-1 p-0 bg-transparent border-0 text-xs font-bold text-white underline underline-offset-2 cursor-pointer"
+                                class="send-failed-action m-0 ms-1 p-0 bg-transparent border-0 text-xs font-bold text-white underline underline-offset-2 cursor-pointer"
                                 data-testid="messageSendRetry"
                                 on:click={() => unsent?.retry()}>{$LL.chat.deleteRetry()}</button
                             >
                             <button
                                 type="button"
-                                class="m-0 ms-2 p-0 bg-transparent border-0 text-xs font-bold text-white underline underline-offset-2 cursor-pointer"
+                                class="send-failed-action m-0 ms-4 p-0 bg-transparent border-0 text-xs font-bold text-white underline underline-offset-2 cursor-pointer"
                                 data-testid="messageSendDelete"
                                 on:click={() => unsent?.discard()}>{$LL.chat.delete()}</button
                             ></span
@@ -638,6 +638,17 @@
     /* Not at the chat server yet: faded until it is, then as every message. */
     .message.sending {
         opacity: 0.55;
+    }
+
+    /* Easier to hit with a finger than the words alone, and never the other one's. */
+    .send-failed-action {
+        position: relative;
+    }
+
+    .send-failed-action::after {
+        content: "";
+        position: absolute;
+        inset: -10px -8px;
     }
 
     .message.lifted {

@@ -1,6 +1,6 @@
 /**
- * Where this device keeps the messages that were not sent (see `NotSentOutbox`), one entry per account and chat. Apart from the
- * outbox itself so that signing out can clear it without loading the chat.
+ * Where this device keeps the messages that were not sent (see `NotSentOutbox`): one entry per message, so two tabs on the same chat
+ * never write over each other's. Apart from the outbox itself so that signing out can clear it without loading the chat.
  */
 const PREFIX = "universe-chat-not-sent:";
 
@@ -11,25 +11,53 @@ export function notSentGeneration(): number {
     return generation;
 }
 
-/** What is kept for a chat. Storage that is blocked or holds something unreadable counts as nothing kept. */
-export function readNotSent(userId: string, roomId: string): Record<string, unknown>[] {
+function chatPrefix(userId: string, roomId: string): string {
+    // A list, so that no id can run into the next one
+    return `${PREFIX}${JSON.stringify([userId, roomId])}:`;
+}
+
+function readEntry(key: string): Record<string, unknown> | undefined {
     try {
-        const parsed: unknown = JSON.parse(localStorage.getItem(`${PREFIX}${userId}:${roomId}`) ?? "[]");
-        return Array.isArray(parsed)
-            ? parsed.filter((entry): entry is Record<string, unknown> => typeof entry === "object" && entry !== null)
-            : [];
+        const parsed: unknown = JSON.parse(localStorage.getItem(key) ?? "null");
+        return typeof parsed === "object" && parsed !== null ? (parsed as Record<string, unknown>) : undefined;
+    } catch {
+        return undefined;
+    }
+}
+
+function sentAt(event: Record<string, unknown>): number {
+    return typeof event.origin_server_ts === "number" ? event.origin_server_ts : 0;
+}
+
+/** What is kept for a chat, by transaction id, oldest first. Storage that is blocked or unreadable counts as nothing kept. */
+export function readNotSent(userId: string, roomId: string): [string, Record<string, unknown>][] {
+    try {
+        const prefix = chatPrefix(userId, roomId);
+        return Object.keys(localStorage)
+            .filter((key) => key.startsWith(prefix))
+            .flatMap((key): [string, Record<string, unknown>][] => {
+                const event = readEntry(key);
+                return event ? [[key.slice(prefix.length), event]] : [];
+            })
+            .sort(([, a], [, b]) => sentAt(a) - sentAt(b));
     } catch {
         return [];
     }
 }
 
-export function writeNotSent(userId: string, roomId: string, events: object[]): void {
+export function writeNotSent(userId: string, roomId: string, txnId: string, event: object): void {
     try {
-        const key = `${PREFIX}${userId}:${roomId}`;
-        if (events.length === 0) localStorage.removeItem(key);
-        else localStorage.setItem(key, JSON.stringify(events));
+        localStorage.setItem(chatPrefix(userId, roomId) + txnId, JSON.stringify(event));
     } catch {
-        // Storage can be full or blocked: the messages are then kept only while the page is open
+        // Storage can be full or blocked: the message is then kept only while the page is open
+    }
+}
+
+export function removeNotSent(userId: string, roomId: string, txnId: string): void {
+    try {
+        localStorage.removeItem(chatPrefix(userId, roomId) + txnId);
+    } catch {
+        // Blocked storage holds nothing of ours
     }
 }
 

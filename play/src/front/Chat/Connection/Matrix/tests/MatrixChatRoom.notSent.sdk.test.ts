@@ -4,6 +4,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ClientEvent, EventType, MatrixEvent, PendingEventOrdering, Room, createClient } from "matrix-js-sdk";
+import type { MatrixClient } from "matrix-js-sdk";
 import { get } from "svelte/store";
 
 vi.hoisted(() => {
@@ -79,13 +80,14 @@ const refuseWords = (words: string) => (content: Record<string, unknown>) => con
 const chats: MatrixChatRoom[] = [];
 
 /** A page: a new client and room, as after a load. `prepare` runs before the SDK reads back what it had saved. */
-function open(options: { encrypted?: boolean; savedBySdk?: object[] } = {}) {
+function open(options: { encrypted?: boolean; savedBySdk?: object[]; prepare?: (client: MatrixClient) => void } = {}) {
     const client = createClient({
         baseUrl: "https://hs.test",
         userId: USER_ID,
         accessToken: "token",
         fetchFn: fakeFetch as unknown as typeof fetch,
     });
+    options.prepare?.(client);
     client.uploadContent = (file) => Promise.resolve({ content_uri: `mxc://hs.test/${(file as File).name}` });
     if (options.encrypted) {
         const crypto = {
@@ -325,6 +327,8 @@ describe("a message the chat server does not take", () => {
         rows(chat)[0].unsent!.retry();
         await settle();
         expect(requests[1].txnId).toBe(requests[0].txnId);
+        // Taken by the server: nothing is left to come back at the next load
+        expect(Object.keys(localStorage)).toEqual([]);
     });
 
     it("is kept when the page was closed on it mid-send and sending it again on load fails", async () => {
@@ -343,6 +347,35 @@ describe("a message the chat server does not take", () => {
         expect(requests.map((request) => request.txnId)).toEqual(["m1.1"]);
         expect(words(chat)).toEqual(["half way"]);
         expect(room.getPendingEvents()).toHaveLength(0);
+    });
+
+    it("keeps what each of two tabs could not send, and what one deletes does not come back from the other", async () => {
+        answer = () => "refuse";
+        const one = open();
+        const two = open();
+        one.chat.sendMessage("from one");
+        await settle();
+        two.chat.sendMessage("from two");
+        await settle();
+        one.chat.sendMessage("also from one");
+        await settle();
+        rows(two.chat)[0].unsent!.discard();
+        one.chat.sendMessage("last from one");
+        await settle();
+
+        const { chat } = open();
+        await settle();
+        expect(words(chat)).toEqual(["from one", "also from one", "last from one"]);
+    });
+
+    it("leaves the SDK's send queue alone when it is not built as expected", () => {
+        const scheduler = createClient({ baseUrl: "https://hs.test" }).scheduler as unknown as Record<string, unknown>;
+        const { client } = open({ prepare: (made) => Object.assign(made.scheduler!, { removeNextEvent: undefined }) });
+        expect((client.scheduler as unknown as Record<string, unknown>).clearQueue).toBe(scheduler.clearQueue);
+        const usual = open();
+        expect((usual.client.scheduler as unknown as Record<string, unknown>).clearQueue).not.toBe(
+            scheduler.clearQueue
+        );
     });
 
     it("writes only the sealed form to the device in an encrypted chat", async () => {

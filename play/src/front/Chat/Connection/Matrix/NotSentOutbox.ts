@@ -19,7 +19,7 @@ import { EventStatus, EventType, RelationType, RoomEvent } from "matrix-js-sdk";
 import type { IEvent, MatrixClient, MatrixEvent, Room } from "matrix-js-sdk";
 import type { Readable } from "svelte/store";
 import { writable } from "svelte/store";
-import { notSentGeneration, readNotSent, writeNotSent } from "./notSentStorage";
+import { notSentGeneration, readNotSent, removeNotSent, writeNotSent } from "./notSentStorage";
 
 export interface NotSentEntry {
     txnId: string;
@@ -51,8 +51,8 @@ export class NotSentOutbox {
 
     private readonly client: MatrixClient;
     private readonly generation = notSentGeneration();
-    /** By transaction id, in the order they were first kept. An entry with no event yet is one still being read back. */
-    private readonly records = new Map<string, { event?: MatrixEvent; stored?: Record<string, unknown> }>();
+    /** By transaction id, in the order they were first kept. */
+    private readonly records = new Map<string, MatrixEvent>();
     private readonly owned = new Map<string, OwnedSend>();
     private readonly restoring = new Set<string>();
     private readonly list = writable<readonly NotSentEntry[]>([]);
@@ -80,21 +80,21 @@ export class NotSentOutbox {
 
     /** The contents of the messages that were not sent. */
     contents(): Record<string, unknown>[] {
-        return Array.from(this.records.values()).flatMap(({ event }) =>
-            event && !this.isFirstTry(event) ? [event.getContent()] : []
-        );
+        return Array.from(this.records.values())
+            .filter((event) => !this.isFirstTry(event))
+            .map((event) => event.getContent());
     }
 
     /** Sends a kept message again, as the same event under the same transaction id. Nothing happens while it is on its way. */
     retry(txnId: string): void {
-        const event = this.records.get(txnId)?.event;
+        const event = this.records.get(txnId);
         if (event?.status !== EventStatus.NOT_SENT) return;
         this.resend(event);
     }
 
     /** Lets a kept message go, on this device only: nothing is asked of the server. */
     discard(txnId: string): void {
-        const event = this.records.get(txnId)?.event;
+        const event = this.records.get(txnId);
         if (!event || event.status !== EventStatus.NOT_SENT) return;
         try {
             this.client.cancelPendingEvent(event);
@@ -134,12 +134,17 @@ export class NotSentOutbox {
         try {
             const txnId = event.getTxnId();
             if (!txnId) return;
+            if (event.status === null || event.status === EventStatus.SENT) this.owned.delete(txnId);
             if (event.status === EventStatus.NOT_SENT) {
                 // No former status: the SDK has just put it in its list, so it was not this page's send that failed
                 this.onNotSent(txnId, event, oldStatus === undefined);
             } else if (this.records.has(txnId)) {
                 if (event.status === null || event.status === EventStatus.CANCELLED) this.forget(txnId);
-                else this.changed();
+                else {
+                    // Taken, only waiting for its copy to come back: nothing to bring back after a reload
+                    if (event.status === EventStatus.SENT) removeNotSent(this.userId, this.room.roomId, txnId);
+                    this.changed();
+                }
             } else if (oldStatus === undefined && isMessage(event) && !this.owned.has(txnId)) {
                 setTimeout(() => this.showIfSlow(txnId, event), SLOW_SEND_MS);
             }
@@ -151,7 +156,7 @@ export class NotSentOutbox {
     /** Still on its way after a while: shown, so the person does not take it for lost. */
     private showIfSlow(txnId: string, event: MatrixEvent): void {
         if (this.records.has(txnId) || !this.isFirstTry(event)) return;
-        this.records.set(txnId, { event });
+        this.records.set(txnId, event);
         this.changed();
     }
 
@@ -163,6 +168,8 @@ export class NotSentOutbox {
     private onNotSent(txnId: string, event: MatrixEvent, readBack: boolean): void {
         if (this.restoring.has(txnId)) return;
         if (this.records.has(txnId)) {
+            // Kept before, or shown as slow until now
+            this.save(txnId, event);
             this.unlist(event);
             this.changed();
             return;
@@ -182,7 +189,8 @@ export class NotSentOutbox {
     }
 
     private keep(txnId: string, event: MatrixEvent): void {
-        this.records.set(txnId, { event });
+        this.records.set(txnId, event);
+        this.save(txnId, event);
         this.unlist(event);
         this.changed();
     }
@@ -194,44 +202,24 @@ export class NotSentOutbox {
     }
 
     private forget(txnId: string): void {
+        removeNotSent(this.userId, this.room.roomId, txnId);
         if (this.records.delete(txnId)) this.changed();
     }
 
     private changed(): void {
-        this.list.set(
-            Array.from(this.records, ([txnId, { event }]) =>
-                event ? { txnId, event, status: event.status } : undefined
-            ).filter((entry) => entry !== undefined)
-        );
-        this.save();
+        this.list.set(Array.from(this.records, ([txnId, event]) => ({ txnId, event, status: event.status })));
     }
 
-    /** The same rule as the SDK's own saved copy: in an encrypted chat only the encrypted form is ever written. */
-    private save(): void {
+    /** Written once, when it is kept. The same rule as the SDK's own saved copy: in an encrypted chat only the encrypted form. */
+    private save(txnId: string, event: MatrixEvent): void {
         if (this.generation !== notSentGeneration()) return;
-        const encryptedRoom = this.room.hasEncryptionStateEvent();
-        const kept: object[] = [];
-        for (const [txnId, { event, stored }] of this.records) {
-            if (!event) {
-                if (stored) kept.push(stored);
-                continue;
-            }
-            // Taken by the server, only waiting for its copy to come back: nothing to bring back after a reload
-            if (event.status === EventStatus.SENT) continue;
-            // The SDK saves its own
-            if (this.isFirstTry(event)) continue;
-            if (encryptedRoom && event.event.type !== EventType.RoomMessageEncrypted) continue;
-            kept.push({ ...event.event, txn_id: txnId });
-        }
-        writeNotSent(this.userId, this.room.roomId, kept);
+        if (this.room.hasEncryptionStateEvent() && event.event.type !== EventType.RoomMessageEncrypted) return;
+        writeNotSent(this.userId, this.room.roomId, txnId, { ...event.event, txn_id: txnId });
     }
 
     private async restore(): Promise<void> {
         const stored = readNotSent(this.userId, this.room.roomId);
         if (stored.length === 0) return;
-        for (const entry of stored) {
-            if (typeof entry.txn_id === "string") this.records.set(entry.txn_id, { stored: entry });
-        }
         const mapper = this.client.getEventMapper({ toDevice: false, decrypt: false });
         const arrived = new Set(
             this.room
@@ -239,15 +227,15 @@ export class NotSentOutbox {
                 .getEvents()
                 .map((event) => event.getUnsigned().transaction_id)
         );
-        for (const [txnId, record] of Array.from(this.records)) {
-            if (!record.stored) continue;
+        for (const [txnId, saved] of stored) {
             try {
                 // The server had it after all, and the chat shows it already
-                if (arrived.has(txnId) || this.room.getEventForTxnId(txnId)) {
-                    this.records.delete(txnId);
+                if (arrived.has(txnId)) {
+                    removeNotSent(this.userId, this.room.roomId, txnId);
                     continue;
                 }
-                const event = mapper(record.stored as Partial<IEvent>);
+                if (this.room.getEventForTxnId(txnId)) continue;
+                const event = mapper(saved as Partial<IEvent>);
                 // One at a time, so they keep the order they were sent in
                 // eslint-disable-next-line no-await-in-loop
                 await this.client.decryptEventIfNeeded(event).catch((error) => console.warn(error));
@@ -256,7 +244,7 @@ export class NotSentOutbox {
                 this.restoring.add(txnId);
                 // Known to the SDK again by its transaction id (for Try again and for the server's copy), and out of its list
                 this.room.addPendingEvent(event, txnId);
-                this.records.set(txnId, { event });
+                this.records.set(txnId, event);
                 this.unlist(event);
             } catch (error) {
                 console.warn("Unable to read back an unsent message", error);
@@ -284,11 +272,14 @@ const patched = new WeakSet<object>();
 /**
  * The SDK sends messages one behind the other, and when one is refused it fails everything queued behind it (in every chat) with
  * that one's error, without a request. Only the refused one is to fail: the queue then goes on, as the scheduler's own
- * documentation says it does.
+ * documentation says it does. An SDK that no longer has these methods is left as it is: what was queued then shows as "Not sent"
+ * too, and the test with two sends in flight fails.
  */
 function keepQueueAfterRefusal(client: MatrixClient): void {
     const scheduler = client.scheduler as unknown as QueueInternals | undefined;
     if (!scheduler || patched.has(scheduler)) return;
+    const { clearQueue, removeNextEvent, processQueue } = scheduler as Partial<QueueInternals>;
+    if ([clearQueue, removeNextEvent, processQueue].some((method) => typeof method !== "function")) return;
     patched.add(scheduler);
     scheduler.clearQueue = (queueName, error) => {
         scheduler.removeNextEvent(queueName)?.defer.reject(error);
