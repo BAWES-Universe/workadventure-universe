@@ -585,6 +585,17 @@ describe('what counts as data, and as one link', () => {
         expect([tab.addressCells, tab.clickable, tab.destinations, tab.mentioned]).toEqual([4, 4, 1, 0]);
     });
 
+    it('does not count a cell of spaces under a shared link, on the original or on a copy', async () => {
+        const made = workbook([{ name: 'S', rows: [['Open', '   ', 'Open']], with: (s) => (s.A1.l = { Target: 'https://a.example.test/' }) }]);
+        const book = await patched(made, (parts) => swap(parts, 'xl/worksheets/sheet1.xml', /(<hyperlink[^>]*ref=")A1(")/, '$1A1:C1$2'));
+        // The same file as a copy holds it: a link of its own on each cell
+        const apart = workbook([{ name: 'S', rows: [['Open', '   ', 'Open']], with: (s) => ['A1', 'B1', 'C1'].forEach((ref) => (s[ref].l = { Target: 'https://a.example.test/' })) }]);
+        for (const file of [book, apart]) {
+            const [tab] = (await counts(file)).result.tabs;
+            expect([tab.addressCells, tab.clickable, tab.destinations]).toEqual([2, 2, 1]);
+        }
+    });
+
     it('matches rows by a column without leaving out an unnamed formula whose result was not saved', async () => {
         const source = workbook([{ name: 'S', rows: [['Id'], ['1'], ['2']] }]);
         const made = workbook([{ name: 'S', rows: [['Id'], ['1', 'x'], ['2']] }]);

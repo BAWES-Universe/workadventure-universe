@@ -20,10 +20,10 @@ import {
     findColumn,
     findTab,
     fold,
+    blankRepeats,
     hasContent,
     loadBook,
     position,
-    range,
     readsAgree,
     sameText,
     visibleNames,
@@ -164,30 +164,6 @@ function shows(sheet: Sheet, ref: string): boolean {
     return one.formula && (one.unknown || !cell || cell.t === 'z');
 }
 
-/**
- * The cells a link over several cells only repeats on: the library puts the link on each, and it is one link. Every cell under it that shows
- * something of its own is counted; where none does, the first one is.
- */
-function repeatedLinks(sheet: Sheet, refs: readonly string[]): Set<string> {
-    const areas = sheet.raw.links.filter((link) => link.ref.includes(':')).map((link) => range(link.ref));
-    const out = new Set<string>();
-    if (areas.length === 0) return out;
-    const under = new Map<number, string[]>();
-    for (const ref of refs) {
-        const at = position(ref);
-        const within = areas.findIndex((area) => at.r >= area.s.r && at.r <= area.e.r && at.c >= area.s.c && at.c <= area.e.c);
-        if (within < 0) continue;
-        if (!under.has(within)) under.set(within, []);
-        under.get(within)!.push(ref);
-    }
-    for (const cells of under.values()) {
-        const own = cells.filter((ref) => shows(sheet, ref));
-        const counted = new Set(own.length ? own : cells.slice(0, 1));
-        for (const ref of cells) if (!counted.has(ref)) out.add(ref);
-    }
-    return out;
-}
-
 function countTab(sheet: Sheet): TabCount {
     const rows = new Set<number>();
     const addresses = new Set<string>();
@@ -196,7 +172,11 @@ function countTab(sheet: Sheet): TabCount {
     let mentioned = 0;
     const uncounted: string[] = [];
     const refs = inReadingOrder(refsOf(sheet));
-    const repeated = repeatedLinks(sheet, refs);
+    // One link over several cells is one link: the cells under it that show something are counted, and where none does, one
+    const repeated = blankRepeats(refs.flatMap((ref) => {
+        const link = seen(sheet, ref).link;
+        return link ? [{ ref, target: link, shows: shows(sheet, ref) }] : [];
+    }));
     for (const ref of refs) {
         const cell = sheet.tab.cells.get(ref);
         const one = seen(sheet, ref);

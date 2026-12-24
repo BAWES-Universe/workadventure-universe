@@ -185,11 +185,14 @@ export function readsAgree(raw: RawSheet, tab: Tab): boolean {
     return true;
 }
 
+/** An empty cell a link lies on: nothing and an empty text read as the same thing, as the writer turns one into the other. */
+const linkedBlank = (cell: Cell): boolean => !!cell.link && (cell.t === 'z' || (cell.t === 's' && cell.v === ''));
+
 /** One tab written as one comparable text: every cell's type, value, number format, link target and note, and what is merged or hidden. */
 function canonical(tab: Tab): string {
     const cells = [...tab.cells]
         .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-        .map(([ref, cell]) => [ref, cell.t, cell.t === 'z' ? null : cell.v, cell.z ?? null, cell.link?.target ?? null, cell.link?.tip ?? null, cell.notes?.map((note) => [note.a, note.t]) ?? null]);
+        .map(([ref, cell]) => [ref, linkedBlank(cell) ? 'z' : cell.t, cell.t === 'z' || linkedBlank(cell) ? null : cell.v, cell.z ?? null, cell.link?.target ?? null, cell.link?.tip ?? null, cell.notes?.map((note) => [note.a, note.t]) ?? null]);
     const hiddenRows = [...tab.rows].filter(([, row]) => row.hidden).map(([index]) => index).sort((a, b) => a - b);
     const hiddenColumns = tab.cols.flatMap((col, index) => (col?.hidden ? [index] : []));
     return JSON.stringify([tab.name, tab.hidden, cells, [...tab.merges].sort(), hiddenRows, hiddenColumns, tab.filter ?? null]);
@@ -268,6 +271,17 @@ function write(XLSX: XLSXModule, book: Book, font: DefaultFont | undefined, form
     return tooSpread(XLSX, workbook) ? null : writeBytes(XLSX, workbook, font, formats);
 }
 
+/** The library drops a link from a cell that holds nothing (a linked title spread over empty cells), so such a cell is written with an empty text. */
+function keepLinksOnEmptyCells(workbook: XLSXTypes.WorkBook): void {
+    for (const name of workbook.SheetNames) {
+        const sheet: any = workbook.Sheets[name];
+        for (const key of Object.keys(sheet)) {
+            const cell = key.startsWith('!') ? undefined : sheet[key];
+            if (cell?.l && !cell.f && (cell.t === 'z' || cell.v === undefined || cell.v === null)) Object.assign(cell, { t: 's', v: '' });
+        }
+    }
+}
+
 const xmlText = (text: string): string => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
 /**
@@ -275,6 +289,7 @@ const xmlText = (text: string): string => text.replace(/&/g, '&amp;').replace(/<
  * source's own are put back, so a file that was not styled looks as it did. `formats` follows the order of the workbook's tabs.
  */
 function writeBytes(XLSX: XLSXModule, workbook: XLSXTypes.WorkBook, font: DefaultFont | undefined, formats: readonly (SheetFormat | undefined)[]): Buffer {
+    keepLinksOnEmptyCells(workbook);
     const bytes = Buffer.from(XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx', compression: true, cellStyles: true }) as Uint8Array);
     // Its own font is the library's: nothing to put back
     const ownFont = font && !(font.name === 'Calibri' && font.size === '12') ? font : undefined;
@@ -308,9 +323,28 @@ function writeBytes(XLSX: XLSXModule, workbook: XLSXTypes.WorkBook, font: Defaul
     return changed ? Buffer.from(CFB.write(zip, { fileType: 'zip', type: 'buffer', compression: true }) as Uint8Array) : bytes;
 }
 
+const linkedCells = (tab: Tab) => [...tab.cells].flatMap(([ref, cell]) => (cell.link ? [{ ref, target: cell.link.target, shows: !!cell.f || (cell.t !== 'z' && String(cell.v ?? '').trim() !== '') }] : []));
+
+/**
+ * Linked cells that show nothing and only repeat a link counted elsewhere: a link over several cells (a linked, merged title) is one link,
+ * and a made copy holds it on each of them. Where no cell with that link shows anything, the first one is counted.
+ */
+export function blankRepeats(linked: ReadonlyArray<{ ref: string; target: string; shows: boolean }>): Set<string> {
+    const counted = new Set(linked.filter((one) => one.shows).map((one) => one.target));
+    const out = new Set<string>();
+    for (const one of linked) {
+        if (one.shows) continue;
+        if (counted.has(one.target)) out.add(one.ref);
+        else counted.add(one.target);
+    }
+    return out;
+}
+
 function addressCells(tab: Tab): number {
+    const repeated = blankRepeats(linkedCells(tab));
     let count = 0;
-    for (const cell of tab.cells.values()) {
+    for (const [ref, cell] of tab.cells) {
+        if (repeated.has(ref)) continue;
         if (describeLink(cell.link?.target)?.kind === 'web' || (cell.t === 's' && showsWebAddress(String(cell.v)))) count += 1;
     }
     return count;
@@ -372,7 +406,7 @@ function formulasToValues(tab: Tab, raw: RawSheet): Problem | null {
     return null;
 }
 
-const linkCount = (tabs: readonly Tab[]): number => tabs.reduce((sum, tab) => sum + [...tab.cells.values()].filter((cell) => cell.link).length, 0);
+const linkCount = (tabs: readonly Tab[]): number => tabs.reduce((sum, tab) => sum + linkedCells(tab).length - blankRepeats(linkedCells(tab)).size, 0);
 const formulaCount = (tabs: readonly Tab[]): number => tabs.reduce((sum, tab) => sum + [...tab.cells.values()].filter((cell) => cell.f).length, 0);
 
 function lossesOf(raw: RawWorkbook, sheets: readonly RawSheet[]): Loss[] {
