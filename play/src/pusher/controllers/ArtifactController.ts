@@ -8,6 +8,7 @@ import {
     ArtifactsError,
     artifactsService,
     CHANGE_SCOPES,
+    mayMeasure,
     OPEN_SCOPES,
     RenderToken,
 } from "../services/ArtifactsService";
@@ -87,7 +88,14 @@ export function parsePayBody(
     return { chat, request };
 }
 const UnpublishBody = z.object({ chat: Chat.optional() }).strict();
-const PublishBody = z.object({ chat: Chat.optional(), version: z.number().int().min(1).optional() }).strict();
+const PublishBody = z
+    .object({
+        chat: Chat.optional(),
+        version: z.number().int().min(1).optional(),
+        // Orbit judges the zone; one that is no string of a sane length is left out, never a reason to refuse
+        timeZone: z.string().max(100).optional().catch(undefined),
+    })
+    .strict();
 const ShareBody = z
     .object({
         chat: Chat.optional(),
@@ -236,10 +244,11 @@ export class ArtifactController extends BaseHttpController {
         });
 
         this.app.post("/artifacts/:id/open", [authenticated], async (req: Request, res: ResponseWithUserIdentifier) => {
-            await this.answer(req, res, "open", async (viewer, id) => {
+            await this.answer(req, res, "open", async (viewer, id, measure) => {
                 const body = OpenBody.safeParse(req.body ?? {});
                 if (!body.success) throw new ArtifactsError("invalid_request", 400);
-                return artifactsService.open(id, viewer(body.data.chat), body.data.version, body.data.intent);
+                const { chat, version, intent } = body.data;
+                return artifactsService.open(id, viewer(chat), version, intent, measure);
             });
         });
 
@@ -253,7 +262,9 @@ export class ArtifactController extends BaseHttpController {
                 const body = RenderBody.safeParse(req.body);
                 if (user && id.success && body.success && renderRateLimiter.take(user)) {
                     const viewer = viewerOf(user, res.isLogged ?? false, undefined);
-                    await artifactsService.render(id.data, body.data.renderToken, viewer).catch(() => undefined);
+                    await artifactsService
+                        .render(id.data, body.data.renderToken, viewer, mayMeasure(req.headers))
+                        .catch(() => undefined);
                 }
                 res.setHeader("Cache-Control", "no-store");
                 res.status(204).end();
@@ -305,10 +316,10 @@ export class ArtifactController extends BaseHttpController {
             "/artifacts/:id/restore",
             [authenticated],
             async (req: Request, res: ResponseWithUserIdentifier) => {
-                await this.answer(req, res, "restore a version of", async (viewer, id) => {
+                await this.answer(req, res, "restore a version of", async (viewer, id, measure) => {
                     const body = RestoreBody.safeParse(req.body ?? {});
                     if (!body.success) throw new ArtifactsError("invalid_request", 400);
-                    return artifactsService.restore(id, body.data.number, viewer(body.data.chat));
+                    return artifactsService.restore(id, body.data.number, viewer(body.data.chat), measure);
                 });
             }
         );
@@ -336,11 +347,11 @@ export class ArtifactController extends BaseHttpController {
             "/artifacts/:id/share",
             [authenticated],
             async (req: Request, res: ResponseWithUserIdentifier) => {
-                await this.answer(req, res, "share", async (viewer, id) => {
+                await this.answer(req, res, "share", async (viewer, id, measure) => {
                     const body = ShareBody.safeParse(req.body ?? {});
                     if (!body.success) throw new ArtifactsError("invalid_request", 400);
                     const { chat, ...sharing } = body.data;
-                    return artifactsService.share(id, sharing, viewer(chat));
+                    return artifactsService.share(id, sharing, viewer(chat), measure);
                 });
             }
         );
@@ -368,10 +379,11 @@ export class ArtifactController extends BaseHttpController {
             "/artifacts/:id/publish",
             [authenticated],
             async (req: Request, res: ResponseWithUserIdentifier) => {
-                await this.answer(req, res, "publish", async (viewer, id) => {
+                await this.answer(req, res, "publish", async (viewer, id, measure) => {
                     const body = PublishBody.safeParse(req.body ?? {});
                     if (!body.success) throw new ArtifactsError("invalid_request", 400);
-                    return artifactsService.publish(id, body.data.version, viewer(body.data.chat));
+                    const { chat, version, timeZone } = body.data;
+                    return artifactsService.publish(id, version, viewer(chat), measure, timeZone);
                 });
             }
         );
@@ -399,10 +411,10 @@ export class ArtifactController extends BaseHttpController {
             "/artifacts/:id/unpublish",
             [authenticated],
             async (req: Request, res: ResponseWithUserIdentifier) => {
-                await this.answer(req, res, "unpublish", async (viewer, id) => {
+                await this.answer(req, res, "unpublish", async (viewer, id, measure) => {
                     const body = UnpublishBody.safeParse(req.body ?? {});
                     if (!body.success) throw new ArtifactsError("invalid_request", 400);
-                    return artifactsService.unpublish(id, viewer(body.data.chat));
+                    return artifactsService.unpublish(id, viewer(body.data.chat), measure);
                 });
             }
         );
@@ -441,7 +453,12 @@ export class ArtifactController extends BaseHttpController {
         req: Request,
         res: ResponseWithUserIdentifier,
         what: string,
-        handle: (viewer: (chat: z.infer<typeof Chat> | undefined) => ArtifactViewer, id: string) => Promise<unknown>,
+        handle: (
+            viewer: (chat: z.infer<typeof Chat> | undefined) => ArtifactViewer,
+            id: string,
+            /** Whether this browser may be counted (see mayMeasure) */
+            measure: boolean
+        ) => Promise<unknown>,
         noId = false
     ): Promise<void> {
         debug(`ArtifactController => [${req.method}] ${req.originalUrl} — IP: ${req.ip} — Time: ${Date.now()}`);
@@ -460,7 +477,11 @@ export class ArtifactController extends BaseHttpController {
             return;
         }
         try {
-            const answer = await handle((chat) => viewerOf(user, res.isLogged ?? false, chat), id.data);
+            const answer = await handle(
+                (chat) => viewerOf(user, res.isLogged ?? false, chat),
+                id.data,
+                mayMeasure(req.headers)
+            );
             res.setHeader("Cache-Control", "no-store");
             res.status(200).json(answer);
         } catch (error) {

@@ -217,6 +217,22 @@ const OrbitErrorBody = z.object({
  */
 const PRIVATE_FILES_OFF = "private_files_not_configured";
 
+/**
+ * Whether the browser's own request leaves it free to be counted: neither Do Not Track nor Global Privacy Control is on.
+ * Orbit only sees the pusher's call, so it counts one only when the pusher says it looked and found neither.
+ */
+export function mayMeasure(headers: Record<string, string | string[] | undefined>): boolean {
+    return [headers["dnt"], headers["sec-gpc"]].every(
+        (value) =>
+            !String(value ?? "")
+                .split(",")
+                .some((part) => part.trim() === "1")
+    );
+}
+
+const measuredHeaders = (measure: boolean): Record<string, string> =>
+    measure ? { "X-Artifact-Privacy": "allowed" } : {};
+
 interface HttpClient {
     post(url: string, body: unknown, config: AxiosRequestConfig): Promise<{ data: unknown }>;
     put(url: string, body: unknown, config: AxiosRequestConfig): Promise<{ data: unknown }>;
@@ -244,14 +260,15 @@ export class ArtifactsService {
         id: string,
         viewer: ArtifactViewer,
         version?: number,
-        intent: "window" | "lookup" = "lookup"
+        intent: "window" | "lookup" = "lookup",
+        measure = false
     ): Promise<OpenedArtifact> {
         const answer = await this.call(
             `/api/artifacts/${encodeURIComponent(id)}/open`,
             { viewer, version },
             OpenedAnswer,
             "post",
-            { "X-Artifact-Intent": intent }
+            { "X-Artifact-Intent": intent, ...measuredHeaders(measure) }
         );
         const { renderToken, ...opened } = answer;
         const { urlExpiresAt, media, ...shown } = answer.version;
@@ -270,13 +287,13 @@ export class ArtifactsService {
     }
 
     /** Orbit binds the one-use receipt to the viewer and version. No chat, page address or box-supplied details. */
-    async render(id: string, renderToken: string, viewer: ArtifactViewer): Promise<void> {
+    async render(id: string, renderToken: string, viewer: ArtifactViewer, measure = false): Promise<void> {
         if (!this.isEnabled()) return;
         await this.http.post(
             `${this.baseUrl}/api/artifacts/${encodeURIComponent(id)}/render`,
             { renderToken, viewer },
             {
-                headers: { Authorization: `${this.token}` },
+                headers: { ...measuredHeaders(measure), Authorization: `${this.token}` },
                 maxRedirects: 0,
                 // OTLP default export deadline: github.com/open-telemetry/opentelemetry-specification/blob/main/specification/protocol/exporter.md
                 signal: AbortSignal.timeout(10_000),
@@ -290,29 +307,60 @@ export class ArtifactsService {
     }
 
     /** The owner makes an older version the latest again: a new version with its file, so nothing is lost. */
-    restore(id: string, number: number, viewer: ArtifactViewer): Promise<OpenedArtifact> {
-        return this.call(`/api/artifacts/${encodeURIComponent(id)}/restore`, { viewer, number }, Opened);
+    restore(id: string, number: number, viewer: ArtifactViewer, measure = false): Promise<OpenedArtifact> {
+        return this.call(
+            `/api/artifacts/${encodeURIComponent(id)}/restore`,
+            { viewer, number },
+            Opened,
+            "post",
+            measuredHeaders(measure)
+        );
     }
 
     /** The owner says who can open it and who can ask for changes; the answer is the artifact as it now is. */
-    share(id: string, sharing: ArtifactSharing, viewer: ArtifactViewer): Promise<SharedArtifact> {
-        return this.call(`/api/artifacts/${encodeURIComponent(id)}/share`, { viewer, ...sharing }, Shared, "put");
+    share(id: string, sharing: ArtifactSharing, viewer: ArtifactViewer, measure = false): Promise<SharedArtifact> {
+        return this.call(
+            `/api/artifacts/${encodeURIComponent(id)}/share`,
+            { viewer, ...sharing },
+            Shared,
+            "put",
+            measuredHeaders(measure)
+        );
     }
 
     /**
      * The owner publishes a version (game #2115): the one they were looking at, or the latest. From then on people who open
      * it only by its link see that version. The answer is the artifact as it now is.
      */
-    publish(id: string, version: number | undefined, viewer: ArtifactViewer): Promise<SharedArtifact> {
-        return this.call(`/api/artifacts/${encodeURIComponent(id)}/publish`, { viewer, version }, Shared);
+    publish(
+        id: string,
+        version: number | undefined,
+        viewer: ArtifactViewer,
+        measure = false,
+        /** The browser's time zone: the day a publish counts on. */
+        timeZone?: string
+    ): Promise<SharedArtifact> {
+        return this.call(
+            `/api/artifacts/${encodeURIComponent(id)}/publish`,
+            { viewer, version, timeZone },
+            Shared,
+            "post",
+            measuredHeaders(measure)
+        );
     }
 
     /**
      * The owner takes the page back from everyone who has its link (Publish round 2): visitors, those who have it open too, are
      * told it is not there at their next look. The answer is the artifact as it now is.
      */
-    unpublish(id: string, viewer: ArtifactViewer): Promise<SharedArtifact> {
-        return this.call(`/api/artifacts/${encodeURIComponent(id)}/unpublish`, { viewer }, Shared);
+    unpublish(id: string, viewer: ArtifactViewer, measure = false): Promise<SharedArtifact> {
+        return this.call(
+            `/api/artifacts/${encodeURIComponent(id)}/unpublish`,
+            { viewer },
+            Shared,
+            "post",
+            measuredHeaders(measure)
+        );
     }
 
     /**
