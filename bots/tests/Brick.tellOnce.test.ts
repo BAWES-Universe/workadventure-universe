@@ -212,11 +212,11 @@ describe('a check that was told it already said it stays quiet', () => {
         expect(await modelEnds(tell([failed('inv_00042')]), null)).toMatchObject({ result: { kind: 'tell' } });
     });
 
-    it('always delivers a briefing, and a goal that reached its outcome is not held back', async () => {
+    it('always delivers a briefing, and a goal that found its outcome is asked about, not held back', async () => {
         const briefing = await modelEnds(tell([failed('inv_00042')]), checkpoint, 'schedule');
         expect(briefing).toMatchObject({ result: { kind: 'tell' } });
         const reached = await modelEnds({ result: 'reached', message: 'Paid.', evidence: 'Receipt inv_00042 shows paid', raised: [failed('inv_00042', 'paid')] }, point(told('inv_00042', 'paid')), 'goal', page.replace('"failed"', '"paid"'));
-        expect(reached).toMatchObject({ result: { kind: 'reached' } });
+        expect(reached).toMatchObject({ result: { kind: 'ask', ask: 'unsure' } });
     });
 
     it('a goal is silent about repeats too', async () => {

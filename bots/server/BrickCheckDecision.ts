@@ -1,6 +1,6 @@
 /** The checks' final decision is local. Model text alone cannot establish a read, identify a sender or settle an item. */
 import { toldWord, meaning, sameState, keyOf, MAX_RAISED, refOf, type CheckRecords, type RaisedRef } from './BrickCheckRecords';
-import { calledOff, writtenIds, type CheckReads } from './BrickCheckReads';
+import type { CheckReads } from './BrickCheckReads';
 import type { DueRun } from './BrickRunner';
 import type { TaskResult } from './BrickTaskRun';
 import { hideSecrets } from './hideSecretsInChat';
@@ -21,48 +21,6 @@ function droppedRows(list: unknown): boolean {
     if (list.length > MAX_RAISED * 2 || list.some((row) => refOf(row) === null)) return true;
     // Distinct references past the limit are dropped too: a thing nobody could keep is never "a repeat"
     return new Set(list.map((row) => keyOf(refOf(row)!))).size > MAX_RAISED;
-}
-
-/** Rows the model listed under an id the records never take: still things it says it rests on. */
-export function unrecordedOf(args: Record<string, unknown>): { ref: string; state?: string }[] {
-    return [args.raised, args.held].flatMap((rows) => (Array.isArray(rows) ? rows : [])).flatMap((row: unknown) => {
-        const { ref, state } = (row ?? {}) as { ref?: unknown; state?: unknown };
-        return typeof ref === 'string' && !refOf(row) ? [{ ref: ref.trim(), ...(typeof state === 'string' ? { state: state.trim() } : {}) }] : [];
-    });
-}
-
-/** Words that make a goal one about money arriving or a bill, in English or Arabic. */
-const ABOUT_MONEY = /\b(?:paid|unpaid|pay|pays|paying|payments?|settled?|invoices?|bills?|money)\b|دفع|سداد|مدفوع|فاتور/i;
-
-/**
- * A goal closes on its own only over evidence that plainly shows it. A payment that was turned back, failed or is still owed may be what
- * the person wanted (a refund) or the very opposite ("Invoice paid"), and a reference found nowhere shows nothing: what to add to the
- * question the person is asked then, with the things it is about, or null when the goal may close. What a thing's receipts say counts
- * whatever state the model gave it, and a goal that points at nothing answers for every payment it read that is not settled.
- */
-function doubtAbout(run: DueRun, result: TaskResult, verified: { original: RaisedRef; actual: RaisedRef }[], reads: CheckReads, args: Record<string, unknown>): { line: string; refs: string[] } | null {
-    const cited = [...(('records' in result && result.records?.raised) || []), ...(('records' in result && result.records?.held) || [])];
-    const unrecorded = unrecordedOf(args);
-    const words = `${String(args.message ?? '')}\n${String(args.evidence ?? '')}`;
-    const written = writtenIds(words);
-    const found = reads.against(cited.map(({ source, ref }) => ({ source, ref })), words, unrecorded.map(({ ref }) => ({ ref })));
-    // Called off, and listed as called off: nothing is held against what the model itself says
-    const receipts = found.filter((one) => !(calledOff(one.state) && cited.some((said) => said.ref === one.ref && said.state === one.state)));
-    const unasked = cited.length || unrecorded.length || written.length || found.length ? [] : reads.unsettled();
-    // A thing the reads show only as words has no receipt to go by: the state the model gave it is what it rests on
-    const states = [
-        ...cited.map((one) => ({ ref: one.ref, state: verified.find((pair) => pair.original === one)?.actual.state ?? one.state })),
-        ...unrecorded,
-    ].filter(({ state }) => meaning(state) && meaning(state) !== 'paid');
-    // About money: any word an App gives the thing that does not say it was paid keeps the goal open, and so does a page that says it was not
-    const money = ABOUT_MONEY.test([run.words, run.outcome, run.condition, args.message, args.evidence].join('\n'));
-    const named = [...cited.map((one) => one.ref), ...unrecorded.map((one) => one.ref), ...written];
-    const page = money ? reads.pageTurnedBack() : null;
-    const unpaid = money ? [...reads.notPaid(named.length ? named : undefined), ...(page ? [{ ref: '', state: page }] : [])] : [];
-    const not = [...receipts, ...unasked, ...states, ...unpaid];
-    if (not.length) return { line: changeLine({ source: '', ref: '', state: not[0].state ?? 'unclear' }), refs: not.map((one) => one.ref) };
-    const nowhere = named.filter((ref) => !reads.mentions(ref));
-    return nowhere.length ? { line: UNMATCHED, refs: nowhere } : null;
 }
 
 /** More things than one report lists: the ones past it were never looked at here. */
@@ -123,11 +81,11 @@ export function itemReminder(run: DueRun): TaskResult | null {
     };
 }
 
-/** Whether a later receipt says something else than the state the model gave for a thing. */
-const contradictedBy = ({ original, actual }: { original: RaisedRef; actual: RaisedRef }): boolean => !sameState(actual.state, original.state);
-
-/** `disputed`: the run was shown a later receipt against something it cited, and its final word did not take that state on. */
-export function decideCheck(run: DueRun, result: TaskResult, reads: CheckReads, args: Record<string, unknown>, waiting: boolean, disputed = false): TaskResult {
+/**
+ * A goal never closes on a model's word: when it finds the outcome reached, its person is asked (close it, keep going or change it).
+ * `askAgain`: a "keep going" from before does not silence it; Orbit holds it to once a day.
+ */
+export function decideCheck(run: DueRun, result: TaskResult, reads: CheckReads, args: Record<string, unknown>, waiting: boolean): TaskResult {
     const schedule = run.kind === 'schedule';
     if (result.kind === 'cannot') {
         if (!schedule) return result;
@@ -140,8 +98,6 @@ export function decideCheck(run: DueRun, result: TaskResult, reads: CheckReads, 
     const named = result.records?.raised ?? [];
     const verified = reads.verify(named);
     const heldRefs = reads.verify(result.records?.held ?? []);
-    // A goal never closes against a later receipt
-    if (result.kind === 'reached' && (disputed || [...heldRefs, ...verified].some(contradictedBy))) return { kind: 'cannot', reason: INCOMPLETE };
     const held = new Map<string, RaisedRef>();
     const fresh = new Map<string, RaisedRef>();
     const labels = new Map<string, Display>();
@@ -183,16 +139,11 @@ export function decideCheck(run: DueRun, result: TaskResult, reads: CheckReads, 
     const spokeBefore = !!run.history?.lastMessage;
     if (run.kind === 'watch' && spokeBefore && uncertain && reads.readAnything && !named.length) return { kind: 'nothing_new', progress: result.progress, ...facts };
     if (!schedule && (uncertain || (partial && result.kind === 'reached'))) return { kind: 'cannot', reason: INCOMPLETE };
-    let doubted: string[] = [];
+    const found = result.kind === 'reached';
     if (result.kind === 'reached') {
         // Nothing read at all shows nothing
         if (!reads.readAnything) return { kind: 'cannot', reason: INCOMPLETE };
-        const doubt = doubtAbout(run, result, [...heldRefs, ...verified], reads, args);
-        // It stays open and they say: the same question a goal that is not sure asks
-        if (doubt) {
-            doubted = doubt.refs;
-            result = { kind: 'ask', ask: 'unsure', message: `${result.message.slice(0, MESSAGE_MAX - doubt.line.length - 1)}\n${doubt.line}`, progress: result.progress, ...(result.records ? { records: result.records } : {}) };
-        }
+        result = { kind: 'ask', ask: 'unsure', message: result.message.slice(0, MESSAGE_MAX), progress: result.progress, ...(result.records ? { records: result.records } : {}) };
     }
     if (!schedule && result.kind === 'tell' && quiet) return { kind: 'nothing_new', progress: result.progress, ...facts };
     if (result.kind === 'nothing_new' && !raised.length) return { ...bare, ...facts };
@@ -219,12 +170,11 @@ export function decideCheck(run: DueRun, result: TaskResult, reads: CheckReads, 
     };
     // What was cut off may have carried news: it is no complete look, whatever was listed
     if (cut) records.complete = false;
-    if (result.kind === 'ask' || result.kind === 'reached') {
-        // "Keep going" answered what was asked about: a doubt about something they have not been told of is put to them again
-        const askAgain = result.kind === 'ask' && raised.some((one) => doubted.includes(one.ref));
-        if (!cut || !raised.length) return { ...result, ...facts, ...extras, ...(askAgain ? { askAgain: true } : {}) };
-        // Nothing is recorded as told, so a later check can say it again. A goal that reached its outcome has none: it says the things now
-        return { ...result, message: result.kind === 'reached' ? withLines(result.message).words : result.message, records: { ...records, raised: [], complete: false } };
+    if (result.kind === 'ask') {
+        const asked = { ...result, ...(found ? { askAgain: true } : {}) };
+        if (!cut || !raised.length) return { ...asked, ...facts, ...extras };
+        // Nothing is recorded as told, so a later check can say it again. A found outcome may close it now, so the things are said here
+        return { ...asked, message: found ? withLines(result.message).words : result.message, records: { ...records, raised: [], complete: false } };
     }
 
     // Mixed news cannot safely reuse prose about both old and new items. Compose from the fresh lines only.

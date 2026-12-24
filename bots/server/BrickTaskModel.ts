@@ -10,7 +10,7 @@ import { cutWithNote } from './BrickAppAnswer';
 import { NO_TOOLS_REFUSAL } from '../ai/replyProblem';
 import { CheckReads } from './BrickCheckReads';
 import { refOf } from './BrickCheckRecords';
-import { decideCheck, unrecordedOf, INCOMPLETE } from './BrickCheckDecision';
+import { decideCheck, INCOMPLETE } from './BrickCheckDecision';
 import { FINISH_CHECK_TOOL, MESSAGE_MAX, NO_FINISH_REASON, READ_PAGE_TOOL, TASK_MAX_STEPS, readFinish, taskPrompt, taskToolDefinitions, type TaskResult } from './BrickTaskRun';
 
 /** What the model of a Brick is told about the Brick itself. */
@@ -58,11 +58,6 @@ export class ModelTaskRunner implements BrickTaskModel {
         let result: TaskResult | null = null;
         const reads = new CheckReads();
         let finish: Record<string, unknown> = {};
-        // A goal that says it reached its outcome against a later receipt is shown the receipt once; the things it was shown are kept here, with
-        // whether the model had listed each
-        const disputes = new Map<string, boolean>();
-        let disputed = false;
-        let askedToShow = false;
         let askedShorter = false;
         // `last`: no round comes after this one, so a finish is judged as it is and nothing more is asked of it
         const runTool = async (name: string, args: Record<string, unknown>, last = false): Promise<string> => {
@@ -88,35 +83,6 @@ export class ModelTaskRunner implements BrickTaskModel {
                 if (!last && !askedShorter && read.result.kind !== 'cannot' && read.result.kind !== 'nothing_new' && typeof args.message === 'string' && args.message.trim().length > MESSAGE_MAX) {
                     askedShorter = true;
                     return JSON.stringify({ error: `The message is longer than ${MESSAGE_MAX} characters, so its end would be lost. Call finish_check again with a shorter one that keeps every item, and give every raised item a short name and detail.` });
-                }
-                if (read.result.kind === 'reached' && !apps?.waiting()) {
-                    const cited = [...(read.result.records?.raised ?? []), ...(read.result.records?.held ?? [])];
-                    const unrecorded = unrecordedOf(args);
-                    // Listed under the very word the receipt gives ("refunded" for a refund): the model has seen it, and the person is asked
-                    const said = [...cited, ...unrecorded];
-                    const stands = reads
-                        .against(cited, `${String(args.message ?? '')}\n${String(args.evidence ?? '')}`, unrecorded)
-                        .filter((one) => one.state === null || !said.some((row) => row.ref === one.ref && row.state === one.state));
-                    const fresh = stands.filter((one) => !disputes.has(one.ref));
-                    for (const one of fresh) disputes.set(one.ref, one.listed);
-                    if (!last && fresh.length) {
-                        const found = fresh.map((one) => (one.state ? `${one.ref} is now ${one.state}` : `${one.ref} has receipts from the same time that disagree`)).join(', ');
-                        return JSON.stringify({ error: `A later receipt says otherwise: ${found}. If the outcome is not reached after all, do not use reached. If it still is, keep each of these listed with its latest state.` });
-                    }
-                    if (!last && !askedToShow && cited.some((one) => !reads.mentions(one.ref))) {
-                        askedToShow = true;
-                        return JSON.stringify({ error: 'A reference you listed is not in anything you read. Look again, or leave it out.' });
-                    }
-                    // Each thing it was shown is listed now, with the state the receipts give it
-                    const listed = new Set([...reads.verify(cited).map((one) => one.original.ref), ...unrecorded.map((one) => one.ref)]);
-                    // One the model was never shown, there being no round left to show it in, stands
-                    disputed = (last && fresh.length > 0) || [...disputes].some(([ref, wasListed]) => {
-                        // A thing that cannot be listed (its id is one the records never take), only written, was shown to the model: all that can be asked
-                        const listable = !!refOf({ source: 'app', ref });
-                        // Leaving out what it rested on does not answer a later receipt: what it listed, or the only thing it could point to
-                        if (!listed.has(ref) && (wasListed || (listable && listed.size === 0))) return true;
-                        return stands.some((one) => one.ref === ref && one.state !== null && (listable || one.listed));
-                    });
                 }
                 finish = args;
                 result = read.result;
@@ -156,7 +122,7 @@ export class ModelTaskRunner implements BrickTaskModel {
                 // A briefing is always delivered, so it keeps its own message.
                 const held = result as TaskResult;
                 if (apps?.waiting() && held.kind !== 'cannot' && run.kind !== 'schedule') return { kind: 'result', result: { kind: 'nothing_new', progress: held.progress } };
-                return { kind: 'result', result: decideCheck(run, held, reads, finish, apps?.waiting() ?? false, disputed) };
+                return { kind: 'result', result: decideCheck(run, held, reads, finish, apps?.waiting() ?? false) };
             }
             case 'not_permitted':
                 return { kind: 'stopped' };
