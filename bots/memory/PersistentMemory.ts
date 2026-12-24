@@ -997,8 +997,6 @@ export class PersistentMemory extends ConversationMemory {
                 console.log(`[PM-TRACE] after restore: pendingMediaLen=${afterPM.length} urls=[${afterPM.map(p => p.url.substring(0, 60)).join(', ')}] existingIsNew=${afterRestore?.conversationHistory?.length === 0} snapshotStored=${!!restoredMemory}`);
             }
             
-            this.boundSnapshots();
-            
             if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
                 console.log(`[PersistentMemory] ✅ Restored memory for userUuid ${userUuid} to playerId ${playerId}`);
             }
@@ -1052,20 +1050,23 @@ export class PersistentMemory extends ConversationMemory {
         const kept = this.loadedMemoriesByUuid.get(key);
         // Never over a newer copy, nor an empty one over what they had
         if (kept && (kept.lastUpdated > memory.lastUpdated || memory.conversationHistory.length === 0)) return;
-        // Last in line to be dropped: they may be back at once, before Orbit has this
-        this.loadedMemoriesByUuid.delete(key);
         this.loadedMemoriesByUuid.set(key, { ...this.cloneMemory(memory), userUuid: owner });
-        this.boundSnapshots();
     }
 
-    /** Keep cache bounded — prevent unbounded growth from orphaned entries that were evicted from active memories by LRU cleanupOldMemories() */
-    private boundSnapshots(): void {
-        if (this.loadedMemoriesByUuid.size <= 2000) return;
-        const toRemove = Math.ceil(this.loadedMemoriesByUuid.size * 0.1);
-        const keys = Array.from(this.loadedMemoriesByUuid.keys());
-        for (let i = 0; i < toRemove; i++) {
-            this.loadedMemoriesByUuid.delete(keys[i]);
-        }
+    /**
+     * Someone's number may lose its memory to make room while it is still theirs. The copies by person are never dropped:
+     * they are read from Orbit only as a bot starts, so a person without one would begin blank, and the next save would
+     * put that blank over everything Orbit has of them.
+     */
+    protected override beforeMakingRoom(key: string, memory: BotPlayerMemory): void {
+        const owner = this.uuidTracking.get(key)?.userUuid;
+        if (owner && (memory.userUuid.startsWith('temp-') || samePerson(memory.userUuid, owner))) this.keepForReturn(key.slice(0, key.lastIndexOf('_')), owner, memory);
+    }
+
+    protected override startingMemory(key: string, playerId: number): BotPlayerMemory {
+        const owner = this.uuidTracking.get(key)?.userUuid;
+        const kept = owner ? this.loadedMemoriesByUuid.get(savedKey(key.slice(0, key.lastIndexOf('_')), owner)) : undefined;
+        return kept ? { ...this.cloneMemory(kept), userUuid: owner!, playerId, lastUpdated: Date.now() } : super.startingMemory(key, playerId);
     }
 
     /**

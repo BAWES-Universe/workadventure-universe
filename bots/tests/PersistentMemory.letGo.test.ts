@@ -257,25 +257,33 @@ describe('PersistentMemory: a player number that was let go', () => {
         expect(memory.getMemory(BOT, NUMBER + 1)).toBeNull();
     });
 
-    it('keeps the copies held for a return within their limit as people come and go', () => {
-        const kept = (memory as unknown as { loadedMemoriesByUuid: Map<string, unknown> }).loadedMemoriesByUuid;
+    it('keeps the copy of everyone, however many come and go: nothing reads it from Orbit again', () => {
         for (let person = 0; person < 2100; person++) {
             memory.setUserUuid(BOT, NUMBER, `person-${person}`, true);
             memory.addMessage(BOT, NUMBER, 'hello', 'person', 'bubble');
             memory.release(BOT, NUMBER);
         }
 
-        expect(kept.size).toBeLessThanOrEqual(2000);
+        memory.setUserUuid(BOT, NUMBER, 'person-0', true);
+
+        expect(lines()).toEqual(['hello']);
     });
 
-    it('does not drop the copy of the person who has just left when the limit is passed', () => {
-        const kept = (memory as unknown as { loadedMemoriesByUuid: Map<string, unknown> }).loadedMemoriesByUuid;
+    it('goes on from what it held for someone whose number lost its memory to make room', async () => {
+        (memory as unknown as { maxMemories: number }).maxMemories = 2;
         annaSpeaks();
-        kept.set(`${BOT}_anna`, memory.getMemory(BOT, NUMBER));
-        for (let other = 0; other < 2000; other++) kept.set(`${BOT}_other-${other}`, {});
+        await vi.advanceTimersByTimeAsync(1_000);
+        for (const other of [1, 2]) {
+            memory.setUserUuid(BOT, NUMBER + other, `other-${other}`, true);
+            memory.addMessage(BOT, NUMBER + other, 'hi', 'person', 'bubble');
+            await vi.advanceTimersByTimeAsync(1_000);
+        }
+        expect(memory.getMemory(BOT, NUMBER)).toBeNull();
 
-        memory.release(BOT, NUMBER);
+        memory.addMessage(BOT, NUMBER, 'still here', 'person', 'bubble');
+        await vi.advanceTimersByTimeAsync(120_000);
 
-        expect(kept.has(`${BOT}_anna`)).toBe(true);
+        expect(lines()).toEqual(['my door code is 4711', 'still here']);
+        expect(saved.filter((one) => one.userUuid === 'anna').at(-1)?.lines).toEqual(['my door code is 4711', 'still here']);
     });
 });

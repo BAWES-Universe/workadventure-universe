@@ -1001,6 +1001,14 @@ export class ConversationMemory {
         };
     }
 
+    /** What a number with no memory begins with. */
+    protected startingMemory(_key: string, playerId: number): BotPlayerMemory {
+        return this.blankMemory(playerId);
+    }
+
+    /** A memory is about to be dropped to make room: the last chance to keep what it holds. */
+    protected beforeMakingRoom(_key: string, _memory: BotPlayerMemory): void {}
+
     protected getOrCreateMemory(botId: string, playerId: number): BotPlayerMemory {
         const key = `${botId}_${playerId}`;
         const past = this.pastTurn(key);
@@ -1008,7 +1016,7 @@ export class ConversationMemory {
         if (past) return (past.held ??= this.blankMemory(playerId, past.holder));
 
         if (!this.memories.has(key)) {
-            this.memories.set(key, this.blankMemory(playerId));
+            this.memories.set(key, this.startingMemory(key, playerId));
 
             // Cleanup old memories if we exceed limit
             if (this.memories.size > this.maxMemories) {
@@ -1618,6 +1626,7 @@ export class ConversationMemory {
         // Remove oldest 10%
         const toRemove = Math.ceil(this.memories.size * 0.1);
         for (let i = 0; i < toRemove; i++) {
+            this.beforeMakingRoom(sorted[i][0], sorted[i][1]);
             this.memories.delete(sorted[i][0]);
         }
     }
