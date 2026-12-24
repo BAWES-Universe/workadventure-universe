@@ -447,6 +447,16 @@ describe.skipIf(!REAL_REDIS)('the forget queue against a real Redis (the scripts
         vi.restoreAllMocks();
     });
 
+    it('lets go of a copy under an email it never read, so an older ask does not come back', async () => {
+        await empty();
+        await left('bots:forgets:pending', byEmail(pending('a', 300)));
+        // A server that could not read the store yet: it was asked again, and Orbit took that
+        await queue.write({ pending: { put: [bySavedId(pending('a', 500))], del: [] }, ledger: { put: [], del: [] } });
+        await queue.write({ pending: { put: [], del: [{ key: forgetKeyOf(bySavedId(pending('a'))), since: 500 }] }, ledger: { put: [], del: [] } });
+        expect(await read('bots:forgets:pending')).toEqual({});
+        await empty();
+    });
+
     it('reads what it wrote, oldest first with the untimed one last', async () => {
         await empty();
         await queue.write({ pending: { put: [], del: [] }, ledger: { put: [forgotten('untimed', 0), forgotten('late', 90), forgotten('early', 5)], del: [] } });

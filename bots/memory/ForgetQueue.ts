@@ -337,6 +337,9 @@ export class RedisForgetQueue implements ForgetQueueStore {
 
     async write(changes: ForgetQueueChanges): Promise<void> {
         const client = this.client();
+        // Letting go takes what is kept under an email with it, also when this server has not read the store yet (#505): read
+        // first, so an older copy is moved, or its name noted, and cannot come back to be sent after the thing is done with
+        if (changes.pending.del.length > 0 || changes.ledger.del.length > 0) await this.load();
         const batch = client.multi();
         const put = (hash: string, entry: PendingItemForget | ForgottenItem, existing = false) =>
             batch.eval(PUT_SCRIPT, { keys: [hash], arguments: [forgetKeyOf(entry), JSON.stringify(entry), String(entry.since), ...(existing ? ['existing'] : [])] });
