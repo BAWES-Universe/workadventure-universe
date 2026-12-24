@@ -665,14 +665,12 @@ export class BotApiService {
         this.timeZoneSending = false;
         // The language is kept for the same Orbit and account as the time zone, and is sent again to the next one
         this.languageKept = null;
-        this.languageTried = null;
         this.languageTries = 0;
         this.languageSending = false;
     }
 
-    /** The language Orbit last took, the one being tried and how often, and the one the game is in now. */
+    /** The language Orbit is known to hold, the one the game is in now and how often it has been sent. */
     private languageKept: string | null = null;
-    private languageTried: string | null = null;
     private languageWanted: string | null = null;
     private languageTries = 0;
     private languageSending = false;
@@ -680,18 +678,19 @@ export class BotApiService {
     /**
      * Tells Orbit the language this player's game is in (preference `language`), so what Orbit writes for them where the
      * game cannot (the Home page on a Brick's computer, SB-145) is in it. Sent once for a language and again when the
-     * player changes it, three tries at most for each, and never loudly: without it that page stays in English.
+     * player changes it, three tries at most for each change, and never loudly: without it that page stays in English.
      */
     async keepLanguage(language: string | undefined): Promise<void> {
         if (!language || !this.adminUrl || !this.accessToken) return;
-        this.languageWanted = language;
-        // One send at a time: a change made meanwhile goes out when this one has answered
-        if (this.languageSending || language === this.languageKept) return;
-        if (language !== this.languageTried) {
-            this.languageTried = language;
+        // A change the player makes starts the three tries again; being asked for the same language does not
+        if (language !== this.languageWanted) {
+            this.languageWanted = language;
             this.languageTries = 0;
         }
-        if (this.languageTries >= 3) return;
+        // One send at a time: a change made meanwhile goes out when this one has answered
+        if (this.languageSending || language === this.languageKept || this.languageTries >= 3) return;
+        // A reply can be lost after Orbit stored the language, so what it holds is not known until it says it took one
+        this.languageKept = null;
         const generation = this.timeZoneGeneration;
         this.languageSending = true;
         this.languageTries++;
