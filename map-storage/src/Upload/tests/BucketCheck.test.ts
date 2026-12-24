@@ -109,11 +109,43 @@ describe("the startup bucket check", () => {
         }
     );
 
-    it("still creates maps when the bucket rejects If-None-Match", async () => {
-        const files = await bucket("rejects If-None-Match");
-        await files.checkBucket();
+    it.each(["rejects If-None-Match", "ignores conditions"] as const)(
+        "creates no new map file on a bucket that %s, where a late create could replace a furnished room",
+        async (flaw) => {
+            const files = await bucket(flaw);
+            await files.checkBucket();
+            await expect(files.writeStringAsFileIfAbsent("new.wam", "{}")).rejects.toThrow("does not honour");
+            expect(puts.filter((put) => put.key === "new.wam")).toHaveLength(0);
+            expect(console.error).toHaveBeenCalledWith(expect.stringContaining("New map files cannot be created"));
+            // An existing file is still answered as existing, and a copy named by its content is still kept.
+            objects.set("map.wam", '"current"');
+            await expect(files.writeStringAsFileIfAbsent("map.wam", "{}")).resolves.toBe(false);
+            await expect(files.writeStringAsFileIfAbsent(`map.wam.unsaved-${"0".repeat(64)}.bak`, "{}")).resolves.toBe(
+                true
+            );
+        }
+    );
+
+    it("checks the bucket before a create that arrives first", async () => {
+        const files = await bucket("none");
         await expect(files.writeStringAsFileIfAbsent("new.wam", "{}")).resolves.toBe(true);
-        expect(console.error).toHaveBeenCalledWith(expect.stringContaining("rejects If-None-Match"));
+        expect(puts.some((put) => put.key.startsWith(".conditional-write-probe-"))).toBe(true);
+        expect(puts[puts.length - 1]).toMatchObject({ key: "new.wam", ifNoneMatch: "*" });
+    });
+
+    it("creates nothing while the bucket cannot be checked, and creates once it can", async () => {
+        const files = await bucket("none");
+        let failing = true;
+        s3.middlewareStack.add(
+            (next) => (args) =>
+                failing && "Body" in (args.input as object) ? Promise.reject(new Error("unreachable")) : next(args),
+            { step: "initialize" }
+        );
+        vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        await expect(files.writeStringAsFileIfAbsent("new.wam", "{}")).rejects.toThrow("not been checked");
+        expect(objects.has("new.wam")).toBe(false);
+        failing = false;
+        await expect(files.writeStringAsFileIfAbsent("new.wam", "{}")).resolves.toBe(true);
     });
 
     it("reports a bucket that ignores conditions", async () => {

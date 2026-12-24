@@ -583,9 +583,9 @@ export class UploadController {
                     try {
                         await this.fileSystem.writeStringAsFile(virtualPath, patchedContentString, version);
                     } catch (error) {
-                        if (!("etag" in version)) throw error;
-                        // S3 may have committed the conditional write before the connection failed.
-                        // Confirm the exact bytes under the edit lock. Never repeat the write here.
+                        // The store may have committed the write before the connection failed, with or without an
+                        // ETag. Confirm the exact bytes under the edit lock, or the copy in memory would write the
+                        // old ones back. Never repeat the write here.
                         let current: string;
                         try {
                             current = await this.fileSystem.readFileAsString(virtualPath);

@@ -34,7 +34,7 @@ export interface FileSystemInterface {
 
     writeStringAsFile(virtualPath: string, content: string, version?: FileVersion): Promise<void>;
 
-    /** The store decides at write time. Returns false if another copy already exists. */
+    /** The store decides at write time. Returns false if another copy already exists, throws where it cannot decide. */
     writeStringAsFileIfAbsent(virtualPath: string, content: string): Promise<boolean>;
 
     archiveDirectory(archiver: Archiver, virtualPath: string): Promise<void>;

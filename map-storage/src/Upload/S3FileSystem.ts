@@ -24,7 +24,7 @@ import { MapListService } from "../Services/MapListService";
 import { s3UploadConcurrencyLimit } from "../Services/S3Client";
 import { FileNotFoundError } from "./FileNotFoundError";
 import type { FileSystemInterface, FileVersion } from "./FileSystemInterface";
-import { RECOVERY_COPY } from "./RecoveryCopy";
+import { isRecoveryCopy, RECOVERY_COPY } from "./RecoveryCopy";
 
 /* eslint-disable no-await-in-loop */
 
@@ -39,15 +39,27 @@ export class S3FileSystem implements FileSystemInterface {
     private ifMatch = true;
     private ifNoneMatch = true;
     private missingIsForbidden = false;
+    // Whether a whole check has seen the bucket refuse a second create. Unknown until then, and never assumed.
+    private createsOnce: boolean | undefined;
+    private checking: Promise<void> | undefined;
+    private nextCheck: NodeJS.Timeout | undefined;
 
     public constructor(private s3: S3, private bucketName: string) {}
 
     /**
-     * Not every S3-compatible store supports conditional writes. Try each condition on a scratch key. Where the store
-     * cannot do it, saving goes on without that condition (as before conditions existed) instead of failing for ever,
-     * and the gap is reported. An unreachable store proves nothing, so it is checked again later.
+     * Not every S3-compatible store supports conditional writes. Try each condition on a scratch key. Saving an existing
+     * file goes on without a condition the store cannot do (as before conditions existed), and the gap is reported.
+     * Creating a new file does not: see writeStringAsFileIfAbsent. An unreachable store proves nothing, so it is
+     * checked again later.
      */
-    async checkBucket(): Promise<void> {
+    checkBucket(): Promise<void> {
+        this.checking ??= this.probeBucket().finally(() => {
+            this.checking = undefined;
+        });
+        return this.checking;
+    }
+
+    private async probeBucket(): Promise<void> {
         const target = { Bucket: this.bucketName, Key: `.conditional-write-probe-${randomUUID()}` };
         const put = (condition: { IfMatch?: string; IfNoneMatch?: string } = {}) =>
             this.s3.send(new PutObjectCommand({ ...target, ...condition, Body: "{}" }));
@@ -121,8 +133,12 @@ export class S3FileSystem implements FileSystemInterface {
             }
 
             this.missingIsForbidden = forbiddenIfMissing;
+            this.createsOnce = this.ifNoneMatch && !problems.includes("ignores If-None-Match");
             if (problems.length) {
-                const message = `Map storage bucket ${problems.join(", ")}. Saving continues with less protection.`;
+                const creating = this.createsOnce ? "" : " New map files cannot be created until this is fixed.";
+                const message = `Map storage bucket ${problems.join(
+                    ", "
+                )}. Saving continues with less protection.${creating}`;
                 console.error(`[${new Date().toISOString()}] ${message}`);
                 Sentry.captureMessage(message, { level: "error", extra: { problems } });
             } else {
@@ -131,7 +147,8 @@ export class S3FileSystem implements FileSystemInterface {
         } catch (error) {
             console.error("Could not check the bucket for conditional writes. Checking again later.", error);
             Sentry.captureException(error);
-            setTimeout(() => void this.checkBucket(), PROBE_RETRY_MS).unref();
+            clearTimeout(this.nextCheck);
+            this.nextCheck = setTimeout(() => void this.checkBucket(), PROBE_RETRY_MS).unref();
         } finally {
             await this.s3.send(new DeleteObjectCommand(target)).catch((error: unknown) => {
                 console.warn("Could not remove the bucket check's scratch key", target.Key, error);
@@ -484,6 +501,10 @@ export class S3FileSystem implements FileSystemInterface {
             if (!this.isMissing(error)) throw error;
         }
 
+        // Another process can create and furnish the file between the HEAD and our PUT, and a PUT can arrive late.
+        // Only the store can refuse it then. A recovery copy is named by its content, so a late one changes nothing.
+        if (!isRecoveryCopy(virtualPath)) await this.requireCreateOnce();
+
         try {
             await s3UploadConcurrencyLimit(() =>
                 this.s3.send(
@@ -491,7 +512,6 @@ export class S3FileSystem implements FileSystemInterface {
                         ...target,
                         Body: content,
                         ContentType: mime.getType(virtualPath) ?? undefined,
-                        // This condition protects against another process creating the file after our HEAD.
                         IfNoneMatch: this.ifNoneMatch ? "*" : undefined,
                     })
                 )
@@ -501,6 +521,16 @@ export class S3FileSystem implements FileSystemInterface {
             if (error instanceof S3ServiceException && error.$metadata.httpStatusCode === 412) return false;
             throw error;
         }
+    }
+
+    private async requireCreateOnce(): Promise<void> {
+        if (this.createsOnce === undefined) await this.checkBucket();
+        if (this.createsOnce) return;
+        throw new Error(
+            this.createsOnce === undefined
+                ? "Cannot create a new file yet: the bucket has not been checked for conditional writes. Try again."
+                : 'Cannot create a new file safely: the bucket does not honour "If-None-Match: *".'
+        );
     }
 
     async writeByteArrayAsFile(virtualPath: string, content: Uint8Array): Promise<void> {

@@ -1,0 +1,109 @@
+import { once } from "node:events";
+import type { Server } from "node:http";
+import express from "express";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { fileSystem } from "../../fileSystem";
+import { mapsManager } from "../../MapsManager";
+import type { MapListService } from "../../Services/MapListService";
+import { UploadController } from "../UploadController";
+
+vi.hoisted(() => {
+    process.env.API_URL = "localhost:50051";
+    process.env.PUSHER_URL = "http://localhost";
+    process.env.MAP_STORAGE_API_TOKEN = "test";
+    process.env.USE_DOMAIN_NAME_IN_PATH = "false";
+});
+vi.mock("../../Services/Authentication", () => ({
+    passportAuthenticator: (_req: unknown, _res: unknown, next: () => void) => next(),
+}));
+vi.mock("../../Services/UploadDetector", () => ({
+    uploadDetector: { refresh: vi.fn().mockResolvedValue(undefined) },
+}));
+
+const key = "universe/world/room/map.wam";
+const initial = JSON.stringify({ version: "1.0.0", mapUrl: "old.tmj", entities: {}, areas: [], entityCollections: [] });
+
+// A store that returns no ETag, so no write can be made conditional. The write lands, then its reply is lost.
+describe("a map switch whose write reply is lost, on a store without ETags", () => {
+    let server: Server;
+    let url: string;
+    let stored: string;
+    let unreadable: boolean;
+
+    beforeEach(async () => {
+        vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
+        stored = initial;
+        unreadable = false;
+        vi.spyOn(fileSystem, "readFileAsString").mockImplementation(() =>
+            unreadable ? Promise.reject(new Error("unreachable")) : Promise.resolve(stored)
+        );
+        vi.spyOn(fileSystem, "writeStringAsFile").mockImplementation((...[, content]) => {
+            stored = content;
+            return Promise.resolve();
+        });
+        vi.spyOn(console, "error").mockImplementation(() => undefined);
+        vi.spyOn(console, "info").mockImplementation(() => undefined);
+        const app = express();
+        app.use(express.json({ type: ["application/json", "application/json-patch+json"] }));
+        new UploadController(app, fileSystem, {
+            updateWAMFileInCache: vi.fn().mockResolvedValue(undefined),
+        } as unknown as MapListService);
+        server = app.listen(0, "127.0.0.1");
+        await once(server, "listening");
+        const address = server.address();
+        if (!address || typeof address === "string") throw new Error("Missing test server address");
+        url = `http://127.0.0.1:${address.port}/${key}`;
+    });
+
+    afterEach(() => {
+        server.close();
+        server.closeAllConnections();
+        mapsManager.clearAfterUpload(key);
+        vi.restoreAllMocks();
+        vi.useRealTimers();
+    });
+
+    async function switchMap(replyLost: () => void) {
+        // An edit waiting for the next autosave.
+        const map = await mapsManager.getOrLoadGameMap(key);
+        await mapsManager.executeCommand(key, "localhost", {
+            commandId: "place-chair",
+            execute: () => {
+                const wam = map.getWam();
+                if (!wam) throw new Error("Missing WAM");
+                wam.entities.chair = { x: 1, y: 2, prefabRef: { collectionName: "Furniture", id: "chair" } };
+                return Promise.resolve();
+            },
+        });
+        vi.mocked(fileSystem.writeStringAsFile).mockImplementationOnce((...[, content]) => {
+            stored = content;
+            replyLost();
+            return Promise.reject(new Error("reply lost"));
+        });
+        return fetch(url, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json-patch+json" },
+            body: JSON.stringify([{ op: "replace", path: "/mapUrl", value: "new.tmj" }]),
+        });
+    }
+
+    const written = () => ({ mapUrl: "new.tmj", entities: { chair: { x: 1 } } });
+
+    it("answers success once the file reads back, and never autosaves the old map over it", async () => {
+        expect((await switchMap(() => undefined)).status).toBe(200);
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(JSON.parse(stored)).toMatchObject(written());
+        expect((await mapsManager.getOrLoadGameMap(key)).getWam()).toMatchObject(written());
+    });
+
+    it("writes nothing over it while it cannot be read back", async () => {
+        expect((await switchMap(() => (unreadable = true))).status).toBe(500);
+        await vi.advanceTimersByTimeAsync(30_000);
+        await expect(mapsManager.getOrLoadGameMap(key)).rejects.toThrow("unreachable");
+        expect(JSON.parse(stored)).toMatchObject(written());
+        unreadable = false;
+        await vi.advanceTimersByTimeAsync(30_000);
+        expect((await mapsManager.getOrLoadGameMap(key)).getWam()).toMatchObject(written());
+        expect(JSON.parse(stored)).toMatchObject(written());
+    });
+});

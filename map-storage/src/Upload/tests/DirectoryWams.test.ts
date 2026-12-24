@@ -15,6 +15,7 @@ import {
     ListObjectsV2Command,
     PutObjectCommand,
     S3ServiceException,
+    GetObjectCommand,
 } from "@aws-sdk/client-s3";
 
 vi.hoisted(() => {
@@ -635,8 +636,24 @@ describe("folder changes and unsaved edits", () => {
                 const missing = { name: "NotFound", $fault: "client" as const, $metadata: { httpStatusCode: 404 } };
                 return Promise.reject(new S3ServiceException(missing));
             }
-            if (command instanceof PutObjectCommand) objects.add(command.input.Key ?? "");
-            return Promise.resolve({});
+            // A bucket that honours conditional writes, as creating a new file requires.
+            if (command instanceof PutObjectCommand) {
+                const { Key = "", IfMatch, IfNoneMatch } = command.input;
+                if (objects.has(Key) && (IfNoneMatch || (IfMatch && IfMatch !== '"v"'))) {
+                    const taken = {
+                        name: "PreconditionFailed",
+                        $fault: "client" as const,
+                        $metadata: { httpStatusCode: 412 },
+                    };
+                    return Promise.reject(new S3ServiceException(taken));
+                }
+                objects.add(Key);
+            }
+            if (command instanceof DeleteObjectCommand) objects.delete(command.input.Key ?? "");
+            const found = command instanceof GetObjectCommand && objects.has(command.input.Key ?? "");
+            return Promise.resolve(
+                found ? { ETag: '"v"', Body: { transformToString: () => Promise.resolve("{}") } } : { ETag: '"v"' }
+            );
         };
         const app = express();
         new UploadController(app, new S3FileSystem({ send } as unknown as S3, "bucket"), mapList);

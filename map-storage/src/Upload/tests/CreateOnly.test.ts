@@ -301,6 +301,22 @@ describe("S3 conditional write", () => {
             condition(req.header("If-None-Match"));
             res.status(put).end();
         });
+        // The scratch key of the bucket check: a bucket that honours conditions.
+        const scratch = new Set<string>();
+        app.use((req, res) => {
+            const found = scratch.has(req.path);
+            if (req.method === "PUT") {
+                req.resume();
+                if (found && (req.header("If-None-Match") || req.header("If-Match") !== '"v"')) {
+                    return void res.status(412).end();
+                }
+                scratch.add(req.path);
+                return void res.set("ETag", '"v"').status(200).end();
+            }
+            if (req.method === "DELETE") return void res.status(204).end();
+            if (!found) return void res.status(404).end();
+            res.writeHead(200, { ETag: '"v"' }).end(req.method === "HEAD" ? "" : "{}");
+        });
         const s3 = new S3({
             endpoint: await listen(app),
             region: "us-east-1",
