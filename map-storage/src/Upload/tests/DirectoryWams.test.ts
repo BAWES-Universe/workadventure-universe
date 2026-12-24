@@ -486,6 +486,25 @@ describe("folder changes and unsaved edits", () => {
         expect(await disk.readFileAsString(sibling)).toContain("unsaved");
     });
 
+    it("checks the listed rooms if the folder could not be listed and the DELETE reply is lost", async () => {
+        await disk.writeStringAsFile(key, blank);
+        expect((await fetch(url + "/maps")).status).toBe(200);
+        vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        const queue = vi.spyOn(mapList, "queueRemovalRepairs");
+        vi.spyOn(disk, "listFiles").mockRejectedValueOnce(new Error("listing unavailable"));
+        const remove = disk.deleteFiles.bind(disk);
+        vi.spyOn(disk, "deleteFiles").mockImplementationOnce(async (folder) => {
+            await remove(folder);
+            throw new Error("reply lost");
+        });
+
+        expect((await fetch(url + "/rooms/a", { method: "DELETE" })).status).toBe(500);
+
+        expect(queue).toHaveBeenCalledWith(expect.any(String), [key]);
+        const listed = await fetch(url + "/maps");
+        expect(Object.keys(MapsCacheFileFormat.parse(await listed.json()).maps)).toEqual([]);
+    });
+
     it("repairs only confirmed WAM removals after a partial S3 batch failure", async () => {
         const retained = "rooms/a/retained.wam";
         await edit(retained);

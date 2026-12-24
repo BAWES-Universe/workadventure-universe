@@ -20,7 +20,7 @@ import * as Sentry from "@sentry/node";
 import bodyParser from "body-parser";
 import type { ITiledMap } from "@workadventure/tiled-map-type-guard";
 import axios from "axios";
-import { mapPath, storageDomain } from "../Services/PathMapper";
+import { mapPath, mapPathUsingDomain, storageDomain } from "../Services/PathMapper";
 import { atOrBelow, editionLocks, withDirectoryChange } from "../Services/EditionLocks";
 import { hasS3Bucket } from "../Services/S3Client";
 import { ENTITY_COLLECTION_URLS, MAX_UNCOMPRESSED_SIZE, WAM_TEMPLATE_URL } from "../Enum/EnvironmentVariable";
@@ -885,7 +885,14 @@ export class UploadController {
                 (files) => files.map((file) => folder + file),
                 (error: unknown) => {
                     console.warn(`[${new Date().toISOString()}] Could not list ${folder} before deleting it`, error);
-                    return [];
+                    // The map list names the rooms it knows of: those are the entries that could go out of date.
+                    return this.mapListService.readCacheFile(domain).then(
+                        (cache) =>
+                            Object.keys(cache.maps)
+                                .map((path) => mapPathUsingDomain(path, domain))
+                                .filter(matches),
+                        () => []
+                    );
                 }
             );
             const check = pLimit(10);
