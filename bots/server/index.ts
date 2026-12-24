@@ -388,7 +388,7 @@ async function setupMatrix(): Promise<void> {
     brickRunner = new BrickRunner(
         {
             claimDue: (kinds) => adminApiService.claimDueItems(kinds),
-            checkRun: (runId, attempt) => adminApiService.checkItemRun(runId, attempt),
+            checkRun: (runId, attempt, paidBy) => adminApiService.checkItemRun(runId, attempt, paidBy),
             keepDelivered: (runId, eventId, report) => adminApiService.keepItemDelivered(runId, eventId, report),
             report: (runId, report) => adminApiService.reportItemRun(runId, report),
             keepTold: (runId) => adminApiService.keepItemTold(runId),

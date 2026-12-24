@@ -26,7 +26,8 @@ const STEPS_MAX = 30;
 /** What a run came back with, read and checked. */
 export type TaskResult =
     | { kind: 'nothing_new'; progress: TaskProgress; records?: CheckRecords; names?: (string | null)[] }
-    | { kind: 'tell'; message: string; needsYou: boolean; progress: TaskProgress; records?: CheckRecords; names?: (string | null)[] }
+    /** `more`: not all of a watch's news fitted the message, so it is not over yet. */
+    | { kind: 'tell'; message: string; needsYou: boolean; progress: TaskProgress; records?: CheckRecords; names?: (string | null)[]; more?: boolean }
     | { kind: 'reached'; message: string; evidence: string; progress: TaskProgress; records?: CheckRecords; names?: (string | null)[] }
     | { kind: 'ask'; ask: GoalAsk; message: string; progress: TaskProgress; records?: CheckRecords; names?: (string | null)[] }
     | { kind: 'cannot'; reason: string };

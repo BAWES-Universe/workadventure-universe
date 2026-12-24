@@ -10,7 +10,7 @@ import { cutWithNote } from './BrickAppAnswer';
 import { NO_TOOLS_REFUSAL } from '../ai/replyProblem';
 import { CheckReads } from './BrickCheckReads';
 import { refOf } from './BrickCheckRecords';
-import { decideCheck } from './BrickCheckDecision';
+import { decideCheck, unrecordedOf } from './BrickCheckDecision';
 import { FINISH_CHECK_TOOL, MESSAGE_MAX, NO_FINISH_REASON, READ_PAGE_TOOL, TASK_MAX_STEPS, readFinish, taskPrompt, taskToolDefinitions, type TaskResult } from './BrickTaskRun';
 
 /** What the model of a Brick is told about the Brick itself. */
@@ -37,7 +37,7 @@ const ASK_TURNED_DOWN = 'The AI this Brick thinks with turned this check down';
 export class ModelTaskRunner implements BrickTaskModel {
     constructor(private readonly deps: TaskModelDeps) {}
 
-    async run(run: DueRun, permit: () => Promise<boolean>): Promise<TaskOutcome> {
+    async run(run: DueRun, permit: (paidBy?: 'universe') => Promise<boolean>): Promise<TaskOutcome> {
         let brick: TaskBrick | null;
         try {
             brick = await this.deps.brick(run.brickId);
@@ -87,11 +87,7 @@ export class ModelTaskRunner implements BrickTaskModel {
                 }
                 if (read.result.kind === 'reached' && !apps?.waiting()) {
                     const cited = [...(read.result.records?.raised ?? []), ...(read.result.records?.held ?? [])];
-                    // Listed, but under an id the records never take: still a thing the model says it rests on
-                    const unrecorded = [args.raised, args.held].flatMap((rows) => (Array.isArray(rows) ? rows : [])).flatMap((row: unknown) => {
-                        const { ref, state } = (row ?? {}) as { ref?: unknown; state?: unknown };
-                        return typeof ref === 'string' && !refOf(row) ? [{ ref: ref.trim(), ...(typeof state === 'string' ? { state: state.trim() } : {}) }] : [];
-                    });
+                    const unrecorded = unrecordedOf(args);
                     const stands = reads.against(cited, `${String(args.message ?? '')}\n${String(args.evidence ?? '')}`, unrecorded);
                     const fresh = stands.filter((one) => !disputes.has(one.ref));
                     for (const one of fresh) disputes.set(one.ref, one.listed);

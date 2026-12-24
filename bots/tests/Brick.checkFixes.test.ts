@@ -62,6 +62,12 @@ async function ends(page: unknown, finishes: Array<Record<string, unknown>>, ove
 
 const thing = (ref: string, state?: string) => ({ source: 'billing', ref, ...(state ? { state } : {}) });
 
+/** The goal stays open and its person is asked, with `why` under the model's words. */
+const asked = (why: string) => expect.objectContaining({ kind: 'result', result: expect.objectContaining({ kind: 'ask', ask: 'unsure', message: expect.stringContaining(`\n${why}`) }) });
+const UNMATCHED = 'I could not match every item to its original reference.';
+const REVERSED = 'The payment was reversed.';
+const CHANGED = 'The payment status changed.';
+
 describe('a goal against a later receipt', () => {
     const page = { receipts: [{ id: 'inv_00042', status: 'paid', date: '2026-12-20' }, { id: 'inv_00042', status: 'reversed', date: '2026-12-22' }] };
     const reached = (raised: unknown[]) => ({ result: 'reached', message: 'Invoice paid.', evidence: 'Receipt inv_00042', raised, complete: true });
@@ -78,9 +84,42 @@ describe('a goal against a later receipt', () => {
         expect(outcome).toEqual({ kind: 'result', result: { kind: 'cannot', reason: INCOMPLETE } });
     });
 
-    it('closes when the model takes the latest state on and the outcome still stands', async () => {
+    it('asks the person when the model only changes the state it lists and keeps its claim', async () => {
         const { outcome } = await ends(page, [reached([thing('inv_00042', 'paid')]), reached([thing('inv_00042', 'reversed')])], goal);
-        expect(outcome).toMatchObject({ kind: 'result', result: { kind: 'reached' } });
+        expect(outcome).toEqual(asked(REVERSED));
+    });
+
+    it('asks the person when the first answer already claims payment over a reversed receipt', async () => {
+        const { outcome, answers } = await ends(page, [reached([thing('inv_00042', 'reversed')])], goal);
+        expect(answers).toEqual(['{"ok":true}']);
+        expect(outcome).toEqual(asked(REVERSED));
+    });
+
+    it.each(['reversed', 'failed', 'due'])('asks the person when the model itself lists a thing as %s with no receipt read', async (state) => {
+        const { outcome } = await ends({ content: 'Order V-77812 is on file.' }, [reached([thing('V-77812', state)])], goal);
+        expect(outcome).toEqual(asked(state === 'reversed' ? REVERSED : CHANGED));
+    });
+
+    it('keeps the question and its added line within what a message holds', async () => {
+        const long = { ...reached([thing('inv_00042', 'reversed')]), message: 'Paid. '.repeat(400) };
+        const { outcome } = await ends(page, [long, long], goal);
+        if (outcome.kind !== 'result' || outcome.result.kind !== 'ask') throw new Error('not asked');
+        expect(outcome.result.message.length).toBeLessThanOrEqual(1200);
+        expect(outcome.result.message.endsWith(REVERSED)).toBe(true);
+    });
+
+    it('does not close a goal that read nothing at all', async () => {
+        const runner = new ModelTaskRunner({
+            ai: {
+                runBrickTask: vi.fn(async (opts: any) => {
+                    await opts.runTool(FINISH_CHECK_TOOL, { result: 'reached', message: 'Invoice paid.', evidence: 'It is paid' });
+                    return { ended: 'final' };
+                }),
+            } as never,
+            brick: async () => brick,
+            readPage: async () => ({}),
+        });
+        expect(await runner.run(run(goal), async () => true)).toEqual({ kind: 'result', result: { kind: 'cannot', reason: INCOMPLETE } });
     });
 
     it('lets the model change its mind', async () => {
@@ -95,11 +134,17 @@ describe('a goal against a later receipt', () => {
         expect(outcome).toMatchObject({ kind: 'result', result: { kind: 'reached' } });
     });
 
-    it('asks once about a reference that is nowhere in what it read, then accepts', async () => {
+    it('asks once about a reference that is nowhere in what it read, then asks the person', async () => {
         const web = { title: 'Visa', content: 'Your visa was issued.' };
         const finish = reached([thing('V-77812')]);
         const { outcome, answers } = await ends(web, [finish, finish], goal);
         expect(answers[0]).toContain('not in anything you read');
+        expect(outcome).toEqual(asked(UNMATCHED));
+    });
+
+    it('closes when the model leaves out the reference that was nowhere, over the page it read', async () => {
+        const web = { title: 'Visa', content: 'Your visa was issued.' };
+        const { outcome } = await ends(web, [reached([thing('V-77812')]), reached([])], goal);
         expect(outcome).toMatchObject({ kind: 'result', result: { kind: 'reached' } });
     });
 });
@@ -151,7 +196,7 @@ describe('receipts that are harder to compare', () => {
         const { outcome, answers } = await ends(page, [finish, finish], goal);
         expect(answers[0]).toContain('from the same time that disagree');
         expect(answers[0]).not.toContain('is now');
-        expect(outcome).toEqual(closed);
+        expect(outcome).toEqual(asked(CHANGED));
     });
 
     it('takes "settled" as paid', async () => {
@@ -190,7 +235,7 @@ describe('what the second read found', () => {
         expect(outcome).toEqual({ kind: 'result', result: { kind: 'cannot', reason: INCOMPLETE } });
     });
 
-    it.each([['paid', 'cannot'], ['reversed', 'reached']])('judges a listed id the records never take by its receipt too (listed as %s)', async (state, kind) => {
+    it.each([['paid', 'cannot'], ['reversed', 'ask']])('judges a listed id the records never take by its receipt too (listed as %s)', async (state, kind) => {
         const id = 'in_1NabcD2eZvKYlo2C';
         const page = { receipts: [receipt('paid', '2026-12-20', id), receipt('reversed', '2026-12-22', id)] };
         const finish = reached([thing(id, state)]);
@@ -213,13 +258,13 @@ describe('what the second read found', () => {
         expect(await runner.run(run(goal), async () => true)).toEqual({ kind: 'result', result: { kind: 'cannot', reason: INCOMPLETE } });
     });
 
-    it('closes over an id the records never take, once the model was shown its receipt', async () => {
+    it('asks the person about a refund under an id the records never take: it may be what they wanted', async () => {
         const id = 'ch_3NabcD2eZvKYlo2C';
         const page = { receipts: [receipt('reversed', '2026-12-22', id)] };
         const finish = reached([], `Refund ${id} arrived`);
         const { outcome, answers } = await ends(page, [finish, finish], goal);
         expect(answers[0]).toContain(`${id} is now reversed`);
-        expect(outcome).toEqual(closed);
+        expect(outcome).toEqual(asked(REVERSED));
     });
 
     it('never takes an ordinary word for a reference', async () => {
@@ -269,6 +314,28 @@ describe('a long message', () => {
         if (outcome.kind !== 'result' || outcome.result.kind !== 'tell') throw new Error(`not told: ${JSON.stringify(outcome)}`);
         return outcome.result;
     };
+
+    it('says that news is left over when not every item fitted, so a watch is not ended by it', async () => {
+        const long = (ref: string) => ({ ...thing(ref, 'seen'), name: 'Shipment', detail: 'y'.repeat(290) });
+        const rows = Array.from({ length: 6 }, (_one, index) => long(`shp_1000${index}`));
+        const many = { shipments: rows.map((row) => ({ id: row.ref })) };
+        const { outcome } = await ends(many, [{ result: 'tell_them', message: words(2000), raised: rows, complete: true }, { result: 'tell_them', message: words(2000), raised: rows, complete: true }]);
+        const result = said(outcome);
+        expect(result.records?.raised.length).toBeLessThan(6);
+        expect(result.records?.raised.length).toBeGreaterThan(0);
+        expect(result.more).toBe(true);
+    });
+
+    it('says that more is left when more things were listed than one report keeps', async () => {
+        const rows = Array.from({ length: 51 }, (_one, index) => thing(`shp_${20000 + index}`, 'seen'));
+        const { outcome } = await ends({ shipments: rows.map((row) => ({ id: row.ref })) }, [tell('New shipments.', rows)]);
+        expect(said(outcome).more).toBe(true);
+    });
+
+    it('says nothing is left over for a message that went out whole', async () => {
+        const { outcome } = await ends(page, [tell('Your shipment arrived.', [fresh])]);
+        expect(said(outcome)).not.toHaveProperty('more');
+    });
 
     it('keeps the model’s words when they fit with the footer exactly', async () => {
         const message = words(1200 - footer.length - 1);

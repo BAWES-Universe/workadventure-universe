@@ -1834,9 +1834,9 @@ export class AdminApiService {
     }
 
     /** May this run take its next step? No once its item was paused, finished, deleted or changed, or its Brick switched off or deleted. */
-    async checkItemRun(runId: string, attempt: number): Promise<RunCheck> {
+    async checkItemRun(runId: string, attempt: number, paidBy?: 'universe'): Promise<RunCheck> {
         try {
-            const response = await this.brickCall<{ ok?: unknown; reason?: unknown }>('get', `api/bricks/items/runs/${encodeURIComponent(runId)}`, undefined, { attempt: String(attempt) });
+            const response = await this.brickCall<{ ok?: unknown; reason?: unknown }>('get', `api/bricks/items/runs/${encodeURIComponent(runId)}`, undefined, { attempt: String(attempt), ...(paidBy ? { paidBy } : {}) });
             return response.data?.ok === true ? { ok: true } : { ok: false, reason: typeof response.data?.reason === 'string' ? response.data.reason : 'no' };
         } catch (error) {
             // A 404 or 409 answer says no; anything else says nothing, and the run goes on again when its lease is over

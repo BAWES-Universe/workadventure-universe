@@ -215,7 +215,7 @@ describe('a check that was told it already said it stays quiet', () => {
     it('always delivers a briefing, and a goal that reached its outcome is not held back', async () => {
         const briefing = await modelEnds(tell([failed('inv_00042')]), checkpoint, 'schedule');
         expect(briefing).toMatchObject({ result: { kind: 'tell' } });
-        const reached = await modelEnds({ result: 'reached', message: 'Paid.', evidence: 'Receipt inv_00042 shows paid', raised: [failed('inv_00042')] }, checkpoint, 'goal');
+        const reached = await modelEnds({ result: 'reached', message: 'Paid.', evidence: 'Receipt inv_00042 shows paid', raised: [failed('inv_00042', 'paid')] }, point(told('inv_00042', 'paid')), 'goal');
         expect(reached).toMatchObject({ result: { kind: 'reached' } });
     });
 

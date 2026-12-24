@@ -721,18 +721,14 @@ describe('each model call of a run is on the books, one row each, under the runâ
         expect(seen[2][1].content.length).toBeLessThan(700);
     });
 
-    it.each([
-        ['accepted', ['{"error":"Look again."}', '{"ok":true}'], 'final'],
-        ['sent back every time', ['{"error":"Look again."}', '{"error":"Look again."}', '{"error":"Look again."}'], 'steps'],
-    ])('gives a finish sent back on the last round two more rounds, and no more (%s)', async (_name, answers, ended) => {
+    it('never takes more calls than a run has: a finish sent back on the last one ends the run there', async () => {
         const finish = [{ content: '', done: false, toolCalls: [{ id: 'f', name: 'finish_check', arguments: '{"result":"nothing_new"}' }] }, done(50)];
         const { ai, tracked } = service([finish, finish, finish]);
-        let n = 0;
         const last: (boolean | undefined)[] = [];
-        expect(await ai.runBrickTask({ ...base, maxSteps: 1, permit: async () => true, runTool: async (_tool, _args, isLast) => (last.push(isLast), answers[n++]) })).toEqual({ ended });
-        expect(tracked).toHaveLength(answers.length);
-        // Only the very last round is told that nothing comes after it
-        expect(last).toEqual(answers.map((_answer, at) => at === 2));
+        expect(await ai.runBrickTask({ ...base, maxSteps: 2, permit: async () => true, runTool: async (_tool, _args, isLast) => (last.push(isLast), '{"error":"Look again."}') })).toEqual({ ended: 'steps' });
+        expect(tracked).toHaveLength(2);
+        // Only the last round is told that nothing comes after it
+        expect(last).toEqual([false, true]);
     });
 
     it('goes on after a tool, ends after finish_check ran, and books each call on the task channel with its own id', async () => {

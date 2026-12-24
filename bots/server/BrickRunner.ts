@@ -74,10 +74,12 @@ export interface RunReport {
     held?: RaisedRef[];
     /** The run looked at everything it meant to. */
     complete?: boolean;
+    /** Not all of a watch's news fitted the message: it stays on for the rest, where speaking would end it. */
+    more?: boolean;
 }
 
 /** How a run that said something was to be reported, kept with where its message went so a run handed out again after a restart reports that. */
-export type KeptReport = Pick<RunReport, 'outcome' | 'result' | 'progress' | 'reached' | 'raised' | 'held' | 'complete'>;
+export type KeptReport = Pick<RunReport, 'outcome' | 'result' | 'progress' | 'reached' | 'raised' | 'held' | 'complete' | 'more'>;
 
 /** What a run says about the things it saw, as the report carries it (nothing when it said none). */
 function recordsOfReport(records: CheckRecords | undefined): Pick<RunReport, 'raised' | 'held' | 'complete'> {
@@ -128,7 +130,7 @@ export interface FailedNotice {
 export interface BrickRunnerApi {
     /** The runs that fell due, and the goals and tasks that wait for usage; throws when Orbit cannot be asked (nothing is lost: they are handed out again). */
     claimDue(kinds: readonly DueRun['kind'][]): Promise<{ runs: DueRun[]; held: HeldNotice[]; failed?: FailedNotice[] }>;
-    checkRun(runId: string, attempt: number): Promise<RunCheck>;
+    checkRun(runId: string, attempt: number, paidBy?: 'universe'): Promise<RunCheck>;
     /** Keeps the chat event the run's message got, and with it how the run is to be reported when it has said something that matters to that. Returns whether Orbit kept it. */
     keepDelivered(runId: string, eventId: string, report?: KeptReport): Promise<boolean>;
     /** Null when Orbit did not record it. */
@@ -143,7 +145,7 @@ export interface BrickRunnerApi {
 
 /** Runs a watch, a briefing or a goal on a model (game #2002); see BrickTaskModel in the bot server. */
 export interface BrickTaskModel {
-    run(run: DueRun, permit: () => Promise<boolean>): Promise<TaskOutcome>;
+    run(run: DueRun, permit: (paidBy?: 'universe') => Promise<boolean>): Promise<TaskOutcome>;
 }
 
 /** How a run on a model ended. `stopped` and `unsure` leave it unreported: it was changed meanwhile, or a blip says nothing (the lease hands it out again). */
@@ -214,7 +216,7 @@ function keptReportOf(raw: unknown): KeptReport | null {
     const progress = typeof kept.progress === 'object' && kept.progress !== null ? (kept.progress as NonNullable<KeptReport['progress']>) : undefined;
     const raised = refsOf(kept.raised);
     const held = refsOf(kept.held);
-    return { outcome: kept.outcome, result: hideSecrets(kept.result).slice(0, RESULT_MAX), ...(progress ? { progress } : {}), ...(kept.reached === true ? { reached: true } : {}), ...(raised.length > 0 ? { raised } : {}), ...(held.length > 0 ? { held } : {}), ...(kept.complete === true ? { complete: true } : {}) };
+    return { outcome: kept.outcome, result: hideSecrets(kept.result).slice(0, RESULT_MAX), ...(progress ? { progress } : {}), ...(kept.reached === true ? { reached: true } : {}), ...(raised.length > 0 ? { raised } : {}), ...(held.length > 0 ? { held } : {}), ...(kept.complete === true ? { complete: true } : {}), ...(kept.more === true ? { more: true } : {}) };
 }
 
 /** One held notice of Orbit's answer, kept only when it has what saying it needs. */
@@ -561,9 +563,9 @@ export class BrickRunner {
         }
         // Whether the run may still go on: asked before the model starts, before each of its calls and tools, and before it speaks. A blip
         // in the asking says nothing, so it is treated as "not now" and the run is left unreported for its lease to hand out again.
-        const permit = async (): Promise<boolean> => {
+        const permit = async (paidBy?: 'universe'): Promise<boolean> => {
             try {
-                return (await this.api.checkRun(run.runId, run.attempt)).ok;
+                return (await this.api.checkRun(run.runId, run.attempt, paidBy)).ok;
             } catch {
                 return false;
             }
@@ -601,12 +603,13 @@ export class BrickRunner {
             // A goal that reached its outcome says what shows it; anything else, what was said
             result: (reached ? result.evidence : result.message).slice(0, RESULT_MAX),
             ...(reached ? { reached: true } : {}),
+            ...(result.kind === 'tell' && result.more ? { more: true } : {}),
             ...(Object.keys(result.progress).length > 0 ? { progress: result.progress } : {}),
             ...recordsOfReport(result.records),
         };
         // Kept with where the message went, so a run handed out again after a restart is reported as this, not as a plain "said". What the message carried
         // (its things, by id) is TOLD from the moment it was delivered: Orbit keeps that with the delivery, whatever the run does afterwards
-        const said = await this.say(run, result.message, transactionIdOfRun(run.runId), true, { outcome: report.outcome, result: report.result, progress: report.progress, reached: report.reached, ...(report.raised?.length ? { raised: report.raised } : {}), ...(report.held?.length ? { held: report.held } : {}), ...(report.complete ? { complete: true } : {}) }, result.names);
+        const said = await this.say(run, result.message, transactionIdOfRun(run.runId), true, { outcome: report.outcome, result: report.result, progress: report.progress, reached: report.reached, ...(report.raised?.length ? { raised: report.raised } : {}), ...(report.held?.length ? { held: report.held } : {}), ...(report.complete ? { complete: true } : {}), ...(report.more ? { more: true } : {}) }, result.names);
         if (said === 'left') {
             // What the run meant to report goes with the receipt: it is reported when Orbit has the delivery
             const pending = this.receipts.get(run.runId);
