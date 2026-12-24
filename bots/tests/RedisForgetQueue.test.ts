@@ -369,14 +369,30 @@ describe.skipIf(!REAL_REDIS)('the forget queue against a real Redis (the scripts
         await empty();
     });
 
-    it('moves what an earlier release stored under an email while the first move was being made', async () => {
+    it('can let go of anything it answered, though the move failed or an earlier release wrote it meanwhile', async () => {
         await empty();
+        vi.spyOn(console, 'warn').mockImplementation(() => undefined);
         await left('bots:forgets:pending', byEmail(pending('a', 300)));
-        const late = watched(async (look) => {
-            if (look === 1) await left('bots:forgets:pending', byEmail(pending('b', 400)));
-        });
-        expect((await late.load()).pending).toEqual([bySavedId(pending('a', 300)), bySavedId(pending('b', 400))]);
-        expect(Object.keys(await read('bots:forgets:pending')).sort()).toEqual(['a', 'b'].map((item) => forgetKeyOf(bySavedId(pending(item)))));
+        let moveFails = false;
+        const late = watched(
+            async (look) => {
+                if (look === 1) await left('bots:forgets:pending', byEmail(pending('b', 400)));
+            },
+            () => {
+                const real = client.multi();
+                return (moveFails ? { eval: () => undefined, exec: () => Promise.reject(new Error('Redis went away')) } : real) as never;
+            }
+        );
+        // 'b' arrives while the first move is being made, so the read after it finds it still under the email
+        const kept = await late.load();
+        expect(kept.pending).toEqual([bySavedId(pending('a', 300)), bySavedId(pending('b', 400))]);
+        await left('bots:forgets:pending', byEmail(pending('c', 500)));
+        moveFails = true;
+        const again = await late.load();
+        moveFails = false;
+        await late.write({ pending: { put: [], del: again.pending.map((one) => ({ key: forgetKeyOf(one), since: one.since })) }, ledger: { put: [], del: [] } });
+        expect(await read('bots:forgets:pending')).toEqual({});
+        vi.restoreAllMocks();
         await empty();
     });
 

@@ -195,6 +195,9 @@ const validForgotten = (entry: Partial<ForgottenItem> | null): entry is Forgotte
 
 /** The queue in Redis: one hash for the waiting list and one for the ledger, an entry per field. Fails (throws) while Redis cannot be reached. */
 export class RedisForgetQueue implements ForgetQueueStore {
+    /** The email names an entry was read under, by hash and saved name, so that letting it go removes those too. */
+    private readonly underEmail = new Map<string, Set<string>>();
+
     /**
      * `redis` answers the client while it is connected and null while it is not. `seen` says whether Redis has ever been reached.
      * A call that is not answered within `deadlineMs` fails, so a connection that has gone silent never holds a memory load or save.
@@ -230,20 +233,16 @@ export class RedisForgetQueue implements ForgetQueueStore {
 
     /**
      * Both hashes as stored, with what an earlier release kept under an email moved in Redis to the saved id first (#505). The move is
-     * never needed for a Forget to be applied: if it, or the read after it, fails, what was last read is answered and the next read moves.
-     * It looks again after moving, as an earlier release still running may have written meanwhile.
+     * never needed for a Forget to be applied: if it, or the read after it, fails, what was read is answered and a later read moves.
+     * Nor is it needed for one to be let go: what is still under an email is removed under both names (load remembers them).
      */
     private async read(client: ForgetQueueRedis): Promise<[Record<string, string>, Record<string, string>]> {
         const both = () => this.within(Promise.all([client.hGetAll(PENDING_KEY), client.hGetAll(LEDGER_KEY)]));
-        let stored = await both();
-        for (let look = 0; look < 3; look++) {
-            try {
-                if (!(await this.moveFromEmails(client, stored))) break;
-                stored = await both();
-            } catch (error) {
-                console.warn(`[ForgetQueue] Could not move the forgets kept under an email yet: ${error instanceof Error ? error.message : String(error)}`);
-                break;
-            }
+        const stored = await both();
+        try {
+            if (await this.moveFromEmails(client, stored)) return await both();
+        } catch (error) {
+            console.warn(`[ForgetQueue] Could not move the forgets kept under an email yet: ${error instanceof Error ? error.message : String(error)}`);
         }
         return stored;
     }
@@ -284,9 +283,19 @@ export class RedisForgetQueue implements ForgetQueueStore {
             for (const { field, entry } of extra) cut.eval(REMOVE_SCRIPT, { keys: [LEDGER_KEY], arguments: [field, String(entry.since)] });
             await this.within(cut.exec()).catch(() => undefined);
         }
-        // One not moved yet is answered under the saved id too
-        const saved = <T extends { userUuid: string }>(entry: T): T => ({ ...entry, userUuid: playerIdOf(entry.userUuid) });
-        return { pending: waiting.map((one) => saved(one.entry)), ledger: forgotten.filter(({ entry }) => newest.has(thing(entry))).map((one) => saved(one.entry)) };
+        // One not moved yet (the move failed, or an earlier release wrote it just now) is answered under the saved id too
+        const answered = <T extends { botId: string; userUuid: string; itemKey: string }>(hash: string, { field, entry }: { field: string; entry: T }): T => {
+            const userUuid = playerIdOf(entry.userUuid);
+            if (userUuid === entry.userUuid) return entry;
+            const saved = { ...entry, userUuid };
+            const name = `${hash}|${forgetKeyOf(saved)}`;
+            this.underEmail.set(name, (this.underEmail.get(name) ?? new Set()).add(field));
+            return saved;
+        };
+        return {
+            pending: waiting.map((one) => answered(PENDING_KEY, one)),
+            ledger: forgotten.filter(({ entry }) => newest.has(thing(entry))).map((one) => answered(LEDGER_KEY, one)),
+        };
     }
 
     async write(changes: ForgetQueueChanges): Promise<void> {
@@ -294,7 +303,9 @@ export class RedisForgetQueue implements ForgetQueueStore {
         const batch = client.multi();
         const put = (hash: string, entry: PendingItemForget | ForgottenItem, existing = false) =>
             batch.eval(PUT_SCRIPT, { keys: [hash], arguments: [forgetKeyOf(entry), JSON.stringify(entry), String(entry.since), ...(existing ? ['existing'] : [])] });
-        const remove = (hash: string, one: ForgetQueueRemoval) => batch.eval(REMOVE_SCRIPT, { keys: [hash], arguments: [one.key, String(one.since)] });
+        const remove = (hash: string, one: ForgetQueueRemoval) => {
+            for (const field of [one.key, ...(this.underEmail.get(`${hash}|${one.key}`) ?? [])]) batch.eval(REMOVE_SCRIPT, { keys: [hash], arguments: [field, String(one.since)] });
+        };
         for (const entry of changes.pending.put) put(PENDING_KEY, entry);
         for (const entry of changes.pending.refuse ?? []) put(PENDING_KEY, entry, true);
         for (const one of changes.pending.del) remove(PENDING_KEY, one);
