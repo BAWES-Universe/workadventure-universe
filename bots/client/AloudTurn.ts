@@ -5,14 +5,23 @@
  */
 import { AsyncLocalStorage } from 'node:async_hooks';
 
-const turns = new AsyncLocalStorage<{ aloud: boolean }>();
+/** How the line being answered was heard, when the voice path knows it (see SpokenAsk). Lost for a line that waited in line. */
+export interface HeardLine {
+    startedAt?: number;
+}
+
+const turns = new AsyncLocalStorage<{ aloud: boolean; heard?: HeardLine }>();
 
 /** Runs `work` as the answering of words that were said out loud (`aloud`) or typed. */
-export function inAloudTurn<T>(aloud: boolean, work: () => T): T {
-    return turns.run({ aloud }, work);
+export function inAloudTurn<T>(aloud: boolean, work: () => T, heard: HeardLine | undefined = turns.getStore()?.heard): T {
+    return turns.run({ aloud, ...(aloud && heard ? { heard } : {}) }, work);
 }
 
 /** Whether the running work answers words that were said out loud. */
 export function turnSaidAloud(): boolean {
     return turns.getStore()?.aloud === true;
+}
+
+export function turnHeard(): HeardLine {
+    return turns.getStore()?.heard ?? {};
 }

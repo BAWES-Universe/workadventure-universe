@@ -1892,7 +1892,8 @@ export abstract class BaseBehavior {
 
         // A resting bot (its key is down and its owner chose Stop replying) says one fixed line. Asking again could only
         // bring the same line back, and the failed retries would end with no reply at all (#374).
-        if (this.aiService.isRestingLine(fullMessage)) {
+        // So is a question asked before an action: the yes that follows answers those words (SpokenAsk)
+        if (this.aiService.isRestingLine(fullMessage) || this.aiService.isAskedAloud?.(fullMessage)) {
             return { processed: initialProcessed, processedMessage: initialProcessedMessage, responseId: initialResponseId };
         }
 
@@ -2352,7 +2353,7 @@ export abstract class BaseBehavior {
                 queued.heard ?? [undefined],
                 queued.held === true
             );
-        }));
+        }), {});
     }
 
     /** Whether the answer that was running has ended, with no newer one started in its place. */

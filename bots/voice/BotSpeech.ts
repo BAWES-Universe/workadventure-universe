@@ -218,7 +218,30 @@ export class BotSpeech {
         if (!parked && !this.checking.has(responseId)) this.settle(responseId, false);
     }
 
+    /** Who waits to know that these words of a reply were played whole. */
+    private readonly wholes = new Map<string, { words: string; resolve: (whole: boolean) => void }>();
+
+    /**
+     * Answers true once a segment of this reply that holds `words` has been played whole; false when it is cut off or given
+     * up. A reply that is never said leaves it unanswered. Asked before the reply is finished (`final`).
+     */
+    heardWhole(responseId: string, words: string): Promise<boolean> {
+        return new Promise((resolve) => {
+            this.wholes.set(responseId, { words, resolve });
+            for (const oldest of this.wholes.keys()) {
+                if (this.wholes.size <= 100) break;
+                this.wholes.delete(oldest);
+            }
+        });
+    }
+
+    private heardOut(responseId: string, whole: boolean): void {
+        this.wholes.get(responseId)?.resolve(whole);
+        this.wholes.delete(responseId);
+    }
+
     private settle(responseId: string, spoken: boolean): void {
+        if (!spoken) this.heardOut(responseId, false);
         const resolve = this.outcomes.get(responseId);
         this.outcomes.delete(responseId);
         resolve?.(spoken);
@@ -333,10 +356,12 @@ export class BotSpeech {
     }
 
     /** The audio of a reply is over, however it ended. */
-    played(segmentId: string): void {
+    played(segmentId: string, whole = false): void {
         const wasOn = this.unfinished.delete(segmentId);
         this.quiet(segmentId);
         const segment = this.segments.get(segmentId);
+        const awaited = segment && this.wholes.get(segment.responseId);
+        if (awaited && segment.words.includes(awaited.words)) this.heardOut(segment.responseId, whole && segment.heard);
         // More of it to read: the follow-up window waits for the end of the reading
         if (wasOn && segment?.heard && segment.reading) {
             this.readOn(segment.spaceName, segment.responseId, segment.reading);
@@ -742,7 +767,7 @@ export class BotSpeech {
 }
 
 /** The person a reply is for, from the id the behaviours give it ("bot-<bot>-player-<id>-<uuid>"). */
-function playerOf(responseId: string): number | undefined {
+export function playerOf(responseId: string): number | undefined {
     const at = responseId.lastIndexOf('-player-');
     if (at < 0) return undefined;
     const digits = /^\d+/.exec(responseId.slice(at + '-player-'.length));

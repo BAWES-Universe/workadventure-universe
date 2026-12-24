@@ -118,7 +118,10 @@ export function isConfirm(reply: string | null | undefined): boolean {
     return /^\s*confirm\b/i.test(reply ?? '');
 }
 
-/** The reply only the person who asked sees when they say yes: a yes never sends, only the tap does. */
-export function tapInstead(label: string): string {
-    return `Tap ${label} on the card to go ahead. A yes in chat or out loud never does it.`;
+/**
+ * The reply only the person who asked sees when they say yes and it doesn't count: the tap does it. `held`: they held the button,
+ * where a yes to the Brick's own question does count, so nothing is said about yes.
+ */
+export function tapInstead(label: string, held = false): string {
+    return `Tap ${label} on the card to go ahead.${held ? '' : ' A yes in chat or out loud never does it.'}`;
 }

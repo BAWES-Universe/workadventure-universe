@@ -1,6 +1,6 @@
 import type { AskField } from '../mcp/ApprovalCard';
 import { ASK_KEY } from '../mcp/ApprovalCard';
-import type { CardSurface } from '../mcp/ToolApprovals';
+import type { CardSurface, ToolApprovals } from '../mcp/ToolApprovals';
 import type { BotManager } from './BotManager';
 import type { DmAttachment, DmPerson, DmReply, DmReplyHooks } from './DmReplyService';
 
@@ -12,6 +12,9 @@ import type { DmAttachment, DmPerson, DmReply, DmReplyHooks } from './DmReplySer
 export const SAID_WAIT_MS = 2000;
 
 type Reply = (botId: string, person: DmPerson, text: string, attachments: DmAttachment[], hooks: DmReplyHooks) => Promise<DmReply | null>;
+
+/** The questions a Brick asks out loud before an action, and the answers to them (SpokenAsk). */
+export type CallAsks = Pick<ToolApprovals, 'spokenAnswer' | 'spokenQuestion' | 'questionHeard'>;
 
 /**
  * On the words a Brick answers with in a call that wait for the person's OK: what is to be OK'd, in one line. Orbit words the
@@ -61,13 +64,20 @@ export function rememberingAsks(cards: CardSurface, now: () => number = Date.now
  * the reply limits and what is remembered are those of direct messages: nothing here changes them, but the call ends when the
  * person reaches their reply limit. A typed message is answered in the chat only.
  */
-export function sayingCallReplies(calls: Pick<BotManager, 'callOf' | 'noteCallRoom' | 'hangUpCall'>, reply: Reply, askedSince?: (roomId: string, at: number) => string | undefined): Reply {
+export function sayingCallReplies(calls: Pick<BotManager, 'callOf' | 'noteCallRoom' | 'hangUpCall'>, reply: Reply, askedSince?: (roomId: string, at: number) => string | undefined, asks?: CallAsks): Reply {
     return async (botId, person, text, attachments, hooks) => {
         const call = calls.callOf(botId, person.uuid);
         if (call && hooks.roomId) calls.noteCallRoom(botId, person.uuid, hooks.roomId);
         const spoken = hooks.spoken;
         if (!call || !(hooks.note || (spoken && call.client.heardInCall(call.spaceName, spoken.turnId, spoken.words)))) {
             return reply(botId, person, text, attachments, hooks);
+        }
+        // A plain yes to the question the Brick asked out loud is used up here: the model never reads it, so nothing runs twice
+        let askedAgain: string | undefined;
+        if (spoken && !hooks.note && asks && hooks.roomId) {
+            const verdict = await asks.spokenAnswer(botId, hooks.roomId, person, spoken.words, { startedAt: call.client.spokenStartInCall?.(call.spaceName, spoken.turnId) });
+            if (verdict === 'yes') return { text: '', media: [], answeredTogether: true };
+            if (typeof verdict === 'object') askedAgain = verdict.again;
         }
         const turn = call.client.startCallReply(call.spaceName);
         const startedAt = Date.now();
@@ -80,11 +90,17 @@ export function sayingCallReplies(calls: Pick<BotManager, 'callOf' | 'noteCallRo
             // What waits for their OK goes on the words whether or not the voice says them (in time): the locked phone is told either way
             const waitsFor = hooks.roomId ? askedSince?.(hooks.roomId, startedAt) : undefined;
             if (waitsFor) answer.callAsk = waitsFor;
+            // A yes counts only once the question was heard whole
+            const room = hooks.roomId;
+            const question = room ? asks?.spokenQuestion(botId, room, person) : undefined;
+            if (turn && room && question && answer.text.includes(question)) {
+                void turn.heardWhole(question).then((whole) => whole && asks!.questionHeard(botId, room, person, question));
+            }
             // The mic mark says the words were said, so it goes only once that is known
             if (turn && (await within(answer.readItAll ? turn.say(answer.text, answer.mood, true) : turn.say(answer.text, answer.mood), SAID_WAIT_MS))) answer.spokenInCall = true;
         };
         try {
-            const answer = await reply(botId, person, text, attachments, { ...hooks, onMoreWords: () => turn?.moreWords(), sayAnswer: say });
+            const answer: DmReply | null = askedAgain ? { text: askedAgain, media: [] } : await reply(botId, person, text, attachments, { ...hooks, onMoreWords: () => turn?.moreWords(), sayAnswer: say });
             if (answer) await say(answer);
             return answer;
         } finally {

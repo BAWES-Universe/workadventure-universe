@@ -169,6 +169,10 @@ export interface BotPlayerMemory {
     dmEventTs?: number;
     /** That message was said in a call, not typed (game #2004): it never agrees to computer work. Runtime only. */
     dmSpoken?: boolean;
+    /** That message is answered out loud in the person's live call, so a card of this turn is asked about out loud (SpokenAsk). Runtime only. */
+    dmInCall?: boolean;
+    /** The question this turn asks the person out loud: it is the whole reply. Runtime only. */
+    askedAloud?: string;
     /** What a direct-message turn did about Bricks (game #1996): one it made, a suggestion to show. Goes out with the reply. Runtime only. */
     pendingBricks?: import('../ai/BrickTools').BrickNote[];
     /**

@@ -103,7 +103,7 @@ describe('a held clip', () => {
         expect(s.statuses.length).toBe(before.statuses);
         expect(s.drafts).toEqual([['room_7', { turnId: expect.stringMatching(/^held-/), state: 'final', text: 'open the door', onlyYou: true }]]);
         // The bot takes the turn itself: the words never go round as a chat line
-        expect(s.taken.mock.calls).toEqual([[SPACE, 'room_7', 'open the door']]);
+        expect(s.taken.mock.calls).toEqual([[SPACE, 'room_7', 'open the door', expect.any(Number)]]);
         // The hold is the ask: neither the group's keep-listening gate nor the name is needed
         expect(s.calls.hears).not.toHaveBeenCalled();
         expect(s.meter.add).toHaveBeenCalledWith(expect.objectContaining({ part: 'hearing', ms: 2000, owner: true }));
@@ -130,7 +130,7 @@ describe('a held clip', () => {
         s.calls.handlePrivateEvent(sendHeldTurn(turnId));
         s.calls.handlePrivateEvent(sendHeldTurn(turnId));
         await settled();
-        expect(s.taken.mock.calls).toEqual([[SPACE, 'room_7', 'open the door']]);
+        expect(s.taken.mock.calls).toEqual([[SPACE, 'room_7', 'open the door', expect.any(Number)]]);
         expect(s.drafts.filter(([to]) => to === 'room_7').map(([, d]) => [d.state, d.text, d.onlyYou])).toEqual([
             ['lost', 'open the door', true],
             ['final', 'open the door', true],

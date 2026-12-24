@@ -1237,3 +1237,23 @@ describe('a newer answer ends an older reading', () => {
         expect(t.returned).toEqual([]);
     });
 });
+
+describe('knowing that words were heard whole', () => {
+    const words = 'Shall I go ahead?';
+    const listen = async (end: (t: ReturnType<typeof setup>) => void) => {
+        const t = setup();
+        let heard: boolean | undefined;
+        void t.speech.heardWhole(reply(1), words).then((whole) => (heard = whole));
+        t.speech.final(SPACE, reply(1), `I will send it. ${words}`);
+        end(t);
+        await new Promise((resolve) => setImmediate(resolve));
+        return heard;
+    };
+
+    it('answers true only when the audio holding them was played to its end', async () => {
+        expect(await listen((t) => (t.speech.heard(SPACE, 's1'), t.speech.played('s1', true)))).toBe(true);
+        expect(await listen((t) => (t.speech.heard(SPACE, 's1'), t.speech.played('s1', false)))).toBe(false);
+        expect(await listen((t) => t.speech.played('s1', true))).toBe(false);
+        expect(await listen(() => undefined)).toBeUndefined();
+    });
+});

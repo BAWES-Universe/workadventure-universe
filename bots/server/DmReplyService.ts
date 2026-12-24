@@ -138,6 +138,8 @@ export interface DmReplyHooks {
     onMoreWords?: () => void;
     /** Says an answer in the call: for a spoken line answered together with an earlier typed one, whose own reply knows of no call. */
     sayAnswer?: (answer: DmReply) => Promise<void>;
+    /** Set here when the answer is said in a live call, this message's or one answered with it. */
+    inCall?: boolean;
     /** Text the bot says before it runs a tool ("Let me look that up"), sent as its own message like a bubble. */
     /** `fromReview` is true when the reply so far was made from a file review's notes (the person's own file material): the chat sends it only while the room is still theirs alone. */
     onInterimMessage?: (text: string, fromReview?: boolean) => Promise<void>;
@@ -441,7 +443,8 @@ export class DmReplyService extends BaseBehavior {
                 if (this.waiting.get(key) === batch) this.waiting.delete(key);
                 const pointedArtifactIds = [...new Set(batch.pointed)];
                 const merged = { ...hooks, ...(batch.outLoud ? { outLoud: true } : {}), ...(batch.noteSpoken ? { noteSpoken: true } : {}), noteAskedAt: batch.noteAskedAt };
-                return this.replyNow(botId, person, batch.texts.join('\n'), attachments, pointedArtifactIds.length ? { ...merged, pointedArtifactIds } : merged);
+                const inCall = batch.saysItself || !!batch.say;
+                return this.replyNow(botId, person, batch.texts.join('\n'), attachments, { ...merged, ...(inCall ? { inCall } : {}), ...(pointedArtifactIds.length ? { pointedArtifactIds } : {}) });
             })
             .then(async (reply) => {
                 // Before the answer goes to the chat, which marks it as said
@@ -743,6 +746,8 @@ export class DmReplyService extends BaseBehavior {
             turnMemory.dmEventId = hooks.eventId;
             turnMemory.dmEventTs = hooks.eventTs;
             this.markSpoken(botId, playerId, person, hooks);
+            turnMemory.dmInCall = hooks.inCall === true;
+            delete turnMemory.askedAloud;
             // Only this turn's reply: a card pointed at earlier is not pointed at again by the next message
             turnMemory.pointedArtifacts = hooks.pointedArtifactIds ?? [];
             turnMemory.pendingArtifacts = [];
@@ -898,7 +903,10 @@ export class DmReplyService extends BaseBehavior {
                 parsed.emotions ?? { personSentiment: 0, isInsult: false, insultSeverity: 0, context: 'neutral' }
             );
 
-            if (this.responseProcessor && replyText.trim()) {
+            // A question asked out loud before an action is the whole reply, word for word: a yes answers those words (SpokenAsk)
+            const askedAloud = memory.getMemory(botId, playerId)?.askedAloud;
+            if (askedAloud) replyText = askedAloud;
+            if (this.responseProcessor && replyText.trim() && !askedAloud) {
                 const tokenUsage = tokensUsed > 0
                     ? {
                           prompt: promptTokens || Math.floor(tokensUsed * 0.7),

@@ -346,7 +346,7 @@ async function setupMatrix(): Promise<void> {
         confirmReadyApps: (botId, userUuid, keys) => adminApiService.confirmReadyAppAsks(botId, userUuid, keys),
         releaseReadyApps: (botId, userUuid, keys) => adminApiService.releaseReadyAppAsks(botId, userUuid, keys),
         // A line said in a live call is answered out loud there too (#2004)
-        reply: sayingCallReplies(botManager, (botId, person, text, attachments, hooks) => dmReplyService.reply(botId, person, text, attachments, hooks), approvalAsks.since),
+        reply: sayingCallReplies(botManager, (botId, person, text, attachments, hooks) => dmReplyService.reply(botId, person, text, attachments, hooks), approvalAsks.since, approvals),
         rooms: botRegistry,
         uploadAttachment,
         // A line said in a call that is not going to be answered ends the call that heard it (#2004)

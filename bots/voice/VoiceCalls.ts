@@ -179,6 +179,8 @@ export class VoiceCalls {
     private readonly live = new Map<string, { spaceName: string; personId: string; turnId: string; text: string }>();
     /** What the bot heard each person say that they may send as their line, by space, person and turn. */
     private readonly spoken = new Map<string, { text: string; used: boolean; held?: boolean }>();
+    /** When each stretch of speech began, kept as `spoken` is. */
+    private readonly speechStarts = new Map<string, number>();
     /** Each person's held clips, heard one after another, by space and person. */
     private readonly holding = new Map<string, Promise<void>>();
     /** How far each person's held audio has got on the clock: nobody can have said more than the time that has passed. */
@@ -190,7 +192,7 @@ export class VoiceCalls {
     /** A meeting room's space: there the bot only takes part in the audio, so nothing held is heard. */
     isMeeting?: (spaceName: string) => boolean;
     /** The words of a held turn, for the bot to answer to that person alone. */
-    onHeldTurn?: (spaceName: string, personId: string, text: string) => void;
+    onHeldTurn?: (spaceName: string, personId: string, text: string, startedAt?: number) => void;
     /** Calls whose audio is connected both ways, and the rooms the bot is in: whether anyone can hear it now. */
     private readonly joined = new Map<string, number>();
     /** Who is speaking to the bot right now in each bubble, and when someone last started. */
@@ -253,7 +255,8 @@ export class VoiceCalls {
     /** Called when a bubble's audio session ends (left, closed, opened again, the worker went away): what it had not yet played will not play. */
     onSessionEnded?: (spaceName: string) => void;
     /** Called when a reply's audio is over, however it ended. */
-    onPlayed?: (spaceName: string, segmentId: string) => void;
+    /** `whole`: all of it was played, with nothing cutting it off. */
+    onPlayed?: (spaceName: string, segmentId: string, whole?: boolean) => void;
     /** Someone in the space was heard speaking, or some of a reply was played: something is going on there. */
     onActivity?: (spaceName: string) => void;
     /** A person's Voice choice arrived (or their hold ended): see `takesMicFrom`. */
@@ -443,6 +446,8 @@ export class VoiceCalls {
             this.notHeard(spaceName, personId, turnId);
             return;
         }
+        // The hold just ended, so it began as long ago as its audio lasts
+        this.noteStart(spaceName, personId, turnId, now - ms);
         this.heldClock.delete(person.uuid);
         this.heldClock.set(person.uuid, clock);
         for (const oldest of this.heldClock.keys()) {
@@ -472,7 +477,7 @@ export class VoiceCalls {
         if (!heard?.held || heard.used) return;
         heard.used = true;
         this.draft(spaceName, personId, { turnId, state: 'final', text: heard.text, onlyYou: true });
-        this.onHeldTurn?.(spaceName, personId, heard.text);
+        this.onHeldTurn?.(spaceName, personId, heard.text, this.startedAt(spaceName, personId, turnId));
     }
 
     /** "Send" on words a held turn offered back: they are taken as they were heard, if this person may still ask. */
@@ -1461,7 +1466,8 @@ export class VoiceCalls {
         }
         if (!message.finished) return;
         this.bookSpoken(message);
-        this.onPlayed?.(bubble.spaceName, message.segmentId);
+        const whole = !message.interrupted && message.playedMs > 0 && (message.reason === undefined || message.reason === 'completed');
+        this.onPlayed?.(bubble.spaceName, message.segmentId, whole);
         // It was for one person alone and the worker could not keep it to them: that person is told why they did not hear it
         if (message.reason === 'private') {
             this.stats.keptQuiet++;
@@ -1500,6 +1506,7 @@ export class VoiceCalls {
         const to = message.participantId;
         // Someone is speaking to the bot: what it was about to say can wait, and what it is saying has been stopped by the worker
         if (current && message.type === 'user.speech_started') {
+            this.noteStart(spaceName, to, message.turnId, Date.now());
             this.onActivity?.(spaceName);
             this.lastSpeechAt.set(spaceName, performance.now());
             this.talkingIn(spaceName).add(to);
@@ -1602,6 +1609,18 @@ export class VoiceCalls {
     private draft(spaceName: string, personId: string, draft: VoiceDraft): void {
         this.stats.drafts++;
         this.game.sendDraft(spaceName, personId, draft);
+    }
+
+    private noteStart(spaceName: string, personId: string, turnId: string, at: number): void {
+        this.speechStarts.set(spokenKey(spaceName, personId, turnId), at);
+        for (const oldest of this.speechStarts.keys()) {
+            if (this.speechStarts.size <= MAX_SPOKEN) break;
+            this.speechStarts.delete(oldest);
+        }
+    }
+
+    startedAt(spaceName: string, personId: string, turnId: string): number | undefined {
+        return this.speechStarts.get(spokenKey(spaceName, personId, turnId));
     }
 
     private remember(spaceName: string, personId: string, turnId: string, text: string, held = false): void {

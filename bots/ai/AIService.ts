@@ -182,7 +182,8 @@ import { acceptedOfferArgs, askBeforeNewJob, blockedComputerCall, computerReques
 import { asksToTryAgain, offersTryAgain, tryAgainNote, type RetryJob } from './ComputerTryAgain';
 import { SPOKEN_NOT_RUN_NOTE, waitsForTyping } from './SpokenTurn';
 import { canBeUndone } from '../mcp/Undoable';
-import { turnSaidAloud } from '../client/AloudTurn';
+import { turnHeard, turnSaidAloud } from '../client/AloudTurn';
+import { cannotSayLine, isArabic } from '../mcp/SpokenAsk';
 import { NO_COMPUTER_NOTE, computerJobsNote, type ComputerJobsNow } from './ComputerJobsNow';
 import { COMPUTER_TOOL, ConfirmationQueue, computerToolDefinitions, computerToolsNote, forgetSettledStarts, isComputerTool, reviewAppSteps, runComputerTool, withReviewNote, type AppStepReview } from './ComputerTools';
 import { pretendRunnerOn, runPretendJob } from './ComputerPretendRunner';
@@ -1527,9 +1528,12 @@ export class AIService {
         const attempt = (text: string, retry: boolean, facts: TurnFacts, options = shared) =>
             this.generateTurn(botId, playerId, text, chatInstructions, providerId, spaceName, context, botClient, adminApiService, abortSignal, images, channel, toolTimeoutSeconds, homeRoomUrl, peopleInRoom, retry, facts, greeting, options);
         // A card waits for this person in the bubble (#1658): a yes never sends, and anything else closes it
-        if (personSaid && !isRetry && channel === 'world' && botClient && spaceName && playerId !== undefined && (await this.whileCardWaits(botId, playerId, message, providerId, spaceName, botClient))) {
-            yield { content: '', done: true } as AIStreamChunk;
-            return;
+        if (personSaid && !isRetry && channel === 'world' && botClient && spaceName && playerId !== undefined) {
+            const answered = await this.whileCardWaits(botId, playerId, message, providerId, spaceName, botClient);
+            if (answered === true) yield { content: '', done: true } as AIStreamChunk;
+            // The question asked again, as the whole reply
+            else if (answered) yield* this.saySharedLine(answered);
+            if (answered) return;
         }
         let said = '';
         let done: AIStreamChunk | null = null;
@@ -6812,7 +6816,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
      * them alone (a yes never sends, only the tap does) and the turn ends there, never said aloud; anything else closes the
      * card, as in a direct message, and the turn goes on. True when the turn is over. Never throws.
      */
-    private async whileCardWaits(botId: string, playerId: number, message: string, providerId: string, spaceName: string, botClient: BotClient): Promise<boolean> {
+    private async whileCardWaits(botId: string, playerId: number, message: string, providerId: string, spaceName: string, botClient: BotClient): Promise<boolean | string> {
         const approvals = this.approvals;
         if (!approvals) return false;
         try {
@@ -6833,6 +6837,21 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
             await approvals.answerQuestionByMessage(botId, spaceName, person, how);
             const label = approvals.waitingLabel(botId, spaceName, person);
             if (!label) return false;
+            // Held again while they are asked out loud: a plain yes approves, anything unclear is asked once more (SpokenAsk)
+            const held = botClient.answersHeld?.(playerId) === true;
+            if (held) {
+                const verdict = await approvals.spokenAnswer(botId, spaceName, person, message, turnHeard());
+                if (verdict === 'yes') return true;
+                if (typeof verdict === 'object') {
+                    this.armWhenHeard(botId, spaceName, person, verdict.again, botClient);
+                    return verdict.again;
+                }
+                // Still unclear: answered as any line, and the card stays to tap
+                if (verdict === 'dropped') {
+                    await approvals.onPersonMessage(botId, spaceName, person, message);
+                    return false;
+                }
+            }
             let yes = false;
             try {
                 yes = isConfirm(await this.quickGenerate(providerId, CONFIRM_SYSTEM, message.slice(0, 300), botId, CONFIRM_TIMEOUT_MS, person.uuid));
@@ -6840,7 +6859,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                 // Not knowing is not a yes: the card closes and the person asks again
             }
             if (yes) {
-                await approvals.replyPrivately(botId, spaceName, person, tapInstead(label));
+                await approvals.replyPrivately(botId, spaceName, person, tapInstead(label, held));
                 return true;
             }
             await approvals.onPersonMessage(botId, spaceName, person);
@@ -6849,6 +6868,17 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
             console.warn('[AIService] Could not tell what a person said while their card waits:', error instanceof Error ? error.message : error);
             return false;
         }
+    }
+
+    /** A held turn's question is heard by its holder in the bubble: a yes counts once it was said to them whole. */
+    private armWhenHeard(botId: string, spaceName: string, person: { uuid: string; playerId?: number }, question: string, botClient: BotClient): void {
+        if (person.playerId === undefined) return;
+        botClient.whenHeardWhole?.(person.playerId, question, () => this.approvals?.questionHeard(botId, spaceName, person, question));
+    }
+
+    /** These words are a question asked before an action, or the line that says to tap instead: they are said as they are. */
+    isAskedAloud(words: string): boolean {
+        return this.approvals?.isSpokenQuestion?.(words) === true || [cannotSayLine(false), cannotSayLine(true)].some((line) => words.includes(line));
     }
 
     /** The reply after a card was shown in a bubble: only the line everyone reads (#1658), as if the model had written it. */
@@ -7312,6 +7342,10 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         }
         // In a bubble the card goes to the person who asked alone, and everyone reads one line (#1658)
         const nearby = chat.chat.kind === 'nearby';
+        // In a call of a direct chat, or a held turn: the person is asked out loud, and a spoken yes then does it (SpokenAsk)
+        const held = playerId !== undefined && botClient?.answersHeld?.(playerId) === true;
+        const inCall = !botClient && playerId !== undefined && this.conversationMemory?.getMemory(botId, playerId)?.dmInCall === true;
+        const askAloud = held || inCall ? { arabic: isArabic(this.conversationMemory?.lastPersonLine?.(botId, playerId!)?.message ?? '') } : undefined;
         const proposed = await this.approvals.propose({
             botId,
             roomId: chat.chat.ref,
@@ -7328,9 +7362,16 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
             // Said out loud and it can't be undone: always asked, also where an "allow more" would have covered it
             ...(this.saidOutLoud(botId, playerId, botClient) ? { spoken: true, ...(canBeUndone(decision) ? {} : { cardOnly: true }) } : { spoken: false }),
             // Asked by holding the button: how the card ends is for that person alone
-            ...(playerId !== undefined && botClient?.answersHeld?.(playerId) ? { alone: true } : {}),
+            ...(held ? { alone: true } : {}),
+            ...(askAloud ? { askAloud } : {}),
         });
         if (proposed.kind === 'run') return { kind: 'run' };
+        if (askAloud && proposed.kind === 'waiting' && proposed.line && this.approvals.isSpokenQuestion?.(proposed.line)) {
+            const memory = inCall ? this.conversationMemory?.getMemory(botId, playerId!) : undefined;
+            // The first question of the turn is the one said: a second card's was not kept
+            if (memory) memory.askedAloud ??= proposed.line;
+            if (held) this.armWhenHeard(botId, chat.chat.ref, { uuid: chat.person.identifier, playerId }, proposed.line, botClient!);
+        }
         // The line everyone in the bubble reads travels with the result: it is the bot's whole reply (see the follow-up)
         return {
             kind: 'result',

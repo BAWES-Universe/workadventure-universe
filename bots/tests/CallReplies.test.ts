@@ -300,3 +300,47 @@ describe('an answer that waits for the person\'s OK', () => {
         expect(CALL_ASK_KEY).toBe('net.bawes.universe.call_ask');
     });
 });
+
+describe('a question asked out loud before an action', () => {
+    const question = 'I\'ll do this: Send Email. To: ali@example.com. Shall I go ahead?';
+
+    function asking(verdict: unknown, whole = true) {
+        const t = setup();
+        const heardWhole = vi.fn().mockResolvedValue(whole);
+        t.client.startCallReply.mockReturnValue({ say: t.say, moreWords: t.moreWords, done: t.done, heardWhole } as never);
+        Object.assign(t.client, { spokenStartInCall: vi.fn().mockReturnValue(1234) });
+        const asks = { spokenAnswer: vi.fn().mockResolvedValue(verdict), spokenQuestion: vi.fn().mockReturnValue(question), questionHeard: vi.fn() };
+        t.reply.mockResolvedValue({ text: question, media: [] });
+        const run = sayingCallReplies(t.calls as never, t.reply, undefined, asks);
+        const speak = (hooks: object = { spoken, roomId: '!a' }) => run('b1', person, spoken.words, [], hooks);
+        return { ...t, asks, heardWhole, speak };
+    }
+
+    it('counts as asked only once the voice played it whole', async () => {
+        const whole = asking('none');
+        await whole.speak();
+        await Promise.resolve();
+        expect(whole.heardWhole).toHaveBeenCalledWith(question);
+        expect(whole.asks.questionHeard).toHaveBeenCalledWith('b1', '!a', person, question);
+        const cut = asking('none', false);
+        await cut.speak();
+        await Promise.resolve();
+        expect(cut.asks.questionHeard).not.toHaveBeenCalled();
+    });
+
+    it('takes the line for the question with when it began, and keeps a yes from the model', async () => {
+        const t = asking('yes');
+        expect(await t.speak()).toEqual({ text: '', media: [], answeredTogether: true });
+        expect(t.asks.spokenAnswer).toHaveBeenCalledWith('b1', '!a', person, spoken.words, { startedAt: 1234 });
+        expect(t.reply).not.toHaveBeenCalled();
+        expect(t.say).not.toHaveBeenCalled();
+    });
+
+    it('never takes a typed line or a note from the server as an answer', async () => {
+        const t = asking('yes');
+        await t.speak({ roomId: '!a' });
+        await t.speak({ roomId: '!a', note: true });
+        expect(t.asks.spokenAnswer).not.toHaveBeenCalled();
+        expect(t.reply).toHaveBeenCalledTimes(2);
+    });
+});

@@ -10,14 +10,14 @@
  *  - "Create" (approve) and "Create, and allow more…" (approve and remember) run it; "Don't create" closes it.
  *  - X closes the card and nothing is done. More time gives it another full wait. Review again makes a fresh card from the
  *    saved call, after the checks run again. Ask me again ends what "allow more" remembered.
- *  - Sending anything else closes the person's waiting cards: a typed "yes" never approves.
+ *  - Sending anything else closes the person's waiting cards: a typed "yes" never approves. A spoken one does only as the answer to
+ *    the card's own question, heard in a call or a held turn (SpokenAsk).
  *  - What went out and got no answer is "may have run": it is never sent again, and the person is told to check.
  *
  * The card and where it sits are kept in this process; after a restart the saved action still takes its tap, and the card
  * is shown again as a new notice instead of being edited.
  */
 import { heldTurn, inTurn, privateTurn, type PrivateTurn } from '../client/PrivateTurn';
-import { plainWords } from '../ai/ComputerTryAgain';
 import { isMailTool } from '../server/BrickAppAnswer';
 import { askEdit, askNotice, buildAsk, cardTitle, cardWords, outcomeOf, rememberOffer, resultLine, resultText, type AskAnswer, type AskDecision, type AskField, type CardFacts, type ParsedTap } from './ApprovalCard';
 import { acceptLine, fallbackLine, nameForLine, WORDS_SYSTEM, wordsPrompt, type Moment } from './NearbyWords';
@@ -27,10 +27,13 @@ import { pluckGitHubAccess, type GitHubAccessCard } from './GitHubAccessCard';
 import type { AskLine } from './ApprovalCard';
 import { isBatchTool, toolErrorMayHaveRun } from './AppActions';
 import { COMPUTER_FILE_JOB_FINGERPRINT, COMPUTER_FILE_OFF_FINGERPRINT } from './ComputerFileCard';
+import { cannotSayLine, composeQuestion, refusesOrChanges, SpokenAsks, type Heard, type SpokenVerdict } from './SpokenAsk';
+import { batchCalls } from './AppBatch';
 import type { ToolServerEntry } from './MCPConnector';
 import type { ToolHeading } from './ToolCatalog';
 import { DEFAULT_CARD_SETTINGS, OrbitActionsUnavailable, type CardSettings, type OrbitActions, type SavedAction } from './OrbitActions';
 import type { QuestionField } from './QuestionCard';
+import { voiceYesWaitSeconds } from '../voice/settings';
 import { QuestionCards, type Asked, type AskInput } from './QuestionCards';
 import { batchWords, MakeCounts, quantityOf, type BatchKind } from './ToolQuantity';
 
@@ -98,6 +101,8 @@ export interface Outcome {
     spoken?: boolean;
     /** When the card was asked for: something said out loud since makes the line about it one that agrees to nothing. */
     askedAt?: number;
+    /** The person's spoken yes approved it, not a tap. */
+    saidYes?: boolean;
 }
 
 export interface ApprovalDeps {
@@ -155,6 +160,11 @@ export interface ProposeInput {
     cardOnly?: boolean;
     /** Asked by words said out loud (game #2004): the card stands even for a tool set to run right away. False when known to be typed; absent: not known. */
     spoken?: boolean;
+    /**
+     * Asked in a call of a direct chat or in a held turn: the person is asked out loud, in words made from the card, and their
+     * spoken yes then approves it (SpokenAsk). The line comes back as `line`.
+     */
+    askAloud?: { arabic: boolean };
     /** When it was first asked for. Only a card asked again passes it; absent: now. */
     askedAt?: number;
     /** In a bubble, asked by holding the Brick's button: every line about the card is for that person alone. */
@@ -199,6 +209,8 @@ interface Card {
     ownersCard?: boolean;
     /** Asked by words said out loud (see ProposeInput.spoken): asking again shows a card again. */
     spoken?: boolean;
+    /** See Outcome.saidYes. */
+    saidYes?: boolean;
     /** See Outcome.askedAt. */
     askedAt?: number;
     /** See ProposeInput.alone. */
@@ -226,6 +238,14 @@ interface Card {
 
 /** A card of the built-in file actions (a job that uses the person's file, the computer being off for it): its words name the file, the job and the brief. */
 const isFileCard = (card: Card): boolean => card.facts.action.toolFingerprint === COMPUTER_FILE_JOB_FINGERPRINT || card.facts.action.toolFingerprint === COMPUTER_FILE_OFF_FINGERPRINT;
+
+/** What the model is told of a card whose question the person is being asked out loud. */
+const ASKED_ALOUD_RESULT = {
+    status: 'waiting_for_ok',
+    message:
+        'A card shows them what will happen, and they are asked out loud whether to go ahead: their yes, or a tap on the card, does it. ' +
+        'Nothing was done yet. Write nothing more and do not call the tool again.',
+};
 
 const WAITING_RESULT = {
     status: 'waiting_for_ok',
@@ -299,11 +319,16 @@ export class ToolApprovals {
     private readonly remembering = new Set<string>();
     /** How many things each request has made so far (#1662). */
     private readonly made: MakeCounts;
+    private readonly spokenAsks: SpokenAsks;
+    /** How long after the question a yes may begin. */
+    private readonly yesWaitMs: number;
     private readonly now: () => number;
 
     constructor(private readonly deps: ApprovalDeps) {
         this.now = deps.now ?? Date.now;
         this.made = new MakeCounts(this.now);
+        this.spokenAsks = new SpokenAsks(this.now);
+        this.yesWaitMs = voiceYesWaitSeconds() * 1000;
     }
 
     /* ------------------------------------ the card ------------------------------------ */
@@ -413,6 +438,8 @@ export class ToolApprovals {
                     // Not while the tool is still running: the end of that run draws the card, and no answer is known yet
                     if (!sameCard.waiting && !this.dispatching.has(sameCard.facts.action.id)) await this.redraw(sameCard.facts.action.id, sameCard, undefined, sameCard.lastAnswer).catch(() => undefined);
                 }
+                const again = task ? undefined : this.askAloud(sameCard, input);
+                if (again) return { kind: 'waiting', ...again, lineId: sameCard.facts.action.id };
                 return { kind: 'waiting', result: task ? ALREADY_ASKED_TASK_RESULT : nearby ? WAITING_NEARBY_RESULT : WAITING_RESULT };
             }
             // Making more than the limit is asked every time: nothing allowed before covers it. A goal's step asks every time too.
@@ -504,10 +531,12 @@ export class ToolApprovals {
                 else if (task) await this.cardShown(action.id);
                 return { kind: 'failed', result: NO_CARD_RESULT };
             }
-            if (!nearby) return { kind: 'waiting', result: task ? WAITING_TASK_RESULT : WAITING_RESULT };
+            const aloud = task ? undefined : this.askAloud(card, input);
+            if (!nearby) return aloud ? { kind: 'waiting', ...aloud, lineId: action.id } : { kind: 'waiting', result: task ? WAITING_TASK_RESULT : WAITING_RESULT };
             this.scheduleExpiry(action.id, card);
             // One line for everyone: the bot needs an OK, or it changed what it asks (the person said something else)
             const moment: Moment = this.takeChange(botId, roomId, person.uuid, toolName) ? 'changed' : 'ask';
+            if (aloud) return { kind: 'waiting', ...aloud, lineId: action.id };
             return { kind: 'waiting', result: WAITING_NEARBY_RESULT, line: await this.lineFor(card, moment), lineId: action.id };
         } catch (error) {
             console.warn(`[ToolApprovals] Could not ask for an OK for ${toolName}:`, errorText(error));
@@ -586,6 +615,79 @@ export class ToolApprovals {
             ).then(() => this.retryStaleMarks());
         }, 30_000);
         this.staleTimer.unref?.();
+    }
+
+    /* ------------------------------------- asked out loud ------------------------------------- */
+
+    /**
+     * The words that ask the person about this card out loud, and what the model is told. A question only from the card's own
+     * facts; one that can't be said so says to tap. Undefined when not asked aloud, or when another card's question is on its way.
+     */
+    private askAloud(card: Card, input: ProposeInput): { result: Record<string, unknown>; line: string } | undefined {
+        if (!input.askAloud || isFileCard(card)) return undefined;
+        const { facts } = card;
+        const several = (batchCalls(facts.action.arguments)?.length ?? 0) > 1;
+        const question =
+            several || input.decision.coversWorkflows
+                ? null
+                : composeQuestion({ toolName: facts.action.toolName, title: facts.title, ...(facts.actsAs ? { actsAs: facts.actsAs } : {}), lines: facts.lines, notReviewed: facts.notReviewed }, input.askAloud.arabic);
+        if (!question) return { result: WAITING_RESULT, line: cannotSayLine(input.askAloud.arabic) };
+        const sends = /send|reply|forward|share|publish|invite|post/i.test(`${facts.action.toolName} ${facts.title}`);
+        const kept = this.spokenAsks.prepare(SpokenAsks.key(card.botId, card.roomId, card.person.uuid), { cardId: facts.action.id, revision: facts.action.revision, question, sends });
+        return kept ? { result: ASKED_ALOUD_RESULT, line: question } : undefined;
+    }
+
+    /** The question this person is being asked out loud here, if any. */
+    spokenQuestion(botId: string, roomId: string, person: Asker): string | undefined {
+        return this.spokenAsks.get(SpokenAsks.key(botId, roomId, person.uuid))?.question;
+    }
+
+    /** These words hold a question that is being asked: they are said as they are. */
+    isSpokenQuestion(words: string): boolean {
+        return this.spokenAsks.holds(words);
+    }
+
+    /** The question was heard whole: from now a plain yes of theirs answers it. */
+    questionHeard(botId: string, roomId: string, person: Asker, question: string): void {
+        this.spokenAsks.heardWhole(SpokenAsks.key(botId, roomId, person.uuid), question);
+    }
+
+    /**
+     * A line this person said out loud while they are asked about a card. `yes`: it approves that card, as their tap would, once.
+     * The card must be the one asked about, unchanged and still waiting, with none shown to them since they heard the question.
+     * Never throws.
+     */
+    async spokenAnswer(botId: string, roomId: string, person: Asker, words: string, heard: Heard): Promise<SpokenVerdict['kind'] | { again: string }> {
+        const key = SpokenAsks.key(botId, roomId, person.uuid);
+        const asked = this.spokenAsks.get(key);
+        if (!asked) return 'none';
+        const card = this.cards.get(asked.cardId);
+        const since = asked.heardAt;
+        const stands =
+            !!card &&
+            card.waiting &&
+            !card.closing &&
+            Date.parse(card.facts.action.reviewExpiresAt) > this.now() &&
+            card.botId === botId &&
+            card.roomId === roomId &&
+            card.person.uuid === person.uuid &&
+            card.facts.action.revision === asked.revision &&
+            (since === undefined ||
+                !(
+                    [...this.cards].some(([id, other]) => id !== asked.cardId && other.waiting && other.botId === botId && other.roomId === roomId && other.person.uuid === person.uuid && (other.shownAt ?? 0) > since) ||
+                    this.deps.questions?.shownSince(botId, roomId, person, since + 1)
+                ));
+        if (!stands) {
+            this.spokenAsks.drop(key);
+            return 'none';
+        }
+        const verdict = this.spokenAsks.answer(key, words, heard, this.yesWaitMs);
+        if (verdict.kind === 'again') return { again: verdict.question };
+        if (verdict.kind === 'yes') {
+            card.saidYes = true;
+            await this.handleTap(botId, roomId, person, { ask: asked.cardId, revision: asked.revision, tap: { action: 'decide', option: 'approve' } });
+        }
+        return verdict.kind;
     }
 
     private findWaiting(
@@ -1062,7 +1164,7 @@ export class ToolApprovals {
     private async afterRun(card: Card, outcome: Outcome): Promise<void> {
         // The follow-up reply is told the card's title, which names the file: for a file card it goes only while the chat is still only theirs
         if (!card.nearby && isFileCard(card) && !this.fileRoomIsTheirs(card)) return;
-        if (!card.nearby) return void (await this.deps.followUp?.({ ...outcome, ...(isFileCard(card) ? { namesFile: true } : {}), spoken: card.spoken !== false, ...(card.askedAt !== undefined ? { askedAt: card.askedAt } : {}) }).catch(() => undefined));
+        if (!card.nearby) return void (await this.deps.followUp?.({ ...outcome, ...(isFileCard(card) ? { namesFile: true } : {}), ...(card.saidYes ? { saidYes: true } : {}), spoken: card.spoken !== false, ...(card.askedAt !== undefined ? { askedAt: card.askedAt } : {}) }).catch(() => undefined));
         // What the tool said stays on the card: the line holds only the title. A call that may have run says nothing it can't know.
         if (outcome.state === 'done') await this.endLine(card, 'sent');
         else if (outcome.state === 'failed') await this.endLine(card, 'notDone');
@@ -1243,6 +1345,10 @@ export class ToolApprovals {
      */
     async onPersonMessage(botId: string, roomId: string, person: Asker, spoken?: string): Promise<void> {
         const closes = spoken === undefined || refusesOrChanges(spoken);
+        // Typed words end a question being asked out loud; spoken ones are judged by spokenAnswer
+        const asked = SpokenAsks.key(botId, roomId, person.uuid);
+        if (closes) this.spokenAsks.drop(asked);
+        else this.spokenAsks.said(asked, false);
         // A question card waiting for them is answered by what they wrote or said (#1661); their message goes on to the bot as it is
         await this.deps.questions?.onPersonMessage(botId, roomId, person, spoken === undefined ? 'typed' : 'spoken');
         // The new message started a new request (`newRequest`) before this, by whoever got the message: it is not done here,
@@ -1275,23 +1381,6 @@ export class ToolApprovals {
 }
 
 /* -------------------------------------- helpers -------------------------------------- */
-
-/**
- * Words of refusing or changing, as plainWords leaves them (ComputerTryAgain), wherever they stand in a line said out loud. The
- * list is wide on purpose: a card closed once too often only has to be asked again, and nothing runs.
- */
-const REFUSING_OR_CHANGING = new RegExp(
-    ' (?:' +
-        [
-            'no|nope|nah|not|never|cancel|stop|abort|wait|hold on|hang on|actually|instead|rather|change|changed|make (?:it|that)|i meant|i mean',
-            'forget|scratch|undo|wrong|mistake|later|leave it|drop it|skip|don t|dont|won t|can t|doesn t|isn t|shouldn t',
-            '[وف]?(?:لا|مو|مش|مب|بلاش|لحظه|لحظة|استني|استنا|انتظر|اصبر|اوقف|وقف|وقفه|وقفها|الغ|الغي|الغه|الغها|الغيه|الغيها|الغاء)',
-            '[وف]?(?:غير|غيره|غيرها|غيري|بدل|بداله|بدالها|بدله|بدلها|خلها|خليها|خله|خليه|قصدي|اقصد|غلط|غلطت|بعدين|لاحقا)',
-            '[وف]?ما (?:ابي|ابغي|ابغا|اريد|بدي|ابيه|ابيها|تسوي|ترسل|ترسله|ترسلها|تدفع|تحجز|تشتري)',
-        ].join('|') +
-        ')(?= )'
-);
-const refusesOrChanges = (words: string): boolean => REFUSING_OR_CHANGING.test(plainWords(words));
 
 /** A direct message's room, or a bubble's space: a card belongs to one or the other, never both. */
 const conversationKeyOf = (roomId: string, nearby = false) => `${nearby ? 'near' : 'dm'}:${roomId}`;

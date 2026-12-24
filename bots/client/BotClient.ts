@@ -48,7 +48,7 @@ import { VOICE_BOT_TAG } from '../voice/VoiceBotTag';
 import { MeetingPresence, type MeetingArea } from '../voice/MeetingAreas';
 import { voiceOrbitSettings, voiceReplyLimits, voiceWorkerSettings } from '../voice/settings';
 import { BotVoiceSettings } from '../voice/VoiceSettings';
-import { BotSpeech } from '../voice/BotSpeech';
+import { BotSpeech, playerOf } from '../voice/BotSpeech';
 import { OrbitTurnGate, pausedLine } from '../voice/VoiceAllowance';
 import { ListeningBudget } from '../voice/VoiceListening';
 import { VoiceMeter } from '../voice/VoiceMeter';
@@ -580,17 +580,22 @@ export class BotClient {
     }
 
     /** What a person said by holding the bot's button, heard and allowed: theirs to the bot alone, and answered to them alone. */
-    private takeHeldTurn(spaceName: string, playerId: number, text: string): void {
+    private takeHeldTurn(spaceName: string, playerId: number, text: string, startedAt?: number): void {
         if (!this.behavior || !playerId) return;
         this.attention.addressed(spaceName, playerId);
         this.noteSpoken(spaceName, playerId);
         const behavior = this.behavior;
-        inTurn(this.privateTurnFor(spaceName, playerId), () =>
-            behavior.onChatMessage(spaceName, text, playerId, undefined, undefined, undefined, undefined, undefined, Date.now(), true).catch((error) => {
-                // What went wrong while answering, not its words: an error message can quote what was said (#1841)
-                console.error(`[Bot ${this.config.botId}] onChatMessage error for a held turn: ${error?.name ?? 'Error'}`);
-                Sentry.captureException(sanitizedError(error, `onChatMessage failed for a held turn (${error?.name ?? 'Error'})`));
-            })
+        inAloudTurn(
+            true,
+            () =>
+                inTurn(this.privateTurnFor(spaceName, playerId), () =>
+                    behavior.onChatMessage(spaceName, text, playerId, undefined, undefined, undefined, undefined, undefined, Date.now(), true).catch((error) => {
+                        // What went wrong while answering, not its words: an error message can quote what was said (#1841)
+                        console.error(`[Bot ${this.config.botId}] onChatMessage error for a held turn: ${error?.name ?? 'Error'}`);
+                        Sentry.captureException(sanitizedError(error, `onChatMessage failed for a held turn (${error?.name ?? 'Error'})`));
+                    })
+                ),
+            { startedAt }
         ).catch(() => undefined);
     }
 
@@ -2453,6 +2458,12 @@ export class BotClient {
         // the voice is handed their name with it, and does not say it at all when it cannot keep it to them (#1993)
         if (this.speech && steps === undefined && !isError) {
             if (isFinal) {
+                const listener = playerOf(responseId);
+                const awaited = listener === undefined ? undefined : this.toHear.get(listener);
+                if (awaited && finalContent?.includes(awaited.words)) {
+                    this.toHear.delete(listener!);
+                    void this.speech.heardWhole(responseId, awaited.words).then((whole) => whole && awaited.then());
+                }
                 if (finalContent || this.speech.wantsAll?.(spaceName, responseId)) {
                     if (onlyFor === undefined) this.speech.final(spaceName, responseId, finalContent ?? '');
                     else this.speech.final(spaceName, responseId, finalContent ?? '', onlyFor);
@@ -3355,7 +3366,7 @@ export class BotClient {
         this.voice.playerIdOf = (personId) => BotClient.playerIdOf(personId);
         this.voice.isMeeting = (spaceName) => this.isMeetingSpace(spaceName);
         this.voice.mayHold = (spaceName, personId) => this.mayHold(spaceName, BotClient.playerIdOf(personId));
-        this.voice.onHeldTurn = (spaceName, personId, text) => this.takeHeldTurn(spaceName, BotClient.playerIdOf(personId), text);
+        this.voice.onHeldTurn = (spaceName, personId, text, startedAt) => this.takeHeldTurn(spaceName, BotClient.playerIdOf(personId), text, startedAt);
         this.voice.onAudience = (spaceName) => this.speech?.audience(spaceName);
         // What live calls use (the audio heard, the seconds spoken) is booked in Orbit, against the person and whoever paid (0.5.0 spend caps)
         if (adminApiService.isConfigured() && process.env.BOT_SERVICE_TOKEN) {
@@ -3378,7 +3389,7 @@ export class BotClient {
         // Orbit's follow-up window (its voice limits) is the one the bot uses, in voice and in nearby chat alike
         this.voice.onFollowUpSeconds = (seconds) => this.attention.useFollowUpSeconds(seconds);
         this.voice.onSessionEnded = (spaceName) => this.speech?.sessionEnded(spaceName);
-        this.voice.onPlayed = (_spaceName, segmentId) => this.speech?.played(segmentId);
+        this.voice.onPlayed = (_spaceName, segmentId, whole) => this.speech?.played(segmentId, whole);
         // A spoken answer is over: the person can go on without the bot's name from now (#1220)
         this.speech.onOver = (spaceName, personId) => this.attention.answered(spaceName, personId);
         this.voice.onCrowded =(spaceName) => this.speech?.crowded(spaceName);
@@ -3496,7 +3507,7 @@ export class BotClient {
      * A reply to the caller's direct message that belongs to the live call: it is said in the call, with its mood beside the
      * bot's face. The words also go into the call's space, which only the two of them are in. Undefined with nobody calling.
      */
-    startCallReply(spaceName: string): { moreWords(): void; say(text: string, mood?: string, readAll?: boolean): Promise<boolean>; done(): void } | undefined {
+    startCallReply(spaceName: string): { moreWords(): void; say(text: string, mood?: string, readAll?: boolean): Promise<boolean>; heardWhole(words: string): Promise<boolean>; done(): void } | undefined {
         const caller = this.callerIds.get(spaceName);
         if (!caller) return undefined;
         const responseId = `bot-${this.config.botId}-player-${BotClient.playerIdOf(caller)}-call-${uuidv4()}`;
@@ -3506,6 +3517,7 @@ export class BotClient {
         let over = false;
         return {
             moreWords: () => this.speech?.restart(responseId),
+            heardWhole: (words) => this.speech?.heardWhole(responseId, words) ?? Promise.resolve(false),
             say: async (text, mood, readAll) => {
                 if (!this.spaces.has(spaceName) || !this.speech) return false;
                 // On hold nothing is said: the latest reply is kept, and said after Resume (onModeChanged)
@@ -3528,6 +3540,22 @@ export class BotClient {
                 this.callActiveAt = Date.now();
             },
         };
+    }
+
+    /** When the stretch of speech behind a spoken line of the caller's began, when the voice path saw it start. */
+    spokenStartInCall(spaceName: string, turnId: string): number | undefined {
+        const caller = this.callerIds.get(spaceName);
+        return caller ? this.voice?.startedAt(spaceName, caller, turnId) : undefined;
+    }
+
+    /** The question each person's held turn waits to hear said (SpokenAsk). */
+    private readonly toHear = new Map<number, { words: string; then: () => void }>();
+
+    /** Calls `then` once a reply to this person holding `words` has been said to them whole. */
+    whenHeardWhole(playerId: number, words: string, then: () => void): void {
+        this.toHear.delete(playerId);
+        this.toHear.set(playerId, { words, then });
+        if (this.toHear.size > 500) this.toHear.delete(this.toHear.keys().next().value!);
     }
 
     /** Says the reply that arrived while the caller had the call on hold, now that they are back. */
