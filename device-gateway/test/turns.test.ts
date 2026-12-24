@@ -211,6 +211,25 @@ describe("a spoken turn", () => {
         await who.quiet();
     });
 
+    it("gives the answer when the board asks again after Orbit could not be asked", async () => {
+        const who = await linked();
+        await spoken(who);
+        orbit.faults.set("turn-live", { status: 500, times: 3 });
+        finished();
+        await until(() => orbit.of("turn-live").length === 3);
+        await who.quiet();
+        who.send({ t: "turn_ask", turn: TURN });
+        await answered(who);
+    });
+
+    it("closes a connection that sends an empty frame", async () => {
+        const who = await linked();
+        who.send(turnMessage());
+        await who.next("turn_go");
+        who.send(Buffer.alloc(0));
+        expect(await who.closed()).toBe(1008);
+    });
+
     it("sends nothing more once stopped", async () => {
         const who = await linked();
         await spoken(who);

@@ -11,6 +11,9 @@ export const SPOKEN_MAX = 600;
 // Controls, the marks that change the direction of text, line separators and half characters
 const UNSHOWN = /[\p{Cc}\p{Cs}\u061C\u200E\u200F\u2028\u2029\u202A-\u202E\u2066-\u2069]/gu;
 
+// What a caption can't hold: code, a picture, a link or an address
+const LEFT_OUT = /```|!?\[[^\]]*\]\([^)]*\)|\bhttps?:\/\//i;
+
 /** An answer's words without its formatting, addresses or code, one line per paragraph. */
 export function plainWords(text: string): string {
     return text
@@ -41,7 +44,7 @@ export interface Spoken {
     said: string;
     /** Shown on the board: the same, cut to what it holds. */
     caption: string;
-    /** The full answer is longer than the caption. */
+    /** The answer holds more than the caption: more words, or a link, picture or code. */
     more: boolean;
 }
 
@@ -57,5 +60,5 @@ export function spokenFrom(answer: string): Spoken {
     const chosen = Array.from(both).length <= CAPTION_MAX ? both : first;
     const said = cutAtWord(chosen, SPOKEN_MAX);
     const caption = cutAtWord(said, CAPTION_MAX);
-    return { said, caption, more: caption.replace(/\s+/g, ' ') !== plain.replace(/\s+/g, ' ') };
+    return { said, caption, more: LEFT_OUT.test(answer) || caption.replace(/\s+/g, ' ') !== plain.replace(/\s+/g, ' ') };
 }

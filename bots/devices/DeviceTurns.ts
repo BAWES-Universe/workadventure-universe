@@ -296,7 +296,8 @@ export class DeviceTurns {
 
         if (reply?.replyLimit) {
             await this.ports.notes.answerFailed(heard.turnId, heard.generation);
-            if (room && chat) await chat.deliverSpokenReply(botId, room, person, config, reply).catch(() => undefined);
+            const still = await roomOf();
+            if (still && chat) await chat.deliverSpokenReply(botId, still, person, config, reply).catch(() => undefined);
             return this.fail(turn, 'limit', (reply.replyLimit as { resetsAt?: string }).resetsAt);
         }
         if (!reply || reply.failed || (!reply.text && !reply.media?.length && !reply.artifacts?.length)) {
@@ -307,9 +308,11 @@ export class DeviceTurns {
         // The kinds are read before the send, which may hold parts back
         const made = madeKind(reply);
         let sent = false;
-        if (room && chat) {
+        // Asked again: making an answer takes a while, and someone else may have joined that chat since
+        const still = room ? await roomOf() : undefined;
+        if (still && chat) {
             try {
-                await chat.deliverSpokenReply(botId, room, person, config, reply);
+                await chat.deliverSpokenReply(botId, still, person, config, reply);
                 sent = true;
             } catch (error) {
                 this.log(`could not put a spoken answer in the chat (${error instanceof Error ? error.name : 'unknown'})`);

@@ -75,7 +75,8 @@ interface Turn {
     readonly sha256: string;
     readonly seconds: number;
     readonly bytes: number;
-    chunks: Buffer[];
+    /** Made once, at the size the turn said: however small the frames, it holds no more than that. */
+    recording: Buffer;
     held: number;
     state: "receiving" | "sent" | "answered" | "over";
     ticket: string;
@@ -145,7 +146,7 @@ export class Turns {
             sha256: message.sha256,
             seconds: message.seconds,
             bytes: message.bytes,
-            chunks: [],
+            recording: Buffer.alloc(message.bytes),
             held: 0,
             state: "receiving",
             ticket: asked.ticket,
@@ -162,18 +163,18 @@ export class Turns {
         port.send({ t: "turn_go", turn: name, have: 0 });
     }
 
-    /** A binary frame. False when no sound is expected. */
+    /** A binary frame. False when no sound is expected, or it holds none. */
     sound(port: DevicePort, chunk: Buffer): boolean {
         const turn = this.byDevice.get(port.publicKey());
         // Frames still on their way when the turn was turned down are let fall
         if (!turn) return this.starts.has(port.publicKey());
-        if (turn.port !== port || turn.state !== "receiving") return false;
+        if (turn.port !== port || turn.state !== "receiving" || chunk.byteLength === 0) return false;
         if (turn.held + chunk.byteLength > turn.bytes) {
             this.no(port, turn.name, "failed");
             this.end(turn);
             return true;
         }
-        turn.chunks.push(chunk);
+        turn.recording.set(chunk, turn.held);
         turn.held += chunk.byteLength;
         return true;
     }
@@ -185,12 +186,10 @@ export class Turns {
         this.attach(turn, port);
         // Sent again, after the answer to it was lost
         if (turn.state !== "receiving") return this.follow(turn);
-        const sound = Buffer.concat(turn.chunks);
-        if (sound.byteLength !== turn.bytes || createHash("sha256").update(sound).digest("hex") !== turn.sha256) {
+        if (turn.held !== turn.bytes || createHash("sha256").update(turn.recording).digest("hex") !== turn.sha256) {
             this.no(port, name, "failed");
             return this.end(turn);
         }
-        turn.chunks = [sound];
         const reason = await this.handOver(turn, port);
         if (this.byDevice.get(turn.publicKey) !== turn) {
             // Stopped while the sound was on its way: the bot server makes nothing for the board
@@ -266,7 +265,7 @@ export class Turns {
         this.byDevice.delete(turn.publicKey);
         this.heldBytes -= turn.bytes;
         turn.look++;
-        turn.chunks = [];
+        turn.recording = Buffer.alloc(0);
         turn.port = undefined;
         clearTimeout(turn.life);
         clearTimeout(turn.kept);
@@ -327,7 +326,7 @@ export class Turns {
                 turn.ticketAt = Date.now();
             }
             if (this.byDevice.get(turn.publicKey) !== turn) return "failed";
-            const status = await this.bot!.submit(turn.ticket, turn.chunks[0]!);
+            const status = await this.bot!.submit(turn.ticket, turn.recording);
             if (status === 202) return null;
             if (status === 413) return "too-long";
             if (status === 429) return "busy";

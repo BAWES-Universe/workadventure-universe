@@ -13,6 +13,10 @@ describe('what a device shows and says of an answer', () => {
         expect(spokenFrom('**Sure!** Here is the [plan](https://x.test/p). It has three parts.')).toEqual({ said: 'Sure! Here is the plan.', caption: 'Sure! Here is the plan.', more: true });
         expect(spokenFrom('Yes.')).toEqual({ said: 'Yes.', caption: 'Yes.', more: false });
     });
+    it('says there is more when a link, picture or code is all that is left out', () => {
+        for (const answer of ['See [the plan](https://x.test/p).', 'Here it is. https://x.test/p', 'Done. ![cat](https://x.test/c.png)', 'Run this.\n```\nls\n```'])
+            expect(spokenFrom(answer).more).toBe(true);
+    });
     it('keeps the language, Arabic included', () => {
         expect(spokenFrom('الساعة الآن الثانية عشرة. هل تريد شيئًا آخر؟ قل لي.').said).toBe('الساعة الآن الثانية عشرة. هل تريد شيئًا آخر؟');
     });

@@ -131,6 +131,17 @@ describe('a turn spoken on a linked device', () => {
         expect(view.answer).not.toHaveProperty('made');
     });
 
+    it('puts nothing in a chat that is no longer theirs alone when the answer is ready', async () => {
+        const keep = vi.fn();
+        const h = harness({ reply: { text: 'Here you go.', media: [], artifacts: [{} as never], keep } });
+        h.chat.roomToSpeakIn.mockResolvedValueOnce({ ok: true, roomId: ROOM }).mockResolvedValue({ ok: false, reason: 'unsure' } as never);
+        const view = await run(h);
+        expect(view).toMatchObject({ state: 'done', answer: { caption: 'Here you go.' } });
+        expect(view.answer).not.toHaveProperty('made');
+        expect(h.chat.deliverSpokenReply).not.toHaveBeenCalled();
+        expect(keep).toHaveBeenCalledTimes(1);
+    });
+
     it('still answers an account with no chat, and claims nothing was put there', async () => {
         const keep = vi.fn();
         const h = harness({ reply: { text: 'Here you go.', media: [], artifacts: [{} as never], keep } });
