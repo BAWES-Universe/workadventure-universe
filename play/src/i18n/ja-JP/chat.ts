@@ -637,6 +637,12 @@ const chat: DeepPartial<Translation["chat"]> = {
         codeCut: "ファイルの最初の部分を表示しています。",
         loadingVersions: "バージョンを読み込み中…",
         frameTitle: "{title}（作成者: {maker}）",
+        leftTitle: "このページは別のウェブサイトへ移動させようとしました",
+        leftNotPartOf:
+            "そのサイトは{owner}さんのページの一部ではありません。知らないサイトならパスワードを入力しないでください。",
+        leftNotPart: "そのサイトはこのページの一部ではありません。知らないサイトならパスワードを入力しないでください。",
+        leftBack: "ページに戻る",
+        leftOpen: "新しいタブで開く",
         payChecking: "お支払いを確認しています…",
         payCheckingSub: "決済サービスに直接問い合わせています。",
         payTakingLonger: "通常より時間がかかっています…",

@@ -2,11 +2,26 @@
  * The page an artifact's frame is held in. The game's own page may hold any site (maps embed all kinds), so an artifact
  * is not framed by it directly: it sits one level down, in a small page of the game's whose policy lets its one frame hold
  * the artifact's address and nothing else, as Orbit's shared page does. The holder also passes the page's payment messages
- * between the page and the window, so the page still talks to its parent and hears its parent.
+ * between the page and the window, so the page still talks to its parent and hears its parent, and tells the window when the
+ * page tried to go to another website.
  */
 
 /** Sent by the holder when its frame loads again after the first time (a page that reloads itself). */
 export const ARTIFACT_RELOADED = "universe-artifact-reloaded";
+
+/** Sent by the holder when the page tried to go to another website and was stopped: `to` is what the browser names of it. */
+export const ARTIFACT_LEFT = "universe-artifact-left";
+
+/** The other website a stopped page was going to: its name, and its front page. Null for an address that is no website. */
+export function otherSite(to: string): { name: string; address: string } | null {
+    try {
+        const url = new URL(to);
+        if (url.protocol !== "https:" && url.protocol !== "http:") return null;
+        return { name: url.host, address: `${url.origin}/` };
+    } catch {
+        return null;
+    }
+}
 
 /** The lock on the artifact's own frame: its scripts run, and it has no origin of its own. */
 export const ARTIFACT_SANDBOX = "allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox";
@@ -21,6 +36,12 @@ export const HOLDER_SANDBOX = `${ARTIFACT_SANDBOX} allow-same-origin`;
 // messages pass (see PagePayments), rebuilt from their own fields, and only plain values.
 const RELAY = `
 var loads = 0;
+addEventListener("securitypolicyviolation", function (event) {
+    var rule = String(event.effectiveDirective || event.violatedDirective);
+    // A frame some browser extension put here is not the page leaving
+    if (rule.indexOf("frame-src") !== 0 || /extension:/.test(String(event.sourceFile))) return;
+    parent.postMessage({ universe: "${ARTIFACT_LEFT}", to: String(event.blockedURI) }, "*");
+});
 function held() { return document.getElementById("page"); }
 function only(data, kind, fields) {
     if (!data || data.universe !== kind) return null;

@@ -501,6 +501,39 @@ describe("the line under a paying page in the artifact window (the approved mock
         view.$destroy();
     });
 
+    it("puts the screen in the page's place when it tried to go to another website, until it is asked for again", async () => {
+        const { target, frame, view } = await mount(false, "link", PUBLISHED, false);
+        const find = (name: string) => target.querySelector(`[data-testid="${name}"]`);
+        const say = async (source: Window | null, to: string) => {
+            const data = { universe: "universe-artifact-left", to };
+            window.dispatchEvent(new MessageEvent("message", { source, data }));
+            await settle();
+        };
+
+        // Only this window's own frame is believed
+        await say(window, "https://other.example");
+        expect(find("artifactLeft")).toBeNull();
+
+        await say(frame.contentWindow, "https://other.example");
+        expect(find("artifactFrame")).toBeNull();
+        expect(find("artifactLeftSite")?.textContent?.trim()).toBe("other.example");
+        expect(find("artifactLeftOpen")?.getAttribute("href")).toBe("https://other.example/");
+        expect(find("artifactLeftOpen")?.getAttribute("rel")).toBe("noopener noreferrer");
+
+        (find("artifactLeftBack") as HTMLButtonElement).click();
+        await settle();
+        const again = find("artifactFrame") as HTMLIFrameElement;
+        expect(find("artifactLeft")).toBeNull();
+        expect(heldAddress(again)).toBe(heldAddress(frame));
+
+        // An address that is no website has no name and nothing to open
+        await say(again.contentWindow, "data");
+        expect(find("artifactLeft")).not.toBeNull();
+        expect(find("artifactLeftSite")).toBeNull();
+        expect(find("artifactLeftOpen")).toBeNull();
+        view.$destroy();
+    });
+
     it("keeps the page's own frame while its address is renewed, and says the version on show after the Code view (money read, 26 Nov)", async () => {
         const versionsSent = () =>
             api.payOnArtifact.mock.calls.map((call) => (call[2] as { shownVersion?: number }).shownVersion);

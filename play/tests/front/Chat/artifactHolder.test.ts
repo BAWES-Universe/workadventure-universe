@@ -1,5 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
-import { ARTIFACT_SANDBOX, artifactHolderDocument, HOLDER_SANDBOX } from "../../../src/front/Artifacts/artifactHolder";
+import {
+    ARTIFACT_LEFT,
+    ARTIFACT_SANDBOX,
+    artifactHolderDocument,
+    HOLDER_SANDBOX,
+    otherSite,
+} from "../../../src/front/Artifacts/artifactHolder";
 
 const read = (holder: string) => new DOMParser().parseFromString(holder, "text/html");
 const policyOf = (holder: string) =>
@@ -13,16 +19,20 @@ function runHolder() {
     const outer = { postMessage: vi.fn() };
     const window = { frameElement: { title: "Menu by Omar" } };
     let listener: (event: { source: unknown; data: unknown }) => void = () => {};
+    let violated: (event: Record<string, string>) => void = () => {};
     let loaded: () => void = () => {};
     // eslint-disable-next-line @typescript-eslint/no-implied-eval
     new Function("addEventListener", "parent", "document", "window", "grab", `${script ?? ""}\ngrab(loaded);`)(
-        (_type: string, added: typeof listener) => (listener = added),
+        (type: string, added: typeof listener & typeof violated) => {
+            if (type === "message") listener = added;
+            if (type === "securitypolicyviolation") violated = added;
+        },
         outer,
         { getElementById: () => page },
         window,
         (added: () => void) => (loaded = added)
     );
-    return { inner, outer, page, window, say: listener, loaded };
+    return { inner, outer, page, window, say: listener, violated, loaded };
 }
 
 describe("the holder page of an artifact's frame", () => {
@@ -87,5 +97,27 @@ describe("the holder page of an artifact's frame", () => {
         loaded();
         expect(page.title).toBe("Menu by Sara");
         expect(outer.postMessage).toHaveBeenCalledWith("universe-artifact-reloaded", "*");
+    });
+
+    it("says where the page was going when its move is stopped, and nothing for any other rule", () => {
+        const { outer, violated } = runHolder();
+        violated({ effectiveDirective: "img-src", blockedURI: "https://other.example" });
+        violated({
+            effectiveDirective: "frame-src",
+            blockedURI: "https://ads.example",
+            sourceFile: "moz-extension://x/a.js",
+        });
+        expect(outer.postMessage).not.toHaveBeenCalled();
+        violated({ effectiveDirective: "frame-src", blockedURI: "https://other.example" });
+        expect(outer.postMessage.mock.calls).toEqual([[{ universe: ARTIFACT_LEFT, to: "https://other.example" }, "*"]]);
+    });
+
+    it("names the other website and offers its front page only, and nothing for an address that is no website", () => {
+        expect(otherSite("https://account-login.example/sign?next=1")).toEqual({
+            name: "account-login.example",
+            address: "https://account-login.example/",
+        });
+        expect(otherSite("http://other.example:8080")?.name).toBe("other.example:8080");
+        for (const to of ["data", "blob", "javascript:void 0", ""]) expect(otherSite(to)).toBeNull();
     });
 });

@@ -17,7 +17,13 @@
         type OpenedArtifact,
     } from "../../Artifacts/ArtifactApi";
     import { artifactBadge } from "../../Artifacts/artifactBadge";
-    import { ARTIFACT_RELOADED, artifactHolderDocument, HOLDER_SANDBOX } from "../../Artifacts/artifactHolder";
+    import {
+        ARTIFACT_LEFT,
+        ARTIFACT_RELOADED,
+        artifactHolderDocument,
+        HOLDER_SANDBOX,
+        otherSite,
+    } from "../../Artifacts/artifactHolder";
     import { pagePayments } from "../../Artifacts/PagePayments";
     import { describePayLine, type PayAction } from "../../Artifacts/payLineView";
     import { nearbyPeopleNames } from "../../Artifacts/nearbyPeople";
@@ -42,6 +48,7 @@
         spreadsheetFile,
     } from "../../Artifacts/artifactDownload";
     import CodeView from "./FileViewer/CodeView.svelte";
+    import ArtifactLeftScreen from "./ArtifactLeftScreen.svelte";
     import {
         IconAlertTriangle,
         IconCheck,
@@ -211,6 +218,9 @@
     let opening = 0;
     /** The address on show has stopped and a new one is on its way: nothing is drawn from the old one meanwhile. */
     let addressOver = false;
+    // The page tried to go to another website: the screen saying so takes its place until it is asked for again. It belongs
+    // to the opening it happened in, so another version comes on show as usual.
+    let leftFor: { opening: number; site: ReturnType<typeof otherSite> } | undefined;
 
     // A page that takes payments asks for its checkout by message (game #2044); only this window's own frame is listened to
     let frameElement: HTMLIFrameElement | null | undefined;
@@ -298,7 +308,17 @@
     }
     /** A page that reloads itself is looked after like a frame that loads again. */
     function onHolderMessage(event: MessageEvent) {
-        if (event.data === ARTIFACT_RELOADED && event.source === frameElement?.contentWindow) redrawIfStopped();
+        if (!frameElement || event.source !== frameElement.contentWindow) return;
+        const said: unknown = event.data;
+        if (said === ARTIFACT_RELOADED) redrawIfStopped();
+        else if (typeof said === "object" && said && "universe" in said && said.universe === ARTIFACT_LEFT) {
+            leftFor = { opening, site: otherSite("to" in said ? String(said.to) : "") };
+        }
+    }
+
+    function backToThePage() {
+        leftFor = undefined;
+        redrawIfStopped();
     }
     onMount(() => {
         window.addEventListener("message", payments.onMessage);
@@ -1650,21 +1670,30 @@
                 <!-- The locked box: its scripts run, but the page has no origin of its own, no network except common
                      libraries, and no way into the game. The address is outside the game's own. A link in it opens in
                      a new tab when tapped, as the other site itself (a booking, a map), never in place of the game.
-                     The frame here is a holder page of the game's with the artifact's frame in it (artifactHolder).
+                     The frame here is a holder page of the game's with the artifact's frame in it (artifactHolder). A page
+                     that tries to go to another website is stopped there, and the screen saying so takes its place.
                      Each opening gets a frame of its own: the page of the one before goes at the switch, so nothing it says
                      afterwards comes from this window's frame, and a page heard here first spoke in the opening on show. -->
-                {#key opening}
-                    <iframe
-                        title={$LL.chat.artifacts.frameTitle({ title, maker: makerName })}
-                        srcdoc={artifactHolderDocument(opened.version.url)}
-                        sandbox={HOLDER_SANDBOX}
-                        referrerpolicy="no-referrer"
-                        allow=""
-                        data-testid="artifactFrame"
-                        bind:this={frameElement}
-                        on:load={onFrameLoad}
+                {#if leftFor && leftFor.opening === opening}
+                    <ArtifactLeftScreen
+                        site={leftFor.site}
+                        owner={opened.artifact.owner?.name ?? undefined}
+                        back={backToThePage}
                     />
-                {/key}
+                {:else}
+                    {#key opening}
+                        <iframe
+                            title={$LL.chat.artifacts.frameTitle({ title, maker: makerName })}
+                            srcdoc={artifactHolderDocument(opened.version.url)}
+                            sandbox={HOLDER_SANDBOX}
+                            referrerpolicy="no-referrer"
+                            allow=""
+                            data-testid="artifactFrame"
+                            bind:this={frameElement}
+                            on:load={onFrameLoad}
+                        />
+                    {/key}
+                {/if}
                 {#if payView}
                     <div class="pay-line" class:closable={payView.closable} role="status" data-testid="artifactPayLine">
                         {#if payView.closable}

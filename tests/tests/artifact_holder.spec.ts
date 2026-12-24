@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type FrameLocator, type Page } from '@playwright/test';
 import { artifactHolderDocument, HOLDER_SANDBOX } from '../../play/src/front/Artifacts/artifactHolder';
 
 // The holder page of an artifact's frame, in a real browser. Nothing of the stack is needed: every address below is
@@ -29,7 +29,9 @@ addEventListener("message", function (event) {
 parent.postMessage({ universe: "use-app", app: "shop", request: "r1", session: "s1" }, "*");
 </script>`;
 
-async function openInHolder(page: Page) {
+const OTHER = 'https://other.artifact.test';
+
+async function openInHolder(page: Page, body = PAGE) {
     await page.route(`${GAME}/**`, (route) =>
         route.fulfill({
             contentType: 'text/html',
@@ -48,7 +50,7 @@ addEventListener("message", function (event) {
         route.fulfill({
             contentType: 'text/html',
             headers: { 'Content-Security-Policy': PRIVATE_PAGE_POLICY },
-            body: PAGE,
+            body,
         })
     );
     await page.goto(`${GAME}/`);
@@ -67,9 +69,7 @@ addEventListener("message", function (event) {
 }
 
 test.describe('Artifact holder page', () => {
-    test('opens a private page, passes its messages both ways, and keeps it open when it reloads', async ({
-        page,
-    }) => {
+    test('opens a private page, passes its messages both ways, and keeps it open when it reloads', async ({ page }) => {
         const holder = await openInHolder(page);
         const artifact = holder.frameLocator('#page');
 
@@ -81,5 +81,45 @@ test.describe('Artifact holder page', () => {
             .poll(() => page.evaluate(() => (window as unknown as { heard: unknown[] }).heard))
             .toContain('universe-artifact-reloaded');
         await expect(artifact.getByText('Answered paid')).toBeVisible();
+    });
+
+    const heard = (page: Page) => page.evaluate(() => (window as unknown as { heard: unknown[] }).heard);
+    const left = (to: string) => ({ universe: 'universe-artifact-left', to });
+
+    const nothing = () => Promise.resolve();
+    const tapGo = (holder: FrameLocator) => holder.frameLocator('#page').getByRole('link', { name: 'Go' }).click();
+    for (const [how, body, act] of [
+        ['its script', `<script>setTimeout(() => (location.href = '${OTHER}/next'), 100)</script>`, nothing],
+        ['a refresh tag', `<meta http-equiv="refresh" content="0;url=${OTHER}/next">`, nothing],
+        ['a link that opens in place', `<a href="${OTHER}/next">Go</a>`, tapGo],
+    ] as const) {
+        test(`stays when ${how} points to another website, and says which`, async ({ page }) => {
+            let asked = 0;
+            await page.context().route(`${OTHER}/**`, (route) => {
+                asked++;
+                return route.fulfill({ contentType: 'text/html', body: 'Another website' });
+            });
+            await act(await openInHolder(page, body));
+
+            await expect.poll(() => heard(page)).toContainEqual(expect.objectContaining(left(OTHER)));
+            expect(asked).toBe(0);
+        });
+    }
+
+    test('lets a link go to a part of the page, or open in a new tab, and says nothing', async ({ page }) => {
+        await page
+            .context()
+            .route(`${OTHER}/**`, (route) => route.fulfill({ contentType: 'text/html', body: 'Another website' }));
+        const holder = await openInHolder(
+            page,
+            `<a href="#below">Below</a> <a href="${OTHER}/next" target="_blank">New tab</a><p id="below">Down here</p>`
+        );
+        const artifact = holder.frameLocator('#page');
+        await artifact.getByRole('link', { name: 'Below' }).click();
+        const opened = page.context().waitForEvent('page');
+        await artifact.getByRole('link', { name: 'New tab' }).click();
+        await expect((await opened).getByText('Another website')).toBeVisible();
+        await expect(artifact.getByText('Down here')).toBeVisible();
+        expect(await heard(page)).toEqual([]);
     });
 });
