@@ -104,9 +104,13 @@
     // Everything it says comes in as a parameter, so a change of language says it again
     $: repliesHint = !replies || noLimit ? undefined : repliesHintOf(replies, chat, text, extraDay, $locale);
     // Which amount the window is: the usual one, or one set for this person
-    $: splitHint = [repliesHint, shared?.replies.exception ? text.goals.replyYours() : text.goals.replyUsual()]
-        .filter(Boolean)
-        .join(" · ");
+    // With extra usage running it is neither: the hint already says so
+    $: amountWords = shared?.replies.extra
+        ? undefined
+        : shared?.replies.exception
+        ? text.goals.replyYours()
+        : text.goals.replyUsual();
+    $: splitHint = [repliesHint, amountWords].filter(Boolean).join(" · ");
     $: repliesLeft = !replies ? 0 : noLimit ? 1 : replies.total > 0 ? replies.available / replies.total : 0;
 
     function repliesHintOf(
@@ -326,6 +330,8 @@
         {:else if chat}
             {#if shared}
                 <UsageGoals part="waiting" goals={shared} chatLeft={replies?.available} {onOpenBrick} />
+            {:else if goals?.unavailable}
+                <PageRow title={text.goals.title()} hint={text.goals.couldntLoad()} />
             {/if}
             <div class="sec">{text.universeAi()}</div>
             {#if chat.unavailable}
@@ -359,8 +365,6 @@
                 <PageNote>{text.aiNoteReplies()}</PageNote>
                 {#if shared}
                     <UsageGoals part="share" goals={shared} />
-                {:else if goals?.unavailable}
-                    <PageRow title={text.goals.title()} hint={text.unavailableHint()} />
                 {/if}
             {:else}
                 <div class="meter" class:low={chat.words === "low" || chat.words === "out"} aria-hidden="true">

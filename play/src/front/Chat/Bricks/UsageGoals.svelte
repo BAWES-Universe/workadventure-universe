@@ -18,8 +18,9 @@
 
     $: text = $LL.chat.brick.usage.goals;
     $: first = goals.waiting[0];
+    // "Used" is what was counted, the same figure everywhere on the page; what runs going now hold is said apart
     $: full = goals.share > 0 && goals.split.tasks + goals.split.inFlight >= goals.share;
-    $: used = goals.split.tasks + goals.split.inFlight;
+    $: used = goals.split.tasks;
     let showTask = false;
     let advanced = false;
 
@@ -29,10 +30,11 @@
         if (kind === "schedule") return text.waitingSchedule({ brick });
         return text.waitingWatch({ brick });
     }
-    function why(reason: string, goals: GoalUsage, text: Words): string {
-        if (reason === "window_full") return text.whyWindow();
+    function why(reason: string, goals: GoalUsage, chatLeft: number | undefined, text: Words): string {
+        // Chat can have a bigger amount of its own: then it is only goals and tasks that have no room
+        if (reason === "window_full") return chatLeft ? text.whyWindowGoals() : text.whyWindow();
         if (reason === "daily_runs") return text.whyDaily({ used: goals.runsToday.used, max: goals.runsToday.max });
-        return text.whyShare({ used: goals.split.tasks + goals.split.inFlight, share: goals.share });
+        return text.whyShare({ used: goals.split.tasks, share: goals.share });
     }
     const kindName = (kind: string, text: Words) =>
         kind === "goal" ? text.runGoal() : kind === "schedule" ? text.runSchedule() : text.runCheck();
@@ -41,8 +43,11 @@
 {#if part === "waiting" && first}
     <div class="wait" data-testid="usageWaiting">
         <div class="wt">{waitingTitle(first.kind, first.brickName, text)}</div>
-        <div class="wm">{why(first.reason, goals, text)}</div>
-        {#if first.reason === "share_full" && chatLeft !== undefined && chatLeft > 0}
+        <div class="wm">{why(first.reason, goals, chatLeft, text)}</div>
+        {#if first.reason !== "daily_runs" && goals.split.inFlight > 0}
+            <div class="wm">{text.held({ count: goals.split.inFlight })}</div>
+        {/if}
+        {#if chatLeft !== undefined && chatLeft > 0}
             <div class="wok" data-testid="usageWaitingChat">✓ {text.chatStill({ count: chatLeft })}</div>
         {/if}
         {#if first.eligibleAt}
@@ -52,11 +57,9 @@
             <p class="wtask" data-testid="usageWaitingTask"><bdi>{first.words}</bdi></p>
         {/if}
         <div class="wbtns">
-            {#if first.reason !== "daily_runs" || goals.ownKeyBricks.length === 0}
-                <PageButton tall go testId="usageWaitingKey" on:click={() => onOpenBrick(first.brickId, "mind")}>
-                    {text.useOwnKey()}
-                </PageButton>
-            {/if}
+            <PageButton tall go testId="usageWaitingKey" on:click={() => onOpenBrick(first.brickId, "mind")}>
+                {text.useOwnKey()}
+            </PageButton>
             <PageButton tall testId="usageWaitingSee" on:click={() => (showTask = !showTask)}>
                 {showTask ? text.hideTask() : text.seeTask()}
             </PageButton>
@@ -66,25 +69,30 @@
         {/if}
     </div>
     <PageNote>{text.ownKeyNote()}</PageNote>
-{:else if part === "share" && !goals.noLimit}
-    <div class="box" data-testid="usageGoalsBox">
-        <div class="bh">
-            <span class="bt">{text.title()}</span>
-            <span class="chip" class:full>
-                {full && goals.resumesAt
-                    ? text.stepsBack({ used, share: goals.share, when: fullAgainWhen(goals.resumesAt, $locale) })
-                    : text.steps({ used, share: goals.share })}
-            </span>
+{:else if part === "share"}
+    {#if !goals.noLimit}
+        <div class="box" data-testid="usageGoalsBox">
+            <div class="bh">
+                <span class="bt">{text.title()}</span>
+                <span class="chip" class:full>
+                    {full && goals.resumesAt
+                        ? text.stepsBack({ used, share: goals.share, when: fullAgainWhen(goals.resumesAt, $locale) })
+                        : text.steps({ used, share: goals.share })}
+                </span>
+            </div>
+            <div class="bar" class:full aria-hidden="true">
+                <span style="width:{goals.share > 0 ? Math.min(100, Math.round((used / goals.share) * 100)) : 0}%" />
+            </div>
+            <div class="bm">{text.note({ total: goals.total })}</div>
+            {#if goals.split.inFlight > 0}
+                <div class="bm">{text.held({ count: goals.split.inFlight })}</div>
+            {/if}
         </div>
-        <div class="bar" class:full aria-hidden="true">
-            <span style="width:{goals.share > 0 ? Math.min(100, Math.round((used / goals.share) * 100)) : 0}%" />
+        <div class="box more" data-testid="usageWantMore">
+            <span class="bt">{text.moreTitle()}</span>
+            <div class="bm">{text.moreBody()}</div>
         </div>
-        <div class="bm">{text.note({ total: goals.total })}</div>
-    </div>
-    <div class="box more" data-testid="usageWantMore">
-        <span class="bt">{text.moreTitle()}</span>
-        <div class="bm">{text.moreBody()}</div>
-    </div>
+    {/if}
     <button
         type="button"
         class="adv"
@@ -97,14 +105,18 @@
     </button>
     {#if advanced}
         <dl class="rows" data-testid="usageAdvancedRows">
-            <dt>{text.advRepliesPer({ hours: goals.replies.windowHours })}</dt>
-            <dd>
-                {goals.replies.exception
-                    ? text.advRepliesYours({ count: goals.replies.perWindow })
-                    : text.advRepliesUsual({ count: goals.replies.perWindow })}
-            </dd>
-            <dt>{text.advShare()}</dt>
-            <dd>{text.advShareValue({ percent: goals.percent, total: goals.total, share: goals.share })}</dd>
+            {#if !goals.noLimit}
+                <dt>{text.advRepliesPer({ hours: goals.replies.windowHours })}</dt>
+                <dd>
+                    {goals.replies.extra
+                        ? text.advRepliesNow({ count: goals.replies.perWindow })
+                        : goals.replies.exception
+                        ? text.advRepliesYours({ count: goals.replies.perWindow })
+                        : text.advRepliesUsual({ count: goals.replies.perWindow })}
+                </dd>
+                <dt>{text.advShare()}</dt>
+                <dd>{text.advShareValue({ percent: goals.percent, total: goals.total, share: goals.share })}</dd>
+            {/if}
             <dt>{text.advRuns()}</dt>
             <dd>{text.advRunsValue({ used: goals.runsToday.used, max: goals.runsToday.max })}</dd>
             {#each goals.ownKeyBricks as brick (brick.id)}
@@ -112,7 +124,9 @@
                 <dd>{text.advOwnKey()}</dd>
             {/each}
         </dl>
-        <PageNote>{text.advBasis()}</PageNote>
+        {#if !goals.noLimit}
+            <PageNote>{text.advBasis()}</PageNote>
+        {/if}
     {/if}
 {:else if part === "runs" && goals.windowStartedAt && goals.runs.length > 0}
     <div class="sec" data-testid="usageSecRuns">{text.runsTitle()}</div>
@@ -129,15 +143,17 @@
             </div>
         </div>
     {/each}
-    <PageNote>
-        {text.runsTotal({
-            when: fullAgainWhen(goals.windowStartedAt, $locale),
-            tasks: goals.split.tasks,
-            chat: goals.split.chat,
-            used: goals.split.tasks + goals.split.chat,
-            total: goals.replies.perWindow,
-        })}
-    </PageNote>
+    {#if !goals.noLimit}
+        <PageNote>
+            {text.runsTotal({
+                when: fullAgainWhen(goals.windowStartedAt, $locale),
+                tasks: goals.split.tasks,
+                chat: goals.split.chat,
+                used: goals.split.tasks + goals.split.chat,
+                total: goals.replies.perWindow,
+            })}
+        </PageNote>
+    {/if}
 {/if}
 
 <style>

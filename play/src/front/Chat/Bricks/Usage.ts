@@ -182,7 +182,7 @@ export interface GoalUsage {
     split: { chat: number; tasks: number; inFlight: number };
     resumesAt: string | null;
     windowStartedAt: string | null;
-    replies: { perWindow: number; exception: boolean; windowHours: number };
+    replies: { perWindow: number; exception: boolean; extra: boolean; windowHours: number };
     runsToday: { used: number; max: number };
     waiting: {
         itemId: string;
@@ -505,7 +505,8 @@ function parseGoals(value: unknown): GoalUsage | null {
         const id = short(item.id);
         const brickName = short(item.brickName);
         const at = when(item.at);
-        if (!id || !brickName || !at) continue;
+        const steps = count(item.steps);
+        if (!id || !brickName || !at || steps === undefined) continue;
         runs.push({
             id,
             brickName,
@@ -513,11 +514,24 @@ function parseGoals(value: unknown): GoalUsage | null {
             at,
             manual: item.manual === true,
             running: item.running === true,
-            steps: whole(item.steps),
+            steps,
         });
     }
+    // A figure the page draws that is not there: it says it could not load, never a made-up 0
+    const complete = [
+        value.total,
+        value.percent,
+        value.share,
+        split.chat,
+        split.tasks,
+        split.inFlight,
+        replies.perWindow,
+        replies.windowHours,
+        today.used,
+        today.max,
+    ].every((figure) => count(figure) !== undefined);
     return {
-        unavailable: value.unavailable === true,
+        unavailable: value.unavailable === true || !complete,
         noLimit: value.state === "no_limit",
         total: whole(value.total),
         percent: whole(value.percent),
@@ -528,6 +542,7 @@ function parseGoals(value: unknown): GoalUsage | null {
         replies: {
             perWindow: whole(replies.perWindow),
             exception: replies.exception === true,
+            extra: replies.extra === true,
             windowHours: whole(replies.windowHours),
         },
         runsToday: { used: whole(today.used), max: whole(today.max) },

@@ -89,6 +89,11 @@ describe("a person's usage as Orbit sends it (#1999)", () => {
         expect(usage?.goals?.waiting.map((item) => item.itemId)).toEqual(["i1"]);
     });
 
+    it("says goals couldn't be read when a figure is missing, never a 0 in its place", () => {
+        const usage = parseUsage(answer({ goals: { state: "ok", total: 60, share: 18, split: { chat: 1 } } }));
+        expect(usage?.goals?.unavailable).toBe(true);
+    });
+
     it("says goals couldn't be read when Orbit says so", () => {
         expect(parseUsage(answer({ goals: { unavailable: true } }))?.goals?.unavailable).toBe(true);
     });
