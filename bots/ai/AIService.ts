@@ -181,6 +181,7 @@ import { CANCEL_JOB_TOOL, COMPUTER_JOBS_TOOL, JOB_FIRST_TOOL, PAUSE_JOB_TOOL, RE
 import { acceptedOfferArgs, askBeforeNewJob, blockedComputerCall, computerRequest, NEW_JOB_ASK_NOTE, NEW_JOB_CARD_NOTE, newJobAskSaid, settleCarryOn, READ_ONLY_NOTE, unavailableForRequest, type ComputerRequest } from './ComputerRequest';
 import { asksToTryAgain, offersTryAgain, tryAgainNote, type RetryJob } from './ComputerTryAgain';
 import { SPOKEN_NOT_RUN_NOTE, waitsForTyping } from './SpokenTurn';
+import { canBeUndone } from '../mcp/Undoable';
 import { NO_COMPUTER_NOTE, computerJobsNote, type ComputerJobsNow } from './ComputerJobsNow';
 import { COMPUTER_TOOL, ConfirmationQueue, computerToolDefinitions, computerToolsNote, forgetSettledStarts, isComputerTool, reviewAppSteps, runComputerTool, withReviewNote, type AppStepReview } from './ComputerTools';
 import { pretendRunnerOn, runPretendJob } from './ComputerPretendRunner';
@@ -6703,7 +6704,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                                 break;
                             }
                             // Someone else is shown no card, so a job of the owner's that does something is not run on what they said out loud
-                            if (verdict.kind === 'ask' && forOthers && saidOutLoud && verdict.heading !== 'looksUp') {
+                            if (forOthers && saidOutLoud && verdict.heading !== 'looksUp' && (verdict.kind === 'ask' || verdict.undoable)) {
                                 result = { success: false, outcome: 'not_sent', note: SPOKEN_NOT_RUN_NOTE };
                                 break;
                             }
@@ -7091,8 +7092,9 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         const actionEntry = (part: AppPart) => appActionEntry(part.entry, part.slug, part.title);
         // Several ask first: one that an "allow more" in this chat covers runs now, as it would alone
         let waiting = asking;
-        // (never for words said out loud: every card then waits for its own tap)
-        if (asking.length > 1 && this.approvals && playerId !== undefined && !this.saidOutLoud(botId, playerId, botClient)) {
+        // (for words said out loud, only for what can be undone: the rest each wait for their own yes or tap)
+        const aloud = this.saidOutLoud(botId, playerId, botClient);
+        if (asking.length > 1 && this.approvals && playerId !== undefined) {
             const chat = this.chatCallFor(botId, playerId, botClient, spaceName);
             if (chat?.person.signedIn && chat.person.identifier) {
                 const nearby = chat.chat.kind === 'nearby';
@@ -7100,7 +7102,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                 // An App judged as one batch is checked on its card, as one call
                 const covered = await Promise.all(
                     asking.map((part) =>
-                        part.whole
+                        part.whole || (aloud && !canBeUndone(part.decision))
                             ? false
                             : this.approvals!.remembered({ botId, roomId: chat.chat.ref, person, toolName: part.slug, entry: actionEntry(part), args: part.args, decision: part.decision as Extract<GateDecision, { kind: 'ask' }> })
                     )
@@ -7123,7 +7125,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                           input.toolName,
                           first.entry,
                           batchFor(group),
-                          { ...(first.decision as Extract<GateDecision, { kind: 'ask' }>), heading: strictestOf(group.map((part) => part.heading)) },
+                          { ...(first.decision as Extract<GateDecision, { kind: 'ask' }>), heading: strictestOf(group.map((part) => part.heading)), undoable: group.every((part) => canBeUndone(part.decision)) },
                           playerId,
                           botClient,
                           spaceName
@@ -7321,8 +7323,8 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
             // A card is only ever asked for a call made for the Brick's own people (never forOthers): a GitHub card from the approved call
             // goes to them as it would from a direct call
             ownersCard: true,
-            // Said out loud: always a card to tap, also where an "allow more" would have covered it
-            ...(this.saidOutLoud(botId, playerId, botClient) ? { cardOnly: true, spoken: true } : { spoken: false }),
+            // Said out loud and it can't be undone: always asked, also where an "allow more" would have covered it
+            ...(this.saidOutLoud(botId, playerId, botClient) ? { spoken: true, ...(canBeUndone(decision) ? {} : { cardOnly: true }) } : { spoken: false }),
             // Asked by holding the button: how the card ends is for that person alone
             ...(playerId !== undefined && botClient?.answersHeld?.(playerId) ? { alone: true } : {}),
         });

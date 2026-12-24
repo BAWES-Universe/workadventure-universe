@@ -28,6 +28,7 @@ import type { AdminApiService, BotAccessPerson } from '../server/AdminApiService
 import type { BotAccessGate } from '../server/BotAccessGate';
 import { batchParts, isBatchTool, judgeAction, linkToolHeading, offLine, strictestOf, type BatchPart } from './AppActions';
 import { type ToolHeading } from './ToolCatalog';
+import { canBeUndone, hasWayBack } from './Undoable';
 import { ToolPolicySource, type ServerPolicy } from './ToolPolicy';
 import { WORKFLOW_TOOLS, type WorkflowCheck } from './GitHubWorkflowCheck';
 
@@ -35,7 +36,7 @@ export type GateRefusal = 'cannot_check' | 'not_confirmed' | 'changed' | 'off' |
 
 export type GateDecision =
     /** Go ahead. A confirmed tool also says what it is (its heading, the settings it was judged under), for a check on how many it makes. */
-    | { kind: 'run'; heading?: ToolHeading; policyRevision?: number; fingerprint?: string }
+    | { kind: 'run'; heading?: ToolHeading; policyRevision?: number; fingerprint?: string; undoable?: boolean }
     | {
           kind: 'ask';
           heading: ToolHeading;
@@ -50,6 +51,8 @@ export type GateDecision =
           coversWorkflows?: boolean;
           /** Orbit could not finish checking the call for a workflow: the card says so (the call checks again, and asks again if it changes one). */
           workflowUnchecked?: boolean;
+          /** The call has a real way back (Undoable.ts). */
+          undoable?: boolean;
       }
     | { kind: 'refuse'; why: GateRefusal; line: string };
 
@@ -66,8 +69,8 @@ export interface GateCall {
     /** A voice bot speaking: servers that were never checked are not used. */
     voice: boolean;
     /**
-     * The turn's words were said out loud (game #2004): speech is misheard and overheard, so a call that makes, changes, deletes
-     * or sends never runs by itself. It asks on its card, whatever the setting, and a server never checked is not used.
+     * The turn's words were said out loud (game #2004): speech is misheard and overheard, so a call that can't be undone (Undoable.ts)
+     * never runs by itself. It asks first, whatever the setting, and a server never checked is not used.
      */
     spoken?: boolean;
     /**
@@ -119,12 +122,12 @@ const refusal = (why: GateRefusal, line: string): GateDecision => ({ kind: 'refu
 const uncheckedLine = (call: GateCall) => `${nameOf(call)} can't be used by voice until this Brick's tools have been reviewed.`;
 
 /**
- * A call asked for by words said out loud that would run by itself: it asks on a card instead. Looking something up runs as it
- * is, and so does the App link's own connections check (connecting is a tap on the link it gives), but not one that replaces a
+ * A call asked for by words said out loud that would run by itself: it asks on a card instead, unless it can be undone
+ * (Undoable.ts). Looking something up runs as it is, and so does the App link's own connections check (connecting is a tap on the link it gives), but not one that replaces a
  * working link.
  */
 function heldForATap(call: GateCall, decision: GateDecision): GateDecision {
-    if (decision.kind !== 'run' || !decision.heading || decision.heading === 'looksUp') return decision;
+    if (decision.kind !== 'run' || !decision.heading || canBeUndone(decision)) return decision;
     if (call.toolName.trim().toUpperCase() === 'COMPOSIO_MANAGE_CONNECTIONS' && !replacesConnection(call)) return decision;
     // With nothing to hold a card to, it is not run at all
     if (decision.policyRevision === undefined || !decision.fingerprint) return refusal('voice_unchecked', uncheckedLine(call));
@@ -275,13 +278,16 @@ export class ToolGate {
             const refused = judged.find((part) => part.decision.kind === 'refuse');
             if (refused) return refused.decision;
             const heading = strictestOf(judged.map((part) => part.heading));
+            // The whole request can be undone only when each of its actions can
+            const undo = judged.every((part) => part.decision.kind !== 'refuse' && canBeUndone(part.decision)) && heading !== 'looksUp' ? { undoable: true } : {};
             // A card shows every action of the call, so it is under the strictest heading of them all
             if (judged.some((part) => part.decision.kind === 'ask')) {
-                return { kind: 'ask', heading, notReviewed: false, policyRevision: policy.policyRevision, fingerprint: call.fingerprint ?? '' };
+                return { kind: 'ask', heading, notReviewed: false, policyRevision: policy.policyRevision, fingerprint: call.fingerprint ?? '', ...undo };
             }
-            return { kind: 'run', heading, policyRevision: policy.policyRevision, ...(call.fingerprint ? { fingerprint: call.fingerprint } : {}) };
+            return { kind: 'run', heading, policyRevision: policy.policyRevision, ...(call.fingerprint ? { fingerprint: call.fingerprint } : {}), ...undo };
         }
-        const decision = (await this.judgePart(call, policy, { slug: call.toolName, args: {}, index: 0, raw: {} })).decision;
+        // The call's own inputs: they say whether it can be undone (judging by heading reads none of them)
+        const decision = (await this.judgePart(call, policy, { slug: call.toolName, args: call.args as Record<string, unknown>, index: 0, raw: {} })).decision;
         return this.withWorkflows(call, policy, decision);
     }
 
@@ -320,8 +326,9 @@ export class ToolGate {
         const refused = await this.missingPermission(call, verdict.heading);
         if (refused) return judged(refused);
         const fingerprint = call.fingerprint ?? '';
-        if (verdict.setting === 'asksFirst') return judged({ kind: 'ask', heading: verdict.heading, notReviewed: false, policyRevision: policy.policyRevision, fingerprint });
-        return judged({ kind: 'run', heading: verdict.heading, policyRevision: policy.policyRevision, ...(fingerprint ? { fingerprint } : {}) });
+        const undo = verdict.heading !== 'deletesOrSends' && hasWayBack(part.slug, part.args) ? { undoable: true } : {};
+        if (verdict.setting === 'asksFirst') return judged({ kind: 'ask', heading: verdict.heading, notReviewed: false, policyRevision: policy.policyRevision, fingerprint, ...undo });
+        return judged({ kind: 'run', heading: verdict.heading, policyRevision: policy.policyRevision, ...(fingerprint ? { fingerprint } : {}), ...undo });
     }
 
     /** A ready-made App grant's policy as the gate reads it, or null for any other server (or when it can't be read). Never throws. */
