@@ -1087,7 +1087,15 @@ export class MatrixChatRoom
         const holding = cardMessageId
             ? this.matrixRoom.getUnfilteredTimelineSet().getTimelineForEvent(cardMessageId)
             : undefined;
-        const events = (holding ?? this.matrixRoom.getLiveTimeline()).getEvents();
+        let events = (holding ?? this.matrixRoom.getLiveTimeline()).getEvents();
+        // The file can sit in an earlier stretch that is linked to the card's: scrolling up loads into that one
+        for (
+            let before = holding?.getNeighbouringTimeline(Direction.Backward);
+            before;
+            before = before.getNeighbouringTimeline(Direction.Backward)
+        ) {
+            events = [...before.getEvents(), ...events];
+        }
         const card = cardMessageId ? events.find((event) => event.getId() === cardMessageId) : undefined;
         if (cardMessageId && !card) return undefined;
         const found = [...events].reverse().find((event) => {

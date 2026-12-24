@@ -57,18 +57,26 @@ const file = (id: string, ts: number, url: string) => ({
 });
 const card = { ...file("$card", 20, ""), getOriginalContent: () => ({ body: "card" }) };
 
+const stretch = (
+    events: unknown[],
+    before: unknown[][] = []
+): { getEvents: () => unknown[]; getNeighbouringTimeline: () => unknown } => ({
+    getEvents: () => events,
+    getNeighbouringTimeline: () => (before.length ? stretch(before[0], before.slice(1)) : null),
+});
+
 /** Only what `reviewedFile` reads of a room: the live stretch of the chat, and the stretch that holds a message. */
-function room(live: unknown[], older: unknown[] = []) {
+function room(live: unknown[], older: unknown[] = [], before: unknown[][] = []) {
     return {
         matrixRoom: {
             client: { getUserId: () => "@me:matrix.test" },
             getMember: () => undefined,
-            getLiveTimeline: () => ({ getEvents: () => live }),
+            getLiveTimeline: () => stretch(live),
             getUnfilteredTimelineSet: () => ({
                 getTimelineForEvent: (id: string) =>
                     [live, older]
                         .filter((events) => events.some((event) => (event as typeof card).getId() === id))
-                        .map((events) => ({ getEvents: () => events }))[0] ?? null,
+                        .map((events) => stretch(events, events === older ? before : []))[0] ?? null,
             }),
         },
     };
@@ -84,6 +92,12 @@ describe("the file a review card's links read", () => {
 
     it("is found beside the card after a gap, not among the newer messages", async () => {
         expect(await reviewed(room([file("$2", 30, "later")], [file("$1", 10, "first"), card]))).toBe("blob:first");
+    });
+
+    it("is found in an earlier stretch linked to the card's", async () => {
+        const linked = room([], [card], [[file("$2", 15, "nearer")], [file("$1", 10, "first")]]);
+        expect(await reviewed(linked)).toBe("blob:nearer");
+        expect(await reviewed(room([], [card], [[], [file("$1", 10, "first")]]))).toBe("blob:first");
     });
 
     it("is not guessed when the card is not loaded", async () => {
