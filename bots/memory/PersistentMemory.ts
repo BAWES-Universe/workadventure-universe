@@ -91,6 +91,8 @@ export class PersistentMemory extends ConversationMemory {
      * archive, a copy older than the forget) is taken out again by it, and Orbit is told again. Only keys, never words.
      */
     private forgottenLedger: Map<string, ForgottenItem> = new Map();
+    /** The saved id of each waiting or recorded Forget's person (personIdOfEntry). */
+    private readonly entryPeople = new WeakMap<{ userUuid: string }, string>();
     private static readonly UNREPORTED_RETRY_MS = 30 * 1000;
     /** Orbit answering the request itself with a 4xx (not 408/429) for this long means it will not take it: a safety guard so it is not tried for ever. */
     private static readonly CLIENT_ERROR_GIVE_UP_MS = 7 * 24 * 60 * 60 * 1000;
@@ -280,6 +282,16 @@ export class PersistentMemory extends ConversationMemory {
         }
     }
 
+    /** Whose a waiting or recorded Forget is, worked out once for each: a load looks at all of them for every memory it takes in. */
+    private personIdOfEntry(entry: { userUuid: string }): string {
+        let person = this.entryPeople.get(entry);
+        if (person === undefined) {
+            person = playerIdOf(entry.userUuid);
+            this.entryPeople.set(entry, person);
+        }
+        return person;
+    }
+
     /**
      * Takes out of a memory just loaded from Orbit everything this person forgot: what Orbit has not taken yet, and what it
      * took before (a restored archive or an older copy can bring it back). A thing that came back after Orbit had taken the
@@ -295,10 +307,11 @@ export class PersistentMemory extends ConversationMemory {
             // 0 is "whenever it was said": nothing later can put that back
             at.set(itemKey, since <= 0 || seen === 0 ? 0 : Math.max(since, seen ?? 0));
         };
-        for (const entry of this.unreportedItemForgets.values()) if (entry.botId === botId && samePerson(entry.userUuid, userUuid)) note(entry.itemKey, entry.since);
+        const person = playerIdOf(userUuid);
+        for (const entry of this.unreportedItemForgets.values()) if (entry.botId === botId && this.personIdOfEntry(entry) === person) note(entry.itemKey, entry.since);
         const returned: ForgottenItem[] = [];
         for (const entry of this.forgottenLedger.values()) {
-            if (entry.botId !== botId || !samePerson(entry.userUuid, userUuid)) continue;
+            if (entry.botId !== botId || this.personIdOfEntry(entry) !== person) continue;
             note(entry.itemKey, entry.since);
             returned.push(entry);
         }
@@ -1238,7 +1251,7 @@ export class PersistentMemory extends ConversationMemory {
             await this.reportUnreportedForgets(botId);
             // A Forget of the whole person that came while Orbit was being told is not written over by what this save holds
             if (!stands()) return;
-            await this.memoryStorage.saveMemory(botId, memory, 'periodic', stands);
+            if (!(await this.memoryStorage.saveMemory(botId, memory, 'periodic', stands))) return;
             
             if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
                 console.log(`[PersistentMemory] Saved conversation history for bot ${botId}, player ${playerId}`);
@@ -1274,7 +1287,7 @@ export class PersistentMemory extends ConversationMemory {
             const stands = this.standsFrom(botId, uuidInfo.userUuid);
             await this.reportUnreportedForgets(botId);
             if (!stands()) return;
-            await this.memoryStorage.saveMemory(botId, memory, 'immediate', stands);
+            if (!(await this.memoryStorage.saveMemory(botId, memory, 'immediate', stands))) return;
             
             if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
                 console.log(`[PersistentMemory] Immediately saved emotions for bot ${botId}, player ${memory.playerId}`);

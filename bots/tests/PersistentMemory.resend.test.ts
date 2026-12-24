@@ -45,12 +45,16 @@ describe('PersistentMemory: a save tried again after a Forget', () => {
         return memory;
     }
 
+    const saidSaved = () => vi.mocked(console.log).mock.calls.filter(([line]) => /\[PersistentMemory\] .*saved/i.test(String(line))).length;
+
     for (const immediate of [false, true]) {
         const kind = immediate ? 'immediate' : 'periodic';
         it(`sends a failed ${kind} save again while nobody was forgotten`, async () => {
+            vi.stubEnv('ENABLE_BOT_DEBUG', 'true');
             await failedSave(immediate);
             await vi.advanceTimersByTimeAsync(5000);
             expect(saves).toBe(2);
+            expect(saidSaved()).toBe(1);
         });
 
         for (const [who, notice] of [
@@ -58,10 +62,13 @@ describe('PersistentMemory: a save tried again after a Forget', () => {
             ['everyone', { everyone: true, userUuids: [], rows: [{ id: 'f1', userUuid: null }] }],
         ] as const) {
             it(`does not send a failed ${kind} save again after a Forget of ${who}`, async () => {
+                vi.stubEnv('ENABLE_BOT_DEBUG', 'true');
                 const memory = await failedSave(immediate);
                 memory.forget(BOT, { ...notice, userUuids: [...notice.userUuids], rows: [...notice.rows] });
                 await vi.advanceTimersByTimeAsync(5000);
                 expect(saves).toBe(1);
+                // Nothing was saved, so the log does not say it was
+                expect(saidSaved()).toBe(0);
             });
         }
 
