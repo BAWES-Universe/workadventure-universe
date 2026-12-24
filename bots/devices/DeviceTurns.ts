@@ -19,18 +19,10 @@ import type { Asker } from '../mcp/ToolApprovals';
 import { detectLanguage } from '../matrix/BotStatusNotes';
 import { holdsAKey, keyInChatReply } from '../matrix/KeyInChat';
 import { spokenFrom } from './spokenText';
-import type { DefaultVoice, SpeakInput } from './SpokenVoice';
+import type { SpeakInput } from './SpokenVoice';
+import type { RedeemedTurn } from './types';
 
-/** What Orbit says of a ticket (POST /api/devices/turns/redeem). */
-export interface RedeemedTurn {
-    person: { uuid: string; name: string; matrixUserId: string | null };
-    botId: string;
-    deviceId: string;
-    turnId: string;
-    contentHash: string;
-    seconds: number;
-    defaultVoice: DefaultVoice | null;
-}
+export type { RedeemedTurn };
 
 /** The bot's side of the person's own chat (MatrixDmBridge). */
 export interface SpokenChat {

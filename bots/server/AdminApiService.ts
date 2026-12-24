@@ -4,7 +4,7 @@
  * This service tracks bot configuration and usage across rooms, worlds, and universes.
  */
 
-import type { RedeemedTurn } from '../devices/DeviceTurns';
+import type { RedeemedTurn } from '../devices/types';
 import { randomUUID } from 'crypto';
 import axios, { type AxiosResponse } from 'axios';
 import { reviewAnswerOf, type ReviewAnswer } from '../ai/FileReviewTypes';

@@ -12,19 +12,13 @@ import type { VoiceLimits, VoiceOrbit, VoiceSettings } from '../voice/VoiceSetti
 import { runCommand } from '../voice/NoteLength';
 import { detectLanguage } from '../matrix/BotStatusNotes';
 import { cutAtWord } from './spokenText';
+import type { DefaultVoice } from './types';
 
 /** The longest line the voice worker's one-shot path takes, in characters (voice-worker src/preview.ts). */
 const WORKER_MAX_CHARACTERS = 1000;
 /** When Orbit can't say how long a spoken reply may be, this long: the worker's own default for one line. */
 const UNKNOWN_REPLY_SECONDS = 20;
 const ORBIT_TIMEOUT_MS = 5000;
-
-export interface DefaultVoice {
-    providerId: string;
-    adapter: string;
-    model: string;
-    voiceId: string;
-}
 
 export interface SpeakInput {
     botId: string;
@@ -95,7 +89,8 @@ export class SpokenVoice {
         const fallback = input.defaultVoice;
         if (!fallback || (active.reason !== 'off' && active.reason !== 'no-profile')) return null;
         const credentials = await this.ports.orbit.getVoiceCredentials(fallback.providerId, input.botId, ORBIT_TIMEOUT_MS);
-        if (!credentials?.apiKeyEncrypted) return null;
+        const key = credentials?.apiKeyEncrypted ? decryptApiKey(credentials.apiKeyEncrypted) : null;
+        if (!credentials || !key) return null;
         return {
             settings,
             chosen: {
@@ -103,7 +98,7 @@ export class SpokenVoice {
                     adapter: fallback.adapter,
                     model: fallback.model,
                     voiceId: fallback.voiceId,
-                    key: decryptApiKey(credentials.apiKeyEncrypted),
+                    key,
                     ...(credentials.endpoint ? { endpoint: credentials.endpoint } : {}),
                     ...(credentials.region ? { region: credentials.region } : {}),
                 },
