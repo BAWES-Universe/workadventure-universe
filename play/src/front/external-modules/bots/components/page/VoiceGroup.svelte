@@ -557,6 +557,7 @@
         const saved = await run(async () => {
             const spoken = { voiceId: choice.voiceId, voiceName: choice.name };
             const before = liveRevision(data)?.profile;
+            let turnOn = data.revision;
             if (!sameAsBefore(data, option, choice)) {
                 const recognition = providerOf(data, "recognition", option.recognition);
                 const speech = providerOf(data, "speech", option.speech);
@@ -572,9 +573,10 @@
                     expression: before?.expression ?? "natural",
                     language: before?.language ?? { mode: "follow" },
                 };
-                await botApiService.saveBotVoice(botId, settleTalk(data, fresh), data.revision);
+                const made = await botApiService.saveBotVoice(botId, settleTalk(data, fresh), data.revision);
+                turnOn = made.published ?? made.revision;
             }
-            return botApiService.setBotVoiceEnabled(botId, true);
+            return botApiService.setBotVoiceEnabled(botId, true, turnOn);
         });
         if (saved) {
             payerOpen = false;
@@ -590,7 +592,8 @@
     async function resumeBefore() {
         if (!voice || !remembered) return;
         const botId = bot.id;
-        const saved = await run(() => botApiService.setBotVoiceEnabled(botId, true));
+        const shown = voice.revision;
+        const saved = await run(() => botApiService.setBotVoiceEnabled(botId, true, shown));
         if (saved) {
             choosing = false;
             stopSample();

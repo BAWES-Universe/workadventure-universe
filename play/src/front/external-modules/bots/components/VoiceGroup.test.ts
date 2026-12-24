@@ -261,7 +261,8 @@ describe("the bot page's Voice group (#1668)", () => {
 
     it("turns on with one tap on Use, with the picked voice and Universe AI's current models", async () => {
         mocks.api.getBotVoice.mockResolvedValue(answer());
-        mocks.api.saveBotVoice.mockResolvedValue(answer());
+        // Another page published 3 right after this one's 2: the page turns on the one it made
+        mocks.api.saveBotVoice.mockResolvedValue(turnedOn(uaiProfile, { revision: 3, published: 2 }));
         mocks.api.setBotVoiceEnabled.mockResolvedValue(turnedOn());
         await mount();
         await startChoosing();
@@ -277,7 +278,7 @@ describe("the bot page's Voice group (#1668)", () => {
             },
             expect.toBeOneOf([null, 1, 2])
         );
-        expect(mocks.api.setBotVoiceEnabled).toHaveBeenCalledWith("b1", true);
+        expect(mocks.api.setBotVoiceEnabled).toHaveBeenCalledWith("b1", true, 2);
         // No note repeating what the header and the voice card already say
         expect(text()).not.toContain("talks in bubbles now");
         expect(byTestId("bot-voice-first-on")).toHaveLength(0);
@@ -333,7 +334,7 @@ describe("the bot page's Voice group (#1668)", () => {
         await click("bot-voice-option", 3);
         await click("bot-voice-use");
         expect(mocks.api.saveBotVoice.mock.calls[0][1].speech).toMatchObject({ voiceId: "v-omar", voiceName: "Omar" });
-        expect(mocks.api.setBotVoiceEnabled).toHaveBeenCalledWith("b1", true);
+        expect(mocks.api.setBotVoiceEnabled).toHaveBeenCalledWith("b1", true, null);
         expect(byTestId("bot-voice-picker-title")).toHaveLength(0);
     });
 
@@ -386,7 +387,7 @@ describe("the bot page's Voice group (#1668)", () => {
         await mount();
         await click("bot-voice-switch");
         expect(mocks.api.saveBotVoice).not.toHaveBeenCalled();
-        expect(mocks.api.setBotVoiceEnabled).toHaveBeenCalledWith("b1", true);
+        expect(mocks.api.setBotVoiceEnabled).toHaveBeenCalledWith("b1", true, 2);
         expect((byTestId("bot-voice-switch")[0] as HTMLInputElement).checked).toBe(true);
         expect(byTestId("bot-voice-option")).toHaveLength(0);
         expect(byTestId("bot-voice-card")).toHaveLength(1);
@@ -1388,7 +1389,7 @@ describe("the bot page's Voice group (#1668)", () => {
                 },
                 expect.toBeOneOf([null, 1, 2])
             );
-            expect(mocks.api.setBotVoiceEnabled).toHaveBeenCalledWith("b1", true);
+            expect(mocks.api.setBotVoiceEnabled).toHaveBeenCalledWith("b1", true, null);
             expect(byTestId("bot-voice-card")[0].textContent).toContain("bm_george");
         });
 

@@ -158,6 +158,10 @@ function randomPageLoadId(): string {
     return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
 }
 
+/** An Orbit from before a field was added refuses the request with its own line for a bad body (400). */
+const fromOlderOrbit = (error: unknown, line: string): boolean =>
+    (error as { status?: number }).status === 400 && (error as Error).message.includes(line);
+
 export class BotApiService {
     private accessToken: string | null = null;
     /** The game's token this service signs in with; renewed in place when its OIDC access token runs out. */
@@ -859,12 +863,19 @@ export class BotApiService {
      * reads Orbit when a player enters a room, so without this the bot keeps its old tag (no Voice button, no speech) until
      * someone walks back in.
      */
-    async setBotVoiceEnabled(botId: string, enabled: boolean): Promise<BotVoice> {
+    async setBotVoiceEnabled(botId: string, enabled: boolean, revision?: number | null): Promise<BotVoice> {
         const answer = await this.withPermissionsTimeout(async (signal) => {
-            const response = await this.fetch(`/api/bots/${encodeURIComponent(botId)}/voice`, {
-                method: "PUT",
-                body: JSON.stringify({ enabled }),
-                signal,
+            const put = (body: object) =>
+                this.fetch(`/api/bots/${encodeURIComponent(botId)}/voice`, {
+                    method: "PUT",
+                    body: JSON.stringify(body),
+                    signal,
+                });
+            // On names the version the page means, so another page's voice is never the one turned on
+            const named = enabled && typeof revision === "number";
+            const response = await put(named ? { enabled, revision } : { enabled }).catch((error: unknown) => {
+                if (!named || !fromOlderOrbit(error, "enabled must be true or false")) throw error;
+                return put({ enabled });
             });
             return this.voiceAnswer(await response.json());
         });
@@ -877,7 +888,8 @@ export class BotApiService {
     /**
      * Saves a finished voice profile as the next version the bot speaks with: the draft is replaced, then published
      * (the page has no draft of its own, every change is a version). `basedOn` is the version the page was showing: Orbit
-     * refuses (409) when the voice changed since, so a page left open never brings an older voice back. Answers with how it stands.
+     * refuses (409) when the voice changed since, so a page left open never brings an older voice back. The profile goes with
+     * the publish too: the draft is shared, and another page may write over it in between. Answers with how it stands.
      */
     async saveBotVoice(botId: string, profile: FullVoiceProfile, basedOn?: number | null): Promise<BotVoice> {
         return this.withPermissionsTimeout(async (signal) => {
@@ -885,11 +897,13 @@ export class BotApiService {
             await this.fetch(`${base}/draft`, { method: "PUT", body: JSON.stringify(profile), signal });
             const publish = (body: object) =>
                 this.fetch(`${base}/publish`, { method: "POST", body: JSON.stringify(body), signal });
-            const response = await publish(basedOn === undefined ? {} : { basedOn }).catch((error: unknown) => {
-                // An Orbit from before `basedOn` refuses the field itself (400): save as that one does
-                if (basedOn === undefined || (error as { status?: number }).status !== 400) throw error;
-                return publish({});
-            });
+            const response = await publish({ ...(basedOn === undefined ? {} : { basedOn }), profile }).catch(
+                (error: unknown) => {
+                    // An Orbit from before these fields refuses the fields themselves: save as that one does
+                    if (!fromOlderOrbit(error, "note must be text")) throw error;
+                    return publish({});
+                }
+            );
             return this.voiceAnswer(await response.json());
         });
     }
