@@ -5,7 +5,8 @@
  *  - the owner set it to Right away themselves, on an action that makes new things or changes things (`ownerChoseRightAway`);
  *  - the owner chose nothing, and it is one of the actions of ready-made Apps listed here, which have a real way back and reach
  *    nobody else.
- * Never, whatever the setting: what nobody reviewed, what deletes or sends, what spends money, and a request that holds any such part.
+ * Never, whatever the setting: what nobody reviewed, what deletes, sends, posts or spends money (SaidBack.ts, read from the call's
+ * name and inputs as well as its heading), and a request that holds any such part.
  */
 import { slugKey } from './AppActions';
 import type { ToolHeading } from './ToolCatalog';
@@ -34,28 +35,6 @@ export function hasWayBack(slug: string, args: unknown): boolean {
     const given = args as Record<string, unknown>;
     if (key === 'GOOGLECALENDAR_CREATE_EVENT' && !saysNothing(given.calendar_id) && given.calendar_id !== 'primary') return false;
     return Object.entries(given).every(([name, value]) => saysNothing(value) || allowed.includes(name));
-}
-
-/**
- * Words of a tool's name that say it buys or moves money (Orbit's money words, and a few more: a false match only means a
- * question). Orbit sorts PAY, BUY and PURCHASE under "Deletes or sends out"; the others can sit under a heading set to Right away.
- */
-const SPENDS = new Set(
-    (
-        'PAY PAYS PAYMENT PAYMENTS PAYOUT PAYOUTS PURCHASE PURCHASES BUY BUYS CHARGE CHARGES CHECKOUT CHECKOUTS ORDER ORDERS ' +
-        'INVOICE INVOICES REFUND REFUNDS TRANSFER TRANSFERS TRANSACT TRANSACTS TRANSACTION TRANSACTIONS TRADE TRADES SWAP SWAPS ' +
-        'WITHDRAW WITHDRAWS WITHDRAWAL WITHDRAWALS CAMPAIGN CAMPAIGNS SUBSCRIBE SUBSCRIPTION SUBSCRIPTIONS BOOK BOOKING BOOKINGS ' +
-        'DONATE DONATION TOPUP BID'
-    ).split(' ')
-);
-
-/** Whether a tool's name (GMAIL_SEND_EMAIL, place_order, createOrder) says it spends money. */
-export function spendsMoney(name: string): boolean {
-    return name
-        .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
-        .toUpperCase()
-        .split(/[^A-Z0-9]+/)
-        .some((word) => SPENDS.has(word));
 }
 
 /**

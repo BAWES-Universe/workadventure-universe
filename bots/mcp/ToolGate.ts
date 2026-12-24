@@ -28,7 +28,8 @@ import type { AdminApiService, BotAccessPerson } from '../server/AdminApiService
 import type { BotAccessGate } from '../server/BotAccessGate';
 import { batchParts, isBatchTool, judgeAction, linkToolHeading, offLine, strictestOf, type BatchPart } from './AppActions';
 import { type ToolHeading } from './ToolCatalog';
-import { hasWayBack, ownerChoseRightAway, runsFromSpeech, spendsMoney } from './Undoable';
+import { alwaysSaidBack } from './SaidBack';
+import { hasWayBack, ownerChoseRightAway, runsFromSpeech } from './Undoable';
 import { ToolPolicySource, type ServerPolicy } from './ToolPolicy';
 import { WORKFLOW_TOOLS, type WorkflowCheck } from './GitHubWorkflowCheck';
 
@@ -222,7 +223,7 @@ export class ToolGate {
         if (setting === 'asksFirst') {
             return { kind: 'ask', heading, notReviewed: false, policyRevision: policy.policyRevision, fingerprint: tool.fingerprint };
         }
-        const fromSpeech = !spendsMoney(call.toolName) && ownerChoseRightAway(tool.setting, policy.settings[heading], heading, call.toolName);
+        const fromSpeech = !alwaysSaidBack(call.toolName, call.args, call.toolTitle) && ownerChoseRightAway(tool.setting, policy.settings[heading], heading, call.toolName);
         return { kind: 'run', heading, policyRevision: policy.policyRevision, fingerprint: tool.fingerprint, ...(fromSpeech ? { fromSpeech } : {}) };
     }
 
@@ -329,7 +330,7 @@ export class ToolGate {
         const fingerprint = call.fingerprint ?? '';
         const aloud =
             verdict.heading !== 'deletesOrSends' &&
-            !spendsMoney(part.slug) &&
+            !alwaysSaidBack(part.slug, part.args, verdict.title) &&
             (ownerChoseRightAway(verdict.own, policy.settings[verdict.heading], verdict.heading, part.slug) || hasWayBack(part.slug, part.args))
                 ? { fromSpeech: true }
                 : {};

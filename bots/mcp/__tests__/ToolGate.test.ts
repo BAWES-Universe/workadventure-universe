@@ -488,7 +488,9 @@ describe('words said out loud (#2004)', () => {
 
     it('runs what changes things when the owner put that heading on Right away (it starts on Asks first)', async () => {
         const { gate } = gateFor(policy({ settings: open, tools: [['tool', { heading: 'changesThings' }]] }));
-        expect(await gate.decide(call({ spoken: true, args }))).toMatchObject({ kind: 'run', heading: 'changesThings', fromSpeech: true });
+        expect(await gate.decide(call({ spoken: true, args: { name: 'x' } }))).toMatchObject({ kind: 'run', heading: 'changesThings', fromSpeech: true });
+        // Not what names someone it goes to (SaidBack.ts)
+        expect(await gate.decide(call({ spoken: true, args }))).toMatchObject({ kind: 'ask', heading: 'changesThings' });
     });
 
     // “Makes new things” starts on Right away, so on its own it says nothing about the owner

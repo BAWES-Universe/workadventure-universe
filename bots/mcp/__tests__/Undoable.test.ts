@@ -10,7 +10,8 @@ vi.mock('@sentry/node', () => ({ captureException: vi.fn() }));
 import { ToolGate, type GateCall } from '../ToolGate';
 import type { PolicyTool, ServerPolicy, ToolSetting } from '../ToolPolicy';
 import type { ToolHeading } from '../ToolCatalog';
-import { hasWayBack, ownerChoseRightAway, runsFromSpeech, spendsMoney } from '../Undoable';
+import { alwaysSaidBack, spendsMoney } from '../SaidBack';
+import { hasWayBack, ownerChoseRightAway, runsFromSpeech } from '../Undoable';
 import { waitsForTyping } from '../../ai/SpokenTurn';
 
 const OPEN: Record<ToolHeading, ToolSetting> = { looksUp: 'rightAway', makesNew: 'rightAway', changesThings: 'rightAway', deletesOrSends: 'rightAway' };
@@ -228,5 +229,138 @@ describe('the Brick’s own tools, asked for aloud', () => {
         }
         expect(waitsForTyping('change_task', { action: 'cancel' })).toBe(true);
         expect(waitsForTyping('change_task', { action: 'pause' })).toBe(false);
+    });
+});
+
+/**
+ * Sending, posting and spending are said back and need a yes also where the provider files them under "makes new things" or
+ * "changes things" and the owner set Right away. Each case is [name, inputs].
+ */
+type Case = [string, Record<string, unknown>];
+
+const GUESTS: Case[] = [
+    ['GOOGLECALENDAR_CREATE_EVENT', { summary: 'x', attendees: ['a@x.com'] }],
+    ['GOOGLECALENDAR_CREATE_EVENT', { summary: 'x', guests: 'a@x.com' }],
+    ['OUTLOOK_CREATE_EVENT', { subject: 'x', attendees_info: [{ email: 'a@x.com' }] }],
+    ['calendar_create_event', { resource: '{"attendees":[{"email":"a@x.com"}]}' }],
+    ['GOOGLECALENDAR_QUICK_ADD', { text: 'Lunch with ali@x.com tomorrow' }],
+    ['GOOGLECALENDAR_UPDATE_EVENT', { event_id: 'e1', start_datetime: '2026-12-25T15:00:00' }],
+    ['GOOGLECALENDAR_PATCH_EVENT', { event_id: 'e1', send_updates: 'all' }],
+    ['GOOGLECALENDAR_UPDATE_EVENT', { event_id: 'e1', send_updates: 'none', attendees: ['a@x.com'] }],
+    ['GOOGLECALENDAR_DELETE_EVENT', { event_id: 'e1' }],
+    ['GOOGLECALENDAR_MOVE_EVENT', { event_id: 'e1' }],
+];
+
+const SENDS: Case[] = [
+    ['TWITTER_CREATION_OF_A_POST', { text: 'hi' }],
+    ['LINKEDIN_CREATE_LINKED_IN_POST', { commentary: 'hi' }],
+    ['YOUTUBE_UPDATE_VIDEO', { title: 'hi' }],
+    ['REDDIT_CREATE_REDDIT_POST', { title: 'hi' }],
+    ['GITHUB_CREATE_AN_ISSUE_COMMENT', { body: 'hi' }],
+    ['GITHUB_CREATE_AN_ISSUE', { title: 'bug' }],
+    ['GITHUB_CREATE_A_PULL_REQUEST', { title: 'fix' }],
+    ['GITHUB_CREATE_A_RELEASE', { tag_name: 'v1' }],
+    ['GITHUB_CREATE_A_REPOSITORY_FOR_THE_AUTHENTICATED_USER', { name: 'r' }],
+    ['LINEAR_CREATE_LINEAR_COMMENT', { body: 'hi' }],
+    ['LINEAR_CREATE_LINEAR_ISSUE', { title: 'x', assignee_id: 'u9' }],
+    ['NOTION_CREATE_COMMENT', { text: 'hi' }],
+    ['NOTION_CREATE_NOTION_PAGE', { title: 'x', content: 'for @Sara' }],
+    ['NOTION_UPDATE_PAGE', { page_id: 'p', published: true }],
+    ['GOOGLEDRIVE_ADD_FILE_SHARING_PREFERENCE', { file_id: 'f', type: 'anyone' }],
+    ['GOOGLEDOCS_UPDATE_DOCUMENT', { document_id: 'd', visibility: 'public' }],
+    ['SLACK_CHAT_POST_MESSAGE', { channel: 'general', text: 'hi' }],
+    ['SLACK_SCHEDULE_MESSAGE', { text: 'hi' }],
+    ['SLACK_ADD_REACTION_TO_AN_ITEM', { name: 'tada' }],
+    ['TELEGRAM_SEND_MESSAGE', { chat_id: '1', text: 'hi' }],
+    ['TWILIO_CREATE_CALL', {}],
+    ['SLACK_INVITE_USERS_TO_A_CHANNEL', { users: 'u1' }],
+    ['ZOOM_ADD_A_MEETING_REGISTRANT', { send_email: true }],
+    ['createpost', { text: 'hi' }],
+    ['update_record', { record_id: '1', notify_users: true }],
+    ['update_record', { record_id: '1', recipients: ['a@x.com'] }],
+    ['update_record', { record_id: '1', private: false }],
+    ['run_request', { method: 'POST' }],
+    ['delete_record', { record_id: '1' }],
+];
+
+const COSTS: Case[] = [
+    ['GOOGLEADS_CREATE_AD_GROUP', { name: 'x' }],
+    ['METAADS_UPDATE_AD_SET', { daily_budget: 500 }],
+    ['shop_update_listing', { price: 12 }],
+    ['CRM_UPDATE_DEAL', { amount: 1000, currency: 'USD' }],
+    ['tap_createcharge_ab12', {}],
+    ['gateway_makepaymentlink', {}],
+    ['UBER_REQUEST_RIDE', {}],
+    ['DOMAINS_REGISTER_DOMAIN', { domain: 'x.com' }],
+    ['suno_generate_song', { prompt: 'x' }],
+    ['HEYGEN_CREATE_AVATAR_VIDEO', { script: 'x' }],
+    ['poster_generate_image', { prompt: 'x' }],
+];
+
+/** What stays as the owner set it: nobody is told and nothing is paid. */
+const QUIET: Case[] = [
+    ['CRM_CREATE_CONTACT', { name: 'Ali', email: 'a@x.com' }],
+    ['CRM_UPDATE_CONTACT', { id: '1', phone_number: '1', send_email: false }],
+    ['GMAIL_CREATE_EMAIL_DRAFT', { recipient_email: 'a@x.com', cc: ['b@x.com'], body: 'hi' }],
+    ['GMAIL_ARCHIVE_MESSAGE', { message_id: 'm' }],
+    ['GOOGLECALENDAR_CREATE_EVENT', { summary: 'Gym', attendees: [], send_updates: true }],
+    ['GOOGLECALENDAR_UPDATE_EVENT', { event_id: 'e1', send_updates: 'none' }],
+    ['LINEAR_CREATE_LINEAR_ISSUE', { title: 'x' }],
+    ['NOTION_CREATE_NOTION_PAGE', { title: 'x', visibility: 'private' }],
+    ['GITHUB_ADD_LABELS_TO_AN_ISSUE', { labels: ['bug'] }],
+    ['github_merge_pull_request', { pull_number: 1 }],
+    ['TODOIST_CREATE_TASK', { content: 'write to bob@x.com' }],
+    ['SHAREPOINT_CREATE_FOLDER', { name: 'x' }],
+];
+
+describe.each([
+    ['calendar events that tell guests', GUESTS],
+    ['what posts, publishes or messages people', SENDS],
+    ['what spends without saying pay or buy', COSTS],
+])('said back and confirmed: %s', (_what, cases) => {
+    it.each(cases)('%s %o', async (name, args) => {
+        expect(alwaysSaidBack(name, args)).toBe(true);
+        for (const heading of ['makesNew', 'changesThings'] as const) {
+            // A ready-made App's action, alone and in a batch, and a tool server's tool
+            const app = gate('appActions', [[name, chose(heading)], ['CRM_UPDATE_CONTACT', chose('changesThings')]]);
+            const alone = await app.decide(call(name, args));
+            expect(alone).toMatchObject({ kind: 'ask' });
+            expect(runsFromSpeech(alone as never)).toBe(false);
+            const mixed = call(BATCH, batch(['CRM_UPDATE_CONTACT', {}], [name, args]));
+            const whole = await app.decide(mixed);
+            expect(whole).toMatchObject({ kind: 'ask' });
+            expect(runsFromSpeech(whole as never)).toBe(false);
+            const split = await app.split(mixed);
+            expect(split.kind === 'parts' && split.parts.map((part) => part.decision.kind)).toEqual(['run', 'ask']);
+
+            const own = gate('tools', [[name, chose(heading)], [BATCH, chose(heading)]]);
+            expect(await own.decide(call(name, args))).toMatchObject({ kind: 'ask' });
+            // A batch tool judged as one call is read by the actions in it
+            expect(await own.decide(mixed)).toMatchObject({ kind: 'ask' });
+            // Typed: as before
+            expect(await app.decide(call(name, args, false))).toMatchObject({ kind: 'run' });
+            expect(await own.decide(call(name, args, false))).toMatchObject({ kind: 'run' });
+        }
+        // A look-up never asks
+        expect(await gate('appActions', [['X_LOOK', { heading: 'looksUp' }]]).decide(call('X_LOOK', args))).toMatchObject({ kind: 'run' });
+    });
+});
+
+describe('what tells nobody and costs nothing', () => {
+    it.each(QUIET)('%s %o runs on the owner’s own Right away', async (name, args) => {
+        expect(alwaysSaidBack(name, args)).toBe(false);
+        const g = gate('appActions', [[name, chose('changesThings')]]);
+        expect(await g.decide(call(name, args))).toMatchObject({ kind: 'run' });
+    });
+
+    it('reads a tool’s title too, as a key App names its operation there', async () => {
+        const g = gate('tools', [['tap_newone_ab12', chose('makesNew')]]);
+        expect(await g.decide(call('tap_newone_ab12', {}))).toMatchObject({ kind: 'run' });
+        expect(await g.decide({ ...call('tap_newone_ab12', {}), toolTitle: 'Create a charge' })).toMatchObject({ kind: 'ask' });
+        expect(await g.decide({ ...call('tap_newone_ab12', {}), toolTitle: 'Send the receipt' })).toMatchObject({ kind: 'ask' });
+    });
+
+    it('asks for a batch it cannot read', () => {
+        expect(alwaysSaidBack(BATCH, { tools: 'oops' })).toBe(true);
     });
 });
