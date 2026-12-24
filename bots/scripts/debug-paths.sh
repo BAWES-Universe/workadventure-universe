@@ -1,11 +1,9 @@
 #!/bin/bash
 # Deep path analysis script
 
-API_URL="${BOT_API_URL:-http://bot-server.workadventure.localhost}"
-# The movement routes need the operator token (the server's BOT_SERVICE_TOKEN)
-: "${BOT_SERVICE_TOKEN:?set it to the operator token of the bot server}"
-# The token goes to curl on stdin, so it never shows in the process list
-api() { printf 'x-bot-service-token: %s\n' "$BOT_SERVICE_TOKEN" | curl -s -H @- "$@"; }
+source "$(dirname "${BASH_SOURCE[0]}")/operator-api.sh"
+
+require_movement_routes
 
 echo "=== Deep Path Analysis ==="
 echo ""

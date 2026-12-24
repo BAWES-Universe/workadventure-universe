@@ -1,11 +1,7 @@
 #!/bin/bash
 # Script to analyze bot movement patterns
 
-API_URL="${BOT_API_URL:-http://bot-server.workadventure.localhost}"
-# The movement routes need the operator token (the server's BOT_SERVICE_TOKEN)
-: "${BOT_SERVICE_TOKEN:?set it to the operator token of the bot server}"
-# The token goes to curl on stdin, so it never shows in the process list
-api() { printf 'x-bot-service-token: %s\n' "$BOT_SERVICE_TOKEN" | curl -s -H @- "$@"; }
+source "$(dirname "${BASH_SOURCE[0]}")/operator-api.sh"
 
 echo "=== Bot Movement Analysis ==="
 echo ""
@@ -15,6 +11,8 @@ if ! curl -s "$API_URL/health" > /dev/null; then
     echo "❌ Bot server API not available at $API_URL"
     exit 1
 fi
+
+require_movement_routes
 
 # Get summary
 echo "📊 Summary:"

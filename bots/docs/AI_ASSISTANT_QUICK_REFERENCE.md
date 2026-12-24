@@ -2,7 +2,7 @@
 
 **⚠️ CRITICAL: This is the ONLY way to test and self-improve. Do NOT create new scripts or use programmatic access.**
 
-> These routes need the operator token: add `-H "x-bot-service-token: $BOT_SERVICE_TOKEN"` to each call below.
+> These routes need the operator token: add `-H "x-bot-service-token: $BOT_SERVICE_TOKEN"` to each call below. Other services accept the same token, so give it to an AI assistant only for a local development server with its own token, never a shared or live one.
 
 ## Testing Conversations
 
