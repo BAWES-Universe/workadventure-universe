@@ -7,7 +7,7 @@
  * is written, no formula or macro is run, no link is followed, and a hidden tab is never read or counted.
  */
 import type * as XLSXTypes from 'xlsx';
-import { isWebAddressText } from '../../ai/MakeFileTool';
+import { showsWebAddress } from '../../ai/MakeFileTool';
 import { describeLink } from './LinkText';
 import { ByteBudget, meterOfficeFile, oneLineName } from './ZipInspector';
 import { READ_LIMITS } from './limits';
@@ -156,21 +156,34 @@ function inReadingOrder(refs: Iterable<string>): string[] {
 
 /** A web address somewhere in a longer text. Such a cell is not one "with a web address" as they are counted, and is said apart. */
 const ADDRESS_IN_TEXT = /(?:https?:\/\/[^\s/$.?#][^\s]*|\bwww\.[^\s/$.?#]+\.[^\s]+)/i;
-/** A cell that is one address written without "http". */
-const BARE_ADDRESS = /^www\.[^\s/$.?#]+\.\S+$/i;
+/** The cell shows something itself: words, a number, or a formula whose result the file does not hold. */
+function shows(sheet: Sheet, ref: string): boolean {
+    const cell = sheet.tab.cells.get(ref);
+    if (!!cell && cell.t !== 'z' && String(cell.v ?? '').trim() !== '') return true;
+    const one = seen(sheet, ref);
+    return one.formula && (one.unknown || !cell || cell.t === 'z');
+}
 
-/** The cells a link over several cells repeats on, after its first: the library puts the link on each, and it is one link. */
+/**
+ * The cells a link over several cells only repeats on: the library puts the link on each, and it is one link. Every cell under it that shows
+ * something of its own is counted; where none does, the first one is.
+ */
 function repeatedLinks(sheet: Sheet, refs: readonly string[]): Set<string> {
     const areas = sheet.raw.links.filter((link) => link.ref.includes(':')).map((link) => range(link.ref));
     const out = new Set<string>();
     if (areas.length === 0) return out;
-    const met = new Set<number>();
+    const under = new Map<number, string[]>();
     for (const ref of refs) {
         const at = position(ref);
         const within = areas.findIndex((area) => at.r >= area.s.r && at.r <= area.e.r && at.c >= area.s.c && at.c <= area.e.c);
         if (within < 0) continue;
-        if (met.has(within)) out.add(ref);
-        else met.add(within);
+        if (!under.has(within)) under.set(within, []);
+        under.get(within)!.push(ref);
+    }
+    for (const cells of under.values()) {
+        const own = cells.filter((ref) => shows(sheet, ref));
+        const counted = new Set(own.length ? own : cells.slice(0, 1));
+        for (const ref of cells) if (!counted.has(ref)) out.add(ref);
     }
     return out;
 }
@@ -188,14 +201,13 @@ function countTab(sheet: Sheet): TabCount {
         const cell = sheet.tab.cells.get(ref);
         const one = seen(sheet, ref);
         const link = repeated.has(ref) ? '' : one.link;
-        const shows = !!cell && cell.t !== 'z' && String(cell.v ?? '').trim() !== '';
         // A formula counts when its saved result shows something, or when the file saved none
-        const content = !!link || shows || (one.formula && (one.unknown || !cell || cell.t === 'z'));
+        const content = !!link || shows(sheet, ref);
         if (content) rows.add(position(ref).r);
         if (one.unknown) uncounted.push(ref);
         const opens = describeLink(link)?.kind === 'web';
         const text = one.kind === 's' ? String(one.value).trim() : '';
-        const typed = text && !repeated.has(ref) && (isWebAddressText(text) || BARE_ADDRESS.test(text)) ? text : '';
+        const typed = text && !repeated.has(ref) && showsWebAddress(text) ? text : '';
         if (!opens && !typed) {
             if (one.kind === 's' && ADDRESS_IN_TEXT.test(String(one.value))) mentioned += 1;
             continue;
@@ -388,6 +400,9 @@ interface Keyed {
 /** Something in the cell itself: a note on an empty one makes no row of data. */
 const holdsData = (cell: Cell): boolean => hasContent({ ...cell, notes: undefined });
 
+/** As `hasContent`, and a formula whose result the file does not hold: the library reads a text one as empty. */
+const mayShow = (sheet: Sheet, ref: string, cell: Cell): boolean => hasContent(cell) || seen(sheet, ref).unknown;
+
 /** A tab laid out by the column its rows are matched by, or why that can't be done. */
 function keyed(sheet: Sheet, side: Side, wanted: string, headerRow?: number): Keyed | SheetCheckResult {
     const rows: Rows = new Map();
@@ -435,7 +450,7 @@ function keyed(sheet: Sheet, side: Side, wanted: string, headerRow?: number): Ke
     // A column with something under it and no name is matched by its letter
     for (const row of data) {
         for (const [at, cell] of rows.get(row)!) {
-            if (!headed.has(at) && hasContent(cell)) columns.set(`\u0000${at}`, { at, name: address(0, at).replace(/1$/, '') });
+            if (!headed.has(at) && mayShow(sheet, address(row, at), cell)) columns.set(`\u0000${at}`, { at, name: address(0, at).replace(/1$/, '') });
         }
     }
 

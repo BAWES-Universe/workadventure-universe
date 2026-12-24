@@ -576,4 +576,20 @@ describe('what counts as data, and as one link', () => {
         const [tab] = (await counts(book)).result.tabs;
         expect([tab.addressCells, tab.clickable, tab.destinations]).toEqual([1, 1, 1]);
     });
+
+    it('counts every filled cell under one link, as one destination', async () => {
+        const address = 'https://a.example.test/';
+        const made = workbook([{ name: 'S', rows: [[address, address, address, address]], with: (s) => (s.A1.l = { Target: address }) }]);
+        const book = await patched(made, (parts) => swap(parts, 'xl/worksheets/sheet1.xml', /(<hyperlink[^>]*ref=")A1(")/, '$1A1:D1$2'));
+        const [tab] = (await counts(book)).result.tabs;
+        expect([tab.addressCells, tab.clickable, tab.destinations, tab.mentioned]).toEqual([4, 4, 1, 0]);
+    });
+
+    it('matches rows by a column without leaving out an unnamed formula whose result was not saved', async () => {
+        const source = workbook([{ name: 'S', rows: [['Id'], ['1'], ['2']] }]);
+        const made = workbook([{ name: 'S', rows: [['Id'], ['1', 'x'], ['2']] }]);
+        const file = await patched(made, (parts) => swap(parts, 'xl/worksheets/sheet1.xml', /<c r="B2"[^>]*>.*?<\/c>/, '<c r="B2" t="str"><f>CONCAT("a","b")</f></c>'));
+        const { result } = await against(file, source, { key: 'Id' });
+        expect(result.verdict).not.toBe('matched');
+    });
 });

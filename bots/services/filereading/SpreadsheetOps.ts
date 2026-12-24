@@ -12,7 +12,7 @@
  */
 import { createHash } from 'node:crypto';
 import type * as XLSXTypes from 'xlsx';
-import { MAX_MADE_FILE_BYTES, MAX_MADE_FILE_CELLS, MAX_MADE_FILE_TABS, MAX_SHEET_CELL_CHARS, fileNameFor, isWebAddressText, receiptOfSheet } from '../../ai/MakeFileTool';
+import { MAX_MADE_FILE_BYTES, MAX_MADE_FILE_CELLS, MAX_MADE_FILE_TABS, MAX_SHEET_CELL_CHARS, fileNameFor, isWebAddressText, receiptOfSheet, showsWebAddress } from '../../ai/MakeFileTool';
 import { describeLink } from './LinkText';
 import { ByteBudget, meterOfficeFile } from './ZipInspector';
 import { READ_LIMITS } from './limits';
@@ -311,7 +311,7 @@ function writeBytes(XLSX: XLSXModule, workbook: XLSXTypes.WorkBook, font: Defaul
 function addressCells(tab: Tab): number {
     let count = 0;
     for (const cell of tab.cells.values()) {
-        if (describeLink(cell.link?.target)?.kind === 'web' || (cell.t === 's' && isWebAddressText(String(cell.v)))) count += 1;
+        if (describeLink(cell.link?.target)?.kind === 'web' || (cell.t === 's' && showsWebAddress(String(cell.v)))) count += 1;
     }
     return count;
 }

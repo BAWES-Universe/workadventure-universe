@@ -274,6 +274,11 @@ export function isWebAddressText(text: string): boolean {
     }
 }
 
+/** A text that is one web address on its own, written with "http" or as "www.": what a spreadsheet Check and a copy made by the tools count. */
+export function showsWebAddress(text: string): boolean {
+    return isWebAddressText(text) || /^www\.[^\s/$.?#]+\.\S+$/i.test(text.trim());
+}
+
 /**
  * One tab's counts, taken from the sheet object the writer is given (its cells as they will be written). A real hyperlink is a cell that
  * carries `l`; a web address typed as text is counted apart, because it is not clickable. A count that cannot be established is left out.
