@@ -1336,6 +1336,9 @@ const chat: DeepPartial<Translation["chat"]> = {
             "{userName} في {room}، وهي غرفة هادئة. الدعوات لا تصل هناك. يمكنك إرسال رسالة أو الانتظار حتى المغادرة.",
         friendQuiet: "{userName} في غرفة هادئة. الدعوات لا تصل هناك. يمكنك إرسال رسالة أو الانتظار حتى المغادرة.",
     },
+    botAsk: {
+        sayYesOrTap: "قل نعم، أو اضغط",
+    },
 };
 
 export default chat;

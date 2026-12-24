@@ -14,7 +14,7 @@ export const SAID_WAIT_MS = 2000;
 type Reply = (botId: string, person: DmPerson, text: string, attachments: DmAttachment[], hooks: DmReplyHooks) => Promise<DmReply | null>;
 
 /** The questions a Brick asks out loud before an action, and the answers to them (SpokenAsk). */
-export type CallAsks = Pick<ToolApprovals, 'spokenAnswer' | 'spokenQuestion' | 'questionHeard'>;
+export type CallAsks = Pick<ToolApprovals, 'spokenAnswer' | 'spokenQuestion' | 'questionHeard'> & Partial<Pick<ToolApprovals, 'runningOutLoud'>>;
 
 /**
  * On the words a Brick answers with in a call that wait for the person's OK: what is to be OK'd, in one line. Orbit words the
@@ -74,13 +74,20 @@ export function sayingCallReplies(calls: Pick<BotManager, 'callOf' | 'noteCallRo
         }
         // A plain yes to the question the Brick asked out loud is used up here: the model never reads it, so nothing runs twice
         let askedAgain: string | undefined;
+        // What a yes to a question about the computer goes on into the turn as, and what is still being done on an earlier yes
+        let carried: Pick<DmReplyHooks, 'saidYes' | 'newJobAsked' | 'runningOutLoud'> = {};
         if (spoken && !hooks.note && asks && hooks.roomId) {
             const verdict = await asks.spokenAnswer(botId, hooks.roomId, person, spoken.words, {
                 startedAt: call.client.spokenStartInCall?.(call.spaceName, spoken.turnId),
                 ...call.client.spokenSpeechInCall?.(call.spaceName, spoken.turnId),
             });
             if (verdict === 'yes') return { text: '', media: [], answeredTogether: true };
-            if (typeof verdict === 'object') askedAgain = verdict.again;
+            if (typeof verdict === 'object') {
+                if ('again' in verdict) askedAgain = verdict.again;
+                else carried = { saidYes: verdict.computer, ...(verdict.computer.kind === 'newJob' ? { newJobAsked: { title: verdict.computer.title } } : {}) };
+            }
+            const running = asks.runningOutLoud?.(botId, hooks.roomId, person) ?? [];
+            if (running.length) carried.runningOutLoud = running;
         }
         const turn = call.client.startCallReply(call.spaceName);
         const startedAt = Date.now();
@@ -103,7 +110,7 @@ export function sayingCallReplies(calls: Pick<BotManager, 'callOf' | 'noteCallRo
             if (turn && (await within(answer.readItAll ? turn.say(answer.text, answer.mood, true) : turn.say(answer.text, answer.mood), SAID_WAIT_MS))) answer.spokenInCall = true;
         };
         try {
-            const answer: DmReply | null = askedAgain ? { text: askedAgain, media: [] } : await reply(botId, person, text, attachments, { ...hooks, onMoreWords: () => turn?.moreWords(), sayAnswer: say });
+            const answer: DmReply | null = askedAgain ? { text: askedAgain, media: [] } : await reply(botId, person, text, attachments, { ...hooks, ...carried, onMoreWords: () => turn?.moreWords(), sayAnswer: say });
             if (answer) await say(answer);
             return answer;
         } finally {

@@ -219,16 +219,11 @@ describe('a tool the model calls on words said out loud', () => {
         expect(waiting.control).toHaveBeenCalledTimes(1);
     });
 
-    it('runs no Instant App, takes no payment setup and starts nothing that repeats, but still quiets what is kept', async () => {
+    it('runs no Instant App, takes no payment setup and deletes nothing without a card, but does what can be taken back', async () => {
         const t = turn('Yes, do it', []);
         for (const [name, args] of [
             ['instant_app_exa_search', { query: 'hotels' }],
             ['take_payments_on_page', { artifact: 'a', app: 'x', amount: '1', currency: 'KWD' }],
-            ['set_watch', { text: 'x' }],
-            ['set_briefing', { text: 'x' }],
-            ['set_goal', { text: 'x' }],
-            ['change_task', { id: '1', action: 'run_now' }],
-            ['change_task', { id: '1', action: 'resume' }],
             // Deleting what is remembered has no card and cannot be undone
             ['forget_memory', { about: 'my birthday' }],
         ] as const) {
@@ -237,11 +232,22 @@ describe('a tool the model calls on words said out loud', () => {
         expect(t.instant).not.toHaveBeenCalled();
         expect(t.key).not.toHaveBeenCalled();
         expect(t.task).not.toHaveBeenCalled();
-        await t.call('set_reminder', { text: 'Call Ali', in_minutes: 20 });
-        await t.call('change_task', { id: '1', action: 'pause' });
-        expect(t.task).toHaveBeenCalledTimes(2);
+        // Each of these can be stopped or taken back
+        for (const [name, args] of [
+            ['set_reminder', { text: 'Call Ali', in_minutes: 20 }],
+            ['set_watch', { text: 'x' }],
+            ['set_briefing', { text: 'x' }],
+            ['set_goal', { text: 'x' }],
+            ['change_task', { id: '1', action: 'run_now' }],
+            ['change_task', { id: '1', action: 'resume' }],
+            ['change_task', { id: '1', action: 'pause' }],
+        ] as const) {
+            await t.call(name, args);
+        }
+        expect(t.task).toHaveBeenCalledTimes(7);
+        // No card could be shown here, so cancelling is not run
         expect(await t.call('change_task', { id: '1', action: 'cancel' })).toEqual({ success: false, outcome: 'not_sent', note: SPOKEN_NOT_RUN_NOTE });
-        expect(t.task).toHaveBeenCalledTimes(2);
+        expect(t.task).toHaveBeenCalledTimes(7);
         const typed = turn('search hotels', [], false);
         await typed.call('instant_app_exa_search', { query: 'hotels' });
         expect(typed.instant).toHaveBeenCalledTimes(1);

@@ -1,14 +1,15 @@
 /**
- * A turn whose words were said out loud (game #2004): speech is misheard and overheard, so nothing said spends or changes
- * anything for the person on the strength of the words alone. A tool that has a card asks on it and waits for the tap:
- *  - computer work asks "Start a new job?" (`ComputerRequest.askBeforeNewJob`), its other controls wait for a typed line;
- *  - an App's tool asks on its approval card unless it may run from speech (`ToolGate`, `Undoable`).
- * Of the Brick's own tools that have no card, only those listed here run from speech: they read, show, or make what can be
- * taken back. Any other is not run until the person types it. No word of what was said is read to decide any of this.
+ * A turn whose words were said out loud (game #2004): speech is misheard and overheard. The rule (24 Dec 2026): what can be undone
+ * is just done; what can't (it spends, sends or deletes for good) is asked about and done on their yes:
+ *  - computer work asks "Start a new job?" (`ComputerRequest.askBeforeNewJob`), its other controls ask too;
+ *  - an App's tool asks on its approval card unless it may run from speech (`ToolGate`, `Undoable`);
+ *  - the Brick's own tools that have no card when typed and can't be undone get one (`OwnActions`).
+ * Of the Brick's own tools, those listed here run from speech: they read, show, or make what can be taken back (a goal's steps
+ * that send or delete ask on their own cards). Any other is not run here. No word of what was said is read to decide any of this.
  */
 import { OFFER_APP_TOOL } from './AppTools';
 import { isArtifactTool } from './ArtifactTools';
-import { CHANGE_TASK_TOOL, KEEP_WORKDAYS_TOOL, MY_TASKS_TOOL, SET_REMINDER_TOOL } from './BrickTasks';
+import { CHANGE_TASK_TOOL, KEEP_WORKDAYS_TOOL, MY_TASKS_TOOL, SET_BRIEFING_TOOL, SET_GOAL_TOOL, SET_REMINDER_TOOL, SET_WATCH_TOOL } from './BrickTasks';
 import { isBrickTool } from './BrickTools';
 import { isComputerTool } from './ComputerTools';
 import { isReviewTool } from './FileReviewTools';
@@ -17,13 +18,12 @@ import { ASK_FOR_KEY_TOOL } from './KeyTools';
 import { isMakeFileTool } from './MakeFileTool';
 import { WHAT_I_REMEMBER_TOOL } from './MemoryTools';
 import { isShowCardsTool } from './ReplyCards';
+import { REPORT_TOOL } from './ReportTools';
+import { OFFER_FILE_TOOL } from '../mcp/ComputerFileCard';
 import { ASK_PERSON_TOOL } from '../mcp/QuestionCard';
 
 export const SPOKEN_NOT_RUN_NOTE =
     'Nothing was run: what is said out loud in a call does not spend or change anything here. Say in one short sentence, in their language, that they can type it in the chat.';
-
-/** What only quiets or ends something already kept: it spends nothing. Cancel is not one: it deletes, and there is no undo. */
-const QUIETING: readonly unknown[] = ['snooze', 'pause', 'close'];
 
 /**
  * The Brick's own tools that run from speech: they look or show (the map, the web, files, pictures sent into this chat, a
@@ -35,14 +35,16 @@ const FROM_SPEECH: readonly string[] = [
     'send_image', 'send_file', 'send_audio', 'send_video',
     SET_REMINDER_TOOL, MY_TASKS_TOOL, KEEP_WORKDAYS_TOOL,
     OFFER_APP_TOOL, ASK_FOR_KEY_TOOL, ASK_PERSON_TOOL, WHAT_I_REMEMBER_TOOL,
+    // Each can be stopped or taken back afterwards; the file offer only shows a card
+    SET_BRIEFING_TOOL, SET_WATCH_TOOL, SET_GOAL_TOOL, REPORT_TOOL, OFFER_FILE_TOOL,
 ];
 
 /**
- * Whether one of the Brick's own tools that has no card waits for a typed line: it spends, takes money, starts spending later
- * (a briefing, watch or goal), deletes for good, or sends something out. A tool this list does not know waits too.
+ * Whether one of the Brick's own tools is not run straight from speech: it takes money, spends, deletes for good or sends
+ * something out. A tool this list does not know waits too. Cancel is the one change to a kept thing that can't be undone.
  */
 export function waitsForTyping(name: string, args: Record<string, unknown> | null | undefined): boolean {
-    if (name === CHANGE_TASK_TOOL) return !QUIETING.includes(args?.action);
+    if (name === CHANGE_TASK_TOOL) return args?.action === 'cancel';
     return !(
         FROM_SPEECH.includes(name) ||
         isArtifactTool(name) ||

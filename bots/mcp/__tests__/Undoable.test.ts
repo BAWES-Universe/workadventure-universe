@@ -221,10 +221,10 @@ describe('typed', () => {
 
 describe('the Brick’s own tools, asked for aloud', () => {
     it('run only those that read, show or make what can be taken back', () => {
-        for (const name of ['get_people_on_map', 'navigate_to', 'read_web_page', 'make_artifact', 'read_artifact', 'send_image', 'find_files', 'set_reminder', 'my_tasks', 'make_brick', 'ask_person', 'universe_show_cards', 'what_i_remember', 'use_computer']) {
+        for (const name of ['get_people_on_map', 'navigate_to', 'read_web_page', 'make_artifact', 'read_artifact', 'send_image', 'find_files', 'set_reminder', 'my_tasks', 'make_brick', 'ask_person', 'universe_show_cards', 'what_i_remember', 'use_computer', 'send_to_universe_team', 'set_briefing', 'set_watch', 'set_goal', 'offer_computer_for_file']) {
             expect(waitsForTyping(name, {}), name).toBe(false);
         }
-        for (const name of ['send_to_universe_team', 'forget_memory', 'take_payments_on_page', 'set_briefing', 'set_watch', 'set_goal', 'instant_app_x', 'a_tool_added_later']) {
+        for (const name of ['forget_memory', 'take_payments_on_page', 'instant_app_x', 'a_tool_added_later']) {
             expect(waitsForTyping(name, {}), name).toBe(true);
         }
         expect(waitsForTyping('change_task', { action: 'cancel' })).toBe(true);

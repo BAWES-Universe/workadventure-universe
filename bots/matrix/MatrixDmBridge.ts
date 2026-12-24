@@ -3217,7 +3217,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
             // carries only its title: the game draws the button from that
             const newJob = reply.text && alone() ? reply.newJob : undefined;
             if (newJob) {
-                const content = { msgtype: 'm.text', body: newJob.title, [COMPUTER_NEW_JOB_OFFER_KEY]: { title: newJob.title, ...(newJob.ask ? { ask: true } : {}), ...(newJob.running ? { running: newJob.running } : {}) } };
+                const content = { msgtype: 'm.text', body: newJob.title, [COMPUTER_NEW_JOB_OFFER_KEY]: { title: newJob.title, ...(newJob.ask ? { ask: true } : {}), ...(newJob.running ? { running: newJob.running } : {}), ...(newJob.sayYes ? { sayYes: true } : {}) } };
                 const txnId = randomUUID();
                 await out
                     .sendMessage(botUserId, event.room_id, content, txnId)

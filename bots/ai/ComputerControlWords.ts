@@ -166,6 +166,11 @@ export const CONTROL_WORDS = {
         titled: (title) => `Cancel ${title}? Its files are kept, and the time it used is on its receipt. To come back to it later, I can pause it instead.`,
         plain: 'Cancel your job? Its files are kept, and the time it used is on its receipt. To come back to it later, I can pause it instead.',
     } as ControlLine,
+    /** Asked only when the cancel was said out loud: a job that never started. */
+    askCancelQueued: {
+        titled: (title) => `Cancel ${title}? It hasn't started, so it has used nothing.`,
+        plain: "Cancel your job? It hasn't started, so it has used nothing.",
+    } as ControlLine,
     /**
      * FINAL (24 Nov, `/mnt/project-files/brick-same-title-and-narrow-stop/strings.txt`): the person's yes to a Stop named only SOME of the jobs. Nothing is stopped yet: the statement comes FIRST
      * ("Just “Visa form”, then. I won't stop “Taxi booking”."), then the question about exactly those jobs; their next plain yes acts on them only. `named` are already quoted; `others` is

@@ -20,7 +20,6 @@ import { randomUUID } from 'node:crypto';
 import { v5 as uuidv5 } from 'uuid';
 import type { ComputerControlAnswer, ComputerControlAsk, ComputerControlJob, ComputerControlView, AdminApiService } from '../server/AdminApiService';
 import type { ConfirmationQueue } from './ComputerTools';
-import { SPOKEN_NOT_RUN_NOTE } from './SpokenTurn';
 import { CONTROL_REFUSALS, CONTROL_WORDS, lineOf, othersOf, quotedTitles, whichDated } from './ComputerControlWords';
 import { computerJobsNote, endedJobWords, endedNotLive, type ComputerJobsNow, type EndedJobNow } from './ComputerJobsNow';
 
@@ -98,6 +97,8 @@ interface ControlAsk {
     told: boolean;
     /** A message of the person's came after it was told: this turn may answer it. */
     answerable: boolean;
+    /** The question in the words put under the reply, to ask it out loud in a call. */
+    line?: string;
     /** Only for a question a narrowed Stop put again (GPT's eighth note, D): the jobs of the original question this one leaves alone, by title (null: none), said after what was done. */
     leftOut?: Array<string | null>;
 }
@@ -697,8 +698,8 @@ async function control(name: string, args: Record<string, unknown>, context: Com
             const leftOut = ask?.answerable && ask.told ? ask.leftOut : undefined;
             // A job that has started (or is paused) is always named back first; one that never started used nothing and goes at once (the approved mock, pictures 13 and 14)
             if (hasStarted(job) && (!ask || !ask.told || !ask.answerable)) return askFirst(context, key, { kind: 'cancel', jobIds: [job.id], titles: [job.title] }, [lineOf(CONTROL_WORDS.askCancel, job.title)]);
-            // A job that never started goes with no question, so words said out loud do not end it: that takes a tap or a typed line, as other deletions do
-            if (context.spoken && !hasStarted(job)) return { done: false, success: false, note: SPOKEN_NOT_RUN_NOTE };
+            // A job that never started goes with no question when typed. Words said out loud do not delete it: it is asked about, and their yes does it
+            if (context.spoken && !hasStarted(job) && !(ask?.told && ask.answerable)) return askFirst(context, key, { kind: 'cancel', jobIds: [job.id], titles: [job.title] }, [lineOf(CONTROL_WORDS.askCancelQueued, job.title)]);
             context.state.asks.delete(key);
             // A job shown as never started goes without a question, but only if it still has not started when Orbit looks: it says `started` and cancels nothing otherwise
             let startedSince = false;
@@ -825,7 +826,7 @@ async function once(context: ComputerControlContext, key: string, act: () => Pro
 function askFirst(context: ComputerControlContext, key: string, ask: Pick<ControlAsk, 'kind' | 'jobIds' | 'titles' | 'leftOut'>, lines: string[]): Record<string, unknown> {
     const kept = context.state.asks.get(key);
     // The same question again in this turn (or a reply asked again) is the same question: it is not answered by it
-    const entry: ControlAsk = kept && !kept.answerable && sameJobs(kept.jobIds, ask.jobIds) ? kept : { ...ask, told: false, answerable: false };
+    const entry: ControlAsk = kept && !kept.answerable && sameJobs(kept.jobIds, ask.jobIds) ? kept : { ...ask, line: lines[lines.length - 1], told: false, answerable: false };
     context.state.asks.set(key, entry);
     return say(
         context,

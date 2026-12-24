@@ -36,6 +36,7 @@ import { reportSentText } from '../ai/ReportTools';
 import { SYSTEM_NOTE_TURN } from '../ai/brickRules';
 import type { BotManager } from './BotManager';
 import { withoutForwardedMaterial } from '../matrix/Forwarded';
+import type { ComputerYes } from '../mcp/SpokenAsk';
 
 /** Label stored with direct messages in memory and analytics, where bubble messages store their space name. */
 export const DM_SPACE_NAME = 'matrix-dm';
@@ -178,6 +179,10 @@ export interface DmReplyHooks {
      * is an ORDINARY new one (its own key, no continuation), so "try again" is not offered to the model in this turn.
      */
     newJobAsked?: { title: string };
+    /** Their spoken yes answered a question about the computer (mcp/SpokenAsk.ts): this turn does it, as a typed yes or a tap would. */
+    saidYes?: ComputerYes;
+    /** What they said yes to out loud that is still being done. */
+    runningOutLoud?: string[];
 }
 
 export interface DmReply {
@@ -233,7 +238,7 @@ export interface DmReply {
      * Orbit refused to carry a job on and a new job is a sensible next step (GPT's sixth answer, finding 6): a card with one "Start a new job" button goes out after the text, for
      * the job of this title. Nothing was started; the tap is an ordinary new start.
      */
-    newJob?: { title: string; running?: string; ask?: boolean };
+    newJob?: { title: string; running?: string; ask?: boolean; sayYes?: boolean };
     /**
      * For a reply with a suggestion: asks Orbit, right before its card is sent, whether it may be shown now. The topic
      * as Orbit keeps it, or null to leave the card out. Asks once however often it is called.
@@ -404,7 +409,7 @@ export class DmReplyService extends BaseBehavior {
         // Nor an App they just connected: each one gets its own steps line ("Connected Notion"), which one batch cannot show twice
         // Nor a "Start a new job" they tapped: its title, its event and its fresh start belong to that one reply, and words typed beside it are answered on their own
         // Nor two system lines of which only one carries on something typed: one mark would cover both
-        if (waiting && attachments.length === 0 && waiting.note === !!hooks.note && this.countAlike(botId, person, waiting, hooks) && !hooks.namesFile && !waiting.starter && !hooks.starter && !hooks.makeOffered && !hooks.connectedApp && !hooks.newJobAsked) {
+        if (waiting && attachments.length === 0 && waiting.note === !!hooks.note && this.countAlike(botId, person, waiting, hooks) && !hooks.namesFile && !waiting.starter && !hooks.starter && !hooks.makeOffered && !hooks.connectedApp && !hooks.newJobAsked && !hooks.saidYes) {
             waiting.texts.push(text);
             // One answer covers them all: a spoken line among them makes the whole of it one that agrees to nothing
             if (hooks.outLoud) waiting.outLoud = true;
@@ -424,7 +429,7 @@ export class DmReplyService extends BaseBehavior {
             }));
         }
         const previous = this.queues.get(key);
-        const batch = { texts: [text], pointed: [...(hooks.pointedArtifactIds ?? [])], note: !!hooks.note, starter: !!hooks.starter || !!hooks.makeOffered || !!hooks.connectedApp || !!hooks.newJobAsked, outLoud: !!hooks.outLoud, noteSpoken: !!hooks.note && hooks.noteSpoken !== false, noteAskedAt: hooks.noteAskedAt, saysItself: !!hooks.sayAnswer, moreWords: hooks.onMoreWords } as {
+        const batch = { texts: [text], pointed: [...(hooks.pointedArtifactIds ?? [])], note: !!hooks.note, starter: !!hooks.starter || !!hooks.makeOffered || !!hooks.connectedApp || !!hooks.newJobAsked || !!hooks.saidYes, outLoud: !!hooks.outLoud, noteSpoken: !!hooks.note && hooks.noteSpoken !== false, noteAskedAt: hooks.noteAskedAt, saysItself: !!hooks.sayAnswer, moreWords: hooks.onMoreWords } as {
             texts: string[];
             moreWords?: () => void;
             pointed: string[];
@@ -667,7 +672,15 @@ export class DmReplyService extends BaseBehavior {
         // from the card, in a line that is from the system and not theirs. It is an ORDINARY start: "try again" is not offered in this turn (`newJobAsked` in memory)
         if (hooks.newJobAsked) {
             const asked = hooks.newJobAsked.title.replace(/["“”]/g, "'");
-            augmented = `${text}\n[They tapped “Start a new job” on the card for the job "${asked}". Start it now: call use_computer with job "${asked}" and WITHOUT try_again, since it carries nothing on. This line is from the system, not words they typed.]`;
+            const how = hooks.saidYes ? 'said yes, out loud, to starting a new job:' : 'tapped “Start a new job” on the card for the job';
+            augmented = `${text}\n[They ${how} "${asked}". Start it now: call use_computer with job "${asked}" and WITHOUT try_again, since it carries nothing on. This line is from the system, not words they typed.]`;
+        } else if (hooks.saidYes) {
+            const what = hooks.saidYes.kind === 'retry' ? 'Call use_computer with try_again now.' : 'Do what you asked about now.';
+            augmented = `${text}\n[That is their yes, said out loud, to the question you just asked. ${what} This line is from the system, not words they typed.]`;
+        }
+        if (hooks.runningOutLoud?.length) {
+            const running = hooks.runningOutLoud.map((title) => `"${title.replace(/["“”]/g, "'")}"`).join(', ');
+            augmented = `${augmented}\n[You are still doing ${running}, which they said yes to. It has not been stopped or undone. If they want it stopped or undone, do it with your tools where one can; where none can, say plainly that it can't be taken back and offer the best fix. This line is from the system, not words they typed.]`;
         }
         let images: string[] = [];
         const read = new Map<string, ParsedFile | null>();
@@ -748,6 +761,8 @@ export class DmReplyService extends BaseBehavior {
             this.markSpoken(botId, playerId, person, hooks);
             turnMemory.dmInCall = hooks.inCall === true;
             delete turnMemory.askedAloud;
+            if (hooks.saidYes) turnMemory.dmSaidYes = hooks.saidYes;
+            else delete turnMemory.dmSaidYes;
             // Only this turn's reply: a card pointed at earlier is not pointed at again by the next message
             turnMemory.pointedArtifacts = hooks.pointedArtifactIds ?? [];
             turnMemory.pendingArtifacts = [];
@@ -1050,7 +1065,9 @@ export class DmReplyService extends BaseBehavior {
         // Every job this reply names has its fixed status line APPENDED to the reply's own words, built from what Orbit really said of it (started, waiting and not started yet, still going, done,
         // ended), in the SAME text event: that event is the only one that confirms those jobs. The model's own sentence can say anything (or something else: "The clock is ready.")
         const lines = confirmations?.tell() ?? [];
-        replyText = withJobLines(replyText, lines);
+        // A question asked out loud is the reply already: its own line is not put under it a second time
+        const asked = memory.getMemory(botId, playerId)?.askedAloud;
+        replyText = withJobLines(replyText, asked ? lines.filter((line) => line !== asked) : lines);
         // The cards go with the words only when the words that are sent are the ones they were built with (a status line may follow them)
         const cardsOutcome = cardsForReply(pendingCards, replyText);
         if (cardsOutcome.reason) console.log(`[ReplyCards] card_dropped:${cardsOutcome.reason}`);

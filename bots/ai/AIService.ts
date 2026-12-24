@@ -177,13 +177,16 @@ import { uploadAttachmentWithLink } from '../matrix/uploadAttachment';
 import { appActionMakesFiles, appFileLinksOf, fileLinksOf } from './ToolFileLinks';
 import { FORGET_MEMORY_TOOL, WHAT_I_REMEMBER_TOOL, isMemoryTool, memoryToolDefinitions, memoryToolsNote, runMemoryTool } from './MemoryTools';
 import type { StartKeyStore } from '../server/ComputerStartKeys';
-import { CANCEL_JOB_TOOL, COMPUTER_JOBS_TOOL, JOB_FIRST_TOOL, PAUSE_JOB_TOOL, RESUME_JOB_TOOL, STOP_COMPUTER_TOOL, TELL_JOB_TOOL, computerControlToolDefinitions, newControlState, runComputerControlTool, startControlTurn } from './ComputerControlTools';
-import { acceptedOfferArgs, askBeforeNewJob, blockedComputerCall, computerRequest, NEW_JOB_ASK_NOTE, NEW_JOB_CARD_NOTE, newJobAskSaid, settleCarryOn, READ_ONLY_NOTE, unavailableForRequest, type ComputerRequest } from './ComputerRequest';
+import { CANCEL_JOB_TOOL, COMPUTER_JOBS_TOOL, JOB_FIRST_TOOL, PAUSE_JOB_TOOL, RESUME_JOB_TOOL, STOP_COMPUTER_TOOL, TELL_JOB_TOOL, computerControlToolDefinitions, findJob, newControlState, runComputerControlTool, startControlTurn } from './ComputerControlTools';
+import { acceptedOfferArgs, askBeforeNewJob, blockedComputerCall, computerRequest, NEW_JOB_ASK_NOTE, NEW_JOB_CARD_NOTE, newJobAskSaid, settleCarryOn, READ_ONLY_NOTE, unavailableForRequest, newJobQuestion, retryQuestion, SPOKEN_CONSENT_NOTE, TYPED_ONLY_CONTROLS, type ComputerRequest } from './ComputerRequest';
 import { asksToTryAgain, offersTryAgain, tryAgainNote, type RetryJob } from './ComputerTryAgain';
 import { SPOKEN_NOT_RUN_NOTE, waitsForTyping } from './SpokenTurn';
 import { runsFromSpeech } from '../mcp/Undoable';
 import { turnHeard, turnSaidAloud } from '../client/AloudTurn';
-import { cannotSayLine, isArabic } from '../mcp/SpokenAsk';
+import { cannotSayLine, isArabic, type ComputerYes } from '../mcp/SpokenAsk';
+import { ownArgsOf, ownEntry, ownToolName, ownVerdict } from '../mcp/OwnActionCard';
+import { isOwnActionCall, prepareOwnAction, runOwnAction, type OwnDeps } from './OwnActions';
+import { hideSecrets } from '../server/hideSecretsInChat';
 import { NO_COMPUTER_NOTE, computerJobsNote, type ComputerJobsNow } from './ComputerJobsNow';
 import { COMPUTER_TOOL, ConfirmationQueue, computerToolDefinitions, computerToolsNote, forgetSettledStarts, isComputerTool, reviewAppSteps, runComputerTool, withReviewNote, type AppStepReview } from './ComputerTools';
 import { pretendRunnerOn, runPretendJob } from './ComputerPretendRunner';
@@ -1974,7 +1977,9 @@ export class AIService {
             memory?.instantCalls?.clear();
             forgetSettledStarts(memory?.computerStarts);
             // A question Brick asked before cancelling or stopping a job is answered by this message only, and only when it is a clear yes (checked in code); this turn's controls start clean
-            startControlTurn(memory?.computerControls, message, memory?.dmSpoken === true);
+            // Their spoken yes to the question asked out loud in the call answers it as a typed "yes" does
+            const saidYes = memory?.dmSaidYes?.kind === 'control';
+            startControlTurn(memory?.computerControls, saidYes ? 'yes' : message, !saidYes && memory?.dmSpoken === true);
             memory?.sharedUncertain?.clear();
             memory?.sharedInFlight?.clear();
             memory?.sentAgain?.clear();
@@ -5002,6 +5007,14 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
             const admin = adminApiService ?? this.adminApiService;
             const userId = memory.userUuid;
             if (!admin?.computerState || !userId) return '';
+            // Their spoken yes to "I'll try the job … again": that job, as long as Orbit still names it
+            if (memory.dmSaidYes?.kind === 'retry') {
+                const state = await admin.computerState(botId, userId);
+                const named = state.on ? state.retry : null;
+                if (named?.id !== memory.dmSaidYes.id) return '';
+                memory.computerRetry = { id: named.id, title: named.title };
+                return tryAgainNote(named);
+            }
             const people = memory.conversationHistory.filter((line) => line.sender === 'person');
             const said = people.at(-1)?.message;
             const previousAt = people.at(-2)?.timestamp;
@@ -5230,7 +5243,10 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
             propose: async (toolName, shown) => {
                 const entry = fileJobEntry(botId, toolName);
                 if (!entry) return { error: 'That could not be asked.' };
-                const proposed = await approvals.propose({ botId, roomId: room, person: { uuid: userId, ...(memory?.playerName ? { name: memory.playerName } : {}) }, toolName, ...(entry.title ? { toolTitle: entry.title } : {}), entry, args: { ...shown }, decision: fileJobVerdict(toolName), spoken: this.saidOutLoud(where.botId, where.playerId) });
+                // In a call the card is asked about out loud too, and a plain yes starts it, as a tap does
+                const askAloud = memory?.dmInCall === true ? { arabic: isArabic(this.conversationMemory?.lastPersonLine?.(botId, where.playerId!)?.message ?? '') } : undefined;
+                const proposed = await approvals.propose({ botId, roomId: room, person: { uuid: userId, ...(memory?.playerName ? { name: memory.playerName } : {}) }, toolName, ...(entry.title ? { toolTitle: entry.title } : {}), entry, args: { ...shown }, decision: fileJobVerdict(toolName), spoken: this.saidOutLoud(where.botId, where.playerId), ...(askAloud ? { askAloud } : {}) });
+                if (askAloud && proposed.kind === 'waiting' && proposed.line && approvals.isSpokenQuestion?.(proposed.line) && memory) memory.askedAloud ??= proposed.line;
                 return proposed.kind === 'run' ? { error: 'That could not be asked.' } : proposed.result;
             },
         });
@@ -5261,7 +5277,137 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         });
         // What the bar says has changed: read it fresh next time
         this.computerOnCache.delete(`${where.botId}|${userId}`);
+        // In a call, a question this control asked ("Cancel …?") is asked out loud. One at a time: a yes could not say which of two it answers
+        const waiting = [...(memory.computerControls?.asks.values() ?? [])].filter((ask) => !ask.told && !ask.answerable);
+        if (waiting.length === 1 && waiting[0].line) this.askAboutComputer(where.botId, where.playerId, { en: waiting[0].line, ar: waiting[0].line }, { kind: 'control' });
         return result;
+    }
+
+    /**
+     * Asks a question about the computer out loud, in a live call of the direct chat: the question is the whole reply, and a plain
+     * yes to it comes back to that turn (`saidYes`). Undefined when it isn't asked: the typed way stays.
+     */
+    private askAboutComputer(botId: string, playerId: number | undefined, words: { en: string; ar: string }, then: ComputerYes): string | undefined {
+        const memory = playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId) : undefined;
+        if (!memory || playerId === undefined || memory.dmInCall !== true || memory.askedAloud !== undefined || !memory.dmRoomId || !memory.userUuid) return undefined;
+        const arabic = isArabic(this.conversationMemory?.lastPersonLine?.(botId, playerId)?.message ?? '');
+        const question = arabic ? words.ar : words.en;
+        if (!this.approvals?.askComputer?.(botId, memory.dmRoomId, { uuid: memory.userUuid }, { question, then, arabic })) return undefined;
+        memory.askedAloud = question;
+        return question;
+    }
+
+    /** The job "try again" would carry on, as Orbit names it now. */
+    private async retryFor(botId: string, userId: string | undefined, adminApiService?: AdminApiService) {
+        const admin = adminApiService ?? this.adminApiService;
+        if (!admin?.computerState || !userId) return null;
+        try {
+            const state = await admin.computerState(botId, userId);
+            return state.on ? (state.retry ?? null) : null;
+        } catch {
+            return null;
+        }
+    }
+
+    /** What the Brick's own unundoable actions are made of (OwnActions): the same calls as when typed. Null when this is no chat of theirs. */
+    private ownDeps(botId: string, playerId: number, adminApiService?: AdminApiService): OwnDeps | null {
+        const admin = adminApiService ?? this.adminApiService;
+        const memory = this.conversationMemory?.getMemory(botId, playerId);
+        const userId = memory?.userUuid;
+        if (!admin || !memory || !userId) return null;
+        const where = { adminApiService: admin, botId, playerId };
+        return {
+            memory,
+            forget: (keys, kinds) => (this.conversationMemory.forgetThingsReported ?? this.conversationMemory.forgetThings!).call(this.conversationMemory, botId, playerId, keys, kinds),
+            keyApps: async () => (this.appToolsOn(botId, undefined, admin) ? (await loadKeyAppList(botId, this.adminApiUrl, process.env.BOT_SERVICE_TOKEN || '')).apps : []),
+            keyTool: (args) => this.runKeyToolCall(PAYMENT_TOOL, args, where),
+            pageTitle: async (artifactId) => {
+                const chat = this.chatCallFor(botId, playerId);
+                if (!chat) return null;
+                try {
+                    const read = await admin.readArtifact(artifactId, { botId, person: chat.person, chat: chat.chat });
+                    return read.artifact.title.trim() || null;
+                } catch {
+                    return null;
+                }
+            },
+            instant: async (name) => {
+                // Read again: what the owner switched off since stays off
+                this.instantOffers.forget(botId, userId);
+                return InstantOffers.toolNamed(await this.instantFor(botId, playerId, undefined, admin), name) ?? null;
+            },
+            runInstant: async (tool, args, callId) => {
+                const task = newInstantTask();
+                const opened = await openInstantReceipt(admin, botId, userId, task, instantReceiptTitle(tool));
+                try {
+                    const ran = await runInstantTool({ admin, botId, who: { requesterKey: userId }, tool, arguments: args, taskKey: task.key, receiptLink: opened?.link, callId });
+                    task.ended.push(ran.ended);
+                    return ran;
+                } finally {
+                    await endInstantTask(admin, botId, userId, task);
+                }
+            },
+            items: async () => {
+                if (!this.taskToolsOn(botId, playerId)) return null;
+                const answer = await admin.listBrickItems(botId, userId);
+                return answer.ok ? answer.items : null;
+            },
+            cancelItem: (id) => this.runTaskToolCall(CHANGE_TASK_TOOL, { id, action: 'cancel' }, where),
+            jobs: async () => {
+                if (!this.ownBricks.has(botId)) return null;
+                const listed = await admin.controlComputerJobs(botId, userId, { action: 'list', ...(typeof memory.isGuest === 'boolean' ? { isGuest: memory.isGuest } : {}) });
+                return listed.ok && listed.view ? [...(listed.view.job ? [listed.view.job] : []), ...listed.view.queued.filter((job) => job.id !== listed.view!.job?.id)] : null;
+            },
+            findJob: (words, jobs) => findJob(words, jobs as Parameters<typeof findJob>[1]),
+            control: (tool, args, callId) =>
+                runComputerControlTool(tool, args, {
+                    admin,
+                    botId,
+                    userId,
+                    ...(typeof memory.isGuest === 'boolean' ? { isGuest: memory.isGuest } : {}),
+                    state: newControlState(),
+                    // The same attempt sent again goes under the same id
+                    inbound: { eventId: callId },
+                }),
+        };
+    }
+
+    /**
+     * Said out loud, and it can't be undone: what would be done is read now and put on a card, and in a call asked out loud. The
+     * result the model hears, or undefined when this isn't one of those actions.
+     */
+    private async holdOwnAction(botId: string | undefined, tool: string, args: Record<string, unknown>, playerId: number | undefined, adminApiService?: AdminApiService): Promise<unknown> {
+        if (!botId || playerId === undefined || !this.approvals || !isOwnActionCall(tool, args)) return undefined;
+        const deps = this.ownDeps(botId, playerId, adminApiService);
+        if (!deps) return undefined;
+        try {
+            const prepared = await prepareOwnAction(tool, args, deps);
+            if (!prepared) return undefined;
+            if ('result' in prepared) return prepared.result;
+            const name = ownToolName(prepared.hold.kind);
+            const entry = ownEntry(botId, name);
+            if (!entry) return undefined;
+            const asked = await this.askForOk(botId, name, entry, { ...prepared.hold, playerId }, ownVerdict(), playerId);
+            // Spoken and always asked: it never runs from here
+            return asked.kind === 'result' ? asked.result : undefined;
+        } catch (error) {
+            console.warn('[AIService] Could not ask about an action said out loud:', error instanceof Error ? error.message : error);
+            return { success: false, outcome: 'not_sent', error: 'That could not be asked just now. Nothing was done.' };
+        }
+    }
+
+    /** The tap or spoken yes on one of those cards (server/index.ts): done from what the card holds. */
+    async runOwnAction(botId: string, args: unknown, playerUuid: string, callId: string): Promise<unknown> {
+        const own = ownArgsOf(args);
+        const deps = own ? this.ownDeps(botId, own.playerId) : null;
+        // The chat this was asked in is no longer held for them (a restart): nothing is guessed
+        if (!own || !deps || deps.memory?.userUuid !== playerUuid) return { success: false, outcome: 'not_sent', error: "I couldn't do that any more, so nothing was done. Ask me again." };
+        const offered = own.kind === 'forget' ? this.memoryToolsOn(botId)
+            : own.kind === 'payment' ? this.appToolsOn(botId)
+                : own.kind === 'cancelTask' ? this.taskToolsOn(botId, own.playerId)
+                    : this.ownBricks.has(botId);
+        if (!offered) return { success: false, outcome: 'not_sent', error: "That is off now, so nothing was done." };
+        return runOwnAction(own, deps, callId);
     }
 
     /**
@@ -6159,7 +6305,14 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                 // Said out loud in a call (game #2004): what spends and has no card of its own waits for a typed line (see SpokenTurn)
                 const saidOutLoud = this.saidOutLoud(botId, playerId, botClient);
                 if (saidOutLoud && !toolServerMap?.has(toolCall.name) && waitsForTyping(toolCall.name, typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : toolCall.arguments)) {
-                    return { id: toolCall.id, name: toolCall.name, result: { success: false, outcome: 'not_sent', note: SPOKEN_NOT_RUN_NOTE }, endedAt: Date.now() };
+                    // What can't be undone and has no card when typed waits on one that names it (OwnActions). Only where the typed path would offer the tool
+                    const spokenArgs = typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : (toolCall.arguments ?? {});
+                    const offered = !forOthers && !botClient && (toolCall.name === FORGET_MEMORY_TOOL ? channel === 'dm' && this.memoryToolsOn(botId, botClient)
+                        : toolCall.name === PAYMENT_TOOL ? this.appToolsOn(botId, botClient, adminApiService)
+                            : toolCall.name === CHANGE_TASK_TOOL ? taskToolsOffered && this.taskToolsOn(botId, playerId, botClient)
+                                : instantRun);
+                    const held = offered ? await this.holdOwnAction(botId, toolCall.name, spokenArgs, playerId, adminApiService) : undefined;
+                    return { id: toolCall.id, name: toolCall.name, result: held ?? { success: false, outcome: 'not_sent', note: SPOKEN_NOT_RUN_NOTE }, endedAt: Date.now() };
                 }
                 if (!forOthers && !botClient && this.ownBricks?.has(botId ?? '') && playerId !== undefined &&
                     (isComputerTool(toolCall.name) || toolCall.name === 'make_artifact' || toolCall.name === 'change_artifact')) {
@@ -6175,8 +6328,11 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                         if (!memory.pendingNewJob && memory.newJobAskedLine === undefined) {
                             memory.newJobAskedLine = asked.line ?? '';
                             if (asked.title) memory.pendingNewJob = { title: asked.title, ask: true, ...(asked.running ? { running: asked.running } : {}) };
-                            if (asked.line) memory.computerConfirmations?.say(asked.line);
-                            const note = !asked.line ? NEW_JOB_CARD_NOTE : memory.computerConfirmations ? NEW_JOB_ASK_NOTE : newJobAskSaid(asked.line);
+                            // In a call the question is asked out loud, and a plain yes starts the job the card names
+                            const aloud = asked.title ? this.askAboutComputer(botId!, playerId, newJobQuestion(hideSecrets(asked.title), asked.line), { kind: 'newJob', title: asked.title }) : undefined;
+                            if (aloud && memory.pendingNewJob) memory.pendingNewJob.sayYes = true;
+                            if (asked.line && !aloud) memory.computerConfirmations?.say(asked.line);
+                            const note = aloud ? NEW_JOB_ASK_NOTE : !asked.line ? NEW_JOB_CARD_NOTE : memory.computerConfirmations ? NEW_JOB_ASK_NOTE : newJobAskSaid(asked.line);
                             return { id: toolCall.id, name: toolCall.name, result: { success: false, outcome: 'not_sent', note }, endedAt: Date.now() };
                         }
                         return { id: toolCall.id, name: toolCall.name, result: { success: false, outcome: 'not_sent', note: NEW_JOB_ASK_NOTE }, endedAt: Date.now() };
@@ -6184,6 +6340,20 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                     const note = blockedComputerCall(request, toolCall.name, args ?? {}, memory);
                     // A typed yes, or a tap on the card (its title is `newJobAsked`), starts the task the card showed and nothing else: the model's own `job` and `details` never reach the start
                     acceptedTask = request.offer ?? (isComputerTool(toolCall.name) && memory?.newJobAsked?.title.trim() ? memory.newJobAsked.title.trim() : undefined);
+                    if (note === SPOKEN_CONSENT_NOTE && memory) {
+                        // Telling a job, carrying one on, doing one first: asked on a card that names the job
+                        if (TYPED_ONLY_CONTROLS.includes(toolCall.name)) {
+                            const held = await this.holdOwnAction(botId, toolCall.name, args ?? {}, playerId, adminApiService);
+                            if (held) return { id: toolCall.id, name: toolCall.name, result: held, endedAt: Date.now() };
+                        }
+                        // "Try again" said in a call: asked out loud about the job Orbit names
+                        if (toolCall.name === COMPUTER_TOOL && args?.try_again === true && request.retry) {
+                            const retry = await this.retryFor(botId!, memory.userUuid, adminApiService);
+                            if (retry && this.askAboutComputer(botId!, playerId, retryQuestion(hideSecrets(retry.title)), { kind: 'retry', id: retry.id, title: retry.title })) {
+                                return { id: toolCall.id, name: toolCall.name, result: { success: false, outcome: 'not_sent', note: NEW_JOB_ASK_NOTE }, endedAt: Date.now() };
+                            }
+                        }
+                    }
                     if (note) return { id: toolCall.id, name: toolCall.name, result: { success: false, outcome: 'not_sent', note }, endedAt: Date.now() };
                 }
                 switch ((forOthers && ownersOnly) ? '' : instantRun ? INSTANT_RUN_CASE : (isArtifactTool(toolCall.name) && !artifactsEnabled()) || (isFileTool(toolCall.name) && !this.filesOn(botId, adminApiService)) || (isMakeFileTool(toolCall.name) && (!this.makeFileOn() || !!toolServerMap?.has(toolCall.name))) || (isBrickTool(toolCall.name) && !this.brickToolsOn(botId, botClient, adminApiService)) || (isMemoryTool(toolCall.name) && (channel !== 'dm' || !this.memoryToolsOn(botId, botClient))) || (isAppTool(toolCall.name) && !this.appToolsOn(botId, botClient, adminApiService)) || (isKeyTool(toolCall.name) && !this.appToolsOn(botId, botClient, adminApiService)) || (isComputerTool(toolCall.name) && (!!botClient || !this.ownBricks.has(botId ?? ''))) || (isTaskTool(toolCall.name) && (!taskToolsOffered || !this.taskToolsOn(botId, playerId, botClient) || !!toolServerMap?.has(toolCall.name))) || (toolCall.name === OFFER_FILE_TOOL && (!!toolServerMap?.has(toolCall.name) || !reportSources?.offered.has(OFFER_FILE_TOOL))) || (isShowCardsTool(toolCall.name) && (channel !== 'dm' || !!botClient || forOthers || !this.cardsAllowedFor(botId) || !!toolServerMap?.has(toolCall.name))) ? '' : toolCall.name) {
@@ -6842,7 +7012,8 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
             if (held) {
                 const verdict = await approvals.spokenAnswer(botId, spaceName, person, message, turnHeard());
                 if (verdict === 'yes') return true;
-                if (typeof verdict === 'object') {
+                // A question about the computer is never asked in a bubble, so only "again" comes as an object here
+                if (typeof verdict === 'object' && 'again' in verdict) {
                     this.armWhenHeard(botId, spaceName, person, verdict.again, botClient);
                     return verdict.again;
                 }

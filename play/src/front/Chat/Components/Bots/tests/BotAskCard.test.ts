@@ -651,3 +651,52 @@ describe("the card a bot shows before it changes something", () => {
         });
     });
 });
+
+describe("a card whose question is asked out loud (voice rule, 24 Dec 2026)", () => {
+    let target: HTMLElement;
+    let shown: { $destroy: () => void } | undefined;
+    const onTap = vi.fn();
+    const two = [
+        { id: "approve" as const, label: "Send" },
+        { id: "decline" as const, label: "Not now" },
+    ];
+
+    beforeEach(() => {
+        target = document.createElement("div");
+        document.body.appendChild(target);
+        onTap.mockReset().mockResolvedValue(true);
+    });
+
+    afterEach(() => {
+        shown?.$destroy();
+        shown = undefined;
+        target.remove();
+    });
+
+    async function show(value: BotAsk) {
+        shown = new BotAskCard({ target, props: { ask: value, botName: "Scout", now: NOW, onTap } });
+        await tick();
+    }
+    const say = () => target.querySelector('[data-testid="botAskSayYes"]')?.textContent;
+    const order = () =>
+        [...target.querySelectorAll<HTMLElement>('[data-testid="botAskOption"]')].map((b) => b.dataset.option);
+
+    it("says a yes does it, then Not now and the action beside it, as drawn", async () => {
+        await show(ask({ options: two, sayYes: true }));
+        expect(say()).toBe("Say yes, or tap");
+        expect(order()).toEqual(["decline", "approve"]);
+        target.querySelector<HTMLElement>('[data-option="approve"]')?.click();
+        expect(onTap).toHaveBeenCalledWith(expect.anything(), { action: "decide", option: "approve" });
+    });
+
+    it("is as before when it isn't asked out loud", async () => {
+        await show(ask({ options: two }));
+        expect(say()).toBeUndefined();
+        expect(order()).toEqual(["approve", "decline"]);
+    });
+
+    it("says nothing about a yes once it ended or ran out", async () => {
+        await show(ask({ options: two, sayYes: true, expiresAt: NOW - 1 }));
+        expect(say()).toBeUndefined();
+    });
+});

@@ -114,7 +114,7 @@ export const NEW_JOB_NOT_NOW = "not_now";
  * ("Starts when “…” ends" while a job runs), and "Not now" says nothing new starts.
  */
 export function brickNewJobCard(
-    job: { title: string; ask?: boolean; running?: string },
+    job: { title: string; ask?: boolean; running?: string; sayYes?: boolean },
     ll: TranslationFunctions
 ): BotAsk {
     const text = ll.chat.brick.newJobCard;
@@ -123,7 +123,7 @@ export function brickNewJobCard(
             { id: NEW_JOB_START, label: text.start(), line: text.startLine() },
         ]);
     }
-    return ownCard(BRICK_NEW_JOB_CARD, text.ask({ title: job.title }), [
+    const card = ownCard(BRICK_NEW_JOB_CARD, text.ask({ title: job.title }), [
         {
             id: NEW_JOB_START,
             label: text.start(),
@@ -131,6 +131,7 @@ export function brickNewJobCard(
         },
         { id: NEW_JOB_NOT_NOW, label: text.notNow(), line: text.notNowLine() },
     ]);
+    return job.sayYes ? { ...card, sayYes: true } : card;
 }
 
 /**

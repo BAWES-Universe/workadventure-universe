@@ -246,6 +246,9 @@
 
         {#if open}
             {#if question}
+                {#if shown.sayYes}
+                    <span class="ask-say" data-testid="botAskSayYes">{$LL.chat.botAsk.sayYesOrTap()}</span>
+                {/if}
                 <div class="ask-options" role="group" aria-label={shown.title}>
                     {#each question.choices as choice (choice.id)}
                         {@const isTicked = ticked.includes(choice.id)}
@@ -283,7 +286,30 @@
                         </button>
                     {/if}
                 </div>
+            {:else if shown.sayYes && options.length === 2}
+                <!-- Asked out loud too (picture "ask out loud", 24 Dec 2026): the line, then "don't" and the action beside it -->
+                <div class="ask-foot" role="group" aria-label={shown.title}>
+                    <span class="ask-say" data-testid="botAskSayYes">{$LL.chat.botAsk.sayYesOrTap()}</span>
+                    <div class="ask-foot-options">
+                        {#each [...options].reverse() as option (option.id)}
+                            <button
+                                type="button"
+                                class="ask-option"
+                                class:main={option.id === "approve"}
+                                disabled={sending}
+                                data-testid="botAskOption"
+                                data-option={option.id}
+                                on:click={() => tap({ action: "decide", option: option.id })}
+                            >
+                                {option.label}
+                            </button>
+                        {/each}
+                    </div>
+                </div>
             {:else}
+                {#if shown.sayYes}
+                    <span class="ask-say" data-testid="botAskSayYes">{$LL.chat.botAsk.sayYesOrTap()}</span>
+                {/if}
                 <div class="ask-options" role="group" aria-label={shown.title}>
                     {#each options as option (option.id)}
                         <button
@@ -577,6 +603,25 @@
         display: flex;
         flex-direction: column;
         gap: 6px;
+    }
+    /* "Say yes, or tap" at the start, the two buttons at the end; they drop under the line when the card is narrow */
+    .ask-foot {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+    }
+    .ask-say {
+        font-size: 13px;
+        line-height: 18px;
+        color: rgba(255, 255, 255, 0.6);
+    }
+    .ask-foot-options {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        margin-inline-start: auto;
     }
     .ask-option {
         display: flex;

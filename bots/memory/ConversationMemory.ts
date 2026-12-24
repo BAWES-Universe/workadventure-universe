@@ -174,6 +174,8 @@ export interface BotPlayerMemory {
      * turn is asked about out loud (SpokenAsk). Runtime only.
      */
     dmInCall?: boolean;
+    /** This turn is their spoken yes to a question about the computer (SpokenAsk). Runtime only. */
+    dmSaidYes?: import('../mcp/SpokenAsk').ComputerYes;
     /** The question this turn asks the person out loud: it is the whole reply. Runtime only. */
     askedAloud?: string;
     /** What a direct-message turn did about Bricks (game #1996): one it made, a suggestion to show. Goes out with the reply. Runtime only. */
@@ -182,7 +184,7 @@ export interface BotPlayerMemory {
      * Orbit refused to carry a job on in this turn and a new job is a sensible next step (GPT's sixth answer, finding 6): the reply carries a separate "Start a new job" button for
      * the job of this title. Nothing is started by it. Runtime only.
      */
-    pendingNewJob?: { title: string; running?: string; ask?: boolean };
+    pendingNewJob?: { title: string; running?: string; ask?: boolean; sayYes?: boolean };
     /** The line that asked “Start a new job?” in this turn (the start was not made): asked once however often the model calls. Runtime only. */
     newJobAskedLine?: string;
     /** The reply cards (`show_cards`) this turn made: they go out with the reply as its `universe.blocks` field. Runtime only. */

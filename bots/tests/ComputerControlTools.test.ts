@@ -3,7 +3,6 @@
  * Orbit's door is stubbed here with the contract of pieces 1 and 2 (`computers-build/orbit-1-controls/interfaces.md`, piece 2's note of 23 Nov). The words are read from
  * `ComputerControlWords` (the approved steering mock), never written out.
  */
-import { SPOKEN_NOT_RUN_NOTE } from '../ai/SpokenTurn';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('axios', () => ({ default: { get: vi.fn(), post: vi.fn(), request: vi.fn(), isAxiosError: () => false }, isAxiosError: () => false }));
@@ -313,13 +312,14 @@ describe('cancel one job: Brick always asks first, and only the person\'s next m
         expect(await c.deliver()).toEqual([lineOf(CONTROL_WORDS.cancelledQueued, 'Taxi booking')]);
     });
 
-    it('said out loud (game #2004), a job that never started is not cancelled: a typed line does it, and stop and pause still work by voice', async () => {
+    it('said out loud, a job that never started is asked about first, and stop and pause still work by voice', async () => {
         const orbit = door(viewOf(working(), [inLine('job-taxi', 'Taxi booking')]), { cancel: viewOf(working()) });
         const state = newControlState();
         const run = (name: string, args: Record<string, unknown>, spoken: boolean) =>
             runComputerControlTool(name, args, { admin: orbit.admin, botId: BRICK, userId: 'uuid-alice', state, confirmations: new ConfirmationQueue(), ...(spoken ? { spoken: true } : {}) });
         startControlTurn(state, 'Cancel the taxi', true);
-        expect(await run(CANCEL_JOB_TOOL, { job: 'taxi' }, true)).toEqual({ done: false, success: false, note: SPOKEN_NOT_RUN_NOTE });
+        expect(await run(CANCEL_JOB_TOOL, { job: 'taxi' }, true)).toMatchObject({ done: false, asked: true });
+        expect([...state.asks.values()].map((ask) => ask.line)).toEqual([lineOf(CONTROL_WORDS.askCancelQueued, 'Taxi booking')]);
         expect(orbit.acted()).toEqual([]);
         await run(PAUSE_JOB_TOOL, {}, true);
         expect(orbit.acted()).toEqual([{ action: 'pause', jobId: 'job-visa' }]);

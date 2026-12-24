@@ -54,6 +54,17 @@ const ARABIC_LABELS: Readonly<Record<string, string>> = {
     total: 'المبلغ',
     price: 'السعر',
     currency: 'العملة',
+    birthday: 'تاريخ الميلاد',
+    likes: 'تحب',
+    page: 'الصفحة',
+    through: 'عبر',
+    job: 'المهمة',
+    'computer time': 'وقت الكمبيوتر',
+    reminder: 'التذكير',
+    briefing: 'الموجز',
+    watch: 'المتابعة',
+    goal: 'الهدف',
+    also: 'وأيضا',
 };
 
 /** A value that can't be said as it is: an address of a page, data, something cut short, or an id nobody can check by ear. */
@@ -85,6 +96,11 @@ export function composeQuestion(facts: QuestionFacts, arabic: boolean): string |
     const question = arabic
         ? [`سأنفّذ هذا: ${title}${app ? ` في ${app}` : ''}.`, ...details, 'هل أتابع؟'].join(' ')
         : [`I'll do this: ${title}${app ? ` in ${app}` : ''}.`, ...details, 'Shall I go ahead?'].join(' ');
+    return sayable(question);
+}
+
+/** These words when they can be a question asked out loud, else null. */
+export function sayable(question: string): string | null {
     if (question.length > MAX_QUESTION_CHARS) return null;
     // The voice leaves out markup and links: what is heard must be what is written, and no secret is read out
     return spokenVersion(question, MAX_QUESTION_CHARS * 2) === question && hideSecrets(question) === question ? question : null;
@@ -145,6 +161,12 @@ export function parseSpokenAnswer(words: string, sends = false): SpokenAnswer {
 
 /* ----------------------------------------- the asks ----------------------------------------- */
 
+/**
+ * A question about the Brick's computer that is no card of Orbit's: the yes is handed back to the turn, which then does what a typed
+ * yes or a tap would. `newJob`: the "Start a new job?" card. `retry`: trying a failed job again. `control`: "Cancel …?", "Stop …?".
+ */
+export type ComputerYes = { kind: 'newJob'; title: string } | { kind: 'retry'; id: string; title: string } | { kind: 'control' };
+
 /** How a spoken line reached the bot: when it began, and what the worker heard of it being speech. */
 export interface Heard {
     startedAt?: number;
@@ -161,6 +183,8 @@ export interface SpokenAskOf {
     sends: boolean;
     /** The question was asked in Arabic, and so is the line that says to tap. */
     arabic?: boolean;
+    /** Set for a question about the computer (no card of Orbit's). */
+    then?: ComputerYes;
 }
 
 interface Ask extends SpokenAskOf {
@@ -257,7 +281,8 @@ export class SpokenAsks {
             // Not `none`: the detector had no view of it (off, failed, too slow, not watching them), so none is promised next time
             if (heard.speech !== 'none') {
                 this.asks.delete(key);
-                return { kind: 'tap', line: cannotSayLine(ask.arabic === true) };
+                // Only the new job has a card to tap. The others are answered as any line, and can be typed
+                return ask.then && ask.then.kind !== 'newJob' ? { kind: 'dropped' } : { kind: 'tap', line: cannotSayLine(ask.arabic === true) };
             }
         }
         if (ask.askedAgain) {
