@@ -186,7 +186,7 @@ export function readsAgree(raw: RawSheet, tab: Tab): boolean {
 }
 
 /** An empty cell a link lies on: nothing and an empty text read as the same thing, as the writer turns one into the other. */
-export const linkedBlank = (cell: Cell): boolean => !!cell.link && !cell.f && (cell.t === 'z' || (cell.t === 's' && cell.v === ''));
+export const linkedBlank = (cell: Cell): boolean => !!cell.link && (cell.t === 'z' || (cell.t === 's' && cell.v === ''));
 
 /** One tab written as one comparable text: every cell's type, value, number format, link target and note, and what is merged or hidden. */
 function canonical(tab: Tab): string {
