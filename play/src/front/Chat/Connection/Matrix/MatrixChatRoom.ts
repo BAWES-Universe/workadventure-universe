@@ -1133,37 +1133,41 @@ export class MatrixChatRoom
      */
     async sendMessageConfirmed(message: string, pick?: CardPick): Promise<void> {
         // Plain words: a reply picked in another chat (the composer's reply target is global) is not this message's
+        await this.sendOrDrop({
+            body: message,
+            msgtype: MsgType.Text,
+            formatted_body: message,
+            // A tap on a card says which card and item it was about (the words are all the person saw and said)
+            ...(pick ? { [CARD_PICK_KEY]: { v: 1, ...pick } } : {}),
+        });
+    }
+
+    /**
+     * Sends one message and rejects when the chat server did not take it, leaving no copy behind. The SDK would keep a refused one
+     * out of sight (pending events are detached): it never reaches the timeline, holds back later sends, and may go after a reload.
+     */
+    private async sendOrDrop(content: RoomMessageEventContent): Promise<void> {
         // The send's own transaction id: the event the chat keeps for it is found by this, never by its words
         const txnId = this.matrixRoom.client.makeTxnId();
-        // The local copy of these words, seen while the request is out: the server can take them (its copy comes back by sync) before the
-        // request itself fails, and then they were sent, not lost
+        // The local copy, seen while the request is out: the server can take it (its copy comes back by sync) before the
+        // request itself fails, and then it was sent, not lost
         let local: MatrixEvent | undefined;
         const onEcho = (event: MatrixEvent) => {
             if (event.getTxnId() === txnId) local = event;
         };
         this.matrixRoom.on(RoomEvent.LocalEchoUpdated, onEcho);
         try {
-            await this.matrixRoom.client.sendMessage(
-                this.matrixRoom.roomId,
-                {
-                    body: message,
-                    msgtype: MsgType.Text,
-                    formatted_body: message,
-                    // A tap on a card says which card and item it was about (the words are all the person saw and said)
-                    ...(pick ? { [CARD_PICK_KEY]: { v: 1, ...pick } } : {}),
-                },
-                txnId
-            );
+            await this.matrixRoom.client.sendMessage(this.matrixRoom.roomId, content, txnId);
         } catch (error) {
-            // The event the chat kept for a try again is dropped: only the person's own next try may send these words
+            // The event the chat kept for a try again is dropped: only the person's own next try may send this
             const dropped = dropFailedSend(this.matrixRoom, this.matrixRoom.client, txnId);
             for (const eventId of dropped) {
                 this.notSentEvents.delete(eventId);
             }
-            // Left as is, on purpose: when the answer was lost and sync has not shown the copy yet, a new tap is a new transaction and the Brick can read the same
-            // choice twice. The SDK (32.4.0, Room.addPendingEvent) refuses a transaction id it has seen, even after the event was cancelled, so the old one cannot be used
-            // again; keeping the unsent copy for the chat's own Retry would show a second, not-sent message beside the card. The words are the same plain sentence.
-            // Nothing was left to drop and the server's copy replaced the local one (or says sent): the words went, so this is not a failure
+            // Left as is, on purpose: when the answer was lost and sync has not shown the copy yet, a new try is a new transaction and the message can
+            // arrive twice. The SDK (32.4.0, Room.addPendingEvent) refuses a transaction id it has seen, even after the event was cancelled, so the old one cannot be used
+            // again; keeping the unsent copy for the chat's own Retry would show a second, not-sent message.
+            // Nothing was left to drop and the server's copy replaced the local one (or says sent): it went, so this is not a failure
             if (dropped.length === 0 && local && (local.status === null || local.status === EventStatus.SENT)) return;
             throw error;
         } finally {
@@ -1612,8 +1616,8 @@ export class MatrixChatRoom
 
     /**
      * Sends a recorded voice note as an audio message with Element's voice flag, so Element shows it as a voice message
-     * (and draws its shape) as it does ours. A failed UPLOAD rejects: the composer keeps the note to retry. A message the chat
-     * server refuses stays in the chat as not sent, with its reply and its retry, so the composer must not keep it too.
+     * (and draws its shape) as it does ours. Unlike `sendFiles` it fails loudly, also when the chat server refuses the message:
+     * the composer keeps the note, the only copy, to retry.
      */
     async sendVoiceNote(file: File, details: VoiceNoteDetails): Promise<void> {
         // Taken now, before the upload: the composer's reply target is global, and may be gone or another chat's after it
@@ -1621,7 +1625,7 @@ export class MatrixChatRoom
         const content = await this.fileContent(file, details, undefined, true);
         if (replyTo !== undefined)
             Object.assign(content, { "m.relates_to": { "m.in_reply_to": { event_id: replyTo } } });
-        await this.sendInOrder([content]);
+        await this.sendOrDrop(content as unknown as RoomMessageEventContent);
     }
 
     private async postFile(file: File, voice?: VoiceNoteDetails, plain = false) {
