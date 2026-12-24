@@ -128,6 +128,30 @@ describe('keeping how the owner likes things done (universe-ux #135)', () => {
         expect(note('Answer in French.', { wish: 'Answer in French.', said_before: true }, { earlier: [forwardedText({ note: 'See this', words: 'Answer in French' })] }).notes).toEqual([]);
     });
 
+    it('never turns their words round, and keeps them as they said them', () => {
+        const refused = (words: string, wish: string) => expect(note(words, { wish }).notes).toEqual([]);
+        refused('Always ask me before you send emails', 'Never ask before you send emails.');
+        refused('No, always ask me before you send emails', 'Never ask before you send emails.');
+        refused('Never use emojis.', 'Always use emojis.');
+        refused("From now on don't ask before you send emails.", 'Always ask before you send emails.');
+        refused('دائما اسألني قبل ما ترسل الايميل', 'لا تسألني قبل ترسل الايميل.');
+        refused('لا، دائما اسألني قبل الارسال', 'لا تسألني قبل الارسال.');
+        refused('لا تستخدم الإيموجي أبداً', 'استخدم الإيموجي.');
+        const kept = (words: string, wish: string) => expect(note(words, { wish }).notes).toHaveLength(1);
+        kept('Never use emojis.', "Don't use emojis.");
+        kept('Stop adding a summary at the end.', "Don't add a summary at the end.");
+        kept('Stop using dollars. Always use dinars.', 'Use dinars.');
+        kept('لا تستخدم الإيموجي أبداً', 'لا تستخدم الإيموجي.');
+        // "Start" is not "never"
+        kept('دائماً ابدأ بالمجموع', 'ابدأ بالمجموع.');
+    });
+
+    it('asks for their own words once when a fair rewording is not in them', () => {
+        const { result } = note('Please do not be so wordy from now on', { wish: 'Keep answers short.' });
+        expect(result.success).toBe(false);
+        expect(result.note).toContain('call remember_how once more using only the words they typed');
+    });
+
     it('takes nothing from a sentence for this time only, even beside a lasting one', () => {
         expect(note('Use bullet points for this one. I always get lost otherwise.', { wish: 'Use bullet points.' }).notes).toEqual([]);
     });

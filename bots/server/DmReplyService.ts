@@ -671,6 +671,8 @@ export class DmReplyService extends BaseBehavior {
             // A forwarded message's words are somebody else's: they stay in the history (the Brick reads them as material) but nothing is learned about the person from them, only from what they wrote themselves
             const own = withoutForwardedMaterial(text);
             memory.addMessage(botId, playerId, original, 'person', DM_SPACE_NAME, !hooks.note && own === text, undefined, hooks.namesFile === true);
+            const kept = hooks.note ? memory.getMemory(botId, playerId)?.conversationHistory.at(-1) : undefined;
+            if (kept) kept.fromSystem = true;
             if (!hooks.note && own !== '') memory.extractPersonalInfo(botId, playerId, own, DM_SPACE_NAME);
             noted?.keep();
         }

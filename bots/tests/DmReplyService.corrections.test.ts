@@ -63,9 +63,11 @@ describe('a correction in a direct chat', () => {
     });
 
     it('is not offered to be kept for a line the system wrote', async () => {
-        const { dm, seen } = await service();
+        const { dm, seen, held } = await service();
         const reply = await dm.replyNow(BOT, person, 'Always do it this way', [], { roomId: '!room', note: true });
         expect(seen[0]).toBeUndefined();
+        // Nor is it one of their earlier lines later on
+        expect(held().conversationHistory.find((line) => line.sender === 'person')?.fromSystem).toBe(true);
         expect(reply.saveCorrection).toBeUndefined();
     });
 });
