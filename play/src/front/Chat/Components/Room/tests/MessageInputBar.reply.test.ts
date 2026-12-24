@@ -708,6 +708,49 @@ describe("a reply picked in one chat, when another chat is opened", () => {
         expect(replyShown(target)).toBeUndefined();
     });
 
+    it("keeps the reply for words typed in a second box as the box with the failed files leaves", async () => {
+        const uploading = held<number[]>();
+        const room = chatA();
+        Object.assign(room, { sendFiles: () => uploading.promise });
+        const { box, target } = await openBox(room);
+        selectedChatMessageToReply.set(message("$one"));
+        await settle();
+        await attachAndSend(box, target);
+        uploading.resolve([1]);
+        await settle();
+        const second = await openBox(room);
+        const field = second.target.querySelector<HTMLElement>('[data-testid="messageInput"]')!;
+        field.innerHTML = "new words";
+        field.dispatchEvent(new Event("input"));
+        await settle();
+
+        closeBox(box);
+
+        expect(get(selectedChatMessageToReply)?.id).toBe("$one");
+    });
+
+    it("adds no reply when a retry of the kept files fails after their box left", async () => {
+        vi.spyOn(console, "error").mockImplementation(() => {});
+        const retrying = held<number[]>();
+        const room = chatA();
+        const sendFiles = vi.fn(() => retrying.promise);
+        sendFiles.mockResolvedValueOnce([1]);
+        Object.assign(room, { sendFiles });
+        const { box, target } = await openBox(room);
+        selectedChatMessageToReply.set(message("$one"));
+        await settle();
+        await attachAndSend(box, target);
+        target.querySelector<HTMLButtonElement>('[data-testid="sendMessageButton"]')?.click();
+        await settle();
+        closeBox(box);
+
+        retrying.reject(new Error("no"));
+        await settle();
+
+        expect(sendFiles).toHaveBeenCalledTimes(2);
+        expect(drafts.get("!a-0")?.replyingToMessageId).toBeNull();
+    });
+
     it("keeps what was typed while the draft was being read", async () => {
         const reading = held<unknown>();
         vi.spyOn(draftMessageService, "loadDraft").mockReturnValueOnce(reading.promise as never);

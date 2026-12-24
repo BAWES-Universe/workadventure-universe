@@ -12,7 +12,8 @@
     const countUp = (counts: Map<string, number>, chat: string) => counts.set(chat, (counts.get(chat) ?? 0) + 1);
     // Chats that sent something since their draft was last written: the reply that draft still names is over
     const sentSinceSaved = new Set<string>();
-    // Every time a message is picked to reply to, also the same one again. Unlike `touches`, a box opening is not counted
+    // Every time a message is picked to reply to, also the same one again, and every input that leaves words in a box:
+    // the reply showing is then meant for them. Unlike `touches`, a box opening is not counted
     let picks = 0;
     // Kept for as long as the page: there is nothing to let go of
     // eslint-disable-next-line svelte/no-ignored-unsubscribe
@@ -192,6 +193,8 @@
     // Files left to send again after the rest went with a reply, and the pick that gave them that reply back: until
     // something else is picked, the reply ends with them (removed, or gone with this box)
     let keptFilesReply: { ids: Set<string>; pick: number } | undefined;
+    // Set as the box leaves
+    let goesWithFiles = false;
 
     function keepReplyForFiles(
         kept: typeof files,
@@ -703,7 +706,8 @@
      */
     function giveReplyBack(reply: ChatMessage | string | undefined, sentAt: ReturnType<typeof replyCounts>) {
         const now = replyCounts();
-        if (!reply || now.touches !== sentAt.touches) return;
+        // Not once the box left and took the files this reply was kept for: a retry of them that fails later adds nothing
+        if (!reply || goesWithFiles || now.touches !== sentAt.touches) return;
         if (typeof reply === "string" && now.sends !== sentAt.sends) return;
         if (destroyed) keepReplyInDraft(typeof reply === "string" ? reply : reply.id);
         else if (get(selectedChatMessageToReply) !== null) return;
@@ -748,7 +752,10 @@
     function onInputHandler() {
         // The field itself: the bound message can still hold what was there before this key.
         if (isEmptyMessage(messageInput?.innerHTML ?? message)) typingSignal.stop();
-        else typingSignal.keyTyped();
+        else {
+            typingSignal.keyTyped();
+            picks += 1;
+        }
     }
 
     // Something (the Picture in Picture chat button) asked for the cursor to go in the message box.
@@ -891,7 +898,7 @@
         // A key held in the box is never kept as a draft, on screen or on this device (game #2044)
         const draftText = keyHeld ? "" : message;
         // A reply picked again for files left to send goes with them, and they go with this box, unless a line stays
-        const goesWithFiles =
+        goesWithFiles =
             isEmptyMessage(draftText) &&
             keptFilesReply?.pick === picks &&
             files.some(({ id }) => keptFilesReply?.ids.has(id));
