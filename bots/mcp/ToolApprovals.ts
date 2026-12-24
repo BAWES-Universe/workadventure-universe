@@ -633,7 +633,7 @@ export class ToolApprovals {
                 : composeQuestion({ toolName: facts.action.toolName, title: facts.title, ...(facts.actsAs ? { actsAs: facts.actsAs } : {}), lines: facts.lines, notReviewed: facts.notReviewed }, input.askAloud.arabic);
         if (!question) return { result: WAITING_RESULT, line: cannotSayLine(input.askAloud.arabic) };
         const sends = /send|reply|forward|share|publish|invite|post/i.test(`${facts.action.toolName} ${facts.title}`);
-        const kept = this.spokenAsks.prepare(SpokenAsks.key(card.botId, card.roomId, card.person.uuid), { cardId: facts.action.id, revision: facts.action.revision, question, sends });
+        const kept = this.spokenAsks.prepare(SpokenAsks.key(card.botId, card.roomId, card.person.uuid), { cardId: facts.action.id, revision: facts.action.revision, question, sends, arabic: input.askAloud.arabic });
         return kept ? { result: ASKED_ALOUD_RESULT, line: question } : undefined;
     }
 
@@ -655,7 +655,7 @@ export class ToolApprovals {
     /**
      * A line this person said out loud while they are asked about a card. `yes`: it approves that card, as their tap would, once.
      * The card must be the one asked about, unchanged and still waiting, with none shown to them since they heard the question.
-     * Never throws.
+     * `again`: the words to say back instead, the question once more or that they should tap. Never throws.
      */
     async spokenAnswer(botId: string, roomId: string, person: Asker, words: string, heard: Heard): Promise<SpokenVerdict['kind'] | { again: string }> {
         const key = SpokenAsks.key(botId, roomId, person.uuid);
@@ -683,6 +683,7 @@ export class ToolApprovals {
         }
         const verdict = this.spokenAsks.answer(key, words, heard, this.yesWaitMs);
         if (verdict.kind === 'again') return { again: verdict.question };
+        if (verdict.kind === 'tap') return { again: verdict.line };
         if (verdict.kind === 'yes') {
             card.saidYes = true;
             await this.handleTap(botId, roomId, person, { ask: asked.cardId, revision: asked.revision, tap: { action: 'decide', option: 'approve' } });

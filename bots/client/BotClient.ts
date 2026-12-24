@@ -64,7 +64,8 @@ import type { PrivateEventPusherToFront } from '@workadventure/messages';
 import { audioFileNameFor } from '../utils/audioFileName';
 import { isGreetingReply } from './GreetingReply';
 import { playerOfReply, ReplyReaders } from './ReplyReaders';
-import { inAloudTurn } from './AloudTurn';
+import { inAloudTurn, type HeardLine } from './AloudTurn';
+import type { SpeechHeard } from '../voice/SpokenSpeech';
 import { heldTurn, inArrivedTurn, inTurn, keepTurnToOne, privateTurn, type PrivateTurn } from './PrivateTurn';
 import { isCallSpaceName, parseCallSpaceName } from '../../libs/shared-utils/src/Space/callSpaceName';
 
@@ -580,7 +581,7 @@ export class BotClient {
     }
 
     /** What a person said by holding the bot's button, heard and allowed: theirs to the bot alone, and answered to them alone. */
-    private takeHeldTurn(spaceName: string, playerId: number, text: string, startedAt?: number): void {
+    private takeHeldTurn(spaceName: string, playerId: number, text: string, heard?: HeardLine): void {
         if (!this.behavior || !playerId) return;
         this.attention.addressed(spaceName, playerId);
         this.noteSpoken(spaceName, playerId);
@@ -595,7 +596,7 @@ export class BotClient {
                         Sentry.captureException(sanitizedError(error, `onChatMessage failed for a held turn (${error?.name ?? 'Error'})`));
                     })
                 ),
-            { startedAt }
+            heard
         ).catch(() => undefined);
     }
 
@@ -3366,7 +3367,7 @@ export class BotClient {
         this.voice.playerIdOf = (personId) => BotClient.playerIdOf(personId);
         this.voice.isMeeting = (spaceName) => this.isMeetingSpace(spaceName);
         this.voice.mayHold = (spaceName, personId) => this.mayHold(spaceName, BotClient.playerIdOf(personId));
-        this.voice.onHeldTurn = (spaceName, personId, text, startedAt) => this.takeHeldTurn(spaceName, BotClient.playerIdOf(personId), text, startedAt);
+        this.voice.onHeldTurn = (spaceName, personId, text, heard) => this.takeHeldTurn(spaceName, BotClient.playerIdOf(personId), text, heard);
         this.voice.onAudience = (spaceName) => this.speech?.audience(spaceName);
         // What live calls use (the audio heard, the seconds spoken) is booked in Orbit, against the person and whoever paid (0.5.0 spend caps)
         if (adminApiService.isConfigured() && process.env.BOT_SERVICE_TOKEN) {
@@ -3547,6 +3548,12 @@ export class BotClient {
     spokenStartInCall(spaceName: string, turnId: string): number | undefined {
         const caller = this.callerIds.get(spaceName);
         return caller ? this.voice?.startedAt(spaceName, caller, turnId) : undefined;
+    }
+
+    /** Whether the worker heard a voice in a spoken line of the caller's. */
+    spokenSpeechInCall(spaceName: string, turnId: string): SpeechHeard | undefined {
+        const caller = this.callerIds.get(spaceName);
+        return caller ? this.voice?.speech.heard(caller, turnId) : undefined;
     }
 
     /** The question each person's held turn waits to hear said (SpokenAsk). */

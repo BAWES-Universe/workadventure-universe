@@ -87,7 +87,8 @@ person's voice in that stretch's audio. `heard`: it did. `none`: it had all of t
 off, failed, had no view of this person or of part of the audio, or did not answer within
 `VOICE_SPEECH_EVIDENCE_TIMEOUT_MS`; `cleared` stretches are always `unknown`. A worker from before leaves it out, which
 means `unknown`. It only records: what goes to the hearing, what becomes a line and when the bot stops talking are the same
-whatever it says. The message waits for the detector only while the detector still has some of that audio to get through,
+whatever it says. The bot server uses it for one thing: a spoken yes to a question asked out loud before an action counts
+only with `heard`, or from a worker that never sends the field. The message waits for the detector only while the detector still has some of that audio to get through,
 and never past a later message about the same person or the end of their being heard. `POST /hear` answers with the same
 `speech` field beside `text`, for the held clip.
 

@@ -75,7 +75,10 @@ export function sayingCallReplies(calls: Pick<BotManager, 'callOf' | 'noteCallRo
         // A plain yes to the question the Brick asked out loud is used up here: the model never reads it, so nothing runs twice
         let askedAgain: string | undefined;
         if (spoken && !hooks.note && asks && hooks.roomId) {
-            const verdict = await asks.spokenAnswer(botId, hooks.roomId, person, spoken.words, { startedAt: call.client.spokenStartInCall?.(call.spaceName, spoken.turnId) });
+            const verdict = await asks.spokenAnswer(botId, hooks.roomId, person, spoken.words, {
+                startedAt: call.client.spokenStartInCall?.(call.spaceName, spoken.turnId),
+                ...call.client.spokenSpeechInCall?.(call.spaceName, spoken.turnId),
+            });
             if (verdict === 'yes') return { text: '', media: [], answeredTogether: true };
             if (typeof verdict === 'object') askedAgain = verdict.again;
         }

@@ -4,7 +4,7 @@
 //   - a session may ask it (`confirm`, `heard`) for its view of one person; only the interruption control of a bot named
 //     for the owner rollout does (yieldControl.ts), and whenever it cannot tell, the answer is today's rule
 //   - recognition may ask whether it heard speech in one stretch (`stretch`), and hold to talk whether it does in one clip
-//     (`clip`). The answer is only written down beside the words; nothing decides on it, and when it cannot tell, or not in
+//     (`clip`). The answer is only written down beside the words; nothing here decides on it, and when it cannot tell, or not in
 //     time, the answer is `unknown`
 //   - a failure, an overload, a late answer or a dropped frame only moves a counter
 //   - it is given only audio the session was already allowed to hear, after the session has handled it, and it keeps its

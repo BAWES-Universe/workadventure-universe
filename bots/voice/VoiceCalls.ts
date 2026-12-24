@@ -25,6 +25,7 @@
 import { randomUUID } from 'node:crypto';
 import { HELD_BYTES_PER_MS, type HeldAnswer, type HeldRequest } from './HeldTalk';
 import { SpokenSpeech } from './SpokenSpeech';
+import type { HeardLine } from '../client/AloudTurn';
 import type { PrivateEventPusherToFront, SpaceUser } from '@workadventure/messages';
 import { SAY_ONLY_FOR, SESSION_ENDED } from './protocol';
 import type { FromWorker, LeaveReason, ListenInfo, ListenReason, ProviderPart, ToWorker, VoiceDraft, VoiceMode, VoiceSignal, VoiceStatus } from './protocol';
@@ -195,7 +196,7 @@ export class VoiceCalls {
     /** A meeting room's space: there the bot only takes part in the audio, so nothing held is heard. */
     isMeeting?: (spaceName: string) => boolean;
     /** The words of a held turn, for the bot to answer to that person alone. */
-    onHeldTurn?: (spaceName: string, personId: string, text: string, startedAt?: number) => void;
+    onHeldTurn?: (spaceName: string, personId: string, text: string, heard: HeardLine) => void;
     /** Calls whose audio is connected both ways, and the rooms the bot is in: whether anyone can hear it now. */
     private readonly joined = new Map<string, number>();
     /** Who is speaking to the bot right now in each bubble, and when someone last started. */
@@ -485,7 +486,7 @@ export class VoiceCalls {
         if (!heard?.held || heard.used) return;
         heard.used = true;
         this.draft(spaceName, personId, { turnId, state: 'final', text: heard.text, onlyYou: true });
-        this.onHeldTurn?.(spaceName, personId, heard.text, this.startedAt(spaceName, personId, turnId));
+        this.onHeldTurn?.(spaceName, personId, heard.text, { startedAt: this.startedAt(spaceName, personId, turnId), ...this.speech.heard(personId, turnId) });
     }
 
     /** "Send" on words a held turn offered back: they are taken as they were heard, if this person may still ask. */
@@ -551,7 +552,7 @@ export class VoiceCalls {
             return;
         }
         this.onActivity?.(spaceName);
-        this.speech.note(personId, turnId, answer.speech);
+        this.speech.note(personId, turnId, answer.speech, answer.ok);
         this.remember(spaceName, personId, turnId, text, true);
         if (answer.ok && !capped) this.takeHeld(spaceName, personId, turnId);
         else this.draft(spaceName, personId, { turnId, state: 'lost', text, reason: capped ? 'cap' : 'provider', onlyYou: true });

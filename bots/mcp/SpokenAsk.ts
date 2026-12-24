@@ -5,6 +5,9 @@
  * what and price. The ask counts only once those words were heard whole, only for a plain yes that began after them, only from
  * the person asked, and once. Anything else runs nothing: it is asked once more, and the card stays to tap.
  *
+ * Where the voice worker says what its speech detector (Silero) heard, the yes also needs a voice heard in it. None heard:
+ * asked once more. No view of it at all: asking again would bring no more, so the person is told to tap.
+ *
  * Asks are kept in memory alone: a restart forgets them, and so never approves.
  */
 import { plainWords } from '../ai/ComputerTryAgain';
@@ -145,7 +148,7 @@ export function parseSpokenAnswer(words: string, sends = false): SpokenAnswer {
 /** How a spoken line reached the bot: when it began, and what the worker heard of it being speech. */
 export interface Heard {
     startedAt?: number;
-    /** True where the worker reports `speech` at all: a line of its without the value is then not taken as heard. */
+    /** True where the worker reports `speech` at all: a line of its without the value is then not taken as heard. An older worker never does. */
     speechReported?: boolean;
     speech?: string;
 }
@@ -156,6 +159,8 @@ export interface SpokenAskOf {
     question: string;
     /** The question is about sending something, so "send it" answers it. */
     sends: boolean;
+    /** The question was asked in Arabic, and so is the line that says to tap. */
+    arabic?: boolean;
 }
 
 interface Ask extends SpokenAskOf {
@@ -174,6 +179,8 @@ export type SpokenVerdict =
     | { kind: 'no' }
     /** Nothing runs: the question is asked once more. */
     | { kind: 'again'; question: string }
+    /** Nothing runs and the ask is gone: whether a voice said the yes can't be told, so the card is for a tap. */
+    | { kind: 'tap'; line: string }
     /** Nothing runs and the ask is gone: the line is answered as any other, and the card stays to tap. */
     | { kind: 'dropped' }
     /** Nothing was asked. */
@@ -239,12 +246,19 @@ export class SpokenAsks {
             return { kind: 'no' };
         }
         const inTime = ask.heardAt !== undefined && heard.startedAt !== undefined && heard.startedAt >= ask.heardAt && heard.startedAt - ask.heardAt <= waitMs;
-        // The one place what the worker heard of the voice holds a spoken yes back. No worker reports it yet
-        const isSpeech = !(heard.speechReported && heard.speech !== 'heard');
-        if (answer === 'yes' && inTime && isSpeech) {
-            // Used up before anything is awaited: the same words again find nothing
-            this.asks.delete(key);
-            return { kind: 'yes', ask };
+        if (answer === 'yes' && inTime) {
+            // The one place what the worker heard of the voice holds a spoken yes back
+            const isSpeech = !heard.speechReported || heard.speech === 'heard';
+            if (isSpeech) {
+                // Used up before anything is awaited: the same words again find nothing
+                this.asks.delete(key);
+                return { kind: 'yes', ask };
+            }
+            // Not `none`: the detector had no view of it (off, failed, too slow, not watching them), so none is promised next time
+            if (heard.speech !== 'none') {
+                this.asks.delete(key);
+                return { kind: 'tap', line: cannotSayLine(ask.arabic === true) };
+            }
         }
         if (ask.askedAgain) {
             this.asks.delete(key);

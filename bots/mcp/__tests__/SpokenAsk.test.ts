@@ -14,6 +14,7 @@ import { ToolGate } from '../ToolGate';
 import { AIService } from '../../ai/AIService';
 import { inAloudTurn } from '../../client/AloudTurn';
 import { sayingCallReplies } from '../../server/CallReplies';
+import { SpokenSpeech } from '../../voice/SpokenSpeech';
 
 vi.mock('../../client/BotClient', () => ({ BotClient: vi.fn() }));
 
@@ -210,13 +211,46 @@ describe('asked out loud', () => {
         ['begun over the question', async (s: ReturnType<typeof setup>) => { const startedAt = s.clock.now - 1; s.heard(); return s.say('yes', { startedAt }); }],
         ['late', async (s: ReturnType<typeof setup>) => { s.heard(); s.clock.now += 31_000; return s.say('yes'); }],
         ['with no start seen', async (s: ReturnType<typeof setup>) => { s.heard(); return s.say('yes', { startedAt: undefined }); }],
-        ['not heard as speech by a worker that says', async (s: ReturnType<typeof setup>) => { s.heard(); return s.say('yes', { speechReported: true, speech: 'noise' }); }],
-        ['with no value from a worker that reports one', async (s: ReturnType<typeof setup>) => { s.heard(); return s.say('yes', { speechReported: true }); }],
+        ['in which a worker that says heard no voice', async (s: ReturnType<typeof setup>) => { s.heard(); return s.say('yes', { speechReported: true, speech: 'none' }); }],
     ])('does not take a yes %s', async (_what, act) => {
         const s = setup();
         await s.propose();
         expect(await act(s)).toEqual({ again: QUESTION });
         expect(s.run).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        ['could not tell', 'unknown'],
+        ['left the value out of this one', undefined],
+    ])('says to tap, and keeps the card, when a worker that says %s', async (_what, speech) => {
+        const s = setup();
+        await s.propose();
+        s.heard();
+        expect(await s.say('yes', { speechReported: true, speech })).toEqual({ again: cannotSayLine(false) });
+        expect(await s.say('yes', { speechReported: true, speech: 'heard' })).toBe('none');
+        expect(s.run).not.toHaveBeenCalled();
+        expect(s.orbit.actions.get('act_1')!.status).toBe('waiting');
+        await s.approvals.handleTap('b1', ROOM, SARA, { ask: 'act_1', revision: 1, tap: { action: 'decide', option: 'approve' } as never });
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(s.run).toHaveBeenCalledTimes(1);
+    });
+
+    it('says to tap in Arabic where it asked in Arabic', async () => {
+        const s = setup();
+        const proposed = await s.propose({ askAloud: { arabic: true } });
+        const question = (proposed as { line: string }).line;
+        s.heard(question);
+        expect(await s.say('اي', { speechReported: true, speech: 'unknown' })).toEqual({ again: cannotSayLine(true) });
+    });
+
+    it('takes a yes from a worker that never says what it heard, or that heard a voice', async () => {
+        for (const extra of [{}, { speechReported: false, speech: 'unknown' }, { speechReported: true, speech: 'heard' }]) {
+            const s = setup();
+            await s.propose();
+            s.heard();
+            expect(await s.say('yes', extra)).toBe('yes');
+            expect(s.run).toHaveBeenCalledTimes(1);
+        }
     });
 
     it.each(['no', 'wait, stop', 'change it to Sara', 'yes but not yet', 'خلاص', 'لا لا', 'ايه بس غيرها'])('"%s" cancels, and a yes after it does nothing', async (words) => {
@@ -417,7 +451,8 @@ describe('in a call, from the tool call to the yes', () => {
      */
     function live(c: ReturnType<typeof call>) {
         const turn = { say: vi.fn(async () => true), moreWords: vi.fn(), done: vi.fn(), heardWhole: vi.fn(async () => true) };
-        const client = { heardInCall: () => true, startCallReply: () => turn, spokenStartInCall: () => c.clock.now };
+        const speech = new SpokenSpeech();
+        const client = { heardInCall: () => true, startCallReply: () => turn, spokenStartInCall: () => c.clock.now, spokenSpeechInCall: (_space: string, turnId: string) => speech.heard(SARA.uuid, turnId) };
         const calls = { callOf: () => ({ client, spaceName: 'space-1' }), noteCallRoom: vi.fn(), hangUpCall: vi.fn() };
         const results: Array<Record<string, unknown>> = [];
         const reply = vi.fn(async () => {
@@ -425,7 +460,9 @@ describe('in a call, from the tool call to the yes', () => {
             return { text: (results[0].sharedLine as string | undefined) ?? 'Check the card.', media: [] };
         });
         const run = sayingCallReplies(calls as never, reply, undefined, c.approvals);
-        const speak = async (words: string, turnId: string) => {
+        /** `said`: what the worker sent as `speech` with this line; left out, as an older worker does. */
+        const speak = async (words: string, turnId: string, said?: string) => {
+            speech.note(SARA.uuid, turnId, said);
             const given = await run('b1', SARA, words, [], { roomId: ROOM, spoken: { turnId, words } });
             // The question is over before they can speak again
             await new Promise((resolve) => setTimeout(resolve, 0));
@@ -463,6 +500,48 @@ describe('in a call, from the tool call to the yes', () => {
         expect(await l.speak('hmm', 't2')).toMatchObject({ text: l.results[0].sharedLine });
         expect(l.reply).not.toHaveBeenCalled();
         expect(c.run).not.toHaveBeenCalled();
+    });
+
+    it.each(['heard', undefined])('takes the yes when the worker sends %s with it', async (said) => {
+        const c = call(true);
+        const l = live(c);
+        await l.speak('email Ali about lunch', 't1', said);
+        await l.speak('yes', 't2', said);
+        expect(c.run).toHaveBeenCalledTimes(1);
+    });
+
+    it('asks again when no voice was heard in the yes, then takes one with a voice in it', async () => {
+        const c = call(true);
+        const l = live(c);
+        await l.speak('email Ali about lunch', 't1', 'heard');
+        l.reply.mockClear();
+        expect(await l.speak('yes', 't2', 'none')).toMatchObject({ text: l.results[0].sharedLine });
+        expect(c.run).not.toHaveBeenCalled();
+        await l.speak('yes', 't3', 'heard');
+        expect(c.run).toHaveBeenCalledTimes(1);
+        expect(l.reply).not.toHaveBeenCalled();
+    });
+
+    it('leaves the card to a tap after a second yes with no voice heard', async () => {
+        const c = call(true);
+        const l = live(c);
+        await l.speak('email Ali about lunch', 't1', 'heard');
+        await l.speak('yes', 't2', 'none');
+        await l.speak('yes', 't3', 'none');
+        await l.speak('yes', 't4', 'heard');
+        expect(c.run).not.toHaveBeenCalled();
+        expect(c.orbit.actions.get('act_1')!.status).toBe('waiting');
+    });
+
+    it('says to tap, without the model, when the worker could not tell', async () => {
+        const c = call(true);
+        const l = live(c);
+        await l.speak('email Ali about lunch', 't1', 'unknown');
+        l.reply.mockClear();
+        expect(await l.speak('yes', 't2', 'unknown')).toMatchObject({ text: cannotSayLine(false) });
+        expect(l.reply).not.toHaveBeenCalled();
+        expect(c.run).not.toHaveBeenCalled();
+        expect(c.orbit.actions.get('act_1')!.status).toBe('waiting');
     });
 
     it('asks nothing out loud for a typed turn: its yes later does nothing', async () => {
@@ -516,9 +595,13 @@ describe('in a held turn, from the tool call to the yes', () => {
                     service['executeToolCalls']([{ id: 'c1', name: 'send_email', arguments: JSON.stringify(ARGS) }], botClient as never, undefined, SERVERS as never, undefined, SPACE, 'b1', 7)
                 )
             )[0].result as Record<string, unknown>;
-        const line = async (words: string) => {
-            const startedAt = s.clock.now;
-            const answered = await inAloudTurn(true, () => service['whileCardWaits']('b1', 7, words, 'p', SPACE, botClient as never), { startedAt });
+        const speech = new SpokenSpeech();
+        let turns = 0;
+        /** `said`: what the worker sent as `speech` with this clip; left out, as an older worker does. */
+        const line = async (words: string, said?: string) => {
+            speech.note(SARA.uuid, `held-${++turns}`, said);
+            const heard = { startedAt: s.clock.now, ...speech.heard(SARA.uuid, `held-${turns}`) };
+            const answered = await inAloudTurn(true, () => service['whileCardWaits']('b1', 7, words, 'p', SPACE, botClient as never), heard);
             await new Promise((resolve) => setTimeout(resolve, 0));
             return answered;
         };
@@ -527,7 +610,7 @@ describe('in a held turn, from the tool call to the yes', () => {
             armed = undefined;
             s.clock.now += 1_000;
         };
-        return { ...s, approvals, toolCall, line, playedWhole };
+        return { ...s, approvals, service, toolCall, line, playedWhole };
     }
 
     it('takes the holder\'s yes once the question was heard, and runs the call once', async () => {
@@ -540,6 +623,57 @@ describe('in a held turn, from the tool call to the yes', () => {
         expect(h.run).toHaveBeenCalledTimes(1);
         expect(await h.line('yes')).toBe(false);
         expect(h.run).toHaveBeenCalledTimes(1);
+    });
+
+    it.each(['heard', undefined])('takes the yes when the worker sends %s with it', async (said) => {
+        const h = held();
+        await h.toolCall();
+        h.playedWhole();
+        expect(await h.line('yes', said)).toBe(true);
+        expect(h.run).toHaveBeenCalledTimes(1);
+    });
+
+    it('asks again when no voice was heard in the yes, then takes one with a voice in it', async () => {
+        const h = held();
+        const question = (await h.toolCall()).sharedLine as string;
+        h.playedWhole();
+        expect(await h.line('yes', 'none')).toBe(question);
+        expect(h.run).not.toHaveBeenCalled();
+        h.playedWhole();
+        expect(await h.line('yes', 'heard')).toBe(true);
+        expect(h.run).toHaveBeenCalledTimes(1);
+    });
+
+    it('leaves the card to a tap after a second yes with no voice heard', async () => {
+        const h = held();
+        await h.toolCall();
+        h.playedWhole();
+        await h.line('yes', 'none');
+        h.playedWhole();
+        expect(await h.line('yes', 'none')).toBe(false);
+        expect(h.run).not.toHaveBeenCalled();
+        expect(h.orbit.actions.get('act_1')!.status).toBe('waiting');
+    });
+
+    it('says to tap, as it is, when the worker could not tell', async () => {
+        const h = held();
+        await h.toolCall();
+        h.playedWhole();
+        const said = await h.line('yes', 'unknown');
+        expect(said).toBe(cannotSayLine(false));
+        expect(h.service.isAskedAloud(said as string)).toBe(true);
+        expect(h.run).not.toHaveBeenCalled();
+        expect(h.orbit.actions.get('act_1')!.status).toBe('waiting');
+    });
+
+    it('cancels on a no, whether or not a voice was heard in it', async () => {
+        const h = held();
+        await h.toolCall();
+        h.playedWhole();
+        await h.line('no', 'none');
+        h.playedWhole();
+        await h.line('yes', 'heard');
+        expect(h.run).not.toHaveBeenCalled();
     });
 
     it('asks again for a yes over the question, then takes one said after it', async () => {

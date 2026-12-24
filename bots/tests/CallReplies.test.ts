@@ -347,6 +347,15 @@ describe('a question asked out loud before an action', () => {
         expect(t.say).not.toHaveBeenCalled();
     });
 
+    it('passes on what the worker heard of the line', async () => {
+        const t = asking('yes');
+        const spokenSpeechInCall = vi.fn().mockReturnValue({ speech: 'none', speechReported: true });
+        Object.assign(t.client, { spokenSpeechInCall });
+        await t.speak();
+        expect(spokenSpeechInCall).toHaveBeenCalledWith('space-1', 't1');
+        expect(t.asks.spokenAnswer).toHaveBeenCalledWith('b1', '!a', person, spoken.words, { startedAt: 1234, speech: 'none', speechReported: true });
+    });
+
     it('never takes a typed line or a note from the server as an answer', async () => {
         const t = asking('yes');
         await t.speak({ roomId: '!a' });

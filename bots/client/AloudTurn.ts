@@ -4,9 +4,10 @@
  * so a turn that waited or ran long is still a spoken one when it acts. A held turn (hold to talk) is spoken by what it is.
  */
 import { AsyncLocalStorage } from 'node:async_hooks';
+import type { SpeechHeard } from '../voice/SpokenSpeech';
 
 /** How the line being answered was heard, when the voice path knows it (see SpokenAsk). Lost for a line that waited in line. */
-export interface HeardLine {
+export interface HeardLine extends SpeechHeard {
     startedAt?: number;
 }
 

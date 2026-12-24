@@ -1,6 +1,6 @@
 /**
  * Whether the worker heard a voice in a spoken line or a held clip is carried with that turn, for a later step to read.
- * Nothing decides on it: the line is taken as before whatever it says.
+ * The line is taken as before whatever it says: only a spoken yes to a question asked out loud depends on it (SpokenAsk).
  */
 import { describe, expect, it, vi } from 'vitest';
 import type { PrivateEventPusherToFront } from '@workadventure/messages';
@@ -58,6 +58,19 @@ describe('a line said in a call', () => {
         expect(t.calls.speech.of('room_7', 'never')).toBe('unknown');
     });
 
+    it('knows whether the worker says what it heard at all, which an older one never does', () => {
+        const t = talking();
+        t.turn('1-1');
+        expect(t.calls.speech.heard('room_7', '1-1')).toEqual({ speech: 'unknown', speechReported: false });
+        t.turn('1-2', { speech: 'unknown' });
+        expect(t.calls.speech.heard('room_7', '1-2')).toEqual({ speech: 'unknown', speechReported: true });
+        t.turn('1-3', { speech: 'heard' });
+        expect(t.calls.speech.heard('room_7', '1-3')).toEqual({ speech: 'heard', speechReported: true });
+        // Put back to an older worker: as before again
+        t.turn('1-4');
+        expect(t.calls.speech.heard('room_7', '1-4')).toEqual({ speech: 'unknown', speechReported: false });
+    });
+
     it('is kept for that person and turn alone', () => {
         const t = talking();
         t.turn('1-1', { speech: 'heard' });
@@ -84,6 +97,36 @@ describe('a held clip', () => {
         await new Promise((resolve) => setTimeout(resolve, 10));
         expect(t.drafts).toEqual([expect.objectContaining({ state: 'final', text: 'yes' })]);
         expect(t.calls.speech.of('room_7', t.drafts[0].turnId)).toBe(expected);
+    });
+
+    const hold = async (t: ReturnType<typeof setup>) => {
+        t.calls.handlePrivateEvent(from({ $case: 'voiceHeld', voiceHeld: { audio: new Uint8Array(16_000).fill(1) } }));
+        await new Promise((resolve) => setTimeout(resolve, 10));
+    };
+
+    it.each([
+        ['none', { speech: 'none', speechReported: true }],
+        [undefined, { speech: 'unknown', speechReported: false }],
+    ] as const)('hands the bot what the worker said (%s) with the held turn', async (speech, expected) => {
+        const t = setup(settings);
+        const taken = vi.fn();
+        t.calls.onHeldTurn = taken;
+        t.calls.hearClip = vi.fn(async (): Promise<HeldAnswer> => ({ ok: true, text: 'yes', ...(speech ? { speech } : {}) }));
+        await hold(t);
+        expect(taken).toHaveBeenCalledWith(SPACE, 'room_7', 'yes', { startedAt: expect.any(Number), ...expected });
+    });
+
+    it('does not take words whose hearing failed for an older worker’s, once the worker has said what it heard', async () => {
+        const t = setup(settings);
+        const taken = vi.fn();
+        t.calls.onHeldTurn = taken;
+        t.calls.hearClip = vi.fn<() => Promise<HeldAnswer>>().mockResolvedValueOnce({ ok: true, text: 'hello', speech: 'heard' }).mockResolvedValue({ ok: false, text: 'yes', provider: true });
+        await hold(t);
+        await hold(t);
+        const lost = t.drafts.find((draft) => draft.state === 'lost')!;
+        t.calls.handlePrivateEvent(from({ $case: 'voiceHeld', voiceHeld: { turnId: lost.turnId, audio: new Uint8Array() } }));
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        expect(taken).toHaveBeenLastCalledWith(SPACE, 'room_7', 'yes', expect.objectContaining({ speech: 'unknown', speechReported: true }));
     });
 
     it.each([
