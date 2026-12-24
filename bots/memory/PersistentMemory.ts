@@ -1047,6 +1047,8 @@ export class PersistentMemory extends ConversationMemory {
         const kept = this.loadedMemoriesByUuid.get(key);
         // Never over a newer copy, nor an empty one over what they had
         if (kept && (kept.lastUpdated > memory.lastUpdated || memory.conversationHistory.length === 0)) return;
+        // Last in line to be dropped: they may be back at once, before Orbit has this
+        this.loadedMemoriesByUuid.delete(key);
         this.loadedMemoriesByUuid.set(key, { ...this.cloneMemory(memory), userUuid: owner });
         this.boundSnapshots();
     }

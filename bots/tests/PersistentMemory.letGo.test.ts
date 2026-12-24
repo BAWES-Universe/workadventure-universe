@@ -246,4 +246,15 @@ describe('PersistentMemory: a player number that was let go', () => {
 
         expect(kept.size).toBeLessThanOrEqual(2000);
     });
+
+    it('does not drop the copy of the person who has just left when the limit is passed', () => {
+        const kept = (memory as unknown as { loadedMemoriesByUuid: Map<string, unknown> }).loadedMemoriesByUuid;
+        annaSpeaks();
+        kept.set(`${BOT}_anna`, memory.getMemory(BOT, NUMBER));
+        for (let other = 0; other < 2000; other++) kept.set(`${BOT}_other-${other}`, {});
+
+        memory.release(BOT, NUMBER);
+
+        expect(kept.has(`${BOT}_anna`)).toBe(true);
+    });
 });
