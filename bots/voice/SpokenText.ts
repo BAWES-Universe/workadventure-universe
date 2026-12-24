@@ -1,8 +1,8 @@
 /**
  * What a voice bot says out loud for a reply it has written (#1665). The chat always has the reply in full; this is
  * the same words as speech: no markup to read out, tables, code and links left to the chat with a short line saying
- * so, and nothing past the limit. A plain reply is returned as it is. A Brick set to say less says the answer in a
- * sentence or two, and one asked to read it all reads it in parts.
+ * so, and nothing past the limit. A plain reply is returned as it is. One asked to read it all, or a Brick set to read
+ * every answer whole, reads it in parts.
  */
 
 /** What is said where something stays in the chat, and where the rest of a long reply does. */
@@ -54,12 +54,8 @@ const MARKERS: Record<string, string> = { table: SPOKEN_PHRASES.table, code: SPO
 function asSpeech(reply: string): string {
     const text = plain(withoutTables(reply.replace(/\r\n?/g, '\n')));
     // Lines run on as one thought; a marker that stands alone is a sentence of its own, and the same one twice in a row is said once
-    return joined(text.replace(/\s*\n+\s*/g, ' '));
-}
-
-/** The markers of what stays in the chat turned into their lines, and spaces tidied. */
-function joined(text: string): string {
     return text
+        .replace(/\s*\n+\s*/g, ' ')
         .replace(/\u0001(table|code|link)\u0001(?:\s*\u0001\1\u0001)+/g, '\u0001$1\u0001')
         // A web address inside a sentence ("The board is at https://…") becomes part of it, not a sentence of its own
         .replace(/([\p{L}\p{N},;]\s*)\u0001link\u0001/gu, `$1${SPOKEN_PHRASES.linkInSentence}`)
@@ -70,10 +66,14 @@ function joined(text: string): string {
 
 const SOMETHING_TO_SAY = /[\p{L}\p{N}]/u;
 
+const SENTENCE_ENDS: readonly string[] = ['. ', '! ', '? ', '。'];
+/** A reading in parts also ends a part at an Arabic question mark. */
+const PART_ENDS: readonly string[] = [...SENTENCE_ENDS, '؟ '];
+
 /** Where to cut `text` so that at most `room` characters are kept: after the last whole sentence, else after the last word. */
-function cutAt(text: string, room: number): string {
+function cutAt(text: string, room: number, ends: readonly string[] = SENTENCE_ENDS): string {
     const head = text.slice(0, room + 1);
-    const sentenceEnd = Math.max(head.lastIndexOf('. '), head.lastIndexOf('! '), head.lastIndexOf('? '), head.lastIndexOf('؟ '), head.lastIndexOf('。'));
+    const sentenceEnd = Math.max(...ends.map((end) => head.lastIndexOf(end)));
     return sentenceEnd > 0 ? head.slice(0, sentenceEnd + 1) : head.slice(0, Math.max(head.lastIndexOf(' '), 0));
 }
 
@@ -86,69 +86,10 @@ function startOf(text: string, maxChars: number): string {
     return cut ? `${cut} ${SPOKEN_PHRASES.rest}` : SPOKEN_PHRASES.rest;
 }
 
-/** A Brick set to say less says this many sentences from the start of its answer. */
-const SHORT_SENTENCES = 2;
-
-/**
- * Sentences a short answer never leaves out, wherever they stand: a question, a cost, a warning. The Brick is asked to put them
- * first (ai/systemPrompt.ts); this is for when it did not. Questions and amounts with a currency sign are caught in any
- * language; the words are English and Arabic. It errs towards saying one sentence too many.
- */
-const QUESTION = /[?؟？]["'”’)\]]*$/;
-const COST = /[$€£¥₹]\s?\d|\d\s?[$€£¥₹]|\b(?:KD|KWD|USD|EUR|GBP|SAR|AED|QAR|BHD|OMR)\b|\b(?:costs?|price[sd]?|fees?|charge[sd]?|pay|paid|payment|credits)\b|تكلف|يكلف|التكلفة|سعر|السعر|رسوم|الرسوم|دينار|ريال|درهم|دولار|فلس|تدفع|الدفع|ادفع/i;
-const WARNING =
-    /⚠|\b(?:warning|warn(?:s|ed)?|careful|caution|beware|danger(?:ous)?|do not|don['’]t|never|permanently|can(?:not|['’]t) be undone|will (?:be )?(?:delete[sd]?|erase[sd]?|lost|lose))\b|تحذير|انتبه|احذر|خطر|تنبيه|لا يمكن التراجع|سيتم حذف/i;
-
-const mustBeSaid = (sentence: string): boolean => QUESTION.test(sentence) || COST.test(sentence) || WARNING.test(sentence);
-
-/**
- * Where one sentence ends and the next begins: after its closing mark and a space, unless what follows is in small letters ("e.g.
- * the"); Chinese and Japanese marks need no space.
- */
-const SENTENCE_BREAK = /(?<=[.!?…؟]["'”’)\]]?)\s+(?!\p{Ll})|(?<=[。！？])/u;
-
-/** The reply's sentences as speech. A line of its own (a paragraph, a list item) ends a sentence, with or without a full stop. */
-function sentencesOf(reply: string): string[] {
-    const out: string[] = [];
-    for (const line of plain(withoutTables(reply.replace(/\r\n?/g, '\n'))).split(/\n+/)) {
-        const speech = joined(line);
-        if (!SOMETHING_TO_SAY.test(speech)) continue;
-        for (const part of speech.split(SENTENCE_BREAK)) {
-            let sentence = part.trim();
-            if (!SOMETHING_TO_SAY.test(sentence)) continue;
-            if (!/[.!?…:;,؟。！？]["'”’)\]]*$/.test(sentence)) sentence += '.';
-            if (out[out.length - 1] !== sentence) out.push(sentence);
-        }
-    }
-    return out;
-}
-
-/** The answer in a sentence or two, with any question, cost or warning from the rest of it. */
-function shortVersion(reply: string, maxChars: number): string {
-    const sentences = sentencesOf(reply);
-    const chosen = sentences.map((sentence, index) => ({ sentence, must: mustBeSaid(sentence), head: index < SHORT_SENTENCES })).filter((s) => s.head || s.must);
-    const whole = chosen.map((s) => s.sentence).join(' ');
-    if (whole.length <= maxChars) return whole;
-    // Over the longest spoken reply: what must be said is kept first, then the start, and the person is told there is more
-    let room = maxChars - SPOKEN_PHRASES.rest.length - 1;
-    const kept = new Set<string>();
-    for (const s of [...chosen.filter((c) => c.must), ...chosen.filter((c) => !c.must)]) {
-        if (s.sentence.length + 1 > room) continue;
-        kept.add(s.sentence);
-        room -= s.sentence.length + 1;
-    }
-    if (kept.size === 0) return startOf(whole, maxChars);
-    return `${chosen.filter((s) => kept.has(s.sentence)).map((s) => s.sentence).join(' ')} ${SPOKEN_PHRASES.rest}`;
-}
-
-/**
- * The reply as speech, at most `maxChars` characters; empty when there is nothing to say. `short`: a Brick set to say the answer in
- * a sentence or two, after which it listens (the chat has it all, and "read it all" reads it all).
- */
-export function spokenVersion(reply: string, maxChars: number, short = false): string {
+/** The reply as speech, at most `maxChars` characters; empty when there is nothing to say. */
+export function spokenVersion(reply: string, maxChars: number): string {
     const text = asSpeech(reply);
     if (!SOMETHING_TO_SAY.test(text)) return '';
-    if (short) return shortVersion(reply, maxChars);
     if (text.length <= maxChars) return text;
     // Too long to say: whole sentences up to the limit, then where the rest is
     return startOf(text, maxChars);
@@ -163,7 +104,7 @@ export function spokenParts(reply: string, maxChars: number): string[] {
     if (!SOMETHING_TO_SAY.test(text)) return [];
     const parts: string[] = [];
     while (text.length > maxChars) {
-        const cut = cutAt(text, maxChars - 1).trim() || text.slice(0, maxChars);
+        const cut = cutAt(text, maxChars - 1, PART_ENDS).trim() || text.slice(0, maxChars);
         parts.push(cut);
         text = text.slice(cut.length).trim();
     }

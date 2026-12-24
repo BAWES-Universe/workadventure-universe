@@ -869,10 +869,10 @@ describe('the hearing is told the names to expect (#1864)', () => {
     });
 });
 
-describe('how much is said aloud, and where the words show (voice settings)', () => {
-    async function heard(botId: string, chosen: object) {
+describe('long answers aloud, and where the words show (voice settings)', () => {
+    async function heard(botId: string, chosen: object, parts: VoiceActiveAnswer['parts'] = { recognition: 'owner', speech: 'owner' }) {
         const o = orbit();
-        o.state.active[botId] = speaking({ profile: profile(chosen), parts: { recognition: 'owner', speech: 'owner' } });
+        o.state.active[botId] = speaking({ profile: profile(chosen), parts });
         o.state.providers.ears = provider('ears', 'soniox', KEYS.ears);
         o.state.providers['voice-a'] = provider('voice-a', 'elevenlabs', KEYS.voiceA);
         const t = bot(botId, o.fake);
@@ -885,20 +885,32 @@ describe('how much is said aloud, and where the words show (voice settings)', ()
     it('is as before for a profile that names neither', async () => {
         const t = await heard('plain', {});
         expect(t.calls.wordsAbove(SPACE)).toBe(false);
-        expect(t.calls.saysShort(SPACE)).toBe(false);
-        await expect(t.calls.beforeSpeaking(SPACE, turn)).resolves.not.toHaveProperty('short');
+        expect(t.calls.speaksIn(SPACE)).toBe(true);
+        // A bubble the bot is not in
+        expect(t.calls.speaksIn('proximity-2')).toBe(false);
+        const decision = await t.calls.beforeSpeaking(SPACE, turn);
+        expect(decision.action).toBe('speak');
+        expect(decision).not.toHaveProperty('whole');
     });
 
-    it('is taken from the profile, each on its own', async () => {
-        const short = await heard('brief', { aloud: 'short', words: 'chat' });
-        expect(short.calls.saysShort(SPACE)).toBe(true);
-        expect(short.calls.wordsAbove(SPACE)).toBe(false);
-        await expect(short.calls.beforeSpeaking(SPACE, turn)).resolves.toMatchObject({ action: 'speak', short: true });
+    it('reads every answer whole when the maker chose it and pays for the speaking, though Universe AI hears', async () => {
+        const t = await heard('whole', { aloud: 'all' }, { recognition: 'universe-ai', speech: 'owner' });
+        await expect(t.calls.beforeSpeaking(SPACE, turn)).resolves.toMatchObject({ action: 'speak', whole: true });
+    });
 
-        const above = await heard('caption', { aloud: 'all', words: 'above' });
+    it.each([
+        ['Universe AI speaks', { recognition: 'owner', speech: 'universe-ai' }],
+        ['Orbit does not say who pays', null],
+    ] as const)('does not read it whole when %s, whatever the profile says', async (_why, parts) => {
+        const t = await heard(`not-${parts ? 'paid' : 'told'}`, { aloud: 'all' }, parts);
+        const decision = await t.calls.beforeSpeaking(SPACE, turn);
+        expect(decision.action).toBe('speak');
+        expect(decision).not.toHaveProperty('whole');
+    });
+
+    it('takes where the words show from the profile', async () => {
+        const above = await heard('caption', { words: 'above' });
         expect(above.calls.wordsAbove(SPACE)).toBe(true);
-        expect(above.calls.saysShort(SPACE)).toBe(false);
-        // A bubble the bot is not in has neither
         expect(above.calls.wordsAbove('proximity-2')).toBe(false);
     });
 });

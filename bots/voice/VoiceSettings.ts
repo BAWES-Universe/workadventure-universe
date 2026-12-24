@@ -16,24 +16,31 @@ export interface VoiceProfile {
     speech?: { providerId?: string; model?: string; voiceId?: string; voiceName?: string } | null;
     expression?: string;
     language?: { mode?: string; code?: string } | null;
-    /** "short": the answer is said in a sentence or two. Left out or "all": up to the longest spoken reply, as before. */
+    /**
+     * "all": every answer is read whole, in parts, while speaking is on the maker's own key. Left out: up to the longest spoken
+     * reply, then that the rest is in the chat, as before.
+     */
     aloud?: string;
     /** "above": what it says shows above it and the chat stays closed. Left out or "chat": the chat opens, as before. */
     words?: string;
 }
 
-/** A Brick's two voice settings for how its words reach people; each is false unless its maker chose otherwise. */
+/** What has to be known about a speaking bot before a reply of it is finished. `above` is false unless its maker chose it. */
 export interface VoiceManner {
-    short: boolean;
     above: boolean;
 }
 
-const AS_BEFORE: VoiceManner = { short: false, above: false };
+const AS_BEFORE: VoiceManner = { above: false };
 /** The last Orbit said for each voice bot that speaks, for what has to be known before a reply is finished. */
 const manners = new Map<string, VoiceManner>();
 
 export function voiceMannerOf(botId: string): VoiceManner {
     return manners.get(botId) ?? AS_BEFORE;
+}
+
+/** Whether Orbit last said this bot speaks. */
+export function voiceSpeaks(botId: string): boolean {
+    return manners.has(botId);
 }
 
 /** The server's voice limits, or a bot's own when its voice runs on a person's key. */
@@ -104,8 +111,11 @@ export interface SpeakingNow {
     signature: string;
     providers: Record<ProviderPart, PartProvider>;
     profile: { recognitionModel: string; speechModel: string; voiceId: string; expression: VoiceExpression; language?: string };
-    /** See `VoiceManner`. Not part of `signature`: they change nothing about the bubble's audio. */
-    short?: true;
+    /**
+     * Every answer is read whole ("All of it"): the maker chose it and pays for the speaking. Not part of `signature`, nor is
+     * `above` (see `VoiceManner`): they change nothing about the bubble's audio.
+     */
+    whole?: true;
     above?: true;
     /** The reply limits for this bot, when Orbit (or the server's limits) gave any. */
     replyLimits?: Partial<Pick<ReplyLimits, 'maxChars' | 'maxSeconds'>>;
@@ -204,7 +214,9 @@ export class BotVoiceSettings implements VoiceSettings {
         const language = profile?.language?.mode === 'fixed' && profile.language.code ? profile.language.code : undefined;
         // A part that Orbit says Universe AI pays for has no health to report; when Orbit does not say, the report is sent and ignored
         const paidBy = (part: ProviderPart): boolean => answer!.parts?.[part] !== 'universe-ai';
-        const manner: VoiceManner = { short: profile?.aloud === 'short', above: profile?.words === 'above' };
+        const manner: VoiceManner = { above: profile?.words === 'above' };
+        // Universe AI never pays for reading it all: only an Orbit that says the speaking is on the maker's key is believed
+        const whole = profile?.aloud === 'all' && answer.parts?.speech === 'owner';
         manners.set(this.botId, manner);
         const { replyLimits, turnSeconds, followUpSeconds } = await this.limitsFor(answer.limits);
         return {
@@ -218,7 +230,7 @@ export class BotVoiceSettings implements VoiceSettings {
                 },
                 profile: { recognitionModel: recognition.model, speechModel: speech.model, voiceId: speech.voiceId, expression, language },
                 replyLimits,
-                ...(manner.short ? { short: true as const } : {}),
+                ...(whole ? { whole: true as const } : {}),
                 ...(manner.above ? { above: true as const } : {}),
                 ...(turnSeconds !== undefined ? { turnSeconds } : {}),
                 ...(followUpSeconds !== undefined ? { followUpSeconds } : {}),

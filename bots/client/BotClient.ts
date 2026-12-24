@@ -2626,9 +2626,9 @@ export class BotClient {
         });
     }
 
-    /** Whether this bot says its answers here in a sentence or two (its voice setting). */
-    saysShort(spaceName: string): boolean {
-        return this.voice?.saysShort?.(spaceName) === true;
+    /** Whether this bot speaks in this space. */
+    speaksIn(spaceName: string): boolean {
+        return this.voice?.speaksIn?.(spaceName) === true;
     }
 
     /** This person asked to have it all read: the reply that answers them reads the one before it in full. */

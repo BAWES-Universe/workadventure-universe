@@ -16,10 +16,12 @@
  * - A reply written for one person alone (#1993) is said to that person and nobody else: it is handed to the voice with
  *   their name on it, and waits for their audio, not anyone's. Someone who walks up while it plays is sent none of it.
  *   When the voice cannot keep it to them (others would hear it), it is not said, and `onKeptQuiet` says so.
- * - A Brick may be set to say its answer in a sentence or two. "Read it all" then reads the reply before it in full, in parts: each
- *   part is one spoken reply, asked for and limited like any other, and the reading ends when someone talks or stops it.
- *   A reply given to everyone is read again to everyone only while all of them were there for it: with anyone there who
- *   was not, it is read to the person who asked and nobody else.
+ * - "Read it all" reads the reply before it in full, in parts: each part is one spoken reply, asked for and limited like any
+ *   other, and the reading ends when someone talks or stops it. A reply given to everyone is read again to everyone only while
+ *   all of them were there for it: with anyone there who was not, it is read to the person who asked and nobody else.
+ * - A Brick set to read every answer whole (on its maker's own speaking key) reads each long one in parts the same way, and
+ *   goes no further once it is no longer so set. The parts after the first are not counted again (`SpeechTurn.extra`), and
+ *   are read to nobody who came after the reply was given.
  */
 import { NOTHING_SAVED_LINE } from '../ai/ArtifactTools';
 import { spokenParts, spokenVersion } from './SpokenText';
@@ -62,13 +64,15 @@ export interface SpeechVoice {
 export interface SpeechTurn {
     turnId: string;
     playerId?: number;
+    /** A further part of a reply being read in full. */
+    extra?: boolean;
 }
 
 export interface TurnDecision {
     action: 'speak' | 'text' | 'wait';
     limits?: Partial<Pick<ReplyLimits, 'maxChars' | 'maxSeconds'>>;
-    /** The bot is set to say its answer in a sentence or two. */
-    short?: boolean;
+    /** The bot reads every answer whole: its maker chose so and pays for the speaking. */
+    whole?: boolean;
 }
 
 /** `checking`: Orbit is being asked (see `beforeSpeaking`); what comes of it is not known yet. */
@@ -90,6 +94,10 @@ interface Reading {
     next: number;
     since: number;
     onlyFor?: string;
+    /** Nobody asked: the bot reads every answer whole. It ends when the bot no longer does. */
+    unasked?: true;
+    /** For such a reading of a reply given to everyone: who was there when it was given. */
+    present?: ReadonlySet<number>;
 }
 
 interface Segment {
@@ -119,7 +127,9 @@ export class BotSpeech {
     private readonly started = new Map<string, number>();
     private readonly said = new Set<string>();
     private readonly segments = new Map<string, Segment>();
-    private short = false;
+    private whole = false;
+    /** Who was in the space when a reply to everyone was finished, by response id. */
+    private readonly givenTo = new Map<string, ReadonlySet<number>>();
     /** The last reply finished in each space, and the last for each person: what "read it all" reads. */
     private readonly lastReply = new Map<string, Finished>();
     /** People (by space and player) who asked for it all: their next finished reply is the one before it, in full. */
@@ -231,6 +241,9 @@ export class BotSpeech {
                 if (onlyFor === undefined) remember(this.lastReply, spaceName, finished);
                 remember(this.lastReply, `${spaceName}\n${person}`, finished);
             }
+        }
+        if (only === undefined && !this.givenTo.has(responseId)) {
+            remember(this.givenTo, responseId, new Set([...(person !== undefined ? [person] : []), ...(this.voice.peopleIn?.(spaceName) ?? [])]));
         }
         const outcome = this.finish(spaceName, responseId, words, only);
         if (outcome === 'unsaid' || outcome === 'overtaken' || outcome === 'held') this.notSaid(spaceName, responseId);
@@ -541,19 +554,24 @@ export class BotSpeech {
     private wordsFor(reply: string): string {
         // A reply that still carries the "nothing was saved" line said it made something it did not: only the line is true
         if (reply.includes(NOTHING_SAVED_LINE)) return NOTHING_SAVED_LINE;
-        return spokenVersion(reply, this.limits.maxChars, this.short);
+        return spokenVersion(reply, this.limits.maxChars);
     }
 
     private endReadings(spaceName: string): void {
         for (const [responseId, space] of this.continuing) if (space === spaceName) this.continuing.delete(responseId);
     }
 
-    /** The next part of a reply being read in full. It is one more spoken reply: asked for, limited and given back like any other. */
+    /**
+     * The next part of a reply being read in full. It is asked for, limited and given back like any other spoken reply; Orbit's
+     * side decides whether it counts.
+     */
     private readOn(spaceName: string, responseId: string, reading: Reading): void {
-        const turn = { turnId: `${responseId}~${reading.next + 1}`, playerId: playerOf(responseId) };
+        const turn = { turnId: `${responseId}~${reading.next + 1}`, playerId: playerOf(responseId), extra: true };
         this.continuing.set(responseId, spaceName);
+        // From here on it is only for those who were there when it was given (part one was said as any reply is)
+        if (reading.present) remember(this.readAgain, responseId, reading.present);
         const go = (decision: TurnDecision): void => {
-            const allowed = decision.action === 'speak';
+            const allowed = decision.action === 'speak' && (!reading.unasked || decision.whole === true);
             const wanted =
                 this.continuing.delete(responseId) && !this.voice.someoneSpeaking(spaceName) && this.voice.lastSpokenToAt(spaceName) <= reading.since && !this.voice.crowded?.(spaceName);
             // Asked again for each part: someone may have come in since the one before
@@ -668,7 +686,7 @@ export class BotSpeech {
             return;
         }
         this.limits = { ...this.baseLimits, ...decision.limits };
-        this.short = decision.short === true;
+        this.whole = decision.whole === true;
         this.say(spaceName, responseId, reply, onlyFor);
     }
 
@@ -690,10 +708,19 @@ export class BotSpeech {
         remember(this.said, responseId);
         let first = words;
         let reading: Reading | undefined;
-        if (this.inFull.has(responseId) && !reply.includes(NOTHING_SAVED_LINE)) {
+        const asked = this.inFull.has(responseId);
+        if ((asked || this.whole) && !reply.includes(NOTHING_SAVED_LINE)) {
             const parts = spokenParts(reply, this.limits.maxChars);
             first = parts[0] ?? words;
-            reading = { parts, next: 1, since: this.now(), ...(onlyFor !== undefined ? { onlyFor } : {}) };
+            const present = !asked && onlyFor === undefined ? this.givenTo.get(responseId) : undefined;
+            reading = {
+                parts,
+                next: 1,
+                since: this.now(),
+                ...(onlyFor !== undefined ? { onlyFor } : {}),
+                ...(asked ? {} : { unasked: true as const }),
+                ...(present ? { present } : {}),
+            };
         }
         if (!this.send(spaceName, responseId, first, reading, to)) {
             this.giveUp(spaceName, responseId);

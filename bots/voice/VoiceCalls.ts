@@ -34,7 +34,7 @@ import type { VoiceLink } from './VoiceLink';
 import { hearingTerms } from './VoiceTerms';
 import type { ListeningBudget } from './VoiceListening';
 import { VOICE_BOT_TAG } from './VoiceBotTag';
-import { voiceMannerOf, type ActiveVoice, type PartProvider, type VoiceSettings } from './VoiceSettings';
+import { voiceMannerOf, voiceSpeaks, type ActiveVoice, type PartProvider, type VoiceSettings } from './VoiceSettings';
 
 /** What the relay needs from the bot's connection to the game. */
 export interface GameSide {
@@ -1861,7 +1861,9 @@ export class VoiceCalls {
         if (active.followUpSeconds !== undefined) this.onFollowUpSeconds?.(active.followUpSeconds);
         // Universe AI pays for hearing or speaking: the reply comes out of the person's allowance, which also keeps some for text.
         // Asked before a session is opened again, so a reply that stays in text does not reconnect anyone
-        if (this.gate && (!active.providers.recognition.owner || !active.providers.speech.owner)) {
+        // A further part of an answer read whole on the maker's key is not counted: one answer stays one counted reply
+        const counted = !(active.whole && turn.extra);
+        if (counted && this.gate && (!active.providers.recognition.owner || !active.providers.speech.owner)) {
             let verdict: Awaited<ReturnType<TurnGate['mayUniverseAiSpeak']>> = 'unknown';
             try {
                 verdict = await this.gate.mayUniverseAiSpeak(turn);
@@ -1887,7 +1889,7 @@ export class VoiceCalls {
             return { action: 'wait' };
         }
         this.resume(spaceName, turn);
-        return { action: 'speak', limits: active.replyLimits, ...(active.short ? { short: true } : {}) };
+        return { action: 'speak', limits: active.replyLimits, ...(active.whole ? { whole: true } : {}) };
     }
 
     /** Whether what this bot says in this bubble is shown above it, with the chat left closed (its voice setting). */
@@ -1895,9 +1897,9 @@ export class VoiceCalls {
         return this.bubbles.has(spaceName) && voiceMannerOf(this.botId).above;
     }
 
-    /** Whether this bot says its answers in this bubble in a sentence or two (its voice setting). */
-    saysShort(spaceName: string): boolean {
-        return this.bubbles.has(spaceName) && voiceMannerOf(this.botId).short;
+    /** Whether this bot speaks in this bubble. */
+    speaksIn(spaceName: string): boolean {
+        return this.bubbles.has(spaceName) && voiceSpeaks(this.botId);
     }
 
     /** Whether the person this turn is for chose "Text only" (no bot voice for them). A turn for nobody the bot can name is not one. */

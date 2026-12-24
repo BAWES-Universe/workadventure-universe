@@ -1085,12 +1085,12 @@ const mapEditor: BaseTranslation = {
                     helloFailed: "Couldn’t play the voice just now. Try again.",
                     change: "Change",
                     howItSpeaks: "How it speaks",
-                    howMuchAloud: "How much it says aloud",
-                    aloudChoice: { all: "All of it", short: "A sentence or two" },
-                    aloudHint: {
-                        all: "It reads its answer aloud, up to the longest spoken reply.",
-                        short: "It says the answer in a sentence or two. “Read it all” reads the rest, and the chat keeps every word.",
-                    },
+                    longAnswers: "Long answers aloud",
+                    aloudStart: "The start, then the chat",
+                    aloudStartHint: "It speaks the start, then says the rest is in the chat.",
+                    aloudAll: "All of it",
+                    aloudAllHint: "Needs your own voice key. Universe AI doesn't pay for this.",
+                    addKey: "Add key",
                     whereWords: "Where its words show",
                     wordsChoice: { chat: "Open the chat", above: "Above it" },
                     wordsHint: {

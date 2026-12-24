@@ -46,7 +46,7 @@ import { ASK_PERSON_TOOL, NEVER_ASK_RULE, askPersonDefinition, readQuestion, typ
 import { SHOW_CARDS_TOOL, isShowCardsTool, linksIn, reportLine, runShowCards, showCardsDefinition } from './ReplyCards';
 import type { BotAsksPort } from '../mcp/NearbyAsks';
 import { appendStreamedChunk, parseEmotionsFromResponse } from './EmotionParser';
-import { voiceMannerOf } from '../voice/VoiceSettings';
+import { voiceSpeaks } from '../voice/VoiceSettings';
 import { mayUse, SOMEONE_UNKNOWN, viewFor } from '../memory/Heard';
 import { MarkerWatch, PrivateAnswers, answeredPrivatelyLine, continuedIn, emotionBlockOf, onlyForThemRule, othersHereRule, privateAnswerRule, privateBodyOf, type PrivateAnswerCopies } from './PrivateAnswers';
 import { describeStep, resultOf, showsAsStep, stepDetails, type ToolStep } from './ToolSteps';
@@ -1464,7 +1464,7 @@ export class AIService {
             for await (const chunk of this.streamBotResponse(...args)) {
                 if (chunk.reset) text = '';
                 text += chunk.content ?? '';
-                // They asked to have it all read (a Brick that says its answers short): the voice is told before the reply is finished.
+                // They asked to have it all read: the voice is told before the reply is finished.
                 // A call's own reply carries it to the call instead (DmReplyService)
                 if (chunk.done && spaceName && playerId !== undefined && text.includes('"readItAll"') && parseEmotionsFromResponse(text).emotions?.readItAll) {
                     botClient?.readItAll?.(spaceName, playerId);
@@ -2304,11 +2304,11 @@ export class AIService {
                 recentFiles: await recentFiles,
                 // A voice bot with others in the bubble tells, by its own judgement, when this person is done talking with it (#1670)
                 endFollowUp: channel === 'world' && !!spaceName && playerId !== undefined && !!botClient?.mayEndFollowUp?.(spaceName, playerId),
-                // A Brick set to say its answers short: in a bubble where it speaks, and for words said to it in a call
-                spokenShort:
+                // Where it is speaking, it can be asked to read a reply in full: in a bubble, and for words said to it in a call
+                speaking:
                     channel === 'world'
-                        ? !!spaceName && !!botClient?.saysShort?.(spaceName)
-                        : !!botId && voiceMannerOf(botId).short && this.saidOutLoud(botId, playerId, botClient),
+                        ? !!spaceName && !!botClient?.speaksIn?.(spaceName)
+                        : !!botId && voiceSpeaks(botId) && this.saidOutLoud(botId, playerId, botClient),
             });
 
             // Check if Qwen model (for /no_think directive)

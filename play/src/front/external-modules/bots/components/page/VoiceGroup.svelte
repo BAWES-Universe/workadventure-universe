@@ -11,7 +11,6 @@
     import type { BotData } from "../../types";
     import { botApiService } from "../../services/BotApiService";
     import {
-        VOICE_ALOUD,
         VOICE_EXPRESSIONS,
         VOICE_WORDS,
         choiceOfSource,
@@ -46,7 +45,7 @@
         viewOf,
         voiceLanguages,
         previewKind,
-        settleTalk,
+        settleVoice,
         speaksLive,
         voicesForOption,
         voiceListPart,
@@ -62,7 +61,6 @@
         type VoiceListPart,
         type VoicePart,
         type VoiceProfile,
-        type VoiceAloud,
         type VoiceWords,
     } from "../../voiceModel";
     import { playingSample, stopSample, toggleSample } from "../../voicePlayer";
@@ -279,7 +277,9 @@
                   (!replaced?.spoken || !candidate.providerId || candidate.providerId === spoken?.speech?.providerId)
           );
     $: expression = profile?.expression ?? "natural";
-    $: aloud = profile?.aloud ?? "all";
+    // "All of it" holds only while speaking is on a key: anywhere else it says the start, whatever was saved
+    $: onSpeakingKey = speaksSource?.kind === "key";
+    $: readsAll = onSpeakingKey && profile?.aloud === "all";
     $: words = profile?.words ?? "chat";
     // "How it speaks" is offered only where the company uses it
     $: styleShown = voice && spoken ? talksUniverseAiLive || styleReaches(voice, spoken) : true;
@@ -577,7 +577,7 @@
 
     function commit(next: FullVoiceProfile): Promise<boolean> {
         const data = voice;
-        return run(() => botApiService.saveBotVoice(bot.id, data ? settleTalk(data, next) : next));
+        return run(() => botApiService.saveBotVoice(bot.id, data ? settleVoice(data, next) : next));
     }
 
     const base = (): FullVoiceProfile | null => (profile ? fullProfile(profile) : null);
@@ -623,7 +623,7 @@
                     ...(before?.aloud ? { aloud: before.aloud } : {}),
                     ...(before?.words ? { words: before.words } : {}),
                 };
-                await botApiService.saveBotVoice(botId, settleTalk(data, fresh));
+                await botApiService.saveBotVoice(botId, settleVoice(data, fresh));
             }
             return botApiService.setBotVoiceEnabled(botId, true);
         });
@@ -728,7 +728,7 @@
                     ...(picked.voiceName ? { voiceName: picked.voiceName } : {}),
                 };
             }
-            return botApiService.saveBotVoice(botId, settleTalk(data, next));
+            return botApiService.saveBotVoice(botId, settleVoice(data, next));
         });
     }
 
@@ -750,7 +750,7 @@
             const speech = providerOf(data, "speech", option.speech);
             if (!speech) throw new Error(v.voicesFailed());
             next.speech = { providerId: speech.providerId, model: speech.model, voiceId: name, voiceName: name };
-            return botApiService.saveBotVoice(botId, next);
+            return botApiService.saveBotVoice(botId, settleVoice(data, next));
         });
         if (saved) {
             typedPlaces = null;
@@ -783,7 +783,7 @@
             const speech = { ...next.speech, voiceId: picked.voiceId };
             delete speech.voiceName;
             if (picked.voiceName) speech.voiceName = picked.voiceName;
-            return botApiService.saveBotVoice(botId, settleTalk(data, { ...next, speech }));
+            return botApiService.saveBotVoice(botId, settleVoice(data, { ...next, speech }));
         });
     }
 
@@ -793,10 +793,12 @@
         void commit({ ...current, expression: next });
     }
 
-    function chooseAloud(next: VoiceAloud) {
+    function chooseAloud(all: boolean) {
         const current = base();
-        if (!current || saving || (current.aloud ?? "all") === next) return;
-        void commit({ ...current, aloud: next });
+        if (!current || saving || (current.aloud === "all") === all) return;
+        const next: FullVoiceProfile = { ...current, aloud: "all" };
+        if (!all) delete next.aloud;
+        void commit(next);
     }
 
     function chooseWords(next: VoiceWords) {
@@ -886,7 +888,7 @@
                     ...(picked.voiceName ? { voiceName: picked.voiceName } : {}),
                 };
             }
-            return botApiService.saveBotVoice(botId, settleTalk(data, next));
+            return botApiService.saveBotVoice(botId, settleVoice(data, next));
         });
     }
 
@@ -1445,17 +1447,46 @@
                         </PageField>
                     {/if}
 
-                    <PageField title={v.howMuchAloud()} hint={v.aloudHint[aloud]()}>
-                        <PageSegment
-                            label={v.howMuchAloud()}
-                            options={VOICE_ALOUD.map((value) => ({
-                                value,
-                                label: v.aloudChoice[value](),
-                                testId: `bot-voice-aloud-${value}`,
-                            }))}
-                            value={aloud}
-                            onPick={chooseAloud}
-                        />
+                    <PageField title={v.longAnswers()}>
+                        <div role="radiogroup" aria-label={v.longAnswers()}>
+                            <button
+                                type="button"
+                                role="radio"
+                                class="vg-opt"
+                                aria-checked={!readsAll}
+                                disabled={saving}
+                                data-testid="bot-voice-aloud-start"
+                                on:click={() => chooseAloud(false)}
+                            >
+                                <span class="bp-radio" class:on={!readsAll} aria-hidden="true" />
+                                <span class="bp-mtx">
+                                    <span class="vg-t">{v.aloudStart()}</span>
+                                    <span class="bp-cn">{v.aloudStartHint()}</span>
+                                </span>
+                            </button>
+                            <div class="vg-optrow">
+                                <button
+                                    type="button"
+                                    role="radio"
+                                    class="vg-opt"
+                                    aria-checked={readsAll}
+                                    disabled={saving || !onSpeakingKey}
+                                    data-testid="bot-voice-aloud-all"
+                                    on:click={() => chooseAloud(true)}
+                                >
+                                    <span class="bp-radio" class:on={readsAll} aria-hidden="true" />
+                                    <span class="bp-mtx">
+                                        <span class="vg-t">{v.aloudAll()}</span>
+                                        <span class="bp-cn">{v.aloudAllHint()}</span>
+                                    </span>
+                                </button>
+                                {#if !onSpeakingKey && noSpeakingKey && viewerIsMaker && canOpenOrbit()}
+                                    <PageButton tall testId="bot-voice-aloud-add-key" on:click={openAiKeys}
+                                        ><IconKey font-size="14" />{v.addKey()}</PageButton
+                                    >
+                                {/if}
+                            </div>
+                        </div>
                     </PageField>
                     <PageField title={v.whereWords()} hint={v.wordsHint[words]()}>
                         <PageSegment
@@ -1860,6 +1891,36 @@
     .bp-card:focus-visible {
         outline: 2px solid #a78bfa;
         outline-offset: 2px;
+    }
+    .vg-optrow {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+    }
+    .vg-opt {
+        display: flex;
+        flex: 1 1 auto;
+        align-items: center;
+        gap: 12px;
+        width: 100%;
+        min-width: 0;
+        min-height: 56px;
+        margin: 0;
+        padding: 6px 8px;
+        border: 0;
+        border-radius: 14px;
+        background: transparent;
+        font: inherit;
+        color: #fff;
+        text-align: start;
+        cursor: pointer;
+    }
+    .vg-opt:disabled {
+        cursor: default;
+    }
+    .vg-opt:focus-visible {
+        outline: 2px solid #a78bfa;
+        outline-offset: -2px;
     }
     .vg-pill {
         font-size: 11px;

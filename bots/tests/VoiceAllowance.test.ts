@@ -806,3 +806,70 @@ describe('the allowance gate and what is left', () => {
         expect(await gate.leftForPlayer(7)).toBeNull();
     });
 });
+
+describe('an answer read whole, and who pays', () => {
+    const LONG = 'The spice shops close first, around seven in the evening. '.repeat(5).trim();
+
+    /** Universe AI hears; `speech`: whether the maker's key speaks. */
+    async function reading(speech: boolean, whole: boolean) {
+        const b = bot({ owners: { recognition: false, speech } });
+        const set = (on: boolean) => {
+            b.state.active = { ...speakingNow({ recognition: false, speech }), replyLimits: { maxChars: 100 }, ...(on ? { whole: true as const } : {}) };
+        };
+        set(whole);
+        await b.connect();
+        const playAll = async () => {
+            for (let part = 0; part < 8; part++) {
+                const last = [...b.sent].reverse().find((m) => m.type === 'bot.say') as Extract<ToWorker, { type: 'bot.say' }>;
+                b.speech.heard(SPACE, last.segmentId);
+                b.speech.played(last.segmentId);
+                await flush();
+            }
+        };
+        const counted = () => b.orbit.checkVoiceAllowance.mock.calls.map((call) => call[1].turnId);
+        return { ...b, set, playAll, counted };
+    }
+
+    it('on the maker\'s key is one counted reply, however many parts, though Universe AI hears', async () => {
+        const b = await reading(true, true);
+        await b.say(reply(1), LONG);
+        await b.playAll();
+        expect(b.says().length).toBeGreaterThan(2);
+        expect(b.says().join(' ')).toBe(LONG);
+        expect(b.counted()).toEqual([reply(1)]);
+        expect(b.orbit.releaseVoiceReply).not.toHaveBeenCalled();
+    });
+
+    it('that they asked for, on a Brick set to read everything, adds nothing to the count beyond its answer', async () => {
+        const b = await reading(true, true);
+        await b.say(reply(1), LONG);
+        await b.playAll();
+        b.speech.readItAll(SPACE, 7);
+        await b.say(reply(2), 'Here it is.');
+        await b.playAll();
+        expect(b.counted()).toEqual([reply(1), reply(2)]);
+    });
+
+    it('that they asked for, on a Brick not set so, counts each part as before', async () => {
+        const b = await reading(true, false);
+        await b.say(reply(1), LONG);
+        await b.playAll();
+        const start = b.says().length;
+        expect(start).toBe(1);
+        b.speech.readItAll(SPACE, 7);
+        await b.say(reply(2), 'Here it is.');
+        await b.playAll();
+        const parts = b.says().length - start;
+        expect(parts).toBeGreaterThan(2);
+        expect(b.counted()).toEqual([reply(1), reply(2), ...Array.from({ length: parts - 1 }, (_, i) => `${reply(2)}~${i + 2}`)]);
+    });
+
+    it('stops, with nothing left counted for the unsaid part, when Universe AI starts speaking instead', async () => {
+        const b = await reading(true, true);
+        await b.say(reply(1), LONG);
+        b.state.active = { ...speakingNow({ recognition: false, speech: false }), replyLimits: { maxChars: 100 } };
+        await b.playAll();
+        expect(b.says()).toHaveLength(1);
+        expect(b.orbit.releaseVoiceReply).toHaveBeenCalledWith('sam', { turnId: `${reply(1)}~2` });
+    });
+});

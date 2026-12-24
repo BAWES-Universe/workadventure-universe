@@ -6,7 +6,7 @@
  * The date line (issue #268) must survive the reorder.
  */
 import { describe, it, expect } from 'vitest';
-import { buildSystemPrompt, buildNowLine, END_FOLLOW_UP_RULE, SPOKEN_SHORT_RULE } from '../ai/systemPrompt';
+import { buildSystemPrompt, buildNowLine, END_FOLLOW_UP_RULE, READ_IT_ALL_RULE } from '../ai/systemPrompt';
 
 const INSTRUCTIONS = 'You are Zed, a grumpy guard.';
 const MAP = `\n\nCurrent Location Context (you are always here):\n- Universe: BAWES\n- World: Hub\n- Room: Lobby`;
@@ -159,19 +159,21 @@ describe('ending a follow-up (#1670)', () => {
     });
 });
 
-describe('a short spoken answer (voice setting)', () => {
+describe('asking a Brick that is speaking to read it all', () => {
     const base = { chatInstructions: INSTRUCTIONS, mapContextInfo: MAP, now: NOW };
 
-    it('is only in the prompt of a bot set to it, after the rules providers cache', () => {
+    it('is the only thing added to the prompt of a speaking bot, after the rules providers cache', () => {
         const plain = buildSystemPrompt(base);
-        const short = buildSystemPrompt({ ...base, spokenShort: true });
+        const speaking = buildSystemPrompt({ ...base, speaking: true });
         expect(plain).not.toContain('readItAll');
-        expect(short).toContain(SPOKEN_SHORT_RULE);
+        expect(speaking).toContain(READ_IT_ALL_RULE);
+        expect(speaking.replace(READ_IT_ALL_RULE, '')).toBe(plain);
         const fixed = plain.indexOf('**NOW:**');
-        expect(short.slice(0, fixed)).toBe(plain.slice(0, fixed));
+        expect(speaking.slice(0, fixed)).toBe(plain.slice(0, fixed));
     });
 
-    it('asks for warnings, costs and questions in the short answer', () => {
-        for (const word of ['warning', 'cost', 'question']) expect(SPOKEN_SHORT_RULE).toContain(word);
+    it('does not ask for the answer to be written any shorter', () => {
+        expect(READ_IT_ALL_RULE).toContain('"readItAll": true');
+        expect(READ_IT_ALL_RULE).not.toMatch(/short answer|sentences|Begin with/i);
     });
 });

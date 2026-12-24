@@ -21,6 +21,7 @@ import {
     readBotVoice,
     readVoiceChoices,
     settleTalk,
+    settleVoice,
     talkingModelsOf,
     talksLive,
     modelDoes,
@@ -907,10 +908,25 @@ describe("how much is said aloud, and where the words show", () => {
     });
 
     it("keeps what was chosen through a later change", () => {
-        expect(fullProfile({ ...profile, aloud: "short", words: "above" })).toMatchObject({
-            aloud: "short",
+        expect(fullProfile({ ...profile, aloud: "all", words: "above" })).toMatchObject({
+            aloud: "all",
             words: "above",
         });
+    });
+});
+
+describe("All of it, when speaking moves", () => {
+    const voice = on(uaiProfile, { lentKeys: [keyAnswer()] });
+    const onKey = fullProfile({
+        ...uaiProfile,
+        speech: { ...uaiProfile.speech, providerId: "key-el" },
+        aloud: "all",
+    }) as FullVoiceProfile;
+
+    it("is kept while speaking is on the key, and dropped once Universe AI speaks, which Orbit would refuse", () => {
+        expect(settleVoice(voice, onKey).aloud).toBe("all");
+        const moved = { ...onKey, speech: { ...onKey.speech, providerId: "uai-speak" } };
+        expect(settleVoice(voice, moved)).not.toHaveProperty("aloud");
     });
 });
 

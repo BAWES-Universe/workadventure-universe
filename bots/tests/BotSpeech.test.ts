@@ -846,19 +846,21 @@ describe('what became of a reply (#2004)', () => {
     });
 });
 
-describe('a Brick set to say less, and "read it all" (approved item 59)', () => {
+describe('"read it all", and a Brick set to read every answer whole', () => {
     const LONG = `Go on Thursday. It is cooler. ${'The spice shops close first, around seven in the evening. '.repeat(4)}`.trim();
     const settle = () => new Promise((resolve) => setImmediate(resolve));
 
-    function short(decide: Partial<TurnDecision> = {}, limits?: Partial<typeof DEFAULT_REPLY_LIMITS>) {
+    function voiced(decide: Partial<TurnDecision> = {}, limits?: Partial<typeof DEFAULT_REPLY_LIMITS>) {
         const t = setup({ limits });
         const asked: string[] = [];
+        const extras: string[] = [];
         const returned: string[] = [];
         const speaking: Array<[string, boolean, string | undefined]> = [];
         const notSaid: string[] = [];
-        const next: { decision: TurnDecision } = { decision: { action: 'speak', short: true, ...decide } };
+        const next: { decision: TurnDecision } = { decision: { action: 'speak', ...decide } };
         t.voice.beforeSpeaking = async (_space, turn) => {
             asked.push(turn.turnId);
+            if (turn.extra) extras.push(turn.turnId);
             return next.decision;
         };
         t.voice.unspoken = (_space, turn) => returned.push(turn.turnId);
@@ -875,22 +877,24 @@ describe('a Brick set to say less, and "read it all" (approved item 59)', () => 
             t.speech.played(last.segmentId);
             await settle();
         };
-        return { ...t, asked, returned, speaking, notSaid, next, say, play };
+        return { ...t, asked, extras, returned, speaking, notSaid, next, say, play };
     }
 
-    it('says two sentences, and sends the words with "speaking"', async () => {
-        const t = short();
+    it('says the start of a long reply and that the rest is in the chat, unasked, as before', async () => {
+        const t = voiced({ limits: { maxChars: 100 } });
         await t.say(reply(1), LONG);
-        expect(t.said.map((s) => s.text)).toEqual(['Go on Thursday. It is cooler.']);
+        const start = `Go on Thursday. It is cooler. ${SPOKEN_PHRASES.rest}`;
+        expect(t.said.map((s) => s.text)).toEqual([start]);
         await t.play();
+        expect(t.said).toHaveLength(1);
         expect(t.speaking).toEqual([
-            [reply(1), true, 'Go on Thursday. It is cooler.'],
+            [reply(1), true, start],
             [reply(1), false, undefined],
         ]);
     });
 
     it('reads the reply before in full, in parts, each asked for as its own spoken reply', async () => {
-        const t = short({ limits: { maxChars: 100 } });
+        const t = voiced({ limits: { maxChars: 100 } });
         await t.say(reply(1), LONG);
         await t.play();
         t.speech.readItAll(SPACE, 7);
@@ -905,12 +909,12 @@ describe('a Brick set to say less, and "read it all" (approved item 59)', () => 
     });
 
     it.each([
-        ['someone talks', (t: ReturnType<typeof short>) => (t.state.speaking = true)],
-        ['someone taps Stop speaking', (t: ReturnType<typeof short>) => t.speech.stopReply(SPACE, reply(2))],
-        ['the person says they are done', (t: ReturnType<typeof short>) => t.speech.endFor(SPACE, 7)],
-        ['the bubble ends', (t: ReturnType<typeof short>) => t.speech.spaceLeft(SPACE)],
+        ['someone talks', (t: ReturnType<typeof voiced>) => (t.state.speaking = true)],
+        ['someone taps Stop speaking', (t: ReturnType<typeof voiced>) => t.speech.stopReply(SPACE, reply(2))],
+        ['the person says they are done', (t: ReturnType<typeof voiced>) => t.speech.endFor(SPACE, 7)],
+        ['the bubble ends', (t: ReturnType<typeof voiced>) => t.speech.spaceLeft(SPACE)],
     ])('reads no further once %s', async (_what, stop) => {
-        const t = short({ limits: { maxChars: 100 } });
+        const t = voiced({ limits: { maxChars: 100 } });
         await t.say(reply(1), LONG);
         await t.play();
         t.speech.readItAll(SPACE, 7);
@@ -924,7 +928,7 @@ describe('a Brick set to say less, and "read it all" (approved item 59)', () => 
     });
 
     it('leaves the rest in the chat when the next part may not be spoken', async () => {
-        const t = short({ limits: { maxChars: 100 } });
+        const t = voiced({ limits: { maxChars: 100 } });
         await t.say(reply(1), LONG);
         await t.play();
         t.speech.readItAll(SPACE, 7);
@@ -936,7 +940,7 @@ describe('a Brick set to say less, and "read it all" (approved item 59)', () => 
     });
 
     it('gives back the part that was never heard, not the one before it', async () => {
-        const t = short({ limits: { maxChars: 100 } });
+        const t = voiced({ limits: { maxChars: 100 } });
         await t.say(reply(1), LONG);
         await t.play();
         t.speech.readItAll(SPACE, 7);
@@ -947,7 +951,7 @@ describe('a Brick set to say less, and "read it all" (approved item 59)', () => 
     });
 
     it('keeps a reply written for one person for that person when it is read again', async () => {
-        const t = short();
+        const t = voiced();
         await t.say(reply(1), 'Your code is in the drawer.', 'room_7');
         await t.play();
         t.speech.readItAll(SPACE, 7);
@@ -956,7 +960,7 @@ describe('a Brick set to say less, and "read it all" (approved item 59)', () => 
     });
 
     it('says who the audio is for with "speaking", so the words of a private reply read again under a public one stay private', async () => {
-        const t = short();
+        const t = voiced();
         const audiences: Array<[string, boolean, string | undefined]> = [];
         t.speech.onSpeaking = (_space, responseId, on, _words, onlyFor) => audiences.push([responseId, on, onlyFor]);
         await t.say(reply(1), 'Your code is in the drawer.', 'room_7');
@@ -971,7 +975,7 @@ describe('a Brick set to say less, and "read it all" (approved item 59)', () => 
     });
 
     it('does not read someone a reply given to everyone before they arrived', async () => {
-        const t = short();
+        const t = voiced();
         const present = [7];
         t.voice.peopleIn = () => present;
         await t.say(reply(1), 'The door code is in the drawer.');
@@ -983,7 +987,7 @@ describe('a Brick set to say less, and "read it all" (approved item 59)', () => 
     });
 
     it('reads someone a reply given to everyone while they were there', async () => {
-        const t = short();
+        const t = voiced();
         t.voice.peopleIn = () => [7, 8];
         await t.say(reply(1), 'Go on Thursday.');
         await t.play();
@@ -993,7 +997,7 @@ describe('a Brick set to say less, and "read it all" (approved item 59)', () => 
     });
 
     it('reads it to the asker alone once anyone there was not there for it', async () => {
-        const t = short();
+        const t = voiced();
         const present = [7];
         t.voice.peopleIn = () => present;
         t.voice.personIn = (_space, player) => `room_${player}`;
@@ -1006,7 +1010,7 @@ describe('a Brick set to say less, and "read it all" (approved item 59)', () => 
     });
 
     it('stops the part being read to everyone when someone walks in, and starts it again for the asker alone', async () => {
-        const t = short({ limits: { maxChars: 100 } });
+        const t = voiced({ limits: { maxChars: 100 } });
         const present = [7, 8];
         t.voice.peopleIn = () => present;
         t.voice.personIn = (_space, player) => `room_${player}`;
@@ -1028,7 +1032,7 @@ describe('a Brick set to say less, and "read it all" (approved item 59)', () => 
     });
 
     it('reads the next part to the asker alone when someone came in between parts', async () => {
-        const t = short({ limits: { maxChars: 100 } });
+        const t = voiced({ limits: { maxChars: 100 } });
         const present = [7];
         t.voice.peopleIn = () => present;
         t.voice.personIn = (_space, player) => `room_${player}`;
@@ -1043,7 +1047,7 @@ describe('a Brick set to say less, and "read it all" (approved item 59)', () => 
     });
 
     it('forgets what was said once the bot leaves the space', async () => {
-        const t = short();
+        const t = voiced();
         await t.say(reply(1), 'Go on Thursday.');
         await t.play();
         t.speech.spaceLeft(SPACE);
@@ -1053,7 +1057,7 @@ describe('a Brick set to say less, and "read it all" (approved item 59)', () => 
     });
 
     it.each(['wait', 'text'] as const)('gives back a part told to %s, as any part that is not said', async (action) => {
-        const t = short({ limits: { maxChars: 100 } });
+        const t = voiced({ limits: { maxChars: 100 } });
         await t.say(reply(1), LONG);
         await t.play();
         t.speech.readItAll(SPACE, 7);
@@ -1064,19 +1068,103 @@ describe('a Brick set to say less, and "read it all" (approved item 59)', () => 
     });
 
     it('says the reply itself when there is nothing earlier to read', async () => {
-        const t = short();
+        const t = voiced();
         t.speech.readItAll(SPACE, 7);
         await t.say(reply(1), 'Here it is.');
         expect(t.said.map((s) => s.text)).toEqual(['Here it is.']);
     });
 
     it('tells when a finished reply is not said', async () => {
-        const t = short({ action: 'text' });
+        const t = voiced({ action: 'text' });
         await t.say(reply(1), 'My answer.');
         expect(t.notSaid).toEqual([reply(1)]);
         t.state.speaking = true;
         t.next.decision = { action: 'speak' };
         await t.say(reply(2), 'My next answer.');
         expect(t.notSaid).toEqual([reply(1), reply(2)]);
+    });
+});
+
+describe('a Brick set to read every answer whole (on its maker\'s own speaking key)', () => {
+    const LONG = `Go on Thursday. It is cooler. ${'The spice shops close first, around seven in the evening. '.repeat(4)}`.trim();
+    const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+    function whole() {
+        const t = setup();
+        const next: { decision: TurnDecision } = { decision: { action: 'speak', whole: true, limits: { maxChars: 100 } } };
+        const returned: string[] = [];
+        const present = [7];
+        t.voice.beforeSpeaking = async () => next.decision;
+        t.voice.unspoken = (_space, turn) => returned.push(turn.turnId);
+        t.voice.peopleIn = () => present;
+        t.voice.personIn = (_space, player) => `room_${player}`;
+        const say = async (id: string, text: string, onlyFor?: string) => {
+            t.speech.final(SPACE, id, text, onlyFor);
+            await settle();
+        };
+        const play = async () => {
+            const last = t.said[t.said.length - 1];
+            t.speech.heard(SPACE, last.segmentId);
+            t.speech.played(last.segmentId);
+            await settle();
+        };
+        const playAll = async () => {
+            for (let part = 0; part < 10; part++) await play();
+        };
+        return { ...t, next, returned, present, say, play, playAll };
+    }
+
+    it('reads all of it in parts without being asked, with no line about the rest', async () => {
+        const t = whole();
+        await t.say(reply(1), LONG);
+        await t.playAll();
+        expect(t.said.length).toBeGreaterThan(2);
+        expect(t.said.every((s) => s.text.length <= 100)).toBe(true);
+        expect(t.said.map((s) => s.text).join(' ')).toBe(LONG);
+    });
+
+    it('reads no further once it is no longer so set, and gives the part back', async () => {
+        const t = whole();
+        await t.say(reply(1), LONG);
+        t.next.decision = { action: 'speak', limits: { maxChars: 100 } };
+        await t.playAll();
+        expect(t.said).toHaveLength(1);
+        expect(t.returned).toEqual([`${reply(1)}~2`]);
+    });
+
+    it('reads the rest to the person it is for alone once someone has come in', async () => {
+        const t = whole();
+        await t.say(reply(1), LONG);
+        expect(t.said[0].onlyFor).toBeUndefined();
+        t.present.push(9);
+        await t.play();
+        expect(t.said[1].onlyFor).toBe('room_7');
+    });
+
+    it('stops a later part for everyone when someone walks in, and starts it again for that person alone', async () => {
+        const t = whole();
+        await t.say(reply(1), LONG);
+        await t.play();
+        const playing = t.said[t.said.length - 1];
+        t.speech.heard(SPACE, playing.segmentId);
+        t.present.push(9);
+        t.speech.arrived(SPACE, 9);
+        expect(t.said[t.said.length - 1]).toMatchObject({ text: playing.text, onlyFor: 'room_7' });
+    });
+
+    it('keeps every part of a reply written for one person for that person', async () => {
+        const t = whole();
+        await t.say(reply(1), LONG, 'room_7');
+        await t.playAll();
+        expect(t.said.length).toBeGreaterThan(2);
+        expect(t.said.every((s) => s.onlyFor === 'room_7')).toBe(true);
+    });
+
+    it('stops when someone talks', async () => {
+        const t = whole();
+        await t.say(reply(1), LONG);
+        t.state.speaking = true;
+        await t.playAll();
+        expect(t.said).toHaveLength(1);
     });
 });

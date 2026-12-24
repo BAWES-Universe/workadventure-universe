@@ -9,11 +9,13 @@ export const VOICE_EXPRESSIONS: readonly VoiceExpression[] = ["restrained", "nat
 
 export type VoiceLanguage = { mode: "follow" } | { mode: "fixed"; code: string };
 
-/** How much of an answer a Brick says aloud: all of it (up to the longest spoken reply), or a sentence or two. */
-export type VoiceAloud = "all" | "short";
+/**
+ * "all": every answer is read whole, in parts, on the maker's own speaking key. Left out: a long answer is said from its start,
+ * then that the rest is in the chat.
+ */
+export type VoiceAloud = "all";
 /** Where what a Brick says shows: the chat opens for it, or it shows above the Brick and the chat stays closed. */
 export type VoiceWords = "chat" | "above";
-export const VOICE_ALOUD: readonly VoiceAloud[] = ["all", "short"];
 export const VOICE_WORDS: readonly VoiceWords[] = ["chat", "above"];
 
 export interface VoiceProfile {
@@ -21,7 +23,7 @@ export interface VoiceProfile {
     speech?: { providerId?: string; model?: string; voiceId?: string; voiceName?: string };
     expression?: VoiceExpression;
     language?: VoiceLanguage;
-    /** Left out: "all", as every Brick did before. */
+    /** Left out: the start, then the chat, as every Brick did before. */
     aloud?: VoiceAloud;
     /** Left out: "chat", as every Brick did before. */
     words?: VoiceWords;
@@ -236,7 +238,7 @@ function readProfile(value: unknown): VoiceProfile {
         const code = text(value.language.code);
         profile.language = value.language.mode === "fixed" && code ? { mode: "fixed", code } : { mode: "follow" };
     }
-    if (VOICE_ALOUD.includes(value.aloud as VoiceAloud)) profile.aloud = value.aloud as VoiceAloud;
+    if (value.aloud === "all") profile.aloud = "all";
     if (VOICE_WORDS.includes(value.words as VoiceWords)) profile.words = value.words as VoiceWords;
     return profile;
 }
@@ -720,6 +722,18 @@ export function settleTalk(voice: BotVoice, next: FullVoiceProfile): FullVoicePr
     const other = choicesFor(voice, "recognition").find((choice) => choice.kind === "key");
     const moved = other ? providerOf(voice, "recognition", other) : null;
     return moved ? { ...next, recognition: moved } : next;
+}
+
+/**
+ * A profile as it is saved: a talking model kept whole (`settleTalk`), and "All of it" only while speaking is on a key. Universe
+ * AI doesn't pay for reading every answer whole, and Orbit refuses such a profile, so moving speaking off a key drops it.
+ */
+export function settleVoice(voice: BotVoice, next: FullVoiceProfile): FullVoiceProfile {
+    const settled = settleTalk(voice, next);
+    if (!settled.aloud || sourceOf(voice, settled, "speech").kind === "key") return settled;
+    const rest = { ...settled };
+    delete rest.aloud;
+    return rest;
 }
 
 /** The models a source offers for a job, as the selects list them. */
