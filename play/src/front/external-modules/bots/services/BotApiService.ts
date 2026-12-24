@@ -883,8 +883,13 @@ export class BotApiService {
         return this.withPermissionsTimeout(async (signal) => {
             const base = `/api/bots/${encodeURIComponent(botId)}/voice`;
             await this.fetch(`${base}/draft`, { method: "PUT", body: JSON.stringify(profile), signal });
-            const body = JSON.stringify(basedOn === undefined ? {} : { basedOn });
-            const response = await this.fetch(`${base}/publish`, { method: "POST", body, signal });
+            const publish = (body: object) =>
+                this.fetch(`${base}/publish`, { method: "POST", body: JSON.stringify(body), signal });
+            const response = await publish(basedOn === undefined ? {} : { basedOn }).catch((error: unknown) => {
+                // An Orbit from before `basedOn` refuses the field itself (400): save as that one does
+                if (basedOn === undefined || (error as { status?: number }).status !== 400) throw error;
+                return publish({});
+            });
             return this.voiceAnswer(await response.json());
         });
     }

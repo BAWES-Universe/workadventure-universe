@@ -515,11 +515,10 @@
             return true;
         } catch (e) {
             if (bot.id === botId) saveError = v.saveFailed({ reason: reason(e) }).trim();
-            // The voice changed since this page read it (asking the Brick, another screen): show it as it is now
-            if ((e as { status?: number }).status === 409) {
-                const now = await botApiService.getBotVoice(botId).catch(() => null);
-                if (now && bot.id === botId) voice = now;
-            }
+            // Part of it may have been saved, or the voice changed since this page read it (asking the Brick, another screen):
+            // show it as it is now, so trying again starts from there
+            const now = await botApiService.getBotVoice(botId).catch(() => null);
+            if (now && bot.id === botId) voice = now;
             return false;
         } finally {
             // eslint-disable-next-line require-atomic-updates
