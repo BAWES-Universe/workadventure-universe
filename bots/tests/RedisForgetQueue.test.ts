@@ -3,7 +3,7 @@
  * overwrite each other, written together in one transaction, and a damaged entry never stops a bot server starting.
  */
 import { createClient } from 'redis';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { forgetKeyOf, MAX_FORGOTTEN_ITEMS, PUT_SCRIPT, REMOVE_SCRIPT, RedisForgetQueue, type ForgetQueueRedis } from '../memory/ForgetQueue';
 import { playerIdOf } from '../utils/playerId';
 
@@ -136,6 +136,19 @@ describe('the forget queue in the shared store', () => {
         expect(redis.hash('bots:forgets:ledger').size).toBe(MAX_FORGOTTEN_ITEMS + 1);
         expect(JSON.parse(redis.hash('bots:forgets:ledger').get('k0')!).since).toBe(9_000_000);
         expect(redis.hash('bots:forgets:ledger').has('k1')).toBe(false);
+    });
+
+    it('counts a thing still also kept under an email once towards the safety limit, so no other is let go for it', async () => {
+        const redis = fakeRedis();
+        const ledger = redis.hash('bots:forgets:ledger');
+        for (let i = 0; i < MAX_FORGOTTEN_ITEMS - 1; i++) ledger.set(`k${i}`, JSON.stringify(forgotten(`k${i}`, i + 1)));
+        const email = { ...forgotten('twice', 9_000_000), userUuid: 'sara@example.com' };
+        const saved = { ...email, userUuid: playerIdOf(email.userUuid) };
+        ledger.set(forgetKeyOf(email), JSON.stringify(email));
+        ledger.set(forgetKeyOf(saved), JSON.stringify(saved));
+        const kept = await new RedisForgetQueue(() => redis.client).load();
+        expect(kept.ledger).toHaveLength(MAX_FORGOTTEN_ITEMS + 1);
+        expect(ledger.has('k0')).toBe(true);
     });
 
     it('treats a forget with no time (0, whenever it was said) as the newest: beyond the safety limit it is the last to be let go, and it is read last', async () => {
@@ -322,6 +335,59 @@ describe.skipIf(!REAL_REDIS)('the forget queue against a real Redis (the scripts
         );
         expect(await late.load()).toEqual({ pending: [], ledger: [] });
         expect(await read('bots:forgets:pending')).toEqual({});
+        await empty();
+    });
+
+    /** The real client, with `after` run once a read of the ledger has answered. */
+    const watched = (after: (look: number) => Promise<void>, multi = () => client.multi()) => {
+        let look = 0;
+        return new RedisForgetQueue(
+            () =>
+                ({
+                    multi,
+                    hGetAll: async (hash: string) => {
+                        const stored = await client.hGetAll(hash);
+                        if (hash === 'bots:forgets:ledger') await after(++look);
+                        return stored;
+                    },
+                }) as unknown as ForgetQueueRedis
+        );
+    };
+
+    it('still answers what it read when the move fails, so the Forget is applied, and moves it on a later read', async () => {
+        await empty();
+        vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        await left('bots:forgets:pending', byEmail(pending('a', 300)));
+        const failing = watched(
+            async () => undefined,
+            () => ({ eval: () => undefined, exec: () => Promise.reject(new Error('Redis went away')) }) as never
+        );
+        expect((await failing.load()).pending).toEqual([bySavedId(pending('a', 300))]);
+        await queue.load();
+        expect(Object.keys(await read('bots:forgets:pending'))).toEqual([forgetKeyOf(bySavedId(pending('a')))]);
+        vi.restoreAllMocks();
+        await empty();
+    });
+
+    it('moves what an earlier release stored under an email while the first move was being made', async () => {
+        await empty();
+        await left('bots:forgets:pending', byEmail(pending('a', 300)));
+        const late = watched(async (look) => {
+            if (look === 1) await left('bots:forgets:pending', byEmail(pending('b', 400)));
+        });
+        expect((await late.load()).pending).toEqual([bySavedId(pending('a', 300)), bySavedId(pending('b', 400))]);
+        expect(Object.keys(await read('bots:forgets:pending')).sort()).toEqual(['a', 'b'].map((item) => forgetKeyOf(bySavedId(pending(item)))));
+        await empty();
+    });
+
+    it('keeps since when an ask has been refused, from either copy, and starts afresh for a newer ask', async () => {
+        await empty();
+        await left('bots:forgets:pending', byEmail(pending('a', 300)));
+        await left('bots:forgets:pending', bySavedId({ ...pending('a', 300), refusedSince: 50 }));
+        await left('bots:forgets:pending', byEmail(pending('b', 400)));
+        await left('bots:forgets:pending', bySavedId({ ...pending('b', 300), refusedSince: 50 }));
+        const kept = await queue.load();
+        expect(kept.pending).toEqual([bySavedId({ ...pending('a', 300), refusedSince: 50 }), bySavedId({ ...pending('b', 400), first: 300 })]);
         await empty();
     });
 

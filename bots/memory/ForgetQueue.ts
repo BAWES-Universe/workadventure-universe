@@ -142,7 +142,13 @@ local moved = entryIn(ARGV[1])
 if not moved then return 0 end
 moved.userUuid = ARGV[3]
 local there = entryIn(ARGV[2])
-if there then moved = oneOf(moved, there) end
+if there then
+  local same, first, second = rank(moved.since) == rank(there.since), moved.refusedSince, there.refusedSince
+  moved = oneOf(moved, there)
+  -- Two copies of one ask: it has been refused since the earlier of the two. A newer ask starts that time afresh
+  if same and type(second) == 'number' and (type(first) ~= 'number' or second < first) then first = second end
+  if same then moved.refusedSince = first end
+end
 redis.call('HSET', KEYS[1], ARGV[2], cjson.encode(moved))
 redis.call('HDEL', KEYS[1], ARGV[1])
 return 1
@@ -222,10 +228,28 @@ export class RedisForgetQueue implements ForgetQueueStore {
         return client;
     }
 
-    /** Both hashes as stored, once nothing in them is kept under an email: what an earlier release left so is moved in Redis first (#505). */
+    /**
+     * Both hashes as stored, with what an earlier release kept under an email moved in Redis to the saved id first (#505). The move is
+     * never needed for a Forget to be applied: if it, or the read after it, fails, what was last read is answered and the next read moves.
+     * It looks again after moving, as an earlier release still running may have written meanwhile.
+     */
     private async read(client: ForgetQueueRedis): Promise<[Record<string, string>, Record<string, string>]> {
         const both = () => this.within(Promise.all([client.hGetAll(PENDING_KEY), client.hGetAll(LEDGER_KEY)]));
-        const [pending, ledger] = await both();
+        let stored = await both();
+        for (let look = 0; look < 3; look++) {
+            try {
+                if (!(await this.moveFromEmails(client, stored))) break;
+                stored = await both();
+            } catch (error) {
+                console.warn(`[ForgetQueue] Could not move the forgets kept under an email yet: ${error instanceof Error ? error.message : String(error)}`);
+                break;
+            }
+        }
+        return stored;
+    }
+
+    /** Moves every entry of these that is kept under an email; false when there is none. */
+    private async moveFromEmails(client: ForgetQueueRedis, [pending, ledger]: [Record<string, string>, Record<string, string>]): Promise<boolean> {
         const moves = client.multi();
         let moving = 0;
         const move = (hash: string, entries: Array<{ field: string; entry: PendingItemForget | ForgottenItem }>) => {
@@ -238,9 +262,8 @@ export class RedisForgetQueue implements ForgetQueueStore {
         };
         move(PENDING_KEY, readEntries(pending, validPending));
         move(LEDGER_KEY, readEntries(ledger, validForgotten));
-        if (moving === 0) return [pending, ledger];
-        await this.within(moves.exec());
-        return both();
+        if (moving > 0) await this.within(moves.exec());
+        return moving > 0;
     }
 
     async load(): Promise<ForgetFileContents> {
@@ -251,15 +274,19 @@ export class RedisForgetQueue implements ForgetQueueStore {
         // What Orbit has not taken yet is never let go for size: it is the promise that a forgotten thing stays forgotten, and it can only grow
         // as far as what people actually had remembered. The ledger is a second protection (Orbit keeps the forget too), so its oldest
         // beyond a safety limit are let go, and only if still the ask that was read: an entry another server replaced meanwhile is left.
-        const extra = forgotten.slice(0, Math.max(0, forgotten.length - MAX_FORGOTTEN_ITEMS));
+        // Counted by thing, not by field: one not moved yet, and so kept twice, takes one place
+        const thing = (entry: ForgottenItem) => forgetKeyOf({ ...entry, userUuid: playerIdOf(entry.userUuid) });
+        const newest = new Set<string>();
+        for (let i = forgotten.length - 1; i >= 0 && newest.size < MAX_FORGOTTEN_ITEMS; i--) newest.add(thing(forgotten[i].entry));
+        const extra = forgotten.filter(({ entry }) => !newest.has(thing(entry)));
         if (extra.length > 0) {
             const cut = client.multi();
             for (const { field, entry } of extra) cut.eval(REMOVE_SCRIPT, { keys: [LEDGER_KEY], arguments: [field, String(entry.since)] });
             await this.within(cut.exec()).catch(() => undefined);
         }
-        // One an earlier release stored after the move above is answered under the saved id too, and moved by the next read
+        // One not moved yet is answered under the saved id too
         const saved = <T extends { userUuid: string }>(entry: T): T => ({ ...entry, userUuid: playerIdOf(entry.userUuid) });
-        return { pending: waiting.map((one) => saved(one.entry)), ledger: forgotten.slice(-MAX_FORGOTTEN_ITEMS).map((one) => saved(one.entry)) };
+        return { pending: waiting.map((one) => saved(one.entry)), ledger: forgotten.filter(({ entry }) => newest.has(thing(entry))).map((one) => saved(one.entry)) };
     }
 
     async write(changes: ForgetQueueChanges): Promise<void> {
