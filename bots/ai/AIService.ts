@@ -5408,7 +5408,7 @@ ${toolsOffClosing()}`;
         maxSteps: number;
         signal?: AbortSignal;
         permit: () => Promise<boolean>;
-        runTool: (name: string, args: Record<string, unknown>) => Promise<string>;
+        runTool: (name: string, args: Record<string, unknown>, last?: boolean) => Promise<string>;
         final: string;
         usage: { runId: string; attempt: number; userId?: string };
     }): Promise<{ ended: 'final' | 'no_tool' | 'steps' | 'not_permitted' | 'resting' | 'failed'; error?: string; status?: number; refusal?: string }> {
@@ -5422,7 +5422,8 @@ ${toolsOffClosing()}`;
         // A model that answers in words instead of calling a tool is asked once more, then it is a no
         let user = opts.user;
         let nudged = false;
-        // A finish that was sent back on the last round gets one more, so a run that had its answer is not lost to the correction
+        // A finish that was sent back on the last round gets two more (one to look again, one to finish), so a run that had its answer is not
+        // lost to the correction
         let allowed = opts.maxSteps;
         for (let round = 1; round <= allowed; round++) {
             if (opts.signal?.aborted) return { ended: 'failed', error: 'stopped' };
@@ -5497,7 +5498,7 @@ ${toolsOffClosing()}`;
                 const args = this.safeParseToolArgs(call.arguments || '{}');
                 let text: string;
                 try {
-                    text = await opts.runTool(call.name, args);
+                    text = await opts.runTool(call.name, args, round >= opts.maxSteps + 2);
                 } catch (error) {
                     text = JSON.stringify({ error: 'That did not work just now.' });
                     console.warn(`[AIService] A step of a goal or task failed (${call.name}):`, error instanceof Error ? error.message : error);
@@ -5508,7 +5509,7 @@ ${toolsOffClosing()}`;
                     finished = true;
                     break;
                 }
-                if (call.name === opts.final && round === opts.maxSteps) allowed = opts.maxSteps + 1;
+                if (call.name === opts.final && round === opts.maxSteps) allowed = opts.maxSteps + 2;
             }
             if (finished) return { ended: 'final' };
             room.add(stepOf(round, content, pending, results, reasoning));

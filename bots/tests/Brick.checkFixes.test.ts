@@ -162,6 +162,60 @@ describe('receipts that are harder to compare', () => {
     });
 });
 
+describe('what the second read found', () => {
+    const goal = { kind: 'goal' as const };
+    const reached = (raised: unknown[], evidence = 'Receipt') => ({ result: 'reached', message: 'Done.', evidence, raised, complete: true });
+    const receipt = (status: string, date: string, id = 'inv_00042') => ({ id, status, date });
+    const closed = expect.objectContaining({ result: expect.objectContaining({ kind: 'reached' }) });
+    const told = (state: string) => ({ lastCompleteAt: null, told: [{ source: 'app', ref: 'inv_00042', state, toldState: state, toldAt: '2026-12-20T00:00:00.000Z', settlement: 'open' as const, remindAt: null }] });
+
+    it.each([['due', 'due', 'bill'], ['paid', 'settled', 'paid']])('does not tell again a thing told as %s when the receipt says %s and the model %s', async (was, receipts, said_) => {
+        const page = { receipts: [receipt(receipts, '2026-12-20')] };
+        const { outcome } = await ends(page, [{ result: 'nothing_new', held: [thing('inv_00042', said_)], complete: true }, { result: 'nothing_new', held: [thing('inv_00042', said_)], complete: true }], { kind: 'watch', checkpoint: told(was) });
+        expect(outcome).toMatchObject({ kind: 'result', result: { kind: 'nothing_new' } });
+    });
+
+    it('closes over an id the records never take, once the model was shown its receipt', async () => {
+        const id = 'ch_3NabcD2eZvKYlo2C';
+        const page = { receipts: [receipt('reversed', '2026-12-22', id)] };
+        const finish = reached([], `Refund ${id} arrived`);
+        const { outcome, answers } = await ends(page, [finish, finish], goal);
+        expect(answers[0]).toContain(`${id} is now reversed`);
+        expect(outcome).toEqual(closed);
+    });
+
+    it('never takes an ordinary word for a reference', async () => {
+        const page = { rows: [receipt('failed', '2026-12-20', 'production')] };
+        const { outcome, answers } = await ends(page, [reached([], 'The production site answers again')], goal);
+        expect(answers).toEqual(['{"ok":true}']);
+        expect(outcome).toEqual(closed);
+    });
+
+    it('closes once another bill it had only mentioned is left out', async () => {
+        const page = { receipts: [receipt('paid', '2026-12-20'), receipt('due', '2026-12-22', 'inv_00043')] };
+        const { outcome, answers } = await ends(page, [reached([thing('inv_00042', 'paid')], 'inv_00043 is separate'), reached([thing('inv_00042', 'paid')], 'Paid')], goal);
+        expect(answers[0]).toContain('inv_00043 is now due');
+        expect(outcome).toEqual(closed);
+    });
+
+    it('is asked nothing more on the last round', async () => {
+        const answers: string[] = [];
+        const runner = new ModelTaskRunner({
+            ai: {
+                runBrickTask: vi.fn(async (opts: any) => {
+                    await opts.runTool(READ_PAGE_TOOL, { url: 'https://billing.example/a' });
+                    answers.push(await opts.runTool(FINISH_CHECK_TOOL, reached([thing('V-00000')], 'x'.repeat(10)), true));
+                    return { ended: 'final' };
+                }),
+            } as never,
+            brick: async () => brick,
+            readPage: async () => ({ content: 'Nothing here.' }),
+        });
+        await runner.run(run(goal), async () => true);
+        expect(answers).toEqual(['{"ok":true}']);
+    });
+});
+
 describe('a long message', () => {
     const page = { shipments: [{ id: 'shp_00001' }, { id: 'shp_00002' }] };
     const open: Checkpoint = {
@@ -182,6 +236,19 @@ describe('a long message', () => {
         const message = words(1200 - footer.length - 1);
         const result = said((await ends(page, [tell(message, [fresh])], briefing)).outcome);
         expect(result.message).toBe(`${message}\n${footer}`);
+    });
+
+    it('records no complete look when the words were cut and nothing was listed', async () => {
+        const long = { result: 'tell_them', message: `${words(1300)} Server is down.`, complete: true };
+        const result = said((await ends(page, [long, long])).outcome);
+        expect(result.records?.complete).toBe(false);
+    });
+
+    it('writes what a watch’s cut words lost under them, since it ends once it speaks', async () => {
+        const long = { result: 'tell_them', message: words(1300), raised: [fresh, thing('shp_00001', 'seen')], complete: true };
+        const result = said((await ends(page, [long, long], { kind: 'watch', condition: 'It arrives' })).outcome);
+        expect(result.message).toHaveLength(1200);
+        expect(result.message.endsWith('\nCritical shipment arrived.')).toBe(true);
     });
 
     it('drops the footer and keeps every word when only the footer is over, one character over', async () => {

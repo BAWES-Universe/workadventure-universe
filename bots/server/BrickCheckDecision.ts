@@ -1,5 +1,5 @@
 /** The checks' final decision is local. Model text alone cannot establish a read, identify a sender or settle an item. */
-import { isRepeat, keyOf, MAX_RAISED, refOf, type CheckRecords, type RaisedRef } from './BrickCheckRecords';
+import { sameState, isRepeat, keyOf, MAX_RAISED, refOf, type CheckRecords, type RaisedRef } from './BrickCheckRecords';
 import type { CheckReads } from './BrickCheckReads';
 import type { DueRun } from './BrickRunner';
 import type { TaskResult } from './BrickTaskRun';
@@ -76,7 +76,7 @@ export function itemReminder(run: DueRun): TaskResult | null {
 }
 
 /** Whether a later receipt says something else than the state the model gave for a thing. */
-const contradictedBy = ({ original, actual }: { original: RaisedRef; actual: RaisedRef }): boolean => actual.state !== original.state;
+const contradictedBy = ({ original, actual }: { original: RaisedRef; actual: RaisedRef }): boolean => !sameState(actual.state, original.state);
 
 /** `disputed`: the run was shown a later receipt against something it cited, and its final word did not take that state on. */
 export function decideCheck(run: DueRun, result: TaskResult, reads: CheckReads, args: Record<string, unknown>, waiting: boolean, disputed = false): TaskResult {
@@ -103,14 +103,14 @@ export function decideCheck(run: DueRun, result: TaskResult, reads: CheckReads, 
         const label = display.get(keyOf(original));
         if (label) labels.set(key, label);
         // A more recent receipt can supersede even an item the model left in held.
-        if (actual.state !== original.state) {
+        if (!sameState(actual.state, original.state)) {
             labels.set(key, { name: 'Payment', detail: changeLine(actual) });
             edit = true;
         }
         if (isRepeat(checkpoint, actual)) {
             held.set(key, actual);
             if (named.includes(original)) edit = true;
-        } else if (named.includes(original) || actual.state !== original.state || checkpoint?.told.some((old) => keyOf(old) === key && old.toldState && old.state !== actual.state)) {
+        } else if (named.includes(original) || !sameState(actual.state, original.state) || checkpoint?.told.some((old) => keyOf(old) === key && old.toldState && !sameState(old.state, actual.state))) {
             if (!named.includes(original)) edit = true;
             fresh.set(key, actual);
         }
@@ -138,21 +138,22 @@ export function decideCheck(run: DueRun, result: TaskResult, reads: CheckReads, 
     const extras = raised.length ? { names } : {};
     // The model's own message can be longer than a chat message holds; it was cut when its finish was read
     const cut = typeof args.message === 'string' && hideSecrets(args.message).trim().length > MESSAGE_MAX;
-    if (result.kind === 'ask' || result.kind === 'reached') {
-        // What was cut off may have carried an item: nothing is recorded as told, so a later check can say it again
-        if (!cut || !raised.length) return { ...result, ...facts, ...extras };
-        // A goal that reached its outcome ends here, with no later check: the things are written as whole lines under the words
-        let message = result.message;
-        if (result.kind === 'reached') {
-            const lines: string[] = [];
-            for (const text of said.filter(Boolean)) {
-                if ([...lines, text].join('\n').length > MESSAGE_MAX / 2) break;
-                lines.push(text);
-            }
-            const under = lines.join('\n');
-            if (under) message = hideSecrets(`${message.slice(0, MESSAGE_MAX - under.length - 1)}\n${under}`).slice(0, MESSAGE_MAX);
+    // The things as whole lines under the words, for a message cut short that no later check follows
+    const withLines = (words: string): string => {
+        const lines: string[] = [];
+        for (const text of said.filter(Boolean)) {
+            if ([...lines, text].join('\n').length > MESSAGE_MAX / 2) break;
+            lines.push(text);
         }
-        return { ...result, message, records: { ...records, raised: [], complete: false } };
+        const under = lines.join('\n');
+        return under ? hideSecrets(`${words.slice(0, MESSAGE_MAX - under.length - 1)}\n${under}`).slice(0, MESSAGE_MAX) : words;
+    };
+    if (result.kind === 'ask' || result.kind === 'reached') {
+        // What was cut off may have carried news: it is no complete look, whatever was listed
+        if (cut) records.complete = false;
+        if (!cut || !raised.length) return { ...result, ...facts, ...extras };
+        // Nothing is recorded as told, so a later check can say it again. A goal that reached its outcome has none: it says the things now
+        return { ...result, message: result.kind === 'reached' ? withLines(result.message) : result.message, records: { ...records, raised: [], complete: false } };
     }
 
     // Mixed news cannot safely reuse prose about both old and new items. Compose from the fresh lines only.
@@ -204,6 +205,9 @@ export function decideCheck(run: DueRun, result: TaskResult, reads: CheckReads, 
     let message = compose(fit);
     // Hiding a secret that crosses two lines can make the text longer: fewer whole lines go out, never a line cut in the middle
     while (rebuild && fit > 0 && message.length > MESSAGE_MAX) message = compose(--fit);
+    // A watch ends once it has spoken: what its cut words lost is written under them now
+    if (untold && run.kind === 'watch') message = withLines(message);
+    if (untold) records.complete = false;
     const carried = untold ? [] : rebuild ? raised.slice(0, fit) : raised;
     if (carried.length < raised.length) {
         records.raised = carried;

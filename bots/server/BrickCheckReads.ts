@@ -1,15 +1,11 @@
 /** Evidence lives for one run. Bind ids to the connection that actually answered, after routing and approval checks. */
-import { onlySeen, refOf, type RaisedRef } from './BrickCheckRecords';
+import { meaning, onlySeen, refOf, type RaisedRef } from './BrickCheckRecords';
 
 /** Same scratch-space bound as the original tell-once guard. An overflow makes the read partial. */
 const SEEN_MAX = 600_000;
 /** `tie`: another receipt of the very same time says something else, so neither is the later one. */
 type Payment = { at: number; state: string; tie?: boolean };
 type Read = { source?: string; ids: Set<string>; payments: Map<string, Payment>; lookup: string; complete: boolean; text: string };
-
-/** Words Apps use for the same thing. Only these states are ever set against a receipt. */
-const SAME_STATE: Record<string, string> = { paid: 'paid', settled: 'paid', reversed: 'reversed', failed: 'failed', payment_failed: 'failed', bill: 'due', unpaid: 'due', due: 'due' };
-const meaning = (state?: string): string | undefined => (state && Object.prototype.hasOwnProperty.call(SAME_STATE, state) ? SAME_STATE[state] : undefined);
 
 /** The one of two receipts that counts: the later; of two at one time that disagree, neither. */
 const later = (held: Payment | undefined, next: Payment): Payment => {
@@ -19,7 +15,9 @@ const later = (held: Payment | undefined, next: Payment): Payment => {
 };
 
 /** Whether `ref` stands in `text` on its own, not inside a longer id. */
-const namesIn = (text: string, ref: string): boolean => {
+const namesIn = (written: string, ref: string): boolean => {
+    // A read is JSON text: the `n` of an escaped line break is no part of the id after it
+    const text = written.replace(/\\[nrt]/g, ' ');
     const part = /[A-Za-z0-9_-]/;
     for (let at = text.indexOf(ref); at >= 0; at = text.indexOf(ref, at + 1)) {
         if (!part.test(text[at - 1] ?? '') && !part.test(text[at + ref.length] ?? '')) return true;
@@ -103,8 +101,8 @@ export class CheckReads {
             const actual = refOf({ ...original, source });
             if (!actual) return [];
             const latest = this.latest(actual.ref, source, hits);
-            // The model's own word is kept when the receipt means the same, or when two of one time cannot say which is later
-            if (latest && !latest.tie && meaning(actual.state) && meaning(actual.state) !== meaning(latest.state)) actual.state = latest.state;
+            // The receipt's word, so a thing is recorded the same way each time; the model's own when two of one time cannot say which is later
+            if (latest && !latest.tie && meaning(actual.state)) actual.state = latest.state;
             return [{ original, actual }];
         });
     }
@@ -119,27 +117,33 @@ export class CheckReads {
 
     /**
      * What the receipts read hold against closing a goal. For a thing listed: a later receipt that means something else than the
-     * state given, or, with no state the receipts know, one that is not paid. For an id only named in the words: a latest receipt
-     * that is not paid. `state` is null when two receipts of one time disagree, so none can be called the later.
+     * state given, or, with no state the receipts know, one that is not paid. For an id listed under an App that does not hold it, or only
+     * named in the words: a latest receipt that is not paid. `state` is null when two receipts of one time disagree, so none can be called
+     * the later. `listed`: the model listed it, not only wrote it.
      */
-    against(cited: RaisedRef[], words: string): { ref: string; state: string | null }[] {
-        const out = new Map<string, string | null>();
-        for (const { original, actual } of this.verify(cited)) {
+    against(cited: RaisedRef[], words: string): { ref: string; state: string | null; listed: boolean }[] {
+        const out: { ref: string; state: string | null; listed: boolean }[] = [];
+        const placed = this.verify(cited);
+        for (const { original, actual } of placed) {
             const latest = this.latest(actual.ref, actual.source, this.reads.filter((read) => read.ids.has(actual.ref)));
             if (!latest) continue;
             const said = meaning(original.state);
-            if (latest.tie) out.set(actual.ref, null);
-            else if (said ? said !== meaning(latest.state) : meaning(latest.state) !== 'paid') out.set(actual.ref, latest.state);
+            if (latest.tie) out.push({ ref: actual.ref, state: null, listed: true });
+            else if (said ? said !== meaning(latest.state) : meaning(latest.state) !== 'paid') out.push({ ref: actual.ref, state: latest.state, listed: true });
         }
+        const known = new Set(placed.map((one) => one.original.ref));
         const listed = new Set(cited.map((one) => one.ref));
-        for (const read of this.reads) {
-            for (const ref of read.payments.keys()) {
-                if (ref.length < 4 || listed.has(ref) || out.has(ref) || !namesIn(words, ref)) continue;
-                const latest = this.latest(ref, read.source, this.reads);
-                if (latest && !latest.tie && meaning(latest.state) !== 'paid') out.set(ref, latest.state);
-            }
+        for (const ref of new Set(this.reads.flatMap((read) => [...read.payments.keys()]))) {
+            if (ref.length < 4 || known.has(ref)) continue;
+            // A word with no digit in it ("production") is an ordinary word far more often than a reference
+            if (!listed.has(ref) && !(/\d/.test(ref) && namesIn(words, ref))) continue;
+            const latest = this.reads.reduce<Payment | undefined>((found, read) => {
+                const payment = read.payments.get(ref);
+                return payment ? later(found, payment) : found;
+            }, undefined);
+            if (latest && (latest.tie || meaning(latest.state) !== 'paid')) out.push({ ref, state: latest.tie ? null : latest.state, listed: listed.has(ref) });
         }
-        return [...out].map(([ref, state]) => ({ ref, state }));
+        return out;
     }
 
     /** Whether anything read shows this id, in an id field or in its text (a web page has no id fields). */

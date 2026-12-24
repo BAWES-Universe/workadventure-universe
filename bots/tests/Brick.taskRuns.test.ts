@@ -723,13 +723,16 @@ describe('each model call of a run is on the books, one row each, under the runâ
 
     it.each([
         ['accepted', ['{"error":"Look again."}', '{"ok":true}'], 'final'],
-        ['sent back again', ['{"error":"Look again."}', '{"error":"Look again."}'], 'steps'],
-    ])('gives a finish sent back on the last round one more, and only one (%s)', async (_name, answers, ended) => {
+        ['sent back every time', ['{"error":"Look again."}', '{"error":"Look again."}', '{"error":"Look again."}'], 'steps'],
+    ])('gives a finish sent back on the last round two more rounds, and no more (%s)', async (_name, answers, ended) => {
         const finish = [{ content: '', done: false, toolCalls: [{ id: 'f', name: 'finish_check', arguments: '{"result":"nothing_new"}' }] }, done(50)];
         const { ai, tracked } = service([finish, finish, finish]);
         let n = 0;
-        expect(await ai.runBrickTask({ ...base, maxSteps: 1, permit: async () => true, runTool: async () => answers[n++] })).toEqual({ ended });
-        expect(tracked).toHaveLength(2);
+        const last: (boolean | undefined)[] = [];
+        expect(await ai.runBrickTask({ ...base, maxSteps: 1, permit: async () => true, runTool: async (_tool, _args, isLast) => (last.push(isLast), answers[n++]) })).toEqual({ ended });
+        expect(tracked).toHaveLength(answers.length);
+        // Only the very last round is told that nothing comes after it
+        expect(last).toEqual(answers.map((_answer, at) => at === 2));
     });
 
     it('goes on after a tool, ends after finish_check ran, and books each call on the task channel with its own id', async () => {
@@ -852,7 +855,7 @@ describe('each model call of a run is on the books, one row each, under the runâ
         const runTool = vi.fn(async () => '{"ok":true}');
         expect(await ai.runBrickTask({ ...base, permit: async () => true, runTool })).toEqual({ ended: 'final' });
         expect(runTool).toHaveBeenCalledTimes(1);
-        expect(runTool.mock.calls[0]).toEqual(['finish_check', { result: 'tell_them', message: 'Price dropped' }]);
+        expect(runTool.mock.calls[0]).toEqual(['finish_check', { result: 'tell_them', message: 'Price dropped' }, false]);
     });
 
     it('books a call that failed as an error row, and says it did not finish', async () => {

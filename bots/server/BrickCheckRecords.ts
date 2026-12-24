@@ -179,6 +179,12 @@ export function onlySeen(refs: RaisedRef[], seenText: string): RaisedRef[] {
     return refs.filter((one) => one.ref.length >= 4 && tokens.has(one.ref));
 }
 
+/** Words Apps use for the same thing. Only these states are ever set against a receipt. */
+const SAME_STATE: Record<string, string> = { paid: 'paid', settled: 'paid', reversed: 'reversed', failed: 'failed', payment_failed: 'failed', bill: 'due', unpaid: 'due', due: 'due' };
+export const meaning = (state?: string | null): string | undefined => (state && Object.prototype.hasOwnProperty.call(SAME_STATE, state) ? SAME_STATE[state] : undefined);
+/** The same state, whichever of its words each side used. */
+export const sameState = (a?: string | null, b?: string | null): boolean => a === b || (!!meaning(a) && meaning(a) === meaning(b));
+
 /** Whether the person was already told this very thing in this very state. */
 export function isRepeat(checkpoint: Checkpoint | null, one: RaisedRef): boolean {
     if (!checkpoint) return false;
@@ -189,7 +195,7 @@ export function isRepeat(checkpoint: Checkpoint | null, one: RaisedRef): boolean
     }
     if (!record || !record.toldAt || !one.state) return false;
     // A reversal after an intervening observation is a change, even if the old and new words match.
-    return record.state === one.state && (record.toldState === one.state || record.settlement === 'done' || record.settlement === 'got_it' || record.settlement === 'remind');
+    return sameState(record.state, one.state) && (sameState(record.toldState, one.state) || record.settlement === 'done' || record.settlement === 'got_it' || record.settlement === 'remind');
 }
 
 /** Whether a message that carries these things says nothing new: there are some, and each is a repeat. */
