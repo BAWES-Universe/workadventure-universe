@@ -13,13 +13,21 @@ const CONTROL_PORT = Number(process.env.CONTROL_PORT || 9700);
 const plainPorts = (process.env.PLAIN_PORTS || '').split(',').filter(Boolean).map(Number);
 const waiting = []; // calls no near end has taken yet
 const pulls = []; // near ends waiting for a call
+const taken = new Set(); // calls whose near end has said that it has them
 const open = new Map(); // id -> response to the caller on this computer
 
 function hand() {
     while (waiting.length && pulls.length) {
         const pull = pulls.shift();
         if (pull.destroyed || pull.writableEnded) continue;
-        pull.end(JSON.stringify(waiting.shift()));
+        const call = waiting.shift();
+        pull.end(JSON.stringify(call));
+        // A near end that went away can look as if it were still waiting. Whoever takes a call says so at once; otherwise the next one gets it
+        setTimeout(() => {
+            if (taken.delete(call.id) || !open.has(call.id) || open.get(call.id).headersSent) return;
+            waiting.unshift(call);
+            hand();
+        }, 2_000);
     }
 }
 function readAll(req) {
@@ -68,7 +76,11 @@ http.createServer(async (req, res) => {
         if (url.searchParams.get('end')) out.end();
         return res.writeHead(200).end('ok');
     }
-    if (url.pathname === '/up') return res.end(START);
+    if (url.pathname === '/up') return res.end(JSON.stringify({ start: START, age: Math.round(process.uptime() * 1000) }));
+    if (url.pathname === '/took') {
+        taken.add(url.searchParams.get('id'));
+        return res.writeHead(200).end('ok');
+    }
     res.writeHead(404).end();
 }).listen(CONTROL_PORT, '0.0.0.0');
 https.createServer({ key: fs.readFileSync(`${DIR}/key.pem`), cert: fs.readFileSync(`${DIR}/cert.pem`) }, intake(8443)).listen(8443, '127.0.0.1');

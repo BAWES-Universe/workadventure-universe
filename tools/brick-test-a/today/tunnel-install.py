@@ -1,5 +1,5 @@
 # Puts the far end of the tunnel on the ONE test computer (as root, outside the home folder, so a fresh home keeps it) and starts it.
-import json, os, subprocess, sys, base64, secrets, time, pathlib, urllib.request
+import hashlib, json, os, subprocess, sys, base64, secrets, time, pathlib, urllib.request
 here = pathlib.Path(__file__).parent
 computer = json.load(open(sys.argv[1])); keep = pathlib.Path(sys.argv[2]); keep.mkdir(parents=True, exist_ok=True)
 plain = sys.argv[3] if len(sys.argv) > 3 else ''
@@ -40,7 +40,7 @@ def answers(tries):
         if tries > 1: time.sleep(3)
     return False
 port = plain.split(',')[0] if plain else ''
-if port and 'yes' in run("pgrep -f '^node /opt/test-tunnel/far.mjs' >/dev/null && grep -q test-tunnel/start /usr/local/bin/entrypoint.sh && echo yes").get('stdout', '') and answers(1): sys.exit(0)
+if port and 'yes' in run(f"pgrep -f '^node /opt/test-tunnel/far.mjs' >/dev/null && grep -q test-tunnel/start /usr/local/bin/entrypoint.sh && echo {hashlib.sha256((here/'tunnel-far.mjs').read_bytes()).hexdigest()}'  /opt/test-tunnel/far.mjs' | sha256sum -c --quiet && echo yes").get('stdout', '') and answers(1): sys.exit(0)
 print(run(cmd))
 print(run('/opt/test-tunnel/start'))
 # Nothing goes on before calls from the computer have really come through (any answer counts: no test site may be up yet)

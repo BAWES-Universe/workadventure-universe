@@ -73,31 +73,38 @@ async function carry(call) {
         console.log(JSON.stringify({ at: new Date().toISOString(), port: call.port, path: call.path.split('?')[0], error: String(error).slice(0, 120) }));
     }
 }
-// A restart of the computer leaves the waiting calls hanging on a far end that is gone. So the far end is asked once a second who it is, and a new
-// answer lets go of all of them at once (40 s is the last resort)
-let renewed = new AbortController(), start = null;
+// A restart of the computer leaves the waiting calls hanging on a far end that is gone. So the far end is asked once a second who it is, and when it
+// is a new one, every wait that began before it started is let go at once (40 s is the last resort)
+const waits = new Set();
+let start = null;
 async function watch() {
     for (;;) {
-        const now = await far('/up', { signal: AbortSignal.timeout(3_000) }).then((answer) => (answer.ok ? answer.text() : null)).catch(() => null);
-        if (now && now !== start) {
-            if (start) console.log(JSON.stringify({ at: new Date().toISOString(), new_start_of_the_far_end: true }));
-            start = now;
-            renewed.abort(new Error('the far end is new'));
-            renewed = new AbortController();
+        const now = await far('/up', { signal: AbortSignal.timeout(3_000) }).then((answer) => (answer.ok ? answer.json() : null)).catch(() => null);
+        if (now?.start && now.start !== start) {
+            if (start) console.log(JSON.stringify({ at: new Date().toISOString(), new_start_of_the_far_end: true, age: now.age }));
+            start = now.start;
+            for (const wait of waits) if (wait.began < Date.now() - now.age) wait.abort.abort(new Error('the far end is new'));
         }
         await new Promise((resolve) => setTimeout(resolve, 1000));
     }
 }
 async function pull() {
     for (;;) {
+        const wait = { began: Date.now(), abort: new AbortController() };
+        waits.add(wait);
         try {
-            const answer = await far('/pull', { signal: AbortSignal.any([AbortSignal.timeout(40_000), renewed.signal]) });
+            const answer = await far('/pull', { signal: AbortSignal.any([AbortSignal.timeout(40_000), wait.abort.signal]) });
             if (!answer.ok) throw new Error(`pull ${answer.status}`);
             const call = JSON.parse(await answer.text());
-            if (call) void carry(call);
+            if (call) {
+                void far(`/took?id=${call.id}`, { method: 'POST', signal: AbortSignal.timeout(5_000) }).catch(() => null);
+                void carry(call);
+            }
         } catch (error) {
             console.error(new Date().toISOString(), String(error).slice(0, 160));
             await new Promise((resolve) => setTimeout(resolve, 500));
+        } finally {
+            waits.delete(wait);
         }
     }
 }
