@@ -121,4 +121,64 @@ describe('PersistentMemory: a player number that was let go', () => {
         memory.setUserUuid(BOT, NUMBER + 1, 'anna', true);
         expect(memory.getMemory(BOT, NUMBER + 1)?.conversationHistory.map((m) => m.message)).toEqual(['my door code is 4711']);
     });
+
+    it('carries out a Forget that comes with the answer to a save the last holder started', async () => {
+        vi.useRealTimers();
+        memory = new PersistentMemory({ adminApiUrl: 'http://orbit.local', immediateSaveEnabled: false, debounceInterval: 5 });
+        let answer: () => void = () => undefined;
+        vi.spyOn(memory.getMemoryStorage(), 'saveMemory').mockImplementation(async (_bot: string, one: BotPlayerMemory) => {
+            if (one.userUuid !== 'anna') return true;
+            await new Promise<void>((resolve) => (answer = resolve));
+            memory.forget(BOT, { everyone: false, userUuids: ['ben'], rows: [{ id: 'r1', userUuid: 'ben' }] });
+            return true;
+        });
+        memory.setUserUuid(BOT, NUMBER, 'anna', true);
+        memory.turnOf(BOT, NUMBER)(() => memory.addMessage(BOT, NUMBER, 'hi', 'person', 'bubble'));
+        await new Promise((resolve) => setTimeout(resolve, 30));
+        memory.release(BOT, NUMBER);
+        benArrives();
+
+        answer();
+        await new Promise((resolve) => setTimeout(resolve, 10));
+
+        expect(memory.getMemory(BOT, NUMBER)).toBeNull();
+    });
+
+    it('does not bring back a line said before a Forget, also when they are back and talking', () => {
+        annaSpeaks();
+        const annasTurn = memory.turnOf(BOT, NUMBER);
+        memory.release(BOT, NUMBER);
+        memory.setUserUuid(BOT, NUMBER + 1, 'anna', true);
+        memory.forget(BOT, { everyone: false, userUuids: ['anna'], rows: [{ id: 'r1', userUuid: 'anna' }] });
+        memory.addMessage(BOT, NUMBER + 1, 'hello again', 'person', 'bubble');
+
+        annasTurn(() => ConversationMemory.ofTurn(BOT, NUMBER)!.addMessage(BOT, NUMBER, 'and here is the plan', 'person', 'bubble'));
+
+        expect(memory.getMemory(BOT, NUMBER + 1)?.conversationHistory.map((m) => m.message)).toEqual(['hello again']);
+    });
+
+    it('does not bring back a line said before a thing was forgotten', () => {
+        annaSpeaks();
+        const annasTurn = memory.turnOf(BOT, NUMBER);
+        memory.release(BOT, NUMBER);
+        memory.forgetItems(BOT, [{ id: 'f1', userUuid: 'anna', itemKey: memoryItemKey('fact', 'allergy', 'nuts'), at: 0 }] as never);
+
+        annasTurn(() => ConversationMemory.ofTurn(BOT, NUMBER)!.addMessage(BOT, NUMBER, 'I am allergic to nuts', 'person', 'bubble'));
+        memory.setUserUuid(BOT, NUMBER + 1, 'anna', true);
+
+        expect(memory.getMemory(BOT, NUMBER + 1)?.conversationHistory.map((m) => m.message)).toEqual(['my door code is 4711']);
+    });
+
+    it('does not file the copy a turn still holds under the next holder', () => {
+        annaSpeaks();
+        const held = memory.getMemory(BOT, NUMBER)!;
+        const annasTurn = memory.turnOf(BOT, NUMBER);
+        memory.release(BOT, NUMBER);
+        benArrives();
+
+        annasTurn(() => memory.syncSnapshot(BOT, NUMBER, held));
+        memory.setUserUuid(BOT, NUMBER + 1, 'ben', true);
+
+        expect(memory.getMemory(BOT, NUMBER + 1)?.conversationHistory.map((m) => m.message)).toEqual(['hello']);
+    });
 });

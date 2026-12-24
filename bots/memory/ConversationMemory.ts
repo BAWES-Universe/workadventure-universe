@@ -24,6 +24,8 @@ export interface MemoryTurn {
     letGo: number;
     held?: BotPlayerMemory;
     owner?: string;
+    /** How many Forgets had been applied when it began. */
+    forgets: number;
 }
 const turns = new AsyncLocalStorage<MemoryTurn>();
 
@@ -855,7 +857,7 @@ export class ConversationMemory {
         const turn =
             outer && outer.key === key
                 ? outer
-                : { memory: this, key, letGo: this.letGoCounts.get(key) ?? 0, held: this.memories.get(key), owner: this.ownerOf(key) };
+                : { memory: this, key, letGo: this.letGoCounts.get(key) ?? 0, held: this.memories.get(key), owner: this.ownerOf(key), forgets: this.forgetsSoFar() };
         return (work) => turns.run(turn, work);
     }
 
@@ -896,6 +898,10 @@ export class ConversationMemory {
     private holdForTurn(key: string, memory: BotPlayerMemory): void {
         const turn = turns.getStore();
         if (turn && turn.memory === this && turn.key === key) turn.held = memory;
+    }
+
+    protected forgetsSoFar(): number {
+        return 0;
     }
 
     /** Whose this number is, as far as is known. */

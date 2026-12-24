@@ -98,4 +98,18 @@ describe('BotClient: the number a connection knows a person by', () => {
         expect(kept(one.behavior)).not.toBe(one.memory);
         expect(kept(next)).not.toBe(one.memory);
     });
+
+    it('holds no number after it ended, so the next connection can let go of it', () => {
+        const gone = bot(false);
+        gone.client.disconnect();
+        gone.number(`${ROOM}_7`);
+
+        const next = bot(false);
+        next.behavior.setBot(next.client);
+        next.number(`${ROOM}_7`);
+        next.memory.addMessage('b1', 7, 'hello', 'person');
+        next.client.disconnect();
+
+        expect(next.memory.getMemory('b1', 7)).toBeNull();
+    });
 });

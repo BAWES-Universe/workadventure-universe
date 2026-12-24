@@ -219,6 +219,8 @@ export class BotClient {
     // Which of a bot's connections hold each number now ("botId_number"), and the numbers this one holds
     private static readonly numberHolders: Map<string, Set<BotClient>> = new Map();
     private readonly heldNumbers: Set<number> = new Set();
+    // The connection has ended: work still under way may ask for a number, but nothing would let go of one it held
+    private ended = false;
     // Behaviours a live edit replaced: a reply of theirs may still be running
     private readonly pastBehaviors: BaseBehavior[] = [];
 
@@ -278,6 +280,7 @@ export class BotClient {
             id = this.callerNumbers.get(spaceUserId!) ?? ++BotClient.lastCallerNumber;
             this.callerNumbers.set(spaceUserId!, id);
         }
+        if (this.ended) return id;
         const key = `${this.config.botId}_${id}`;
         BotClient.numberHolders.set(key, (BotClient.numberHolders.get(key) ?? new Set()).add(this));
         this.heldNumbers.add(id);
@@ -333,6 +336,7 @@ export class BotClient {
      * Connect to WorkAdventure server
      */
     async connect(): Promise<void> {
+        this.ended = false;
         return new Promise((resolve, reject) => {
             const url = new URL('ws/room', this.config.wsUrl || this.config.pusherUrl);
             url.protocol = url.protocol.replace('http', 'ws');
@@ -466,6 +470,7 @@ export class BotClient {
      * (what each person said is saved as theirs), and a reply still being made is not remembered under any of them.
      */
     private leaveMemory(): void {
+        this.ended = true;
         const free = [...this.heldNumbers].filter((id) => {
             const key = `${this.config.botId}_${id}`;
             const holders = BotClient.numberHolders.get(key);
