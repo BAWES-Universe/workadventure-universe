@@ -27,6 +27,7 @@ vi.mock("../../../Stores/MenuStore", () => made({ userIsConnected: true }));
 vi.mock("../../../Stores/ChatStore", () => made({ chatVisibilityStore: false }));
 vi.mock("../../../Stores/CoWebsiteStore", () => made({ windowSize: { width: 390, height: 800 } }));
 vi.mock("../../../Stores/MapEditorStore", () => made({ mapEditorToolbarInUseStore: false }));
+vi.mock("../../../Stores/MobileLayoutStore", () => made({ mobileLayoutStore: false }));
 vi.mock("../../../Stores/MegaphoneStore", () => made({ liveBroadcastStore: null }));
 vi.mock("../../../Stores/ScreenSharingStore", () => made({ requestedScreenSharingState: false }));
 vi.mock("../../ChatSidebarWidthStore", () => made({ chatSidebarWidthStore: 335, chatFloatInsetStore: 0 }));
@@ -125,12 +126,22 @@ describe("where the status pill shows", () => {
         hide();
     });
 
-    it("sits under the Settings window and an invite, and leaves a phone's room editing alone", async () => {
+    it("sits under the Settings window, an invite and the install card, and leaves a phone's room editing alone", async () => {
         const layer = byId("brickJobPill")?.closest(".fixed")?.className;
-        expect(layer).toContain("z-[650]");
+        expect(layer).toContain("z-[640]");
         set("mapEditorToolbarInUseStore", true);
         await tick();
         await vi.waitFor(() => expect(byId("brickJobPill")).toBeNull(), { timeout: 3000 });
+    });
+
+    it("leaves a sideways phone's room editing alone too", async () => {
+        set("windowSize", { width: 844, height: 390 });
+        set("mobileLayoutStore", true);
+        set("mapEditorToolbarInUseStore", true);
+        await tick();
+        await vi.waitFor(() => expect(byId("brickJobPill")).toBeNull(), { timeout: 3000 });
+        set("mobileLayoutStore", false);
+        set("windowSize", { width: 390, height: 800 });
     });
 
     it("stays on the Bricks page, which takes the list's place", async () => {

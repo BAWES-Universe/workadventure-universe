@@ -7,6 +7,7 @@
     import { chatVisibilityStore } from "../../../Stores/ChatStore";
     import { windowSize } from "../../../Stores/CoWebsiteStore";
     import { mapEditorToolbarInUseStore } from "../../../Stores/MapEditorStore";
+    import { mobileLayoutStore } from "../../../Stores/MobileLayoutStore";
     import { liveBroadcastStore } from "../../../Stores/MegaphoneStore";
     import { requestedScreenSharingState } from "../../../Stores/ScreenSharingStore";
     import { chatFloatInsetStore, chatSidebarWidthStore } from "../../ChatSidebarWidthStore";
@@ -59,6 +60,8 @@
     /** Below this there is no room beside the chat for the pill. */
     const MIN_WIDTH = 220;
     $: phone = $windowSize.width < 768;
+    // On a phone, held either way, editing a room has the whole top
+    $: editorHasTop = (phone || $mobileLayoutStore) && $mapEditorToolbarInUseStore;
     // Beside the chat when the chat is a side panel, never over it
     $: start =
         $chatVisibilityStore && !$chatSheetLayoutStore
@@ -76,9 +79,9 @@
     }
 </script>
 
-<!-- Below the Settings window (900) and someone calling (700); on a phone, editing a room has the whole top -->
-{#if pill && brick && words && (phone ? !$mapEditorToolbarInUseStore : room >= MIN_WIDTH)}
-    <div class="fixed z-[650] pointer-events-auto" {style} transition:fly={{ y: -12, duration: 180 }}>
+<!-- Below the Settings window (900), someone calling (700), and the install card and toasts (650) -->
+{#if pill && brick && words && !editorHasTop && (phone || room >= MIN_WIDTH)}
+    <div class="fixed z-[640] pointer-events-auto" {style} transition:fly={{ y: -12, duration: 180 }}>
         <JobPill
             kind={pill.kind}
             name={brick.name}
