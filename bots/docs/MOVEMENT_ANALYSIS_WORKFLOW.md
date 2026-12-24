@@ -41,7 +41,7 @@ Comprehensive logging system that tracks:
 
 ### 2. API Endpoints
 
-Access movement data via REST API. These routes need a token: set `BOT_TEST_TOKEN` on the bot server and in your shell. The header goes to curl on stdin, so the token stays out of the process list.
+Access movement data via REST API. These routes need a token: set `BOT_TEST_TOKEN` (at least 32 characters) on the bot server and in your shell. The header goes to curl on stdin, so the token stays out of the process list.
 
 ```bash
 # Get movement logs for all bots (last 100 events)

@@ -124,10 +124,12 @@ function requireServiceOperator(req: BotAPIRequest, res: Response, next: NextFun
 
 /**
  * The test and movement tools also take BOT_TEST_TOKEN, which opens nothing else here or in another service: it is
- * the one to give an AI assistant or a script.
+ * the one to give an AI assistant or a script. A value under 32 characters is too easy to guess and is ignored.
  */
 function requireTestOperator(req: BotAPIRequest, res: Response, next: NextFunction): void {
-    if (!presentsToken(req, process.env.BOT_TEST_TOKEN) && !presentsToken(req, process.env.BOT_SERVICE_TOKEN)) {
+    const testToken = process.env.BOT_TEST_TOKEN ?? '';
+    const usable = testToken.length >= 32 ? testToken : undefined;
+    if (!presentsToken(req, usable) && !presentsToken(req, process.env.BOT_SERVICE_TOKEN)) {
         res.status(403).json({ error: 'Operator access only' });
         return;
     }
