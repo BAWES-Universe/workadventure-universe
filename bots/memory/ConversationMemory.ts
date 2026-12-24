@@ -23,7 +23,8 @@ export interface MemoryTurn {
     key: string;
     letGo: number;
     held?: BotPlayerMemory;
-    owner?: string;
+    /** Whose the number is, shared by the turns of one holding of it: that may only be learnt after a turn began. */
+    holder: { owner?: string };
     /** How many Forgets had been applied when it began. */
     forgets: number;
 }
@@ -319,6 +320,7 @@ function hiddenByEither(text: string, outs: (string | Uint8Array)[]): string | n
 export class ConversationMemory {
     private memories: Map<string, BotPlayerMemory> = new Map(); // key: "botId_playerId"
     private readonly letGoCounts: Map<string, number> = new Map(); // key: "botId_playerId"
+    private readonly holders: Map<string, { owner?: string }> = new Map(); // key: "botId_playerId"
     private maxHistorySize: number = 50; // Keep last 50 messages per player
     /** "Messages it remembers" for each bot (Orbit #666): how many recent messages a reply reads. */
     private historyWindow: Map<string, number> = new Map();
@@ -857,7 +859,7 @@ export class ConversationMemory {
         const turn =
             outer && outer.key === key
                 ? outer
-                : { memory: this, key, letGo: this.letGoCounts.get(key) ?? 0, held: this.memories.get(key), owner: this.ownerOf(key), forgets: this.forgetsSoFar() };
+                : { memory: this, key, letGo: this.letGoCounts.get(key) ?? 0, held: this.memories.get(key), holder: this.holderOf(key), forgets: this.forgetsSoFar() };
         return (work) => turns.run(turn, work);
     }
 
@@ -886,6 +888,19 @@ export class ConversationMemory {
 
     protected noteLetGo(key: string): void {
         this.letGoCounts.set(key, (this.letGoCounts.get(key) ?? 0) + 1);
+        this.holders.delete(key);
+    }
+
+    private holderOf(key: string): { owner?: string } {
+        const holder = this.holders.get(key) ?? { owner: this.ownerOf(key) };
+        this.holders.set(key, holder);
+        return holder;
+    }
+
+    /** The number is this person's, now that it is known: turns under way on it are theirs too. */
+    protected noteOwner(key: string, owner: string): void {
+        const holder = this.holders.get(key);
+        if (holder) holder.owner = owner;
     }
 
     /** The turn this work is part of, when the number has been let go since it began. */
@@ -977,7 +992,7 @@ export class ConversationMemory {
         const key = `${botId}_${playerId}`;
         const past = this.pastTurn(key);
         // A turn whose number has been let go writes into a copy of its own, never into the next holder's
-        if (past) return (past.held ??= this.blankMemory(playerId, past.owner));
+        if (past) return (past.held ??= this.blankMemory(playerId, past.holder.owner));
 
         if (!this.memories.has(key)) {
             this.memories.set(key, this.blankMemory(playerId));

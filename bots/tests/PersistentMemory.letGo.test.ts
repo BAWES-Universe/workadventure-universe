@@ -65,6 +65,21 @@ describe('PersistentMemory: a player number that was let go', () => {
         ]);
     });
 
+    it('keeps a first line whose turn began before it was known who they were', async () => {
+        const turn = memory.turnOf(BOT, NUMBER);
+        memory.setUserUuid(BOT, NUMBER, 'anna', true);
+        memory.release(BOT, NUMBER);
+        benArrives();
+
+        turn(() => ConversationMemory.ofTurn(BOT, NUMBER)!.addMessage(BOT, NUMBER, 'and here is the plan', 'person', 'bubble'));
+        await vi.advanceTimersByTimeAsync(120_000);
+
+        expect(saved).toEqual([
+            { userUuid: 'anna', lines: ['and here is the plan'] },
+            { userUuid: 'ben', lines: ['hello'] },
+        ]);
+    });
+
     it('keeps what a person said when their file is only read after the connection ended', async () => {
         annaSpeaks();
         const annasTurn = memory.turnOf(BOT, NUMBER);

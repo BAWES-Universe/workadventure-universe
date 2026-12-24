@@ -825,6 +825,7 @@ export class PersistentMemory extends ConversationMemory {
         const before = this.uuidTracking.get(key);
         if (before && !samePerson(before.userUuid, userUuid)) this.releaseSlot(botId, playerId);
         this.uuidTracking.set(key, { userUuid, isLogged });
+        this.noteOwner(key, userUuid);
         
         // Check if we have a loaded memory for this userUuid (lazy restoration)
         const loadedMemoryKey = savedKey(botId, userUuid);
@@ -1134,7 +1135,8 @@ export class PersistentMemory extends ConversationMemory {
             super.addMessage(botId, playerId, message, sender, spaceName, learn, arrived, fromReview);
             const line = past.held?.conversationHistory.at(-1);
             // A Forget since the turn began takes this line too: it was said before it
-            const { held, owner } = past;
+            const { held } = past;
+            const owner = past.holder.owner;
             if (sender === 'person' && line && held && owner && !owner.startsWith('temp-') && !this.forgottenSince(botId, owner, past.forgets)) {
                 // This is the memory's own work: the number the turn began on may be theirs again, and is saved as usual then
                 ConversationMemory.outsideTurns(() => this.keepLateLine(botId, owner, line, held));
