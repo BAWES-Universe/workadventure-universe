@@ -234,7 +234,12 @@ export class DiskFileSystem implements FileSystemInterface {
             return results.map((path) => (path.indexOf("/") === 0 ? path.substring(1) : path));
         } catch (e) {
             const nodeError = NodeError.safeParse(e);
-            if (e instanceof Error && nodeError.success && nodeError.data.code === "ENOENT") {
+            // ENOTDIR: the path is a file, which has nothing within it.
+            if (
+                e instanceof Error &&
+                nodeError.success &&
+                (nodeError.data.code === "ENOENT" || nodeError.data.code === "ENOTDIR")
+            ) {
                 return [];
             }
             throw e;

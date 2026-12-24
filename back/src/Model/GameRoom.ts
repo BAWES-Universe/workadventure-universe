@@ -338,13 +338,15 @@ export class GameRoom implements BrothersFinder {
         const published = this.wamPromise;
         await publishing;
         const settingsVersion = this.wamSettingsVersion;
+        const edits = this.settingsEdits;
         // A write that landed before the room had its WAM address sent it no upload notice.
         try {
             const latest = await this.fetchConfirmedWam(wamUrl);
             // Settings changed during that read, so it can be older than the room: read again.
             // The room's own edit holds: the other instance's file may not have it yet.
-            if (settingsVersion !== this.wamSettingsVersion) await this.reloadWamRules(undefined, true);
-            else if (this.wamPromise === published && !isDeepStrictEqual(latest, wam))
+            if (settingsVersion !== this.wamSettingsVersion) {
+                await this.reloadWamRules(undefined, edits !== this.settingsEdits);
+            } else if (this.wamPromise === published && !isDeepStrictEqual(latest, wam))
                 await this.reloadWamRules(latest);
         } catch (e) {
             console.warn(`Could not look for later changes to the WAM of ${this._roomUrl}`, e);
@@ -360,6 +362,8 @@ export class GameRoom implements BrothersFinder {
     }
 
     private wamSettingsVersion = 0;
+    // Broadcast settings changed by people in this room, as opposed to a file replaced under it.
+    private settingsEdits = 0;
     // A reload still owes the broadcast settings: the first read begun since then applies them.
     private settingsToRead: { settingsVersion: number; from: number } | undefined;
 
@@ -372,10 +376,13 @@ export class GameRoom implements BrothersFinder {
             this.lastGoodWamVersion = ++this.wamVersion;
         }
         this.jitsiModeratorTagFinderPromise = undefined;
-        // A newer reload, or a settings edit made in this room, wins over this read.
-        const settingsVersion = ++this.wamSettingsVersion;
-        this.settingsToRead = confirmed || keepSettings ? undefined : { settingsVersion, from: this.wamVersion + 1 };
-        if (confirmed) this._wamSettings = confirmed.settings ?? {};
+        // A newer reload, or a settings edit made in this room, wins over this read. A reload that keeps the
+        // settings leaves alone whatever an earlier one still owes.
+        if (!keepSettings) {
+            const settingsVersion = ++this.wamSettingsVersion;
+            this.settingsToRead = confirmed ? undefined : { settingsVersion, from: this.wamVersion + 1 };
+            if (confirmed) this._wamSettings = confirmed.settings ?? {};
+        }
         try {
             await this.getWam();
         } catch (e) {
@@ -1487,6 +1494,7 @@ export class GameRoom implements BrothersFinder {
                                     editMapCommandMessage.editMapMessage.message.updateWAMSettingsMessage.message
                                         .updateMegaphoneSettingMessage;
                                 this.wamSettingsVersion++;
+                                this.settingsEdits++;
                                 this._wamSettings.megaphone = {
                                     enabled: update.enabled,
                                     title: update.title,

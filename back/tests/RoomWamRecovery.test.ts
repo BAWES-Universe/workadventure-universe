@@ -849,6 +849,37 @@ describe("GameRoom after a map-storage restart", () => {
         );
     });
 
+    it("takes the settings of an upload that arrives while recovery looks for a later write", async () => {
+        const id = roomId + "-upload-during-recovery";
+        vi.spyOn(adminApi, "fetchMapDetails").mockResolvedValueOnce(bare).mockResolvedValue(restored);
+        const uploaded: WAMFileFormat = { ...wam, settings: { megaphone: { enabled: true, title: "uploaded" } } };
+        let answer!: (file: WAMFileFormat) => void;
+        const read = vi
+            .spyOn(mapFetcher, "fetchWamFile")
+            .mockResolvedValueOnce(structuredClone(wam))
+            .mockResolvedValueOnce(structuredClone(wam))
+            .mockReturnValueOnce(
+                new Promise((resolve) => {
+                    answer = resolve;
+                })
+            )
+            .mockResolvedValue(uploaded);
+        const room = await socketManager.getOrCreateRoom(id);
+        const user = await room.join(
+            { write: vi.fn(), writable: true } as unknown as UserSocket,
+            JoinRoomMessage.fromPartial({ roomId: id, userUuid: "resident", positionMessage: { x: 32, y: 32 } })
+        );
+        const recovery = room.recoverWamIfMissing();
+        await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(3));
+
+        const reload = room.reloadWamRules();
+        answer(structuredClone(wam));
+        await Promise.all([recovery, reload]);
+
+        expect(room.wamSettings).toEqual(uploaded.settings);
+        socketManager.leaveRoom(room, user);
+    });
+
     it("refuses until a replaced file has been read, then applies its rules and settings", async () => {
         vi.useFakeTimers();
         vi.spyOn(console, "warn").mockImplementation(() => undefined);

@@ -255,7 +255,7 @@ export class UploadController {
                                         throw new Error(`Validated WAM missing: ${zipEntry.path}`);
                                     // Replaced on purpose, but a failed upload must not lose what was not saved.
                                     await mapsManager.keepUnsaved(key);
-                                    await this.writeWamReplacement(key, content, () =>
+                                    await this.writeWamReplacement(key, content, storageDomain(req), () =>
                                         this.announceReplacement(wamUrl, storageDomain(req), key)
                                     );
                                     wamToPurge.push(wamUrl);
@@ -455,7 +455,7 @@ export class UploadController {
                                 return;
                             }
                         } else if (extension === ".wam") {
-                            await this.writeWamReplacement(virtualPath, content, () =>
+                            await this.writeWamReplacement(virtualPath, content, storageDomain(req), () =>
                                 this.announceReplacement(
                                     this.getFullUrlFromRequest(req),
                                     storageDomain(req),
@@ -516,10 +516,20 @@ export class UploadController {
             console.error(`[${new Date().toISOString()}]`, err);
             Sentry.captureException(err);
         });
+        this.queueMapListCheck(domain, key);
+    }
+
+    /** The next read of the map list, or one made shortly, takes this entry from the file again. */
+    private queueMapListCheck(domain: string, key: string): void {
         this.mapListService.queueRemovalRepairs(domain, [key]).catch((err) => Sentry.captureException(err));
     }
 
-    private async writeWamReplacement(key: string, content: string, announce: () => void): Promise<void> {
+    private async writeWamReplacement(
+        key: string,
+        content: string,
+        domain: string,
+        announce: () => void
+    ): Promise<void> {
         try {
             await this.fileSystem.writeStringAsFile(key, content);
         } catch (writeError) {
@@ -539,7 +549,10 @@ export class UploadController {
                 throw writeError;
             }
             // Not there, but the request can still land. Marked first: reconciling can throw.
-            if (current !== content) mapsManager.distrustFile(key);
+            if (current !== content) {
+                mapsManager.distrustFile(key);
+                this.queueMapListCheck(domain, key);
+            }
             if (resident) mapsManager.reconcilePendingPatch(key, current);
             if (current !== content) throw writeError;
             return;
@@ -657,7 +670,10 @@ export class UploadController {
                         if (current !== patchedContentString) {
                             // Still the old bytes, but the request can land later. Not on a partly written file:
                             // there the next save repairs it.
-                            if (current === stored) mapsManager.distrustFile(virtualPath);
+                            if (current === stored) {
+                                mapsManager.distrustFile(virtualPath);
+                                this.queueMapListCheck(storageDomain(req), virtualPath);
+                            }
                             throw error;
                         }
                     }
@@ -852,18 +868,32 @@ export class UploadController {
                     mapsManager.clearAfterUpload(key);
                 }
             };
-            // Listed first: a lost reply can remove a room's file without ever reporting it.
+            // Listed first: a lost reply can remove a room's file without ever reporting it. A listing that fails must
+            // not stop the deletion.
             const folder = root && !root.endsWith("/") ? root + "/" : root;
-            const listed = (await this.fileSystem.listFiles(folder, ".wam")).map((file) => folder + file);
+            const listed = await this.fileSystem.listFiles(folder, ".wam").then(
+                (files) => files.map((file) => folder + file),
+                (error: unknown) => {
+                    console.warn(`[${new Date().toISOString()}] Could not list ${folder} before deleting it`, error);
+                    return [];
+                }
+            );
+            const check = pLimit(10);
             try {
                 if (keep) await this.fileSystem.deleteFilesExceptWAM(directory, keep, removed);
                 else await this.fileSystem.deleteFiles(directory, removed);
             } catch (error) {
-                const unsure = [...removedWams];
-                for (const file of listed.filter((name) => !removedWams.includes(name))) {
-                    // eslint-disable-next-line no-await-in-loop
-                    if (!(await this.fileSystem.isFile(file).catch(() => false))) unsure.push(file);
-                }
+                const reported = new Set(removedWams);
+                const unreported = await Promise.all(
+                    listed
+                        .filter((file) => !reported.has(file))
+                        .map((file) =>
+                            check(async () =>
+                                (await this.fileSystem.isFile(file).catch(() => false)) ? undefined : file
+                            )
+                        )
+                );
+                const unsure = [...removedWams, ...unreported.filter((file) => file !== undefined)];
                 if (unsure.length) await this.mapListService.queueRemovalRepairs(domain, unsure);
                 throw error;
             } finally {
@@ -871,7 +901,6 @@ export class UploadController {
                 // Only recheck affected keys still in memory, excluding WAMs preserved by the ZIP.
                 const retained = new Set(keep?.map((file) => folder + file.replace(/\.tmj$/, ".wam")));
                 const pending = mapsManager.getLoadedMaps().filter((key) => matches(key) && !retained.has(key));
-                const check = pLimit(10);
                 await Promise.all(
                     pending.map((key) =>
                         check(() => mapsManager.recheckRemoval(key).catch((error) => Sentry.captureException(error)))

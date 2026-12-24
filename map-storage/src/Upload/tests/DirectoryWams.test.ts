@@ -28,7 +28,8 @@ vi.hoisted(() => {
 vi.mock("../../Services/Authentication", () => ({
     passportAuthenticator: (_req: unknown, _res: unknown, next: () => void) => next(),
 }));
-vi.mock("../../Services/UploadDetector", () => ({ uploadDetector: { refresh: () => Promise.resolve() } }));
+const { refresh } = vi.hoisted(() => ({ refresh: vi.fn() }));
+vi.mock("../../Services/UploadDetector", () => ({ uploadDetector: { refresh } }));
 
 import { MapsCacheFileFormat } from "@workadventure/map-editor";
 import { fileSystem } from "../../fileSystem";
@@ -54,6 +55,7 @@ describe("folder changes and unsaved edits", () => {
     const updateWAMFileInCache = vi.fn().mockResolvedValue(undefined);
     beforeEach(async () => {
         updateWAMFileInCache.mockClear().mockResolvedValue(undefined);
+        refresh.mockReset().mockResolvedValue(undefined);
         directory = await mkdtemp(path.join(os.tmpdir(), "wam-folders-"));
         disk = new DiskFileSystem(directory);
         vi.spyOn(fileSystem, "readFileAsString").mockImplementation(disk.readFileAsString.bind(disk));
@@ -430,8 +432,16 @@ describe("folder changes and unsaved edits", () => {
 
         expect(upload.status).toBe(500);
         expect(list).toHaveBeenCalled();
+        expect(refresh).toHaveBeenCalledWith(expect.stringContaining("/rooms/a/map.wam"));
         const copy = (await disk.listFiles("rooms/a")).find((name) => name.startsWith("map.wam.unsaved-"));
         expect(await disk.readFileAsString("rooms/a/" + copy)).toContain("unsaved");
+    });
+
+    it("deletes a single file that is not a room's", async () => {
+        await disk.writeStringAsFile("rooms/a/picture.png", "bytes");
+        const response = await fetch(url + "/rooms/a/picture.png", { method: "DELETE" });
+        expect(response.status).toBe(204);
+        expect(await disk.exist("rooms/a/picture.png")).toBe(false);
     });
 
     it.each(["rooms/a/map.wam", "rooms/a/"])(

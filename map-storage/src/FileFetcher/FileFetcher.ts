@@ -67,8 +67,14 @@ export function serveWam(
                 // map-storage changes the map)
                 fileSystem.serveStaticFile(key, res, (error?: unknown) => {
                     // A file can be under the host without its port, where reads looked before.
-                    const canonical = mapPathUsingDomain(req.path, req.hostname);
-                    if (error || canonical === key) return next(error);
+                    if (error) return next(error);
+                    let canonical: string;
+                    try {
+                        canonical = mapPathUsingDomain(req.path, req.hostname);
+                    } catch {
+                        return next(); // Not a host name: nothing is kept under it.
+                    }
+                    if (canonical === key) return next();
                     fileSystem.serveStaticFile(canonical, res, next);
                 });
             }
