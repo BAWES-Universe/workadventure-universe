@@ -199,6 +199,7 @@ describe("who a person is", () => {
         ["@sara_example.test:مثال.موقع", "[chat id]"],
         ["/u/%40sara_example.test%3A%D9%85%D8%AB%D8%A7%D9%84.%D9%85%D9%88%D9%82%D8%B9/x", "/u/[chat id]/x"],
         ["/api/members/sara%2540%2565xample.test/chatId", "/api/members/[email]/chatId"],
+        ["/m/sara%2540%2565xample.test/k", "/m/[email]/k"],
         ["/user/%2540sara_example.test%253Achat.test/x", "/user/[chat id]/x"],
         ["sara@example.test:443", "[email]"],
         ["/api/members/sara%40example.test:443/chatId", "/api/members/[email]/chatId"],
