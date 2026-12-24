@@ -515,6 +515,11 @@
             return true;
         } catch (e) {
             if (bot.id === botId) saveError = v.saveFailed({ reason: reason(e) }).trim();
+            // The voice changed since this page read it (asking the Brick, another screen): show it as it is now
+            if ((e as { status?: number }).status === 409) {
+                const now = await botApiService.getBotVoice(botId).catch(() => null);
+                if (now && bot.id === botId) voice = now;
+            }
             return false;
         } finally {
             // eslint-disable-next-line require-atomic-updates
@@ -524,7 +529,7 @@
 
     function commit(next: FullVoiceProfile): Promise<boolean> {
         const data = voice;
-        return run(() => botApiService.saveBotVoice(bot.id, data ? settleTalk(data, next) : next));
+        return run(() => botApiService.saveBotVoice(bot.id, data ? settleTalk(data, next) : next, data?.revision));
     }
 
     const base = (): FullVoiceProfile | null => (profile ? fullProfile(profile) : null);
@@ -568,7 +573,7 @@
                     expression: before?.expression ?? "natural",
                     language: before?.language ?? { mode: "follow" },
                 };
-                await botApiService.saveBotVoice(botId, settleTalk(data, fresh));
+                await botApiService.saveBotVoice(botId, settleTalk(data, fresh), data.revision);
             }
             return botApiService.setBotVoiceEnabled(botId, true);
         });
@@ -673,7 +678,7 @@
                     ...(picked.voiceName ? { voiceName: picked.voiceName } : {}),
                 };
             }
-            return botApiService.saveBotVoice(botId, settleTalk(data, next));
+            return botApiService.saveBotVoice(botId, settleTalk(data, next), data.revision);
         });
     }
 
@@ -695,7 +700,7 @@
             const speech = providerOf(data, "speech", option.speech);
             if (!speech) throw new Error(v.voicesFailed());
             next.speech = { providerId: speech.providerId, model: speech.model, voiceId: name, voiceName: name };
-            return botApiService.saveBotVoice(botId, next);
+            return botApiService.saveBotVoice(botId, next, data.revision);
         });
         if (saved) {
             typedPlaces = null;
@@ -728,7 +733,7 @@
             const speech = { ...next.speech, voiceId: picked.voiceId };
             delete speech.voiceName;
             if (picked.voiceName) speech.voiceName = picked.voiceName;
-            return botApiService.saveBotVoice(botId, settleTalk(data, { ...next, speech }));
+            return botApiService.saveBotVoice(botId, settleTalk(data, { ...next, speech }), data.revision);
         });
     }
 
@@ -819,7 +824,7 @@
                     ...(picked.voiceName ? { voiceName: picked.voiceName } : {}),
                 };
             }
-            return botApiService.saveBotVoice(botId, settleTalk(data, next));
+            return botApiService.saveBotVoice(botId, settleTalk(data, next), data.revision);
         });
     }
 

@@ -130,8 +130,9 @@ describe('changing its voice', () => {
         const change = vi.fn(async () => voiceNow({ on: false }));
         const off = await runSelfTool({ voice_off: true }, context(change).ctx);
         expect(change).toHaveBeenCalledWith('brick-1', 'uuid-alice', { voice: { on: false } });
-        expect(off.note).toContain('talk like before');
-        expect(off.note).not.toContain('only they can');
+        // Going back never turns it on, so it is not offered as the way to undo this
+        expect(off.note).not.toContain('talk like before');
+        expect(off.note).toContain('only they can');
         const other = await runSelfTool({ voice_language: 'ar' }, context(vi.fn(async () => ({ changed: { voice: { name: 'Lily', on: true, speaksLanguage: false as const } } }))).ctx);
         expect(other.note).toContain('does not list that language');
     });

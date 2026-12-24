@@ -100,7 +100,7 @@ export function selfToolDefinition() {
                     voice_language: { type: 'string', description: 'The language you answer in by voice: a code such as "ar" or "en", or "follow" for whatever is spoken to you.' },
                     voice_style: { type: 'string', enum: [...VOICE_STYLES], description: 'How lively you sound.' },
                     voice_off: { type: 'boolean', description: 'true when they ask you to stop speaking out loud.' },
-                    voice_back: { type: 'boolean', description: 'true to go back to the voice you had before your last change of voice. Send nothing else about your voice with it.' },
+                    voice_back: { type: 'boolean', description: 'true to go back to the voice you had before your last change of voice. Send nothing else about your voice with it. It never turns your voice on.' },
                 },
             },
         },
@@ -160,12 +160,13 @@ const ONLY_THEY_TURN_IT_ON = 'You cannot turn your voice on: only they can, with
 /** What the Brick says after its voice changed: there is no card, so its words carry what happened and the way back. */
 function voiceNote(voice: BrickVoiceNow, asked: BrickVoiceAsk | undefined): string {
     const back = 'No card shows a change of voice: say what changed, and that they can say "talk like before" to take it back.';
-    const offAsked = !!asked && ('back' in asked || asked.on === false);
+    // "talk like before" brings back an earlier voice, never the switch: after turning off, only they can undo it
+    const off = !!asked && !('back' in asked) && asked.on === false;
     const state = voice.on
         ? back
-        : offAsked
-          ? `Your voice is off now, so you answer in writing. ${back}`
-          : `Your voice is off, so nothing is spoken yet: say what changed. ${ONLY_THEY_TURN_IT_ON}`;
+        : off
+          ? `Your voice is off now, so you answer in writing. Say so. ${ONLY_THEY_TURN_IT_ON}`
+          : `Your voice is off, so nothing is spoken: say what changed. ${ONLY_THEY_TURN_IT_ON}`;
     return voice.speaksLanguage === false ? `${state} The voice you have does not list that language: say so, and offer to look for one that does (voices_for_me).` : state;
 }
 

@@ -876,13 +876,15 @@ export class BotApiService {
 
     /**
      * Saves a finished voice profile as the next version the bot speaks with: the draft is replaced, then published
-     * (the page has no draft of its own, every change is a version). Answers with how it stands.
+     * (the page has no draft of its own, every change is a version). `basedOn` is the version the page was showing: Orbit
+     * refuses (409) when the voice changed since, so a page left open never brings an older voice back. Answers with how it stands.
      */
-    async saveBotVoice(botId: string, profile: FullVoiceProfile): Promise<BotVoice> {
+    async saveBotVoice(botId: string, profile: FullVoiceProfile, basedOn?: number | null): Promise<BotVoice> {
         return this.withPermissionsTimeout(async (signal) => {
             const base = `/api/bots/${encodeURIComponent(botId)}/voice`;
             await this.fetch(`${base}/draft`, { method: "PUT", body: JSON.stringify(profile), signal });
-            const response = await this.fetch(`${base}/publish`, { method: "POST", body: "{}", signal });
+            const body = JSON.stringify(basedOn === undefined ? {} : { basedOn });
+            const response = await this.fetch(`${base}/publish`, { method: "POST", body, signal });
             return this.voiceAnswer(await response.json());
         });
     }
