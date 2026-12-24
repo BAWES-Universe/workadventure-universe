@@ -20,13 +20,28 @@ cmd = 'set -e; mkdir -p /opt/test-tunnel; chmod 700 /opt/test-tunnel; ' + ''.joi
 cmd += f"echo {b(keep/'ca.pem')} | base64 -d > /usr/local/share/ca-certificates/test-a.crt; update-ca-certificates >/dev/null 2>&1; "
 cmd += "grep -q universe.testa.example /etc/hosts || echo '127.0.0.1 universe.testa.example' >> /etc/hosts; grep -q marina.example /etc/hosts || echo '127.0.0.1 marina.example' >> /etc/hosts; "
 cmd += "pkill -f '^node /opt/test-tunnel/far.mjs' || true; sleep 0.5; echo installed"
-print(run(cmd))
-print({k: v for k, v in run(f'PLAIN_PORTS={plain} exec node /opt/test-tunnel/far.mjs /opt/test-tunnel >/opt/test-tunnel/log 2>&1', background=True).items() if k != 'stdout'})
-# Nothing goes on before calls from the computer have really come through (any answer counts: no test site may be up yet)
+# In real life the road to Universe and to websites is there from the computer's first second. So the far end also starts with the computer itself: every start
+# begins with entrypoint.sh, which now opens this road first, and universe-up (run before today's way uses the computer) waits until a call has come through, 20 s at most
+start = f"""#!/bin/sh
+exec 9>/opt/test-tunnel/lock; flock 9
+grep -q universe.testa.example /etc/hosts || echo '127.0.0.1 universe.testa.example' >> /etc/hosts
+grep -q marina.example /etc/hosts || echo '127.0.0.1 marina.example' >> /etc/hosts
+pgrep -f '^node /opt/test-tunnel/far.mjs' >/dev/null && exit 0
+PLAIN_PORTS={plain} PATH=/usr/local/bin:/usr/bin:/bin setsid nohup node /opt/test-tunnel/far.mjs /opt/test-tunnel >/opt/test-tunnel/log 2>&1 9>&- </dev/null &
+for i in $(seq 1 20); do curl -ksS -m 1 -o /dev/null https://universe.testa.example:8443/ 2>/dev/null && break; sleep 0.3; done
+"""
+cmd += f"; echo {base64.b64encode(start.encode()).decode()} | base64 -d > /opt/test-tunnel/start; chmod 755 /opt/test-tunnel/start; "
+cmd += "grep -q test-tunnel/start /usr/local/bin/entrypoint.sh || sed -i '1a (sudo -n /opt/test-tunnel/start >/dev/null 2>&1 &)' /usr/local/bin/entrypoint.sh; "
+cmd += "grep -q test-tunnel/start /usr/local/bin/universe-up || sed -i '1a [ \"$1\" = \"--child\" ] || sudo -n /opt/test-tunnel/start >/dev/null 2>&1' /usr/local/bin/universe-up"
+def answers(tries):
+    for _ in range(tries):
+        seen = run(f"for n in 1 2 3; do curl -sS -m 15 -o /dev/null -w '%{{http_code}} ' http://marina.example:{port}/ || true; done").get('stdout', '').split()
+        if len(seen) == 3 and '000' not in seen: print('tunnel answers', seen); return True
+        if tries > 1: time.sleep(3)
+    return False
 port = plain.split(',')[0] if plain else ''
-for _ in range(20 if port else 0):
-    seen = run(f"for n in 1 2 3; do curl -sS -m 15 -o /dev/null -w '%{{http_code}} ' http://marina.example:{port}/ || true; done").get('stdout', '').split()
-    if len(seen) == 3 and '000' not in seen: print('tunnel answers', seen); break
-    time.sleep(3)
-else:
-    if port: raise SystemExit('the tunnel does not answer')
+if port and 'yes' in run("pgrep -f '^node /opt/test-tunnel/far.mjs' >/dev/null && grep -q test-tunnel/start /usr/local/bin/entrypoint.sh && echo yes").get('stdout', '') and answers(1): sys.exit(0)
+print(run(cmd))
+print(run('/opt/test-tunnel/start'))
+# Nothing goes on before calls from the computer have really come through (any answer counts: no test site may be up yet)
+if port and not answers(20): raise SystemExit('the tunnel does not answer')
