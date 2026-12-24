@@ -2826,30 +2826,60 @@ export class AdminApiService {
         }
     }
 
-    /** The one time a device turn's answer may be made into sound. False also when Orbit can't be asked: then it is not made. */
-    async claimDeviceSpeech(turnId: string, seconds: number, payer: 'universe-ai' | 'owner', timeoutMs: number): Promise<boolean> {
-        try {
-            const response = await axios.post(resolveAdminApiEndpoint(this.adminApiUrl, 'api/devices/turns/speak'), { turnId, seconds, payer }, { headers: this.voiceHeaders(), timeout: timeoutMs });
-            return (response.data as { speak?: unknown } | null)?.speak === true;
-        } catch {
-            return false;
+    /**
+     * The one time a device turn's answer may be made into sound: the claim's name, or null when it may not be made. An answer
+     * that never came is asked again under the same name; still none, the claim is taken back, so that Orbit counts nothing
+     * for sound that is not made.
+     */
+    async claimDeviceSpeech(turnId: string, seconds: number, payer: 'universe-ai' | 'owner', timeoutMs: number): Promise<string | null> {
+        const claim = randomUUID();
+        let unanswered = false;
+        for (let attempt = 1; attempt <= 3; attempt++) {
+            try {
+                const response = await axios.post(resolveAdminApiEndpoint(this.adminApiUrl, 'api/devices/turns/speak'), { turnId, claim, seconds, payer }, { headers: this.voiceHeaders(), timeout: timeoutMs });
+                if ((response.data as { speak?: unknown } | null)?.speak === true) return claim;
+                break;
+            } catch {
+                unanswered = true;
+            }
         }
+        if (unanswered) await this.recordDeviceSpeech(turnId, claim, 0, payer, timeoutMs).catch(() => console.warn('[AdminApiService] could not take a speech claim back yet'));
+        return null;
     }
+
+    /** When a count Orbit did not take is sent again, all before Orbit counts an open claim itself. */
+    deviceSpeechLaterMs: number[] = [30_000, 2 * 60_000, 5 * 60_000];
 
     /**
      * What a device turn's sound took, into Orbit's books. Safe to send again: Orbit counts a turn once. Only Orbit's own yes
-     * ends the tries; a claim it is never told about it counts itself, as the longest the sound may have been.
+     * ends the tries: three now, then a few later. A claim it is never told about it counts itself, as the longest the sound
+     * may have been.
      */
-    async recordDeviceSpeech(turnId: string, seconds: number, payer: 'universe-ai' | 'owner', timeoutMs: number): Promise<void> {
+    async recordDeviceSpeech(turnId: string, claim: string, seconds: number, payer: 'universe-ai' | 'owner', timeoutMs: number): Promise<void> {
+        const body = { turnId, claim, seconds, payer };
         for (let attempt = 1; ; attempt++) {
             try {
-                const response = await axios.post(resolveAdminApiEndpoint(this.adminApiUrl, 'api/devices/turns/spoken'), { turnId, seconds, payer }, { headers: this.voiceHeaders(), timeout: timeoutMs });
-                if ((response.data as { recorded?: unknown } | null)?.recorded !== true) throw new Error('not recorded');
+                await this.sendDeviceSpeech(body, timeoutMs);
                 return;
             } catch (error) {
-                if (attempt >= 3) throw new Error(`Orbit did not take a spoken answer's count (${(axios.isAxiosError(error) && error.response?.status) || 'no answer'})`);
+                if (attempt < 3) continue;
+                this.sendDeviceSpeechLater(body, timeoutMs, 0);
+                throw new Error(`Orbit did not take a spoken answer's count (${(axios.isAxiosError(error) && error.response?.status) || 'no answer'})`);
             }
         }
+    }
+
+    private async sendDeviceSpeech(body: Record<string, unknown>, timeoutMs: number): Promise<void> {
+        const response = await axios.post(resolveAdminApiEndpoint(this.adminApiUrl, 'api/devices/turns/spoken'), body, { headers: this.voiceHeaders(), timeout: timeoutMs });
+        if ((response.data as { recorded?: unknown } | null)?.recorded !== true) throw new Error('not recorded');
+    }
+
+    private sendDeviceSpeechLater(body: Record<string, unknown>, timeoutMs: number, step: number): void {
+        const wait = this.deviceSpeechLaterMs[step];
+        if (wait === undefined) return;
+        setTimeout(() => {
+            this.sendDeviceSpeech(body, timeoutMs).catch(() => this.sendDeviceSpeechLater(body, timeoutMs, step + 1));
+        }, wait).unref?.();
     }
 
     /** What a voice bot speaks with now. Null when Orbit does not know the bot. */

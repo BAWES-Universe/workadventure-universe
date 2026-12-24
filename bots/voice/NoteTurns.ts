@@ -299,7 +299,18 @@ export class NoteTurns {
                 if (!(status >= 200 && status < 300) && status !== 404) this.keepUnconfirmed(providerId, region, kind, id);
             }
         };
+        /** Set when the turn turned out to be over, so that nothing is counted against the provider or the key. */
+        let calledOff = false;
+        const stillOn = context.stillOn;
+        const stillWanted = stillOn
+            ? async (): Promise<boolean> => {
+                  const on = await stillOn();
+                  if (!on) calledOff = true;
+                  return on;
+              }
+            : undefined;
         const hooks: HearHooks = {
+            ...(stillWanted ? { stillOn: stillWanted } : {}),
             onSubmitted: async (refs) => {
                 submitted = true;
                 const ids = Object.fromEntries(Object.entries(refs).filter((entry): entry is [string, string] => typeof entry[1] === 'string'));
@@ -312,15 +323,22 @@ export class NoteTurns {
         };
 
         // The last wait before the provider gets the sound. A recording it already holds is only read back, and may be charged
-        if (context.stillOn && !(await context.stillOn())) {
-            await this.record(turn.id, { event: 'hearing-failed', generation: lease.generation, charged: lease.reconcile ? 'unknown' : 'no' });
+        if (stillWanted && !(await stillWanted())) {
+            // Told until Orbit takes it: otherwise the seconds of a note nobody heard stay counted
+            await this.tellSurely(turn.id, { event: 'hearing-failed', generation: lease.generation, charged: lease.reconcile ? 'unknown' : 'no' });
+            // What the provider still holds of a hearing that was lost is deleted all the same
+            if (lease.reconcile) {
+                const { file, transcription } = lease.reconcile as { file?: unknown; transcription?: unknown };
+                left = { ...(typeof file === 'string' ? { file } : {}), ...(typeof transcription === 'string' ? { transcription } : {}) };
+                await letGo();
+            }
             return { ok: false, reason: 'failed' };
         }
         onStart?.();
         try {
             const heard = lease.reconcile && hearer.reconcile ? await hearer.reconcile(settings, lease.reconcile, hooks) : await hearer.hear(settings, { bytes: measured.bytes, filename: measured.filename }, hooks);
             if (owner && botId) this.options.report?.(botId, providerId, { ok: true });
-            await this.keepWords(turn.id, { event: 'heard', generation: lease.generation, transcript: heard.text, seconds: Math.max(0, Math.ceil(heard.seconds ?? measured.seconds)) });
+            await this.tellSurely(turn.id, { event: 'heard', generation: lease.generation, transcript: heard.text, seconds: Math.max(0, Math.ceil(heard.seconds ?? measured.seconds)) });
             // Kept, or Orbit still could not be told after the tries above (logged): nothing stays at the provider either way, as
             // the plan says. Without the words at Orbit a guest's turn is not answered, and the guest sends the note again
             await letGo();
@@ -328,6 +346,11 @@ export class NoteTurns {
             this.log(`heard a ${measured.seconds.toFixed(1)} s note with ${settings.adapter} in ${totalMs} ms (download ${downloadMs}, upload ${heard.uploadMs}, wait ${heard.waitMs})`);
             return { ok: true, text: heard.text, provider: settings.adapter, clipSeconds: measured.seconds, timings: { downloadMs, uploadMs: heard.uploadMs, waitMs: heard.waitMs, totalMs } };
         } catch (error) {
+            if (calledOff) {
+                await this.tellSurely(turn.id, { event: 'hearing-failed', generation: lease.generation, charged: 'no' });
+                await letGo();
+                return { ok: false, reason: 'failed' };
+            }
             // Taken by the provider, or cut off by the clock: it may have been charged, so it stays counted
             const charged = submitted ? 'yes' : error instanceof HearingError && error.status !== 504 && error.status !== undefined ? 'no' : 'unknown';
             await this.record(turn.id, { event: 'hearing-failed', generation: lease.generation, charged });
@@ -527,10 +550,11 @@ export class NoteTurns {
     }
 
     /**
-     * Keeps the words heard at Orbit before what the provider holds is let go: tried again a little later when Orbit can't be
-     * reached or fails for a moment, never when it refuses (another server took over). Never throws: a last failure is logged.
+     * Tells Orbit what must not be lost (the words heard, before what the provider holds is let go; a hearing that was never
+     * made): tried again a little later when Orbit can't be reached or fails for a moment, never when it refuses (another
+     * server took over). Never throws: a last failure is logged.
      */
-    private async keepWords(turnId: string, event: TurnEvent): Promise<void> {
+    private async tellSurely(turnId: string, event: TurnEvent): Promise<void> {
         const sleep = this.options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
         for (let attempt = 0; ; attempt++) {
             try {

@@ -75,6 +75,8 @@ export class SonioxNotes implements ClipHearer {
             fileId = typeof uploaded.id === 'string' ? uploaded.id : undefined;
             if (!fileId) throw new HearingError('soniox did not name the file');
             const uploadMs = now() - started;
+            // The upload takes a while, and nothing is paid for until the words are ordered
+            if (hooks.stillOn && !(await hooks.stillOn())) throw new HearingError('the hearing was called off before the words were ordered');
 
             const body: Record<string, unknown> = { model: asyncModelFor(settings.model), file_id: fileId };
             // Plain language codes ("ar"), not regional ones ("ar-KW"), as for the live stream

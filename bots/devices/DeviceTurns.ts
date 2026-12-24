@@ -93,9 +93,11 @@ export interface DeviceTurnsLimits {
     soundBytes: number;
     /** The longest a turn is worked on. */
     deadlineMs: number;
+    /** The waits before asking again whether a turn is still on, when Orbit can't be asked. */
+    askAgainMs: number[];
 }
 
-export const DEFAULT_LIMITS: DeviceTurnsLimits = { atOnce: 32, held: 200, soundBytes: 32 * 1024 * 1024, deadlineMs: 3 * 60_000 };
+export const DEFAULT_LIMITS: DeviceTurnsLimits = { atOnce: 32, held: 200, soundBytes: 32 * 1024 * 1024, deadlineMs: 3 * 60_000, askAgainMs: [500, 1500] };
 
 /** A turn's answer waits this long for a board that dropped, as long as Orbit keeps a note's answer. */
 const KEPT_MS = 15 * 60_000;
@@ -295,13 +297,23 @@ export class DeviceTurns {
         this.set(turn, { state: 'failed', reason, ...(resetsAt ? { resetsAt } : {}) });
     }
 
-    /** Asked before every step that costs something or leaves something behind. False ends the turn. */
+    /**
+     * Asked before every step that costs something or leaves something behind. False ends the turn. A clear no ends it at
+     * once; no answer is asked again, so that one missed ask does not throw away an answer that was paid for.
+     */
     private async goOn(turn: Turn): Promise<boolean> {
-        if (turn.stop.signal.aborted) return false;
-        const live = await this.ports.live(turn.turnId);
+        let live: boolean | null = null;
+        for (let attempt = 0; ; attempt++) {
+            if (turn.stop.signal.aborted) return false;
+            live = await this.ports.live(turn.turnId);
+            const wait = this.limits.askAgainMs[attempt];
+            if (live !== null || wait === undefined) break;
+            await new Promise<void>((resolve) => setTimeout(resolve, wait).unref?.());
+        }
         if (turn.stop.signal.aborted) return false;
         if (live) return true;
-        // Disconnected, or the Brick is not theirs on that seat any more: over. Orbit not answering: may be sent again
+        // Disconnected, or the Brick is not theirs on that seat any more: over. Orbit still not answering: failed (sent again it
+        // runs when nothing was reserved yet; after that the person speaks again, which is a new turn)
         this.fail(turn, live === false ? 'unknown' : 'failed');
         turn.stop.abort();
         return false;

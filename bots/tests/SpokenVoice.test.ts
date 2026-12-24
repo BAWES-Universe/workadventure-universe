@@ -43,7 +43,7 @@ function harness(active: unknown = OWN, heard: HelloPreviewAnswer = { ok: true, 
         voice: vi.fn(() => ({ active: async () => active, sessionSettings: async () => ({ speech: { adapter: 'a', model: 'm', voiceId: 'own', key: 'k' }, expression: 'natural' }), report }) as never),
         orbit: { getVoiceCredentials: vi.fn(async () => ({ apiKeyEncrypted: 'enc' }) as never), getVoiceLimits: vi.fn(async () => ({ replyCharacters: 500, replySeconds: 15 })) },
         allowance: { checkVoiceAllowance: vi.fn(async () => ({ allowed: true }) as never), releaseVoiceReply: vi.fn(async () => true) },
-        books: { claim: vi.fn(async () => true), spoken: vi.fn(async (_turnId: string, _seconds: number, _payer: 'universe-ai' | 'owner') => undefined) },
+        books: { claim: vi.fn(async (): Promise<string | null> => 'claim-1'), spoken: vi.fn(async (_turnId: string, _claim: string, _seconds: number, _payer: 'universe-ai' | 'owner') => undefined) },
         preview: vi.fn(async (..._args: Parameters<SpokenVoicePorts['preview']>) => heard),
         toMp3: vi.fn(async (): Promise<Buffer | null> => Buffer.from('mp3')),
     };
@@ -58,7 +58,7 @@ describe('the sound of a spoken answer', () => {
         expect(ports.preview.mock.calls[0][0]).toMatchObject({ speech: { voiceId: 'own' }, text: 'It is noon.', maxSeconds: 30, lang: 'en' });
         expect(ports.allowance.checkVoiceAllowance).not.toHaveBeenCalled();
         expect(report).toHaveBeenCalledWith('key-1', 'speech', { ok: true });
-        expect(ports.books.spoken).toHaveBeenCalledExactlyOnceWith(INPUT.turnId, 1, 'owner');
+        expect(ports.books.spoken).toHaveBeenCalledExactlyOnceWith(INPUT.turnId, 'claim-1', 1, 'owner');
     });
     it('is counted as one voice reply before it is spoken on Universe AI', async () => {
         const { voice, ports } = harness(UNIVERSE);
@@ -72,7 +72,7 @@ describe('the sound of a spoken answer', () => {
             ports.allowance.checkVoiceAllowance.mockResolvedValue(answer as never);
             expect(await voice.speak(INPUT)).toBeNull();
             expect(ports.preview).not.toHaveBeenCalled();
-            expect(ports.books.spoken).toHaveBeenCalledExactlyOnceWith(INPUT.turnId, 0, 'universe-ai');
+            expect(ports.books.spoken).toHaveBeenCalledExactlyOnceWith(INPUT.turnId, 'claim-1', 0, 'universe-ai');
         }
     });
     it('claims the longest it may take and who pays before anything is asked for', async () => {
@@ -90,18 +90,18 @@ describe('the sound of a spoken answer', () => {
         expect(stillOn).toHaveBeenCalledTimes(1);
         expect(ports.preview).not.toHaveBeenCalled();
         expect(ports.allowance.releaseVoiceReply).toHaveBeenCalledTimes(1);
-        expect(ports.books.spoken).toHaveBeenCalledExactlyOnceWith(INPUT.turnId, 0, 'universe-ai');
+        expect(ports.books.spoken).toHaveBeenCalledExactlyOnceWith(INPUT.turnId, 'claim-1', 0, 'universe-ai');
     });
     it('says what it may have bought when something breaks on the way', async () => {
         const asked = harness(UNIVERSE);
         asked.ports.preview.mockRejectedValue(new Error('gone'));
         expect(await asked.voice.speak(INPUT)).toBeNull();
-        expect(asked.ports.books.spoken).toHaveBeenCalledExactlyOnceWith(INPUT.turnId, 30, 'universe-ai');
+        expect(asked.ports.books.spoken).toHaveBeenCalledExactlyOnceWith(INPUT.turnId, 'claim-1', 30, 'universe-ai');
 
         const before = harness(UNIVERSE);
         before.ports.allowance.checkVoiceAllowance.mockRejectedValue(new Error('gone'));
         expect(await before.voice.speak(INPUT)).toBeNull();
-        expect(before.ports.books.spoken).toHaveBeenCalledExactlyOnceWith(INPUT.turnId, 0, 'universe-ai');
+        expect(before.ports.books.spoken).toHaveBeenCalledExactlyOnceWith(INPUT.turnId, 'claim-1', 0, 'universe-ai');
     });
     it('gives the voice reply back only when the provider certainly made nothing', async () => {
         const free: HelloPreviewAnswer[] = [
@@ -114,7 +114,7 @@ describe('the sound of a spoken answer', () => {
             const { voice, ports } = harness(UNIVERSE, answer);
             expect(await voice.speak(INPUT)).toBeNull();
             expect(ports.allowance.releaseVoiceReply).toHaveBeenCalledExactlyOnceWith('b', { turnId: INPUT.turnId });
-            expect(ports.books.spoken).toHaveBeenCalledExactlyOnceWith(INPUT.turnId, 0, 'universe-ai');
+            expect(ports.books.spoken).toHaveBeenCalledExactlyOnceWith(INPUT.turnId, 'claim-1', 0, 'universe-ai');
         }
     });
     it('keeps it counted, at the longest it may have been, when that is not known', async () => {
@@ -128,19 +128,19 @@ describe('the sound of a spoken answer', () => {
             const { voice, ports } = harness(UNIVERSE, answer);
             expect(await voice.speak(INPUT)).toBeNull();
             expect(ports.allowance.releaseVoiceReply).not.toHaveBeenCalled();
-            expect(ports.books.spoken).toHaveBeenCalledExactlyOnceWith(INPUT.turnId, 30, 'universe-ai');
+            expect(ports.books.spoken).toHaveBeenCalledExactlyOnceWith(INPUT.turnId, 'claim-1', 30, 'universe-ai');
         }
     });
     it('is counted when it was made and could not be turned into MP3', async () => {
         const { voice, ports } = harness(UNIVERSE, { ok: true, wav: Buffer.from('wav'), ms: 2400 });
         ports.toMp3.mockResolvedValue(null);
         expect(await voice.speak(INPUT)).toBeNull();
-        expect(ports.books.spoken).toHaveBeenCalledExactlyOnceWith(INPUT.turnId, 3, 'universe-ai');
+        expect(ports.books.spoken).toHaveBeenCalledExactlyOnceWith(INPUT.turnId, 'claim-1', 3, 'universe-ai');
         expect(ports.allowance.releaseVoiceReply).not.toHaveBeenCalled();
     });
     it('is made at most once for a turn', async () => {
         const { voice, ports } = harness(UNIVERSE);
-        ports.books.claim.mockResolvedValue(false);
+        ports.books.claim.mockResolvedValue(null);
         expect(await voice.speak(INPUT)).toBeNull();
         expect(ports.allowance.checkVoiceAllowance).not.toHaveBeenCalled();
         expect(ports.preview).not.toHaveBeenCalled();
@@ -170,7 +170,7 @@ describe('the sound of a spoken answer', () => {
             return { ok: false, kind: 'down' };
         });
         expect(await during.voice.speak({ ...INPUT, signal: last.signal })).toBeNull();
-        expect(during.ports.books.spoken).toHaveBeenCalledExactlyOnceWith(INPUT.turnId, 30, 'universe-ai');
+        expect(during.ports.books.spoken).toHaveBeenCalledExactlyOnceWith(INPUT.turnId, 'claim-1', 30, 'universe-ai');
         expect(during.ports.allowance.releaseVoiceReply).not.toHaveBeenCalled();
     });
     it('is the Universe AI default voice for a Brick with none of its own turned on', async () => {

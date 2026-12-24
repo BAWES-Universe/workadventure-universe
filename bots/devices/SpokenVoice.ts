@@ -37,12 +37,13 @@ export interface SpeakInput {
 /** Orbit's side of one turn's sound. */
 export interface SpeechBooks {
     /**
-     * True once for a turn: its answer may be made into sound now. False after that, or when Orbit can't be asked. Orbit keeps
-     * the longest it may take and who pays, and counts that itself if `spoken` never reaches it.
+     * The claim's name, once for a turn: its answer may be made into sound now. Null after that, or when Orbit can't be asked
+     * (the claim is then taken back). Orbit keeps the longest it may take and who pays, and counts that itself if `spoken`
+     * never reaches it.
      */
-    claim(turnId: string, maxSeconds: number, payer: 'universe-ai' | 'owner'): Promise<boolean>;
-    /** The seconds it took, whoever's key made it; 0 when nothing was made. */
-    spoken(turnId: string, seconds: number, payer: 'universe-ai' | 'owner'): Promise<void>;
+    claim(turnId: string, maxSeconds: number, payer: 'universe-ai' | 'owner'): Promise<string | null>;
+    /** The seconds it took under that claim, whoever's key made it; 0 when nothing was made. */
+    spoken(turnId: string, claim: string, seconds: number, payer: 'universe-ai' | 'owner'): Promise<void>;
 }
 
 export interface SpokenVoicePorts {
@@ -139,9 +140,11 @@ export class SpokenVoice {
         const text = cutAtWord(input.text, maxChars);
 
         const payer = chosen.owner ? 'owner' : 'universe-ai';
-        if (input.signal?.aborted || !(await this.ports.books.claim(input.turnId, maxSeconds, payer))) return null;
+        if (input.signal?.aborted) return null;
+        const claim = await this.ports.books.claim(input.turnId, maxSeconds, payer);
+        if (!claim) return null;
         // From here every way out says what was made, 0 included: a claim left open is counted as the longest it may have been
-        const count = (seconds: number) => this.ports.books.spoken(input.turnId, seconds, payer).catch(() => this.log('could not count a spoken answer'));
+        const count = (seconds: number) => this.ports.books.spoken(input.turnId, claim, seconds, payer).catch(() => this.log('could not count a spoken answer'));
         const giveBack = async () => {
             if (!chosen.owner) await this.ports.allowance.releaseVoiceReply(input.botId, { turnId: input.turnId });
             await count(0);

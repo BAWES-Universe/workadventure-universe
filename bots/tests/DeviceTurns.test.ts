@@ -359,11 +359,24 @@ describe('a turn spoken on a linked device', () => {
     });
 
     it('does nothing when Orbit cannot say the link is still there, and lets the turn be sent again', async () => {
-        const h = harness();
-        h.live.mockResolvedValueOnce(null);
+        const h = harness({ limits: { askAgainMs: [1, 1] } });
+        h.live.mockResolvedValue(null);
         expect(await run(h)).toMatchObject({ state: 'failed', reason: 'failed' });
+        expect(h.live).toHaveBeenCalledTimes(3);
         expect(h.notes.spokenNote).not.toHaveBeenCalled();
+        h.live.mockResolvedValue(true);
         expect(await run(h)).toMatchObject({ state: 'done' });
+    });
+
+    it('keeps a paid answer when one ask goes unanswered', async () => {
+        const h = harness({ limits: { askAgainMs: [1, 1] } });
+        h.talk.mockImplementation(async () => {
+            h.live.mockResolvedValueOnce(null);
+            return { text: ANSWER };
+        });
+        expect(await run(h)).toMatchObject({ state: 'done' });
+        expect(h.chat.deliverSpokenReply).toHaveBeenCalledTimes(1);
+        expect(h.speak).toHaveBeenCalledTimes(1);
     });
 
     it('lets Orbit and itself let go once the board has the answer', async () => {

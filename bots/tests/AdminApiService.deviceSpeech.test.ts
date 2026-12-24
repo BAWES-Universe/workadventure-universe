@@ -2,7 +2,7 @@
  * A device turn's sound at Orbit (device link contract v2.2, part 8): claimed with the longest it may take and who pays, and
  * counted only on Orbit's own yes.
  */
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import http from "http";
 import type { AddressInfo } from "net";
 import { AdminApiService } from "../server/AdminApiService";
@@ -42,38 +42,48 @@ afterAll(async () => {
 });
 
 describe("a device turn's sound at Orbit", () => {
-  it("is claimed with the longest it may take and whose key makes it", async () => {
-    answers = [{ status: 200, body: '{"speak":true}' }];
-    expect(
-      await service.claimDeviceSpeech("dev:d:s:t", 30, "universe-ai", 1000)
-    ).toBe(true);
-    expect(asked).toEqual([
-      {
-        url: "/api/devices/turns/speak",
-        body: { turnId: "dev:d:s:t", seconds: 30, payer: "universe-ai" },
-      },
-    ]);
-  });
+    const claim = () => service.claimDeviceSpeech('dev:d:s:t', 30, 'universe-ai', 1000);
+    const names = () => new Set(asked.map((call) => (call.body as { claim: string }).claim));
 
-  it("is counted only once Orbit says so, and asked again until then", async () => {
-    answers = [
-      { status: 500, body: "{}" },
-      { status: 200, body: '{"recorded":false}' },
-      { status: 200, body: '{"recorded":true}' },
-    ];
-    await service.recordDeviceSpeech("dev:d:s:t", 3, "owner", 1000);
-    expect(asked).toHaveLength(3);
-    expect(asked[2]).toEqual({
-      url: "/api/devices/turns/spoken",
-      body: { turnId: "dev:d:s:t", seconds: 3, payer: "owner" },
+    it('is claimed with a name, the longest it may take and whose key makes it', async () => {
+        answers = [{ status: 200, body: '{"speak":true}' }];
+        const name = await claim();
+        expect(name).toMatch(/^[A-Za-z0-9_-]{16,64}$/);
+        expect(asked).toEqual([{ url: '/api/devices/turns/speak', body: { turnId: 'dev:d:s:t', claim: name, seconds: 30, payer: 'universe-ai' } }]);
     });
-  });
 
-  it("fails after three tries without that yes", async () => {
-    answers = [{ status: 200, body: '{"recorded":false}' }];
-    await expect(
-      service.recordDeviceSpeech("dev:d:s:t", 3, "owner", 1000)
-    ).rejects.toThrow("did not take");
-    expect(asked).toHaveLength(3);
-  });
+    it('asks again under the same name when the answer is lost', async () => {
+        answers = [{ status: 500, body: '{}' }, { status: 200, body: '{"speak":true}' }];
+        const name = await claim();
+        expect(asked).toHaveLength(2);
+        expect(names()).toEqual(new Set([name]));
+    });
+
+    it('takes the claim back when no answer ever comes, and asks nothing more after a clear no', async () => {
+        answers = [{ status: 500, body: '{}' }, { status: 500, body: '{}' }, { status: 500, body: '{}' }, { status: 200, body: '{"recorded":true}' }];
+        expect(await claim()).toBeNull();
+        expect(asked.map((call) => call.url)).toEqual([...Array(3).fill('/api/devices/turns/speak'), '/api/devices/turns/spoken']);
+        expect(asked[3].body).toMatchObject({ seconds: 0 });
+        expect(names().size).toBe(1);
+
+        asked = [];
+        answers = [{ status: 200, body: '{"speak":false}' }];
+        expect(await claim()).toBeNull();
+        expect(asked).toHaveLength(1);
+    });
+
+    it('is counted only once Orbit says so, and asked again until then', async () => {
+        answers = [{ status: 500, body: '{}' }, { status: 200, body: '{"recorded":false}' }, { status: 200, body: '{"recorded":true}' }];
+        await service.recordDeviceSpeech('dev:d:s:t', 'claim-1', 3, 'owner', 1000);
+        expect(asked).toHaveLength(3);
+        expect(asked[2]).toEqual({ url: '/api/devices/turns/spoken', body: { turnId: 'dev:d:s:t', claim: 'claim-1', seconds: 3, payer: 'owner' } });
+    });
+
+    it('fails after three tries without that yes, and sends it again later', async () => {
+        service.deviceSpeechLaterMs = [20, 20];
+        answers = [{ status: 500, body: '{}' }, { status: 500, body: '{}' }, { status: 500, body: '{}' }, { status: 500, body: '{}' }, { status: 200, body: '{"recorded":true}' }];
+        await expect(service.recordDeviceSpeech('dev:d:s:t', 'claim-1', 3, 'owner', 1000)).rejects.toThrow('did not take');
+        expect(asked).toHaveLength(3);
+        await vi.waitFor(() => expect(asked).toHaveLength(5));
+    });
 });

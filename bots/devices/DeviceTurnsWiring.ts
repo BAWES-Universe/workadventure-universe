@@ -35,7 +35,7 @@ export function buildDeviceTurns(deps: DeviceTurnsDeps): DeviceTurns {
         allowance: admin,
         books: {
             claim: (turnId, maxSeconds, payer) => admin.claimDeviceSpeech(turnId, maxSeconds, payer, ORBIT_TIMEOUT_MS),
-            spoken: (turnId, seconds, payer) => admin.recordDeviceSpeech(turnId, seconds, payer, ORBIT_TIMEOUT_MS),
+            spoken: (turnId, claim, seconds, payer) => admin.recordDeviceSpeech(turnId, claim, seconds, payer, ORBIT_TIMEOUT_MS),
         },
         preview: (request, timeoutMs, signal) => previewAtWorker(workerPreviewUrl(worker.url), worker.secret, request, timeoutMs, fetch, signal),
         toMp3: (wav) => wavToMp3(wav),
