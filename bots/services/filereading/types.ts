@@ -3,7 +3,7 @@
  * and never follows a link inside the file, so it can run in a parser process of its own (ParserPool) with nothing else around it.
  */
 
-import type { SheetOp, SheetOpResult } from './sheetOpTypes';
+import type { SheetCheckOp, SheetCheckResult, SheetOp, SheetOpResult } from './sheetOpTypes';
 
 /** The most a job's description (everything but the file) may be in the parser process's input. */
 export const MAX_JOB_BYTES = 64 * 1024;
@@ -21,6 +21,8 @@ export interface ReadJob {
     timeLimitMs: number;
     /** A spreadsheet only: copy, split or change it instead of reading it (#2200). */
     op?: SheetOp;
+    /** A spreadsheet only: count it or compare it with its source (#2200). */
+    check?: SheetCheckOp;
 }
 
 /** Why a read ended as it did, when it was not a plain success. Nothing here is ever a file's name or text. */
@@ -64,6 +66,8 @@ export interface ReadOutput {
     noText?: boolean;
     /** What a spreadsheet operation made, or why it made nothing. */
     op?: SheetOpResult;
+    /** What a spreadsheet check counted or found. */
+    check?: SheetCheckResult;
 }
 
 /** A refusal with a reason a person can be told; the reader's caller turns it into a plain line. */

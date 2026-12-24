@@ -135,3 +135,96 @@ export type SheetOpResult =
     /** A change that would lose something: nothing was written. */
     | { status: 'unsafe'; losses: Loss[]; valuesCopyPossible: boolean }
     | { status: 'unchanged'; already: Array<{ tab: string; cell: string }> };
+
+/**
+ * Check (#2200 step 3): count what a workbook holds, or compare one tab with another, cell by cell. Nothing is written.
+ * "The file" is what is being checked; "the source" is what it is checked against.
+ */
+export interface SheetCheckOp {
+    /** The file's tab. Left out: every tab, or the one tab with anything on it. */
+    tab?: string;
+    /** Compare instead of count. `otherFile` says the source is a second file, whose bytes follow the file's own. */
+    against?: { tab?: string; otherFile: boolean };
+    /** Match rows by this column's values instead of by their place. */
+    key?: string;
+    /** The source's column to match by, when it is called something else there. */
+    againstKey?: string;
+    /** With `key`: the row that holds the column names, once they were asked which. 0: they said there are none. */
+    headerRow?: number;
+    /** The same for the source, whose column names may be on another row. */
+    againstHeaderRow?: number;
+    /** Cell addresses that were meant to differ. */
+    expected?: string[];
+    /** Where the second file's bytes start. Set by the bot server when it puts the two together. */
+    secondAt?: number;
+}
+
+export interface TabCount {
+    name: string;
+    /** Rows with anything in them, a heading row included. */
+    rows: number;
+    /** Cells that hold a web address, clickable or typed, each counted once. */
+    addressCells: number;
+    /** Those of them that open the address when clicked. */
+    clickable: number;
+    /** How many different addresses they hold. */
+    destinations: number;
+    /** Cells whose text only mentions a web address among other words: in none of the numbers above. */
+    mentioned: number;
+    /** Cells that could not be worked out, so the counts are "at least": the first of them, and how many in all. */
+    uncounted: string[];
+    uncountedCount: number;
+}
+
+/** `added` is only in the file being checked, `removed` only in the source. */
+export type Difference =
+    | { kind: 'value' | 'link' | 'added' | 'removed'; tab: string; cell: string }
+    | { kind: 'value' | 'link'; tab: string; key: string; column: string }
+    | { kind: 'row_added' | 'row_removed'; tab: string; key: string }
+    | { kind: 'column_added' | 'column_removed'; tab: string; column: string }
+    | { kind: 'tab_added' | 'tab_removed'; tab: string };
+
+export interface SheetComparison {
+    status: 'compared';
+    /** `matched` only when every part of the named scope was compared and nothing differed. */
+    verdict: 'matched' | 'expected_edits_only' | 'differences' | 'incomplete';
+    /** The two files are the same bytes. */
+    identical: boolean;
+    /** The tabs compared with each other. */
+    pairs: Array<{ file: string; source: string }>;
+    /** Every difference found, counted in full; `shown` lists the first of them. */
+    total: number;
+    shown: Difference[];
+    /** What could not be compared: tabs, and cells by address. */
+    uncheckedTabs: string[];
+    uncheckedCells: Array<{ tab: string; cell: string }>;
+    uncheckedCount: number;
+    /** Same number, shown differently. Not a difference in value. */
+    shownDifferently: Array<{ tab: string; cell: string }>;
+    /** How many there are in all; the list holds the first of them. */
+    shownDifferentlyCount: number;
+    /** Links were among what was compared. */
+    links: boolean;
+    /** A formula was compared by the value it was saved with. */
+    formulas: boolean;
+    /** Hidden tabs that were not looked into, when whole files were compared. */
+    hiddenTabs: number;
+    /** Cells that were meant to differ and don't. */
+    expectedSame: Array<{ tab: string; cell: string }>;
+    /** Matched by this column's values. */
+    keyColumn?: string;
+    reordered?: boolean;
+    repeatedHeaders?: number;
+}
+
+export type SheetCheckResult =
+    | { status: 'ask'; about: 'tab'; side: 'file' | 'source'; options: string[] }
+    | { status: 'ask'; about: 'column'; side: 'file' | 'source'; tab: string; options: string[]; letters?: true }
+    /** More than one row could hold the column names, in the file or the source. */
+    | { status: 'ask'; about: 'row'; side: 'file' | 'source'; tab: string; options: Array<{ row: number; names: string[] }>; none?: true }
+    | { status: 'declined'; problems: Problem[]; tabs?: string[] }
+    /** `tabCount` is every visible tab asked about; `tabs` holds the first of them. */
+    | { status: 'counted'; tabs: TabCount[]; tabCount: number; hiddenTabs: number; uncheckedTabs: string[] }
+    /** Rows can't be matched by that column. */
+    | { status: 'unsupported'; reason: 'duplicate_key' | 'blank_key' | 'duplicate_heading' | 'unclear_key'; side: 'file' | 'source'; tab: string; column: string; value?: string; cell?: string }
+    | SheetComparison;
