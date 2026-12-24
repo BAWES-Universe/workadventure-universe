@@ -1037,7 +1037,7 @@ export type AiHealthReport = ({ ok: true } | { ok: false; rejected: boolean; sta
 type BrickSelfPart = { before: string | null; after: string };
 export type BrickSelfChanged = { name?: BrickSelfPart; characterTextureId?: BrickSelfPart; chatInstructions?: BrickSelfPart; voice?: BrickVoiceNow };
 /** What a Brick asks Orbit to change about its voice: a change, or going back. */
-export type BrickVoiceAsk = { voiceId?: string; language?: string; expression?: 'restrained' | 'natural' | 'expressive'; on?: boolean } | { back: true };
+export type BrickVoiceAsk = { voiceId?: string; language?: string; expression?: 'restrained' | 'natural' | 'expressive'; on?: false } | { back: true };
 /** A Brick's voice as the chat says it: its name (null when it has none yet) and whether voice is on. */
 export type BrickVoiceNow = { name: string | null; on: boolean; speaksLanguage?: false };
 export type BrickVoices = { voice: BrickVoiceNow; canPick: boolean; languageListed: boolean; currentSpeaks?: boolean; voices: { voiceId: string; name: string; description: string; languages: string[] }[] };

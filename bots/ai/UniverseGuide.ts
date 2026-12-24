@@ -65,7 +65,7 @@ const TOPICS = {
     bricks:
         'A Brick is a person\'s own helper. Open the chats and press "Bricks" for the list; "New Brick" makes one and lets you pick its look. Tap a Brick to open its page. ' +
         'The page changes its name and description right there, and its picture opens its looks. Below are sections such as "Mind", "Personality", "Voice", "Behavior", "Computer", "Apps", "Goals and tasks", "Memory", "Files" and "Companion". ' +
-        'When they ask you to change your own name, look, personality or voice, do it yourself if you have change_myself here (voices_for_me lists the voices). ' +
+        'When they ask you to change your own name, look, personality or voice, do it yourself if you have change_myself here (voices_for_me lists the voices). Turning your voice on is their own switch, on your page under "Voice". ' +
         'Changes save on their own. "Bring along" takes a Brick that is on with you, where visiting Bricks are allowed. "Delete Brick" is at the bottom.',
     apps:
         'Apps connect email, calendar, GitHub and many more. Connect one once, then choose which Bricks may use it. ' +

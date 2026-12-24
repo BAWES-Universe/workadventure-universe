@@ -111,18 +111,27 @@ describe('changing its voice', () => {
         expect(notes).toEqual([{ kind: 'changed', voice: true }]);
     });
 
-    it('asks before turning voice on when it is off', async () => {
-        const { ctx } = context(vi.fn(async () => voiceNow({ on: false })));
-        const result = await runSelfTool({ voice_id: 'v-soft' }, ctx);
-        expect(result.note).toContain('ask whether to turn your voice on');
+    it('says only they can turn voice on when it is off, and asking never sends it on', async () => {
+        const change = vi.fn(async () => voiceNow({ on: false }));
+        const result = await runSelfTool({ voice_id: 'v-soft' }, context(change).ctx);
+        expect(result.note).toContain('only they can');
+        // Whatever a model makes up, nothing that means "on" reaches Orbit
+        const none = context();
+        for (const args of [{ voice_off: false }, { voice_switch: 'on' }, { voice_on: true }, { voice: { on: true } }, { on: true }]) {
+            const refused = await runSelfTool(args, none.ctx);
+            expect(refused.error).toContain('only they can');
+        }
+        expect(none.change).not.toHaveBeenCalled();
+        await runSelfTool({ voice_style: 'natural', voice_switch: 'on', voice_off: false, on: true }, context(change).ctx);
+        expect(change).toHaveBeenLastCalledWith('brick-1', 'uuid-alice', { voice: { expression: 'natural' } });
     });
 
     it('turns voice off when asked, without asking to turn it on again, and says a language the voice does not list', async () => {
         const change = vi.fn(async () => voiceNow({ on: false }));
-        const off = await runSelfTool({ voice_switch: 'off' }, context(change).ctx);
+        const off = await runSelfTool({ voice_off: true }, context(change).ctx);
         expect(change).toHaveBeenCalledWith('brick-1', 'uuid-alice', { voice: { on: false } });
         expect(off.note).toContain('talk like before');
-        expect(off.note).not.toContain('ask whether to turn your voice on');
+        expect(off.note).not.toContain('only they can');
         const other = await runSelfTool({ voice_language: 'ar' }, context(vi.fn(async () => ({ changed: { voice: { name: 'Lily', on: true, speaksLanguage: false as const } } }))).ctx);
         expect(other.note).toContain('does not list that language');
     });
@@ -132,13 +141,13 @@ describe('changing its voice', () => {
         await runSelfTool({ voice_back: true, voice_id: 'v-soft' }, context(change).ctx);
         expect(change).toHaveBeenLastCalledWith('brick-1', 'uuid-alice', { voice: { back: true } });
         const none = context();
-        expect(await runSelfTool({ voice_language: 'plain english', voice_style: 'loud', voice_switch: 'maybe' }, none.ctx)).toMatchObject({ changed: false });
+        expect(await runSelfTool({ voice_language: 'plain english', voice_style: 'loud', voice_off: 'yes' }, none.ctx)).toMatchObject({ changed: false });
         expect(none.change).not.toHaveBeenCalled();
     });
 
     it('never changes the voice in a reply that read something from outside the chat', async () => {
         const { ctx, change } = context(vi.fn(), { readOutside: true });
-        expect(await runSelfTool({ voice_switch: 'on' }, ctx)).toMatchObject({ changed: false });
+        expect(await runSelfTool({ voice_id: 'v-soft' }, ctx)).toMatchObject({ changed: false });
         expect(change).not.toHaveBeenCalled();
     });
 
