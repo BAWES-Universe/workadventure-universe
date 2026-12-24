@@ -150,7 +150,8 @@ export function stoppedLine(
     const left = record.left.filter((job) => live.has(job.id));
     if (left.length > 0) {
         const stopped = record.stopped.filter((job) => record.asked.includes(job.id)).length;
-        const counts = { stopped, total: stopped + left.length };
+        // Of everything that Stop named: a job that has since finished by itself still counts
+        const counts = { stopped, total: record.asked.length };
         if (sharing) {
             return {
                 kind: "partly",

@@ -165,6 +165,18 @@ describe("what Stop stopped", () => {
         expect(game.getBrickComputerJobActivity).toHaveBeenCalledWith(BRICK, "j1");
     });
 
+    it("keeps counting a job of that Stop that has since finished by itself", async () => {
+        await show(three);
+        game.brickComputerAction.mockRejectedValue(new Error("not ended"));
+        game.getBrickComputer.mockResolvedValue(
+            computer({ machine: "working", job: running("j2", "Price check"), queued: [inLine("j3", "Flight search")] })
+        );
+        await stopJobs(BRICK, ["j1", "j2", "j3"]);
+        expect(line()?.line).toBe("Stopped 1 of 3. “Price check” and “Flight search” are still running.");
+        await show(computer({ machine: "working", job: running("j3", "Flight search") }));
+        expect(line()?.line).toBe("Stopped 1 of 3. “Flight search” is still running.");
+    });
+
     it("counts only the latest Stop, and Stop again as part of it", async () => {
         await show(one);
         game.brickComputerAction.mockResolvedValue({ ...computer(), stopped: ["j1"], left: [] });

@@ -6,6 +6,7 @@
     import LL from "../../../../i18n/i18n-svelte";
     import { chatVisibilityStore } from "../../../Stores/ChatStore";
     import { windowSize } from "../../../Stores/CoWebsiteStore";
+    import { mapEditorToolbarInUseStore } from "../../../Stores/MapEditorStore";
     import { liveBroadcastStore } from "../../../Stores/MegaphoneStore";
     import { requestedScreenSharingState } from "../../../Stores/ScreenSharingStore";
     import { chatFloatInsetStore, chatSidebarWidthStore } from "../../ChatSidebarWidthStore";
@@ -75,8 +76,9 @@
     }
 </script>
 
-{#if pill && brick && words && (phone || room >= MIN_WIDTH)}
-    <div class="fixed z-[1100] pointer-events-auto" {style} transition:fly={{ y: -12, duration: 180 }}>
+<!-- Below the Settings window (900) and someone calling (700); on a phone, editing a room has the whole top -->
+{#if pill && brick && words && (phone ? !$mapEditorToolbarInUseStore : room >= MIN_WIDTH)}
+    <div class="fixed z-[650] pointer-events-auto" {style} transition:fly={{ y: -12, duration: 180 }}>
         <JobPill
             kind={pill.kind}
             name={brick.name}

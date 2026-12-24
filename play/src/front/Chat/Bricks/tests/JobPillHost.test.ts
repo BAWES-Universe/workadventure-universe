@@ -26,6 +26,7 @@ vi.mock("../../../external-modules/bots/services/BotApiService", () => ({ botApi
 vi.mock("../../../Stores/MenuStore", () => made({ userIsConnected: true }));
 vi.mock("../../../Stores/ChatStore", () => made({ chatVisibilityStore: false }));
 vi.mock("../../../Stores/CoWebsiteStore", () => made({ windowSize: { width: 390, height: 800 } }));
+vi.mock("../../../Stores/MapEditorStore", () => made({ mapEditorToolbarInUseStore: false }));
 vi.mock("../../../Stores/MegaphoneStore", () => made({ liveBroadcastStore: null }));
 vi.mock("../../../Stores/ScreenSharingStore", () => made({ requestedScreenSharingState: false }));
 vi.mock("../../ChatSidebarWidthStore", () => made({ chatSidebarWidthStore: 335, chatFloatInsetStore: 0 }));
@@ -75,6 +76,7 @@ describe("where the status pill shows", () => {
         set("chatVisibilityStore", false);
         set("selectedRoomStore", undefined);
         set("bricksPageOpenStore", false);
+        set("mapEditorToolbarInUseStore", false);
         // Hand transitions the clock they time with, so a 180 ms fade lasts 180 ms (see ComputerStopDialog.test.ts)
         const frame = window.requestAnimationFrame.bind(window);
         vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) =>
@@ -121,6 +123,14 @@ describe("where the status pill shows", () => {
         const hide = showingJobBar("b1");
         await gone();
         hide();
+    });
+
+    it("sits under the Settings window and an invite, and leaves a phone's room editing alone", async () => {
+        const layer = byId("brickJobPill")?.closest(".fixed")?.className;
+        expect(layer).toContain("z-[650]");
+        set("mapEditorToolbarInUseStore", true);
+        await tick();
+        await vi.waitFor(() => expect(byId("brickJobPill")).toBeNull(), { timeout: 3000 });
     });
 
     it("stays on the Bricks page, which takes the list's place", async () => {
