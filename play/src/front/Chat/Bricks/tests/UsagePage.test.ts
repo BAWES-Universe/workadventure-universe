@@ -1562,4 +1562,132 @@ describe("the Usage page (#1999)", () => {
         arrow?.click();
         expect(back).toHaveBeenCalled();
     });
+
+    // ---- Goals and tasks (universe-ux #71, step 1) ----
+    const waiting = (over: Record<string, unknown> = {}) => ({
+        itemId: "i1",
+        brickId: "b1",
+        brickName: "Email Brick",
+        kind: "watch",
+        words: "Check my inbox for invoices",
+        reason: "share_full",
+        eligibleAt: new Date(Date.now() + 3_600_000).toISOString(),
+        ...over,
+    });
+    const goals = (over: Record<string, unknown> = {}) => ({
+        state: "share_full",
+        total: 60,
+        percent: 30,
+        share: 18,
+        split: { chat: 16, tasks: 18, inFlight: 0 },
+        resumesAt: new Date(Date.now() + 3_600_000).toISOString(),
+        windowStartedAt: new Date(Date.now() - 3_600_000).toISOString(),
+        replies: { perWindow: 60, exception: false, windowHours: 5 },
+        runsToday: { used: 3, max: 24 },
+        waiting: [waiting()],
+        ownKeyBricks: [],
+        runs: [
+            {
+                id: "r1",
+                brickName: "Email Brick",
+                kind: "watch",
+                at: new Date(Date.now() - 600_000).toISOString(),
+                manual: true,
+                running: false,
+                steps: 5,
+            },
+        ],
+        ...over,
+    });
+    const withGoals = (over: Record<string, unknown> = {}) =>
+        live({ replies: replies({ available: 26, total: 60, inProgress: 0 }) }, { goals: goals(over) });
+
+    it("says which task is held and why, what chat still has, and shows the task's words only when asked", async () => {
+        game.getMyUsage.mockResolvedValue(withGoals());
+        await open();
+        expect(byId("usageWaiting")?.textContent).toContain("Email Brick is waiting to run a check");
+        expect(text()).toContain("Goals and tasks used 18 of 18 AI steps for this window.");
+        expect(text()).toContain("You still have 26 Universe AI replies for chat.");
+        expect(text()).toMatch(/Next run after .+/);
+        expect(text()).not.toContain("Check my inbox for invoices");
+        byId("usageWaitingSee")?.click();
+        await settle();
+        expect(byId("usageWaitingTask")?.textContent).toBe("Check my inbox for invoices");
+    });
+
+    it("opens that Brick's AI for Use my own AI key", async () => {
+        const onOpenBrick = vi.fn();
+        game.getMyUsage.mockResolvedValue(withGoals());
+        await open({ onOpenBrick });
+        byId("usageWaitingKey")?.click();
+        expect(onOpenBrick).toHaveBeenCalledWith("b1", "mind");
+    });
+
+    it("splits the bar into chat and goals, and shows the share and the window's runs", async () => {
+        game.getMyUsage.mockResolvedValue(withGoals());
+        await open();
+        expect(byId("usageSplitChat")?.getAttribute("style")).toContain("width: 27%");
+        expect(byId("usageSplitGoals")?.getAttribute("style")).toContain("width: 30%");
+        expect(text()).toContain("· the usual amount");
+        expect(byId("usageLegend")?.textContent).toContain("Chat 16");
+        expect(byId("usageLegend")?.textContent).toContain("Goals and tasks 18");
+        expect(byId("usageGoalsBox")?.textContent).toContain("18 of 18 steps · back");
+        expect(byId("usageGoalsBox")?.textContent).toContain("Part of the same 60.");
+        expect(byId("usageRun")?.textContent).toContain("Check · Email Brick");
+        expect(byId("usageRun")?.textContent).toContain("Run now · 5 AI steps · Universe AI");
+        expect(text()).toContain("18 goal steps + 16 chat replies = 34 of 60");
+    });
+
+    it("keeps how it is worked out closed until asked", async () => {
+        game.getMyUsage.mockResolvedValue(withGoals({ ownKeyBricks: [{ id: "b2", name: "Own Brick" }] }));
+        await open();
+        expect(byId("usageAdvancedRows")).toBeNull();
+        byId("usageAdvanced")?.click();
+        await settle();
+        const rows = byId("usageAdvancedRows")?.textContent?.replace(/\s+/g, " ");
+        expect(rows).toContain("60 · the usual for everyone");
+        expect(rows).toContain("30% of 60 = 18 steps");
+        expect(rows).toContain("3 of 24");
+        expect(rows).toContain("your own key · not counted");
+    });
+
+    it("says nothing is waiting by showing no banner", async () => {
+        game.getMyUsage.mockResolvedValue(withGoals({ state: "ok", waiting: [], split: { chat: 4, tasks: 2 } }));
+        await open();
+        expect(byId("usageWaiting")).toBeNull();
+        expect(byId("usageGoalsBox")?.textContent).toContain("2 of 18 steps");
+        expect(byId("usageGoalsBox")?.textContent).not.toContain("back");
+    });
+
+    it("says the window is used up, or the day's runs are, without offering chat or steps that aren't there", async () => {
+        game.getMyUsage.mockResolvedValue(withGoals({ waiting: [waiting({ reason: "window_full" })] }));
+        await open();
+        expect(text()).toContain("Your Universe AI replies for this window are used up.");
+        expect(byId("usageWaitingChat")).toBeNull();
+        page?.$destroy();
+        forgetMyUsage();
+        game.getMyUsage.mockResolvedValue(
+            withGoals({
+                runsToday: { used: 24, max: 24 },
+                waiting: [waiting({ reason: "daily_runs" }), waiting({ itemId: "i2" })],
+            })
+        );
+        await open();
+        expect(text()).toContain("Goals and tasks have run 24 of 24 times in the last day.");
+        expect(text()).toContain("1 more is waiting");
+    });
+
+    it("has no goals box for a person with no reply limit, and says so when the figures can't be read", async () => {
+        game.getMyUsage.mockResolvedValue(withGoals({ state: "no_limit", waiting: [], runs: [] }));
+        await open();
+        expect(byId("usageGoalsBox")).toBeNull();
+        expect(byId("usageSplitChat")).toBeNull();
+        page?.$destroy();
+        forgetMyUsage();
+        game.getMyUsage.mockResolvedValue(live({}, { goals: { unavailable: true } }));
+        await open();
+        expect(byId("usageGoalsBox")).toBeNull();
+        expect(text()).toContain("Goals and tasks");
+        expect(text()).toContain("Your Bricks keep working.");
+    });
 });
