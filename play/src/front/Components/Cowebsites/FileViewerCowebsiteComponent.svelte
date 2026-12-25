@@ -12,9 +12,8 @@
         type FileViewerKind,
     } from "../../FileViewer/fileKinds";
     import type { ViewerController, ViewerView } from "../../FileViewer/viewerController";
-    import { MAX_PAGE_BYTES, isPageFile } from "../../FileViewer/htmlPage";
-    import { MAX_SPREADSHEET_BYTES } from "../../FileViewer/spreadsheet";
-    import { MAX_WORD_BYTES } from "../../FileViewer/wordDocument";
+    import { isPageFile } from "../../FileViewer/htmlPage";
+    import { MB, fileLimits, freshenFileLimits } from "../../FileViewer/FileLimits";
     import OpenHereRow from "../EmbedScreens/OpenHereRow.svelte";
     import OpenHereItemIcon from "../EmbedScreens/OpenHereItemIcon.svelte";
     import { fileBadgeFor } from "../EmbedScreens/describeCoWebsite";
@@ -47,8 +46,6 @@
      */
     export let parked = false;
 
-    /** A file this big is not drawn in the page: it is offered as a download instead. */
-    const MAX_VIEWER_BYTES = 100 * 1024 * 1024;
     /** Below this panel width (a phone) the row is the phone one: icon, name, Search, Download. */
     const COMPACT_WIDTH = 440;
     /** Below this panel width the zoom hides, so the name keeps its room. */
@@ -84,7 +81,7 @@
     const abort = new AbortController();
 
     $: compact = panelWidth > 0 && panelWidth < COMPACT_WIDTH;
-    $: isPage = kind === "code" && isPageFile(source.name) && bytes !== undefined && bytes.byteLength <= MAX_PAGE_BYTES;
+    $: isPage = kind === "code" && isPageFile(source.name) && bytes !== undefined;
 
     /** Left the front before its file was read: see below. */
     let abandoned = false;
@@ -141,6 +138,7 @@
         !(kind && NO_BROWSER_VIEWER_KINDS.has(kind));
 
     async function open(): Promise<void> {
+        freshenFileLimits();
         if (audio) {
             kind = "audio";
             phase = "ready";
@@ -153,9 +151,9 @@
             const fileKind = fileKindOf(source.name);
             if (
                 !fileKind ||
-                loaded.byteLength > MAX_VIEWER_BYTES ||
-                (fileKind === "word" && loaded.byteLength > MAX_WORD_BYTES) ||
-                (fileKind === "excel" && loaded.byteLength > MAX_SPREADSHEET_BYTES) ||
+                loaded.byteLength > fileLimits.previewMb * MB ||
+                (fileKind === "word" && loaded.byteLength > fileLimits.wordMb * MB) ||
+                (fileKind === "excel" && loaded.byteLength > fileLimits.sheetMb * MB) ||
                 !bytesMatchKind(fileKind, source.name, new Uint8Array(loaded))
             ) {
                 phase = "failed";

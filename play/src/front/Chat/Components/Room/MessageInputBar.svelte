@@ -87,6 +87,7 @@
     import { isVoiceNoteFileName, type VoiceNoteDetails } from "../../VoiceNote/VoiceNote";
     import { askForNotifications, replyMoment } from "../../../Notification/Push/NotificationAsk";
     import { typingExceptWorkingBots, workingBotIds } from "../../Bots/BotTyping";
+    import { MB, freshenFileLimits, sendLimit } from "../../../FileViewer/FileLimits";
     import { holdsKeys, uploadAvailability } from "./ComposerRules";
     import { appendEmoji } from "./AppendEmoji";
     import { withoutBlankEdges } from "./BlankEdges";
@@ -1149,9 +1150,23 @@
         // Clear previous upload errors
         clearUploadError();
 
+        // The values held now; newer ones are read behind the selection.
+        freshenFileLimits();
+        let transport: number | undefined;
+        if (room instanceof MatrixChatRoom) {
+            transport = room.knownMediaCeiling;
+            void room.mediaUploadCeiling?.();
+        }
+        const brick =
+            keysHeldHere ||
+            (room instanceof MatrixChatRoom && room.includesBrick?.()) ||
+            (room instanceof ProximityChatRoom && get(room.participants).some((person) => person.bot));
+        const limit = sendLimit(brick, transport);
+        const maxCount = Math.min(limit.count, MAX_FILE_COUNT);
+
         // Pre-check: file count (hard rejection — no files added)
-        if (files.length + incoming.length > MAX_FILE_COUNT) {
-            showUploadError($LL.chat.fileAttachment.maxFileCount({ count: MAX_FILE_COUNT }));
+        if (files.length + incoming.length > maxCount) {
+            showUploadError($LL.chat.fileAttachment.maxFileCount({ count: maxCount }));
             return;
         }
 
@@ -1164,9 +1179,14 @@
                 reasons.push($LL.chat.fileAttachment.unsafeFileType({ name: file.name }));
                 continue;
             }
-            if (file.size > UPLOAD_MAX_FILESIZE) {
+            if (file.size > limit.bytes) {
                 reasons.push(
-                    $LL.chat.fileAttachment.fileTooLarge({ name: file.name, size: UPLOAD_MAX_FILESIZE / 1048576 })
+                    $LL.chat.fileAttachment.overSendLimit({
+                        name: file.name,
+                        actual: (file.size / MB).toLocaleString(),
+                        bytes: file.size.toLocaleString(),
+                        size: limit.bytes / MB,
+                    })
                 );
                 continue;
             }

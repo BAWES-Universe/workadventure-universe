@@ -1,6 +1,7 @@
 <script lang="ts">
     import { createEventDispatcher, onDestroy, onMount } from "svelte";
     import LL from "../../../i18n/i18n-svelte";
+    import { fileLimits, freshenFileLimits, MB } from "../../FileViewer/FileLimits";
     import type { BroadcastReach } from "../../Stores/BroadcastStore";
     import { menuInputFocusStore } from "../../Stores/MenuInputFocusStore";
     import { analyticsClient } from "../../Administration/AnalyticsClient";
@@ -24,8 +25,11 @@
 
     /** Three minutes is plenty for a voice note; longer goes in as a file. */
     const MAX_SECONDS = 180;
-    // Matches the uploader's audio message limit.
-    const MAX_FILE_BYTES = 10 * 1024 * 1024;
+    function overAudioLimit(blob: Blob) {
+        if (blob.size <= fileLimits.broadcastAudioMb * MB) return false;
+        error = $LL.chat.fileAttachment.broadcastAudioLimit({ size: fileLimits.broadcastAudioMb });
+        return true;
+    }
     const FILE_TYPES = [
         "audio/mpeg",
         "audio/mp3",
@@ -126,6 +130,11 @@
             return;
         }
         const { blob, samples, sampleRate } = stopped;
+        freshenFileLimits();
+        if (overAudioLimit(blob)) {
+            state = audio ? "review" : "ready";
+            return;
+        }
         setAudio(blob, "voice-note.wav", waveShape(samples), samples.length / sampleRate);
     }
 
@@ -176,7 +185,7 @@
     async function useFile(file: File) {
         const looksLikeAudio =
             FILE_TYPES.includes(file.type) || /\.(mp3|wav|ogg|oga|opus|m4a|aac|webm|flac)$/i.test(file.name);
-        if (!looksLikeAudio || file.size > MAX_FILE_BYTES) {
+        if (!looksLikeAudio) {
             error = $LL.broadcast.voice.wrongFile();
             return;
         }
@@ -185,6 +194,8 @@
         const stopping = recorder ? stopRecording() : undefined;
         const mine = ++chosen;
         if (stopping) await stopping;
+        freshenFileLimits();
+        if (overAudioLimit(file)) return;
         try {
             const { levels, duration } = await describeAudioFile(file);
             // Another file was picked while this one decoded: the later pick wins.
@@ -277,6 +288,8 @@
         sending = true;
         error = undefined;
         try {
+            freshenFileLimits();
+            if (overAudioLimit(audio.blob)) return;
             analyticsClient.sendGlobalSoundMessage();
             await sendBroadcastVoice(audio.blob, audio.name, reach, caption);
             dispatch("sent");

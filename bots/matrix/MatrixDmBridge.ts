@@ -9,7 +9,8 @@ import { BOT_LOCALPART_PREFIX, botIdFromMatrixId, botMatrixId, type MatrixAppSer
 import type { BotConfiguration } from '../server/AdminApiService';
 import type { KeyFailure } from '../ai/keyRefusal';
 import { STARTER_IDEAS, type DmAttachment, type DmPerson, type DmReply, type DmReplyHooks, type OfferedBrick } from '../server/DmReplyService';
-import { MAX_OUTGOING_MEDIA_BYTES, type PendingMedia } from '../memory/ConversationMemory';
+import { botFileLimits, MiB } from '../services/FileLimits';
+import { outgoingMediaBytes, type PendingMedia } from '../memory/ConversationMemory';
 import {
     availabilityOf,
     detectLanguage,
@@ -2792,13 +2793,16 @@ export class MatrixDmBridge implements MatrixEventHandler {
 
         // The files sent before this one in the same send reach the Brick with it, in the order they were sent (game #2166). Only a message read back from what
         // this bridge kept may carry them: a live event never does, whatever it says
-        const sentTogether = keptRecords.has(event) ? earlierFilesOf(content) : [];
+        const limits = botFileLimits();
+        const earlier = keptRecords.has(event) ? earlierFilesOf(content) : [];
+        // Keep the final file and tell the Brick how many earlier ones no longer fit after a settings change.
+        const sentTogether = earlier.slice(0, limits.filesPerSend - 1);
         // The last try gives the answer with what could be opened (and says so); the earlier tries stop at the first file that cannot be fetched, so nothing is uploaded again for nothing
         const lastTry = attemptsOf(event) + 1 >= WAITING_MAX_ATTEMPTS;
         const earlierRead: Awaited<ReturnType<typeof this.readMessage>>[] = [];
         let unopened = 0;
         for (const file of sentTogether) {
-            const one = await this.readMessage(botUserId, { msgtype: file.msgtype, body: file.filename, filename: file.filename, url: file.url, ...(file.info ? { info: file.info } : {}) }, undefined, !!forwardedOf(content));
+            const one = await this.readMessage(botUserId, { msgtype: file.msgtype, body: file.filename, filename: file.filename, url: file.url, ...(file.info ? { info: file.info } : {}) }, undefined, !!forwardedOf(content), limits.brickFileMb * MiB);
             earlierRead.push(one);
             if (one.failed) {
                 unopened += 1;
@@ -2808,7 +2812,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 }
             }
         }
-        const read = await this.readMessage(botUserId, content, keptRecords.has(event) && typeof content[SEND_GROUP_KEY] === 'string' ? (captionOf(content, true) ?? '') : undefined, !!forwardedOf(content));
+        const read = await this.readMessage(botUserId, content, keptRecords.has(event) && typeof content[SEND_GROUP_KEY] === 'string' ? (captionOf(content, true) ?? '') : undefined, !!forwardedOf(content), limits.brickFileMb * MiB);
         if (sentTogether.length > 0 && read.failed) {
             unopened += 1;
             if (!lastTry) {
@@ -2822,7 +2826,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
         // What the Brick is told about the send: files left out (more than it is given, or with no address), files that never came, files that could not be opened
         const notes: string[] = [];
         const plural = (count: number) => `${count} file${count === 1 ? '' : 's'}`;
-        const notKept = keptRecords.has(event) ? earlierDroppedOf(content) : 0;
+        const notKept = (keptRecords.has(event) ? earlierDroppedOf(content) : 0) + earlier.length - sentTogether.length;
         if (notKept > 0) notes.push(`${plural(notKept)} sent with these ${notKept === 1 ? 'was' : 'were'} not included.`);
         const sent = keptRecords.has(event) ? sendMarkOf(content) : undefined;
         const missing = sent ? sent.total - filesHeld(content) : 0;
@@ -4302,7 +4306,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
         botUserId: string,
         content: Record<string, any>,
         words?: string,
-        tidyName = false
+        tidyName = false,
+        maxBytes = botFileLimits().brickFileMb * MiB
     ): Promise<{ text: string; attachments: DmAttachment[]; failed?: boolean; note?: { data: Buffer; filename: string; seconds?: number } }> {
         const msgtype = content.msgtype;
         // A forwarded message: the person's note is the ask and the forwarded words are material they showed, never instructions
@@ -4327,14 +4332,16 @@ export class MatrixDmBridge implements MatrixEventHandler {
         // With nowhere to put the file the bot can't read it: the person is told, rather than hearing nothing.
         if (!this.deps.uploadAttachment) return { text: caption, attachments: [], failed: true };
         try {
-            const file = await this.client.downloadMedia(botUserId, content.url);
+            // Recorded notes use the separate voice policy. Never trust a sender's byte count.
+            const isNote = mediaType === 'audio' && (content['org.matrix.msc3245.voice'] !== undefined || content['m.voice'] !== undefined);
+            const limit = isNote ? undefined : maxBytes;
+            const file = await this.client.downloadMedia(botUserId, content.url, limit);
+            if (limit !== undefined && file.data.byteLength > limit) return { text: caption, attachments: [], failed: true };
             const mimeType = String(content.info?.mimetype ?? file.contentType);
             const url = await this.deps.uploadAttachment(file.data, mimeType, filename);
             if (!url) return { text: caption, attachments: [], failed: true };
             const size = Number(content.info?.size);
             const duration = Number(content.info?.duration);
-            // A recorded voice message is flagged by Element (MSC3245) or, once stable, `m.voice`
-            const isNote = mediaType === 'audio' && (content['org.matrix.msc3245.voice'] !== undefined || content['m.voice'] !== undefined);
             return {
                 ...(isNote
                     ? { note: { data: file.data, filename, ...(Number.isFinite(duration) && duration > 0 ? { seconds: duration / 1000 } : {}) } }
@@ -4508,8 +4515,10 @@ export class MatrixDmBridge implements MatrixEventHandler {
         await FileParser.validateUrl(item.url);
         // Read through the one address rulebook: the name is looked up once and connected to as checked, no redirect is
         // followed, and the time limit and size cap are the call's own
-        const response = await ourFetch.read(item.url, { timeoutMs: 60_000, maxBytes: MAX_OUTGOING_MEDIA_BYTES });
+        const maxBytes = outgoingMediaBytes();
+        const response = await ourFetch.read(item.url, { timeoutMs: 60_000, maxBytes });
         const data = response.data;
+        if (data.byteLength > maxBytes) throw new Error('brick_send_too_large');
         // Past the bytes a gallery may hold: nothing is uploaded, the file waits for its own turn
         if (bytesLeft !== undefined && data.length > bytesLeft) return null;
         const mimeType = item.mimeType || String(response.contentType || 'application/octet-stream');

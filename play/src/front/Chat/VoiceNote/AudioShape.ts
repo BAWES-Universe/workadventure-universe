@@ -1,7 +1,6 @@
+import { fileLimits, freshenFileLimits, MB } from "../../FileViewer/FileLimits";
 import { VOICE_NOTE_BARS, waveformOf } from "./VoiceNote";
 
-/** A file bigger than this is not read for its shape: it is a long recording or a song, not a message. */
-const MAX_SHAPE_BYTES = 10 * 1024 * 1024;
 const CACHE_LIMIT = 100;
 /** A stalled download gives up after this long, so it cannot hold up the notes queued behind it. */
 const FETCH_TIMEOUT_MS = 20_000;
@@ -46,6 +45,7 @@ export function readAudioShape(url: string): Promise<AudioShape | undefined> {
  * compressed answer has none), so the bytes are counted as they arrive and the download stops at the limit.
  */
 async function readCapped(response: Response): Promise<ArrayBuffer | undefined> {
+    const MAX_SHAPE_BYTES = fileLimits.waveformMb * MB;
     const header = response.headers.get("content-length");
     if (header !== null && Number(header) > MAX_SHAPE_BYTES) {
         await response.body?.cancel();
@@ -94,6 +94,7 @@ async function fetchCapped(url: string): Promise<ArrayBuffer | undefined> {
 }
 
 async function decode(url: string): Promise<AudioShape | undefined> {
+    freshenFileLimits();
     const bytes = await fetchCapped(url);
     if (!bytes) return undefined;
     decoder ??= new OfflineAudioContext(1, 1, 44100);

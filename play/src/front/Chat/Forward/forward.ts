@@ -72,13 +72,14 @@ export interface ForwardOutcome {
  */
 export async function forwardEach(
     targetIds: readonly string[],
-    send: (targetId: string) => Promise<void>
+    send: (targetId: string) => Promise<void>,
+    limit = MAX_FORWARD_CHATS
 ): Promise<ForwardOutcome> {
     const outcome: ForwardOutcome = { sent: [], failed: [], partial: [] };
     const ids = Array.from(new Set(targetIds));
     /* eslint-disable no-await-in-loop -- one chat after the other, so each lands in the order picked */
     for (const [index, id] of ids.entries()) {
-        if (index >= MAX_FORWARD_CHATS) {
+        if (index >= Math.min(limit, MAX_FORWARD_CHATS)) {
             outcome.failed.push(id);
             continue;
         }

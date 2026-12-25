@@ -1,8 +1,23 @@
 /**
  * The bounds every reader keeps. They are ceilings for what a shared bot server can take on, not promises about what a person
- * may send: a file past one is read as far as is safe and says what it could not read. Each can be moved by an environment
- * variable on the bot server (a number, in the unit written), so an operator can tighten one without a release.
+ * may send. Orbit controls spreadsheet previews. Archive and Office expansion guards remain deployment settings.
  */
+
+import { BOT_FILE_DEFAULTS, type BotFileLimits, MiB } from '../FileLimits';
+
+/** Sent with the parser job so the isolated child never needs settings access.
+ * Listing fewer tab names does not prevent reading the contents of those tabs. */
+export function sheetPreview(limits: BotFileLimits) {
+    return {
+        previewRows: limits.brickSheetRows,
+        maxColumns: limits.brickSheetColumns,
+        maxLinksPerTab: limits.brickSheetLinks,
+        maxCellChars: limits.brickSheetCellChars,
+        maxTabsListed: limits.brickSheetTabs,
+    };
+}
+
+export type SheetPreview = ReturnType<typeof sheetPreview>;
 
 function fromEnv(name: string, fallback: number, min: number, max: number): number {
     const raw = process.env[name];
@@ -10,8 +25,6 @@ function fromEnv(name: string, fallback: number, min: number, max: number): numb
     const value = Number(raw);
     return Number.isFinite(value) && value >= min && value <= max ? Math.floor(value) : fallback;
 }
-
-const MiB = 1024 * 1024;
 
 export const READ_LIMITS = {
     /** A ZIP archive (step 4): the first ceilings, to be measured before they are widened. */
@@ -32,15 +45,7 @@ export const READ_LIMITS = {
         maxTotalBytes: fromEnv('BOT_OFFICE_MAX_TOTAL_MB', 256, 1, 2048) * MiB,
     },
     /** A spreadsheet's preview. */
-    sheet: {
-        /** Rows shown from each tab; one more is read, to know that the tab goes on. */
-        previewRows: 200,
-        maxColumns: 100,
-        maxLinksPerTab: 100,
-        maxCellChars: 2000,
-        /** The most tabs listed by name. */
-        maxTabsListed: 5000,
-    },
+    sheet: sheetPreview(BOT_FILE_DEFAULTS),
     /** The most bytes a reader may write back to the bot server. */
     maxOutputBytes: 64 * MiB,
 };

@@ -4,7 +4,8 @@
     import LL from "../../../../../i18n/i18n-svelte";
     import type { ChatMessageContent } from "../../../Connection/ChatConnection";
     import { bytesMatchKind, formatFileSize } from "../../../../FileViewer/fileKinds";
-    import { MAX_PAGE_BYTES, PAGE_AUTO_BYTES, PAGE_SANDBOX, pageFrameDocument } from "../../../../FileViewer/htmlPage";
+    import { PAGE_AUTO_BYTES, PAGE_SANDBOX, pageFrameDocument } from "../../../../FileViewer/htmlPage";
+    import { MB, fileLimits } from "../../../../FileViewer/FileLimits";
     import {
         openChatFileInNewTab,
         openChatFileInViewer,
@@ -145,7 +146,8 @@
             const blob = await response.blob();
             if (mine.signal.aborted) return;
             size = blob.size;
-            if (blob.size > MAX_PAGE_BYTES) {
+            // Past the viewer's own limit for any file, a page is not drawn at all.
+            if (blob.size > fileLimits.previewMb * MB) {
                 plain = true;
                 return;
             }

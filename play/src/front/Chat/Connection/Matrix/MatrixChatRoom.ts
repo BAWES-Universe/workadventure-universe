@@ -43,6 +43,9 @@ import type {
 } from "../ChatConnection";
 import { ChatPermissionLevel, InvitationNoLongerAvailableError } from "../ChatConnection";
 import { isAChatRoomIsVisible, navChat, selectedChatMessageToReply, botsChatIds } from "../../Stores/ChatStore";
+import { fileLimits, freshenFileLimits, mediaCeiling, sendLimit } from "../../../FileViewer/FileLimits";
+import { botIdFromChatId } from "../../Bots/BotChatStatus";
+import { UploadFailure } from "../../Components/Room/UploadFailure";
 import { readBotSteps } from "../../Bots/BotSteps";
 import { readNoteTranscript, type NoteTranscriptNotice } from "../../Bots/BotTranscript";
 import { BOT_ASK_ANSWER_EVENT, botAskAnswerContent, type BotAsk, type BotAskTap } from "../../Bots/BotAsk";
@@ -121,6 +124,8 @@ type ModerationAction = "ban" | "kick" | "invite" | "redact";
  * (the chat server takes an event it was sent twice under one id as one, so a send that arrived but was reported lost is not sent again), and how many have gone.
  */
 interface ForwardProgress {
+    sizes: number[];
+    noteChars: number;
     contents: Record<string, unknown>[];
     transactionIds: string[];
     sent: number;
@@ -1441,6 +1446,31 @@ export class MatrixChatRoom
         }
     }
 
+    private async attachmentLimit() {
+        freshenFileLimits();
+        const transport = await this.mediaUploadCeiling();
+        return sendLimit(this.includesBrick(), transport);
+    }
+
+    /** The chat server's own upload ceiling, as last read. */
+    knownMediaCeiling: number | undefined;
+
+    async mediaUploadCeiling(): Promise<number | undefined> {
+        const read = await mediaCeiling(() => this.matrixRoom.client.getMediaConfig());
+        this.knownMediaCeiling = read ?? this.knownMediaCeiling;
+        return read;
+    }
+
+    includesBrick(): boolean {
+        return (
+            !!this.members &&
+            get(this.members).some(
+                (member) =>
+                    botIdFromChatId(member.id) !== undefined && ["join", "invite"].includes(get(member.membership))
+            )
+        );
+    }
+
     /**
      * Files sent with words typed beside them. The first file carries the words as its caption (Matrix v1.10: `body` is the
      * words, `filename` the name), so the other side gets ONE message: a Brick then answers the picture and the question
@@ -1459,6 +1489,11 @@ export class MatrixChatRoom
         const caption = words.trim();
         // The message being replied to is taken now, before any upload: the composer's reply target is global, and a chat opened while a big file uploads must not give this send its target
         const replyTo = get(selectedChatMessageToReply)?.id;
+        // A limit or the membership may have changed since the files appeared in the tray.
+        const limit = await this.attachmentLimit();
+        if (list.some((file) => file.size > limit.bytes))
+            throw new UploadFailure("tooBig", 413, "file-too-big", limit.bytes);
+        if (list.length > limit.count) throw new UploadFailure("refused", 400, "too-many-files");
         // Every file is uploaded FIRST (together), and only then are the messages sent, back to back and in the order the files were picked.
         // So a send of several files reaches the other side within a moment and in order, and the number written on each file is exact:
         // a Brick that answers once for the whole send knows when the last file has come (the bot server reads `universe.send_total`)
@@ -1529,16 +1564,34 @@ export class MatrixChatRoom
         const inRooms = forwardsInProgress.get(material) ?? new Map<string, ForwardProgress>();
         forwardsInProgress.set(material, inRooms);
         let progress = inRooms.get(roomId);
+        freshenFileLimits();
+        const transport = material.files.length ? await this.mediaUploadCeiling() : undefined;
+        const noteChars = progress?.noteChars ?? noteText.trim().length;
+        if (noteChars > fileLimits.forwardNoteChars) throw new Error("forward_note_limit");
+        const checkDestination = (sizes: number[]) => {
+            if (this.destroyed || this.matrixRoom.roomId !== roomId || !this.canForwardInto())
+                throw new UploadFailure("refused");
+            if (sizes.length > fileLimits.forwardFiles) throw new UploadFailure("refused", 400, "too-many-files");
+            const limit = sendLimit(this.includesBrick(), transport);
+            if (sizes.some((size) => size > limit.bytes))
+                throw new UploadFailure("tooBig", 413, "file-too-big", limit.bytes);
+        };
         if (!progress) {
+            const sizes: number[] = [];
             const contents: Record<string, unknown>[] = [];
             if (material.files.length === 0) {
                 contents.push(forwardTextContent(material, note));
             } else {
                 const field = forwardedField(note, material.words);
+                if (material.files.length > fileLimits.forwardFiles)
+                    throw new UploadFailure("refused", 400, "too-many-files");
+                // Keep only sizes and uploaded references across copies. No chat event is sent
+                // before every file passed the destination check and uploaded successfully.
                 for (const [index, copy] of material.files.entries()) {
-                    // Read and uploaded one after the other, before anything is sent
                     // eslint-disable-next-line no-await-in-loop
                     const file = await fileFromAddress(copy.url, copy.name);
+                    sizes.push(file.size);
+                    checkDestination(sizes);
                     const voice =
                         index === 0 && material.voice
                             ? { duration: material.voice.duration, waveform: material.voice.waveform ?? [] }
@@ -1556,11 +1609,19 @@ export class MatrixChatRoom
                 }
                 markAsOneSend(contents);
             }
-            progress = { contents, transactionIds: contents.map(() => forwardTransactionId()), sent: 0 };
+            progress = {
+                sizes,
+                noteChars,
+                contents,
+                transactionIds: contents.map(() => forwardTransactionId()),
+                sent: 0,
+            };
             inRooms.set(roomId, progress);
         }
         while (progress.sent < progress.contents.length) {
             try {
+                // Includes a retry, which can occur after a change to room membership or the saved limits.
+                checkDestination(progress.sizes.slice(progress.sent));
                 // The messages must go one after the other, in the order they were in
                 // eslint-disable-next-line no-await-in-loop
                 await this.sendForwardEventKeepingTogether(

@@ -44,10 +44,12 @@ jest.mock("../src/Enum/EnvironmentVariable", () => ({
 }));
 
 const uploadFile = jest.fn<(name: string) => Promise<string>>();
+const uploadTempFile = jest.fn<() => Promise<void>>().mockResolvedValue(undefined);
 const deleteFileById = jest.fn<(id: string) => Promise<void>>();
 jest.mock("../src/Service/UploaderService", () => ({
   uploaderService: {
     uploadFile: (name: string) => uploadFile(name),
+    uploadTempFile: () => uploadTempFile(),
     deleteFileById: (id: string) => deleteFileById(id),
   },
   CdnNotConfiguredError: class CdnNotConfiguredError extends Error {},
@@ -58,6 +60,7 @@ jest.mock("../src/Service/StorageProviderService", () => ({
 }));
 
 import { FileController } from "../src/Controller/FileController";
+import { ageChatFileLimits, chatFileLimits, limitsSettled, resetChatFileLimits } from "../src/Service/ChatFileLimits";
 
 function sessionToken(payload: Record<string, unknown>, secret = SECRET, options = {}) {
   return Jwt.sign(payload, secret, options);
@@ -73,8 +76,11 @@ function body(files: { name: string; contents: string }[]) {
 describe("chat file uploads, who may upload and delete", () => {
   let server: http.Server;
   let url: string;
+  const original = global.fetch;
+  const config = jest.fn<typeof fetch>();
 
   beforeAll(async () => {
+    global.fetch = config;
     const app = express();
     app.use(bodyParser.json());
     app.use(bodyParser.urlencoded({ extended: true }));
@@ -85,10 +91,20 @@ describe("chat file uploads, who may upload and delete", () => {
   });
 
   afterAll(async () => {
+    global.fetch = original;
     await new Promise((resolve) => server.close(resolve));
   });
 
-  beforeEach(() => {
+  // Orbit changed a limit and the uploader has read it (uploads never wait for that read themselves)
+  async function orbitSays(values: Record<string, number>) {
+    config.mockReset().mockImplementation(() => Promise.resolve(Response.json({ values })));
+    await resetChatFileLimits();
+    void chatFileLimits();
+    await limitsSettled();
+  }
+
+  beforeEach(async () => {
+    await orbitSays({ personFileMb: 20, brickFileMb: 10, filesPerSend: 10 });
     uploadFile.mockReset();
     uploadFile.mockResolvedValue("stored.txt");
     deleteFileById.mockReset();
@@ -140,12 +156,95 @@ describe("chat file uploads, who may upload and delete", () => {
     expect(uploadFile).not.toHaveBeenCalled();
   });
 
-  it("refuses a file over the size limit before storing anything, with the same answer as before", async () => {
+  it("checks audio authorization first, then the independent broadcast limit and signature", async () => {
+    const token = sessionToken({ identifier: "test-player", accessToken: "test-oidc" });
+    async function postAudio(size: number, auth: string, valid = true) {
+      const form = new FormData();
+      const wave = Buffer.alloc(size);
+      if (valid) {
+        wave.write("RIFF");
+        wave.write("WAVEfmt ", 8);
+      }
+      form.append("file", wave, { filename: "test.wav", contentType: "audio/wav" });
+      return axios.post(`${url}/upload-audio-message`, form.getBuffer(), {
+        headers: { ...form.getHeaders(), Authorization: auth },
+        validateStatus: () => true,
+      });
+    }
+    await orbitSays({ broadcastAudioMb: 1, personFileMb: 20 });
+    config.mockClear();
+    expect((await postAudio(16, "")).status).toBe(401);
+    expect(config).not.toHaveBeenCalled();
+    expect((await postAudio(16, token, false)).status).toBe(415);
+    const over = await postAudio(1048577, token);
+    expect(over.status).toBe(413);
+    expect(over.data.maxFileSize).toBe(1048576);
+    expect(uploadTempFile).not.toHaveBeenCalled();
+    expect((await postAudio(1048576, token)).status).toBe(200);
+    expect(uploadTempFile).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([19.9, 20, 20.1])("uses the inclusive person limit at %s MB", async (mb) => {
     const token = sessionToken({ identifier: "guest" });
-    const response = await post([{ name: "big.txt", contents: "x".repeat(500) }], { Authorization: token });
+    const response = await post([{ name: "sample.txt", contents: "x".repeat(Math.round(mb * 1048576)) }], { Authorization: token });
+    expect(response.status).toBe(mb > 20 ? 413 : 200);
+    if (mb > 20) expect(response.data).toEqual({ message: "file-too-big", maxFileSize: 20 * 1048576 });
+    expect(uploadFile).toHaveBeenCalledTimes(mb > 20 ? 0 : 1);
+  });
+
+  it("takes changed settings before storage, including a smaller count and no partial batch", async () => {
+    const token = sessionToken({ identifier: "guest" });
+    await orbitSays({ personFileMb: 1, filesPerSend: 2 });
+    const response = await post([...one, { name: "over.txt", contents: "x".repeat(1048577) }], { Authorization: token });
+    expect(response.status).toBe(413);
+    expect(response.data).toEqual({ message: "file-too-big", maxFileSize: 1048576 });
+    expect(uploadFile).not.toHaveBeenCalled();
+    await orbitSays({ personFileMb: 2, filesPerSend: 1 });
+    expect((await post([...one, ...one], { Authorization: token })).status).toBe(400);
+    expect(uploadFile).not.toHaveBeenCalled();
+  });
+
+  it("never makes an upload wait for Orbit: a slow Orbit leaves the last limits in force", async () => {
+    const token = sessionToken({ identifier: "guest" });
+    await resetChatFileLimits();
+    let release: () => void = () => undefined;
+    config.mockReset().mockImplementation(() => new Promise<Response>((resolve) => {
+      release = () => resolve(Response.json({ values: { personFileMb: 20 } }));
+    }));
+    const started = Date.now();
+    const response = await post([{ name: "sample.txt", contents: "x".repeat(1048576 * 12) }], { Authorization: token });
+    expect(response.status).toBe(200);
+    expect(Date.now() - started).toBeLessThan(2000);
+    expect(config).toHaveBeenCalledTimes(1);
+    // 20 MB is the built-in person limit while Orbit has said nothing
+    expect((await post([{ name: "big.txt", contents: "x".repeat(1048576 * 21) }], { Authorization: token })).status).toBe(413);
+    // Asked once, not once per upload
+    expect(config).toHaveBeenCalledTimes(1);
+    release();
+    await limitsSettled();
+  });
+
+  it("asks Orbit again once its answer is old, and takes the new limit for the uploads after that", async () => {
+    const token = sessionToken({ identifier: "guest" });
+    await orbitSays({ personFileMb: 20 });
+    config.mockClear();
+    ageChatFileLimits(11_000);
+    config.mockImplementation(() => Promise.resolve(Response.json({ values: { personFileMb: 1 } })));
+    // This upload still runs on the old limit; the read it starts lands in the background
+    expect((await post([{ name: "a.txt", contents: "x".repeat(1048577) }], { Authorization: token })).status).toBe(200);
+    await limitsSettled();
+    expect(config).toHaveBeenCalledTimes(1);
+    expect((await post([{ name: "b.txt", contents: "x".repeat(1048577) }], { Authorization: token })).status).toBe(413);
+    expect(config).toHaveBeenCalledTimes(1);
+  });
+
+  it("preserves the separate service limit even when a person can send more", async () => {
+    config.mockClear();
+    const response = await post([{ name: "big.txt", contents: "x".repeat(500) }], { "x-bot-service-token": BOT_TOKEN });
     expect(response.status).toBe(413);
     expect(response.data).toEqual({ message: "file-too-big", maxFileSize: "100" });
     expect(uploadFile).not.toHaveBeenCalled();
+    expect(config).not.toHaveBeenCalled();
   });
 
   it("accepts ten files and refuses an eleventh, with the same answer as before", async () => {

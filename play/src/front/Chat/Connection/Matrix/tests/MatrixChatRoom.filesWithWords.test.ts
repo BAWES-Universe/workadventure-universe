@@ -99,6 +99,32 @@ describe("MatrixChatRoom.sendFilesWithWords", () => {
         vi.spyOn(console, "error").mockImplementation(() => {});
     });
 
+    it("reads the media service ceiling before any file in a batch is uploaded", async () => {
+        const chat = build();
+        vi.spyOn(chat, "mediaUploadCeiling").mockResolvedValue(64);
+        const larger = new File([new Uint8Array(65)], "sample.bin");
+        await expect(chat.sendFilesWithWords(listOf(picture(), larger), "")).rejects.toMatchObject({
+            reason: "tooBig",
+            maxFileSize: 64,
+        });
+        expect(uploadContent).not.toHaveBeenCalled();
+        expect(sendMessage).not.toHaveBeenCalled();
+        await chat.sendFilesWithWords(listOf(picture()), "");
+        expect(uploadContent).toHaveBeenCalledOnce();
+    });
+
+    it("checks the Brick destination again when sending", async () => {
+        const chat = build();
+        vi.spyOn(chat, "includesBrick").mockReturnValue(true);
+        const file = new File(["sample"], "sample.bin");
+        Object.defineProperty(file, "size", { value: 20 * 1024 * 1024 });
+        await expect(chat.sendFilesWithWords(listOf(file), "")).rejects.toMatchObject({
+            reason: "tooBig",
+            maxFileSize: 10 * 1024 * 1024,
+        });
+        expect(uploadContent).not.toHaveBeenCalled();
+    });
+
     it("sends a picture and its words as ONE message: the words are the caption, the picture's name stays in filename", async () => {
         await build().sendFilesWithWords(listOf(picture()), "what breed is this?");
 
