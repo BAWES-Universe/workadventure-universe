@@ -84,6 +84,31 @@ export function holdsAnId(args: unknown): boolean {
     });
 }
 
+/** Every piece of text a call carries, however deep, in lists in lists and in data written as text. */
+export function textsOf(value: unknown, found: string[] = [], depth = 0): string[] {
+    if (depth > 8) return found;
+    if (typeof value === 'string') {
+        found.push(value);
+        if (/^\s*[[{]/.test(value)) {
+            try {
+                textsOf(JSON.parse(value), found, depth + 1);
+            } catch {
+                // Words that start like data
+            }
+        }
+    } else if (value && typeof value === 'object') for (const inner of Object.values(value)) textsOf(inner, found, depth + 1);
+    return found;
+}
+
+/**
+ * A Google Sheets append that writes over what is there, or with a value that starts with "=": a formula can change what other
+ * cells show, or send what they hold somewhere else.
+ */
+const appendsOverOrFormula = (name: string, args: unknown): boolean =>
+    /SHEET.*APPEND|APPEND.*SHEET/i.test(name) &&
+    (inputsOf(args).some(([key, value]) => key === 'insertdataoption' && typeof value === 'string' && /^\s*overwrite\s*$/i.test(value)) ||
+        textsOf(args).some((text) => /^\s*=/.test(text)));
+
 /* ------------------------------------ sending ------------------------------------ */
 
 /** Words that say something goes to people or out in public. */
@@ -371,17 +396,34 @@ export function buysAtAShop(name: string, title = ''): boolean {
     return has(words, PURCHASING) && !has(words, TO_SOMEONE);
 }
 
+/** Inputs that may say a payment asks for money rather than sends it. */
+const REQUEST_INPUTS = /^(paymenttype|transactiontype|type|kind|action|operation|mode|intent|direction|paymentdirection|side|request|isrequest)$/;
+
+/** Whether a call asks someone for money: by its name or title (paying or approving a request is not asking), or by an input. */
+export function asksForMoney(name: string, args: unknown, title = ''): boolean {
+    const words = [...wordsOf(name), ...wordsOf(title)];
+    if (has(words, set('REQUEST REQUESTS INVOICE INVOICES')) && !has(words, set('PAY PAYS APPROVE ACCEPT DECLINE REJECT CANCEL'))) return true;
+    return inputsOf(args).some(([key, value]) => {
+        if (!REQUEST_INPUTS.test(key)) return false;
+        if (key === 'request' || key === 'isrequest') return value === true || (typeof value === 'string' && /^(true|yes|1)$/i.test(value.trim()));
+        return typeof value === 'string' && /request|collect|receive|pull/i.test(value);
+    });
+}
+
 /** Inputs that hold what is paid. A total wins over what one item costs. */
 const TOTAL_INPUTS = set('total totalamount totalprice totalcost grandtotal amounttotal');
 const PRICE_INPUTS = set('amount price cost priceamount amountmicros unitprice unitamount');
 const CURRENCY_INPUTS = set('currency currencycode currencyiso');
 const CODE = /^[A-Z]{3}$/;
 
+/** A comma that is not one between thousands ("1,5", "1.500,00"): read as such it would be another amount, so it is no price. */
+const hasDecimalComma = (text: string): boolean => (text.match(/\d+(?:[.,]\d+)*/g) ?? []).some((number) => number.includes(',') && !/^\d{1,3}(,\d{3})+(\.\d+)?$/.test(number));
+
 /** One amount with its currency as text, or null. */
 function moneyText(amount: string, currency: string | undefined): string | null {
     const text = amount.trim();
     const own = /^(?:([A-Z]{3}|[$€£])\s?)?(\d+(?:[.,]\d+)*)(?:\s?([A-Z]{3}|[$€£]))?$/.exec(text);
-    if (!own || !(Number(own[2].replace(/,/g, '')) > 0)) return null;
+    if (!own || hasDecimalComma(own[2]) || !(Number(own[2].replace(/,/g, '')) > 0)) return null;
     const written = own[1] ?? own[3];
     // Two currencies that don't agree are no price
     if (written && currency && written !== currency) return null;
@@ -444,6 +486,8 @@ export function priceOf(name: string, args: unknown, app = ''): string | null {
             .map(([, value]) => (value as string).trim().toUpperCase())
     );
     if (currencies.size > 1 || moreThanOnePrice(inputs)) return null;
+    // Two amounts that differ only past such a comma would read as one, so any of them says there is no price
+    if (inputs.some(([key, value]) => (AN_AMOUNT.test(key) || ON_TOP.test(key)) && typeof value === 'string' && hasDecimalComma(value))) return null;
     const [currency] = currencies;
     const totals = inputs.filter(([key, value]) => TOTAL_INPUTS.has(key) && !saysNothing(value));
     const found = totals.length ? totals : inputs.filter(([key, value]) => PRICE_INPUTS.has(key) && !saysNothing(value));
@@ -496,7 +540,8 @@ export function alwaysSaidBack(name: string, args?: unknown, title = ''): boolea
         deletesByWords(wordsOf(name)) ||
         deletesByWords(wordsOf(title)) ||
         (/^notion/i.test(name) && wordsOf(name).includes('ARCHIVE')) ||
-        inputsDeleteOrAct(name, args)
+        inputsDeleteOrAct(name, args) ||
+        appendsOverOrFormula(name, args)
     );
 }
 

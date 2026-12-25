@@ -1356,6 +1356,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         answeredByTyping: "أجبت بالكتابة",
         answeredOutLoud: "أجبت بصوتك",
         sayYesOrTap: "قل نعم، أو اضغط",
+        moneyRequest: "طلب مبلغ",
         picked: "اخترت {label}",
         typed: "كتبت شيئًا آخر، فلم يُنفَّذ شيء",
         closed: "أغلقت هذه البطاقة، فلم يُنفَّذ شيء",

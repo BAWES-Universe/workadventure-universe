@@ -1095,6 +1095,7 @@ const chat: BaseTranslation = {
         answeredByTyping: "You answered by typing",
         answeredOutLoud: "You answered out loud",
         sayYesOrTap: "Say yes, or tap",
+        moneyRequest: "Money request",
         picked: "You picked {label}",
         typed: "You typed something else, so nothing was done",
         closed: "You closed this card, so nothing was done",

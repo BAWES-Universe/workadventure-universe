@@ -53,6 +53,13 @@ describe("a card of a ready-made App's action (Ask, Do, Ignore)", () => {
 });
 
 describe("readBotAsk", () => {
+    it("reads that a payment asks for money", () => {
+        const pay = { who: "Ali", amount: "5 KWD" };
+        const read = (more: object) => readBotAsk(BOT_CHAT_ID, notice({ ...FIELD, pay: { ...pay, ...more } }), 0)?.pay;
+        expect(read({ request: true })).toEqual({ ...pay, request: true });
+        expect(read({ request: "yes" })).toEqual(pay);
+    });
+
     it("reads the card a bot's notice carries and counts its time from when this device got it", () => {
         const ask = readBotAsk(BOT_CHAT_ID, notice(FIELD), 50_000);
         expect(ask).toMatchObject({
@@ -165,6 +172,13 @@ describe("which waiting card is on show", () => {
         expect(shownAskPosition(["a", "c"], "b")).toBe(0);
         expect(shownAskPosition(["a", "c", "d"], "b")).toBe(0);
         expect(shownAskPosition([], "b")).toBe(0);
+    });
+
+    it("shows the newest card a yes answers, unless they paged to another", () => {
+        expect(shownAskPosition(["a", "b", "c"], undefined, [true, true, false])).toBe(1);
+        expect(shownAskPosition(["a", "b"], undefined, [false, true])).toBe(1);
+        expect(shownAskPosition(["a", "b"], "a", [false, true])).toBe(0);
+        expect(shownAskPosition(["a", "b"], "gone", [false, false])).toBe(0);
     });
 });
 

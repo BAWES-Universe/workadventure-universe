@@ -32,7 +32,7 @@ export interface PrivateWordsStore {
 }
 
 /** The shared store: one hash, a field per card. Null while it is away. */
-interface HashStore {
+export interface HashStore {
     hGetAll(key: string): Promise<Record<string, string>>;
     hSet(key: string, field: string, value: string): Promise<unknown>;
     hDel(key: string, field: string): Promise<unknown>;

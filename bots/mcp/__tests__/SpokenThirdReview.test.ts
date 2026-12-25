@@ -1,0 +1,305 @@
+/**
+ * The cases of the third review of the spoken yes (25 Dec 2026): a card stops saying a yes answers it once none does, a payment
+ * that may be something else is said as the list, a decimal comma is no price, the App is not named as payee over a seller, more
+ * folders and repeating items are known as such, and a few calls are asked or tapped that were not.
+ */
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+vi.mock('@sentry/node', () => ({ captureException: vi.fn() }));
+vi.mock('../../client/BotClient', () => ({ BotClient: vi.fn() }));
+
+import { actionName } from '../AppBatch';
+import { argumentLines, ASK_KEY, cardWords, type AskField } from '../ApprovalCard';
+import { KnownItems, type ItemScope } from '../KnownItems';
+import { priceOf } from '../SaidBack';
+import { composeQuestion, payKey, type SaidYesCard } from '../SpokenAsk';
+import { ToolApprovals, type ProposeInput } from '../ToolApprovals';
+import { ToolGate, type GateCall, type GateDecision } from '../ToolGate';
+import type { ToolServerEntry } from '../MCPConnector';
+import type { ServerPolicy, ToolSetting } from '../ToolPolicy';
+import type { ToolHeading } from '../ToolCatalog';
+import { FakeOrbit } from './FakeOrbit';
+
+const ROOM = '!dm:matrix.test';
+const SARA = { uuid: 'uuid-sara', name: 'Sara', matrixUserId: '@sara:matrix.test', isGuest: false };
+const ENTRY: ToolServerEntry = { serverId: 's1', serverUrl: 'https://mcp.example', authType: 'none', fingerprint: 'fp-1', serverName: 'Bank', title: 'Create transfer' };
+const ASK: Extract<GateDecision, { kind: 'ask' }> = { kind: 'ask', heading: 'deletesOrSends', notReviewed: false, policyRevision: 4, fingerprint: 'fp-1' };
+const ALI = { to: 'Ali', amount: 5, currency: 'KWD' };
+const OMAR = { to: 'Omar', amount: 50, currency: 'KWD' };
+
+const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+function setup(shared: { orbit?: FakeOrbit; kept?: Map<string, SaidYesCard> } = {}) {
+    const orbit = shared.orbit ?? new FakeOrbit();
+    const kept = shared.kept ?? new Map<string, SaidYesCard>();
+    const sent: Array<Record<string, any>> = [];
+    const clock = { now: 10_000 };
+    const run = vi.fn(async () => [{ type: 'text', text: 'Sent' }]);
+    const approvals = new ToolApprovals({
+        orbit: orbit as never,
+        cards: {
+            send: async (_bot, _room, content) => {
+                sent.push(content);
+                return `$card${sent.length}`;
+            },
+            say: async () => undefined,
+        },
+        gate: { decide: async () => ASK } as never,
+        tools: { find: async () => ENTRY, run },
+        saidYesCards: {
+            keep: async (card) => void kept.set(card.id, card),
+            drop: async (id) => void kept.delete(id),
+            list: async () => [...kept.values()],
+        },
+        now: () => clock.now,
+    });
+    const propose = (args: Record<string, unknown>, overrides: Partial<ProposeInput> = {}) =>
+        approvals.propose({ botId: 'b1', roomId: ROOM, person: SARA, toolName: 'BANK_CREATE_TRANSFER', toolTitle: 'Create transfer', entry: ENTRY, args, decision: ASK, cardOnly: true, spoken: true, askAloud: { arabic: false }, ...overrides });
+    const heard = (question: string) => {
+        approvals.questionHeard('b1', ROOM, SARA, question);
+        clock.now += 1_000;
+    };
+    /** Each card as it is drawn now, by the notice it is in. */
+    const drawn = () => {
+        const cards = new Map<string, AskField>();
+        sent.forEach((content, at) => {
+            const edited = content['m.relates_to']?.event_id as string | undefined;
+            cards.set(edited ?? `$card${at + 1}`, (edited ? content['m.new_content'] : content)[ASK_KEY] as AskField);
+        });
+        return [...cards.values()];
+    };
+    return { approvals, orbit, kept, sent, run, clock, propose, heard, drawn };
+}
+
+const question = (proposed: unknown) => (proposed as { line: string }).line;
+
+beforeEach(() => {
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+});
+
+describe('a card says a yes answers it only while one does', () => {
+    it('stops saying so when another card’s question replaces its own', async () => {
+        const s = setup();
+        s.heard(question(await s.propose(ALI)));
+        expect(s.drawn()[0]).toMatchObject({ sayYes: true, pay: { who: 'Ali', amount: '5 KWD' } });
+        await s.propose(OMAR);
+        const [ali, omar] = s.drawn();
+        expect(ali.sayYes).toBeUndefined();
+        expect(ali.pay).toBeUndefined();
+        expect(omar).toMatchObject({ sayYes: true, pay: { who: 'Omar', amount: '50 KWD' } });
+    });
+
+    it('stops saying so when a newer card is shown that can only be tapped', async () => {
+        const s = setup();
+        s.heard(question(await s.propose(ALI)));
+        await s.propose({ ...OMAR, note: 'https://example.com' });
+        expect(s.drawn()[0].sayYes).toBeUndefined();
+        expect(s.drawn()[0].pay).toBeUndefined();
+    });
+
+    it('stops saying so when a question about the computer replaces it', async () => {
+        const s = setup();
+        s.heard(question(await s.propose(ALI)));
+        s.approvals.askComputer('b1', ROOM, SARA, { question: 'Stop the job?', then: { kind: 'control' } });
+        await tick();
+        expect(s.drawn()[0].sayYes).toBeUndefined();
+        expect(s.drawn()[0].pay).toBeUndefined();
+    });
+
+    it('stops saying so after more time, when a yes to the earlier question counts no more', async () => {
+        const s = setup();
+        s.heard(question(await s.propose(ALI)));
+        await s.approvals.handleTap('b1', ROOM, SARA, { ask: 'act_1', revision: 1, tap: { action: 'moreTime' } });
+        expect(s.drawn()[0].sayYes).toBeUndefined();
+    });
+
+    it('stops saying so after a restart, which forgot the question', async () => {
+        const before = setup();
+        await before.propose(ALI);
+        expect([...before.kept.values()]).toEqual([expect.objectContaining({ id: 'act_1', roomId: ROOM, eventId: '$card1' })]);
+        const after = setup({ orbit: before.orbit, kept: before.kept });
+        await after.approvals.takeBackSaidYes();
+        expect(after.sent).toHaveLength(1);
+        expect(after.sent[0]['m.relates_to']).toMatchObject({ event_id: '$card1' });
+        const card = after.sent[0]['m.new_content'][ASK_KEY] as AskField;
+        expect(card.id).toBe('act_1');
+        expect(card.sayYes).toBeUndefined();
+        expect(card.pay).toBeUndefined();
+        expect(card.answer).toBeUndefined();
+        expect(after.kept.size).toBe(0);
+    });
+
+    it('keeps nothing to take back once the card has ended', async () => {
+        const s = setup();
+        s.heard(question(await s.propose(ALI)));
+        await s.approvals.spokenAnswer('b1', ROOM, SARA, 'yes', { startedAt: s.clock.now });
+        await tick();
+        expect(s.run).toHaveBeenCalledTimes(1);
+        expect(s.kept.size).toBe(0);
+    });
+});
+
+const facts = (toolName: string, title: string, args: Record<string, unknown>, actsAs = 'Bank') => ({ toolName, title, actsAs, lines: argumentLines(args), args, notReviewed: false });
+
+describe('a payment that may be something else is said as the list', () => {
+    const PAY = { recipient: 'Noor Flowers', amount: 45, currency: 'KWD' };
+
+    it.each([
+        { payment_type: 'request' },
+        { transaction_type: 'refund' },
+        { kind: 'sell' },
+        { is_request: true },
+        { request: true },
+        { side: 'sell' },
+        { payment_direction: 'in' },
+        { flavour: 'gift' },
+    ])('never "I\'ll send" or "I\'ll buy" with %o', (extra) => {
+        for (const [name, title] of [['SEND_PAYMENT', 'Send payment'], ['PLACE_ORDER', 'Place order']]) {
+            const said = composeQuestion(facts(name, title, { ...PAY, ...(name === 'PLACE_ORDER' ? { merchant: 'Noor Flowers', recipient: '' } : {}), ...extra }), false)!;
+            expect(said).toMatch(/^I'll do this: /);
+        }
+    });
+
+    it('is still one sentence beside what only describes it', () => {
+        const args = { ...PAY, note: 'Roses', message: 'Thanks', description: 'Eid', reference: 'March', memo: 'gift', from_account: 'Savings', date: 'today', item: 'Roses' };
+        const few = (keys: string[]) => Object.fromEntries(Object.entries(args).filter(([key]) => ['recipient', 'amount', 'currency', ...keys].includes(key)));
+        for (const keys of [['note', 'message'], ['description', 'reference'], ['memo', 'from_account'], ['date', 'item']]) {
+            expect(composeQuestion(facts('SEND_PAYMENT', 'Send payment', few(keys)), false)).toMatch(/^I'll send 45 KWD to Noor Flowers with Bank\. /);
+        }
+    });
+});
+
+describe('a decimal comma is no price', () => {
+    it.each([
+        [{ amount: '1,5', total: '1,9' }],
+        [{ amount: '1,5' }],
+        [{ amount: 1, total: '1,9' }],
+        [{ total: '1.500,00' }],
+        [{ amount: 1, delivery_fee: '0,5' }],
+    ])('%o', (args) => {
+        expect(priceOf('SEND_PAYMENT', { ...args, currency: 'KWD' })).toBeNull();
+    });
+
+    it('still reads a comma between thousands', () => {
+        expect(priceOf('SEND_PAYMENT', { amount: '1,500', currency: 'KWD' })).toBe('1,500 KWD');
+        expect(priceOf('SEND_PAYMENT', { amount: '12,345,678.50 KWD' })).toBe('12,345,678.50 KWD');
+    });
+});
+
+describe('the App is named as who is paid only when no line names a seller', () => {
+    const order = (args: Record<string, unknown>) => payKey(facts('PLACE_ORDER', 'Place order', { total: 45, currency: 'KWD', ...args }, 'Shop'));
+
+    it.each([{ merchant: 'Ali', vendor: 'Omar' }, { merchant: 'acct_1NvXyZ' }, { seller_email: 'x1' }, { store: 'Ali, Omar' }])('%o', (args) => {
+        expect(order(args)).toEqual({ amount: '45 KWD' });
+    });
+
+    it('falls back with none', () => {
+        expect(order({})).toEqual({ who: 'Shop', amount: '45 KWD' });
+    });
+});
+
+describe('a request for money is marked for the slim bar', () => {
+    it.each([
+        ['PAYPAL_REQUEST_MONEY', 'Request money', {}],
+        ['XERO_SEND_INVOICE', 'Send invoice', {}],
+        ['SEND_MONEY', 'Send money', { payment_type: 'request' }],
+        ['SEND_MONEY', 'Send money', { transaction_type: 'MONEY_REQUEST' }],
+        ['SEND_MONEY', 'Send money', { is_request: true }],
+        ['SEND_MONEY', 'Send money', { payment_direction: 'collect' }],
+    ])('%s %s %o', (name, title, extra) => {
+        expect(payKey(facts(name, title, { to: 'Ali', total: 5, currency: 'KWD', ...extra }))).toEqual({ who: 'Ali', amount: '5 KWD', request: true });
+    });
+
+    it.each([
+        ['SEND_MONEY', 'Send money', {}],
+        ['SEND_MONEY', 'Send money', { is_request: false, payment_type: 'send' }],
+        ['PAY_INVOICE', 'Pay invoice', {}],
+        ['APPROVE_PAYMENT_REQUEST', 'Approve payment request', {}],
+    ])('%s %s %o is not one', (name, title, extra) => {
+        expect(payKey(facts(name, title, { to: 'Ali', total: 5, currency: 'KWD', ...extra }))).not.toHaveProperty('request');
+    });
+});
+
+describe('more folders and repeating items are known as such', () => {
+    const SCOPE: ItemScope = { botId: 'b1', roomId: '!dm', person: 'sara@x.co', serverId: 'app', connectionId: 'c1' };
+    const ask = (look: string, data: unknown, act: string, args: Record<string, unknown>, arabic = false) => {
+        const items = new KnownItems(() => Date.UTC(2026, 11, 25));
+        items.note(SCOPE, look, {}, [{ type: 'text', text: JSON.stringify({ successful: true, data }) }]);
+        const words = cardWords(act, actionName(act, 'App'), args, undefined, 'App');
+        return composeQuestion({ toolName: act, title: words.title, lines: words.lines, actsAs: 'App', notReviewed: false, args, known: (kind, id) => items.find(SCOPE, kind, id) }, arabic);
+    };
+
+    it.each([
+        ['BOX_SEARCH_FOR_CONTENT', { entries: [{ type: 'folder', id: '7001', name: 'Taxes' }] }],
+        ['DROPBOX_SEARCH_FILE_OR_FOLDER', { matches: [{ '.tag': 'folder', id: '7001', name: 'Taxes' }] }],
+        ['DROPBOX_LIST_FOLDER', { entries: [{ '.tag': 'folder', id: '7001', name: 'Taxes' }] }],
+        ['ONE_DRIVE_SEARCH_ITEMS', { value: [{ id: '7001', name: 'Taxes', folder: { childCount: 3 } }] }],
+        ['GOOGLEDRIVE_FIND_FOLDER', { files: [{ kind: 'drive#file', id: '7001', name: 'Taxes' }] }],
+        ['BOX_GET_FOLDER', { id: '7001', name: 'Taxes' }],
+    ])('%s: everything in it, by folder_id and by file_id', (look, data) => {
+        for (const args of [{ folder_id: '7001' }, { file_id: '7001' }]) {
+            expect(ask(look, data, 'DRIVE_DELETE_ITEM', args)).toContain('Folder: "Taxes", and everything in it.');
+        }
+    });
+
+    it('says a file in a folder listing as a file', () => {
+        const said = ask('DROPBOX_LIST_FOLDER', { entries: [{ '.tag': 'file', id: '7002', name: 'Taxes.pdf' }] }, 'DRIVE_DELETE_ITEM', { file_id: '7002' });
+        expect(said ?? '').not.toContain('everything in it');
+        const inside = ask('GOOGLEDRIVE_FIND_FILE_IN_FOLDER', { files: [{ id: '7002', name: 'Taxes' }] }, 'GOOGLEDRIVE_DELETE_FILE', { file_id: '7002' });
+        expect(inside).toContain('File: "Taxes".');
+        const held = ask('BOX_GET_FOLDER', { id: '7001', name: 'Old', files: [{ id: '7002', name: 'Taxes' }] }, 'DRIVE_DELETE_ITEM', { file_id: '7002' });
+        expect(held).toContain('File: "Taxes".');
+    });
+
+    it('says a repeating event by its rrule, and a repeating task by its due date', () => {
+        expect(ask('CAL_LIST_EVENTS', { events: [{ id: 'ev1abc234', summary: 'Standup', rrule: 'FREQ=WEEKLY' }] }, 'CAL_DELETE_EVENT', { event_id: 'ev1abc234' })).toContain('"Standup", the whole repeating event');
+        const task = { id: '8001', content: 'Water plants', due: { date: '2026-12-29', is_recurring: true } };
+        expect(ask('TODOIST_GET_ALL_TASKS', { tasks: [task] }, 'TODOIST_DELETE_TASK', { task_id: '8001' })).toContain('"Water plants", the whole repeating task');
+        expect(ask('TODOIST_GET_ALL_TASKS', { tasks: [task] }, 'TODOIST_DELETE_TASK', { task_id: '8001' }, true)).toContain('المهمة المتكررة كلها');
+        const once = { ...task, due: { date: '2026-12-29', is_recurring: false } };
+        expect(ask('TODOIST_GET_ALL_TASKS', { tasks: [once] }, 'TODOIST_DELETE_TASK', { task_id: '8001' })).not.toContain('repeating');
+    });
+});
+
+describe('a Sheets append that writes over cells or holds a formula is asked', () => {
+    const NAME = 'GOOGLESHEETS_SPREADSHEETS_VALUES_APPEND';
+    const OPEN: Record<ToolHeading, ToolSetting> = { looksUp: 'rightAway', makesNew: 'rightAway', changesThings: 'rightAway', deletesOrSends: 'rightAway' };
+    const served: ServerPolicy = {
+        serverId: 's1',
+        kind: 'appActions',
+        state: 'confirmed',
+        policyRevision: 7,
+        settings: OPEN,
+        tools: new Map([[NAME, { name: NAME, fingerprint: 'fp', heading: 'makesNew', suggestedHeading: null, confirmed: true, setting: 'rightAway' }]]),
+    };
+    const gate = new ToolGate({ read: async () => served } as never, { check: async () => ({ kind: 'allowed' }) } as never, { canManageBotTools: async () => true });
+    const decide = (args: Record<string, unknown>) => gate.decide({ botId: 'b1', toolName: NAME, serverId: 's1', fingerprint: 'fp', person: { signedIn: true, identifier: 'sara' }, voice: false, args, spoken: true } as GateCall);
+    const base = { spreadsheetId: 's1', range: 'Sheet1' };
+
+    it.each([
+        { values: [['milk']], insertDataOption: 'OVERWRITE' },
+        { values: [['milk']], insert_data_option: 'overwrite' },
+        { values: [['milk', '=IMPORTDATA("x")']] },
+        { values: '[["=A1"]]' },
+        { values: [[' =A1']], valueInputOption: 'USER_ENTERED' },
+    ])('%o', async (extra) => {
+        expect(await decide({ ...base, ...extra })).not.toHaveProperty('fromSpeech');
+    });
+
+    it('adds plain rows as before', async () => {
+        expect(await decide({ ...base, values: [['milk', 2, '1+1=2']], insertDataOption: 'INSERT_ROWS' })).toMatchObject({ kind: 'run', fromSpeech: true });
+    });
+});
+
+describe('a LinkedIn company is tapped', () => {
+    const COMPANY = 'urn:li:organization:123';
+    it.each([
+        ['LINKEDIN_CREATE_LINKED_IN_POST', { author: 'urn:li:person:Ab12', commentary: 'Hello', owner: COMPANY }],
+        ['LINKEDIN_CREATE_LINKED_IN_POST', { author: 'urn:li:person:Ab12', commentary: 'Hello', content: { entity: 'urn:li:company:9' } }],
+        ['LINKEDIN_CREATE_LINKED_IN_POST', { commentary: 'Hello', container: COMPANY }],
+        ['LINKEDIN_DELETE_LINKED_IN_POST', { organization: COMPANY, post: 'the last one' }],
+        ['BUFFER_PUBLISH_POST', { to: 'Our page', text: 'Hello', target: `{"urn":"${COMPANY}"}` }],
+    ])('%s %o', (name, args) => {
+        expect(composeQuestion(facts(name, actionName(name, 'LinkedIn'), args, 'LinkedIn'), false)).toBeNull();
+    });
+});

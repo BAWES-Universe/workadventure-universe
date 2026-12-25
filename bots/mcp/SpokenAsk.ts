@@ -14,7 +14,8 @@ import { plainWords } from '../ai/ComputerTryAgain';
 import { hideSecrets } from '../server/hideSecretsInChat';
 import { spokenVersion } from '../voice/SpokenText';
 import { argumentLines, type AskLine } from './ApprovalCard';
-import { buysAtAShop, priceOf, saysThePrice, spendKind, wordsOf } from './SaidBack';
+import type { HashStore } from './PrivateWords';
+import { asksForMoney, buysAtAShop, priceOf, saysThePrice, spendKind, textsOf, wordsOf } from './SaidBack';
 import { isIdInput, kindLabel, kindOfInput, saidItem, type KnownItem } from './KnownItems';
 
 /* -------------------------------------- the question -------------------------------------- */
@@ -203,8 +204,14 @@ const POST_WORDS = ['text', 'commentary'];
 /** Labels of the line that says who is paid: money sent to someone, and a purchase (where "to" may be where it is delivered). */
 const PAYEE_LABEL = /^(to|to (name|e-?mail|phone)|(recipient|payee|beneficiary|receiver|merchant|vendor|seller)( (name|e-?mail|phone))?)$/i;
 const SELLER_LABEL = /^(payee|merchant|vendor|seller|store|shop)( name)?$/i;
-/** Inputs that may turn a payment into something else (a request for money): with one, the question stays the list. */
-const KIND_LABEL = /^(type|action|operation|mode|direction|intent)$/i;
+/**
+ * What may stand beside who and how much in a payment said as one sentence: words that only describe it. Any other input may
+ * turn it into something else (a request, a refund, a sale), so with one the question stays the list.
+ */
+const BESIDE_A_PAYMENT = new Set('note notes message description reference memo fromaccount date item items'.split(' '));
+const onlyDescribes = (name: string) => BESIDE_A_PAYMENT.has(name.toLowerCase().replace(/[^a-z0-9]/g, ''));
+/** A company or brand page on LinkedIn, anywhere in a call: what is done as it, or to it, is for a tap. */
+const COMPANY_URN = /urn:li:(organi[sz]ation(Brand)?|company):/i;
 /** The words an action's name may hold and still be said as "send" or "buy". Any other (request, schedule, refund, book…) would be lost. */
 const SEND_WORDS = new Set('SEND SENDS PAY PAYS PAYMENT PAYMENTS PAYOUT PAYOUTS TRANSFER TRANSFERS'.split(' '));
 const BUY_WORDS = new Set('ORDER ORDERS PURCHASE PURCHASES BUY BUYS CHECKOUT'.split(' '));
@@ -227,16 +234,21 @@ function payeeOf<T extends { label: string; text: string }>(others: readonly T[]
     return line && !second && namesSomeone(line) && !/[,;،؛]/.test(line.text) ? line : undefined;
 }
 
-/** Who a payment goes to and how much, from the held call: the slim bar's one line on a phone. None without one price. */
-export function payKey(facts: Pick<QuestionFacts, 'toolName' | 'title' | 'actsAs' | 'lines' | 'args'>): { who?: string; amount: string } | undefined {
+/**
+ * Who a payment goes to and how much, from the held call: the slim bar's one line on a phone. None without one price.
+ * `request`: it asks them for the money, which the bar says even where the title is cut.
+ */
+export function payKey(facts: Pick<QuestionFacts, 'toolName' | 'title' | 'actsAs' | 'lines' | 'args'>): { who?: string; amount: string; request?: true } | undefined {
     const app = (facts.actsAs ?? '').replace(/\s+/g, ' ').trim();
     const amount = spendKind(facts.toolName, facts.title) === 'money' ? priceOf(facts.toolName, facts.args, app) : null;
     if (!amount) return undefined;
     const atAShop = buysAtAShop(facts.toolName, facts.title);
     const lines = facts.lines.map((line) => ({ label: line.label ?? '', text: line.text.replace(/\s+/g, ' ').trim() }));
     const payee = payeeOf(othersLines(lines, facts.toolName, argsOf(facts)), atAShop ? SELLER_LABEL : PAYEE_LABEL);
-    const who = payee?.text.replace(/[.!؟?]+$/, '') ?? (atAShop && app ? app : undefined);
-    return { ...(who ? { who } : {}), amount };
+    // The App stands in for the seller only where no line names one, sayable or not
+    const seller = lines.some((line) => /\b(merchant|payee|vendor|seller|store|shop)\b/i.test(line.label));
+    const who = payee?.text.replace(/[.!؟?]+$/, '') ?? (atAShop && app && !seller ? app : undefined);
+    return { ...(who ? { who } : {}), amount, ...(asksForMoney(facts.toolName, facts.args, facts.title) ? { request: true as const } : {}) };
 }
 
 /**
@@ -247,6 +259,7 @@ export function payKey(facts: Pick<QuestionFacts, 'toolName' | 'title' | 'actsAs
  */
 export function composeQuestion(facts: QuestionFacts, arabic: boolean): string | null {
     if (facts.notReviewed || facts.lines.length > MAX_LINES) return null;
+    if (textsOf(facts.args).some((text) => COMPANY_URN.test(text))) return null;
     const ids = nameIds(facts, arabic);
     if (!ids) return null;
     const oneLine = (value: string) => value.replace(/\s+/g, ' ').trim();
@@ -291,11 +304,21 @@ export function composeQuestion(facts: QuestionFacts, arabic: boolean): string |
         !facts.said &&
         saysOnly(facts.toolName, app, atAShop) &&
         saysOnly(facts.title, app, atAShop) &&
-        !lines.some((line) => KIND_LABEL.test(line.label))
+        !asksForMoney(facts.toolName, facts.args, facts.title)
             ? payeeOf(others, atAShop ? SELLER_LABEL : PAYEE_LABEL)
             : undefined;
+    // Every input beside who and how much must only describe it
+    const isPayee = (line: { label: string; text: string }) => line.label === payee?.label && line.text === payee.text;
+    const plain =
+        !!payee &&
+        !!price &&
+        Object.entries(argsOf(facts)).every(
+            ([key, value]) =>
+                onlyDescribes(key) || saysThePrice(key, value, price) || value === '' || value === null || argumentLines({ [key]: value }).every((line) => isPayee({ label: oneLine(line.label ?? ''), text: oneLine(line.text) }))
+        ) &&
+        rest.every((line) => line === whole || isPayee(line) || onlyDescribes(line.label));
     let sentence: string | undefined;
-    if (payee && price) {
+    if (plain && payee && price) {
         rest = rest.filter((line) => line !== payee && !holdsPrice(line));
         const who = payee.text.replace(/[.!؟?]+$/, '');
         const through = app && app.toLowerCase() !== who.toLowerCase() ? app : '';
@@ -646,4 +669,37 @@ export class SpokenAsks {
         ask.heardAt = undefined;
         return { kind: 'again', question: ask.question };
     }
+}
+
+/* ------------------------------------- cards that say so ------------------------------------- */
+
+/** A card in a direct chat that says a yes answers it: what it takes to draw it again without that, after a restart. None of its words. */
+export interface SaidYesCard {
+    id: string;
+    botId: string;
+    roomId: string;
+    eventId: string;
+    person: { uuid: string; name?: string | null; matrixUserId?: string; isGuest?: boolean };
+}
+
+export interface SaidYesStore {
+    keep(card: SaidYesCard): Promise<void>;
+    drop(id: string): Promise<void>;
+    list(): Promise<SaidYesCard[]>;
+}
+
+const SAID_YES_KEY = 'bots:said-yes-cards';
+
+/** `expected`: a shared store is set up, so one that is away is asked again later; without one nothing is written down. */
+export function saidYesStore(client: () => HashStore | null, expected: () => boolean): SaidYesStore {
+    const up = (): HashStore | null => {
+        const store = client();
+        if (!store && expected()) throw new Error('shared store not connected');
+        return store;
+    };
+    return {
+        keep: async (card) => void (await up()?.hSet(SAID_YES_KEY, card.id, JSON.stringify(card))),
+        drop: async (id) => void (await up()?.hDel(SAID_YES_KEY, id)),
+        list: async () => Object.values((await up()?.hGetAll(SAID_YES_KEY)) ?? {}).map((value) => JSON.parse(value) as SaidYesCard),
+    };
 }

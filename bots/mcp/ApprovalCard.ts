@@ -51,8 +51,8 @@ export interface AskField {
     unfolded?: boolean;
     /** Its question is being asked out loud: a spoken yes answers it as a tap would, and the card says so. */
     sayYes?: boolean;
-    /** Beside `sayYes`, for a payment: who is paid and how much, for the one line of a phone's slim bar. */
-    pay?: { who?: string; amount: string };
+    /** Beside `sayYes`, for a payment: who is paid and how much, for the one line of a phone's slim bar. `request`: it asks them for it. */
+    pay?: { who?: string; amount: string; request?: true };
     checkAt?: { label: string; url: string };
     /** Its lines are for this card alone: they are copied nowhere else (a memory being forgotten). */
     private?: boolean;

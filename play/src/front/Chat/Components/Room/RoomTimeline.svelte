@@ -637,11 +637,12 @@
         if (at === undefined) return;
         askTimer = setTimeout(tickAskClock, Math.min(at - Date.now() + 50, 2 ** 31 - 1));
     }
-    // Which waiting card is on show: the oldest, unless the person paged to another
+    // Which waiting card is on show: the newest a spoken yes answers, else the oldest, unless the person paged to another
     let pagedToAskId: string | undefined;
     $: shownAskIndex = shownAskPosition(
         waitingAsks.map((entry) => entry.message.id),
-        pagedToAskId
+        pagedToAskId,
+        waitingAsks.map((entry) => entry.ask.sayYes === true)
     );
     $: shownAsk = waitingAsks[shownAskIndex];
     $: queuedSoonIndex = waitingAsks.findIndex((entry, i) => i !== shownAskIndex && closesSoon(entry.ask, askNow));

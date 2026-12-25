@@ -246,6 +246,18 @@ describe("the card a bot shows before it changes something", () => {
         expect(byId("botAskSayYes")?.textContent).toBe("Say yes, or tap");
     });
 
+    it("says on the slim bar that money is asked for, where nothing can cut it", async () => {
+        const pay = { who: "Ali", amount: "5 KWD", request: true as const };
+        await show(ask({ sayYes: true, pay, title: "Send money from the joint account to a very long list" }), {
+            docked: true,
+            compact: true,
+        });
+        const [mark] = byId("botAskPay")?.children ?? [];
+        expect(mark.textContent).toBe("Money request");
+        expect(mark.classList.contains("truncate")).toBe(false);
+        expect(mark.classList.contains("flex-none")).toBe(true);
+    });
+
     it("mirrors the previous and next arrows right to left", async () => {
         await show(ask(), { docked: true, position: { at: 1, total: 2 } });
         for (const id of ["botAskPrevious", "botAskNext"]) {

@@ -147,6 +147,9 @@
             {#if shown.sayYes && shown.pay}
                 <!-- Who and how much: a long name is cut, the amount never is -->
                 <span class="ask-key" data-testid="botAskPay">
+                    {#if shown.pay.request}<span class="flex-none">{$LL.chat.botAsk.moneyRequest()}</span><span
+                            class="flex-none">·</span
+                        >{/if}
                     {#if shown.pay.who}<bdi class="truncate">{shown.pay.who}</bdi><span class="flex-none">·</span>{/if}
                     <bdi class="ask-amount">{shown.pay.amount}</bdi>
                 </span>

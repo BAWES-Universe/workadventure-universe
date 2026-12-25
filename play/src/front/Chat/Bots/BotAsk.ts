@@ -84,8 +84,11 @@ export interface BotAsk {
     unfolded?: boolean;
     /** Its question is being asked out loud: a spoken yes answers it as a tap would, and the card says so. */
     sayYes?: boolean;
-    /** Beside `sayYes`, for a payment: who is paid and how much, for the slim bar's one line. */
-    pay?: { who?: string; amount: string };
+    /**
+     * Beside `sayYes`, for a payment: who is paid and how much, for the slim bar's one line. `request`: the money is asked of
+     * them, not sent.
+     */
+    pay?: { who?: string; amount: string; request?: true };
     /** Where to look when the outcome could not be confirmed. */
     checkAt?: { label: string; url: string };
     /** Only the person who asked sees this card: it came to them alone in nearby chat (#1658), not in a direct message. */
@@ -137,7 +140,7 @@ function parsePay(value: unknown): BotAsk["pay"] {
     const amount = clip(o.amount, AMOUNT_MAX);
     if (!amount) return undefined;
     const who = clip(o.who, ACTS_AS_MAX);
-    return who ? { who, amount } : { amount };
+    return { ...(who ? { who } : {}), amount, ...(o.request === true ? { request: true as const } : {}) };
 }
 
 function parseOptions(value: unknown): BotAskOption[] {
@@ -320,12 +323,18 @@ export function nextAskChange(asks: readonly BotAsk[], now: number): number | un
 }
 
 /**
- * Which waiting card is on show: the one the person paged to while it still waits, otherwise the oldest. Kept by the
- * card, not its place in the line, so a card that ends never leaves the next one that arrives in the wrong place.
+ * Which waiting card is on show: the one the person paged to while it still waits, otherwise the newest one that says a yes
+ * answers it (`saysYes`, in the same order), since that is what was just asked, otherwise the oldest. Kept by the card, not
+ * its place in the line, so a card that ends never leaves the next one that arrives in the wrong place.
  */
-export function shownAskPosition(waitingIds: readonly string[], pagedToId: string | undefined): number {
-    const at = pagedToId === undefined ? -1 : waitingIds.indexOf(pagedToId);
-    return at >= 0 ? at : 0;
+export function shownAskPosition(
+    waitingIds: readonly string[],
+    pagedToId: string | undefined,
+    saysYes: readonly boolean[] = []
+): number {
+    const paged = pagedToId === undefined ? -1 : waitingIds.indexOf(pagedToId);
+    if (paged >= 0) return paged;
+    return Math.max(saysYes.lastIndexOf(true), 0);
 }
 
 /** A phone's chat sheet that does not cover the screen: one slim bar instead of the whole card. */

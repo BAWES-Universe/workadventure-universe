@@ -42,8 +42,10 @@ export interface KnownItem {
     zone?: string;
     /** Who it is from, or to. `received`: mail shown to have reached the person, so a reply goes to this address. */
     who?: { from: boolean; name: string; address?: string; received?: boolean };
-    /** The whole of a repeating event, not one time of it. */
+    /** The whole of a repeating event or item, not one time of it. */
     repeats?: boolean;
+    /** What repeats, when it is not an event. */
+    series?: 'task' | 'item';
     /** A folder, with everything in it. */
     folder?: boolean;
 }
@@ -244,12 +246,27 @@ function whenOf(item: Record<string, unknown>): { when: string; zone?: string } 
     return undefined;
 }
 
+/** A tool that looks folders up, so what it answers with are folders. One that lists what is in a folder is not. */
+const FINDS_FOLDERS = /(^| )((find|search|get) folders?|list folders)( by (id|name|path))?$/;
+
+/** Whether an item says it is a folder: Drive's type, Box's `type`, Dropbox's `.tag`, OneDrive's `folder` object. */
+function isFolder(item: Record<string, unknown>): boolean {
+    if ((item.mimeType ?? item.mime_type) === 'application/vnd.google-apps.folder') return true;
+    if ([item.type, item['.tag']].some((said) => typeof said === 'string' && said.toLowerCase() === 'folder')) return true;
+    // Not the folder something is in, which has an id or a name of its own
+    const facet = item.folder;
+    return isObject(facet) && facet.id === undefined && facet.name === undefined;
+}
+
 /** What an item is beyond its name, that changes what deleting or changing it does. */
 function wholeOf(item: Record<string, unknown>, kind: string): Pick<KnownItem, 'repeats' | 'folder'> {
     const rule = item.recurrence;
-    // A repeating event itself (Google's rules, Outlook's series master), not one time of it
-    const repeats = kind === 'event' && (item.type === 'seriesMaster' || (Array.isArray(rule) ? rule.length > 0 : !!rule));
-    const folder = (item.mimeType ?? item.mime_type) === 'application/vnd.google-apps.folder';
+    // A repeating event itself (Google's rules, Outlook's series master), not one time of it; a task whose due date repeats
+    const repeats =
+        (kind === 'event' && (item.type === 'seriesMaster' || (Array.isArray(rule) ? rule.length > 0 : !!rule))) ||
+        (Array.isArray(item.rrule) ? item.rrule.length > 0 : !!item.rrule) ||
+        (isObject(item.due) && item.due.is_recurring === true);
+    const folder = isFolder(item);
     return { ...(repeats ? { repeats } : {}), ...(folder ? { folder } : {}) };
 }
 
@@ -303,6 +320,9 @@ function whoOf(item: Record<string, unknown>, person: string): KnownItem['who'] 
     return undefined;
 }
 
+/** An id of one of these may be given as the other ("file_id" of a folder, "folder_id" of what was listed among files). */
+const FILES: ReadonlySet<string> = new Set(['file', 'folder']);
+
 /** Keys of an answer that only wrap what is in it. */
 const WRAPPERS = /^(data|response|responsedata|result|results|items|records|list|entries|values|value|content|nodes|edges|node|body|output|payload|resources|matches|hits|response_data)$/;
 
@@ -329,9 +349,11 @@ interface Seen {
 /** The items an answer holds: each object with an id of its own and a name. */
 function itemsIn(data: unknown, toolName: string, person: string, found: Seen[]): void {
     let nodes = 0;
-    const walk = (value: unknown, kind: string | null, depth: number): void => {
+    const findsFolders = FINDS_FOLDERS.test(wordsOf(toolName).join(' '));
+    // `inside`: under an item already, so it is what that one holds and not what was looked up
+    const walk = (value: unknown, kind: string | null, depth: number, inside = false): void => {
         if (depth > MAX_DEPTH || ++nodes > MAX_NODES) return;
-        if (Array.isArray(value)) return value.forEach((one) => walk(one, kind, depth + 1));
+        if (Array.isArray(value)) return value.forEach((one) => walk(one, kind, depth + 1, inside));
         if (!isObject(value)) return;
         // One action's part of a batch answer: named by that action, and nothing from one that failed
         if (typeof value.tool_slug === 'string') {
@@ -342,21 +364,26 @@ function itemsIn(data: unknown, toolName: string, person: string, found: Seen[])
         }
         // Some Apps say what a thing is ("calendar#event")
         const said = typeof value.kind === 'string' ? value.kind.split('#').pop()! : typeof value.object === 'string' ? value.object : '';
-        const own = kindOfWord(said) ?? kind;
+        // A folder under a key that names no kind of ours is still one
+        const own = kindOfWord(said) ?? (kind === 'other' || !kind ? (isFolder(value) ? 'folder' : kind) : kind);
+        let item = false;
         if (own && own !== 'other') {
             const id = idText(value.id ?? value.uid ?? value.gid ?? value[`${own}_id`] ?? value[`${own}Id`] ?? (own === 'message' ? value.ts : undefined));
             const deleted = value.deleted === true || value.trashed === true || /^(deleted|trashed)$/i.test(String(value.status ?? ''));
             const name = nameOf(value, own);
             const when = whenOf(value);
             const who = whoOf(value, person);
+            item = !!id && !!name;
+            // What a look-up of folders found is a folder, unless it says it is a file
+            const lookedUp = findsFolders && !inside && FILES.has(own) && !value.mimeType && !value.mime_type && value.type !== 'file' && value['.tag'] !== 'file';
             if (id && deleted) found.push({ id, kind: own, gone: true });
-            else if (id && name) found.push({ id, kind: own, name, ...when, ...(who ? { who } : {}), ...wholeOf(value, own) });
+            else if (id && name) found.push({ id, kind: own, name, ...when, ...(who ? { who } : {}), ...wholeOf(value, own), ...(lookedUp ? { folder: true } : {}) });
             // A message's thread goes by its subject
             const thread = idText(value.threadId ?? value.thread_id);
             const subject = own === 'message' ? cleanName(value.subject)?.replace(/^((re|fwd?|fw)\s*:\s*)+/i, '') : undefined;
             if (thread && subject && !deleted) found.push({ id: thread, kind: 'thread', name: subject, ...(who ? { who } : {}) });
         }
-        for (const [key, child] of Object.entries(value)) if (child && typeof child === 'object') walk(child, kindUnder(key, own), depth + 1);
+        for (const [key, child] of Object.entries(value)) if (child && typeof child === 'object') walk(child, kindUnder(key, own), depth + 1, inside || item);
     };
     walk(data, kindOfTool(toolName), 0);
 }
@@ -463,7 +490,7 @@ export class KnownItems {
                     const kind = kindOfInput(input, call.slug);
                     // A name that says no kind forgets the id as every kind
                     for (const id of [value].flat()) {
-                        for (const [at, kept] of items) if (kept.id === String(id) && (!kind || kept.kind === kind)) items.delete(at);
+                        for (const [at, kept] of items) if (kept.id === String(id) && (!kind || kept.kind === kind || (FILES.has(kind) && FILES.has(kept.kind)))) items.delete(at);
                     }
                 }
             }
@@ -520,16 +547,19 @@ export class KnownItems {
      */
     find(scope: ItemScope, kind: string, id: string, args?: unknown): KnownItem | null {
         const items = this.scopes.get(KnownItems.scopeKey(scope));
-        const kept = items?.get(`${kind}\n${id}`);
+        const own = items?.get(`${kind}\n${id}`);
+        const other = FILES.has(kind) ? items?.get(`${kind === 'file' ? 'folder' : 'file'}\n${id}`) : undefined;
+        // Under the other of the two kinds only what is known to be a folder answers
+        const kept = own ?? (other?.folder ? other : undefined);
         if (!items || !kept || kept.ambiguous || kept.box !== boxOf(args) || this.now() - kept.at > ITEM_NAME_MINUTES * 60_000 || !canSay(kept.name)) return null;
-        for (const other of items.values()) if (other.kind === kind && other.id !== id && !toldApart(kept, other)) return null;
+        for (const one of items.values()) if (one.kind === kept.kind && one.id !== id && !toldApart(kept, one)) return null;
         return {
             name: kept.name,
             ...(kept.when ? { when: kept.when } : {}),
             ...(kept.zone ? { zone: kept.zone } : {}),
             ...(kept.who ? { who: kept.who } : {}),
-            ...(kept.repeats ? { repeats: true } : {}),
-            ...(kept.folder ? { folder: true } : {}),
+            ...(kept.repeats ? { repeats: true, ...(kept.kind !== 'event' ? { series: kept.kind === 'task' ? ('task' as const) : ('item' as const) } : {}) } : {}),
+            ...(kept.folder || other?.folder ? { folder: true } : {}),
         };
     }
 }
@@ -598,7 +628,8 @@ export function saidItem(item: KnownItem, arabic: boolean, now: number, { addres
     const when = item.when ? saidWhen(item, arabic, now, timeZone) : null;
     const where = address && address !== item.who?.name ? ` (${address})` : '';
     const who = item.who ? `${arabic ? (item.who.from ? 'من' : 'إلى') : item.who.from ? 'from' : 'to'} "${item.who.name}"${where}` : null;
-    const series = item.repeats ? (arabic ? 'الموعد المتكرر كله' : 'the whole repeating event') : null;
+    const [english, inArabic] = item.series === 'task' ? ['task', 'المهمة المتكررة كلها'] : item.series === 'item' ? ['item', 'العنصر المتكرر كله'] : ['event', 'الموعد المتكرر كله'];
+    const series = item.repeats ? (arabic ? inArabic : `the whole repeating ${english}`) : null;
     const first = when && series ? `${arabic ? 'أول مرة' : 'first on'} ${when}` : when;
     const contents = item.folder ? (arabic ? 'وكل ما فيه' : 'and everything in it') : null;
     return [`"${item.name}"`, contents, series, first, who].filter(Boolean).join(`${comma} `);

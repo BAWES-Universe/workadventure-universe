@@ -23,6 +23,7 @@ import { ComputerReports } from './ComputerReports';
 import { movementLogger } from '../utils/MovementLogger';
 import { rememberingAsks, sayingCallReplies } from './CallReplies';
 import { privateWordsStore } from '../mcp/PrivateWords';
+import { saidYesStore } from '../mcp/SpokenAsk';
 import { DmReplyService, instructionsFor, type DmRoomLink } from './DmReplyService';
 import { ModelTaskRunner } from './BrickTaskModel';
 import { TaskApps } from './BrickTaskApps';
@@ -245,6 +246,8 @@ const approvals = new ToolApprovals({
         },
         store: privateWordsStore(() => botRegistry.evidenceClient(), () => botRegistry.sharedStoreExpected()),
     },
+    // Cards that say a spoken yes answers them, so a restart, which forgets the questions, takes that off them
+    saidYesCards: saidYesStore(() => botRegistry.evidenceClient(), () => botRegistry.sharedStoreExpected()),
     followUp: (outcome) => matrixBridge?.sayHowItEnded(outcome) ?? Promise.resolve(),
     // GitHub said no to a call the owner approved: their card, where the card that asked was
     gitHubCard: async ({ botId, roomId, person, nearby }, card) => {
@@ -256,6 +259,8 @@ const approvals = new ToolApprovals({
 botManager.setCallCards((botId, roomId, account, since) => approvals.shownSince(botId, roomId, { uuid: account } as Parameters<typeof approvals.shownSince>[2], since));
 aiService.useApprovals(approvals);
 approvals.clearPrivateWords();
+// Once the Bricks and direct messages are up; it is tried again for a while when they are not
+setTimeout(() => void approvals.takeBackSaidYes(), 15_000).unref();
 aiService.useNearbyAsks(nearbyAsks);
 let dmRoom: ((botId: string) => Promise<DmRoomLink | undefined>) | undefined;
 let directChat: ((botId: string, chatId: string) => Promise<DirectChatAnswer>) | undefined;
