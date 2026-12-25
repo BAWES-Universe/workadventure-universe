@@ -32,6 +32,7 @@ import { LL } from "../../../../i18n/i18n-svelte";
 import { readArtifactField, type ArtifactCard } from "../../../Artifacts/artifactCard";
 import { forwardFallbackBody, readForwarded } from "../../Forward/forwardWire";
 import { readBotSteps, type BotSteps } from "../../Bots/BotSteps";
+import { readBotComputerLine, type BotComputerLine } from "../../Bots/BotComputerLine";
 import { readNoteTranscript, type NoteTranscript, type NoteTranscriptNotice } from "../../Bots/BotTranscript";
 import type {
     ChatMessage,
@@ -249,6 +250,8 @@ export class MatrixChatMessage implements ChatMessage {
     readonly ask: Writable<BotAsk | undefined>;
     /** A bot's steps line (#1545): the bot server updates this one message while the bot works. */
     readonly steps: Writable<BotSteps | undefined>;
+    /** A line about the Brick's computer: its work is done, or what the person pressed. Said once, never changed. */
+    readonly computerLine: BotComputerLine | undefined;
     /** What a bot heard in a voice note, when this message is the notice that carries it (never drawn). */
     readonly transcriptOf: NoteTranscriptNotice | undefined;
     readonly transcriptNotice: boolean;
@@ -295,6 +298,7 @@ export class MatrixChatMessage implements ChatMessage {
         this.newJobOffer = cards.newJobOffer;
         this.guestChat = cards.guestChat;
         this.steps = writable(readBotSteps(event.getSender(), this.stepsContent()));
+        this.computerLine = readBotComputerLine(event.getSender(), this.stepsContent());
         this.transcriptOf = readNoteTranscript(event.getSender(), this.stepsContent());
         this.transcriptNotice = this.transcriptOf !== undefined;
         this.ask = writable(readBotAsk(event.getSender(), this.stepsContent(), this.latestContentReceivedAt()));
@@ -760,6 +764,7 @@ export class MatrixChatMessage implements ChatMessage {
             this.newJobOffer ||
             this.guestChat.length > 0 ||
             this.transcriptNotice ||
+            this.computerLine ||
             get(this.steps) ||
             get(this.ask)
         );

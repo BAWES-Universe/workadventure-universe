@@ -153,6 +153,8 @@
     } from "../../Bricks/MyBricksStore";
     import { openDirectChatRoom } from "../../Utils";
     import BrickComputerBar from "../../Bricks/Computer/BrickComputerBar.svelte";
+    import ComputerChatLine from "../../Bricks/Computer/ComputerChatLine.svelte";
+    import { doneJobId } from "../../Bots/BotComputerLine";
     import Message from "./Message.svelte";
     import StoppedBySpeechNote from "./StoppedBySpeechNote.svelte";
     import KeptQuietNote from "./KeptQuietNote.svelte";
@@ -1642,9 +1644,6 @@
                 <!-- The call bar, at the top of this bot's chat (#2004); with another chat open it floats on screen -->
                 <CallBarHost picture={$roomPicture} />
             {/if}
-            {#if ownBrick}
-                <BrickComputerBar brick={ownBrick} />
-            {/if}
             {#if liveElsewhere && proximityRoom}
                 <div
                     class="mx-2 flex items-center gap-2 rounded-xl bg-success/15 px-3 py-2 text-xs text-white"
@@ -1798,6 +1797,13 @@
                             />
                         {:else if entry.message.type === "outcoming" || entry.message.type === "incoming"}
                             <MessageSystem message={entry.message} />
+                        {:else if entry.message.computerLine}
+                            <ComputerChatLine
+                                line={entry.message.computerLine}
+                                brick={ownBrick}
+                                name={entry.message.sender?.username ?? $roomName}
+                                at={entry.message.date}
+                            />
                         {:else if entry.message.replyLimit}
                             {#if shownReplyLimits.has(entry.message.id)}
                                 <BotReplyLimitCard replyLimit={entry.message.replyLimit} />
@@ -1879,6 +1885,9 @@
                 {/each}
                 {#if botLeftLine}
                     <li class="last:pb-3" data-testid="botLeftLine"><MessageSystem message={botLeftLine} /></li>
+                {/if}
+                {#if ownBrick}
+                    <BrickComputerBar brick={ownBrick} done={doneJobId($messages)} />
                 {/if}
             </ul>
         </div>

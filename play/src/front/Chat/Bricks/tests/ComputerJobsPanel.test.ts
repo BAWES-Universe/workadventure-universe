@@ -186,8 +186,9 @@ describe("the job controls on a Brick's computer", () => {
         expect(words(row("visa"))).toContain("Paused · progress kept · not using computer time");
         expect(inRow("visa", "computerJobResume")).not.toBeNull();
         expect(inRow("visa", "computerJobCancel")).not.toBeNull();
-        // The bar says it and offers Resume instead of Watch
-        expect(words(one("brickComputerBar"))).toContain("Visa form · paused");
+        // The card says it and offers Resume instead of Watch. With one job it says what is so, not what the job is called
+        expect(words(one("brickComputerBar"))).toContain("Paused");
+        expect(words(one("brickComputerBar"))).not.toContain("Visa form");
         expect(one("brickComputerBarResume")).not.toBeNull();
         expect(one("brickComputerBarWatch")).toBeNull();
     });
@@ -201,12 +202,12 @@ describe("the job controls on a Brick's computer", () => {
             commandId: expect.any(String),
         });
         expect(one("brickComputerBarResume")).toBeNull();
-        expect(words(one("brickComputerBar"))).toContain("Visa form");
+        expect(words(one("brickComputerBar"))).toContain("getting it ready");
     });
 
     it("says why a Resume could not carry on yet, and the job stays paused", async () => {
         await showBar(computer({ machine: "resting", queued: [{ ...visaPaused, pausedWhy: "allowance" }] }));
-        expect(words(one("brickComputerBar"))).toContain("Visa form · paused · this month's computer time is used up");
+        expect(words(one("brickComputerBar"))).toContain("Paused · this month's computer time is used up");
         game.brickComputerJobAction.mockRejectedValue(
             Object.assign(new Error("no"), { status: 409, reason: "allowance" })
         );

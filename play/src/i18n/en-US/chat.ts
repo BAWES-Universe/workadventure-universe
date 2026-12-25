@@ -1867,6 +1867,13 @@ const chat: BaseTranslation = {
             noticeUnanswered: "{name}'s computer stopped waiting for you. Its files are kept.",
             noticeMonth: "This month's computer time ran out, so {name}'s computer stopped. Its files are kept.",
             noticeDismiss: "Dismiss",
+            // The live card and the lines in the chat (the one seamless Brick)
+            live: "Live",
+            doneLine: "{name}'s computer · Done",
+            activity: "Activity",
+            stoppedAt: "You stopped this at {time}",
+            tookOverAt: "You took over at {time}",
+            handedBackAt: "You handed it back at {time}",
             waitingDetails: "your details",
             waitingSignin: "your sign-in",
             waitingUpload: "your document",

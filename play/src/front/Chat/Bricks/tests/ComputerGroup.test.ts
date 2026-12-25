@@ -298,7 +298,8 @@ describe("a Brick's computer on screen (#2000)", () => {
         await loadBrickComputer(BRICK);
         piece = new BrickComputerBar({ target, props: { brick } });
         await settle();
-        expect(byId("brickComputerBar")?.textContent).toContain("Visa form · paused");
+        // With one job the card says what is so, not what the job is called
+        expect(byId("brickComputerBar")?.textContent).toContain("Paused");
         expect(byId("brickComputerBar")?.textContent).not.toContain("Waiting its turn");
         game.getBrickComputer.mockResolvedValue(
             computer({
@@ -309,9 +310,7 @@ describe("a Brick's computer on screen (#2000)", () => {
         );
         await loadBrickComputer(BRICK);
         await settle();
-        expect(byId("brickComputerBar")?.textContent).toContain(
-            "Visa form · paused · this month's computer time is used up"
-        );
+        expect(byId("brickComputerBar")?.textContent).toContain("Paused · this month's computer time is used up");
     });
 
     it("shows the screen only for a working computer, and the one tap names exactly what goes in", async () => {

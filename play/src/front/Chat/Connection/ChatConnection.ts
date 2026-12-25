@@ -12,6 +12,7 @@ import type { BotKeyRefused } from "../Bots/BotKeyRefused";
 import type { BotToolSignIn } from "../Bots/BotToolSignIn";
 import type { BotGitHubAccess } from "../Bots/BotGitHubAccess";
 import type { BotSteps } from "../Bots/BotSteps";
+import type { BotComputerLine } from "../Bots/BotComputerLine";
 import type { NoteTranscript } from "../Bots/BotTranscript";
 import type { ArtifactCard } from "../../Artifacts/artifactCard";
 import type { BotAsk, BotAskTap } from "../Bots/BotAsk";
@@ -294,6 +295,8 @@ export interface ChatMessage {
     ask?: Readable<BotAsk | undefined>;
     /** Set when a bot's notice is the steps line of its reply (#1545): drawn as a quiet line that updates in place. */
     steps?: Readable<BotSteps | undefined>;
+    /** Set when a bot's notice is a line about its computer (done, or what the person pressed): drawn as a quiet line. */
+    computerLine?: BotComputerLine;
     /** Set when a bot's notice only carries what it heard in a voice note: never drawn, its words show in the note's bubble. */
     transcriptNotice?: boolean;
     /**
