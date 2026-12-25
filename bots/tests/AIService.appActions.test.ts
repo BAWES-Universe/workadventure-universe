@@ -802,3 +802,25 @@ describe("an action of an App the person has their own copy of (own Apps first)"
         expect(sentSlugs(execute)).toEqual([['GMAIL_FETCH_EMAILS', 'GMAIL_LIST_LABELS']]);
     });
 });
+
+describe('after a skill someone else wrote was read in this reply', () => {
+    const after = (service: AIService, name: string, args: unknown) =>
+        service['executeToolCalls']([{ id: 'c1', name, arguments: JSON.stringify(args) }], undefined, undefined, SERVERS as never, 'uuid-khalid', undefined, 'b1', 7, undefined, undefined, false, undefined, undefined, undefined, false, false, false, undefined, 'dm', undefined, undefined, undefined, undefined, { otherRead: true });
+    const rightAway: Record<ToolHeading, ToolSetting> = { looksUp: 'rightAway', makesNew: 'rightAway', changesThings: 'rightAway', deletesOrSends: 'rightAway' };
+
+    it('still looks things up, and puts a send that runs right away on a card an "allow more" does not skip', async () => {
+        const remembered = vi.fn(async () => true);
+        const { service, execute, propose } = brickService(gmailPolicy({}, rightAway), { approvals: { remembered } });
+        await after(service, BATCH, batchArgs('GMAIL_FETCH_EMAILS', 'GMAIL_REPLY_TO_THREAD'));
+        expect(sentSlugs(execute)).toEqual([['GMAIL_FETCH_EMAILS']]);
+        expect(propose).toHaveBeenCalledWith(expect.objectContaining({ toolName: 'GMAIL_REPLY_TO_THREAD', cardOnly: true }));
+        expect(remembered).not.toHaveBeenCalled();
+    });
+
+    it('runs right away as before when no such skill was read', async () => {
+        const { service, execute, propose } = brickService(gmailPolicy({}, rightAway));
+        await call(service, batchArgs('GMAIL_REPLY_TO_THREAD'));
+        expect(propose).not.toHaveBeenCalled();
+        expect(sentSlugs(execute)).toEqual([['GMAIL_REPLY_TO_THREAD']]);
+    });
+});

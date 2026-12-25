@@ -648,31 +648,31 @@ export class BotManager {
         return sender === 'bot' ? bot?.saidIn(spaceName, playerId) : bot?.heardIn(spaceName, playerId);
     }
 
-    /** The last ask for a running Brick's lessons, so an answer that comes late never replaces a newer one. */
-    private lessonReads = new Map<string, number>();
+    /** The last ask for a running Brick's skills, so an answer that comes late never replaces a newer one. */
+    private skillReads = new Map<string, number>();
 
     /**
-     * What a Brick learned may have changed (Forget, or a test that just finished): its running copy, beside its owner or in a room,
-     * is told only what it keeps now. Until Orbit answers it is told none, so a lesson taken away is not used in between. `ownerId`:
-     * whoever said it changed, and only their own copy is touched.
+     * A Brick's skills may have changed (one added, turned off or removed): its running copy, beside its owner or in a room, is told
+     * only what it has now. Until Orbit answers it is told none, so a skill taken away is not used in between. `ownerId`: whoever
+     * said it changed, and only their own copy is touched.
      */
-    async refreshBrickLessons(botId: string, ownerId?: string): Promise<void> {
-        const tell = (lessons?: NonNullable<BotConfiguration['brick']>['lessons']) => {
+    async refreshBrickSkills(botId: string, ownerId?: string): Promise<void> {
+        const tell = (skills?: NonNullable<BotConfiguration['brick']>['skills']) => {
             const running = this.bots.get(botId);
             const brick = running?.config.brick;
             if (!running || !brick || (ownerId !== undefined && brick.ownerId !== ownerId)) return false;
-            running.config = { ...running.config, brick: { ...brick, lessons } };
+            running.config = { ...running.config, brick: { ...brick, skills } };
             running.client.setFullConfig(running.config);
             return true;
         };
         if (!tell(undefined)) return;
-        const read = (this.lessonReads.get(botId) ?? 0) + 1;
-        this.lessonReads.set(botId, read);
+        const read = (this.skillReads.get(botId) ?? 0) + 1;
+        this.skillReads.set(botId, read);
         try {
             const fresh = await this.adminApiService.getBotConfiguration(botId, 10_000, { bricks: true });
-            if (this.lessonReads.get(botId) === read) tell(fresh?.brick?.lessons);
+            if (this.skillReads.get(botId) === read) tell(fresh?.brick?.skills);
         } catch (error) {
-            console.warn(`[BotManager] Could not read what Brick ${botId} learned:`, error instanceof Error ? error.message : error);
+            console.warn(`[BotManager] Could not read the skills of Brick ${botId}:`, error instanceof Error ? error.message : error);
         }
     }
 

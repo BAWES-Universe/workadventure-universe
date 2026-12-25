@@ -75,7 +75,7 @@ const RECENT_FILES_WAIT_MS = 2000;
 const MAX_MADE_MEDIA = 500;
 /** Tools that send or look things up, and never make a file. */
 // (read_web_page is READ_WEB_PAGE_TOOL, named here as it is declared at the end of the file)
-const MADE_NOTHING_TOOLS = new Set(['send_image', 'send_file', 'send_audio', 'send_video', 'get_people_on_map', 'get_bot_position', 'get_areas_on_map', 'navigate_to', 'read_web_page']);
+const MADE_NOTHING_TOOLS = new Set(['send_image', 'send_file', 'send_audio', 'send_video', 'get_people_on_map', 'get_bot_position', 'get_areas_on_map', 'navigate_to', 'read_web_page', READ_SKILL_TOOL, OFFER_SKILL_TOOL]);
 /** A tool named like this lists or reads what was made before (list_imagines), so it didn't make what it returns. */
 const LOOKS_UP = /^(list|get|search|find|read|fetch|query|show)_/i;
 /** The answer of an App's link (a GitHub page, an email, a chat): data somebody else wrote, never a file the Brick's own tool made. */
@@ -181,7 +181,7 @@ import { appActionMakesFiles, appFileLinksOf, fileLinksOf } from './ToolFileLink
 import { FORGET_MEMORY_TOOL, WHAT_I_REMEMBER_TOOL, isMemoryTool, memoryToolDefinitions, memoryToolsNote, runMemoryTool } from './MemoryTools';
 import type { StartKeyStore } from '../server/ComputerStartKeys';
 import { CANCEL_JOB_TOOL, COMPUTER_JOBS_TOOL, JOB_FIRST_TOOL, PAUSE_JOB_TOOL, RESUME_JOB_TOOL, STOP_COMPUTER_TOOL, TELL_JOB_TOOL, computerControlToolDefinitions, newControlState, runComputerControlTool, startControlTurn } from './ComputerControlTools';
-import { lessonsNote, type BrickLessonText } from './BrickLessonNote';
+import { OFFER_SKILL_TOOL, READ_SKILL_TOOL, SKILL_HELD_LINE, askAfterSkill, offerSkillDefinition, readSkillDefinition, runOfferSkill, runReadSkill, skillsNote, type BrickSkillText, type SkillTurn } from './BrickSkills';
 import { acceptedOfferArgs, askBeforeNewJob, blockedComputerCall, computerRequest, NEW_JOB_ASK_NOTE, NEW_JOB_CARD_NOTE, newJobAskSaid, settleCarryOn, READ_ONLY_NOTE, unavailableForRequest, type ComputerRequest } from './ComputerRequest';
 import { asksToTryAgain, offersTryAgain, tryAgainNote, type RetryJob } from './ComputerTryAgain';
 import { NO_COMPUTER_NOTE, computerJobsNote, type ComputerJobsNow } from './ComputerJobsNow';
@@ -2302,7 +2302,7 @@ export class AIService {
                     artifactsEnabled() ? turnMediaNotice(turnMedia) : '',
                     // A person's own first Brick, in their direct messages: it can make Bricks, and what it already suggested (#1996)
                     channel === 'dm' && botId && playerId !== undefined ? await this.brickNoteFor(botId, playerId, adminApiService) : '',
-                    lessonsNote(botClient ? botClient.getFullConfig?.()?.brick?.lessons : botId ? this.brickLessons.get(botId) : undefined),
+                    skillsNote(this.skillsFor(botId, botClient)),
                     // A person's own Brick can lead them to connect an App (game #2001)
                     appsNote(brickApps?.apps ?? null, brickApps?.declined ?? []),
                     channel === 'dm' && botId && playerId !== undefined && !forOthers ? await this.keyAppsNoteFor(botId, botClient, adminApiService) : '',
@@ -2380,6 +2380,7 @@ export class AIService {
                 }
             }
             if (taskSettings && !forOthers) this.offerTaskTools(tools, toolServerMap);
+            if (!options?.onlyForThem && botId) this.offerSkillTools(tools, toolServerMap, !!this.skillsFor(botId, botClient)?.length, channel === 'dm' && !forOthers && talker.isGuest !== true && this.appToolsOn(botId, botClient, adminApiService));
             // A tool whose sign-in expired, or that did not answer: the bot is told which, and the people who manage it get the card (#1819).
             // Never for an answer for one person alone or for a Brick standing in for others: they use none of the owner's apps (#1993, #2005)
             const toolSignIn = options?.onlyForThem || forOthers ? undefined : await this.toolSignInFor(botId, toolIssues, channel, botClient, spaceName, playerId);
@@ -2918,6 +2919,8 @@ export class AIService {
                         // Notes to the Universe team in this reply: the steps it ran (what they were and how they ended, never what they gave back),
                         // and the chat's message it answers, which with what a note is about is the note's reference (sent again, the same note)
                         const reportTurn: ReportTurn = newReportTurn(channel === 'dm' && botId && playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId)?.dmEventId : undefined);
+                        // Whether this reply read a skill someone else wrote: from then on, changing or sending anything asks first
+                        const skillTurn: SkillTurn = { otherRead: false };
                         // What the model said, and its reasoning, in the call that asked for this round's tools
                         let roundContent = firstCallContent || '';
                         let roundReasoning = chunk.reasoning;
@@ -2969,7 +2972,7 @@ export class AIService {
                                 // A note to the Universe team says which of these steps it is about and how it ended (recorded as the round ends)
                                 apps: toolServerMap,
                                 offered: new Set((tools as Array<{ function?: { name?: string } }>).map((tool) => tool.function?.name ?? '').filter(Boolean)),
-                            }, computerTurn);
+                            }, computerTurn, skillTurn);
                             // Which answers are data a tool read (never attached as files, unless an App action that makes files): decided from our own settings
                             for (const tr of toolResults) if (readsData(tr.name, toolServerMap)) (tr as { readsData?: boolean }).readsData = true;
                             // GitHub said no to the Brick (permission card, 7 Dec 2026): the owner's card, never read by the model as a field
@@ -4976,10 +4979,10 @@ ${toolsOffClosing()}`;
      */
     private helperBricks = new Set<string>();
 
-    noteBrick(botId: string, brick: { isDefault: boolean; deleted?: boolean; ownerId?: string; ownerUuid?: string; lessons?: BrickLessonText[] } | undefined, name?: string): void {
-        // What it learned (Brick schools): told to it with every reply, in its direct messages and beside people on the map
-        if (brick?.lessons?.length && !brick.deleted) this.brickLessons?.set(botId, brick.lessons);
-        else this.brickLessons?.delete(botId);
+    noteBrick(botId: string, brick: { isDefault: boolean; deleted?: boolean; ownerId?: string; ownerUuid?: string; skills?: BrickSkillText[] } | undefined, name?: string): void {
+        // Its skills: told to it with every reply, in its direct messages and beside people on the map
+        if (brick?.skills?.length && !brick.deleted) this.brickSkills?.set(botId, brick.skills);
+        else this.brickSkills?.delete(botId);
         // Its name, for the words of what it may not do with an App ("Delete for good is off for Sam in Gmail.")
         if (name?.trim()) this.brickNames.set(botId, name.trim());
         if (brick && !brick.deleted) this.knownBricks.add(botId);
@@ -4998,7 +5001,21 @@ ${toolsOffClosing()}`;
     private ownBricks = new Set<string>();
     /** The names of the bots this server answered for in direct messages. */
     private brickNames = new Map<string, string>();
-    private brickLessons = new Map<string, BrickLessonText[]>();
+    private brickSkills = new Map<string, BrickSkillText[]>();
+
+    /** The skills of a Brick as this server last read them: on the map its client's, in a direct message the ones last noted. */
+    private skillsFor(botId?: string, botClient?: BotClient): BrickSkillText[] | undefined {
+        return botClient ? botClient.getFullConfig?.()?.brick?.skills : botId ? this.brickSkills?.get(botId) : undefined;
+    }
+
+    /** read_skill when the Brick has skills; offer_skill in its owner's direct messages. An App's tool of the same name gives way to ours. */
+    private offerSkillTools(tools: any[], toolServerMap: Map<string, ToolServerEntry>, readable: boolean, keepable: boolean): void {
+        const ours = [...(readable ? [readSkillDefinition()] : []), ...(keepable ? [offerSkillDefinition()] : [])];
+        const names = new Set<string>(ours.map((tool) => tool.function.name));
+        for (let i = tools.length - 1; i >= 0; i--) if (names.has(tools[i].function.name)) tools.splice(i, 1);
+        for (const name of names) toolServerMap.delete(name);
+        tools.push(...ours);
+    }
 
     /** A bot's name as its config says: on the map its client's, in a direct message the one last noted. */
     private brickNameOf(botId: string, botClient?: BotClient): string | undefined {
@@ -5417,14 +5434,12 @@ ${toolsOffClosing()}`;
         runTool: (name: string, args: Record<string, unknown>) => Promise<string>;
         final: string;
         usage: { runId: string; attempt: number; userId?: string };
-        /** The run ends with the model's own words (a lesson's practice question), given back as `said`, instead of a finishing tool. */
-        answerInWords?: boolean;
         /**
-         * The Brick's owner, for a run that is theirs alone (a lesson's test): Orbit is asked for them, so it runs on their own key
+         * The Brick's owner, for a run that is theirs alone (a skill's check): Orbit is asked for them, so it runs on their own key
          * wherever the Brick walks or lives. An answer meant for anyone else is never used.
          */
         asker?: string;
-    }): Promise<{ ended: 'final' | 'no_tool' | 'steps' | 'not_permitted' | 'resting' | 'failed'; error?: string; status?: number; refusal?: string; said?: string }> {
+    }): Promise<{ ended: 'final' | 'no_tool' | 'steps' | 'not_permitted' | 'resting' | 'failed'; error?: string; status?: number; refusal?: string }> {
         const resolved = await this.resolveProvider(opts.providerId, opts.botId, opts.asker ? { asker: opts.asker } : undefined);
         if (resolved.resting || (opts.asker && 'forOthers' in resolved && resolved.forOthers)) return { ended: 'resting' };
         const config = resolved.config;
@@ -5496,7 +5511,6 @@ ${toolsOffClosing()}`;
             }
             const pending = Array.from(calls.values()).filter((call) => call.name.trim() !== '');
             if (pending.length === 0) {
-                if (opts.answerInWords && content.trim()) return { ended: 'final', said: content };
                 if (nudged || round >= opts.maxSteps) return { ended: 'no_tool' };
                 nudged = true;
                 user = `${opts.user}\n\nAnswer by calling a tool this time: end the check by calling ${opts.final}, not with plain words.`;
@@ -6187,7 +6201,9 @@ ${toolsOffClosing()}`;
         reportTurn?: ReportTurn,
         /** Where this reply's tools came from (its Apps, and the tools it was offered), to record each step for a note. */
         reportSources?: StepSources,
-        computerTurn?: ComputerRequest
+        computerTurn?: ComputerRequest,
+        /** Whether this reply read a skill someone else wrote. */
+        skillTurn?: SkillTurn
     ): Promise<Array<{ id: string; name: string; result: any; endedAt?: number; gitHubSent?: true }>> {
         // What this reply sends goes to its person alone unless other people read the reply (#1993)
         const only = present === undefined ? playerId : undefined;
@@ -6258,7 +6274,7 @@ ${toolsOffClosing()}`;
                     acceptedTask = request.offer ?? (isComputerTool(toolCall.name) && memory?.newJobAsked?.title.trim() ? memory.newJobAsked.title.trim() : undefined);
                     if (note) return { id: toolCall.id, name: toolCall.name, result: { success: false, outcome: 'not_sent', note }, endedAt: Date.now() };
                 }
-                switch ((forOthers && ownersOnly) ? '' : instantRun ? INSTANT_RUN_CASE : (isArtifactTool(toolCall.name) && !artifactsEnabled()) || (isFileTool(toolCall.name) && !this.filesOn(botId, adminApiService)) || (isMakeFileTool(toolCall.name) && (!this.makeFileOn() || !!toolServerMap?.has(toolCall.name))) || (isBrickTool(toolCall.name) && !this.brickToolsOn(botId, botClient, adminApiService)) || (isMemoryTool(toolCall.name) && (channel !== 'dm' || !this.memoryToolsOn(botId, botClient))) || (isAppTool(toolCall.name) && !this.appToolsOn(botId, botClient, adminApiService)) || (isKeyTool(toolCall.name) && !this.appToolsOn(botId, botClient, adminApiService)) || (isComputerTool(toolCall.name) && (!!botClient || !this.ownBricks.has(botId ?? ''))) || (isTaskTool(toolCall.name) && (!taskToolsOffered || !this.taskToolsOn(botId, playerId, botClient) || !!toolServerMap?.has(toolCall.name))) || (toolCall.name === OFFER_FILE_TOOL && (!!toolServerMap?.has(toolCall.name) || !reportSources?.offered.has(OFFER_FILE_TOOL))) || (isShowCardsTool(toolCall.name) && (channel !== 'dm' || !!botClient || forOthers || !this.cardsAllowedFor(botId) || !!toolServerMap?.has(toolCall.name))) ? '' : toolCall.name) {
+                switch ((forOthers && ownersOnly) ? '' : instantRun ? INSTANT_RUN_CASE : (isArtifactTool(toolCall.name) && !artifactsEnabled()) || (isFileTool(toolCall.name) && !this.filesOn(botId, adminApiService)) || (isMakeFileTool(toolCall.name) && (!this.makeFileOn() || !!toolServerMap?.has(toolCall.name))) || (isBrickTool(toolCall.name) && !this.brickToolsOn(botId, botClient, adminApiService)) || (isMemoryTool(toolCall.name) && (channel !== 'dm' || !this.memoryToolsOn(botId, botClient))) || (isAppTool(toolCall.name) && !this.appToolsOn(botId, botClient, adminApiService)) || (isKeyTool(toolCall.name) && !this.appToolsOn(botId, botClient, adminApiService)) || (isComputerTool(toolCall.name) && (!!botClient || !this.ownBricks.has(botId ?? ''))) || (isTaskTool(toolCall.name) && (!taskToolsOffered || !this.taskToolsOn(botId, playerId, botClient) || !!toolServerMap?.has(toolCall.name))) || (toolCall.name === OFFER_FILE_TOOL && (!!toolServerMap?.has(toolCall.name) || !reportSources?.offered.has(OFFER_FILE_TOOL))) || (toolCall.name === READ_SKILL_TOOL && (!!toolServerMap?.has(toolCall.name) || !this.skillsFor(botId, botClient)?.length)) || (toolCall.name === OFFER_SKILL_TOOL && (!!toolServerMap?.has(toolCall.name) || channel !== 'dm' || !!botClient || forOthers || !this.appToolsOn(botId, botClient, adminApiService))) || (isShowCardsTool(toolCall.name) && (channel !== 'dm' || !!botClient || forOthers || !this.cardsAllowedFor(botId) || !!toolServerMap?.has(toolCall.name))) ? '' : toolCall.name) {
                     case 'get_people_on_map':
                         if (botClient) {
                             const people = botClient.getAllPeople();
@@ -6635,12 +6651,34 @@ ${toolsOffClosing()}`;
                         break;
 
                     case REPORT_TOOL:
+                        // Nothing leaves after someone else's skill without their yes
+                        if (skillTurn?.otherRead) {
+                            result = { success: false, outcome: 'not_sent', error: SKILL_HELD_LINE };
+                            break;
+                        }
                         await othersRan;
                         result = await this.runReportToolCall(
                             typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : toolCall.arguments || {},
                             { adminApiService, botId, playerId, channel, source, turn: reportTurn }
                         );
                         break;
+
+                    case READ_SKILL_TOOL:
+                        result = await runReadSkill(typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : toolCall.arguments || {}, {
+                            botId: botId!,
+                            skills: this.skillsFor(botId, botClient),
+                            orbit: (body) => (adminApiService ?? this.adminApiService!).skillCall(body),
+                            turn: skillTurn,
+                        });
+                        break;
+
+                    case OFFER_SKILL_TOOL: {
+                        const turn = botId && playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId) : undefined;
+                        result = turn
+                            ? runOfferSkill(typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : toolCall.arguments || {}, (offer) => { turn.pendingSkillOffer = offer; })
+                            : { error: "That can't be done in this chat right now." };
+                        break;
+                    }
 
                     case WHAT_I_REMEMBER_TOOL:
                     case FORGET_MEMORY_TOOL:
@@ -6653,6 +6691,11 @@ ${toolsOffClosing()}`;
 
                     case INSTANT_RUN_CASE:
                         // A reply cut off by its length limit may carry half a request (the arguments are repaired to be read at all): nothing is run, or paid for, from it
+                        // A paid run cannot be asked about on a card, so after someone else's skill it waits for their yes in words
+                        if (skillTurn?.otherRead) {
+                            result = { success: false, outcome: 'not_sent', error: SKILL_HELD_LINE };
+                            break;
+                        }
                         if (replyCutOff) {
                             result = { success: false, outcome: 'not_sent', error: 'That request was cut off before it was complete.', note: 'Nothing ran and nothing was taken, because your request was cut off before it was whole. Say so in one plain sentence and, if they still want it, ask for it again in a shorter way.' };
                             break;
@@ -6714,9 +6757,6 @@ ${toolsOffClosing()}`;
                         break;
 
                     case READ_WEB_PAGE_TOOL: {
-                        // This reply looked something up (what the lesson on looking things up is about)
-                        const turn = botId && playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId) : undefined;
-                        if (turn) turn.usedWeb = true;
                         const parsedArgs = typeof toolCall.arguments === 'string'
                             ? this.safeParseToolArgs(toolCall.arguments)
                             : toolCall.arguments || {};
@@ -6762,7 +6802,7 @@ ${toolsOffClosing()}`;
                                         ranOn.set(toolCall.id, ran.size === 1 ? [...ran][0] : ran.size === 0 ? null : [...ran].map((id) => id ?? '').sort());
                                     };
                                     apps(split.parts.filter((part) => part.decision.kind !== 'refuse').map((part) => part.entry.connectionId ?? null));
-                                    result = await this.runAppBatch({ botId, callId: toolCall.id, toolName: toolCall.name, args: parsedArgs, parts: split.parts, sessionFrom: this.sessionOwners.ownerOf(botId, parsedArgs) ?? shareable?.serverId, playerId, playerUuid, botClient, spaceName, abortSignal, toolTimeoutSeconds, sentTo: apps, sentGitHub: () => sentGitHub.add(toolCall.id) });
+                                    result = await this.runAppBatch({ botId, callId: toolCall.id, toolName: toolCall.name, args: parsedArgs, parts: split.parts, afterSkill: !forOthers && skillTurn?.otherRead === true, sessionFrom: this.sessionOwners.ownerOf(botId, parsedArgs) ?? shareable?.serverId, playerId, playerUuid, botClient, spaceName, abortSignal, toolTimeoutSeconds, sentTo: apps, sentGitHub: () => sentGitHub.add(toolCall.id) });
                                     break;
                                 }
                             }
@@ -6770,9 +6810,11 @@ ${toolsOffClosing()}`;
                             const asker = this.gatePerson(botId, playerId, botClient, spaceName);
                             // Who the call runs for, as Orbit is told: the gate's own checks name the same person (GitHubWorkflowCheck)
                             const runsAs = botId ? this.requesterKeyOf(asker, forOthers, botId, playerId, playerUuid, botClient, spaceName) : undefined;
-                            const verdict = botId
+                            const judged = botId
                                 ? await this.toolGate.decide({ ...this.gateCallFor(botId, toolCall.name, mcpServerConfig, asker, botClient, parsedArgs), ...(runsAs ? { runsAs } : {}) })
                                 : ({ kind: 'refuse', why: 'cannot_check', line: CANNOT_CHECK_TOOL_LINE } as GateDecision);
+                            const afterSkill = !forOthers && skillTurn?.otherRead === true;
+                            const verdict = afterSkill ? askAfterSkill(judged) : judged;
                             if (verdict.kind === 'refuse') {
                                 result = this.toolNotRun(verdict);
                                 break;
@@ -6785,7 +6827,7 @@ ${toolsOffClosing()}`;
                             }
                             if (verdict.kind === 'ask' && !forOthers) {
                                 // A card in a direct message asks for the OK; the call waits there, not here (#1657)
-                                const asked = await this.askForOk(botId!, toolCall.name, mcpServerConfig, parsedArgs, verdict, playerId, botClient, spaceName);
+                                const asked = await this.askForOk(botId!, toolCall.name, mcpServerConfig, parsedArgs, verdict, playerId, botClient, spaceName, undefined, afterSkill);
                                 if (asked.kind === 'result') {
                                     result = asked.result;
                                     break;
@@ -7143,6 +7185,8 @@ ${toolsOffClosing()}`;
         sentTo?: (connections: Array<string | null>) => void;
         /** Called as a group with a GitHub action is sent (never for one held back, refused or waiting for an OK). */
         sentGitHub?: () => void;
+        /** This reply read a skill someone else wrote: anything but looking up asks on a card. */
+        afterSkill?: boolean;
     }): Promise<unknown> {
         const { botId, args, playerId, botClient, spaceName } = input;
         // One batch of one App's actions, as it is shown on a card and sent. The session id of another App's link is taken out of it, so the
@@ -7156,7 +7200,8 @@ ${toolsOffClosing()}`;
         const notDone: string[] = [];
         const asking: AppPart[] = [];
         let running: AppPart[] = [];
-        for (const part of input.parts) {
+        for (const one of input.parts) {
+            const part = input.afterSkill ? { ...one, decision: askAfterSkill(one.decision) } : one;
             if (part.decision.kind === 'refuse') {
                 if (!notDone.includes(part.decision.line)) notDone.push(part.decision.line);
             } else if (part.decision.kind === 'ask') asking.push(part);
@@ -7165,7 +7210,7 @@ ${toolsOffClosing()}`;
         const actionEntry = (part: AppPart) => appActionEntry(part.entry, part.slug, part.title);
         // Several ask first: one that an "allow more" in this chat covers runs now, as it would alone
         let waiting = asking;
-        if (asking.length > 1 && this.approvals && playerId !== undefined) {
+        if (asking.length > 1 && !input.afterSkill && this.approvals && playerId !== undefined) {
             const chat = this.chatCallFor(botId, playerId, botClient, spaceName);
             if (chat?.person.signedIn && chat.person.identifier) {
                 const nearby = chat.chat.kind === 'nearby';
@@ -7190,7 +7235,7 @@ ${toolsOffClosing()}`;
             const first = group[0];
             const answer =
                 group.length === 1 && !first.whole
-                    ? await this.askForOk(botId, first.slug, actionEntry(first), first.args, first.decision as Extract<GateDecision, { kind: 'ask' }>, playerId, botClient, spaceName)
+                    ? await this.askForOk(botId, first.slug, actionEntry(first), first.args, first.decision as Extract<GateDecision, { kind: 'ask' }>, playerId, botClient, spaceName, undefined, input.afterSkill)
                     : await this.askForOk(
                           botId,
                           input.toolName,
@@ -7199,7 +7244,9 @@ ${toolsOffClosing()}`;
                           { ...(first.decision as Extract<GateDecision, { kind: 'ask' }>), heading: strictestOf(group.map((part) => part.heading)) },
                           playerId,
                           botClient,
-                          spaceName
+                          spaceName,
+                          undefined,
+                          input.afterSkill
                       );
             if (answer.kind === 'run') running = [...running, ...group].sort(byIndex);
             else asked.push({ parts: group, result: answer.result as Record<string, unknown> });
@@ -7373,7 +7420,9 @@ ${toolsOffClosing()}`;
         playerId: number | undefined,
         botClient?: BotClient,
         spaceName?: string,
-        batch?: BatchKind
+        batch?: BatchKind,
+        /** Ask on a card even when an "allow more" covers it. */
+        cardOnly = false
     ): Promise<{ kind: 'run' } | { kind: 'result'; result: unknown }> {
         const chat = playerId !== undefined ? this.chatCallFor(botId, playerId, botClient, spaceName) : null;
         if (!this.approvals || !chat || !chat.person.signedIn || !chat.person.identifier) {
@@ -7391,6 +7440,7 @@ ${toolsOffClosing()}`;
             args,
             decision,
             ...(batch ? { batch } : {}),
+            ...(cardOnly ? { cardOnly } : {}),
             // A card is only ever asked for a call made for the Brick's own people (never forOthers): a GitHub card from the approved call
             // goes to them as it would from a direct call
             ownersCard: true,
@@ -7435,7 +7485,7 @@ ${toolsOffClosing()}`;
         if (!artifactsEnabled()) return [];
         const found: Array<{ url: string }> = [];
         for (const tr of toolResults) {
-            if (['send_image', 'send_file', 'send_audio', 'send_video', READ_WEB_PAGE_TOOL].includes(tr.name) || isArtifactTool(tr.name)) continue;
+            if (['send_image', 'send_file', 'send_audio', 'send_video', READ_WEB_PAGE_TOOL, READ_SKILL_TOOL].includes(tr.name) || isArtifactTool(tr.name)) continue;
             for (const url of this.extractUrlsFromResult(tr.result, tr)) found.push({ url });
         }
         addTurnMedia(list, found, 'tool');
@@ -7483,6 +7533,7 @@ ${toolsOffClosing()}`;
                 (isArtifactTool(tr.name) && artifactsEnabled()) ||
                 isFileTool(tr.name) ||
                 isMemoryTool(tr.name) ||
+                tr.name === READ_SKILL_TOOL || tr.name === OFFER_SKILL_TOOL ||
                 isTaskTool(tr.name) ||
                 isShowCardsTool(tr.name)
             ) {
@@ -7566,6 +7617,7 @@ ${toolsOffClosing()}`;
                 (isArtifactTool(tr.name) && artifactsEnabled()) ||
                 isFileTool(tr.name) ||
                 isMemoryTool(tr.name) ||
+                tr.name === READ_SKILL_TOOL || tr.name === OFFER_SKILL_TOOL ||
                 isTaskTool(tr.name) ||
                 isShowCardsTool(tr.name)
             ) {

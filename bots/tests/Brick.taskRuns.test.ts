@@ -713,10 +713,10 @@ describe('each model call of a run is on the books, one row each, under the runâ
     });
 
     it('asks Orbit for the owner when the run is theirs alone, and never uses an answer meant for someone else', async () => {
-        const { ai, asked } = service([[{ content: 'Closed on Mondays.', done: false }, done(20)]]);
+        const { ai, asked } = service([[{ content: '', done: false, toolCalls: [{ id: 'c1', name: 'finish_check', arguments: '{}' }] }, done(20)]]);
         const resolve = (ai as unknown as { resolveProvider: ReturnType<typeof vi.fn> }).resolveProvider;
-        const own = { ...base, asker: 'sara-uuid', answerInWords: true, permit: async () => true, runTool: vi.fn() };
-        expect(await ai.runBrickTask(own)).toEqual({ ended: 'final', said: 'Closed on Mondays.' });
+        const own = { ...base, asker: 'sara-uuid', permit: async () => true, runTool: async () => '{}' };
+        expect(await ai.runBrickTask(own)).toEqual({ ended: 'final' });
         expect(resolve).toHaveBeenLastCalledWith('universe-ai', 'brick-1', { asker: 'sara-uuid' });
         resolve.mockResolvedValueOnce({ resting: false, source: 'universe-ai', forOthers: true, config: { providerId: 'deepseek-flash' } });
         expect(await ai.runBrickTask(own)).toEqual({ ended: 'resting' });
@@ -798,7 +798,6 @@ describe('each model call of a run is on the books, one row each, under the runâ
     });
 
     it('ends when the model stops calling tools, or the steps are used up', async () => {
-        expect(await service([[{ content: 'Closed on Mondays.', done: false }, done(50)]]).ai.runBrickTask({ ...base, answerInWords: true, permit: async () => true, runTool: async () => '{}' })).toEqual({ ended: 'final', said: 'Closed on Mondays.' });
         expect(await service([[{ content: 'Done.', done: false }, done(50)]]).ai.runBrickTask({ ...base, permit: async () => true, runTool: async () => '{}' })).toEqual({ ended: 'no_tool' });
         const looping = service([1, 2, 3].map((n) => [{ content: '', done: false, toolCalls: [{ id: `c${n}`, name: 'read_web_page', arguments: '{}' }] }, done(50)]));
         expect(await looping.ai.runBrickTask({ ...base, maxSteps: 3, permit: async () => true, runTool: async () => '{}' })).toEqual({ ended: 'steps' });

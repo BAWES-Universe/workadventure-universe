@@ -3,6 +3,7 @@
  * told, gives it the two tools a check has (read a web page, and end the check), and reads what it ended with. A run is a system job: it
  * never touches the person's chat or memory, and each model call is its own usage row under the run's id.
  */
+import { READ_SKILL_TOOL, readSkillDefinition, runReadSkill, skillsNote, type BrickSkillText, type SkillTurn } from '../ai/BrickSkills';
 import type { AIService } from '../ai/AIService';
 import type { BrickTaskModel, DueRun, TaskOutcome } from './BrickRunner';
 import type { TaskApps, TaskAppsSession } from './BrickTaskApps';
@@ -20,6 +21,8 @@ export interface TaskBrick {
     /** Which model it runs on; none, and it cannot run a check. */
     providerId: string | null;
     deleted: boolean;
+    /** The skills turned on for it. */
+    skills?: BrickSkillText[];
 }
 
 export interface TaskModelDeps {
@@ -28,6 +31,8 @@ export interface TaskModelDeps {
     readPage(brickId: string, url: string): Promise<Record<string, unknown>>;
     /** The owner's Apps a run may use (BrickTaskApps); without it a run reads the web and nothing else. */
     apps?: Pick<TaskApps, 'open'>;
+    /** A skill's file from Orbit (`read_skill`); without it a run has no skills. */
+    skillFile?: <T>(body: Record<string, unknown>) => Promise<T>;
     now?: () => Date;
 }
 
@@ -47,10 +52,13 @@ export class ModelTaskRunner implements BrickTaskModel {
         if (!brick || brick.deleted) return { kind: 'stopped' };
         if (!brick.providerId) return { kind: 'failed', error: 'This Brick has no AI set up to think with' };
 
+        // Whether this check read a skill someone else wrote: from then on, changing anything asks first
+        const skillTurn: SkillTurn = { otherRead: false };
+        const skillFile = brick.skills?.length ? this.deps.skillFile : undefined;
         // A run that cannot have its Apps just now goes on with the web alone
         let apps: TaskAppsSession | null = null;
         try {
-            apps = (await this.deps.apps?.open(run)) ?? null;
+            apps = (await this.deps.apps?.open(run, () => skillTurn.otherRead)) ?? null;
         } catch {
             apps = null;
         }
@@ -65,6 +73,9 @@ export class ModelTaskRunner implements BrickTaskModel {
                 } catch {
                     return reads.add(JSON.stringify({ error: 'I could not read this page.' }));
                 }
+            }
+            if (name === READ_SKILL_TOOL && skillFile) {
+                return cutWithNote(JSON.stringify(await runReadSkill(args, { botId: run.brickId, skills: brick.skills, orbit: skillFile, turn: skillTurn })));
             }
             if (name === FINISH_CHECK_TOOL) {
                 const read = readFinish(args, run.kind);
@@ -90,11 +101,11 @@ export class ModelTaskRunner implements BrickTaskModel {
             if (run.checkpoint) reads.incomplete = true;
             return JSON.stringify({ error: 'That is not something a check can do.' });
         };
-        const tools = [...taskToolDefinitions(), ...(apps?.definitions ?? [])];
+        const tools = [...taskToolDefinitions(), ...(skillFile ? [readSkillDefinition()] : []), ...(apps?.definitions ?? [])];
         const ended = await this.deps.ai.runBrickTask({
             botId: run.brickId,
             providerId: brick.providerId,
-            system: taskPrompt(run, { name: brick.name, instructions: brick.instructions }, (this.deps.now ?? (() => new Date()))(), { apps: !!apps }),
+            system: [taskPrompt(run, { name: brick.name, instructions: brick.instructions }, (this.deps.now ?? (() => new Date()))(), { apps: !!apps }), skillFile ? skillsNote(brick.skills) : ''].filter(Boolean).join('\n\n'),
             user: 'Do this check now, then end it with finish_check.',
             tools,
             maxSteps: TASK_MAX_STEPS,
