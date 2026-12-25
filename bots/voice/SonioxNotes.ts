@@ -78,7 +78,9 @@ export class SonioxNotes implements ClipHearer {
 
             const body: Record<string, unknown> = { model: asyncModelFor(settings.model), file_id: fileId };
             // Plain language codes ("ar"), not regional ones ("ar-KW"), as for the live stream
-            if (settings.language) body.language_hints = [settings.language.split(/[-_]/)[0].toLowerCase()];
+            // A language fixed for the bot is the hint; else what the chat has shown the person uses. A hint leans, it never restricts
+            const hints = settings.language ? [settings.language.split(/[-_]/)[0].toLowerCase()] : settings.languages ?? [];
+            if (hints.length) body.language_hints = hints;
             // Names to expect, spelled as listed
             if (settings.terms?.length) body.context = { terms: settings.terms };
             const made = (await send(call, `${api}/transcriptions`, { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal })) as Transcription;

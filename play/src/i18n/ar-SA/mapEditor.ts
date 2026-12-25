@@ -461,6 +461,13 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
         },
         bots: {
             page: {
+                say: {
+                    title: "الشخصية",
+                    none: "لا شيء بعد",
+                    answers: "الردود",
+                    short: "قصيرة",
+                    asNeeded: "بقدر الحاجة",
+                },
                 voice: {
                     title: "الصوت",
                     offDoor: "متوقف · امنح {bot} صوتًا",

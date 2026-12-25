@@ -324,7 +324,7 @@ export interface BrickItemView {
     /** A watch: when it speaks. A goal: the outcome that counts as reached. */
     condition?: string | null;
     outcome?: string | null;
-    cadence: { type: 'once'; at: string } | { type: 'daily'; time: string; days: number[] } | { type: 'every'; minutes: number } | { type: 'none' };
+    cadence: { type: 'once'; at: string } | { type: 'daily'; time: string; days: number[] } | { type: 'every'; minutes: number; from?: string; to?: string } | { type: 'none' };
     timeZone: string;
     nextDueAt: string | null;
     /** Where the schedule itself comes next: a snooze moves one run and never this. */
@@ -1893,10 +1893,13 @@ export class AdminApiService {
         }
     }
 
-    /** The person was told about a row of failures. Called only after the tell went out. True when Orbit kept it. */
-    async keepItemTold(runId: string): Promise<boolean> {
+    /**
+     * The person was told about a row of failures. Called only after the tell went out, with the message that told them, or with
+     * none for a person it can never be said to. True when Orbit kept it.
+     */
+    async keepItemTold(runId: string, eventId?: string): Promise<boolean> {
         try {
-            await this.brickCall('post', `api/bricks/items/runs/${encodeURIComponent(runId)}/told`, {});
+            await this.brickCall('post', `api/bricks/items/runs/${encodeURIComponent(runId)}/told`, eventId ? { eventId } : {});
             return true;
         } catch (error) {
             console.warn('[AdminApiService] Could not keep that a run told its person:', error instanceof Error ? error.message : error);

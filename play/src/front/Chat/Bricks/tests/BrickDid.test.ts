@@ -8,11 +8,25 @@ vi.mock("../../../external-modules/bots/services/BotApiService", () => ({ botApi
 
 import { loadLocale } from "../../../../i18n/i18n-util.sync";
 import LL, { setLocale } from "../../../../i18n/i18n-svelte";
-import { brickDidList, parseDidPage, sayRun } from "../BrickDid";
+import {
+    brickDidList,
+    parseDidPage,
+    runMoreTask,
+    runOpens,
+    runShortLine,
+    runStatus,
+    runTitle,
+    sayRunFacts,
+    sayRunWhen,
+    type DidRun,
+} from "../BrickDid";
 
 const BRICK = "0b7c1d2e-1111-4222-8333-944455556666";
 const NOW = new Date(2026, 10, 16, 12, 0).getTime();
 const plain = (value: string) => value.replace(new RegExp("[\\u202f\\u00a0]", "g"), " ");
+
+const meta = (one: DidRun) => plain(`${runStatus(one, get(LL)).words} · ${sayRunFacts(one, NOW, get(LL), "en-US")}`);
+const read = (over: Record<string, unknown> = {}) => parseDidPage({ runs: [run(over)] }).runs[0];
 
 const run = (over: Record<string, unknown> = {}): Record<string, unknown> => ({
     runId: "r1",
@@ -45,10 +59,8 @@ describe("Everything Brick did (#2002)", () => {
         it("says a run the person asked for, and reads one from an Orbit that does not say as one the clock set off", () => {
             const page = parseDidPage({ runs: [run({ manual: true }), run({ runId: "r2" })] });
             expect(page.runs.map((one) => one.manual)).toEqual([true, false]);
-            expect(plain(sayRun(page.runs[0], NOW, get(LL), "en-US"))).toBe(
-                "Today, 7:31 AM · You asked for it · Told you"
-            );
-            expect(plain(sayRun(page.runs[1], NOW, get(LL), "en-US"))).toBe("Today, 7:31 AM · Told you");
+            expect(meta(page.runs[0])).toBe("Told you · Today, 7:31 AM · You asked for it");
+            expect(meta(page.runs[1])).toBe("Told you · Today, 7:31 AM");
         });
 
         it("reads the runs and the cursor, and drops what it cannot read", () => {
@@ -75,33 +87,61 @@ describe("Everything Brick did (#2002)", () => {
         });
     });
 
-    describe("what a run says", () => {
-        const say = (over: Record<string, unknown>) => {
-            const one = parseDidPage({ runs: [run(over)] }).runs[0];
-            return plain(sayRun(one, NOW, get(LL), "en-US"));
-        };
-
-        it("says when it ran, then what came of it", () => {
-            expect(say({ result: "Sent you the briefing" })).toBe("Today, 7:31 AM · Sent you the briefing");
-            expect(say({ outcome: "spoke" })).toBe("Today, 7:31 AM · Told you");
-            expect(say({ outcome: "quiet" })).toBe("Today, 7:31 AM · Nothing to report");
-            expect(say({ outcome: "waiting" })).toBe("Today, 7:31 AM · Needed something from you");
-            expect(say({ outcome: null })).toBe("Today, 7:31 AM · Nothing to report");
+    describe("what a row says", () => {
+        it("says how it ended, then when", () => {
+            const say = (over: Record<string, unknown>) => meta(read(over));
+            expect(say({ result: "Sent you the briefing" })).toBe("Told you · Today, 7:31 AM");
+            expect(say({ kind: "reminder" })).toBe("Reminded you · Today, 7:31 AM");
+            expect(say({ outcome: "quiet", result: "Long report" })).toBe("Nothing to report · Today, 7:31 AM");
+            expect(say({ outcome: "waiting", result: "More details" })).toBe("Needs you · Today, 7:31 AM");
+            expect(say({ outcome: null })).toBe("Nothing to report · Today, 7:31 AM");
+            expect(say({ state: "failed", error: "The site did not answer" })).toBe("Didn't work · Today, 7:31 AM");
+            expect(say({ state: "failed", told: true })).toBe("Didn't work · Today, 7:31 AM · I told you in chat");
+            expect(say({ state: "claimed", finishedAt: null, outcome: null })).toBe("Running now · Today, 7:30 AM");
+            expect(say({ state: "dropped", outcome: null })).toBe("Skipped · Today, 7:31 AM");
+            expect(say({ late: true })).toBe("Told you · Today, 7:31 AM · Late (due 7:30 AM)");
         });
 
-        it("says a failed run first, with why when Orbit says", () => {
-            expect(say({ state: "failed", error: "The site did not answer" })).toBe(
-                "Today, 7:31 AM · Didn't work: The site did not answer"
-            );
-            expect(say({ state: "failed", error: null })).toBe("Today, 7:31 AM · Didn't work");
+        it("names the day in the list, and the whole date on the report", () => {
+            const when = (day: number, whole = false) =>
+                plain(
+                    sayRunWhen(
+                        read({ finishedAt: new Date(2026, 10, day, 18, 30).toISOString() }),
+                        NOW,
+                        get(LL),
+                        "en-US",
+                        whole
+                    )
+                );
+            expect(when(15)).toBe("Yesterday, 6:30 PM");
+            expect(when(10)).toBe("Tue 10 Nov, 6:30 PM");
+            expect(when(16, true)).toBe("Mon 16 Nov 2026, 6:30 PM");
         });
 
-        it("says a run that is going or was skipped", () => {
-            expect(say({ state: "claimed", finishedAt: null, outcome: null })).toBe("Today, 7:30 AM · Running now");
-            expect(say({ state: "dropped", outcome: null })).toBe("Today, 7:31 AM · Skipped");
-            expect(say({ state: "dropped", outcome: null, result: "Paused before it ran" })).toBe(
-                "Today, 7:31 AM · Paused before it ran"
-            );
+        it("is headed by the task's first line, or a chosen title, or its kind when there are no words", () => {
+            expect(runTitle(read({ words: "\n  Check the sensors \nand tell me" }), get(LL))).toBe("Check the sensors");
+            expect(runTitle(read({ title: "  Seedlings ", words: "Check" }), get(LL))).toBe("Seedlings");
+            expect(runTitle(read({ words: "", kind: "watch" }), get(LL))).toBe("Watch");
+        });
+
+        it("shows the run's own few words, else the result as plain words, or why it did not work", () => {
+            expect(runShortLine(read({ headline: "Humidity is up", result: "Long" }))).toBe("Humidity is up");
+            expect(
+                runShortLine(read({ result: "## What changed\n\n- **Bench 3** rose\n- [log](https://example.com/x)" }))
+            ).toBe("What changed Bench 3 rose log");
+            expect(runShortLine(read({ result: "Line one\nline two" }))).toBe("Line one line two");
+            expect(runShortLine(read({ state: "failed", headline: "All good", error: "No answer" }))).toBe("No answer");
+            expect(runShortLine(read({ outcome: "quiet" }))).toBeNull();
+            expect(runShortLine(read({ state: "dropped", result: "Paused" }))).toBeNull();
+        });
+
+        it("opens only when there is more to see than the row", () => {
+            const quiet = read({ outcome: "quiet" });
+            expect(runOpens(quiet, get(LL))).toBe(false);
+            expect(runMoreTask(quiet, get(LL))).toBeNull();
+            expect(runOpens(read({ outcome: "quiet", words: "Check\nEvery bench" }), get(LL))).toBe(true);
+            expect(runOpens(read({ result: "Report" }), get(LL))).toBe(true);
+            expect(runOpens(read({ outcome: "quiet", eventId: "$e" }), get(LL))).toBe(true);
         });
     });
 

@@ -102,6 +102,8 @@ export function taskToolDefinitions(): ToolDefinition[] {
                         repeat: { type: 'string', enum: ['every_day', 'workdays', 'every_hours'], description: 'How often it checks.' },
                         when: { type: 'string', description: 'every_day or workdays: the time of day on THEIR clock, like "2026-11-15 09:00" (only the time of day counts).' },
                         hours: { type: 'integer', description: 'every_hours: how many hours between checks.' },
+                        from_time: { type: 'string', description: 'every_hours, only when they said which hours: the time of day it starts, 24 hour like "08:00".' },
+                        until_time: { type: 'string', description: 'every_hours, only when they said which hours: the time of day after which it does not run, like "23:00". "Until 11 PM" with no start said is until_time alone (it then starts at 08:00).' },
                         time_zone: { type: 'string', description: 'Only when no time zone is kept for them yet and they told you where they are: a name like "Asia/Kuwait".' },
                     },
                     required: ['text', 'speak_when', 'repeat'],
@@ -125,6 +127,8 @@ export function taskToolDefinitions(): ToolDefinition[] {
                         repeat: { type: 'string', enum: ['every_day', 'workdays', 'every_hours'], description: 'How often you check.' },
                         when: { type: 'string', description: 'every_day or workdays: the time of day on THEIR clock, like "2026-11-15 09:00" (only the time of day counts).' },
                         hours: { type: 'integer', description: 'every_hours: how many hours between checks.' },
+                        from_time: { type: 'string', description: 'every_hours, only when they said which hours: the time of day it starts, 24 hour like "08:00".' },
+                        until_time: { type: 'string', description: 'every_hours, only when they said which hours: the time of day after which it does not run, like "23:00". "Until 11 PM" with no start said is until_time alone (it then starts at 08:00).' },
                         time_zone: { type: 'string', description: 'Only when no time zone is kept for them yet and they told you where they are: a name like "Asia/Kuwait".' },
                     },
                     required: ['text', 'outcome', 'repeat'],
@@ -158,6 +162,9 @@ export function taskToolDefinitions(): ToolDefinition[] {
                         in_minutes: { type: 'integer', description: 'change: the new time as minutes from now.' },
                         repeat: { type: 'string', enum: ['none', 'every_day', 'workdays', 'every_hours'], description: 'change: how often (none is a reminder at one moment; every_hours is a watch, briefing or goal checking every few hours, with hours).' },
                         hours: { type: 'integer', description: 'change, every_hours: how many hours between checks.' },
+                        from_time: { type: 'string', description: 'change, a check every few hours: the time of day its hours start, like "08:00".' },
+                        until_time: { type: 'string', description: 'change, a check every few hours: the time of day its hours end, like "21:00" ("only until 9 PM" is this alone).' },
+                        all_day: { type: 'boolean', description: 'change: true when they want it to run at any hour again.' },
                         speak_when: { type: 'string', description: 'change, a watch: the new condition it speaks for.' },
                         outcome: { type: 'string', description: 'change, a goal: the new outcome that counts as reached.' },
                         time_zone: { type: 'string', description: 'Only when no time zone is kept for them yet, they told you where they are and the new time is a date and time: a name like "Asia/Kuwait".' },
@@ -197,6 +204,7 @@ export function taskToolsNote(settings: TaskSettings, now: number): string {
             'When you set one, say it in one message: what you will say, when (naming their time zone), that it comes here in this chat, and that they can ask you here to change, snooze or stop it, or do it any time in [Goals and tasks](#goals) (write that link exactly as it is). ' +
             'When they ask to snooze, or to be reminded again, after one came, find the one that went off last with my_tasks and snooze it. ' +
             'Never say you set, changed or cancelled one unless the tool said it worked. ' +
+            'A check every few hours runs day and night unless they say which hours ("until 11 PM", "only from 9 to 5"): then pass from_time and until_time, and never add hours they did not ask for. ' +
             'Pick the kind by what they want: a reminder says their own words at a time; a briefing brings them something every time it is due; a watch speaks only when its condition is met; a goal needs steps and time and speaks only when something changed. Never use one kind to stand in for another. ' +
             'A watch or a goal needs a check schedule: when they did not say how often, offer one specific schedule in your message and set it only when they say yes. Only a computer cannot be used for a step yet: if what they want needs one, say plainly that you cannot do that step yet.'
     );
@@ -313,13 +321,54 @@ function inMinutesOf(args: Record<string, unknown>): number | null {
     return typeof value === 'number' && Number.isFinite(value) && value >= 1 && value <= 525_600 ? Math.round(value) : null;
 }
 
+/** When a check keeps to hours and only an end was said ("until 11 PM"), when its day starts. */
+const DEFAULT_HOURS_START = '08:00';
+
+type Hours = { from: string; to: string };
+const hourGiven = (value: unknown): boolean => value !== undefined && value !== null && value !== '';
+const hourOf = (value: unknown): string | null => {
+    const match = typeof value === 'string' ? /^([01]?\d|2[0-3]):([0-5]\d)$/.exec(value.trim()) : null;
+    return match ? `${match[1].padStart(2, '0')}:${match[2]}` : timeOfDayOf(value);
+};
+
+/** The hours a check every few hours keeps to: what was said now, over what it already had. None at all is day and night. */
+function hoursWindow(args: Record<string, unknown>, hours: number, kept?: Partial<Hours>): { window: Hours | Record<string, never> } | { problem: Record<string, unknown> } {
+    if (args.all_day === true) return { window: {} };
+    // Once a day or less has no hours of the day: ones it kept are dropped unless some were said now
+    if (hours >= 24 && !hourGiven(args.from_time) && !hourGiven(args.until_time)) return { window: {} };
+    for (const given of [args.from_time, args.until_time]) {
+        if (hourGiven(given) && !hourOf(given)) return { problem: { error: 'Write the hours as "08:00" and "23:00" (their clock, 24 hour) and call again.' } };
+    }
+    const from = hourGiven(args.from_time) ? hourOf(args.from_time)! : kept?.from;
+    const to = hourGiven(args.until_time) ? hourOf(args.until_time)! : kept?.to;
+    if (!from && !to) return { window: {} };
+    if (hours >= 24) return { problem: { error: 'Hours of the day only fit a check that comes more than once a day. Ask them how often, once.' } };
+    if (!to) return { problem: { error: 'Until what time of day should it run? Ask them once, then pass until_time too.' } };
+    const start = from ?? (to > DEFAULT_HOURS_START ? DEFAULT_HOURS_START : null);
+    if (!start) return { problem: { error: 'From what time of day should it start? Ask them once, then pass from_time too.' } };
+    if (start === to) return { problem: { error: 'The start and the end are the same time. Ask them which hours, once.' } };
+    return { window: { from: start, to } };
+}
+
+/** "8:00 AM" for "08:00". */
+const clockOf = (time: string): string => {
+    const [hour, minute] = time.split(':').map(Number);
+    return `${hour % 12 || 12}:${String(minute).padStart(2, '0')} ${hour < 12 ? 'AM' : 'PM'}`;
+};
+
+const HOURS_NOTE =
+    ' It keeps to hours: say both the start and the end and the time zone ("from 8:00 AM to 11:00 PM, Kuwait time"), also a start they did not say, and that nothing runs outside them.';
+const keepsHours = (cadence: BrickItemView['cadence']): boolean => cadence.type === 'every' && Boolean(cadence.from && cadence.to);
+
 /** A cadence the person's words mean, or the plain thing to tell the model when it cannot be made. */
 function cadenceFrom(args: Record<string, unknown>, settings: TaskSettings, timeZone: string, now: number): { cadence: Record<string, unknown> } | { problem: Record<string, unknown> } {
     const repeat = repeatOf(args.repeat);
     if (repeat === 'every_hours') {
         const hours = hoursOf(args);
         if (hours === null) return { problem: { error: 'Every how many hours? Ask them once, then pass hours (a whole number).' } };
-        return { cadence: { type: 'every', minutes: hours * 60 } };
+        const kept = hoursWindow(args, hours);
+        if ('problem' in kept) return kept;
+        return { cadence: { type: 'every', minutes: hours * 60, ...kept.window } };
     }
     if (repeat !== 'none') {
         const time = timeOfDayOf(args.when);
@@ -375,7 +424,10 @@ function refusal(answer: ItemRefused): Record<string, unknown> {
 }
 
 const cadenceWords = (cadence: BrickItemView['cadence'], workdays: number[] | null): string | null => {
-    if (cadence.type === 'every') return cadence.minutes % 60 === 0 ? (cadence.minutes === 60 ? 'every hour' : `every ${cadence.minutes / 60} hours`) : `every ${cadence.minutes} minutes`;
+    if (cadence.type === 'every') {
+        const often = cadence.minutes % 60 === 0 ? (cadence.minutes === 60 ? 'every hour' : `every ${cadence.minutes / 60} hours`) : `every ${cadence.minutes} minutes`;
+        return cadence.from && cadence.to ? `${often} from ${clockOf(cadence.from)} to ${clockOf(cadence.to)}` : often;
+    }
     if (cadence.type !== 'daily') return null;
     if (cadence.days.length === 7) return 'every day';
     if (workdays && cadence.days.length === workdays.length && cadence.days.every((day, index) => day === [...workdays].sort((a, b) => a - b)[index])) return 'on their workdays';
@@ -533,7 +585,7 @@ async function setTimed(kind: Timed, args: Record<string, unknown>, settings: Ta
     if ('problem' in built) return built.problem;
     // Every few hours does not depend on their clock; a time of day does, so the zone is part of what was asked only then. The key is a JSON
     // array so words that hold the separator can never make two different asks one.
-    const key = JSON.stringify([kind, context.botId, context.userId, words, condition, outcome, built.cadence, repeat === 'every_hours' ? '' : timeZone]);
+    const key = JSON.stringify([kind, context.botId, context.userId, words, condition, outcome, built.cadence, repeat === 'every_hours' && !built.cadence.from ? '' : timeZone]);
     const before = justSet.get(key);
     const again = { note: 'Already set a moment ago, once. Do not set it again.' };
     if (before && now - before.at < JUST_SET_MS) return { ...before.result, ...again };
@@ -586,7 +638,7 @@ async function createItem(
         comes: item.nextDueAt ? sayMoment(item.nextDueAt, item.timeZone, now) : null,
         ...(repeats ? { repeats } : {}),
         time_zone: item.timeZone,
-        note: KIND_NOTES[made.kind],
+        note: KIND_NOTES[made.kind] + (keepsHours(item.cadence) ? HOURS_NOTE : ''),
     };
     justSet.set(key, { at: now, result });
     if (justSet.size > 200) justSet.delete(justSet.keys().next().value!);
@@ -642,6 +694,24 @@ async function changeTask(args: Record<string, unknown>, settings: TaskSettings,
                     const time = timeOfDayOf(args.when);
                     if (!time) return { error: 'The new time is not written as "2026-11-16 09:00" (their clock, 24 hour; only the time of day counts). Write it that way and call again.' };
                     keptCadence = { type: 'daily', time, days: stored.days };
+                }
+            }
+            // The hours of a check every few hours: changed alone ("only until 9 PM"), or kept when only how often changes
+            const hoursSaid = hourGiven(args.from_time) || hourGiven(args.until_time) || args.all_day === true;
+            const everySaid = repeatOf(args.repeat) === 'every_hours';
+            if (!keptCadence && ((hoursSaid && !repeatSaid) || (everySaid && args.all_day !== true))) {
+                const listed = await context.admin.listBrickItems(context.botId, context.userId);
+                if (refused(listed)) return refusal(listed);
+                const stored = listed.items.find((candidate) => candidate.id === id)?.cadence;
+                const before = stored?.type === 'every' ? stored : undefined;
+                const hours = everySaid ? hoursOf(args) : before ? before.minutes / 60 : null;
+                if (hoursSaid && !everySaid && !before) {
+                    return { error: 'Hours of the day only fit a check every few hours. Ask them how often, then call again with repeat every_hours, hours, and the times.' };
+                }
+                if (hours !== null) {
+                    const window = hoursWindow(args, hours, before);
+                    if ('problem' in window) return window.problem;
+                    keptCadence = { type: 'every', minutes: everySaid ? hours * 60 : before!.minutes, ...window.window };
                 }
             }
             if (keptCadence) {
@@ -701,5 +771,6 @@ async function changeTask(args: Record<string, unknown>, settings: TaskSettings,
         }
         return { [done]: true, ...view(item, now, settings.workdays, readOn), note: 'Tell them it is running now and the result comes here in this chat. Its own schedule is as it was.' };
     }
-    return { [done]: true, ...view(item, now, settings.workdays, readOn), note: item.nextDueAt ? 'Tell them plainly what you did, and when it comes next.' : 'Tell them plainly what you did.' };
+    const note = item.nextDueAt ? 'Tell them plainly what you did, and when it comes next.' : 'Tell them plainly what you did.';
+    return { [done]: true, ...view(item, now, settings.workdays, readOn), note: note + (action === 'change' && keepsHours(item.cadence) ? HOURS_NOTE : '') };
 }

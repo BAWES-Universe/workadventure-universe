@@ -96,6 +96,19 @@ describe('how a check ends', () => {
         expect(readFinish({ result: 'explode' }, 'goal')).toMatchObject({ ok: false });
     });
 
+    it('keeps a few words on what a message was, and what a goal that asks is about, with keys hidden and cut to size', () => {
+        const told = readFinish({ result: 'tell_them', message: "Today: standup at 10", headline: "Sent you today's plan." }, 'schedule');
+        expect(told).toMatchObject({ ok: true, result: { headline: "Sent you today's plan" } });
+        expect(readFinish({ result: 'reached', message: 'Approved', evidence: 'The PDF is there', headline: 'Told you it is approved' }, 'goal')).toMatchObject({ result: { headline: 'Told you it is approved' } });
+        expect(readFinish({ result: 'ask_them', ask: 'unsure', message: 'Is it done?', topic: 'visa' }, 'goal')).toMatchObject({ result: { topic: 'visa' } });
+        const hidden = readFinish({ result: 'tell_them', message: 'x', headline: 'Sent key re_XWcA8Yvo1234abcdefghij' }, 'watch');
+        expect(JSON.stringify(hidden)).not.toContain('re_XWcA8Yvo1234abcdefghij');
+        const long = readFinish({ result: 'ask_them', ask: 'unsure', message: 'x', topic: 'a'.repeat(200) }, 'goal');
+        expect(long.ok && long.result.kind === 'ask' && long.result.topic?.length).toBe(30);
+        const bare = readFinish({ result: 'tell_them', message: 'x' }, 'watch');
+        expect(bare.ok && 'headline' in bare.result).toBe(false);
+    });
+
     it('lets only a goal ask its person once, and only with what it found and which question it is', () => {
         expect(readFinish({ result: 'ask_them', ask: 'unsure', message: 'Is it done?' }, 'watch')).toMatchObject({ ok: false });
         expect(readFinish({ result: 'ask_them', ask: 'unsure' }, 'goal')).toMatchObject({ ok: false });
@@ -253,7 +266,10 @@ describe('a watch, a briefing or a goal runs on a model', () => {
             await runner.idle();
             expect(reports[0].report).toMatchObject({ state: 'done', outcome: 'waiting', ask: 'unsure', result: 'The site shows Pending, not Issued. Is the visa in hand?', progress: { statusLine: 'Waiting on the decision' } });
             expect(say).toHaveBeenCalledTimes(1);
-            expect(say).toHaveBeenCalledWith('brick-1', '@sara:matrix.test', 'The site shows Pending, not Issued. Is the visa in hand?\n\nYou can tell me: close it, keep going, or change it.', 'brick-run:run-1');
+            // The message is what it found; the three answers go with it for the card the game draws under it
+            expect(say).toHaveBeenCalledWith('brick-1', '@sara:matrix.test', 'The site shows Pending, not Issued. Is the visa in hand?', 'brick-run:run-1', {
+                goalAsk: { v: 1, itemId: expect.any(String), ask: 'unsure', words: expect.any(String) },
+            });
             expect(api.keepAsked).toHaveBeenCalledWith('run-1');
             const order = [(api.report as any).mock.invocationCallOrder[0], say.mock.invocationCallOrder[0], (api.keepAsked as any).mock.invocationCallOrder[0]];
             expect(order).toEqual([...order].sort((a, b) => a - b));
@@ -307,7 +323,7 @@ describe('a watch, a briefing or a goal runs on a model', () => {
         await first.runner.idle();
         expect(first.reports[0].report).toMatchObject({ state: 'failed', error: "I can't check your calendar yet" });
         expect(first.say).toHaveBeenCalledWith('brick-1', '@sara:matrix.test', failedText(run(), "I can't check your calendar yet"), 'brick-run-told:run-1'.replace('brick-run-told', 'brick-told'));
-        expect(first.api.keepTold).toHaveBeenCalledWith('run-1');
+        expect(first.api.keepTold).toHaveBeenCalledWith('run-1', '$e1');
         // The tell did not go out: it is not kept, so the next failure asks again
         const second = setUp([run({ kind: 'schedule' })], result({ kind: 'failed', error: 'x' }), { tell: true, say: async () => ({ ok: false, reason: 'unsure' }) });
         await second.runner.tick();
@@ -877,7 +893,7 @@ describe('a run Orbit gave up on with no report is told once', () => {
         const { runner, say, api } = setUp([], result({ kind: 'unsure' }), { failed: [failedNotice()] });
         await runner.tick();
         expect(say).toHaveBeenCalledWith('brick-1', '@sara:matrix.test', failedText({ words: 'Call the bank', kind: 'reminder' }, 'the chat was not there'), 'brick-told:run-77');
-        expect(api.keepTold).toHaveBeenCalledWith('run-77');
+        expect(api.keepTold).toHaveBeenCalledWith('run-77', '$e1');
     });
 
     it('does not promise another try for a reminder Orbit gave up on, but does for something that comes round again', () => {

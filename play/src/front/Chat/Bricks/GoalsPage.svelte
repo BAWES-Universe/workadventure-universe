@@ -7,7 +7,10 @@
     import { warningMessageStore } from "../../Stores/ErrorStore";
     import {
         groupGoalItems,
+        isHeld,
+        isPausedWithGoal,
         myGoalsList,
+        sayCarriesOn,
         sayDone,
         saySnoozed,
         sayStatus,
@@ -82,24 +85,20 @@
 
     const nameOf = (item: GoalItem) => item.brickName || names[item.brickId] || "";
     // $LL and $locale are passed in from the markup, so a change of language redraws these lines
-    const line = (item: GoalItem, ll: TranslationFunctions, lang: string) => {
-        const said =
-            item.group === "done"
-                ? [sayDone(item, ll, lang)]
-                : item.group === "progress"
-                ? [sayStatus(item, ll)]
-                : [
-                      item.state === "paused" ? ll.chat.brick.goals.paused() : "",
-                      sayWhen(item, Date.now(), ll, lang),
-                      saySnoozed(item, Date.now(), ll, lang),
-                  ];
-        return [nameOf(item), ...said].filter((bit) => bit !== "").join(" · ");
-    };
-    // A check paused with its goal: only the goal's own Resume (on its Brick's page) brings it back
-    const pausedWithGoal = (item: GoalItem, all: GoalItem[]) =>
-        item.state === "paused" &&
-        item.goalId !== null &&
-        all.some((one) => one.id === item.goalId && one.state === "paused");
+    const line = (item: GoalItem, all: GoalItem[], ll: TranslationFunctions, lang: string) =>
+        [nameOf(item), ...said(item, all, ll, lang)].filter((bit) => bit !== "").join(" · ");
+    function said(item: GoalItem, all: GoalItem[], ll: TranslationFunctions, lang: string): string[] {
+        const g = ll.chat.brick.goals;
+        if (item.group === "done") return [sayDone(item, ll, lang)];
+        const waits = item.state === "on" && isHeld(item, all) ? sayCarriesOn(item, Date.now(), ll, lang, all) : "";
+        if (item.group === "progress") {
+            // What needs the person comes before what waits
+            return [waits && !item.asking ? g.pageGoalHeld({ when: waits }) : sayStatus(item, ll, lang, all)];
+        }
+        if (item.state === "paused") return [isPausedWithGoal(item, all) ? g.pausedWithGoal() : g.paused()];
+        if (waits) return [g.pageCheckHeld({ when: waits })];
+        return [sayWhen(item, Date.now(), ll, lang), saySnoozed(item, Date.now(), ll, lang)];
+    }
 </script>
 
 <div class="gp flex h-full min-h-0 flex-col" data-testid="goalsPage">
@@ -126,6 +125,7 @@
                     {#each part.rows as item (item.id)}
                         <div
                             class="bkg-tap row"
+                            class:hours={item.cadence.type === "every" && item.cadence.from !== undefined}
                             role="button"
                             tabindex="0"
                             aria-label={$LL.chat.brick.goals.openOnPage({ words: item.words, name: nameOf(item) })}
@@ -137,11 +137,11 @@
                             <span class="face"><BrickPicture look={looks[item.brickId]} /></span>
                             <span class="bkg-mtx"
                                 ><span class="bkg-t">{item.words}</span><span class="bkg-cn"
-                                    >{line(item, $LL, $locale)}</span
+                                    >{line(item, $items, $LL, $locale)}</span
                                 ></span
                             >
                             {#if item.group === "scheduled"}
-                                {#if pausedWithGoal(item, $items)}
+                                {#if isPausedWithGoal(item, $items)}
                                     <!-- Paused with its goal: no button of its own -->
                                 {:else}
                                     <!-- svelte-ignore a11y-click-events-have-key-events a11y-no-static-element-interactions -->
@@ -253,6 +253,14 @@
         justify-content: flex-end;
         gap: 6px;
         max-width: 55%;
+    }
+    /* A check that keeps to hours says more, so its buttons go under its words */
+    .row.hours {
+        flex-wrap: wrap;
+    }
+    .row.hours .act {
+        flex-basis: 100%;
+        max-width: 100%;
     }
     .note {
         margin-top: 12px;

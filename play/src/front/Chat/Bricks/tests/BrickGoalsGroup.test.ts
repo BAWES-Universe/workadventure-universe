@@ -5,6 +5,7 @@ const game = vi.hoisted(() => ({
     getBrickItems: vi.fn<(brickId: string) => Promise<unknown>>(),
     tapBrickItem: vi.fn<(brickId: string, itemId: string, action: string, key?: string) => Promise<unknown>>(),
     openBrickChat: vi.fn<(brickId: string) => Promise<{ sendMessage: (text: string) => void } | undefined>>(),
+    typeInBrickChat: vi.fn<(brickId: string, words: string) => Promise<void>>(),
     sendMessage: vi.fn<(text: string) => void>(),
     warn: vi.fn<(message: string) => void>(),
 }));
@@ -14,7 +15,7 @@ vi.mock("svelte", async () => await import("svelte/internal"));
 vi.mock("../../../external-modules/bots/services/BotApiService", () => ({
     botApiService: { getBrickItems: game.getBrickItems, tapBrickItem: game.tapBrickItem },
 }));
-vi.mock("../BrickChat", () => ({ openBrickChat: game.openBrickChat }));
+vi.mock("../BrickChat", () => ({ openBrickChat: game.openBrickChat, typeInBrickChat: game.typeInBrickChat }));
 vi.mock("../../../Stores/ErrorStore", () => ({ warningMessageStore: { addWarningMessage: game.warn } }));
 
 import { loadLocale } from "../../../../i18n/i18n-util.sync";
@@ -86,6 +87,7 @@ describe("Goals and tasks group on a Brick's page (#2002)", () => {
         game.getBrickItems.mockResolvedValue({ items: [] });
         game.tapBrickItem.mockResolvedValue({});
         game.openBrickChat.mockResolvedValue({ sendMessage: game.sendMessage });
+        game.typeInBrickChat.mockResolvedValue(undefined);
         target = document.createElement("div");
         document.body.appendChild(target);
     });
@@ -169,7 +171,7 @@ describe("Goals and tasks group on a Brick's page (#2002)", () => {
         game.getBrickItems.mockResolvedValue({ items: [goal({ state: "paused" })] });
         await press("goalPause");
         expect(game.tapBrickItem).toHaveBeenLastCalledWith(BOT, "g1", "pause");
-        expect(text(byId("goalStatus"))).toBe("Paused");
+        expect(text(byId("goalStatus"))).toBe("Paused · nothing runs until you resume");
         expect(byId("goalPause")).toBeNull();
         game.getBrickItems.mockResolvedValue({ items: [goal()] });
         await press("goalResume");
@@ -209,7 +211,7 @@ describe("Goals and tasks group on a Brick's page (#2002)", () => {
         expect(all("goalScheduled").map((one) => text(one))).toEqual([
             expect.stringMatching(/Run now Snooze$/),
             expect.stringMatching(/Daily, 8:00.AM · by you Run now Pause$/),
-            "Flight under KWD 90Paused · Every 6 hours · by you Run now Resume",
+            "Flight under KWD 90Paused · by you Run now Resume",
         ]);
         await press("goalSnooze");
         expect(game.tapBrickItem).toHaveBeenLastCalledWith(BOT, "r", "snooze");
@@ -225,7 +227,7 @@ describe("Goals and tasks group on a Brick's page (#2002)", () => {
         await show([goal({ state: "paused", checks: [check({ state: "paused" })] })]);
         expect(all("goalScheduled")).toHaveLength(1);
         expect(text(byId("goalScheduled"))).toContain("Check my visa status");
-        expect(text(byId("goalScheduled"))).toContain("Paused");
+        expect(text(byId("goalScheduled"))).toContain("Paused with its goal · by Brick");
         expect(byId("goalScheduled")?.querySelector("button")).toBeNull();
         expect(all("goalResume")).toHaveLength(1);
         expect(byId("goalCard")?.querySelector('[data-testid="goalResume"]')).not.toBeNull();
@@ -326,21 +328,37 @@ describe("Goals and tasks group on a Brick's page (#2002)", () => {
     });
 
     it("asks the question a goal has open, and Keep going answers it", async () => {
-        await show([goal({ asking: "unsure" })]);
-        expect(text(byId("goalAsk"))).toBe("Brick isn't sure it got there. Is this done?");
+        await show([goal({ asking: "unsure", asked: "The site says Issued, but there's no visa yet." })]);
+        expect(text(byId("goalStatus"))).toBe("Needs you · not sure it's done");
+        expect(text(byId("goalAsk"))).toBe(
+            "Asked you in chat: The site says Issued, but there's no visa yet. Is it done? Close it Keep going Change it"
+        );
+        expect(byId("goalPause")).toBeNull();
+        expect(byId("goalDone")).toBeNull();
         game.getBrickItems.mockResolvedValue({ items: [goal()] });
         await press("goalKeep");
         expect(game.tapBrickItem).toHaveBeenLastCalledWith(BOT, "g1", "keep");
         expect(byId("goalAsk")).toBeNull();
         await show([goal({ asking: "date_passed" })]);
-        expect(text(all("goalAsk")[0])).toBe("The date this was for has passed. Close it, or keep going?");
+        expect(text(all("goalAsk")[0])).toBe(
+            "The date this was for has passed. Close it, or keep going? Close it Keep going Change it"
+        );
     });
 
-    it("opens the chat with the goal named when the person taps Change, with no form", async () => {
+    it("closes a goal it asked about with Close it, and begins the change message with Change it", async () => {
+        await show([goal({ asking: "unsure" })]);
+        await press("goalChange");
+        expect(game.typeInBrickChat).toHaveBeenCalledWith(BOT, "Change my goal “Visa in hand before 12 Dec”:");
+        expect(game.tapBrickItem).not.toHaveBeenCalled();
+        await press("goalClose");
+        expect(game.tapBrickItem).toHaveBeenLastCalledWith(BOT, "g1", "done");
+    });
+
+    it("begins the change message in the Brick's chat when the person taps Change, and sends nothing", async () => {
         await show([goal()]);
         await press("goalChange");
-        expect(game.openBrickChat).toHaveBeenCalledWith(BOT);
-        expect(game.sendMessage).toHaveBeenCalledWith("I'd like to change this one: “Visa in hand before 12 Dec”");
+        expect(game.typeInBrickChat).toHaveBeenCalledWith(BOT, "Change my goal “Visa in hand before 12 Dec”:");
+        expect(game.sendMessage).not.toHaveBeenCalled();
         expect(target.querySelector("input, textarea, form")).toBeNull();
     });
 
