@@ -287,7 +287,7 @@
 <style>
     .cb-row {
         list-style: none;
-        padding: 4px 8px 8px;
+        padding: 10px 8px 8px;
     }
     .cb {
         display: flex;

@@ -7,6 +7,7 @@
     import PageRow from "../../external-modules/bots/components/page/PageRow.svelte";
     import { whenLabel } from "../../external-modules/bots/usageModel";
     import { warningMessageStore } from "../../Stores/ErrorStore";
+    import { apart } from "../../Utils/dateLocale";
     import BrickPicture from "./BrickPicture.svelte";
     import { shortDay } from "./Brick";
     import {
@@ -26,6 +27,7 @@
         type ReceiptLine,
     } from "./Usage";
     import UsageMoney from "./UsageMoney.svelte";
+    import { actionText, inOwnWords, lineLabel, lineValue, quietValue, takenWords } from "./UsageWording";
     import { askMyUsageForMore, loadMyUsage, myUsageFailed, myUsageSettled, myUsageStore } from "./UsageStore";
     import { IconChevronDown } from "@wa-icons";
 
@@ -132,7 +134,7 @@
     const coversText = (covers: CreditCategory[], text: Words) =>
         covers.length > 1 ? text.coversBoth() : covers[0] === "apps" ? text.coversApps() : text.coversComputers();
     const creditHint = (credit: ExtraCredit, text: Words, locale: string | undefined) => {
-        const name = credit.fromName ?? text.extraCreditUniverse();
+        const name = apart(credit.fromName ?? text.extraCreditUniverse(), locale);
         const covers = coversText(credit.covers, text);
         return credit.until
             ? text.extraCreditFrom({ name, covers, day: shortDay(credit.until, locale) })
@@ -145,10 +147,10 @@
             ? text.botUsesComputer()
             : text.botUsesApps();
 
-    function paidBy(item: ActivityItem, text: Words): string {
+    function paidBy(item: ActivityItem, text: Words, locale: string | undefined): string {
         if (item.payer === "you") return text.paidByYou();
         if (item.payer === "universe") return text.paidByUniverse();
-        return text.paidByName({ name: item.payerName ?? text.extraCreditUniverse() });
+        return text.paidByName({ name: apart(item.payerName ?? text.extraCreditUniverse(), locale) });
     }
 
     function activityWhen(at: string, text: Words, locale: string | undefined): string {
@@ -167,18 +169,22 @@
      * An outcome this page does not know reads as done, but keeps its own headline when Orbit sends one (a genuine done task, which
      * Orbit also gives the word "Done", shows none).
      */
-    function headline(item: ActivityItem, text: Words): string {
+    function headline(item: ActivityItem, text: Words, locale: string | undefined): string {
         if (item.state === "refunded" && item.outcome !== "unconfirmed") return "";
-        // Orbit's own words for how a task ended are shown as Orbit says them; ours are only for an Orbit that sent none
-        if (item.outcome === "partial") return item.outcomeText ?? text.activityPartly();
-        if (item.outcome === "failed") return item.outcomeText ?? text.activityDidntFinish();
-        if (item.outcome === "unconfirmed") return item.outcomeText ?? text.activityCouldntConfirm();
+        // Orbit's own words for how a task ended are shown as Orbit says them in English; ours are for another language, and for
+        // an Orbit that sent none. A stopped task keeps Orbit's, which say what stopped it
+        const orbit = inOwnWords(locale) ? null : item.outcomeText;
+        if (item.outcome === "partial") return orbit ?? text.activityPartly();
+        if (item.outcome === "failed") return orbit ?? text.activityDidntFinish();
+        if (item.outcome === "unconfirmed") return orbit ?? text.activityCouldntConfirm();
         if (item.outcome === "stopped") return item.outcomeText ?? text.activityStopped();
-        if (item.outcome === "deciding") return item.outcomeText ?? text.activityDeciding();
+        if (item.outcome === "deciding") return orbit ?? text.activityDeciding();
         if (item.outcome === "refund_pending") {
-            if (item.outcomeText) return item.outcomeText;
+            if (orbit) return orbit;
             const owed = item.refundPendingMicros !== undefined ? exactDollars(item.refundPendingMicros) : null;
-            return owed ? text.activityRefundPending({ amount: owed }) : text.activityRefundPendingNoAmount();
+            return owed
+                ? text.activityRefundPending({ amount: apart(owed, locale) })
+                : text.activityRefundPendingNoAmount();
         }
         return item.unknownOutcome && item.outcomeText ? item.outcomeText : "";
     }
@@ -200,39 +206,31 @@
 
     function activityHint(item: ActivityItem, text: Words, locale: string | undefined): string {
         const when = activityWhen(item.at, text, locale);
+        const join = (...parts: string[]) =>
+            parts
+                .filter(Boolean)
+                .map((part) => apart(part, locale))
+                .join(" · ");
         // A refunded task nobody could confirm says so beside the refund: its delivery is still not known
         if (item.state === "refunded") {
             return item.outcome === "unconfirmed"
-                ? [when, headline(item, text), text.refunded()].filter(Boolean).join(" · ")
-                : `${when} · ${text.activityRefunded()}`;
+                ? join(when, headline(item, text, locale), text.refunded())
+                : join(when, text.activityRefunded());
         }
-        const partly = headline(item, text);
-        if (item.payer !== "you") {
-            return [when, partly, nothingPaid(item) ? "" : paidBy(item, text)].filter(Boolean).join(" · ");
-        }
-        const what =
-            item.category === "apps"
-                ? text.activityApps()
-                : item.category === "computer"
-                ? text.activityComputer()
-                : "";
+        const partly = headline(item, text, locale);
         const spent =
             item.spentMicros !== null
                 ? spentLabel(item.spentMicros, locale, text.lessThanTenthOfCent())
                 : priceUnknown(item)
                 ? text.amountUnavailable()
                 : "";
-        return [when, partly, spent, what].filter(Boolean).join(" · ");
-    }
-
-    function lineValue(line: ReceiptLine, text: Words, locale: string | undefined) {
-        const { amountMicros, note } = line;
-        if (amountMicros !== null) return spentLabel(amountMicros, locale, text.lessThanTenthOfCentInLine());
-        if (note === PRICE_NOT_KNOWN) return text.amountUnavailable();
-        // A computer given back: Orbit's word for it ("Given back") and what it got back, said the way Orbit says amounts
-        const back = note !== null && line.returnedMicros !== null ? exactDollars(line.returnedMicros) : null;
-        if (note !== null && back) return `${note} ${back}`;
-        return note ?? text.activityNothingTaken();
+        // Computer time says what it took whoever paid for it (who paid is inside the receipt); someone else's money is not
+        const computerTime = item.category === "computer" && item.payer !== "sponsor" && spent !== "";
+        if (item.payer !== "you" && !computerTime) {
+            return join(when, partly, nothingPaid(item) ? "" : paidBy(item, text, locale));
+        }
+        if (item.category === "computer") return join(when, partly, text.activityComputer(), spent);
+        return join(when, partly, spent, item.category === "apps" ? text.activityApps() : "");
     }
 
     /** Every outcome but done and refunded shows its actions: a task that did not finish says what each step did */
@@ -395,8 +393,8 @@
                 {#each usage.credit as credit, index (index)}
                     <PageRow
                         title={text.creditOfTotal({
-                            available: availableText(credit.availableMicros, $locale),
-                            total: availableText(credit.totalMicros, $locale),
+                            available: apart(availableText(credit.availableMicros, $locale), $locale),
+                            total: apart(availableText(credit.totalMicros, $locale), $locale),
                         })}
                         hint={creditHint(credit, text, $locale)}
                         on
@@ -411,11 +409,14 @@
                     <div class="br" data-testid="usageBotRow">
                         <span class="face"><BrickPicture look={looks[bot.id]} /></span>
                         <div class="tx">
-                            <div class="t">{bot.name}</div>
+                            <div class="t"><bdi>{bot.name}</bdi></div>
                             <div class="m">
                                 {bot.spentMicros > 0
                                     ? text.botSpent({
-                                          amount: spentLabel(bot.spentMicros, $locale, text.lessThanTenthOfCent()),
+                                          amount: apart(
+                                              spentLabel(bot.spentMicros, $locale, text.lessThanTenthOfCent()),
+                                              $locale
+                                          ),
                                           uses: botUses(bot, text),
                                       })
                                     : text.botNone()}
@@ -439,7 +440,7 @@
                         on:click={() => (openId = openId === item.id ? undefined : item.id)}
                     >
                         <div class="tx">
-                            <div class="t">{item.title}</div>
+                            <div class="t"><bdi>{item.title}</bdi></div>
                             <div class="m">{activityHint(item, text, $locale)}</div>
                         </div>
                         <span class="chev"><IconChevronDown font-size="18" /></span>
@@ -449,12 +450,18 @@
                             {#if showsActions(item)}
                                 {#each item.actions as action, index (index)}
                                     <div class="rl" data-testid="usageReceiptAction">
-                                        <span>{action.text}</span>
+                                        <span>{actionText(action, text, $locale)}</span>
                                         {#if action.outcome === "failed"}
-                                            <b class="q">{action.takenText ?? text.activityNothingTaken()}</b>
+                                            <b class="q"
+                                                >{action.takenText
+                                                    ? takenWords(action.takenText, text, $locale)
+                                                    : text.activityNothingTaken()}</b
+                                            >
                                         {:else if action.outcome === "unknown"}
                                             <!-- Not confirmed: only Orbit's words for what was taken, never a claim of ours -->
-                                            {#if action.takenText}<b class="q">{action.takenText}</b>{/if}
+                                            {#if action.takenText}<b class="q"
+                                                    >{takenWords(action.takenText, text, $locale)}</b
+                                                >{/if}
                                         {:else if action.amountMicros !== null}
                                             <b
                                                 >{spentLabel(
@@ -472,25 +479,26 @@
                             {/if}
                             {#each shownLines(item) as line, index (index)}
                                 <div class="rl">
-                                    <span>{line.label}</span><b
-                                        class:q={line.amountMicros === null && line.note === PRICE_NOT_KNOWN}
-                                        >{lineValue(line, text, $locale)}</b
+                                    <span>{lineLabel(line, text, $locale)}</span><b class:q={quietValue(line)}
+                                        ><bdi>{lineValue(line, text, $locale)}</bdi></b
                                     >
                                 </div>
                             {/each}
                             {#if item.state === "refunded" && item.outcome !== "unconfirmed"}
                                 <p class="why" data-testid="usageReceiptWhy">{text.receiptRefundedWhy()}</p>
                             {:else if item.outcomeNote}
-                                <p class="why" data-testid="usageReceiptWhy">{item.outcomeNote}</p>
+                                <p class="why" dir="auto" data-testid="usageReceiptWhy">{item.outcomeNote}</p>
                             {/if}
                             <div class="rfoot">
-                                {#if headline(item, text)}
-                                    <span class="paid" data-testid="usageReceiptPartly">{headline(item, text)}</span>
+                                {#if headline(item, text, $locale)}
+                                    <span class="paid" data-testid="usageReceiptPartly"
+                                        >{headline(item, text, $locale)}</span
+                                    >
                                 {/if}
                                 {#if item.state === "refunded"}
                                     <span class="paid">{text.refunded()}</span>
                                 {:else if !nothingPaid(item)}
-                                    <span class="paid">{paidBy(item, text)}</span>
+                                    <span class="paid">{paidBy(item, text, $locale)}</span>
                                 {/if}
                             </div>
                         </div>
@@ -593,9 +601,13 @@
         border: 0;
         background: none;
         color: inherit;
-        text-align: left;
+        text-align: start;
         font: inherit;
         cursor: pointer;
+    }
+    /* The keyboard ring is drawn inside the row: the scrolling body cuts off anything outside it. */
+    .act:focus-visible {
+        outline-offset: -2px;
     }
     .act.open {
         background: rgba(255, 255, 255, 0.08);
@@ -650,7 +662,7 @@
     .rl b {
         font-weight: 600;
         color: #fff;
-        text-align: right;
+        text-align: end;
     }
     .rl b.q {
         font-weight: 500;

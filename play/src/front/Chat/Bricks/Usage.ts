@@ -1,3 +1,5 @@
+import { dateLocale } from "../../Utils/dateLocale";
+
 /**
  * A person's usage (game #1999 and the credits and grants work), as Orbit's `/api/me/usage` sends it: real numbers. Universe
  * AI in replies with the time they reset, Instant Apps and computers in dollars, extra credit, what each Brick spent, and one
@@ -93,9 +95,33 @@ export type ActivityOutcome =
     | "refund_pending";
 export type ActivityPayer = "you" | "universe" | "sponsor";
 
+const SAID_WHAT = ["instant", "computer", "apps", "thinking", "speaking", "replies", "waiting", "waking"] as const;
+const SAID_NOTE = [
+    "nothing",
+    "own_key",
+    "universe_ai",
+    "price_unknown",
+    "releasing",
+    "settling",
+    "not_counted",
+    "refund_pending",
+    "given_back",
+] as const;
+
+/** What a receipt line says, as Orbit sends it beside its English words, so the page can word it in the reader's language. */
+export interface LineSay {
+    what: (typeof SAID_WHAT)[number];
+    name?: string;
+    uses?: number;
+    seconds?: number;
+    replies?: number;
+    note?: (typeof SAID_NOTE)[number];
+}
+
 /** One line of a receipt: what was used and what it took ("Nothing" is a note). */
 export interface ReceiptLine {
     label: string;
+    say?: LineSay;
     amountMicros: number | null;
     note: string | null;
     /** What a line that says "Returned" got back (a computer given back), when Orbit says; null otherwise */
@@ -302,6 +328,27 @@ function parseBots(value: unknown): BotSpend[] {
     return out;
 }
 
+/** A line that does not say what it is in a way this page knows keeps Orbit's own words. */
+function parseSay(value: unknown): LineSay | undefined {
+    if (!isRaw(value)) return undefined;
+    const what = SAID_WHAT.find((known) => known === value.what);
+    if (!what) return undefined;
+    const note = SAID_NOTE.find((known) => known === value.note);
+    if (value.note !== undefined && !note) return undefined;
+    const name = short(value.name);
+    const uses = count(value.uses);
+    const seconds = count(value.seconds);
+    const replies = count(value.replies);
+    return {
+        what,
+        ...(name ? { name } : {}),
+        ...(uses ? { uses } : {}),
+        ...(seconds ? { seconds } : {}),
+        ...(replies ? { replies } : {}),
+        ...(note ? { note } : {}),
+    };
+}
+
 function parseLines(value: unknown): ReceiptLine[] {
     if (!Array.isArray(value)) return [];
     const out: ReceiptLine[] = [];
@@ -309,8 +356,10 @@ function parseLines(value: unknown): ReceiptLine[] {
         if (!isRaw(item)) continue;
         const label = short(item.label);
         if (!label) continue;
+        const say = parseSay(item.say);
         out.push({
             label,
+            ...(say ? { say } : {}),
             amountMicros: micros(item.amountMicros) ?? null,
             note: short(item.note) ?? null,
             returnedMicros: micros(item.returnedMicros) ?? null,
@@ -490,9 +539,9 @@ export function fullAgainWhen(at: string | null, locale: string | undefined, now
     if (!at) return "";
     const date = new Date(at);
     if (Number.isNaN(date.getTime())) return "";
-    const time = date.toLocaleTimeString(locale, { hour: "numeric", minute: "2-digit" });
+    const time = date.toLocaleTimeString(dateLocale(locale), { hour: "numeric", minute: "2-digit" });
     if (date.toDateString() === now.toDateString()) return time;
-    const day = date.toLocaleDateString(locale?.toLowerCase().startsWith("en") ? "en-GB" : locale, {
+    const day = date.toLocaleDateString(locale?.toLowerCase().startsWith("en") ? "en-GB" : dateLocale(locale), {
         day: "numeric",
         month: "short",
     });
@@ -517,7 +566,7 @@ const CENT = 10_000;
 function dollarText(cents: number, locale: string | undefined): string {
     const whole = cents % 100 === 0;
     try {
-        return new Intl.NumberFormat(locale, {
+        return new Intl.NumberFormat(dateLocale(locale), {
             style: "currency",
             currency: "USD",
             minimumFractionDigits: whole ? 0 : 2,
@@ -568,7 +617,7 @@ export function spentLabel(microsValue: number, locale: string | undefined, tiny
     // The digits are Orbit's (rounded as `toFixed` rounds them); only the way the dollars are written follows the viewer's language
     const digits = microsValue < 10_000 ? 3 : 2;
     try {
-        return new Intl.NumberFormat(locale, {
+        return new Intl.NumberFormat(dateLocale(locale), {
             style: "currency",
             currency: "USD",
             minimumFractionDigits: digits,
@@ -600,9 +649,9 @@ export function renewsWhen(at: string | null, locale: string | undefined): { day
     if (!at) return undefined;
     const date = new Date(at);
     if (Number.isNaN(date.getTime())) return undefined;
-    const day = date.toLocaleDateString(locale?.toLowerCase().startsWith("en") ? "en-GB" : locale, {
+    const day = date.toLocaleDateString(locale?.toLowerCase().startsWith("en") ? "en-GB" : dateLocale(locale), {
         day: "numeric",
         month: "short",
     });
-    return { day, time: date.toLocaleTimeString(locale, { hour: "numeric", minute: "2-digit" }) };
+    return { day, time: date.toLocaleTimeString(dateLocale(locale), { hour: "numeric", minute: "2-digit" }) };
 }

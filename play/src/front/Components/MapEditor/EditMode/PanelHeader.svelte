@@ -84,6 +84,10 @@
         line-height: 1.3;
         color: rgba(244, 242, 250, 0.64);
     }
+    /* Back points the way the page came from, which is the other way in a language written right to left. */
+    :global([dir="rtl"]) .em-back :global(svg) {
+        transform: scaleX(-1);
+    }
     .em-back {
         display: grid;
         place-items: center;

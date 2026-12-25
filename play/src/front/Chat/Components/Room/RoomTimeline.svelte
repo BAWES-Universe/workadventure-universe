@@ -155,6 +155,7 @@
     import BrickComputerBar from "../../Bricks/Computer/BrickComputerBar.svelte";
     import ComputerChatLine from "../../Bricks/Computer/ComputerChatLine.svelte";
     import { restedJob } from "../../Bots/BotComputerLine";
+    import { dateLocale } from "../../../Utils/dateLocale";
     import Message from "./Message.svelte";
     import StoppedBySpeechNote from "./StoppedBySpeechNote.svelte";
     import KeptQuietNote from "./KeptQuietNote.svelte";
@@ -505,7 +506,7 @@
             if (names) parts.push($LL.chat.thread.withPeople({ names }));
         }
         if (shownSession.endedAt) {
-            const time = new Date(shownSession.endedAt).toLocaleTimeString($locale, {
+            const time = new Date(shownSession.endedAt).toLocaleTimeString(dateLocale($locale), {
                 hour: "2-digit",
                 minute: "2-digit",
             });

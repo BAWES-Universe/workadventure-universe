@@ -2,6 +2,7 @@ import type { BotData, BotUser } from "../../external-modules/bots/types";
 import { botIdFromChatId } from "../Bots/BotChatStatus";
 import { NAME_MAX } from "../../external-modules/bots/roomBricksModel";
 import type { WokaData, WokaTexture } from "../../Components/Woka/WokaTypes";
+import { dateLocale } from "../../Utils/dateLocale";
 
 /**
  * A person's own Brick (game #1995): a bot that lives in its owner's chats instead of a room on the map. Everyone who is
@@ -148,13 +149,7 @@ export function longDay(date: string | number | Date, locale?: string): string {
 function dayOfMonth(date: string | number | Date, locale: string | undefined, month: "short" | "long"): string {
     const day = new Date(date);
     if (Number.isNaN(day.getTime())) return "";
-    // Arabic names the same calendar as every other date (ar-SA's own default is the Hijri one), in the digits the cards use
-    const lower = locale?.toLowerCase();
-    const written = lower?.startsWith("en")
-        ? "en-GB"
-        : lower?.startsWith("ar")
-        ? `${locale}-u-ca-gregory-nu-latn`
-        : locale;
+    const written = locale?.toLowerCase().startsWith("en") ? "en-GB" : dateLocale(locale);
     return day.toLocaleDateString(written, {
         day: "numeric",
         month,
