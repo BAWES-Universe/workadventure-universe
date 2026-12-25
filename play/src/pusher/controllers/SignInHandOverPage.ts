@@ -44,7 +44,7 @@ export function signInHandOverPage(back: { state: string; code: string } | { ses
         return;
       }
       var id = Math.random().toString(36).slice(2) + Date.now().toString(36);
-      var chosen = null, done = false, channel = null, giveUp = null, picking = null, offers = [], tried = {};
+      var chosen = null, done = false, channel = null, giveUp = null, picking = null, offers = [], tried = {}, turn = null;
       function ask() {
         if (done || chosen) return;
         var waiting = { type: "universe-sign-in-waiting", id: id };
@@ -59,11 +59,23 @@ export function signInHandOverPage(back: { state: string; code: string } | { ses
         offers = [];
         if (!best) return;
         chosen = best.page;
+        var mine = turn = { got: false };
+        // A page takes it only within a few seconds, so one that answers later cannot send it after another has
+        var until = Date.now() + 5000;
         best.reply(sessionUri
-          ? { type: "universe-sign-in-return", id: id, page: chosen, sessionUri: sessionUri }
-          : { type: "universe-sign-in-return", id: id, page: chosen, state: state, code: code });
-        // A page that went silent may have used what came back, so it is not sent again: the app's page shows how it ended
+          ? { type: "universe-sign-in-return", id: id, page: chosen, sessionUri: sessionUri, until: until }
+          : { type: "universe-sign-in-return", id: id, page: chosen, state: state, code: code, until: until });
+        // A page that never said it got it closed or reloaded first: nothing was sent, so the next one is asked
+        setTimeout(function () {
+          if (done || turn !== mine || mine.got) return;
+          clearTimeout(giveUp);
+          turn = null;
+          chosen = null;
+          ask();
+        }, 10000);
+        // A page that went silent after that may have used what came back, so it is not sent again: the app's page shows how it ended
         giveUp = setTimeout(function () {
+          if (done || turn !== mine) return;
           done = true;
           clearInterval(asking);
           window.close();
@@ -78,8 +90,11 @@ export function signInHandOverPage(back: { state: string; code: string } | { ses
           offers.push({ page: answer.page, rank: (answer.started ? 2 : 0) + (fromOpener ? 1 : 0), reply: reply });
           // The others get a moment to answer: the page that started the sign-in goes first
           if (!picking) picking = setTimeout(pick, 1000);
+        } else if (answer.type === "universe-sign-in-got" && answer.page === chosen) {
+          turn.got = true;
         } else if (answer.type === "universe-sign-in-finished" && answer.page === chosen) {
           clearTimeout(giveUp);
+          turn.got = true;
           if (!answer.ok && answer.again) {
             // Asked again shortly: it may have signed in since, or reached a server that was still being replaced
             var refused = chosen;

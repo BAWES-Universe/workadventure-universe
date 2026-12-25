@@ -75,7 +75,14 @@ describe("an app's sign-in return page", () => {
         expect(ran.posted).toHaveLength(1);
         ran.after(1000);
         expect(ran.posted.slice(1)).toEqual([
-            { type: "universe-sign-in-return", id: ran.id, page: "one", state: "s", code: "c" },
+            {
+                type: "universe-sign-in-return",
+                id: ran.id,
+                page: "one",
+                state: "s",
+                code: "c",
+                until: expect.any(Number),
+            },
         ]);
         // Another window's answer, and a page that was not chosen, settle nothing
         ran.say({ type: "universe-sign-in-finished", id: "other", page: "one", ok: true });
@@ -95,7 +102,13 @@ describe("an app's sign-in return page", () => {
         ran.hear({ origin: "https://play.test", data: here, source });
         ran.after(1000);
         expect(source.postMessage).toHaveBeenCalledWith(
-            { type: "universe-sign-in-return", id: ran.id, page: "one", sessionUri: "urn:session:1" },
+            {
+                type: "universe-sign-in-return",
+                id: ran.id,
+                page: "one",
+                sessionUri: "urn:session:1",
+                until: expect.any(Number),
+            },
             "https://play.test"
         );
         ran.hear({
@@ -125,6 +138,7 @@ describe("an app's sign-in return page", () => {
             page,
             state: "s",
             code: "c",
+            until: expect.any(Number),
         });
         expect(ran.posted.at(-1)).toEqual(given("starter"));
         ran.say({ type: "universe-sign-in-finished", page: "starter", ok: false, again: true });
@@ -145,11 +159,27 @@ describe("an app's sign-in return page", () => {
         expect(ran.location.replace).toHaveBeenCalledWith("/oauth-popup-callback.html?oauth=success");
     });
 
+    it("asks the next page when the chosen one never says it got it", () => {
+        const ran = run(signInHandOverPage({ state: "s", code: "c" }), null);
+        ran.say({ type: "universe-sign-in-here", page: "gone" });
+        ran.after(1000);
+        ran.after(10000);
+        ran.say({ type: "universe-sign-in-here", page: "two" });
+        ran.after(1000);
+        expect(ran.posted.at(-1)).toMatchObject({ type: "universe-sign-in-return", page: "two" });
+        // The timer of the page that was given up on ends nothing
+        ran.say({ type: "universe-sign-in-finished", page: "two", ok: true });
+        expect(ran.location.replace).toHaveBeenCalledWith("/oauth-popup-callback.html?oauth=success");
+        expect(ran.close).not.toHaveBeenCalled();
+    });
+
     it("never sends a return again once a page that took it went silent", () => {
         const ran = run(signInHandOverPage({ sessionUri: "urn:session:1" }), null);
         ran.say({ type: "universe-sign-in-here", page: "one" });
         ran.after(1000);
+        ran.say({ type: "universe-sign-in-got", page: "one" });
         const sent = ran.posted.length;
+        ran.after(10000);
         ran.after(60000);
         expect(ran.close).toHaveBeenCalled();
         ran.say({ type: "universe-sign-in-here", page: "two" });

@@ -19,20 +19,36 @@ let startedAt = 0;
  * What this browser started and for which account, shared by its pages: nothing else is finished here. A ready-made app's
  * has no state, so the account is what ties it to the person who started it.
  */
-const BEGUN = "universe-sign-ins-begun";
+const BEGUN = "universe-sign-in-begun:";
 type Begun = { at: number; state?: string; by: string };
 let begunByThisPage: Begun[] = [];
 
-function begun(): Begun[] {
-    let kept: unknown;
+const fresh = (one: Begun | null): one is Begun => !!one && Date.now() - one.at < STARTED_FOR_MS;
+
+/** Each start is kept under its own key, so two pages starting at once never write over each other. Old ones are removed. */
+function keptStarts(): Begun[] {
+    const found: Begun[] = [];
     try {
-        kept = JSON.parse(localStorage.getItem(BEGUN) ?? "[]");
+        const keys = Array.from({ length: localStorage.length }, (_, index) => localStorage.key(index));
+        for (const key of keys) {
+            if (!key?.startsWith(BEGUN)) continue;
+            let one: Begun | null = null;
+            try {
+                one = JSON.parse(localStorage.getItem(key) ?? "null") as Begun | null;
+            } catch {
+                // Not one of ours
+            }
+            if (fresh(one)) found.push(one);
+            else localStorage.removeItem(key);
+        }
     } catch {
         // No storage: what this page remembers
     }
-    return [...(Array.isArray(kept) ? (kept as (Begun | null)[]) : []), ...begunByThisPage].filter(
-        (one): one is Begun => !!one && Date.now() - one.at < STARTED_FOR_MS
-    );
+    return found;
+}
+
+function begun(): Begun[] {
+    return [...keptStarts(), ...begunByThisPage.filter(fresh)];
 }
 
 /** Who this browser started the sign-in that came back for: nobody when it did not start it. */
@@ -60,8 +76,8 @@ export function noteSignInStarted(authorizeUrl?: string, account = ""): void {
     const one: Begun = { at: startedAt, state, by: account };
     begunByThisPage = [...begunByThisPage, one].slice(-10);
     try {
-        const others = begun().filter((other) => other.at !== one.at || other.state !== one.state);
-        localStorage.setItem(BEGUN, JSON.stringify([...others, one].slice(-10)));
+        keptStarts();
+        localStorage.setItem(BEGUN + Math.random().toString(36).slice(2), JSON.stringify(one));
         sessionStorage.setItem(STARTED, String(startedAt));
     } catch {
         // No storage: this page remembers until it is reloaded
@@ -107,6 +123,7 @@ type FromWindow = {
     state?: unknown;
     code?: unknown;
     sessionUri?: unknown;
+    until?: unknown;
 };
 
 function returnedBy({ state, code, sessionUri }: FromWindow): SignInReturn | undefined {
@@ -134,7 +151,8 @@ export function answerSignInReturns(
         }
         if (message.type !== "universe-sign-in-return" || message.page !== page || taken.has(id)) return;
         const back = returnedBy(message);
-        if (!back) return;
+        // Heard too late: the window has stopped waiting for this page and may have handed it to another
+        if (!back || (typeof message.until === "number" && Date.now() > message.until)) return;
         taken.add(id);
         // Another browser's sign-in, opened here: it is never finished as whoever is signed in to this one
         const startedBy = startedFor(back);
@@ -148,6 +166,8 @@ export function answerSignInReturns(
             reply({ type: "universe-sign-in-finished", id, page, ok: false, again: true });
             return;
         }
+        // Said before anything is sent: the window asks another page only when this is never said
+        reply({ type: "universe-sign-in-got", id, page });
         finish(back).then(
             () => {
                 forgetStarted();

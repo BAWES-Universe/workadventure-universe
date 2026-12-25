@@ -22,13 +22,9 @@ describe("finishing a sign-in a window came back with", () => {
         channels.length = 0;
         sessionStorage.clear();
         // What this browser started: an app's own sign-in with state "s", and a ready-made one
-        localStorage.setItem(
-            "universe-sign-ins-begun",
-            JSON.stringify([
-                { at: Date.now(), state: "s", by: "" },
-                { at: Date.now(), by: "" },
-            ])
-        );
+        localStorage.clear();
+        localStorage.setItem("universe-sign-in-begun:one", JSON.stringify({ at: Date.now(), state: "s", by: "" }));
+        localStorage.setItem("universe-sign-in-begun:two", JSON.stringify({ at: Date.now(), by: "" }));
     });
 
     /** The id this page called itself when it answered. */
@@ -163,11 +159,12 @@ describe("finishing a sign-in a window came back with", () => {
     it("never finishes a sign-in this browser did not start, or started too long ago", async () => {
         expect(await handed({ state: "someone-elses", code: "c" })).toEqual(refusedFinal);
         localStorage.setItem(
-            "universe-sign-ins-begun",
-            JSON.stringify([{ at: Date.now() - 11 * 60_000, state: "old", by: "" }])
+            "universe-sign-in-begun:old",
+            JSON.stringify({ at: Date.now() - 11 * 60_000, state: "old", by: "" })
         );
         expect(await handed({ state: "old", code: "c" })).toEqual(refusedFinal);
-        localStorage.setItem("universe-sign-ins-begun", JSON.stringify([{ at: Date.now(), state: "mine", by: "" }]));
+        localStorage.clear();
+        localStorage.setItem("universe-sign-in-begun:mine", JSON.stringify({ at: Date.now(), state: "mine", by: "" }));
         // A ready-made app's return needs a ready-made app's start: an app's own start does not count
         vi.resetModules();
         const fresh = await import("./signInReturn");
@@ -237,6 +234,25 @@ describe("finishing a sign-in a window came back with", () => {
         account = "anna@example.test";
         channel.hear(back);
         await vi.waitFor(() => expect(channel.postMessage.mock.calls.at(-1)?.[0]).toMatchObject({ ok: true }));
+        expect(finish).toHaveBeenCalledTimes(1);
+        stop();
+    });
+
+    it("keeps every start under its own key, so none writes over or pushes out another", () => {
+        localStorage.clear();
+        for (let index = 0; index < 12; index += 1) noteSignInStarted(`https://app.test/authorize?state=${index}`);
+        expect(localStorage.length).toBe(12);
+    });
+
+    it("leaves alone a return that reaches it after the window stopped waiting", () => {
+        const finish = vi.fn(() => Promise.resolve());
+        const stop = answerSignInReturns(finish, () => true);
+        const page = answerTo(channels[0], "w");
+        const back = { type: "universe-sign-in-return", id: "w", page, state: "s", code: "c" };
+        channels[0].hear({ ...back, until: Date.now() - 1 });
+        expect(finish).not.toHaveBeenCalled();
+        channels[0].hear({ ...back, until: Date.now() + 5000 });
+        expect(channels[0].postMessage).toHaveBeenLastCalledWith({ type: "universe-sign-in-got", id: "w", page });
         expect(finish).toHaveBeenCalledTimes(1);
         stop();
     });

@@ -200,4 +200,27 @@ describe("finishing a sign-in a window came back with, through the game's own re
         handed("second");
         await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1));
     });
+
+    it("notes a start for the account that asked, though the game moved on before the answer came", async () => {
+        localStorage.clear();
+        const jwt = (identifier: string) => `header.${btoa(JSON.stringify({ identifier, accessToken: identifier }))}.x`;
+        const api = new BotApiService();
+        const signIn = (identifier: string) =>
+            api.initialize(jwt(identifier), "https://orbit.test", "room-1", "https://bots.test");
+        signIn("anna@example.test");
+        vi.spyOn(
+            api as unknown as { getAdminApiSessionToken: () => Promise<string> },
+            "getAdminApiSessionToken"
+        ).mockResolvedValue(SESSION);
+        vi.spyOn(globalThis, "fetch").mockImplementation(() => {
+            signIn("someone-else@example.test");
+            return Promise.resolve(answer(200, { authorizeUrl: "https://app.test/authorize?state=s" }));
+        });
+        await api.startOAuth("bot-1", "server-1", "https://play.test/oauth-popup-callback.html");
+        const kept = Array.from({ length: localStorage.length }, (_, index) =>
+            localStorage.getItem(localStorage.key(index) as string)
+        ).join();
+        expect(kept).toContain("anna@example.test");
+        expect(kept).not.toContain("someone-else@example.test");
+    });
 });
