@@ -106,14 +106,22 @@ const attached = (file: HandsFile): AttachedFile => ({
     delivered: async () => {},
 });
 
-/** A message's place in its chat's line. `turn` comes when the messages before it are in; `done` lets the next one in. */
+/**
+ * A message's place in its chat's line. `turn` comes when the messages before it are in; `done` lets the next one in.
+ * `goIn` is said as the message goes into the work: true when one written after it went in first.
+ */
 export interface HandsPlace {
     turn(): Promise<void>;
+    goIn(): boolean;
     done(): void;
 }
 
 /** A message that got stuck never holds the ones behind it up for longer than this. */
 const PLACE_MOST_MS = 90_000;
+/** Said with a message that was held up so long that a later one went in first: it must not undo what was said after it. */
+export const OVERTAKEN_LINE = '[From the system: they wrote this BEFORE their last message, and it got to you after it. Where the two differ, the later message holds.]';
+/** How long the chat's next event waits for a message to work already under way to be written down. */
+const WRITTEN_MOST_MS = 10_000;
 
 export class BrickHandsService {
     /** The end of each chat's line of messages coming in. */
@@ -123,6 +131,10 @@ export class BrickHandsService {
     private readonly unsent = new Map<string, DmReply>();
     /** Who is waiting for a chat's first words. */
     private readonly waiting = new Map<string, (eventId?: string) => void>();
+    /** Who is told that a chat's work is now a job that outlives this server. */
+    private readonly jobKept = new Map<string, (jobId: string) => void>();
+    /** How many places each chat has given out, and the latest of them that went into the work. */
+    private readonly places = new Map<string, { given: number; gone: number }>();
     /** The newest message of each chat that has reached this server, seen before it is handled, and what ends a wait for first words. */
     private readonly latest = new Map<string, string>();
     private readonly hurried = new Map<string, () => void>();
@@ -178,10 +190,20 @@ export class BrickHandsService {
         const mine = new Promise<void>((resolve) => (done = resolve));
         const tail = before.then(() => mine);
         this.lines.set(key, tail);
+        const count = this.places.get(key) ?? { given: 0, gone: 0 };
+        this.places.set(key, count);
+        const at = ++count.given;
         void tail.then(() => {
-            if (this.lines.get(key) === tail) this.lines.delete(key);
+            if (this.lines.get(key) !== tail) return;
+            this.lines.delete(key);
+            this.places.delete(key);
         });
         return {
+            goIn: () => {
+                const overtaken = count.gone > at;
+                count.gone = Math.max(count.gone, at);
+                return overtaken;
+            },
             turn: async () => {
                 let timer: ReturnType<typeof setTimeout> | undefined;
                 await Promise.race([before, new Promise<void>((resolve) => (timer = setTimeout(resolve, PLACE_MOST_MS)))]);
@@ -262,6 +284,8 @@ export class BrickHandsService {
         const next = new Promise<void>((resolve) => (followed = resolve));
         if (!already) {
             this.waiting.set(key, spoke);
+            // A job with the message in its record answers it, also if this server stops before the first words
+            this.jobKept.set(key, (jobId) => void Promise.resolve(answered?.(`job:${jobId}`)).catch(() => undefined));
             this.hurried.set(key, followed!);
             const newest = this.latest.get(key);
             if (mine && newest && newest !== mine) followed!();
@@ -269,18 +293,27 @@ export class BrickHandsService {
         try {
             // A file that did not get here is said with the message, so the Brick never looks for one that is not there
             // Each typed message is one reply, whatever the work it asks for then costs: counted as the loop starts to answer it
-            if (!(await this.host.say(where, [text, ...missed].join('\n'), carried, mine))) return null;
+            const overtaken = place.goIn() ? [OVERTAKEN_LINE] : [];
+            if (!(await this.host.say(where, [text, ...missed, ...overtaken].join('\n'), carried, mine))) return null;
             place.done();
             taken?.();
-            // Messages of a chat are answered one at a time: a message to work already under way never holds up the next one
-            if (already) return { taken: true };
             let timer: ReturnType<typeof setTimeout> | undefined;
-            const late = new Promise<void>((resolve) => (timer = setTimeout(resolve, this.deps.firstWordsMs ?? FIRST_WORDS_MS)));
+            // Messages of a chat are answered one at a time: a message to work already under way never holds up the next one
+            if (already) {
+                await Promise.race([this.host.written(botId, room), new Promise<void>((resolve) => (timer = setTimeout(resolve, WRITTEN_MOST_MS)))]);
+                clearTimeout(timer);
+                return { taken: true };
+            }
+            // Without a job nothing would answer after a restart, so the message stays unanswered on record until words come
+            const late = new Promise<void>((resolve) => (timer = setTimeout(() => this.host.hasJob(botId, room) && resolve(), this.deps.firstWordsMs ?? FIRST_WORDS_MS)));
             await Promise.race([first, this.host.working(botId, room) ?? Promise.resolve(), late, next]);
             clearTimeout(timer);
             return { taken: true };
         } finally {
-            if (this.waiting.get(key) === spoke) this.waiting.delete(key);
+            if (this.waiting.get(key) === spoke) {
+                this.waiting.delete(key);
+                this.jobKept.delete(key);
+            }
             if (this.hurried.get(key) === followed) this.hurried.delete(key);
             // The newest message of this chat has had its turn: nothing is left to wait for it
             if (mine && this.latest.get(key) === mine) this.latest.delete(key);
@@ -384,6 +417,7 @@ export class BrickHandsService {
                     this.waiting.get(key)?.(spoke.eventId);
                 },
                 answered: (ref, jobId) => void this.countReply(where, ref, jobId),
+                kept: (jobId) => this.jobKept.get(key)?.(jobId),
                 mark: async (what, jobId, id, steps) => {
                     const shown = await surface.mark(botId, matrixUserId, room, { jobId, what, ...(steps === undefined ? {} : { steps }) }, id);
                     if (shown.ok === false) throw new Error(`the chat did not take it (${shown.reason})`);

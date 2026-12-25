@@ -234,6 +234,10 @@ class LaterRecord implements HandsRecord {
         return this.inner instanceof OrbitRecord ? this.inner.flush() : Promise.resolve();
     }
 
+    get behind(): boolean {
+        return this.inner instanceof OrbitRecord && this.inner.behind;
+    }
+
     get lost(): boolean {
         return this.inner instanceof OrbitRecord && this.inner.lost;
     }
@@ -305,6 +309,16 @@ export class BrickHandsHost {
 
     private warn(what: string, error: unknown): void {
         this.log.warn(`[BrickHands] ${what}:`, error instanceof Error ? error.message : error);
+    }
+
+    /** The chat's work is a job in Universe. */
+    hasJob(botId: string, room: string): boolean {
+        return !!this.sessions.get(`${botId}:${room}`)?.job;
+    }
+
+    /** Resolves once what a chat's work has written down is in Universe, or Universe cannot be reached for now. */
+    written(botId: string, room: string): Promise<void> {
+        return this.sessions.get(`${botId}:${room}`)?.record.flush() ?? Promise.resolve();
     }
 
     /** A message in a chat. Messages of one chat are taken in the order they came. */
@@ -580,6 +594,8 @@ export class BrickHandsHost {
         session.doingSteps = seen.stepDone ?? session.doingSteps;
         // What started this work was counted before there was a job to put it on
         for (const ref of session.brick.answering) session.chat.answered?.(ref, job.jobId);
+        // From here a restart takes the work up again, once the record with what was asked is in Universe
+        void session.record.flush().then(() => (session.record.behind ? undefined : session.chat.kept?.(job.jobId)));
         session.beat = Date.now();
         session.computer = new OrbitComputer(orbit, job);
         return session.computer;

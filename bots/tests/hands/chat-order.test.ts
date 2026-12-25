@@ -142,3 +142,18 @@ it('a first answer stops waiting for its words once the next message has reached
     expect(Date.now() - began).toBeLessThan(1500);
     await hands.stop();
 }, 20000);
+
+it('gives the files of one message a single limit, and says which did not get here in time', async () => {
+    const dm = await dmWith();
+    const spy = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(AbortSignal.abort(new Error('too slow')));
+    vi.stubGlobal('fetch', async (_url: string, { signal }: { signal: AbortSignal }) => {
+        signal.throwIfAborted();
+        return new Response('x');
+    });
+    const missed: string[] = [];
+    const files = await dm.handsFiles([{ url: 'https://files.test/a.mov', name: 'a.mov' }, { url: 'https://files.test/b.mov', name: 'b.mov' }], (line: string) => missed.push(line));
+    spy.mockRestore();
+    vi.unstubAllGlobals();
+    expect(files).toEqual([]);
+    expect(missed).toEqual([expect.stringContaining('"a.mov" did not reach your computer: it took too long'), expect.stringContaining('"b.mov"')]);
+});

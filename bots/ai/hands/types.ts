@@ -155,6 +155,8 @@ export interface HandsChat {
     still?(): void;
     /** A message is being answered: it is one reply, however often this is said. `jobId`: the computer job it is part of. */
     answered?(ref: string, jobId?: string): void;
+    /** The work is a job in Universe whose record holds what was asked, so it is answered also after this server restarts. */
+    kept?(jobId: string): void;
     /** A few words on what the Brick is doing now, for its computer's card. */
     doing?(words: string): void;
     /** One line in the chat about the computer: the work is done, or what the person pressed. The same `id` is never shown twice. */

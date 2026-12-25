@@ -184,6 +184,11 @@ export class OrbitRecord implements HandsRecord {
         void this.flush();
     }
 
+    /** Something added is not in Orbit (yet, or ever). */
+    get behind(): boolean {
+        return this.waiting.length > 0;
+    }
+
     unwritten(n: number): boolean {
         return !this.closed && this.waiting.some((entry) => entry.n === n);
     }

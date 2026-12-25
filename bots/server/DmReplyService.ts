@@ -42,6 +42,8 @@ import { withoutForwardedMaterial } from '../matrix/Forwarded';
 export const DM_SPACE_NAME = 'matrix-dm';
 /** How much of a chat's history a new loop of the Brick's own work starts with. */
 const HANDS_HISTORY = 30;
+/** How long the files of one message may take to arrive for the work on the computer. */
+const HANDS_FILES_MS = 60_000;
 const DEFAULT_INSTRUCTIONS = 'You are a helpful bot.';
 
 /** How a Brick talks until its owner writes its own instructions (#1995). */
@@ -334,14 +336,16 @@ export class DmReplyService extends BaseBehavior {
     /** The bytes of what a message came with, for the computer. One that cannot be read is left to the words, which name it. */
     private async handsFiles(attachments: DmAttachment[], missed: (line: string) => void): Promise<{ name: string; bytes: Buffer }[]> {
         const files: { name: string; bytes: Buffer }[] = [];
+        // One limit for all the files of a message: it goes in before a later message would stop waiting for it
+        const deadline = AbortSignal.timeout(HANDS_FILES_MS);
         for (const attachment of attachments) {
             const name = attachment.name || attachment.url.split('?')[0].split('/').pop() || attachment.mediaType || 'file';
             try {
-                const bytes = await readUpTo(attachment.url, HANDS_FILE_MOST);
+                const bytes = await readUpTo(attachment.url, HANDS_FILE_MOST, deadline);
                 if (bytes) files.push({ name, bytes });
                 else missed(`[The file "${name}" did not reach your computer: it is over ${HANDS_FILE_MOST / (1024 * 1024)} MB.]`);
             } catch (error) {
-                missed(`[The file "${name}" did not reach your computer: it could not be fetched.]`);
+                missed(`[The file "${name}" did not reach your computer: it ${deadline.aborted ? 'took too long to get here' : 'could not be fetched'}.]`);
                 console.warn('[DmReplyService] Could not fetch a file for the computer:', error instanceof Error ? error.message : error);
             }
         }

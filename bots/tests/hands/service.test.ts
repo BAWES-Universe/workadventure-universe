@@ -2,7 +2,7 @@
 import { WORDS } from '../../ai/hands/BrickHands';
 import { ENDINGS, fixedWords } from '../../server/BrickHandsHost';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { BrickHandsService, mimeOfName, type HandsPeople, type HandsSurface } from '../../server/BrickHandsService';
+import { BrickHandsService, OVERTAKEN_LINE, mimeOfName, type HandsPeople, type HandsSurface } from '../../server/BrickHandsService';
 import type { HostOrbit } from '../../server/BrickHandsHost';
 import { model, orbit, sleep } from './orbitHarness';
 
@@ -240,6 +240,53 @@ describe('direct messages and the Brick’s own work', () => {
         expect(seen.indexOf('FIRST')).toBeGreaterThan(-1);
         expect(seen.indexOf('FIRST')).toBeLessThan(seen.indexOf('SECOND'));
     });
+
+    it('says so to the Brick when a message got to it after one written later, so it cannot undo it', async () => {
+        const s = service();
+        s.model.script.push(() => ({ content: 'ok' }));
+        const earlier = s.service.place('b', '!dm:x');
+        const later = s.service.place('b', '!dm:x');
+        expect(later.goIn()).toBe(false);
+        await s.service.take('b', person, '!dm:x', 'delete the old folder', s.files, { place: earlier });
+        await s.settled();
+        expect(JSON.stringify(s.model.seen[0])).toContain(OVERTAKEN_LINE);
+    });
+
+    it('says nothing of the kind of messages that went in as written', async () => {
+        const s = service();
+        s.model.script.push(() => ({ content: 'ok' }), () => ({ content: 'ok' }));
+        await s.service.take('b', person, '!dm:x', 'one', s.files);
+        await s.service.take('b', person, '!dm:x', 'two', s.files);
+        await s.settled();
+        expect(JSON.stringify(s.model.seen)).not.toContain(OVERTAKEN_LINE);
+    });
+
+    it('keeps a message with no job unanswered on record until there are words, however long they take', async () => {
+        const s = service();
+        s.model.stream = async function* () {
+            await sleep(2_600);
+            yield { content: 'Here it is.', done: false };
+            yield { content: '', done: true };
+        };
+        const answered = vi.fn();
+        await s.service.take('b', person, '!dm:x', 'think about it', s.files, { answered });
+        expect(answered).toHaveBeenCalledWith('$1');
+    }, 10_000);
+
+    it('keeps the message as answered by its job once the job holds it, before any words, so a restart is no lost message', async () => {
+        const s = service();
+        s.model.script.push(
+            () => ({ calls: [['run', { command: 'sleep 1' }]] }),
+            () => ({ content: 'Done.' })
+        );
+        const answered = vi.fn();
+        const taken = s.service.take('b', person, '!dm:x', 'build it', s.files, { answered });
+        for (let i = 0; i < 100 && answered.mock.calls.length === 0; i++) await sleep(10);
+        expect(answered.mock.calls[0]).toEqual([expect.stringMatching(/^job:job-/)]);
+        expect(s.spoken).toEqual([]);
+        await taken;
+        await s.settled();
+    }, 10_000);
 
     it('tells the Brick of a file that did not reach its computer', async () => {
         const s = service();
