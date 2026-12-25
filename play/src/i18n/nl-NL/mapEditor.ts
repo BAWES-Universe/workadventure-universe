@@ -361,6 +361,29 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
         searchLabel: "Zoek een kamer",
         searchPlaceholder: "Schrijf...",
     },
+    edit: {
+        bots: {
+            page: {
+                tools: {
+                    keyRefused: "Sleutel geweigerd",
+                    keyRefusedAt: "Sleutel geweigerd om {time}",
+                    keyRefusedSince: "Sleutel geweigerd · sinds {time}",
+                    keyWorking: "Werkt · kan {count} ding{{en}}",
+                    keyWorkingNoList: "Werkt",
+                    keyNotChecked: "Sleutel niet gecontroleerd · kan {count} ding{{en}}",
+                    keyPressTest: "Tik op ‘Test server’ om de sleutel te controleren.",
+                    keyCantTell:
+                        "{server} toont zijn lijst aan iedereen, dus het is nog niet bekend of de sleutel klopt. Dat blijkt zodra {bot} hem gebruikt.",
+                    untilKeyReplaced:
+                        "Tot de sleutel is vervangen, antwoordt {bot} zonder {server} en zegt dat tegen wie erom vraagt.",
+                    keyDidntWork:
+                        "{server} accepteerde hem niet. Kopieer de sleutel opnieuw en probeer het nog eens. Je oude sleutel is nog opgeslagen.",
+                    keyOnAppPage: "Vervang hem op de pagina van de app, onder Apps.",
+                    replaceKey: "Sleutel vervangen",
+                },
+            },
+        },
+    },
 };
 
 export default mapEditor;

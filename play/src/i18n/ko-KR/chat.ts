@@ -938,6 +938,15 @@ const chat: DeepPartial<Translation["chat"]> = {
         onlyYou: "이 카드는 나만 볼 수 있어요. {bot}은(는) 내 것이에요.",
         close: "닫기",
     },
+    toolSignIn: {
+        titleKeyOne: "{name}이(가) 키를 거부했습니다",
+        titleKeyMany: "앱 {count}개가 키를 거부했습니다",
+        titleMixedMany: "앱 {count}개를 확인해야 합니다",
+        lineKeyOne: "{time}부터. 키를 교체할 때까지 {bot}은(는) {name} 없이 답합니다.",
+        lineKeyMany: "키를 교체할 때까지 {bot}은(는) 해당 앱 없이 답합니다.",
+        lineMixedMany: "해결될 때까지 {bot}은(는) 해당 앱 없이 답합니다.",
+        rowKeyBack: "{name}이(가) 다시 작동합니다",
+    },
 };
 
 export default chat;

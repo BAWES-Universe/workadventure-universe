@@ -770,13 +770,18 @@ export class AIService {
                     // A ready-made App is reached only through Orbit, which holds the key its link needs
                     entry.readyMade && entry.orbitUrl && use
                         ? { orbitUrl: entry.orbitUrl, botId: use.botId, serverId: entry.serverId, callId: use.callId, ...(use.requesterKey ? { requesterKey: use.requesterKey } : {}), ...(use.forOwner ? { forOwner: true } : {}) }
-                        : undefined
+                        : undefined,
+                    entry.keyHeader
                 );
                 // The tool server turned the sign-in away: Orbit is told, and the bot stops calling it (#1819)
                 const refused = signInRefusalOf(rawResult);
                 if (refused !== undefined) {
                     const adminApiToken = this.adminApiService?.['adminApiToken'];
                     if (adminApiToken) MCPConnector.noteRefused(entry, { adminApiUrl: this.adminApiUrl, adminApiToken }, refused);
+                } else if (Array.isArray(rawResult) || rawResult === null) {
+                    // It worked: that is what proves the key or sign-in
+                    const adminApiToken = this.adminApiService?.['adminApiToken'];
+                    if (adminApiToken) MCPConnector.noteWorked(entry, { adminApiUrl: this.adminApiUrl, adminApiToken });
                 }
                 // What the try came to is told to Orbit before anything else is done with it: a use is given back only for a failure that is sure
                 if (sharedTry && use) {

@@ -1272,6 +1272,21 @@ const mapEditor: BaseTranslation = {
                     saving: "Saving…",
                     couldntSaveKey: "Couldn't save it. Try again.",
                     replacesOldKey: "Replaces the old one. {bot:string} uses it from its next reply.",
+                    keyRefused: "Key refused",
+                    keyRefusedAt: "Key refused at {time:string}",
+                    keyRefusedSince: "Key refused · since {time:string}",
+                    keyWorking: "Working · it can do {count:number} thing{{s}}",
+                    keyWorkingNoList: "Working",
+                    keyNotChecked: "Key not checked · it can do {count:number} thing{{s}}",
+                    keyPressTest: "Tap Test server to check the key.",
+                    keyCantTell:
+                        "{server:string} shows its list to anyone, so it isn't known yet whether the key is right. It's known once {bot:string} uses it.",
+                    untilKeyReplaced:
+                        "Until the key is replaced, {bot:string} answers without {server:string} and tells people who ask for it.",
+                    keyDidntWork:
+                        "{server:string} didn't accept it. Copy the key again, then try once more. The key you had is still saved.",
+                    keyOnAppPage: "Replace it on the app's own page, in Apps.",
+                    replaceKey: "Replace key",
                     asksForSignIn: "{server:string} now asks for a sign-in. Edit server to add one.",
                     toCheck: "{count:number} to check",
                     sorted: "{server:string}'s {tools:string} are sorted by what they do. For each heading, pick whether {bot:string} uses those tools right away, asks first, or never.",

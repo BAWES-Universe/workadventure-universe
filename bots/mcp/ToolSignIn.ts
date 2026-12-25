@@ -77,9 +77,9 @@ export function isNoAnswer(status: number | undefined): boolean {
 }
 
 /** Which credentials a state was seen with, so a new sign-in or a new key is tried at once. Never leaves the process. */
-export function credentialsKey(server: { authType: string; authConfig?: string; headers?: Record<string, string> }): string {
+export function credentialsKey(server: { authType: string; authConfig?: string; headers?: Record<string, string>; keyHeader?: string | null }): string {
     return createHash('sha256')
-        .update(JSON.stringify([server.authType, server.authConfig ?? '', server.headers ?? {}]))
+        .update(JSON.stringify([server.authType, server.authConfig ?? '', server.headers ?? {}, ...(server.keyHeader ? [server.keyHeader] : [])]))
         .digest('hex')
         .slice(0, 16);
 }
@@ -98,6 +98,8 @@ interface Entry {
     /** How long to leave the server alone after it was checked, when that is not the usual wait for its state */
     waitMs?: number;
     connectionId?: string;
+    /** The refusal was met on a real call, so a list that opens does not end it (some apps list to anyone) */
+    fromCall?: boolean;
 }
 
 export interface SeenServer {
@@ -106,12 +108,16 @@ export interface SeenServer {
     authType: string;
     authConfig?: string;
     headers?: Record<string, string>;
+    /** The header an API key is sent under (Orbit says which) */
+    keyHeader?: string | null;
     /** Set when the server is an App's connection (#2001) */
     connectionId?: string | null;
     readyMade?: boolean;
     /** What Orbit itself holds, from its server list: lets a restarted bot server carry on from it */
     signInLostAt?: string | null;
     noAnswerAt?: string | null;
+    /** Orbit's mark is for a refusal met on a real call */
+    signInLostOnCall?: boolean;
 }
 
 /** What the bot server knows about its tool servers, by bot and server. */
@@ -158,9 +164,10 @@ export class ToolHealth {
                 credentials: credentialsKey(server),
                 reported: true,
                 generation: ++this.generations,
+                ...(!Number.isNaN(lost) && server.signInLostOnCall ? { fromCall: true } : {}),
             };
             this.entries.set(key, entry);
-            return false;
+            return this.heldByCall(botId, server);
         }
         entry.name = server.name;
         const credentials = credentialsKey(server);
@@ -171,6 +178,7 @@ export class ToolHealth {
             // Orbit may have cleared its mark with the new sign-in: if it is refused again, Orbit is told again
             entry.reported = false;
             entry.waitMs = undefined;
+            entry.fromCall = false;
             entry.generation = ++this.generations;
             return false;
         }
@@ -182,15 +190,36 @@ export class ToolHealth {
             entry.checkedMs = 0;
             entry.waitMs = undefined;
             entry.reported = false;
+            entry.fromCall = false;
             entry.generation = ++this.generations;
             return false;
         }
+        if (entry.state === 'expired' && server.signInLostOnCall) entry.fromCall = true;
+        // Refused on a call, and Orbit knows: nothing this process can read ends it, so there is nothing to try
+        if (entry.reported && this.heldByCall(botId, server)) return true;
         const wait = entry.waitMs ?? (entry.state === 'expired' ? this.settings().recheckMs : this.settings().noAnswerRetryMs);
         return this.now() - entry.checkedMs < wait;
     }
 
+    /**
+     * Whether a refusal met on a real call still stands for these credentials: a list that opens says nothing about it, as
+     * some apps show their list to anyone. It ends with a new key or sign-in, or when Orbit clears its mark (a Test that
+     * got the key accepted, a Reconnect). Ready-made Apps are reached through Orbit, which holds their sign-in.
+     */
+    heldByCall(botId: string, server: SeenServer): boolean {
+        const entry = this.entries.get(this.key(botId, server.id));
+        if (!entry?.fromCall || entry.state !== 'expired' || server.readyMade === true) return false;
+        if (entry.credentials !== credentialsKey(server)) return false;
+        return !(entry.reported && !server.signInLostAt);
+    }
+
+    /** Whether the mark on the server is a refusal met on a real call. */
+    onCall(botId: string, serverId: string): boolean {
+        return this.entries.get(this.key(botId, serverId))?.fromCall === true;
+    }
+
     /** The server was tried and failed this way. True when the state is new (Orbit is told once per change). */
-    fail(botId: string, server: SeenServer, state: ToolIssueState): boolean {
+    fail(botId: string, server: SeenServer, state: ToolIssueState, fromCall = false): boolean {
         const key = this.key(botId, server.id);
         this.newest.set(key, credentialsKey(server));
         const entry = this.entries.get(key);
@@ -199,6 +228,11 @@ export class ToolHealth {
             entry.checkedMs = now;
             entry.waitMs = undefined;
             entry.credentials = credentialsKey(server);
+            // Orbit is told again when a refusal it has from a list is now met on a call too
+            if (fromCall && !entry.fromCall) {
+                entry.fromCall = true;
+                entry.reported = false;
+            }
             return !entry.reported;
         }
         // A no-answer after a refusal is still a refusal we have not seen cleared: keep the refusal
@@ -219,6 +253,7 @@ export class ToolHealth {
             credentials: credentialsKey(server),
             reported: false,
             generation: ++this.generations,
+            ...(fromCall && state === 'expired' ? { fromCall: true } : {}),
         });
         return true;
     }
@@ -328,12 +363,20 @@ export async function reportToolState(
     serverId: string,
     state: ToolIssueState | 'ok',
     at: string,
-    status?: number
+    status?: number,
+    /** `onCall`: a real call was refused. `used`: a real call worked. */
+    call: { onCall?: boolean; used?: boolean } = {}
 ): Promise<boolean> {
     try {
         await axios.put(
             `${orbit.adminApiUrl}/api/bots/${encodeURIComponent(botId)}/mcp-servers/${encodeURIComponent(serverId)}/sign-in`,
-            { state, at, ...(status !== undefined && state === 'expired' ? { status } : {}) },
+            {
+                state,
+                at,
+                ...(status !== undefined && state === 'expired' ? { status } : {}),
+                ...(call.onCall && state === 'expired' ? { onCall: true } : {}),
+                ...(call.used && state === 'ok' ? { used: true } : {}),
+            },
             {
                 headers: { Authorization: `Bearer ${orbit.adminApiToken}`, 'Content-Type': 'application/json' },
                 timeout: 15_000,
@@ -366,24 +409,38 @@ function oneLine(text: string): string {
  */
 export function toolIssueNote(issues: readonly ToolIssue[]): string {
     if (issues.length === 0) return '';
-    const expired = issues.filter((issue) => issue.state === 'expired').map((issue) => oneLine(issue.name));
-    const quiet = issues.filter((issue) => issue.state === 'no-answer').map((issue) => oneLine(issue.name));
+    const listed = (match: (issue: ToolIssue) => boolean) => issues.filter(match).map((issue) => oneLine(issue.name));
+    const expired = listed((issue) => issue.state === 'expired' && issue.kind !== 'key');
+    const refused = listed((issue) => issue.state === 'expired' && issue.kind === 'key');
+    const quiet = listed((issue) => issue.state === 'no-answer');
     const lines = ['Tools that are not working right now (you do not have their tools in this reply):'];
+    // Each cause: its line, what to say when it is the only one, and what to say beside others
+    const causes: { line: string; alone: string; beside: string }[] = [];
     if (expired.length > 0) {
-        lines.push(
-            `- ${names(expired)}: the sign-in expired. The people who manage you can sign in again.`
-        );
+        causes.push({
+            line: `- ${names(expired)}: the sign-in expired. The people who manage you can sign in again.`,
+            alone: 'say its sign-in expired and that the people who manage you can sign in again',
+            beside: 'a tool whose sign-in expired: that, and that the people who manage you can sign in again',
+        });
+    }
+    if (refused.length > 0) {
+        causes.push({
+            line: `- ${names(refused)}: it refused your key. The people who manage you can replace the key.`,
+            alone: 'say it refused your key and that the people who manage you can replace the key',
+            beside: 'a tool that refused your key: that, and that the people who manage you can replace the key',
+        });
     }
     if (quiet.length > 0) {
-        lines.push(`- ${names(quiet)}: not answering right now. It is tried again in a few minutes.`);
+        causes.push({
+            line: `- ${names(quiet)}: not answering right now. It is tried again in a few minutes.`,
+            alone: 'say it is not answering',
+            beside: 'a tool that is not answering: that',
+        });
     }
+    lines.push(...causes.map((cause) => cause.line));
     lines.push(
         'Only when someone asks for something that needs one of them, say so plainly in a sentence or two: name the tool, ' +
-            (expired.length > 0 && quiet.length > 0
-                ? 'and say why as listed above (a tool whose sign-in expired: that, and that the people who manage you can sign in again; a tool that is not answering: that)'
-                : expired.length > 0
-                  ? 'say its sign-in expired and that the people who manage you can sign in again'
-                  : 'say it is not answering') +
+            (causes.length > 1 ? `and say why as listed above (${causes.map((cause) => cause.beside).join('; ')})` : causes[0].alone) +
             ', then answer with what you can without it. Never pretend you used it. Otherwise do not bring it up.'
     );
     return lines.join('\n');

@@ -461,6 +461,22 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
         },
         bots: {
             page: {
+                tools: {
+                    keyRefused: "المفتاح مرفوض",
+                    keyRefusedAt: "رُفض المفتاح الساعة {time}",
+                    keyRefusedSince: "المفتاح مرفوض · منذ {time}",
+                    keyWorking: "يعمل · الأمور التي يستطيع فعلها: {count}",
+                    keyWorkingNoList: "يعمل",
+                    keyNotChecked: "لم يُفحص المفتاح · الأمور التي يستطيع فعلها: {count}",
+                    keyPressTest: "اضغط «اختبار الخادم» لفحص المفتاح.",
+                    keyCantTell:
+                        "يعرض {server} قائمته لأي أحد، لذلك لا نعرف بعد إن كان المفتاح صحيحًا. سيُعرف حين يستخدمه {bot}.",
+                    untilKeyReplaced: "إلى أن يُستبدل المفتاح، يجيب {bot} بدون {server} ويخبر من يطلبه.",
+                    keyDidntWork:
+                        "لم يقبله {server}. انسخ المفتاح من جديد ثم حاول مرة أخرى. ما زال مفتاحك السابق محفوظًا.",
+                    keyOnAppPage: "استبدله من صفحة التطبيق نفسه في التطبيقات.",
+                    replaceKey: "استبدال المفتاح",
+                },
                 voice: {
                     title: "الصوت",
                     offDoor: "متوقف · امنح {bot} صوتًا",

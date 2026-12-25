@@ -761,6 +761,15 @@ const chat: DeepPartial<Translation["chat"]> = {
         onlyYou: "このカードはあなたにだけ表示されます。{bot} はあなたのものです。",
         close: "閉じる",
     },
+    toolSignIn: {
+        titleKeyOne: "{name} がキーを拒否しました",
+        titleKeyMany: "{count} 件のアプリがキーを拒否しました",
+        titleMixedMany: "{count} 件のアプリに対応が必要です",
+        lineKeyOne: "{time} から。キーを入れ替えるまで、{bot} は {name} なしで答えます。",
+        lineKeyMany: "キーを入れ替えるまで、{bot} はそれらなしで答えます。",
+        lineMixedMany: "直るまで、{bot} はそれらなしで答えます。",
+        rowKeyBack: "{name} はまた使えるようになりました",
+    },
 };
 
 export default chat;
