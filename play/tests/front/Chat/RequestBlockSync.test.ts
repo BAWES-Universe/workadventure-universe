@@ -1,10 +1,13 @@
 import { writable } from "svelte/store";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { BlackListManager } from "../../../src/front/WebRtc/BlackListManager";
 import type { FriendsState } from "../../../src/front/Chat/Stores/FriendsStore";
 import { startRequestBlockSync } from "../../../src/front/Chat/Services/RequestBlockSync";
 
 vi.mock("../../../src/front/Chat/Stores/FriendsStore", () => ({ friendsStore: {} }));
+vi.mock("../../../src/front/Connection/LocalUserStore", () => ({
+    localUserStore: { getLocalUser: () => JSON.parse(localStorage.getItem("localUser") ?? "null") },
+}));
 
 const ready = (requestBlocked: string[]) =>
     ({
@@ -31,6 +34,8 @@ const pause = (ms: number) =>
     });
 
 describe("startRequestBlockSync", () => {
+    beforeEach(() => localStorage.clear());
+
     it("tells Orbit of a block and of lifting it", async () => {
         const { act, blocks } = setup();
         blocks.blackList("omar");
@@ -163,5 +168,64 @@ describe("startRequestBlockSync", () => {
         blocks.blackList("omar");
         await pause(60);
         expect([...kept]).toEqual(["omar"]);
+    });
+
+    it("lifts and puts back here what another device chose after Orbit agreed with this page", async () => {
+        const { state, blocks } = setup();
+        blocks.blackList("omar");
+        await settle();
+        state.set(ready(["omar"]));
+        state.set(ready([]));
+        expect(blocks.isBlackListed("omar")).toBe(false);
+        await settle();
+        state.set(ready([]));
+        state.set(ready(["omar"]));
+        expect(blocks.isBlackListed("omar")).toBe(true);
+    });
+
+    it("sends an unblock the last page could not, and does not put the block back", async () => {
+        localStorage.setItem("localUser", JSON.stringify({ uuid: "me" }));
+        const first = setup();
+        first.act.mockRejectedValue(new Error("not connected"));
+        first.blocks.blackList("omar");
+        first.blocks.cancelBlackList("omar");
+        await settle();
+        first.sync.stop();
+
+        const second = setup();
+        second.state.set(ready(["omar"]));
+        await settle();
+        expect(second.blocks.isBlackListed("omar")).toBe(false);
+        expect(second.act.mock.calls).toEqual([["omar", "unblock_requests"]]);
+        second.sync.stop();
+
+        const third = setup();
+        await settle();
+        expect(third.act).not.toHaveBeenCalled();
+        third.sync.stop();
+    });
+
+    it("keeps what was not sent to the account that chose it, and for a day", async () => {
+        localStorage.setItem("localUser", JSON.stringify({ uuid: "me" }));
+        const first = setup();
+        first.act.mockRejectedValue(new Error("not connected"));
+        first.blocks.blackList("omar");
+        await settle();
+        first.sync.stop();
+
+        localStorage.setItem("localUser", JSON.stringify({ uuid: "someone-else" }));
+        const other = setup();
+        await settle();
+        expect(other.act).not.toHaveBeenCalled();
+        other.sync.stop();
+
+        localStorage.setItem("localUser", JSON.stringify({ uuid: "me" }));
+        const late = Date.now() + 25 * 60 * 60 * 1000;
+        const clock = vi.spyOn(Date, "now").mockReturnValue(late);
+        const next = setup();
+        await settle();
+        expect(next.act).not.toHaveBeenCalled();
+        next.sync.stop();
+        clock.mockRestore();
     });
 });

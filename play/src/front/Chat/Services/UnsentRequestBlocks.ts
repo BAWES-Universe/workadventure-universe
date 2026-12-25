@@ -1,0 +1,54 @@
+import { z } from "zod";
+
+/**
+ * Blocks and unblocks Orbit has not answered yet, kept on this device for the account that made them, so a reload does
+ * not lose them (without this a lifted Block would be put back from Orbit's list).
+ */
+export interface UnsentRequestBlocks {
+    all(): [string, boolean][];
+    /** `block` undefined: nothing left to tell Orbit about this person. */
+    set(who: string, block: boolean | undefined): void;
+}
+
+/** A choice Orbit was never told of is dropped after this: by then another device may have chosen again. */
+export const UNSENT_REQUEST_BLOCK_MS = 24 * 60 * 60 * 1000;
+
+const Schema = z.record(z.object({ block: z.boolean(), at: z.number() }));
+
+export function unsentRequestBlocks(account: () => string | undefined): UnsentRequestBlocks {
+    function read(key: string): z.infer<typeof Schema> {
+        try {
+            const oldest = Date.now() - UNSENT_REQUEST_BLOCK_MS;
+            const all = Schema.parse(JSON.parse(localStorage.getItem(key) ?? "{}"));
+            return Object.fromEntries(Object.entries(all).filter(([, choice]) => choice.at > oldest));
+        } catch (e) {
+            console.warn("Could not read the kept block choices", e);
+            return {};
+        }
+    }
+
+    function keyOf(uuid: string): string {
+        return `unsentRequestBlocks:${uuid}`;
+    }
+
+    return {
+        all() {
+            const uuid = account();
+            return uuid ? Object.entries(read(keyOf(uuid))).map(([who, choice]) => [who, choice.block]) : [];
+        },
+        set(who, block) {
+            const uuid = account();
+            if (!uuid) return;
+            const unsent = read(keyOf(uuid));
+            if (block === undefined) delete unsent[who];
+            else unsent[who] = { block, at: Date.now() };
+            try {
+                if (Object.keys(unsent).length === 0) localStorage.removeItem(keyOf(uuid));
+                else localStorage.setItem(keyOf(uuid), JSON.stringify(unsent));
+            } catch (e) {
+                // Storage full or refused: the choice is still sent from this page
+                console.warn("Could not keep a block choice", e);
+            }
+        },
+    };
+}

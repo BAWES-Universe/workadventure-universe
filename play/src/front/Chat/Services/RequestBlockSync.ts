@@ -3,7 +3,10 @@ import type { Subscription } from "rxjs";
 import { blackListManager } from "../../WebRtc/BlackListManager";
 import type { BlackListManager } from "../../WebRtc/BlackListManager";
 import { friendsStore } from "../Stores/FriendsStore";
+import { localUserStore } from "../../Connection/LocalUserStore";
 import type { createFriendsStore } from "../Stores/FriendsStore";
+import { unsentRequestBlocks } from "./UnsentRequestBlocks";
+import type { UnsentRequestBlocks } from "./UnsentRequestBlocks";
 
 /** How long a choice that did not get through waits before it is sent again; the last one repeats. */
 const RETRY_MS = [5_000, 15_000, 60_000, 300_000];
@@ -24,14 +27,16 @@ export function ensureRequestBlockSync(): RequestBlockSync {
 
 /**
  * A Block also stops that person's friend requests, which only Orbit can do: every block and unblock made here (card,
- * chat, or lifted from another device) is told to it, and the blocks it kept are put back after a reload. A person is
- * named by account id from the map, and by chat address ("@...") from a chat.
+ * chat, or lifted from another device) is told to it, and the blocks it kept are put back after a reload. A choice it
+ * has not answered yet is kept on this device and sent by the next page. A person is named by account id from the map,
+ * and by chat address ("@...") from a chat.
  */
 export function startRequestBlockSync(
     store: Pick<ReturnType<typeof createFriendsStore>, "subscribe" | "act"> = friendsStore,
-    blocks: BlackListManager = blackListManager
+    blocks: BlackListManager = blackListManager,
+    device: UnsentRequestBlocks = unsentRequestBlocks(() => localUserStore.getLocalUser()?.uuid)
 ): RequestBlockSync {
-    /** What was last chosen on this page, per person: it wins over a list read before Orbit took it. */
+    /** What was chosen here, per person, until a list agrees: it wins over a list read before Orbit took it. */
     const chosen = new Map<string, boolean>();
     /** Choices Orbit has not answered yet (not connected, or the call failed), oldest first: the last one must win. */
     const unsent = new Set<string>();
@@ -45,6 +50,11 @@ export function startRequestBlockSync(
     let failures = 0;
     /** Refused for asking too often: only the timer tries again. */
     let limited = false;
+
+    for (const [who, block] of device.all()) {
+        chosen.set(who, block);
+        unsent.add(who);
+    }
 
     function sendLater(): void {
         const wait = RETRY_MS[Math.min(failures, RETRY_MS.length - 1)];
@@ -84,6 +94,7 @@ export function startRequestBlockSync(
                 if ((chosen.get(who) === true) === block) {
                     unsent.delete(who);
                     unsentSaved.delete(who);
+                    device.set(who, undefined);
                 }
             } catch (e) {
                 failed.add(who);
@@ -99,6 +110,8 @@ export function startRequestBlockSync(
         unsent.delete(who);
         unsentSaved.delete(who);
         (saved ? unsentSaved : unsent).add(who);
+        // A saved chat Block is read from the chat again by the next page
+        device.set(who, saved ? undefined : block);
         sendAll();
     }
 
@@ -111,6 +124,13 @@ export function startRequestBlockSync(
         store.subscribe((state) => {
             if (state.status !== "ready") return;
             const kept = new Set(state.list.requestBlocked);
+            // Orbit took the choice and the list agrees: it is done with, and what changes elsewhere applies here again
+            for (const [who, block] of chosen) {
+                if (unsent.has(who) || unsentSaved.has(who) || kept.has(who) !== block) continue;
+                chosen.delete(who);
+                if (block && blocks.isBlackListed(who)) restored.add(who);
+                else restored.delete(who);
+            }
             restoring = true;
             for (const uuid of kept) {
                 if (chosen.has(uuid) || blocks.isBlackListed(uuid)) continue;
@@ -133,6 +153,9 @@ export function startRequestBlockSync(
     );
 
     let watched: Readable<string[]> | undefined;
+
+    // What an earlier page could not send
+    if (unsent.size > 0) sendAll();
 
     return {
         watchChatBlocks(ignored) {
