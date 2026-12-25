@@ -587,6 +587,20 @@ const roomManager = {
          * We are not sure this particular mapstorage has this particular WAM map in memory. But since the message
          * is dispatched to all back servers, one of the back servers will be connected to the correct map storage.
          */
+        const rooms = Promise.all(socketManager.getWorlds().values()).then((gameRooms) =>
+            gameRooms.filter((gameRoom) => gameRoom.wamUrl === call.request.wamUrl)
+        );
+        const forEachRoom = (act: (gameRoom: GameRoom) => void) => {
+            rooms
+                .then((matching) => matching.forEach(act))
+                .catch((error) => {
+                    console.error(error);
+                    Sentry.captureException(error);
+                });
+        };
+        // The file is replaced whatever map-storage answers, and however long it takes: its earlier rules must not
+        // stay in force meanwhile.
+        forEachRoom((gameRoom) => void gameRoom.reloadReplacedWam());
         getMapStorageClient().handleClearAfterUpload(
             {
                 wamUrl: call.request.wamUrl,
@@ -595,22 +609,10 @@ const roomManager = {
                 if (err) {
                     console.error(err);
                     Sentry.captureException(err);
+                    return;
                 }
-                Promise.all(socketManager.getWorlds().values())
-                    .then((gameRooms) => {
-                        for (const gameRoom of gameRooms) {
-                            if (gameRoom.wamUrl === call.request.wamUrl) {
-                                // The file is replaced either way: its earlier rules must not stay in force.
-                                void gameRoom.reloadWamRules();
-                                // Nobody is asked to reload while map-storage may still hold the old copy.
-                                if (!err) gameRoom.sendRefreshRoomMessageToUsers();
-                            }
-                        }
-                    })
-                    .catch((error) => {
-                        console.error(error);
-                        Sentry.captureException(error);
-                    });
+                // Also reaches the rooms whose file is gone, which will never read back.
+                forEachRoom((gameRoom) => gameRoom.askOwedReload());
             }
         );
     },

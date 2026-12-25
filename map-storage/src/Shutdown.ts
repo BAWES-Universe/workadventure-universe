@@ -51,6 +51,8 @@ export function registerShutdown(drainServers: () => Promise<void>): void {
         atMost(allSaved, REPAIR_LIST_AFTER_MS)
             .then(() => mapsManager.mapListService.drain())
             .finally(() => allSaved)
+            // A save confirmed since then starts its own update of the list.
+            .then(() => mapsManager.mapListService.drain())
             .then(() => process.exit(0))
             .catch((error) => {
                 console.error("Map storage shutdown failed", error);

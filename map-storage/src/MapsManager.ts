@@ -115,7 +115,8 @@ class MapsManager {
 
     /** The least time between two comparisons of one room with its file (see confirmWithStore). */
     private readonly COMPARE_SPACING_MS: number = 1000;
-    private readonly comparedAt = new WeakMap<GameMap, number>();
+    // By room, not by copy in memory: a comparison can put a new copy in its place.
+    private readonly comparedAt = new Map<string, number>();
 
     constructor() {
         this.loadedMaps = new Map<string, GameMap>();
@@ -341,11 +342,10 @@ class MapsManager {
             .catch(() => undefined)
             .then(async () => {
                 // Anyone can ask, so a room is compared at most once a second. Late askers share this one.
-                const map = this.getGameMap(key);
-                if (map) {
-                    const wait = (this.comparedAt.get(map) ?? -Infinity) + this.COMPARE_SPACING_MS - Date.now();
+                if (this.getGameMap(key)) {
+                    const wait = (this.comparedAt.get(key) ?? -Infinity) + this.COMPARE_SPACING_MS - Date.now();
                     if (wait > 0) await delay(Math.min(wait, this.COMPARE_SPACING_MS));
-                    this.comparedAt.set(map, Date.now());
+                    this.comparedAt.set(key, Date.now());
                 }
                 this.waitingConfirmations.delete(key);
                 return this.compareWithStore(key);

@@ -83,6 +83,7 @@ describe("WAM writes", () => {
         new UploadController(app, disk, {
             updateWAMFileInCache,
             generateCacheFile: vi.fn().mockResolvedValue(undefined),
+            queueRemovalRepairs: vi.fn().mockResolvedValue(undefined),
         } as unknown as MapListService);
         url = `${await listen(app)}/${key}`;
     });
@@ -318,8 +319,13 @@ describe("WAM writes", () => {
         const checks = UploadController.lateWriteChecksMs;
         UploadController.lateWriteChecksMs = [200];
         try {
+            const watch = vi.spyOn(
+                UploadController.prototype as unknown as { announceIfItLands: () => void },
+                "announceIfItLands"
+            );
             vi.spyOn(disk, "writeStringAsFileIfAbsent").mockRejectedValueOnce(new Error("reply lost"));
             expect((await upload("map.wam", JSON.stringify(blank))).status).toBe(500);
+            expect(watch).toHaveBeenCalledOnce();
             expect((await upload("map.wam", JSON.stringify(blank))).status).toBe(200);
             refresh.mockClear();
             await delay(400);
@@ -328,6 +334,35 @@ describe("WAM writes", () => {
             // eslint-disable-next-line require-atomic-updates
             UploadController.lateWriteChecksMs = checks;
         }
+    });
+
+    it("takes a conditional PUT whose reply was lost as done when the file is there", async () => {
+        const create = disk.writeStringAsFileIfAbsent.bind(disk);
+        vi.spyOn(disk, "writeStringAsFileIfAbsent").mockImplementationOnce(async (file, content) => {
+            await create(file, content);
+            throw new Error("reply lost");
+        });
+
+        expect((await put("./blank.tmj")).status).toBe(200);
+        expect(refresh).toHaveBeenCalledOnce();
+        // Asked again, the file is simply there: the same content is not a second create.
+        expect((await put("./blank.tmj")).status).toBe(412);
+    });
+
+    it.each(["map.wam", "map.tmj"])("leaves a room deleted during a ZIP upload deleted (%s)", async (name) => {
+        await disk.writeStringAsFile(key, JSON.stringify(blank));
+        const valid = vi.spyOn(MapValidator.prototype, "validateStringMap").mockResolvedValue({ ok: true } as never);
+        const clear = disk.deleteFilesExceptWAM.bind(disk);
+        vi.spyOn(disk, "deleteFilesExceptWAM").mockImplementationOnce(async (...args) => {
+            await clear(...args);
+            await rm(path.join(directory, key));
+        });
+
+        const content = name.endsWith(".wam") ? JSON.stringify(blank) : JSON.stringify({ layers: [], tilesets: [] });
+        const response = await upload(name, content);
+        expect(response.status).toBe(name.endsWith(".wam") ? 500 : 200);
+        expect(await disk.exist(key)).toBe(false);
+        valid.mockRestore();
     });
 
     it("refuses to replace a loaded map even if its file is currently absent", async () => {

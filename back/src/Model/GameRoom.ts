@@ -367,6 +367,22 @@ export class GameRoom implements BrothersFinder {
     // A reload still owes the broadcast settings: the first read begun since then applies them.
     private settingsToRead: { settingsVersion: number; from: number } | undefined;
 
+    // Nobody is asked to reload while map-storage may still serve the copy from before a replacement.
+    private reloadOwed = false;
+
+    /** Another writer replaced the file: its rules are read again, and the people here are owed a reload. */
+    public reloadReplacedWam(): Promise<void> {
+        this.reloadOwed = true;
+        return this.reloadWamRules();
+    }
+
+    /** Once map-storage has let go of its old copy, or the new file has been read back from it. */
+    public askOwedReload(): void {
+        if (!this.reloadOwed) return;
+        this.reloadOwed = false;
+        this.sendRefreshRoomMessageToUsers();
+    }
+
     /** The file was replaced outside this room's own edits: read its rules again, or take them from `confirmed`. */
     public async reloadWamRules(confirmed?: WAMFileFormat, keepSettings = false): Promise<void> {
         this.wamPromise = confirmed && Promise.resolve(confirmed);
@@ -1134,6 +1150,7 @@ export class GameRoom implements BrothersFinder {
                         this.confirmWamFrom = undefined;
                         // "Max people" and locks were last counted from the file that was replaced.
                         void this.refreshAreaOccupancy();
+                        this.askOwedReload();
                     }
                     // An older read that finishes after a newer one must not replace what the newer one found
                     if (version >= this.lastGoodWamVersion) {

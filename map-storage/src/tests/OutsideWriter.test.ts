@@ -48,6 +48,8 @@ const inMemory = () => mapsManager.getGameMap(key)?.getWam()?.entities;
 describe("a map file written by another writer", () => {
     beforeEach(() => {
         vi.useFakeTimers();
+        // The pause between comparisons is per room, and every test here uses the same one.
+        (mapsManager as unknown as { comparedAt: Map<string, number> }).comparedAt.clear();
         stored = initial;
         etag = 0;
         copies = new Map();
@@ -310,5 +312,17 @@ describe("a map file written by another writer", () => {
         await asks;
         // One shared look for all three.
         expect(read).toHaveBeenCalledTimes(1);
+    });
+
+    it("keeps that pause when a comparison puts a new copy in memory", async () => {
+        const before = await mapsManager.getOrLoadGameMap(key);
+        otherWriter({ entities: { peer: chair(1) } });
+        await mapsManager.confirmWithStore(key);
+        expect(await mapsManager.getOrLoadGameMap(key)).not.toBe(before);
+        const read = vi.spyOn(fileSystem, "readFileAsString");
+        const next = mapsManager.confirmWithStore(key);
+        await delay(300);
+        expect(read).not.toHaveBeenCalled();
+        await next;
     });
 });

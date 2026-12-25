@@ -231,26 +231,31 @@ export class UploadController {
 
                     const filesPathsFromZip = zipEntries
                         .filter((zipEntry) => zipEntry.path.includes(".wam") || zipEntry.path.includes(".tmj"))
-                        .map((zipEntry) => zipEntry.path);
+                        // As the listing names them: an entry can be stored as "/map.wam".
+                        .map((zipEntry) => path.posix.join("/", zipEntry.path).slice(1));
 
                     const wamFilesNames = zipEntries
                         .filter((zipEntry) => zipEntry.path.includes(".wam"))
                         .map((zipEntry) => path.parse(zipEntry.path).name);
 
                     // Rooms that do not exist yet, supplied or to be generated, are only ever created. Find out
-                    // now whether that can be trusted, before anything is deleted.
+                    // whether that can be trusted before anything is deleted, and under the directory's lock, so
+                    // that nothing under it changes between this look and the removal.
                     const newWams = new Set<string>();
-                    for (const zipEntry of zipEntries) {
-                        const { ext, name } = path.parse(zipEntry.path);
-                        if (ext !== ".wam" && (ext !== ".tmj" || wamFilesNames.includes(name))) continue;
-                        const wamPath = mapPath(path.join(directory, zipEntry.path), req).replace(/\.tmj$/, ".wam");
-                        // eslint-disable-next-line no-await-in-loop
-                        if (!(await this.fileSystem.isFile(wamPath))) newWams.add(wamPath);
-                    }
-                    if (newWams.size > 0) await this.fileSystem.assertCanCreate();
+                    const findNewWams = async () => {
+                        for (const zipEntry of zipEntries) {
+                            const { ext, name } = path.parse(zipEntry.path);
+                            if (ext !== ".wam" && (ext !== ".tmj" || wamFilesNames.includes(name))) continue;
+                            const key = mapPath(path.join(directory, zipEntry.path), req);
+                            const wamPath = key.replace(/\.tmj$/, ".wam");
+                            // eslint-disable-next-line no-await-in-loop
+                            if (!(await this.fileSystem.isFile(wamPath))) newWams.add(wamPath);
+                        }
+                        if (newWams.size > 0) await this.fileSystem.assertCanCreate();
+                    };
 
                     // Delete all files in the given filesystem (disk or s3) with the exception of some .wam files
-                    await this.removeDirectory(virtualDirectory, storageDomain(req), filesPathsFromZip);
+                    await this.removeDirectory(virtualDirectory, storageDomain(req), filesPathsFromZip, findNewWams);
 
                     const promises: Promise<void>[] = [];
                     const wamToPurge: string[] = [];
@@ -269,6 +274,9 @@ export class UploadController {
                                     // Replaced on purpose, but a failed upload must not lose what was not saved.
                                     await mapsManager.keepUnsaved(key);
                                     if (!newWams.has(key)) {
+                                        // Deleted since it was looked at: the deletion stands.
+                                        if (!(await this.fileSystem.isFile(key)))
+                                            throw new Error(`${key} was removed during the upload`);
                                         await this.writeWamReplacement(key, content, storageDomain(req), () =>
                                             this.announceReplacement(wamUrl, storageDomain(req), key)
                                         );
@@ -292,11 +300,9 @@ export class UploadController {
                             );
                         } else {
                             promises.push(this.fileSystem.writeFile(zipEntry, key));
-                            if (
-                                path.extname(key) === ".tmj" &&
-                                !wamFilesNames.includes(path.parse(zipEntry.path).name)
-                            ) {
-                                const wamPath = key.replace(".tmj", ".wam");
+                            const wamPath = key.replace(/\.tmj$/, ".wam");
+                            // Only where there was none: a room deleted during the upload stays deleted.
+                            if (path.extname(key) === ".tmj" && newWams.has(wamPath)) {
                                 const wamUrl = `${req.protocol}://${req.hostname}${directory}/${zipEntry.path}`;
                                 const domain = storageDomain(req);
                                 promises.push(
@@ -475,10 +481,21 @@ export class UploadController {
 
                         // TODO: create a "stream" version of this method to avoid loading the whole file in memory
                         if (ifNoneMatch === "*") {
-                            if (
-                                (await mapsManager.hasResidentMap(virtualPath)) ||
-                                !(await this.fileSystem.writeStringAsFileIfAbsent(virtualPath, content))
-                            ) {
+                            const create = () =>
+                                extension === ".wam"
+                                    ? this.createWam(
+                                          virtualPath,
+                                          content,
+                                          () =>
+                                              this.announceReplacement(
+                                                  this.getFullUrlFromRequest(req),
+                                                  storageDomain(req),
+                                                  virtualPath
+                                              ),
+                                          false
+                                      )
+                                    : this.fileSystem.writeStringAsFileIfAbsent(virtualPath, content);
+                            if ((await mapsManager.hasResidentMap(virtualPath)) || !(await create())) {
                                 res.status(412).send("File already exists.");
                                 return;
                             }
@@ -587,10 +604,10 @@ export class UploadController {
     }
 
     /**
-     * Creates a room's file, never replacing one: false if another writer's is there. A create whose reply was lost
-     * still counts if it is there.
+     * Creates a room's file, never replacing one: false if one is there already. A create whose reply was lost still
+     * counts if the file holds it. `sameIsOurs`: so does a refusal over the very same content, left by an earlier try.
      */
-    private async createWam(key: string, content: string, announce: () => void): Promise<boolean> {
+    private async createWam(key: string, content: string, announce: () => void, sameIsOurs = true): Promise<boolean> {
         let failure: Error | undefined;
         let created = false;
         try {
@@ -598,6 +615,7 @@ export class UploadController {
         } catch (error) {
             failure = error instanceof Error ? error : new Error(String(error));
         }
+        if (!created && !failure && !sameIsOurs) return false;
         if (!created && (await this.fileSystem.readFileAsString(key).catch(() => undefined)) !== content) {
             if (!failure) return false;
             // The request can still land. There was no file, so any file found later is news.
@@ -960,10 +978,16 @@ export class UploadController {
         });
     }
 
-    private async removeDirectory(directory: string, domain: string, keep?: string[]): Promise<void> {
+    private async removeDirectory(
+        directory: string,
+        domain: string,
+        keep?: string[],
+        first?: () => Promise<void>
+    ): Promise<void> {
         const root = directoryRoot(directory);
         const matches = (key: string) => atOrBelow(root, key);
         await withDirectoryChange([root], async () => {
+            await first?.();
             // Retire confirmed removals only. ZIP uploads can preserve an edited WAM paired with a TMJ.
             const removedWams: string[] = [];
             const removed = (key?: string) => {
