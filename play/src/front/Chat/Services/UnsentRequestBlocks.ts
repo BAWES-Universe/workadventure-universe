@@ -8,6 +8,8 @@ export interface UnsentRequestBlocks {
     all(): [string, boolean][];
     /** `block` undefined: nothing left to tell Orbit about this person. */
     set(who: string, block: boolean | undefined): void;
+    /** Orbit answered this choice. A newer one, made in another tab meanwhile, stays. */
+    sent(who: string, block: boolean): void;
 }
 
 /** A choice Orbit was never told of is dropped after this: by then another device may have chosen again. */
@@ -31,6 +33,16 @@ export function unsentRequestBlocks(account: () => string | undefined): UnsentRe
         return `unsentRequestBlocks:${uuid}`;
     }
 
+    function write(key: string, unsent: z.infer<typeof Schema>): void {
+        try {
+            if (Object.keys(unsent).length === 0) localStorage.removeItem(key);
+            else localStorage.setItem(key, JSON.stringify(unsent));
+        } catch (e) {
+            // Storage full or refused: the choice is still sent from this page
+            console.warn("Could not keep a block choice", e);
+        }
+    }
+
     return {
         all() {
             const uuid = account();
@@ -42,13 +54,15 @@ export function unsentRequestBlocks(account: () => string | undefined): UnsentRe
             const unsent = read(keyOf(uuid));
             if (block === undefined) delete unsent[who];
             else unsent[who] = { block, at: Date.now() };
-            try {
-                if (Object.keys(unsent).length === 0) localStorage.removeItem(keyOf(uuid));
-                else localStorage.setItem(keyOf(uuid), JSON.stringify(unsent));
-            } catch (e) {
-                // Storage full or refused: the choice is still sent from this page
-                console.warn("Could not keep a block choice", e);
-            }
+            write(keyOf(uuid), unsent);
+        },
+        sent(who, block) {
+            const uuid = account();
+            if (!uuid) return;
+            const unsent = read(keyOf(uuid));
+            if (unsent[who]?.block !== block) return;
+            delete unsent[who];
+            write(keyOf(uuid), unsent);
         },
     };
 }

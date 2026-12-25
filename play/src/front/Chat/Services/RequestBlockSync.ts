@@ -50,10 +50,30 @@ export function startRequestBlockSync(
     let failures = 0;
     /** Refused for asking too often: only the timer tries again. */
     let limited = false;
+    /** Choices an earlier page (or another tab) could not send yet. */
+    const earlier = new Set<string>();
 
     for (const [who, block] of device.all()) {
         chosen.set(who, block);
         unsent.add(who);
+        earlier.add(who);
+        // It holds here already, whether or not Orbit answers
+        if (block) blocks.blackList(who);
+    }
+
+    /** Another tab sent this choice, or the person chose again there: what is kept on the device is the last word. */
+    function settledElsewhere(who: string, block: boolean): boolean {
+        const kept = device.all().find(([one]) => one === who)?.[1];
+        return kept === undefined ? earlier.has(who) : kept !== block;
+    }
+
+    /** Nothing more to tell from here: the next list says whether the Block stays. */
+    function leaveToList(who: string): void {
+        unsent.delete(who);
+        unsentSaved.delete(who);
+        earlier.delete(who);
+        chosen.delete(who);
+        if (blocks.isBlackListed(who)) restored.add(who);
     }
 
     function sendLater(): void {
@@ -84,6 +104,10 @@ export function startRequestBlockSync(
             const who = [...unsent, ...unsentSaved].find((one) => !failed.has(one));
             if (who === undefined) break;
             const block = chosen.get(who) === true;
+            if (settledElsewhere(who, block)) {
+                leaveToList(who);
+                continue;
+            }
             try {
                 // Any answer, a refusal too (no account to block), ends it; a call that did not get through is tried again
                 // eslint-disable-next-line no-await-in-loop
@@ -91,11 +115,13 @@ export function startRequestBlockSync(
                 if (answer.error === "rate_limited") throw new Error(answer.error);
                 failures = 0;
                 // Unless it changed again while this one was on its way
-                if ((chosen.get(who) === true) === block) {
-                    unsent.delete(who);
-                    unsentSaved.delete(who);
-                    device.set(who, undefined);
-                }
+                if ((chosen.get(who) === true) !== block) continue;
+                unsent.delete(who);
+                unsentSaved.delete(who);
+                device.sent(who, block);
+                earlier.delete(who);
+                // Chosen again in another tab, which tells Orbit itself
+                if (settledElsewhere(who, block)) leaveToList(who);
             } catch (e) {
                 failed.add(who);
                 limited = e instanceof Error && e.message === "rate_limited";
@@ -110,8 +136,9 @@ export function startRequestBlockSync(
         unsent.delete(who);
         unsentSaved.delete(who);
         (saved ? unsentSaved : unsent).add(who);
-        // A saved chat Block is read from the chat again by the next page
-        device.set(who, saved ? undefined : block);
+        earlier.delete(who);
+        // A chat Block is read from the chat again by the next page, which also knows if it was lifted since
+        device.set(who, block && who.startsWith("@") ? undefined : block);
         sendAll();
     }
 

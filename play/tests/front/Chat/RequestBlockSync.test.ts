@@ -20,9 +20,8 @@ const settle = () =>
         setTimeout(resolve, 0);
     });
 
-function setup() {
+function setup(act = vi.fn().mockResolvedValue({ relationship: "none", error: "" })) {
     const state = writable<FriendsState>({ status: "signedOut" });
-    const act = vi.fn().mockResolvedValue({ relationship: "none", error: "" });
     const blocks = new BlackListManager();
     const sync = startRequestBlockSync({ subscribe: state.subscribe, act }, blocks);
     return { state, act, blocks, sync };
@@ -227,5 +226,81 @@ describe("startRequestBlockSync", () => {
         expect(next.act).not.toHaveBeenCalled();
         next.sync.stop();
         clock.mockRestore();
+    });
+
+    it("holds a block that was not sent on the next page too, before Orbit answers", async () => {
+        localStorage.setItem("localUser", JSON.stringify({ uuid: "me" }));
+        const first = setup();
+        first.act.mockRejectedValue(new Error("not connected"));
+        first.blocks.blackList("omar");
+        await settle();
+        first.sync.stop();
+
+        const second = setup();
+        expect(second.blocks.isBlackListed("omar")).toBe(true);
+        await settle();
+        // Orbit took it, and another device lifts it later
+        second.state.set(ready(["omar"]));
+        second.state.set(ready([]));
+        expect(second.blocks.isBlackListed("omar")).toBe(false);
+        second.sync.stop();
+    });
+
+    it("lets the last choice win between two tabs", async () => {
+        localStorage.setItem("localUser", JSON.stringify({ uuid: "me" }));
+        const mine = setup();
+        mine.act.mockRejectedValue(new Error("not connected"));
+        mine.blocks.blackList("omar");
+        mine.blocks.blackList("lina");
+        await settle();
+
+        let answer: (() => void) | undefined;
+        const other = setup(
+            vi.fn(
+                () =>
+                    new Promise((resolve) => {
+                        answer = () => resolve({ error: "", relationship: "none" } as never);
+                    })
+            )
+        );
+        await settle();
+        // The other tab is telling Orbit of the block of omar when both are lifted here
+        mine.blocks.cancelBlackList("omar");
+        mine.blocks.cancelBlackList("lina");
+        await settle();
+        answer?.();
+        await settle();
+        expect(other.act.mock.calls).toEqual([["omar", "block_requests"]]);
+        other.state.set(ready([]));
+        expect(other.blocks.isBlackListed("omar")).toBe(false);
+        expect(other.blocks.isBlackListed("lina")).toBe(false);
+        other.sync.stop();
+        mine.sync.stop();
+
+        // The next page still knows of both
+        const next = setup();
+        await settle();
+        expect(next.act.mock.calls).toEqual([
+            ["omar", "unblock_requests"],
+            ["lina", "unblock_requests"],
+        ]);
+        next.sync.stop();
+    });
+
+    it("does not send a chat Block of an earlier page that was lifted since", async () => {
+        localStorage.setItem("localUser", JSON.stringify({ uuid: "me" }));
+        const first = setup();
+        first.act.mockRejectedValue(new Error("not connected"));
+        const ignored = writable<string[]>(["@lina:chat"]);
+        first.sync.watchChatBlocks(ignored);
+        ignored.set(["@lina:chat", "@omar:chat"]);
+        await settle();
+        first.sync.stop();
+
+        const second = setup();
+        second.sync.watchChatBlocks(writable(["@lina:chat"]));
+        await settle();
+        expect(second.act.mock.calls).toEqual([["@lina:chat", "block_requests"]]);
+        second.sync.stop();
     });
 });
