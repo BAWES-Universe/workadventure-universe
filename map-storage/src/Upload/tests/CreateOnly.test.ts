@@ -71,6 +71,7 @@ describe("WAM writes", () => {
     let disk: DiskFileSystem;
     let url: string;
     const updateWAMFileInCache = vi.fn().mockResolvedValue(undefined);
+    const queueRemovalRepairs = vi.fn().mockResolvedValue(undefined);
     beforeEach(async () => {
         vi.clearAllMocks();
         getGameMap.mockReset();
@@ -83,7 +84,7 @@ describe("WAM writes", () => {
         new UploadController(app, disk, {
             updateWAMFileInCache,
             generateCacheFile: vi.fn().mockResolvedValue(undefined),
-            queueRemovalRepairs: vi.fn().mockResolvedValue(undefined),
+            queueRemovalRepairs,
         } as unknown as MapListService);
         url = `${await listen(app)}/${key}`;
     });
@@ -112,6 +113,8 @@ describe("WAM writes", () => {
         expect(await disk.readFileAsString(key)).toBe(edited);
         expect(refresh).not.toHaveBeenCalled();
         expect(updateWAMFileInCache).not.toHaveBeenCalled();
+        // The file found can be this request's own, its reply lost inside the store's client: the list is checked.
+        expect(queueRemovalRepairs).toHaveBeenCalledWith(expect.any(String), [key]);
     });
 
     it.each([true, false])("patches only the URL on the latest copy (loaded: %s)", async (loaded) => {
@@ -288,11 +291,11 @@ describe("WAM writes", () => {
         expect(refresh).toHaveBeenCalledOnce();
     });
 
-    async function upload(name: string, content: string) {
+    async function upload(name: string, content: string, ...more: [string, string][]) {
         const archive = archiver("zip");
         const chunks: Buffer[] = [];
         archive.on("data", (chunk: Buffer) => chunks.push(chunk));
-        archive.append(content, { name });
+        for (const [entry, data] of [[name, content], ...more]) archive.append(data, { name: entry });
         await archive.finalize();
         const body = new FormData();
         body.append("directory", "/rooms/a");
@@ -364,6 +367,35 @@ describe("WAM writes", () => {
         expect(await disk.exist(key)).toBe(false);
         valid.mockRestore();
     });
+
+    it.each(["map.wam", "map.tmj"])(
+        "makes no blank room beside one the ZIP brings, even if that write fails (%s first)",
+        async (first) => {
+            const checks = UploadController.lateWriteChecksMs;
+            UploadController.lateWriteChecksMs = [];
+            const valid = vi
+                .spyOn(MapValidator.prototype, "validateStringMap")
+                .mockResolvedValue({ ok: true } as never);
+            const quiet = vi.spyOn(console, "error").mockImplementation(() => undefined);
+            const create = vi.spyOn(disk, "writeStringAsFileIfAbsent").mockRejectedValueOnce(new Error("store away"));
+            try {
+                const files: [string, string][] = [
+                    ["map.wam", JSON.stringify(blank)],
+                    ["map.tmj", JSON.stringify({ layers: [], tilesets: [] })],
+                ];
+                if (first === "map.tmj") files.reverse();
+                const [[name, content], other] = files;
+                expect((await upload(name, content, other)).status).toBe(500);
+                expect(await disk.exist(key)).toBe(false);
+                expect(create).toHaveBeenCalledOnce();
+            } finally {
+                // eslint-disable-next-line require-atomic-updates
+                UploadController.lateWriteChecksMs = checks;
+                quiet.mockRestore();
+                valid.mockRestore();
+            }
+        }
+    );
 
     it("refuses to replace a loaded map even if its file is currently absent", async () => {
         getGameMap.mockReturnValueOnce({ getWam: () => blank });

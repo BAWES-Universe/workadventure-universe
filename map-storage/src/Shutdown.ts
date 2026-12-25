@@ -50,7 +50,12 @@ export function registerShutdown(drainServers: () => Promise<void>): void {
         // A room whose store stays away is retried to the end, and must not cost the others their map list repair.
         atMost(allSaved, REPAIR_LIST_AFTER_MS)
             .then(() => mapsManager.mapListService.drain())
-            .finally(() => allSaved)
+            // The store can be back by the time the saves are through: the next repair decides.
+            .catch((error) => {
+                console.error("Could not repair the map list while saving", error);
+                Sentry.captureException(error);
+            })
+            .then(() => allSaved)
             // A save confirmed since then starts its own update of the list.
             .then(() => mapsManager.mapListService.drain())
             .then(() => process.exit(0))

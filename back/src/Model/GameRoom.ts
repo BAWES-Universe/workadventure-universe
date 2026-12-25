@@ -367,19 +367,28 @@ export class GameRoom implements BrothersFinder {
     // A reload still owes the broadcast settings: the first read begun since then applies them.
     private settingsToRead: { settingsVersion: number; from: number } | undefined;
 
-    // Nobody is asked to reload while map-storage may still serve the copy from before a replacement.
-    private reloadOwed = false;
+    // Replacements of the file announced to this room, and the latest one people were asked to reload for.
+    // Nobody is asked while map-storage may still serve the copy from before a replacement.
+    private replacements = 0;
+    private reloadAsked = 0;
 
-    /** Another writer replaced the file: its rules are read again, and the people here are owed a reload. */
-    public reloadReplacedWam(): Promise<void> {
-        this.reloadOwed = true;
-        return this.reloadWamRules();
+    /**
+     * Another writer replaced the file: its rules are read again, and the people here are owed a reload.
+     * Returns the number of this replacement, for askOwedReload.
+     */
+    public reloadReplacedWam(): number {
+        this.replacements += 1;
+        void this.reloadWamRules();
+        return this.replacements;
     }
 
-    /** Once map-storage has let go of its old copy, or the new file has been read back from it. */
-    public askOwedReload(): void {
-        if (!this.reloadOwed) return;
-        this.reloadOwed = false;
+    /**
+     * Once map-storage has let go of its old copy, or the new file has been read back from it. A later replacement
+     * stays owed: a read begun for it covers the earlier ones, an answer about an earlier one does not cover it.
+     */
+    public askOwedReload(replacement = this.replacements): void {
+        if (replacement <= this.reloadAsked) return;
+        this.reloadAsked = replacement;
         this.sendRefreshRoomMessageToUsers();
     }
 

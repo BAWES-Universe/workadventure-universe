@@ -301,8 +301,14 @@ export class UploadController {
                         } else {
                             promises.push(this.fileSystem.writeFile(zipEntry, key));
                             const wamPath = key.replace(/\.tmj$/, ".wam");
-                            // Only where there was none: a room deleted during the upload stays deleted.
-                            if (path.extname(key) === ".tmj" && newWams.has(wamPath)) {
+                            // Never where the ZIP brings the room itself: a blank one, without its access rules,
+                            // could take its place if that write failed. And only where there was none: a room
+                            // deleted during the upload stays deleted.
+                            if (
+                                path.extname(key) === ".tmj" &&
+                                !wamFilesNames.includes(path.parse(zipEntry.path).name) &&
+                                newWams.has(wamPath)
+                            ) {
                                 const wamUrl = `${req.protocol}://${req.hostname}${directory}/${zipEntry.path}`;
                                 const domain = storageDomain(req);
                                 promises.push(
@@ -496,6 +502,9 @@ export class UploadController {
                                       )
                                     : this.fileSystem.writeStringAsFileIfAbsent(virtualPath, content);
                             if ((await mapsManager.hasResidentMap(virtualPath)) || !(await create())) {
+                                // The store's client retries by itself: the file it found can be the one this
+                                // request wrote before its reply was lost, and nothing else would list that room.
+                                if (extension === ".wam") this.queueMapListCheck(storageDomain(req), virtualPath);
                                 res.status(412).send("File already exists.");
                                 return;
                             }

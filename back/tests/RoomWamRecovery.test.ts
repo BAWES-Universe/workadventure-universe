@@ -29,8 +29,12 @@ type Sync = (
 const sync = vi.fn<Sync>();
 type Edit = (request: unknown, done: (error: null, result: unknown) => void) => void;
 const edit = vi.fn<Edit>();
-// What map-storage answers to an upload notice.
-const notice = vi.hoisted(() => ({ error: null as Error | null, silent: false }));
+// What map-storage answers to an upload notice. With `held`, the test gives each answer itself.
+const notice = vi.hoisted(() => ({
+    error: null as Error | null,
+    silent: false,
+    held: null as ((error: Error | null) => void)[] | null,
+}));
 function syncReply(
     result: EditMapCommandsArrayMessage | Error = { editMapCommands: [] },
     confirmation?: string | null
@@ -59,7 +63,8 @@ vi.mock("../src/Services/MapStorageClient", () => ({
         handleUpdateMapToNewestMessage: sync,
         handleEditMapCommandWithKeyMessage: edit,
         handleClearAfterUpload: (_request: unknown, done: (error: Error | null) => void) => {
-            if (!notice.silent) done(notice.error);
+            if (notice.held) notice.held.push(done);
+            else if (!notice.silent) done(notice.error);
         },
     }),
 }));
@@ -906,6 +911,88 @@ describe("GameRoom after a map-storage restart", () => {
             typeof roomManager.handleMapStorageUploadMapDetected
         >[0]);
         await vi.waitFor(() => expect(asked).toHaveBeenCalledOnce());
+    });
+
+    const announce = () =>
+        roomManager.handleMapStorageUploadMapDetected({ request: { wamUrl: restored.wamUrl } } as Parameters<
+            typeof roomManager.handleMapStorageUploadMapDetected
+        >[0]);
+
+    it("reads and reloads a room that opens before map-storage answers the upload notice", async () => {
+        const id = roomId + "-notice-late";
+        vi.spyOn(adminApi, "fetchMapDetails").mockResolvedValue(restored);
+        // The ordinary address still serves the copy from before the replacement.
+        vi.spyOn(mapFetcher, "fetchWamFile").mockImplementation((url) =>
+            Promise.resolve(url.includes("_wamRetry") ? closed : open)
+        );
+        notice.held = [];
+        try {
+            announce();
+            const room = await socketManager.getOrCreateRoom(id);
+            const asked = vi.spyOn(room, "sendRefreshRoomMessageToUsers");
+            expect((await room.getAreaSpacePolicyFor(visitor)).refusedAreaSpaces).toEqual([]);
+            notice.held.forEach((answer) => answer(null));
+            await vi.waitFor(() => expect(asked).toHaveBeenCalledOnce());
+            expect((await room.getAreaSpacePolicyFor(visitor)).refusedAreaSpaces).toHaveLength(1);
+        } finally {
+            // eslint-disable-next-line require-atomic-updates
+            notice.held = null;
+        }
+    });
+
+    it("does not make a replaced room wait for another room that is slow to open, or fails to", async () => {
+        const id = roomId + "-notice-among-others";
+        vi.spyOn(adminApi, "fetchMapDetails").mockResolvedValue(restored);
+        vi.spyOn(mapFetcher, "fetchWamFile").mockImplementation((url) =>
+            Promise.resolve(url.includes("_wamRetry") ? closed : open)
+        );
+        const room = await socketManager.getOrCreateRoom(id);
+        const asked = vi.spyOn(room, "sendRefreshRoomMessageToUsers");
+        const broken = Promise.reject(new Error("broken map address"));
+        broken.catch(() => undefined);
+        socketManager.getWorlds().set("broken", broken);
+        socketManager.getWorlds().set(
+            "slow",
+            new Promise<never>(() => {
+                // Never opens.
+            })
+        );
+        try {
+            announce();
+            await vi.waitFor(() => expect(asked).toHaveBeenCalledOnce());
+            expect((await room.getAreaSpacePolicyFor(visitor)).refusedAreaSpaces).toHaveLength(1);
+        } finally {
+            socketManager.getWorlds().delete("broken");
+            socketManager.getWorlds().delete("slow");
+        }
+    });
+
+    it("keeps a second replacement's reload owed when the first one is answered", async () => {
+        vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        const id = roomId + "-notice-twice";
+        vi.spyOn(adminApi, "fetchMapDetails").mockResolvedValue(restored);
+        // Gone, so only map-storage's answers can ask for the reload.
+        vi.spyOn(mapFetcher, "fetchWamFile").mockImplementation((url) =>
+            url.includes("_wamRetry") ? Promise.reject(new Error("404")) : Promise.resolve(open)
+        );
+        const room = await socketManager.getOrCreateRoom(id);
+        const asked = vi.spyOn(room, "sendRefreshRoomMessageToUsers");
+        const reloaded = vi.spyOn(room, "reloadReplacedWam");
+        notice.held = [];
+        try {
+            announce();
+            announce();
+            // Both replacements have reached the room before either answer comes back, as over the network.
+            await vi.waitFor(() => expect(reloaded).toHaveBeenCalledTimes(2));
+            const [first, second] = notice.held;
+            first(null);
+            await vi.waitFor(() => expect(asked).toHaveBeenCalledOnce());
+            second(null);
+            await vi.waitFor(() => expect(asked).toHaveBeenCalledTimes(2));
+        } finally {
+            // eslint-disable-next-line require-atomic-updates
+            notice.held = null;
+        }
     });
 
     it("takes the settings of an upload that arrives while recovery looks for a later write", async () => {
