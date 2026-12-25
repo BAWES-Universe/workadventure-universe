@@ -35,8 +35,8 @@ const SECRET_JSON_NUMBER =
 
 /** A header quoted in a message with no quotes of its own: `Authorization: Basic …` or a bare token, `cookie: a=b; c=d`. */
 const AUTHORIZATION_TEXT =
-    /(authorization\s{0,8}[:=]\s{0,8})(?:digest\s+[^\r\n]+|(?:basic|bearer|token|apikey)\s+[\w.~+/=-]+|[\w.~+/=-]{8,})/gi;
-const COOKIE_TEXT = /(cookie\s{0,8}:\s{0,8})[^\s;="'\\]{1,128}=[^\r\n"'\\]*/gi;
+    /(authorization\s{0,8}[:=]\s{0,8})(?:(?:digest|hawk|oauth|aws4-hmac-sha256)\s+[^\r\n]+|(?:basic|bearer|bot|token|apikey|negotiate|ntlm)\s+[\w.~+/=-]+|[\w.~+/=-]{8,})/gi;
+const COOKIE_TEXT = /(cookie\s{0,8}:\s{0,8})[^\s;="'\\]{1,128}=(?:[^\r\n"'\\]|(?<==)"[^"\r\n\\,;]*")*/gi;
 
 /** The same written another way: `authorization: 'value'`, `token="value"`, or JSON with its quotes escaped. */
 const SECRET_QUOTED =
