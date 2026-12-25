@@ -3101,6 +3101,13 @@ export class MatrixDmBridge implements MatrixEventHandler {
             // of that. A send that was suppressed (the chat was cleared meanwhile), or that gave no id, keeps and confirms nothing: the person was told nothing, so no line of that reply (a job's
             // status, say) is in the history as something they were told. The words of every job the reply names are in this one event
             if (reply.text && wordsEvent) reply.keep?.(wordsEvent);
+            // A yes is compared with the question's own time in the chat, never with this server's clock
+            if (wordsEvent && reply.askedYes?.()) {
+                void this.client
+                    .getEvent(botUserId, event.room_id, wordsEvent)
+                    .then((sent) => sent?.origin_server_ts && reply.askedAt?.(sent.origin_server_ts))
+                    .catch(() => undefined);
+            }
             // The pictures of a reply's cards, after the words are in the chat and never before: looked for in the background and sent as one event of their own that
             // carries no word. A reply made from someone's files (its words are for who they were meant for) gets none, as before: the tiles are enough. None either when
             // no item wants one

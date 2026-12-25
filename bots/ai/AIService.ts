@@ -181,7 +181,7 @@ import { appActionMakesFiles, appFileLinksOf, fileLinksOf } from './ToolFileLink
 import { FORGET_MEMORY_TOOL, WHAT_I_REMEMBER_TOOL, isMemoryTool, memoryToolDefinitions, memoryToolsNote, runMemoryTool } from './MemoryTools';
 import type { StartKeyStore } from '../server/ComputerStartKeys';
 import { CANCEL_JOB_TOOL, COMPUTER_JOBS_TOOL, JOB_FIRST_TOOL, PAUSE_JOB_TOOL, RESUME_JOB_TOOL, STOP_COMPUTER_TOOL, TELL_JOB_TOOL, computerControlToolDefinitions, newControlState, runComputerControlTool, startControlTurn } from './ComputerControlTools';
-import { OFFER_HELD_LINE, OFFER_SKILL_TOOL, PAGE_HELD_LINE, READ_SKILL_TOOL, SKILL_HELD_LINE, agreed, answerable, askAfterSkill, askedFor, heldAsked, heldAfterSkill, siteNamed, offerSkillDefinition, readSkillDefinition, runOfferSkill, runReadSkill, skillsNote, type BrickSkillText, type SkillTurn } from './BrickSkills';
+import { OFFER_HELD_LINE, OFFER_SKILL_TOOL, PAGE_HELD_LINE, READ_SKILL_TOOL, SKILL_HELD_LINE, agreed, answerable, askAfterSkill, askedFor, heldUnasked, heldAfterSkill, siteNamed, offerSkillDefinition, readSkillDefinition, runOfferSkill, runReadSkill, skillsNote, type BrickSkillText, type SkillTurn } from './BrickSkills';
 import { acceptedOfferArgs, askBeforeNewJob, blockedComputerCall, computerRequest, NEW_JOB_ASK_NOTE, NEW_JOB_CARD_NOTE, newJobAskSaid, settleCarryOn, READ_ONLY_NOTE, unavailableForRequest, type ComputerRequest } from './ComputerRequest';
 import { asksToTryAgain, offersTryAgain, tryAgainNote, type RetryJob } from './ComputerTryAgain';
 import { NO_COMPUTER_NOTE, computerJobsNote, type ComputerJobsNow } from './ComputerJobsNow';
@@ -228,6 +228,8 @@ const HELD_AFTER_SKILL: ReadonlySet<string> = new Set([
     MAKE_BRICK_TOOL, 'make_artifact', 'change_artifact', FORGET_MEMORY_TOOL, KEEP_NOTE_TOOL, START_REVIEW_TOOL, FINISH_REVIEW_TOOL,
     ASK_PERSON_TOOL, ASK_FOR_KEY_TOOL, PAYMENT_TOOL, REPORT_TOOL, STOP_COMPUTER_TOOL, PAUSE_JOB_TOOL,
 ]);
+/** Of those, what does not come back: while one waits, every call of that tool waits, and it is asked about on its own. */
+const STRICT_AFTER_SKILL: ReadonlySet<string> = new Set([PAYMENT_TOOL, FORGET_MEMORY_TOOL, CANCEL_JOB_TOOL]);
 /** Our own tools that bring words from outside the chat into a reply. */
 // read_web_page is READ_WEB_PAGE_TOOL, declared at the end of the file
 const READS_OUTSIDE: ReadonlySet<string> = new Set(['read_web_page', OPEN_FILE_TOOL, FIND_FILES_TOOL, READ_REVIEW_TOOL, 'read_artifact']);
@@ -2012,10 +2014,12 @@ export class AIService {
         // holds its own list, so a turn that a newer message replaced can't add to the newer one's
         const turnMemory = playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId) : undefined;
         const computerTurn = computerRequest(turnMemory, message);
-        // Which held calls this message of theirs can answer (BrickSkills.ts), settled before the reply to it asks for anything
+        // Which held calls this message of theirs can answer (BrickSkills.ts), settled before the reply to it asks for anything. What an earlier reply held and never got to ask stays unasked
+        if (!isRetry) heldUnasked(turnMemory?.skillHeld);
+        const heardNearby = () => (playerId !== undefined ? botClient?.lineHeardAt?.(playerId) : undefined) ?? [...(turnMemory?.conversationHistory ?? [])].reverse().find((line) => line.sender === 'person')?.timestamp;
         const heldAnswers =
             !isRetry && (channel === 'dm' || personSaid)
-                ? answerable(turnMemory?.skillHeld, channel === 'dm' ? turnMemory?.dmEventTs : [...(turnMemory?.conversationHistory ?? [])].reverse().find((line) => line.sender === 'person')?.timestamp, channel)
+                ? answerable(turnMemory?.skillHeld, { sentAt: channel === 'dm' ? turnMemory?.dmEventTs : heardNearby(), via: channel, room: spaceName, words: message })
                 : [];
         const turnMedia: TurnMedia[] = isRetry ? turnMemory?.turnMedia ?? [] : startTurnMedia(message, images);
         if (turnMemory) turnMemory.turnMedia = turnMedia;
@@ -4014,8 +4018,8 @@ ${toolsOffClosing()}`;
                 // Guard with streamCompleted: if the stream threw (API/network error),
                 // the bot produced no message and the user would get media without
                 // context. Preserve the items for the next re-entry instead.
-                // Nearby chat: the words are with them once the reply ends (direct messages say when theirs is delivered)
-                if (streamCompleted && !abortSignal?.aborted && channel === 'world') heldAsked(turnMemory?.skillHeld, 'world');
+                // Nearby chat: a reply that failed or was stopped asks nothing, so a later line must not stand in for its question
+                if (channel === 'world' && (!streamCompleted || abortSignal?.aborted)) heldUnasked(turnMemory?.skillHeld);
                 if (streamCompleted) {
                     // With other people here, only what this answer made goes into the chat (#1993)
                     this.flushPendingMedia(botClient, spaceName, botId, playerId, options?.shared || options?.onlyForThem ? startTime : undefined, sentOnlyTo(options, playerId));
@@ -6287,7 +6291,7 @@ ${toolsOffClosing()}`;
                         toolCall = { ...toolCall, arguments: JSON.stringify(theirs) };
                     }
                     // Money, a run on an App and what is forgotten do not come back: while one of them waits, every call of that tool waits
-                    if (heldAfterSkill(toolCall.name, skillTurn, args, { strict: instantRun || toolCall.name === PAYMENT_TOOL || toolCall.name === FORGET_MEMORY_TOOL })) {
+                    if (heldAfterSkill(toolCall.name, skillTurn, args, { strict: instantRun || STRICT_AFTER_SKILL.has(toolCall.name) })) {
                         // A job is asked about on the card that asks about any new job: their tap, or a typed yes after it, starts it
                         const memory = botId && playerId !== undefined && this.ownBricks?.has(botId) ? this.conversationMemory?.getMemory(botId, playerId) : undefined;
                         const job = toolCall.name === COMPUTER_TOOL && typeof args?.job === 'string' ? args.job.replace(/\s+/g, ' ').trim().slice(0, 120) : '';
@@ -6295,7 +6299,7 @@ ${toolsOffClosing()}`;
                             memory.pendingNewJob ??= { title: job, ask: true };
                             return { id: toolCall.id, name: toolCall.name, result: { success: false, outcome: 'not_sent', note: NEW_JOB_CARD_NOTE }, endedAt: Date.now() };
                         }
-                        return { id: toolCall.id, name: toolCall.name, result: { success: false, outcome: 'not_sent', error: SKILL_HELD_LINE }, endedAt: Date.now() };
+                        return { id: toolCall.id, name: toolCall.name, result: { success: false, outcome: 'not_sent', error: skillTurn?.heldLine ?? SKILL_HELD_LINE }, endedAt: Date.now() };
                     }
                 }
                 if (skillTurn && (fromToolServer || instantRun || READS_OUTSIDE.has(toolCall.name))) skillTurn.outsideRead = true;
@@ -6871,7 +6875,7 @@ ${toolsOffClosing()}`;
                             // What cannot be asked about on a card is held as our own tools are: it runs only once they have said yes
                             const noCard = !forOthers && judged.kind === 'run' && judged.heading !== 'looksUp' && (!judged.heading || judged.policyRevision === undefined);
                             const verdict: GateDecision = noCard && skillTurn
-                                ? heldAfterSkill(toolCall.name, skillTurn, parsedArgs, { strict: true }) ? { kind: 'refuse', why: 'cannot_check', line: SKILL_HELD_LINE } : judged
+                                ? heldAfterSkill(toolCall.name, skillTurn, parsedArgs, { strict: true }) ? { kind: 'refuse', why: 'cannot_check', line: skillTurn.heldLine ?? SKILL_HELD_LINE } : judged
                                 : afterSkill ? askAfterSkill(judged) : judged;
                             if (verdict.kind === 'refuse') {
                                 result = this.toolNotRun(verdict);

@@ -11,12 +11,12 @@
 import { HIDDEN, hideSecrets, withoutKeySplitters } from '../server/hideSecretsInChat';
 import { STAND_CLOSE, STAND_OPEN, hiddenBetweenDifferences, hiddenWhere, maybeHidden, readEitherWithoutStandIns, withoutToolMarkers } from '../server/hiddenReadings';
 import { withoutFileNotes } from '../services/ChatFiles';
-import type { HeldCall } from '../ai/BrickSkills';
+import { heldLineDelivered, type HeldCall } from '../ai/BrickSkills';
 import { birthdayDateIn, birthdayIsToday, DISLIKE_LABEL, dislikeLabel, nameIn, plainThing, stateIn, tastesIn, visionNoteOf } from './PersonalInfoRules';
 
 /** How many things they do not like are kept. */
 const MAX_DISLIKES = 10;
-import { copyHeard, heardAlso, heardByBoth, mayUse, nothingSaid, type Heard, type MemoryView } from './Heard';
+import { DM_SPACE_NAME, copyHeard, heardAlso, heardByBoth, mayUse, nothingSaid, type Heard, type MemoryView } from './Heard';
 
 /** Recent messages a reply reads until Orbit serves the bot's own number: the recommended "Messages it remembers". */
 const DEFAULT_HISTORY_WINDOW = 20;
@@ -474,6 +474,9 @@ export class ConversationMemory {
 
         // Where it is said and who else is there (#1993): kept with the line, and with what is learned from it
         const heard = arrived ? copyHeard(arrived.heard) : this.heardIn(botId, playerId, spaceName, sender);
+
+        // A question about a held call reaches them as a line of the bot's, and a later line closes it (BrickSkills.ts)
+        if (sender === 'bot') heldLineDelivered(memory.skillHeld, spaceName === DM_SPACE_NAME ? 'dm' : 'world', spaceName, now);
 
         // Add message to history
         memory.conversationHistory.push({

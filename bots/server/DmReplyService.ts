@@ -16,7 +16,8 @@ import { BotClient } from '../client/BotClient';
 import { parseEmotionsFromResponse, appendStreamedChunk } from '../ai/EmotionParser';
 import { cardTextsOf, wholeReplyOf, cardsForReply, shieldCards, type PendingCards, type ReplyCardsToSend } from '../ai/ReplyCards';
 import { rememberAskedNewJob, rememberComputerOffer } from '../ai/ComputerRequest';
-import { heldAsked } from '../ai/BrickSkills';
+import { DM_SPACE_NAME } from '../memory/Heard';
+import { heldUnasked, type HeldCall } from '../ai/BrickSkills';
 import { ROOM_CARD_MARK } from '../ai/AIService';
 import type { ConversationMessage, PendingMedia } from '../memory/ConversationMemory';
 import type { ArtifactCard } from '../ai/ArtifactTools';
@@ -39,7 +40,7 @@ import type { BotManager } from './BotManager';
 import { withoutForwardedMaterial } from '../matrix/Forwarded';
 
 /** Label stored with direct messages in memory and analytics, where bubble messages store their space name. */
-export const DM_SPACE_NAME = 'matrix-dm';
+export { DM_SPACE_NAME };
 const DEFAULT_INSTRUCTIONS = 'You are a helpful bot.';
 
 /** How a Brick talks until its owner writes its own instructions (#1995). */
@@ -179,6 +180,9 @@ export interface DmReply {
     keep?: (eventId?: string) => void;
     /** Called once the “Start a new job?” card (`newJob.ask`) reached the chat: only then does a typed yes accept it. */
     newJobDelivered?: () => void;
+    /** Whether the kept line asked for a yes to a held call (BrickSkills.ts), and the chat's own time of that line once it is known. */
+    askedYes?: () => boolean;
+    askedAt?: (at: number) => void;
     /** Kept in the history INSTEAD of the reply's own words when a held-back reply was replaced by a fixed line (`keep` is then not called). Confirms nothing the held-back reply named. */
     keepWarning?: (words: string, eventId?: string) => void;
     /** Puts a file in `media` on the person's list of files (#1508). Call it once it reached them. */
@@ -906,11 +910,16 @@ export class DmReplyService extends BaseBehavior {
         // The computer jobs this reply names are confirmed to Orbit once it is delivered to the person's chat (the bridge calls `keep` after a send without error), never before. A reply that
         // failed or was not sent never calls it, and a newer message drops them
         const confirmations = memory.getMemory(botId, playerId)?.computerConfirmations;
+        // What this reply asks their yes for: its line is the question, and the chat's own time of that line is when it reached them
+        let askedCalls: HeldCall[] = [];
         const keep = (eventId?: string) => {
             // Only the event Matrix accepted (its id) confirms the jobs whose lines it carries: a send that was suppressed, or that gave no id, confirmed nothing
             if (replyText.trim()) void confirmations?.deliver(eventId);
             if (kept || !replyText) return;
             kept = true;
+            // A line with no event id reached nobody: what it held stays unasked
+            if (eventId) askedCalls = turnMemory?.skillHeld?.filter((one) => one.asking) ?? [];
+            else heldUnasked(turnMemory?.skillHeld);
             memory.addMessage(botId, playerId, replyText, 'bot', DM_SPACE_NAME, true, undefined, usedReviewNotes);
         };
 
@@ -991,6 +1000,10 @@ export class DmReplyService extends BaseBehavior {
         return {
             text: replyText,
             media,
+            askedYes: () => askedCalls.length > 0,
+            askedAt: (at: number) => {
+                for (const one of askedCalls) if (one.askedAt !== undefined) one.askedAt = at;
+            },
             newJobDelivered: () => {
                 if (newJob?.ask && askedLine) rememberAskedNewJob(askedLine, hooks.roomId, newJob.title);
             },
@@ -998,8 +1011,6 @@ export class DmReplyService extends BaseBehavior {
                 // Inspect only the words actually kept by the delivery callback, after any edits to the outgoing reply.
                 const wasKept = kept;
                 keep(...args);
-                // A question about a held call reached them: a yes they send from now on can answer it
-                if (!wasKept && kept && args[0]) heldAsked(turnMemory?.skillHeld, 'dm');
                 if (!wasKept && kept && args[0] && !hooks.note && turnMemory?.computerConfirmations === confirmations) {
                     // A card that asks “Start a new job?” is answered by a typed yes after it as well as by its tap, but only once the CARD is in the chat (`newJobDelivered`, called by the bridge after
                     // the card was sent): the words alone are no offer

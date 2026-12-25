@@ -428,7 +428,12 @@ export class MemoryStorage {
             lastUpdated: memoryData.lastUpdated || Date.now(),
             createdAt: memoryData.createdAt || Date.now(),
             ...(Array.isArray(memoryData.skillHeld)
-                ? { skillHeld: (memoryData.skillHeld as HeldCall[]).filter((one) => typeof one?.name === 'string' && typeof one.args === 'string' && one.until > Date.now()) }
+                ? {
+                      // Read back after a restart, none can be answered: the copy may be from before its yes was used
+                      skillHeld: (memoryData.skillHeld as HeldCall[])
+                          .filter((one) => typeof one?.name === 'string' && typeof one.args === 'string' && one.until > Date.now())
+                          .map((one) => ({ ...one, asking: false, closed: true })),
+                  }
                 : {}),
         };
     }

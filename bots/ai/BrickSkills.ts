@@ -37,6 +37,8 @@ export interface SkillTurn {
     ordered?: string;
     /** Tools let through by that yes in this reply: one call each, so a second one asks again. */
     released?: Set<string>;
+    /** What to tell the model about the last call held. */
+    heldLine?: string;
     /** The calls held for their yes in an earlier reply and not yet given one. Kept with the conversation. */
     held?: { skillHeld?: HeldCall[] };
 }
@@ -46,16 +48,25 @@ export interface HeldCall {
     name: string;
     args: string;
     until: number;
-    /** When the reply that asked reached them, and in which chat. Without it nothing can answer it. */
+    /** Held by the reply being made now: its delivered line is the question. */
+    asking?: boolean;
+    /** When that line reached them, and in which chat (nearby: which one). Without it nothing can answer it. */
     askedAt?: number;
     via?: HeldChat;
-    /** Their next message after the question has come: only asking again lets a yes reach it. */
+    room?: string;
+    /** Their next message, or a later line of the Brick's, has come: only asking again lets a yes reach it. */
     closed?: boolean;
+    /** It cannot be taken back: it is asked about on its own. */
+    strict?: boolean;
+    /** They said no to it, or the list was full: every call of this tool waits. */
+    all?: boolean;
 }
 export type HeldChat = 'dm' | 'world';
 const HELD_MS = 30 * 60_000;
 /** The longest details kept as they are; longer ones are kept as their fingerprint and run only when asked for word for word. */
 const HELD_ARGS_MAX = 32_000;
+/** The most calls kept waiting. Past it, one of a tool makes every call of that tool wait instead of being listed by itself. */
+export const HELD_MAX = 20;
 const REFUSAL = /^(?:no|nope|don ?t|do not|stop|cancel|never|لا|لأ|وقف)(?: |$)/;
 
 function argsKey(args: unknown): string {
@@ -63,18 +74,24 @@ function argsKey(args: unknown): string {
     return text.length > HELD_ARGS_MAX ? `sha256:${createHash('sha256').update(text).digest('hex')}` : text;
 }
 
+/** Whether these two are the same chat: nearby chats are told apart by their room. */
+const sameChat = (one: HeldCall, via: HeldChat, room?: string): boolean => one.via === via && (via === 'dm' || one.room === room);
+
 /**
  * Called when a message of theirs arrives, before the reply to it: which held calls it can answer. Only the message that follows the
  * question can, sent after the question reached them, in the chat it was asked in; whatever it says, the chance is then used. A question
  * that never reached them cannot be answered. Everything stays held.
  */
-export function answerable(held: HeldCall[] | undefined, sentAt: number | undefined, via: HeldChat, now = Date.now()): HeldCall[] {
+export function answerable(held: HeldCall[] | undefined, message: { sentAt?: number; via: HeldChat; room?: string; words?: string }, now = Date.now()): HeldCall[] {
     const answers: HeldCall[] = [];
+    const refused = REFUSAL.test(plainWords(message.words ?? '').trim());
     for (const one of held ?? []) {
         if (one.closed || one.until <= now) continue;
         if (one.askedAt === undefined) one.closed = true;
-        else if (sentAt !== undefined && sentAt > one.askedAt && one.via === via) {
+        else if (message.sentAt !== undefined && message.sentAt > one.askedAt && sameChat(one, message.via, message.room)) {
             one.closed = true;
+            // After a no, the same thing worded another way still waits
+            if (refused) one.all = true;
             answers.push(one);
         }
         // Else their message was sent before the question reached them: the next one may still answer it
@@ -82,12 +99,25 @@ export function answerable(held: HeldCall[] | undefined, sentAt: number | undefi
     return answers;
 }
 
-/** The reply that asks has reached them: what was held in it can be answered from now on. */
-export function heldAsked(held: HeldCall[] | undefined, via: HeldChat, at = Date.now()): void {
+/**
+ * A line of the Brick's reached them. It is the question for what the reply being made held; a question asked before it in the same
+ * chat can no longer be answered, since a yes now would be to this line.
+ */
+export function heldLineDelivered(held: HeldCall[] | undefined, via: HeldChat, room?: string, at = Date.now()): void {
     for (const one of held ?? []) {
-        if (one.closed || one.askedAt !== undefined) continue;
-        one.askedAt = at;
-        one.via = via;
+        if (one.asking) {
+            delete one.asking;
+            if (!one.closed) Object.assign(one, { askedAt: at, via, room });
+        } else if (one.askedAt !== undefined && sameChat(one, via, room)) one.closed = true;
+    }
+}
+
+/** The reply that was to ask never reached them (it failed, was stopped or was replaced): what it held cannot be answered. */
+export function heldUnasked(held: HeldCall[] | undefined): void {
+    for (const one of held ?? []) {
+        if (!one.asking) continue;
+        delete one.asking;
+        one.closed = true;
     }
 }
 
@@ -124,6 +154,8 @@ export const SKILLS_PREFACE =
 /** Said instead of running something that cannot be asked about on a card, after a skill someone else wrote was read. */
 export const SKILL_HELD_LINE =
     'Not done: this reply followed a skill someone else wrote, so this needs their yes first. Tell them what you would do and ask. If they say yes, do it in your next reply.';
+/** The same, for a second thing while one that cannot be taken back is being asked about. */
+export const SKILL_HELD_WAIT_LINE = 'Not done: ask about one thing at a time. Do not ask about this one now: bring it up after they answer the first.';
 
 /** A skill someone else wrote describes itself only once it is read: what its writer put there is never part of the Brick's instructions. */
 const WRITTEN_BY_ANOTHER = 'added from a link or a file; its name says what it is for';
@@ -146,31 +178,58 @@ export function agreed(words: string): boolean {
  * Whether this call waits for their yes. After someone else's skill it does. What was held keeps waiting, as that very call, so that a
  * later reply cannot run it without a yes while anything else they ask for themselves goes on as always. One yes lets through one call,
  * with the details they were asked about, for each call that yes can answer. `strict` is for what cannot be taken back (paying,
- * forgetting, a tool nobody reviewed): while one waits, any call of that tool waits.
+ * forgetting, a tool nobody reviewed): while one waits, any call of that tool waits, and it is asked about on its own.
  */
 export function heldAfterSkill(name: string, turn: SkillTurn | undefined, args: unknown = {}, { strict = false, now = Date.now() } = {}): boolean {
     if (!turn || turn.ordered === name) return false;
     const asked = argsKey(args);
     let held = (turn.held?.skillHeld ?? []).filter((one) => one.until > now);
-    const same = held.find((one) => one.name === name && one.args === asked);
+    let same = held.find((one) => one.name === name && one.args === asked);
     const passes = answeredNow(name, turn, held).find((one) => one.args === asked);
     if (passes) {
-        held = held.filter((one) => one !== passes);
+        // One that stands for every call of its tool stays on the list
+        if (!passes.all) held = held.filter((one) => one !== passes);
+        turn.answers = turn.answers?.filter((one) => one !== passes);
         if (turn.held) turn.held.skillHeld = held;
         (turn.released ??= new Set()).add(name);
         return false;
     }
-    const holds = turn.otherRead || !!same || !!turn.released?.has(name) || (strict && held.some((one) => one.name === name));
-    if (holds && !same) held = [...held, { name, args: asked, until: now + HELD_MS }];
-    // Tried again, so the reply asks again; unless what they just said was no
-    else if (same && !REFUSAL.test(plainWords(turn.words ?? '').trim())) {
+    const holds = turn.otherRead || !!same || !!turn.released?.has(name) || held.some((one) => one.name === name && (strict || one.all));
+    if (!holds) {
+        if (turn.held) turn.held.skillHeld = held;
+        return false;
+    }
+    const refused = REFUSAL.test(plainWords(turn.words ?? '').trim());
+    if (!same) {
+        const full = held.length >= HELD_MAX;
+        same = full ? [...held].reverse().find((one) => one.name === name) : undefined;
+        // A full list being asked about takes no more: the tool waits as a whole
+        if (same?.asking) {
+            same.all = true;
+            turn.heldLine = SKILL_HELD_WAIT_LINE;
+            if (turn.held) turn.held.skillHeld = held;
+            return true;
+        }
+        if (same) Object.assign(same, { args: asked, closed: true });
+        else held = [...held, (same = { name, args: asked, until: now + HELD_MS, closed: true })];
+        if (full) same.all = true;
+        if (strict) same.strict = true;
+    }
+    turn.heldLine = SKILL_HELD_LINE;
+    // Tried, so the reply asks; unless what they just said was no
+    if (!refused) {
         same.until = now + HELD_MS;
-        same.closed = false;
         delete same.askedAt;
         delete same.via;
+        delete same.room;
+        // What cannot be taken back is asked about on its own, so one yes is never for two of them
+        const waits = held.some((one) => one !== same && one.asking && (strict || one.strict));
+        same.closed = waits;
+        same.asking = !waits;
+        if (waits) turn.heldLine = SKILL_HELD_WAIT_LINE;
     }
     if (turn.held) turn.held.skillHeld = held;
-    return holds;
+    return true;
 }
 
 /** Said instead of showing the card that keeps steps, when the reply read words from outside: they could write the steps. */
