@@ -226,11 +226,14 @@ export function payKey(facts: Pick<QuestionFacts, 'toolName' | 'title' | 'actsAs
     if (!amount) return undefined;
     const atAShop = buysAtAShop(facts.toolName, facts.title);
     const lines = facts.lines.map((line) => ({ label: line.label ?? '', text: line.text.replace(/\s+/g, ' ').trim() }));
-    const payee = payeeOf(othersLines(lines, facts.toolName, argsOf(facts)), atAShop ? SELLER_LABEL : PAYEE_LABEL);
+    const request = asksForMoney(facts.toolName, facts.args, facts.title, app);
+    // A request names who is asked, as its question does
+    const label = request ? ASKED_LABEL : atAShop ? SELLER_LABEL : PAYEE_LABEL;
+    const payee = payeeOf(othersLines(lines, facts.toolName, argsOf(facts)), label);
     // The App stands in for the seller only where no line names one, sayable or not
     const seller = lines.some((line) => /\b(merchant|payee|vendor|seller|store|shop)\b/i.test(line.label));
-    const who = payee?.text.replace(/[.!؟?]+$/, '') ?? (atAShop && app && !seller ? app : undefined);
-    return { ...(who ? { who } : {}), amount, ...(asksForMoney(facts.toolName, facts.args, facts.title, app) ? { request: true as const } : {}) };
+    const who = payee?.text.replace(/[.!؟?]+$/, '') ?? (!request && atAShop && app && !seller ? app : undefined);
+    return { ...(who ? { who } : {}), amount, ...(request ? { request: true as const } : {}) };
 }
 
 /**

@@ -800,6 +800,17 @@ describe('a computer job, said out loud', () => {
         expect(s.orbit.finished).toEqual([{ id: 'act_1', outcome: 'notSent' }]);
     });
 
+    it.each([
+        ['pay', 'is waiting to pay'],
+        ['submit', 'is waiting to send something off'],
+    ])('says first that a job waits to %s before it asks to tell it something', async (waitingFor, said) => {
+        const s = waiting(waitingFor);
+        Object.assign(s.job, { stepLabel: 'Card details' });
+        await s.call('tell_computer_job', { job: 'hotel', message: 'Yes, go ahead' });
+        expect(s.memory.askedAloud).toBe(`“Book the hotel” ${said} at “Card details”. Tell it: “Yes, go ahead”. OK?`);
+        expect(acted(s)).toEqual([]);
+    });
+
     it('says the step when it carries a waiting job on, and cuts a long one short', async () => {
         const carry = waiting('pay');
         Object.assign(carry.job, { stepLabel: 'Card details' });

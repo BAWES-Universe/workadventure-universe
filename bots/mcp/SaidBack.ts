@@ -473,7 +473,8 @@ export function asksForMoney(name: string, args: unknown, title = '', app = ''):
     const own = [...withoutApp(name, app), ...withoutApp(title, app)];
     if (!own.every((word) => ASKING_WORDS.has(word))) return false;
     const inputs = inputsOf(args);
-    const turned = inputs.some(([key, value, written]) => (!saysNothing(value) && /^from|payer|(?<!request|requested)from$/.test(key)) || !leavesItARequest(key, value, written));
+    // Someone who sells or is paid, named beside them: it may be a bill they owe, so the direction is left unsaid
+    const turned = inputs.some(([key, value, written]) => (!saysNothing(value) && /^from|payer|(?<!request|requested)from$|vendor|supplier|seller|merchant|payee|beneficiary/.test(key)) || !leavesItARequest(key, value, written));
     const values = textsOf(args).flatMap(wordsOf);
     if (turned || values.some((word) => NOT_ASKING.test(word))) return false;
     const invoice = set('INVOICE INVOICES');

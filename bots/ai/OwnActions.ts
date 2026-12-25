@@ -268,10 +268,14 @@ export async function prepareOwnAction(tool: string, args: Record<string, unknow
     }
     // Words for a job are always asked about: whatever they are, the job may act on them
     const { id, title } = found.job;
+    // Words may be the go-ahead for a job that waits to pay or to send: the question says so first
+    const at = found.job.waitingFor ?? '';
+    const on = found.job.status === 'waiting' && (at === 'pay' || at === 'submit') ? WAITS_ON[at] : undefined;
+    const step = on ? stepSaid(found.job) : '';
     return held(
         'job', tool, { job: id, title, message, ...standing(found.job) }, 'Tell the job', [line('job', title), line('message', message)], 'Tell it',
-        `Tell “${title}”: “${message}”. OK?`,
-        `أخبر «${title}»: «${message}». تمام؟`
+        on ? `“${title}” ${on.en}${step ? ` at “${step}”` : ''}. Tell it: “${message}”. OK?` : `Tell “${title}”: “${message}”. OK?`,
+        on ? `«${title}» ${on.ar}${step ? ` عند «${step}»` : ''}. أخبرها: «${message}». تمام؟` : `أخبر «${title}»: «${message}». تمام؟`
     );
 }
 
