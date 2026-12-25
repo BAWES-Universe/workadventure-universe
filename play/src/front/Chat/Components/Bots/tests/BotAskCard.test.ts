@@ -262,49 +262,222 @@ describe("the card a bot shows before it changes something", () => {
         expect(onTap.mock.calls[0][1]).toEqual({ action: "moreTime" });
     });
 
-    it("turns into a slim bar with Open on a short chat", async () => {
-        const onOpen = vi.fn();
-        await show(ask(), { docked: true, compact: true, position: { at: 1, total: 2 }, onOpen });
-        expect(byId("botAskBar")).not.toBeNull();
+    it("is a small card with its own buttons and X on a short chat, and keeps the paging", async () => {
+        const onNext = vi.fn();
+        await show(ask(), { docked: true, compact: true, position: { at: 1, total: 2 }, onNext });
+        expect(byId("botAskMini")).not.toBeNull();
         expect(byId("botAskCard")).toBeNull();
+        expect(byId("botAskBar")).toBeNull();
+        expect(byId("botAskOpen")).toBeNull();
+        expect(text()).toContain("Linear SH needs your answer");
+        expect(text()).toContain("Create a Linear issue");
         expect(text()).toContain("1 of 2");
-        await click(byId("botAskOpen"));
-        expect(onOpen).toHaveBeenCalled();
+        const options = [...target.querySelectorAll<HTMLElement>('[data-testid="botAskOption"]')];
+        // The third answer has its own row; "don't" and the action sit side by side under it
+        expect(options.map((option) => option.dataset.option)).toEqual(["approveAndRemember", "decline", "approve"]);
+        await click(byId("botAskNext"));
+        expect(onNext).toHaveBeenCalled();
+        await click(target.querySelector('[data-option="approve"]'));
+        expect(onTap.mock.calls[0][1]).toEqual({ action: "decide", option: "approve" });
     });
 
-    it("says on the slim bar that a yes can be said, only when it can", async () => {
+    it("closes with X from the small card", async () => {
+        await show(ask(), { docked: true, compact: true });
+        await click(byId("botAskClose"));
+        expect(onTap.mock.calls[0][1]).toEqual({ action: "close" });
+    });
+
+    it("says on the small card that a yes can be said, on the buttons' row, only when it can", async () => {
         await show(ask(), { docked: true, compact: true });
         expect(byId("botAskSayYes")).toBeNull();
         shown?.$set({ ask: ask({ sayYes: true }) });
         await tick();
-        expect(byId("botAskBar")?.querySelector('[data-testid="botAskSayYes"]')?.textContent).toBe("Say yes, or tap");
-        expect(byId("botAskOpen")).not.toBeNull();
+        const row = target.querySelector(".ask-pair");
+        expect(row?.querySelector('[data-testid="botAskSayYes"]')?.textContent).toBe("Say yes, or tap");
+        expect(row?.querySelectorAll('[data-testid="botAskOption"]')).toHaveLength(2);
     });
 
-    it("says who is paid and how much on the slim bar, and cuts only the name", async () => {
+    it("says who is paid and how much on the small card, whole, with nothing else to open", async () => {
         const pay = { who: "Noor Flowers and Garden Centre of Salmiya", amount: "45 KWD" };
-        await show(ask({ pay }), { docked: true, compact: true });
-        expect(byId("botAskPay")).toBeNull();
-        shown?.$set({ ask: ask({ sayYes: true, pay }) });
-        await tick();
-        const [who, , amount] = byId("botAskPay")?.children ?? [];
-        expect(who.textContent).toBe(pay.who);
-        expect(who.classList.contains("truncate")).toBe(true);
-        expect(amount.textContent).toBe("45 KWD");
-        expect(amount.classList.contains("truncate")).toBe(false);
-        expect(byId("botAskSayYes")?.textContent).toBe("Say yes, or tap");
+        const lines = [
+            { label: "Payee", text: pay.who },
+            { label: "Amount", text: "45 KWD" },
+        ];
+        await show(ask({ sayYes: true, pay, lines }), { docked: true, compact: true });
+        expect(byId("botAskPay")?.textContent?.replace(/\s+/g, " ").trim()).toBe(`${pay.who} · 45 KWD`);
+        expect(byId("botAskPay")?.querySelector(".truncate")).toBeNull();
+        expect(byId("botAskSeeAll")).toBeNull();
+        expect(text()).not.toContain("See all");
     });
 
-    it("says on the slim bar that money is asked for, where nothing can cut it", async () => {
+    it("offers See all where a payment has more lines, which opens the full card with all of them", async () => {
+        const onOpen = vi.fn();
         const pay = { who: "Ali", amount: "5 KWD", request: true as const };
-        await show(ask({ sayYes: true, pay, title: "Send money from the joint account to a very long list" }), {
-            docked: true,
-            compact: true,
+        const lines = [
+            { label: "From", text: "Ali" },
+            { label: "Amount", text: "5 KWD" },
+            { label: "Note", text: "Dinner" },
+            { label: "Due", text: "Sunday" },
+        ];
+        await show(ask({ sayYes: true, pay, lines }), { docked: true, compact: true, onOpen });
+        expect(byId("botAskPay")?.textContent?.replace(/\s+/g, " ").trim()).toBe("Money request · Ali · 5 KWD");
+        expect(byId("botAskGlance")?.textContent).toContain("See all");
+        await click(byId("botAskSeeAll"));
+        expect(onOpen).toHaveBeenCalled();
+        expect(onTap).not.toHaveBeenCalled();
+        shown?.$set({ compact: false });
+        await tick();
+        expect(byId("botAskDetails")?.getAttribute("aria-expanded")).toBe("true");
+        expect(byId("botAskDetails")?.textContent).toContain("Sunday");
+    });
+
+    it("starts a long card with its first lines and See all, never cutting who it goes to", async () => {
+        await show(
+            ask({
+                lines: [
+                    { label: "Subject", text: "Pottery class dates" },
+                    { label: "Message", text: "Hi Ali, the new class starts on Sunday" },
+                    { label: "Signature", text: "Sara" },
+                    { label: "Cc", text: "everyone@example.com" },
+                ],
+            }),
+            { docked: true, compact: true }
+        );
+        const rows = [...byId("botAskGlance")!.querySelectorAll(".ask-row-end > span:first-child")];
+        expect(rows.map((row) => row.textContent?.replace(/\s+/g, " ").trim())).toEqual([
+            "Subject Pottery class dates",
+            "Message Hi Ali, the new class starts on Sunday",
+            "Cc everyone@example.com",
+        ]);
+        expect(rows.map((row) => row.classList.contains("ask-whole"))).toEqual([false, false, true]);
+        expect(byId("botAskGlance")?.textContent).toContain("See all");
+    });
+
+    it("takes no tap for a moment when the small card becomes the full one", async () => {
+        vi.useFakeTimers();
+        try {
+            await show(ask(), { docked: true, compact: true });
+            shown?.$set({ compact: false });
+            await tick();
+            await click(target.querySelector('[data-option="approve"]'));
+            expect(onTap).not.toHaveBeenCalled();
+            await vi.advanceTimersByTimeAsync(600);
+            await click(target.querySelector('[data-option="approve"]'));
+            expect(onTap).toHaveBeenCalledTimes(1);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    describe("where the small card can't show whole", () => {
+        // jsdom lays nothing out: the card is taller than its room while `squeezed`, and `room` is the message list's height
+        let squeezed = true;
+        let room = 0;
+        let resized: Array<() => void> = [];
+        let list: HTMLElement;
+
+        beforeEach(() => {
+            squeezed = true;
+            room = 0;
+            resized = [];
+            list = document.createElement("div");
+            list.setAttribute("data-chat-messages", "");
+            Object.defineProperty(list, "clientHeight", { get: () => room });
+            target.appendChild(list);
+            vi.spyOn(Element.prototype, "scrollHeight", "get").mockImplementation(function (this: Element) {
+                return squeezed && this.classList.contains("ask-mini") ? 300 : 0;
+            });
+            vi.stubGlobal(
+                "ResizeObserver",
+                class {
+                    constructor(callback: () => void) {
+                        resized.push(callback);
+                    }
+                    observe() {}
+                    disconnect() {}
+                }
+            );
         });
-        const [mark] = byId("botAskPay")?.children ?? [];
-        expect(mark.textContent).toBe("Money request");
-        expect(mark.classList.contains("truncate")).toBe(false);
-        expect(mark.classList.contains("flex-none")).toBe(true);
+        afterEach(() => {
+            vi.restoreAllMocks();
+            vi.unstubAllGlobals();
+        });
+
+        const settle = () =>
+            new Promise<void>((resolve) => {
+                setTimeout(resolve);
+            });
+        const payment = (over: Partial<BotAsk> = {}) =>
+            ask({ sayYes: true, pay: { who: "Noor Flowers", amount: "45 KWD" }, lines: [], ...over });
+
+        it("opens the full card by itself for who and how much, once, and has no answer button meanwhile", async () => {
+            const onOpen = vi.fn();
+            await show(payment(), { docked: true, compact: true, onOpen });
+            await settle();
+            expect(onOpen).toHaveBeenCalledTimes(1);
+            expect(byId("botAskBar")).not.toBeNull();
+            expect(byId("botAskOption")).toBeNull();
+            expect(byId("botAskPay")?.textContent).toContain("Noor Flowers");
+            expect(byId("botAskPay")?.textContent).toContain("45 KWD");
+            // The person lowers the sheet again: the bar stays, and nothing raises it under their finger
+            shown?.$set({ compact: false });
+            await settle();
+            shown?.$set({ compact: true });
+            await settle();
+            expect(onOpen).toHaveBeenCalledTimes(1);
+            expect(byId("botAskBar")).not.toBeNull();
+            await click(byId("botAskOpen"));
+            expect(onOpen).toHaveBeenCalledTimes(2);
+        });
+
+        it("does not raise the sheet under a person who lowers it after reading the full card", async () => {
+            const onOpen = vi.fn();
+            await show(payment(), { docked: true, compact: false, onOpen });
+            shown?.$set({ compact: true });
+            await settle();
+            expect(byId("botAskBar")).not.toBeNull();
+            expect(onOpen).not.toHaveBeenCalled();
+        });
+
+        it("opens by itself when the words grow where they were, as a font arriving makes them", async () => {
+            const onOpen = vi.fn();
+            squeezed = false;
+            await show(payment(), { docked: true, compact: true, onOpen });
+            await settle();
+            expect(byId("botAskMini")).not.toBeNull();
+            squeezed = true;
+            resized.forEach((callback) => callback());
+            await settle();
+            expect(byId("botAskBar")).not.toBeNull();
+            expect(onOpen).toHaveBeenCalledTimes(1);
+        });
+
+        it("only offers Open where the card says neither who nor how much", async () => {
+            const onOpen = vi.fn();
+            await show(ask(), { docked: true, compact: true, onOpen });
+            await settle();
+            expect(byId("botAskBar")).not.toBeNull();
+            expect(byId("botAskOption")).toBeNull();
+            expect(onOpen).not.toHaveBeenCalled();
+        });
+
+        it("brings the buttons back when there is room again, taking no tap for a moment", async () => {
+            await show(ask(), { docked: true, compact: true });
+            await settle();
+            expect(byId("botAskBar")).not.toBeNull();
+            squeezed = false;
+            room = 200;
+            resized.forEach((callback) => callback());
+            await settle();
+            expect(byId("botAskBar")).toBeNull();
+            await click(target.querySelector('[data-option="approve"]'));
+            expect(onTap).not.toHaveBeenCalled();
+            await new Promise<void>((resolve) => {
+                setTimeout(resolve, 600);
+            });
+            await click(target.querySelector('[data-option="approve"]'));
+            expect(onTap).toHaveBeenCalledTimes(1);
+        });
     });
 
     it("mirrors the previous and next arrows right to left", async () => {
@@ -644,10 +817,12 @@ describe("the card a bot shows before it changes something", () => {
             expect(onTap.mock.calls[1][1]).toEqual({ action: "close" });
         });
 
-        it("is a slim bar with Open on a short chat, with the question on it", async () => {
+        it("keeps its choices on the small card of a short chat", async () => {
             await show(question(), { docked: true, compact: true });
-            expect(byId("botAskBar")?.textContent).toContain("What should the launch party sound like?");
-            expect(choices()).toHaveLength(0);
+            expect(byId("botAskMini")?.textContent).toContain("What should the launch party sound like?");
+            expect(choices()).toHaveLength(3);
+            await click(choices()[1]);
+            expect(onTap.mock.calls[0][1]).toEqual({ action: "pick", choices: ["c2"] });
         });
 
         it("tells the person in nearby chat that only they see it, as every nearby card does", async () => {
@@ -749,12 +924,12 @@ describe("the card a bot shows before it changes something", () => {
             expect(onTap.mock.calls[0][1]).toEqual({ action: "close" });
         });
 
-        it("is a slim bar on a short chat, in the Brick's name, with the question on it", async () => {
+        it("is a small card on a short chat, in the Brick's name, with its choices", async () => {
             await show(brickStartersCard(LL), { compact: true });
-            expect(byId("botAskBar")?.textContent).toContain("Where shall we start?");
+            expect(byId("botAskMini")?.textContent).toContain("Where shall we start?");
             expect(text()).toContain("Brick suggests");
             expect(text()).not.toContain("needs your answer");
-            expect(choices()).toHaveLength(0);
+            expect(choices()).toHaveLength(4);
         });
     });
 });
@@ -809,7 +984,7 @@ describe("a card whose question is asked out loud (voice rule, 24 Dec 2026)", ()
 });
 
 describe("the card's own words in Arabic", () => {
-    it("has every string the card and its slim bar show, with the same blanks to fill", async () => {
+    it("has every string the card, its small card and its slim bar show, with the same blanks to fill", async () => {
         type Words = { botAsk: Record<string, string>; brick: Record<string, unknown> };
         const en = (await import("../../../../../i18n/en-US/chat")).default as unknown as Words;
         const ar = (await import("../../../../../i18n/ar-SA/chat")).default as unknown as Words;

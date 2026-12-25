@@ -406,10 +406,47 @@ export function askPin(
     };
 }
 
-/** A phone's chat sheet that does not cover the screen: one slim bar instead of the whole card. */
+/** A phone's chat sheet that does not cover the screen: a small card instead of the whole one. */
 export function askBarFits(sheetLayout: boolean, rest: "peek" | "half" | "full" | number): boolean {
     if (!sheetLayout) return false;
     return typeof rest === "number" ? rest < 0.85 : rest !== "full";
+}
+
+/** A line's label that says who gets it or how much ("To", "Recipient email", "Amount", "Price"): never cut. */
+const WHO_OR_HOW_MUCH =
+    /(^|[^a-z])(to|cc|bcc|recipients?|receivers?|payee|payer|beneficiary|vendor|merchant|seller|supplier|biller|creditor|store|shop|customers?|amount|price|total|currency|cost|fee|sum|quantity|destination|account|iban|phone|e-?mails?|attendees|invitees|channel)($|[^a-z])/i;
+
+/** What a phone's small card shows of a card's facts. */
+export interface BotAskGlance {
+    pay?: BotAsk["pay"];
+    /** `whole`: says who or how much, so it shows in full; the others keep to one row. */
+    lines: Array<BotAskLine & { whole: boolean }>;
+    /** Some of the card's lines are not among these. */
+    more: boolean;
+    /** It says who gets it or how much: where that can't show whole, the full card opens by itself. */
+    essential: boolean;
+}
+
+/** How many lines the small card starts with; lines that say who or how much all show, however many. */
+const GLANCE_LINES = 3;
+
+export function askGlance(ask: BotAsk): BotAskGlance {
+    const pay = ask.sayYes ? ask.pay : undefined;
+    const plain = (text: string) =>
+        text
+            .replace(/\s+/g, " ")
+            .trim()
+            .replace(/[.!؟?]+$/, "");
+    // The pay line already says the amount, and the payee where it has one
+    const said = (line: BotAskLine) =>
+        !!pay && [pay.amount, pay.who].some((part) => part !== undefined && plain(part) === plain(line.text));
+    const rest = ask.lines.filter((line) => !said(line));
+    // With who and how much both said, the other lines wait behind "See all"
+    if (pay?.who) return { pay, lines: [], more: rest.length > 0, essential: true };
+    const whole = rest.map((line) => WHO_OR_HOW_MUCH.test(line.label ?? ""));
+    let room = GLANCE_LINES - whole.filter(Boolean).length;
+    const lines = rest.flatMap((line, i) => (whole[i] || room-- > 0 ? [{ ...line, whole: whole[i] }] : []));
+    return { pay, lines, more: lines.length < rest.length, essential: !!pay || whole.includes(true) };
 }
 
 /** What a tap sends: only which card and which revision it saw, and what was tapped. */

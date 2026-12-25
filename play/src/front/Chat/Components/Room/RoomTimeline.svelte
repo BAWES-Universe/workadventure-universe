@@ -1680,6 +1680,7 @@
         </div>
         <div
             bind:this={messageListRef}
+            data-chat-messages
             class="flex overflow-auto grow shrink basis-0 min-h-0 justify-center items-end relative"
             on:scroll={handleScroll}
         >

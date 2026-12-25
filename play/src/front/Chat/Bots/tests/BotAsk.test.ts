@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { get, writable } from "svelte/store";
 import { SearchableArrayStore } from "@workadventure/store-utils";
 import {
+    askGlance,
     BOT_ASK_ANSWER_EVENT,
     askBarFits,
     askPin,
@@ -265,6 +266,61 @@ describe("the slim bar on a phone", () => {
         expect(askBarFits(true, "full")).toBe(false);
         expect(askBarFits(true, 0.95)).toBe(false);
         expect(askBarFits(false, "half")).toBe(false);
+    });
+});
+
+describe("what a phone's small card shows of a card", () => {
+    const card = (over: Record<string, unknown>) =>
+        ({ lines: [], options: [], ...over } as unknown as Parameters<typeof askGlance>[0]);
+
+    it("says who and how much once, and keeps the rest for See all", () => {
+        const pay = { who: "Noor Flowers", amount: "45 KWD" };
+        const lines = [
+            { label: "Payee", text: "Noor Flowers." },
+            { label: "Amount", text: "45 KWD" },
+        ];
+        expect(askGlance(card({ sayYes: true, pay, lines }))).toEqual({
+            pay,
+            lines: [],
+            more: false,
+            essential: true,
+        });
+        expect(askGlance(card({ sayYes: true, pay, lines: [...lines, { label: "Note", text: "June" }] })).more).toBe(
+            true
+        );
+    });
+
+    it("shows the amount and who is named in the lines where the pay line has no payee", () => {
+        const glance = askGlance(
+            card({
+                sayYes: true,
+                pay: { amount: "45 KWD" },
+                lines: [
+                    { label: "Order", text: "A-1" },
+                    { label: "Amount", text: "45 KWD" },
+                    { label: "Customer email", text: "ali@example.com" },
+                ],
+            })
+        );
+        expect(glance.lines).toEqual([
+            { label: "Order", text: "A-1", whole: false },
+            { label: "Customer email", text: "ali@example.com", whole: true },
+        ]);
+    });
+
+    it("never leaves out a line that says who or how much, however far down it is", () => {
+        const labels = ["Subject", "Body", "Thread", "Format", "To", "Cc", "Bcc", "Unit amount", "Recipient emails"];
+        const glance = askGlance(card({ lines: labels.map((label) => ({ label, text: "x" })) }));
+        expect(glance.lines.map((line) => line.label)).toEqual(["To", "Cc", "Bcc", "Unit amount", "Recipient emails"]);
+        expect(glance.lines.every((line) => line.whole)).toBe(true);
+        expect(glance).toMatchObject({ more: true, essential: true });
+    });
+
+    it("starts other cards with their first three lines", () => {
+        const lines = ["Team", "Title", "Description", "Priority"].map((label) => ({ label, text: "x" }));
+        const glance = askGlance(card({ lines }));
+        expect(glance.lines.map((line) => line.label)).toEqual(["Team", "Title", "Description"]);
+        expect(glance).toMatchObject({ more: true, essential: false });
     });
 });
 

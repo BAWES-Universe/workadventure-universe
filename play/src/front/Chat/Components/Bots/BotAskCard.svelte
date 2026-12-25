@@ -1,6 +1,7 @@
 <script lang="ts">
-    import { onDestroy } from "svelte";
+    import { onDestroy, tick } from "svelte";
     import {
+        askGlance,
         endedAsk,
         closesSoon,
         isolate,
@@ -42,7 +43,11 @@
     export let position: { at: number; total: number } | undefined = undefined;
     /** Another waiting card that closes within a minute, so its warning is not hidden behind this one. */
     export let queuedClosingSoon: { at: number; total: number } | undefined = undefined;
-    /** A short chat (a phone's half-height sheet): one slim bar; Open raises the sheet to the full card. */
+    /**
+     * A short chat (a phone's half-height sheet): a small card with the card's own buttons. "See all" raises the sheet to
+     * the full card. Where the small card can't show whole, a slim bar with Open takes its place, and a card that says who
+     * gets something or how much opens the full one by itself.
+     */
     export let compact = false;
     /** Sends a tap. Resolves false when it could not be sent. */
     export let onTap: (ask: BotAsk, tap: BotAskTap) => Promise<boolean> = () => Promise.resolve(false);
@@ -77,11 +82,91 @@
             deafUntil = Date.now() + CHANGED_WAIT_MS;
         seen = ask;
         clearTimeout(editTimer);
-        // Folded unless the card says its lines are what the person decides on
-        showAll = ask.unfolded === true;
+        // Folded unless the card says its lines are what the person decides on, or the person asked to see all of it
+        showAll = ask.unfolded === true || openedAll === ask.id;
         ticked = [];
         sending = false;
         failed = false;
+    }
+
+    // The small card on a phone, and whether it can't show whole there (then the slim bar with Open is drawn)
+    $: small = compact && docked && open;
+    let tight = false;
+    // One of the lines kept to one row does not fit it, so "See all" is offered
+    let cut = false;
+    let box: HTMLElement | undefined;
+    // What the card has to fit in: the message list's height and its own, the same whichever way it is drawn
+    let room = "";
+    let openedAll: string | undefined;
+    // The cards already looked at, small or full. A card that says who or how much opens by itself when it can't show
+    // whole at its first look, or when its words grow there; not when the person lowers the sheet, or the room shrinks.
+    const seenCards = new Set<string>();
+    let turn = 0;
+
+    const roomFor = (node: HTMLElement) =>
+        `${node.offsetWidth} ${
+            (node.parentElement?.querySelector<HTMLElement>("[data-chat-messages]")?.clientHeight ?? 0) +
+            node.offsetHeight
+        }`;
+
+    async function measure(grew = false) {
+        const mine = ++turn;
+        // Not inside the update that asked for this: the small card is drawn again first, to be measured as it is
+        await tick();
+        if (mine !== turn || !small) return;
+        tight = false;
+        cut = false;
+        await tick();
+        if (mine !== turn || !box) return;
+        cut = [...box.querySelectorAll<HTMLElement>("[data-cut]")].some((el) => el.scrollWidth > el.clientWidth);
+        await tick();
+        if (mine !== turn || !box) return;
+        room = roomFor(box);
+        tight = box.scrollHeight > box.clientHeight + 1;
+        const card = `${ask.id} ${ask.revision}`;
+        const first = !seenCards.has(card);
+        seenCards.add(card);
+        if (tight && (first || grew) && glance.essential) openFull();
+    }
+
+    /** Measures again when the room for the card changes: the sheet moved, the keyboard opened, the message box grew. */
+    function fits(node: HTMLElement, held: string) {
+        box = node;
+        holding(held);
+        const again = () => {
+            if (!small) return;
+            // Cut although the room is the same: its words grew (a font arriving, a new line)
+            const grew = roomFor(node) === room && !tight && node.scrollHeight > node.clientHeight + 1;
+            if (grew || roomFor(node) !== room) measure(grew).catch((e) => console.error(e));
+        };
+        const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(again);
+        observer?.observe(node);
+        const list = node.parentElement?.querySelector("[data-chat-messages]");
+        if (list) observer?.observe(list);
+        document.fonts?.addEventListener("loadingdone", again);
+        return {
+            update: holding,
+            destroy: () => {
+                observer?.disconnect();
+                document.fonts?.removeEventListener("loadingdone", again);
+            },
+        };
+    }
+
+    /** "See all", "Open", or by itself: the sheet rises to the full card, with every line showing. */
+    function openFull() {
+        openedAll = ask.id;
+        if (shown.lines.length > 0) showAll = true;
+        onOpen();
+    }
+
+    // The buttons move as the small card, the slim bar and the full card take each other's place: no tap for a moment
+    $: drawn = !docked || !open ? "" : !compact ? "full" : tight ? "bar" : "small";
+    $: if (drawn === "full") seenCards.add(`${ask.id} ${ask.revision}`);
+    let wasDrawn = "";
+    $: if (drawn !== wasDrawn) {
+        if (wasDrawn && drawn) deafUntil = Date.now() + CHANGED_WAIT_MS;
+        wasDrawn = drawn;
     }
 
     $: shown = endedAsk(ask, now);
@@ -96,6 +181,10 @@
     $: expandable = shown.lines.length > 3 || shown.lines.some((line) => line.text.length > 90);
     $: shownLines = showAll ? shown.lines : shown.lines.slice(0, 3);
     $: app = shown.checkAt?.label ?? $LL.chat.botAsk.theApp();
+    $: glance = askGlance(shown);
+    $: seeAll = glance.more || cut;
+    // The small card puts "don't" and the action side by side; a third answer ("allow more") has its own row above them
+    $: pair = ["decline", "approve"].flatMap((id) => options.filter((option) => option.id === id));
     // A question card (#1661): choices instead of options, and what the person types or says counts as the answer
     $: question = shown.question;
     $: pickedNames =
@@ -103,6 +192,23 @@
             ? question.choices.filter((choice) => answer?.picked?.includes(choice.id)).map((choice) => choice.label)
             : [];
     $: pickedText = listOf(pickedNames, $locale);
+
+    // Anything that changes what the small card holds: it is measured again once drawn
+    $: holds = small
+        ? JSON.stringify([shown, failed, soon, !!queuedClosingSoon, position?.total, headLine, $locale])
+        : "";
+    let heldBefore = "";
+    function holding(now: string) {
+        if (now === heldBefore) return;
+        heldBefore = now;
+        if (now) measure().catch((e) => console.error(e));
+    }
+    $: if (!small) {
+        turn += 1;
+        tight = false;
+        room = "";
+        heldBefore = "";
+    }
 
     function listOf(names: string[], language: string): string {
         if (names.length < 2 || typeof Intl === "undefined" || !Intl.ListFormat) return names.join(", ");
@@ -147,8 +253,8 @@
     }
 </script>
 
-{#if compact && docked && open}
-    <div class="ask ask-bar mx-4 flex items-center" data-testid="botAskBar">
+{#if small && tight}
+    <div class="ask ask-bar mx-4 flex items-center" data-testid="botAskBar" use:fits={holds}>
         <div class="flex min-w-0 flex-1 flex-col">
             <span class="ask-from"
                 ><BotAskWords text={headLine ?? $LL.chat.botAsk.needsAnswer({ name: isolate(botName) })} /></span
@@ -156,25 +262,226 @@
             <!-- As wide as its words, at the card's start: a long title is then cut at its own end, whatever its language -->
             <b class="ask-title max-w-full self-start"><bdi class="block truncate">{shown.title}</bdi></b>
             {#if shown.sayYes && shown.pay}
-                <!-- Who and how much: a long name is cut, the amount never is -->
+                <!-- Who and how much: never cut -->
                 <span class="ask-key" data-testid="botAskPay">
-                    {#if shown.pay.request}<span class="flex-none">{$LL.chat.botAsk.moneyRequest()}</span><span
-                            class="flex-none">·</span
-                        >{/if}
-                    {#if shown.pay.who}<bdi class="truncate">{shown.pay.who}</bdi><span class="flex-none">·</span>{/if}
+                    {#if shown.pay.request}<span>{$LL.chat.botAsk.moneyRequest()}</span><span>·</span>{/if}
+                    {#if shown.pay.who}<bdi>{shown.pay.who}</bdi><span>·</span>{/if}
                     <bdi class="ask-amount">{shown.pay.amount}</bdi>
                 </span>
             {/if}
             {#if shown.sayYes}
                 <span class="ask-say truncate" data-testid="botAskSayYes">{$LL.chat.botAsk.sayYesOrTap()}</span>
             {/if}
+            {#if failed}
+                <span class="ask-warn" role="status" data-testid="botAskSendFailed"
+                    ><IconAlertTriangle />{$LL.chat.botAsk.sendFailed()}</span
+                >
+            {/if}
         </div>
         {#if position && position.total > 1}
             <span class="ask-acts flex-none">{$LL.chat.botAsk.pager({ at: position.at, total: position.total })}</span>
         {/if}
-        <button type="button" class="ask-option main ask-open" data-testid="botAskOpen" on:click={onOpen}>
+        <button type="button" class="ask-option main ask-open" data-testid="botAskOpen" on:click={openFull}>
             {$LL.chat.botAsk.open()}
         </button>
+    </div>
+{:else if small}
+    <!-- The small card: the card's own head, facts and buttons. Anything else is one "See all" away, in the full card. -->
+    <div class="ask ask-mini docked mx-4 flex flex-col" data-testid="botAskMini" use:fits={holds}>
+        <div class="ask-head">
+            <div class="flex min-w-0 flex-1 flex-col gap-0.5">
+                <span class="ask-from"
+                    ><BotAskWords text={headLine ?? $LL.chat.botAsk.needsAnswer({ name: isolate(botName) })} /></span
+                >
+                <b class="ask-title"><bdi>{shown.title}</bdi></b>
+            </div>
+            {#if position && position.total > 1}
+                <div class="ask-pager">
+                    <button
+                        type="button"
+                        class="ask-icon"
+                        aria-label={$LL.chat.botAsk.previousCard()}
+                        disabled={position.at === 1}
+                        data-testid="botAskPrevious"
+                        on:click={onPrevious}><IconChevronLeft class="rtl:-scale-x-100" /></button
+                    >
+                    <span>{$LL.chat.botAsk.pager({ at: position.at, total: position.total })}</span>
+                    <button
+                        type="button"
+                        class="ask-icon"
+                        aria-label={$LL.chat.botAsk.nextCard()}
+                        disabled={position.at === position.total}
+                        data-testid="botAskNext"
+                        on:click={onNext}><IconChevronRight class="rtl:-scale-x-100" /></button
+                    >
+                </div>
+            {/if}
+            <button
+                type="button"
+                class="ask-icon"
+                aria-label={headLine ? $LL.chat.brick.closeCard() : $LL.chat.botAsk.closeCard()}
+                disabled={sending}
+                data-testid="botAskClose"
+                on:click={() => tap({ action: "close" })}><IconX /></button
+            >
+        </div>
+
+        {#if glance.pay || glance.lines.length > 0}
+            <!-- With more than shows here, a button lies over the whole box: a tap anywhere on it opens all of it -->
+            <div class="ask-lines ask-glance" class:more={seeAll} data-testid="botAskGlance">
+                {#if glance.pay}
+                    <span class="ask-row-end">
+                        <span class="ask-whole" data-testid="botAskPay"
+                            >{#if glance.pay.request}{$LL.chat.botAsk.moneyRequest()} ·
+                            {/if}{#if glance.pay.who}<bdi>{glance.pay.who}</bdi> ·
+                            {/if}<bdi class="ask-sum">{glance.pay.amount}</bdi></span
+                        >
+                        {#if seeAll && glance.lines.length === 0}<span class="ask-see" aria-hidden="true"
+                                >{$LL.chat.botAsk.seeAll()}</span
+                            >{/if}
+                    </span>
+                {/if}
+                {#each glance.lines as line, i (i)}
+                    <span class="ask-row-end" class:single={!line.whole}>
+                        <span class={line.whole ? "ask-whole" : "ask-one"} data-cut={line.whole ? undefined : ""}
+                            >{#if line.label}<bdi class="ask-label">{line.label}</bdi> {/if}<bdi>{line.text}</bdi></span
+                        >
+                        {#if seeAll && i === glance.lines.length - 1}<span class="ask-see" aria-hidden="true"
+                                >{$LL.chat.botAsk.seeAll()}</span
+                            >{/if}
+                    </span>
+                {/each}
+                {#if seeAll}
+                    <button
+                        type="button"
+                        class="ask-cover"
+                        aria-label={$LL.chat.botAsk.seeAll()}
+                        data-testid="botAskSeeAll"
+                        on:click={openFull}
+                    />
+                {/if}
+            </div>
+        {/if}
+
+        {#if question}
+            {#if shown.sayYes}
+                <span class="ask-say" data-testid="botAskSayYes">{$LL.chat.botAsk.sayYesOrTap()}</span>
+            {/if}
+            <div class="ask-options" role="group" aria-label={shown.title}>
+                {#each question.choices as choice (choice.id)}
+                    {@const isTicked = ticked.includes(choice.id)}
+                    <button
+                        type="button"
+                        class="ask-choice"
+                        class:ticked={isTicked}
+                        disabled={sending}
+                        role={question.multiple ? "checkbox" : undefined}
+                        aria-checked={question.multiple ? isTicked : undefined}
+                        data-testid="botAskChoice"
+                        data-choice={choice.id}
+                        on:click={() => choose(choice.id)}
+                    >
+                        {#if question.multiple}
+                            <span class="ask-tick" aria-hidden="true"
+                                >{#if isTicked}<IconCheck />{/if}</span
+                            >
+                        {/if}
+                        <span class="ask-choice-text">
+                            <b class="ask-choice-name"><bdi>{choice.label}</bdi></b>
+                            {#if choice.line}<span class="ask-choice-line"><bdi>{choice.line}</bdi></span>{/if}
+                        </span>
+                    </button>
+                {/each}
+                {#if question.multiple}
+                    <button
+                        type="button"
+                        class="ask-option main"
+                        disabled={sending || tickedInOrder.length === 0}
+                        data-testid="botAskContinue"
+                        on:click={() => tap({ action: "pick", choices: tickedInOrder })}
+                    >
+                        {$LL.chat.botAsk.continueWith({ count: tickedInOrder.length })}
+                    </button>
+                {/if}
+            </div>
+        {/if}
+
+        <!-- These sit above the buttons, so the buttons never move when one of them appears -->
+        {#if shown.notReviewed}
+            <span class="ask-who" data-testid="botAskNotReviewed"
+                ><IconAlertTriangle /><BotAskWords
+                    text={$LL.chat.botAsk.notReviewed({ name: isolate(botName) })}
+                /></span
+            >
+        {/if}
+        {#if queuedClosingSoon}
+            <div class="ask-row">
+                <span class="ask-who"
+                    ><IconClock />{$LL.chat.botAsk.queuedClosesSoon({
+                        at: queuedClosingSoon.at,
+                        total: queuedClosingSoon.total,
+                    })}</span
+                >
+                <button type="button" class="ask-small" data-testid="botAskShowQueued" on:click={onShowQueued}>
+                    {$LL.chat.botAsk.showIt()}
+                </button>
+            </div>
+        {/if}
+        {#if soon}
+            <div class="ask-row">
+                <span class="ask-who"><IconClock />{$LL.chat.botAsk.closesSoon()}</span>
+                <button
+                    type="button"
+                    class="ask-small"
+                    disabled={sending}
+                    data-testid="botAskMoreTime"
+                    on:click={() => tap({ action: "moreTime" })}>{$LL.chat.botAsk.moreTime()}</button
+                >
+            </div>
+        {/if}
+        {#if failed}
+            <span class="ask-warn" role="status" data-testid="botAskSendFailed"
+                ><IconAlertTriangle />{$LL.chat.botAsk.sendFailed()}</span
+            >
+        {/if}
+
+        {#if !question}
+            <div class="ask-options" role="group" aria-label={shown.title}>
+                {#each options.filter((option) => !pair.includes(option)) as option (option.id)}
+                    <button
+                        type="button"
+                        class="ask-option"
+                        disabled={sending}
+                        data-testid="botAskOption"
+                        data-option={option.id}
+                        on:click={() => tap({ action: "decide", option: option.id })}
+                    >
+                        <bdi>{option.label}</bdi>
+                    </button>
+                {/each}
+                <div class="ask-pair">
+                    <!-- Takes what the buttons leave; a line that does not fit there goes under it, out of sight -->
+                    <span class="ask-hint">
+                        {#if shown.sayYes}
+                            <span class="ask-say" data-testid="botAskSayYes">{$LL.chat.botAsk.sayYesOrTap()}</span>
+                        {/if}
+                    </span>
+                    {#each pair as option (option.id)}
+                        <button
+                            type="button"
+                            class="ask-option"
+                            class:main={option.id === "approve"}
+                            disabled={sending}
+                            data-testid="botAskOption"
+                            data-option={option.id}
+                            on:click={() => tap({ action: "decide", option: option.id })}
+                        >
+                            <bdi>{option.label}</bdi>
+                        </button>
+                    {/each}
+                </div>
+            </div>
+        {/if}
     </div>
 {:else}
     <div
@@ -512,6 +819,109 @@
         flex: none;
         min-width: 88px;
     }
+    /* The small card on a phone's short chat: the same parts, closer together */
+    .ask.ask-mini {
+        gap: 8px;
+        padding: 10px 12px;
+    }
+    .ask-mini .ask-pager {
+        margin-inline-end: 0;
+    }
+    .ask-mini .ask-pager .ask-icon {
+        width: 44px;
+        margin-inline: 0;
+    }
+    .ask-glance {
+        position: relative;
+    }
+    .ask-glance.more {
+        min-height: 44px;
+        justify-content: center;
+    }
+    .ask-cover {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        margin: 0;
+        padding: 0;
+        border: 0;
+        border-radius: inherit;
+        background: transparent;
+        cursor: pointer;
+    }
+    .ask-cover:hover {
+        background: rgba(255, 255, 255, 0.04);
+    }
+    .ask-cover:focus-visible {
+        outline: 2px solid #a78bfa;
+        outline-offset: 2px;
+    }
+    /* A row of the facts: its words, and "See all" after them where there is more */
+    .ask-row-end {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: baseline;
+        column-gap: 8px;
+        min-width: 0;
+    }
+    /* Who and how much: as many rows as it takes, never cut */
+    .ask-whole {
+        min-width: 0;
+        max-width: 100%;
+    }
+    .ask-sum {
+        display: inline-block;
+        max-width: 100%;
+        font-weight: 700;
+    }
+    /* A line kept to one row is cut before "See all", which stays right after its words */
+    .ask-row-end.single {
+        flex-wrap: nowrap;
+    }
+    .ask-one {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+    .ask-see {
+        flex: none;
+        color: #c4b5fd;
+        text-decoration: underline;
+        text-underline-offset: 3px;
+        white-space: nowrap;
+    }
+    /* "Say yes, or tap" and both buttons on one row; where the labels leave it no room, the line goes */
+    .ask-pair {
+        display: flex;
+        align-items: center;
+        justify-content: flex-end;
+        gap: 6px;
+    }
+    .ask-hint {
+        display: flex;
+        flex: 1 1 0;
+        flex-wrap: wrap;
+        min-width: 0;
+        height: 44px;
+        overflow: hidden;
+    }
+    /* Holds the first row, so a line wider than the room wraps below it */
+    .ask-hint::before {
+        content: "";
+        width: 0;
+        height: 44px;
+    }
+    .ask-hint .ask-say {
+        font-size: 12px;
+        line-height: 44px;
+        white-space: nowrap;
+    }
+    .ask-pair .ask-option {
+        flex: 0 1 auto;
+        min-width: 64px;
+        padding-inline: 12px;
+    }
     .ask-head {
         display: flex;
         align-items: flex-start;
@@ -576,14 +986,14 @@
     }
     .ask-key {
         display: flex;
+        flex-wrap: wrap;
         gap: 4px;
         min-width: 0;
         font-size: 13px;
         line-height: 18px;
     }
     .ask-amount {
-        flex: none;
-        white-space: nowrap;
+        max-width: 100%;
     }
     .ask-acts {
         font-size: 12px;
