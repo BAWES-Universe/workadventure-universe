@@ -3,14 +3,19 @@ import express from "express";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 // The pusher's environment is checked when its services are imported
-const { getRooms, backError, emitTurnAway } = vi.hoisted(() => {
+const { getRooms, backError, emitTurnAway, setRoomRule } = vi.hoisted(() => {
     process.env.SECRET_KEY ??= "test-secret";
     process.env.API_URL ??= "localhost:50051";
     process.env.MAP_STORAGE_API_TOKEN ??= "test-token";
     process.env.UPLOADER_URL ??= "http://uploader.example.com";
     process.env.ICON_URL ??= "http://icon.example.com";
     process.env.ADMIN_API_TOKEN = "secret";
-    return { getRooms: vi.fn(), backError: vi.fn(), emitTurnAway: vi.fn().mockResolvedValue(undefined) };
+    return {
+        getRooms: vi.fn(),
+        backError: vi.fn(),
+        emitTurnAway: vi.fn().mockResolvedValue(undefined),
+        setRoomRule: vi.fn(),
+    };
 });
 
 vi.mock("../../src/pusher/services/ApiClientRepository", () => ({
@@ -28,7 +33,7 @@ vi.mock("../../src/pusher/services/ApiClientRepository", () => ({
             ]),
     },
 }));
-vi.mock("../../src/pusher/services/SocketManager", () => ({ socketManager: { emitTurnAway } }));
+vi.mock("../../src/pusher/services/SocketManager", () => ({ socketManager: { emitTurnAway, setRoomRule } }));
 
 const room = (roomId: string, peopleUuids: string[]) => ({
     roomId,
@@ -117,5 +122,19 @@ describe("turning people away from a room", () => {
         });
         expect(turnAway.status).toBe(503);
         expect(emitTurnAway).not.toHaveBeenCalled();
+    });
+
+    it("passes a room's new rule on, matched by its path, with the admin token only", async () => {
+        const body = JSON.stringify({ roomUrl: "http://other.host/@/u/w/finance", openTo: "admin,finance" });
+        const refused = await fetch(`${base}/room/rule`, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body,
+        });
+        expect(refused.status).toBe(401);
+        const response = await fetch(`${base}/room/rule`, { method: "POST", headers, body });
+        expect(response.status).toBe(200);
+        expect(setRoomRule).toHaveBeenCalledTimes(1);
+        expect(setRoomRule).toHaveBeenCalledWith("/@/u/w/finance", "admin,finance");
     });
 });

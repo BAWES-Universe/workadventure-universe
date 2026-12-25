@@ -1,5 +1,6 @@
 import type { FriendPresence, FriendSession, FriendsUpdateMessage } from "@workadventure/messages";
 import { AvailabilityStatus } from "@workadventure/messages";
+import { PRIVATE_ROOM_NAME } from "../models/RoomPrivacy";
 import type { SocketData } from "../models/Websocket/SocketData";
 import type { FriendPlace } from "./FriendsService";
 import { FRIEND_PLACES_MAX_URIS } from "./FriendsService";
@@ -10,6 +11,7 @@ type FriendsSocketData = Pick<
     | "isLogged"
     | "roomId"
     | "roomName"
+    | "roomOpenTo"
     | "availabilityStatus"
     | "disconnecting"
     | "tags"
@@ -33,6 +35,8 @@ export interface FriendsPresenceDependencies<S extends FriendsSocket> {
     placesTtlMs?: number;
     /** How long a failed places lookup is not retried. */
     placesFailureTtlMs?: number;
+    /** How long an answer about a room kept to chosen roles is used: who may be told it changes with roles. */
+    placesPrivateTtlMs?: number;
     /** How long a presence push waits for room names before sending what it has. */
     placesTimeoutMs?: number;
 }
@@ -46,6 +50,8 @@ export interface FriendWatch {
 export interface PresenceSession {
     playUri: string;
     roomName: string;
+    /** The room is open to chosen roles only, as the door said when this tab came in (or the room's rule since). */
+    restricted?: boolean;
     availabilityStatus: AvailabilityStatus;
     joinedAt: number;
     /** The Woka's layer images, as the player wears it in this tab. */
@@ -93,6 +99,7 @@ const ROOM_NAME_MAX_LENGTH = 80;
 const DEFAULT_COALESCE_MS = 500;
 const DEFAULT_PLACES_TTL_MS = 10 * 60 * 1000;
 const DEFAULT_PLACES_FAILURE_TTL_MS = 30 * 1000;
+const DEFAULT_PLACES_PRIVATE_TTL_MS = 30 * 1000;
 const DEFAULT_PLACES_TIMEOUT_MS = 3000;
 const PLACES_CACHE_SWEEP_SIZE = 5000;
 
@@ -142,7 +149,9 @@ export function cleanRoomName(roomName: string): string {
 export function computePresence(
     sessions: PresenceSession[],
     shareLocation: boolean,
-    places: ReadonlyMap<string, FriendPlace | null>
+    places: ReadonlyMap<string, FriendPlace | null>,
+    // Rooms kept to chosen roles that the person shown this may be told
+    allowed?: ReadonlyMap<string, FriendPlace>
 ): FriendPresence {
     const online = sessions.length > 0;
     const availabilityStatus = mostAvailableStatus(sessions.map((session) => session.availabilityStatus));
@@ -156,13 +165,17 @@ export function computePresence(
         sessions: [...sessions]
             .sort((a, b) => b.joinedAt - a.joinedAt)
             .map((session): FriendSession => {
-                const place = places.get(session.playUri);
+                const mine = allowed?.get(session.playUri);
+                const place = mine ?? places.get(session.playUri);
+                // Kept from the person shown this unless Orbit said they may be told: a lookup that failed, or has
+                // not caught up with the friend's room, hides it too
+                const kept = !mine && (!!session.restricted || !!place?.restricted);
                 return {
-                    // A room kept from the person shown this: no address to open
-                    playUri: place?.restricted ? "" : session.playUri,
+                    // No address to open for a room kept from them
+                    playUri: kept ? "" : session.playUri,
                     universeName: place?.universe ?? "",
                     worldName: place?.world ?? "",
-                    roomName: place?.room || session.roomName,
+                    roomName: kept ? PRIVATE_ROOM_NAME : place?.room || session.roomName,
                     availabilityStatus: session.availabilityStatus,
                 };
             }),
@@ -202,6 +215,7 @@ export class FriendsPresence<S extends FriendsSocket> {
     private readonly coalesceMs: number;
     private readonly placesTtlMs: number;
     private readonly placesFailureTtlMs: number;
+    private readonly placesPrivateTtlMs: number;
     private readonly placesTimeoutMs: number;
 
     constructor(private readonly deps: FriendsPresenceDependencies<S>) {
@@ -209,6 +223,7 @@ export class FriendsPresence<S extends FriendsSocket> {
         this.coalesceMs = deps.coalesceMs ?? DEFAULT_COALESCE_MS;
         this.placesTtlMs = deps.placesTtlMs ?? DEFAULT_PLACES_TTL_MS;
         this.placesFailureTtlMs = deps.placesFailureTtlMs ?? DEFAULT_PLACES_FAILURE_TTL_MS;
+        this.placesPrivateTtlMs = deps.placesPrivateTtlMs ?? DEFAULT_PLACES_PRIVATE_TTL_MS;
         this.placesTimeoutMs = deps.placesTimeoutMs ?? DEFAULT_PLACES_TIMEOUT_MS;
     }
 
@@ -238,6 +253,7 @@ export class FriendsPresence<S extends FriendsSocket> {
         userSessions.set(socket, {
             playUri: data.roomId,
             roomName: cleanRoomName(data.roomName),
+            restricted: !!data.roomOpenTo,
             availabilityStatus: data.availabilityStatus,
             joinedAt: this.now(),
             woka: data.characterTextures.map((texture) => texture.url).filter(Boolean),
@@ -278,6 +294,22 @@ export class FriendsPresence<S extends FriendsSocket> {
             return;
         }
         session.availabilityStatus = availabilityStatus;
+        this.schedulePush(userUuid);
+    }
+
+    /** The rule of the room this tab is in changed: forget what was answered about it and tell the watchers. */
+    updateRoomRule(socket: S): void {
+        const { userUuid, roomOpenTo } = socket.getUserData();
+        const session = this.sessions.get(userUuid)?.get(socket);
+        if (!session) {
+            return;
+        }
+        session.restricted = !!roomOpenTo;
+        for (const key of this.places.keys()) {
+            if (key === session.playUri || key.endsWith(` ${session.playUri}`)) {
+                this.places.delete(key);
+            }
+        }
         this.schedulePush(userUuid);
     }
 
@@ -415,18 +447,17 @@ export class FriendsPresence<S extends FriendsSocket> {
 
     /** The current presence of each friend, for the friends list of `viewerUuid`. */
     async presencesOf(friends: FriendWatch[], viewerUuid?: string): Promise<Map<string, FriendPresence>> {
-        const playUris = () =>
-            friends
-                .filter((friend) => friend.shareLocation)
-                .flatMap((friend) => this.sessionsOf(friend.uuid).map((session) => session.playUri));
+        const shared = () =>
+            friends.filter((friend) => friend.shareLocation).flatMap((friend) => this.sessionsOf(friend.uuid));
+        const playUris = () => shared().map((session) => session.playUri);
         const asked = await this.resolvePlaces(playUris());
-        const mine = viewerUuid ? await this.placesAllowedTo(viewerUuid, asked) : undefined;
+        const allowed = viewerUuid ? await this.placesAllowedTo(viewerUuid, shared(), asked) : undefined;
         // Somebody may have changed rooms while that was asked
-        const places = mine ? new Map([...(await this.resolvePlaces(playUris())), ...mine]) : asked;
+        const places = allowed ? await this.resolvePlaces(playUris()) : asked;
         return new Map(
             friends.map((friend) => [
                 friend.uuid,
-                computePresence(this.sessionsOf(friend.uuid), friend.shareLocation, places),
+                computePresence(this.sessionsOf(friend.uuid), friend.shareLocation, places, allowed),
             ])
         );
     }
@@ -487,13 +518,14 @@ export class FriendsPresence<S extends FriendsSocket> {
         const places = await this.placesFor(userUuid, userWatchers, before);
         // A room open to chosen roles only is named to those who may go in: each watcher who sees places is asked for
         const allowed = new Map<string, Map<string, FriendPlace>>();
-        if ([...places.values()].some((place) => place?.restricted)) {
+        const current = this.sessionsOf(userUuid);
+        if (current.some((session) => session.restricted || places.get(session.playUri)?.restricted)) {
             await Promise.all(
                 [...userWatchers]
                     .filter(([, watch]) => watch.shareLocation)
                     .map(async ([socket]) => {
                         const viewerUuid = socket.getUserData().userUuid;
-                        const mine = await this.placesAllowedTo(viewerUuid, places);
+                        const mine = await this.placesAllowedTo(viewerUuid, current, places);
                         if (mine) allowed.set(viewerUuid, mine);
                     })
             );
@@ -511,7 +543,7 @@ export class FriendsPresence<S extends FriendsSocket> {
                 continue;
             }
             const mine = allowed.get(socket.getUserData().userUuid);
-            const seen = mine ? computePresence(sessions, true, new Map([...places, ...mine])) : visible;
+            const seen = mine ? computePresence(sessions, true, places, mine) : visible;
             try {
                 this.deps.send(socket, {
                     update: {
@@ -546,9 +578,12 @@ export class FriendsPresence<S extends FriendsSocket> {
     /** Of the rooms kept to chosen roles among these, the ones this person may be told; undefined when there are none. */
     private async placesAllowedTo(
         viewerUuid: string,
+        sessions: PresenceSession[],
         places: ReadonlyMap<string, FriendPlace | null>
     ): Promise<Map<string, FriendPlace> | undefined> {
-        const restricted = [...places].filter(([, place]) => place?.restricted).map(([uri]) => uri);
+        const restricted = sessions
+            .filter((session) => session.restricted || places.get(session.playUri)?.restricted)
+            .map((session) => session.playUri);
         if (restricted.length === 0) {
             return undefined;
         }
@@ -608,9 +643,10 @@ export class FriendsPresence<S extends FriendsSocket> {
             const found = await (viewerUuid
                 ? this.deps.lookupPlaces(chunk, viewerUuid)
                 : this.deps.lookupPlaces(chunk));
-            const expiresAt = this.now() + this.placesTtlMs;
             for (const uri of chunk) {
-                this.places.set(keyOf(uri), { place: found[uri] ?? null, expiresAt });
+                const place = found[uri] ?? null;
+                const ttl = viewerUuid || place?.restricted ? this.placesPrivateTtlMs : this.placesTtlMs;
+                this.places.set(keyOf(uri), { place, expiresAt: this.now() + ttl });
             }
         } catch (e) {
             console.warn("FriendsPresence => could not look up room names", e);

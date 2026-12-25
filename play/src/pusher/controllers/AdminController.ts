@@ -9,18 +9,10 @@ import { socketManager } from "../services/SocketManager";
 import { adminToken } from "../middlewares/AdminToken";
 import { validatePostQuery } from "../services/QueryValidator";
 import { toRoomDetails } from "../services/RoomDetails";
+import { pathOf } from "../models/RoomPrivacy";
 import { BaseHttpController } from "./BaseHttpController";
 
 const debug = Debug("pusher:requests");
-
-/** A room URL's path, the part that names the room whatever host it was reached on. */
-function roomPath(roomId: string): string {
-    try {
-        return new URL(roomId).pathname;
-    } catch {
-        return roomId;
-    }
-}
 
 export class AdminController extends BaseHttpController {
     constructor(app: Application, private readonly GRPC_MAX_MESSAGE_SIZE: number) {
@@ -34,6 +26,7 @@ export class AdminController extends BaseHttpController {
         this.getRoomsDetails();
         this.getRoomPeople();
         this.turnAwayFromRoom();
+        this.setRoomRule();
         this.getPresence();
         this.dispatchGlobalEvent();
         this.dispatchExternalModuleEvent();
@@ -157,8 +150,8 @@ export class AdminController extends BaseHttpController {
             // Only the rooms open right now: the player can't be in the others, and the back complains about each.
             // Rooms are matched by path (/@/universe/world/room), so the admin's idea of the play host need not
             // match the one players typed.
-            const wanted = new Set(body.roomIds.map(roomPath));
-            const openRoomIds = Object.keys(await this.getOpenRooms()).filter((roomId) => wanted.has(roomPath(roomId)));
+            const wanted = new Set(body.roomIds.map(pathOf));
+            const openRoomIds = Object.keys(await this.getOpenRooms()).filter((roomId) => wanted.has(pathOf(roomId)));
             // A back that does not answer must not stop the others.
             const results = await Promise.allSettled(
                 openRoomIds.map((roomId) =>
@@ -447,7 +440,7 @@ export class AdminController extends BaseHttpController {
             const inside = new Map<string, Set<string>>();
             const talking = new Set<string>();
             for (const room of rooms) {
-                const path = roomPath(room.roomId);
+                const path = pathOf(room.roomId);
                 const people = inside.get(path) ?? new Set<string>();
                 for (const userUuid of room.peopleUuids) people.add(userUuid);
                 inside.set(path, people);
@@ -455,9 +448,9 @@ export class AdminController extends BaseHttpController {
             }
             res.setHeader("Cache-Control", "no-store");
             res.json({
-                people: Object.fromEntries(body.roomUrls.map((url) => [url, [...(inside.get(roomPath(url)) ?? [])]])),
+                people: Object.fromEntries(body.roomUrls.map((url) => [url, [...(inside.get(pathOf(url)) ?? [])]])),
                 talking: [...talking].filter((userUuid) =>
-                    body.roomUrls.some((url) => inside.get(roomPath(url))?.has(userUuid))
+                    body.roomUrls.some((url) => inside.get(pathOf(url))?.has(userUuid))
                 ),
             });
         });
@@ -517,13 +510,13 @@ export class AdminController extends BaseHttpController {
                 return;
             }
 
-            const wanted = roomPath(body.roomUrl);
+            const wanted = pathOf(body.roomUrl);
             const rooms = await this.describeOpenRooms(true).catch(() => undefined);
             if (rooms === undefined) {
                 res.status(503).send("Could not check every back server");
                 return;
             }
-            const openRoomIds = rooms.map((room) => room.roomId).filter((roomId) => roomPath(roomId) === wanted);
+            const openRoomIds = rooms.map((room) => room.roomId).filter((roomId) => pathOf(roomId) === wanted);
             const results = await Promise.allSettled(
                 openRoomIds.flatMap((roomId) =>
                     body.userUuids.map((userUuid) =>
@@ -541,6 +534,43 @@ export class AdminController extends BaseHttpController {
                 }
             }
 
+            res.send("ok");
+        });
+    }
+
+    /**
+     * @openapi
+     * /room/rule:
+     *   post:
+     *     description: Says which roles a room is now open to, so those in it are shown to others accordingly. The
+     *       request must be authenticated with the "authorization" header.
+     *     tags:
+     *      - Admin endpoint
+     *     parameters:
+     *      - name: "roomUrl"
+     *        in: "body"
+     *        required: true
+     *        type: "string"
+     *      - name: "openTo"
+     *        in: "body"
+     *        required: true
+     *        type: "string"
+     *        description: The role keys that open the room, joined by commas; empty when it is not kept to roles
+     *     responses:
+     *       200:
+     *         description: Will always return "ok".
+     *         example: "ok"
+     */
+    setRoomRule(): void {
+        this.app.post("/room/rule", [adminToken], (req: Request, res: Response) => {
+            debug(`AdminController => [${req.method}] ${req.originalUrl} — IP: ${req.ip} — Time: ${Date.now()}`);
+            const body = validatePostQuery(req, res, z.object({ roomUrl: z.string().min(1), openTo: z.string() }));
+
+            if (body === undefined) {
+                return;
+            }
+
+            socketManager.setRoomRule(pathOf(body.roomUrl), body.openTo);
             res.send("ok");
         });
     }

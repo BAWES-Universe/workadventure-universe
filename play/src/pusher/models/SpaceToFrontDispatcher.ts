@@ -17,6 +17,7 @@ import type { Socket } from "../services/SocketManager";
 import { forgetSpeakInvitation, recordSpeakInvitation } from "./MegaphoneRights";
 import type { EventProcessor } from "./EventProcessor";
 import type { SpaceUserExtended, Space, PartialSpaceUser } from "./Space";
+import { asSeenBy } from "./RoomPrivacy";
 
 /** The person an event says it is for alone, when it says so (whoever said it). */
 function targetOf(event: NonNullable<PublicEvent["spaceEvent"]>["event"]): string | undefined {
@@ -218,16 +219,26 @@ export class SpaceToFrontDispatcher implements SpaceToFrontDispatcherInterface {
         this._space.users.set(spaceUser.spaceUserId, user as SpaceUserExtended);
         debug(`${this._space.name} : user added ${spaceUser.spaceUserId}. User count ${this._space.users.size}`);
 
-        const subMessage: SubMessage = {
+        if (spaceUser.roomOpenTo === undefined) {
+            this.notifyAll(this.addMessage(spaceUser));
+            return;
+        }
+        // In a room kept to chosen roles, each watcher gets their own view
+        this.forEachWatcher((watcher) =>
+            this.notifyMe(watcher, this.addMessage(asSeenBy(watcher.getUserData(), spaceUser)))
+        );
+    }
+
+    private addMessage(user: SpaceUser): SubMessage {
+        return {
             message: {
                 $case: "addSpaceUserMessage",
                 addSpaceUserMessage: {
                     spaceName: this._space.localName,
-                    user: spaceUser,
+                    user,
                 },
             },
         };
-        this.notifyAll(subMessage);
     }
 
     // This function is called when we received a message from the back
@@ -237,22 +248,48 @@ export class SpaceToFrontDispatcher implements SpaceToFrontDispatcherInterface {
             throw new Error(`User not found in this space ${spaceUser.spaceUserId}`);
         }
         const updateValues = applyFieldMask(spaceUser, updateMask);
+        const before = { ...user };
 
         merge(user, updateValues);
 
         if (spaceUser.name) user.lowercaseName = spaceUser.name.toLowerCase();
         debug(`${this._space.name} : user updated ${spaceUser.spaceUserId}`);
+        // The room's rule is the pusher's own business: it is never passed on, only what it changes
+        const passedOn = updateMask.filter((field) => field !== "roomOpenTo");
+        if (passedOn.length !== updateMask.length) {
+            this.showAgain(before, user);
+            if (passedOn.length === 0) return;
+        }
         const subMessage: SubMessage = {
             message: {
                 $case: "updateSpaceUserMessage",
                 updateSpaceUserMessage: {
                     spaceName: this._space.localName,
-                    user: SpaceUser.fromPartial(spaceUser),
-                    updateMask,
+                    user: SpaceUser.fromPartial({ ...spaceUser, roomOpenTo: undefined }),
+                    updateMask: passedOn,
                 },
             },
         };
         this.notifyAll(subMessage);
+    }
+
+    /**
+     * Takes someone off and puts them back for the watchers whose view of their room changed: a browser files people by
+     * room when they arrive.
+     */
+    private showAgain(before: SpaceUserExtended, after: SpaceUserExtended) {
+        this.forEachWatcher((watcher) => {
+            const was = asSeenBy(watcher.getUserData(), before);
+            const now = asSeenBy(watcher.getUserData(), after);
+            if (was.playUri === now.playUri && was.roomName === now.roomName) return;
+            this.notifyMe(watcher, {
+                message: {
+                    $case: "removeSpaceUserMessage",
+                    removeSpaceUserMessage: { spaceName: this._space.localName, spaceUserId: after.spaceUserId },
+                },
+            });
+            this.notifyMe(watcher, this.addMessage(now));
+        });
     }
 
     // This function is called when we received a message from the back
@@ -312,6 +349,10 @@ export class SpaceToFrontDispatcher implements SpaceToFrontDispatcherInterface {
      * Notify all watchers in this space. Notification is done only to watchers.
      */
     public notifyAll(subMessage: SubMessage) {
+        this.forEachWatcher((watcher) => this.notifyMe(watcher, subMessage));
+    }
+
+    private forEachWatcher(act: (watcher: Socket) => void) {
         this._space._localWatchers.forEach((watcherId) => {
             const watcher = this._space._localConnectedUser.get(watcherId);
 
@@ -321,7 +362,7 @@ export class SpaceToFrontDispatcher implements SpaceToFrontDispatcherInterface {
                 return;
             }
 
-            this.notifyMe(watcher, subMessage);
+            act(watcher);
         });
     }
 
@@ -344,7 +385,7 @@ export class SpaceToFrontDispatcher implements SpaceToFrontDispatcherInterface {
                 $case: "addSpaceUserMessage",
                 addSpaceUserMessage: {
                     spaceName: this._space.localName,
-                    user,
+                    user: asSeenBy(watcher.getUserData(), user),
                 },
             },
         };
@@ -358,7 +399,7 @@ export class SpaceToFrontDispatcher implements SpaceToFrontDispatcherInterface {
                 $case: "initSpaceUsersMessage",
                 initSpaceUsersMessage: {
                     spaceName: this._space.localName,
-                    users: Array.from(this._space.users.values()),
+                    users: Array.from(this._space.users.values(), (user) => asSeenBy(watcher.getUserData(), user)),
                 },
             },
         };
@@ -442,7 +483,7 @@ export class SpaceToFrontDispatcher implements SpaceToFrontDispatcherInterface {
         }
 
         const extendedSender = {
-            ...message.sender,
+            ...asSeenBy(receiverSocket.getUserData(), message.sender),
             lowercaseName: message.sender.name.toLowerCase(),
         };
 

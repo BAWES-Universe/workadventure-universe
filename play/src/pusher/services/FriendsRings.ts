@@ -2,13 +2,14 @@ import crypto from "crypto";
 import type { FriendsUpdateMessage, RingAnswer, RingReplyAnswer } from "@workadventure/messages";
 import { AvailabilityStatus } from "@workadventure/messages";
 import type { SocketData } from "../models/Websocket/SocketData";
+import { PRIVATE_ROOM_NAME } from "../models/RoomPrivacy";
 import { cleanRoomName } from "./FriendsPresence";
 import type { FriendPlace, OrbitFriendRelationship } from "./FriendsService";
 import { FriendsError } from "./FriendsService";
 
 type RingsSocketData = Pick<
     SocketData,
-    "userUuid" | "isLogged" | "name" | "roomId" | "roomName" | "disconnecting" | "world"
+    "userUuid" | "isLogged" | "name" | "roomId" | "roomName" | "roomOpenTo" | "disconnecting" | "world"
 >;
 
 export interface RingsSocket {
@@ -175,7 +176,11 @@ export class FriendsRings<S extends RingsSocket> {
                         fromUuid: callerUuid,
                         fromName: callerData.name,
                         playUri,
-                        roomName: place?.room || cleanRoomName(callerData.roomName),
+                        // The caller chose to ring from there, so the address goes; the name of a room kept to
+                        // chosen roles does not, whether or not Orbit could be asked
+                        roomName: callerData.roomOpenTo
+                            ? PRIVATE_ROOM_NAME
+                            : place?.room || cleanRoomName(callerData.roomName),
                         worldName: place?.world ?? "",
                         universeName: place?.universe ?? "",
                         expiresInMs: this.ringMs,

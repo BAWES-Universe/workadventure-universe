@@ -2063,6 +2063,9 @@ message SpaceUser{
   // This person is on a call with a Brick (game #2004): a passing label other people see next to their status. It is
   // never a status: Busy and Do not disturb are not changed by it.
   optional bool onACall = 22;
+  // In a room open to chosen roles only: the role keys that open it, joined by commas. The pusher sets it, keeps the
+  // room's name and address from viewers who hold none, and never sends it to a browser.
+  optional string roomOpenTo = 23;
 }
 
 /*message PartialSpaceUser{

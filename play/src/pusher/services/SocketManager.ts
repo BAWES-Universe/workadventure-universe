@@ -80,6 +80,7 @@ import type { UpgradeFailedData } from "../controllers/IoSocketController";
 import { eventProcessor } from "../models/eventProcessorInit";
 import { forgetSpeakInvitation, setMegaphoneSettings } from "../models/MegaphoneRights";
 import { onlyForOfBotsOnly } from "../models/SpaceToFrontDispatcher";
+import { pathOf } from "../models/RoomPrivacy";
 import { areaSpacesToLeave } from "./AreaSpaceEviction";
 import { emitInBatch } from "./IoSocketHelpers";
 import { probeEmbeddableWebsite } from "./EmbeddableWebsiteProbe";
@@ -1247,6 +1248,36 @@ export class SocketManager implements ZoneEventListener {
             apiRoom.sendAdminMessageToRoom(roomMessage, () => {
                 return;
             });
+        }
+    }
+
+    /**
+     * A room's "Who can enter" changed while people are in it: from now on they are shown to others accordingly.
+     * `openTo` is the role keys that open the room, joined by commas; empty when it is not kept to chosen roles.
+     */
+    public setRoomRule(roomPath: string, openTo: string): void {
+        for (const [roomUrl, room] of this.rooms) {
+            if (pathOf(roomUrl) !== roomPath) continue;
+            for (const socket of room.sockets) {
+                const socketData = socket.getUserData();
+                socketData.roomOpenTo = openTo;
+                this.friendsPresence.updateRoomRule(socket);
+                for (const spaceName of socketData.spaces) {
+                    try {
+                        const space = this.spaces.get(spaceName);
+                        // The copy a reconnection to the back would send again
+                        const mine =
+                            space instanceof Space ? space._localConnectedUserWithSpaceUser.get(socket) : undefined;
+                        if (mine) mine.roomOpenTo = openTo;
+                        space?.forwarder.updateUser({ spaceUserId: socketData.spaceUserId, roomOpenTo: openTo }, [
+                            "roomOpenTo",
+                        ]);
+                    } catch (e) {
+                        // Still joining: it reads the new rule as it gets there
+                        console.warn("SocketManager => setRoomRule => could not update one space", e);
+                    }
+                }
+            }
         }
     }
 

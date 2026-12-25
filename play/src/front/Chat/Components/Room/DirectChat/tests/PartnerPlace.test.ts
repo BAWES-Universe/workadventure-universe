@@ -95,6 +95,19 @@ function user(chatId: string, playUri: string | undefined): ChatUser {
 }
 
 describe("findInUniverse", () => {
+    it("still finds somebody in a room kept from you, but a room you can go to first", () => {
+        const hidden = ["", { roomName: "Private room", users: [user("@bob:x", "")] }] as const;
+        expect(findInUniverse(new Map([hidden]), "@bob:x", "https://play/a")).toMatchObject({
+            roomName: "Private room",
+            user: { playUri: "" },
+        });
+        const map = new Map<string, { roomName: string; users: ChatUser[] }>([
+            ["", { roomName: "Private room", users: [user("@bob:x", "")] }],
+            ["https://play/b", { roomName: "Rooftop", users: [user("@bob:x", "https://play/b")] }],
+        ]);
+        expect(findInUniverse(map, "@bob:x", "https://play/a")).toMatchObject({ roomName: "Rooftop" });
+    });
+
     it("ignores chat accounts that have no map", () => {
         const map = new Map([[undefined, { roomName: undefined, users: [user("@bob:x", undefined)] }]]);
         expect(findInUniverse(map, "@bob:x", "https://play/a")).toBeUndefined();
