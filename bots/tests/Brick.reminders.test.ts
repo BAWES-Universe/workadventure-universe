@@ -243,6 +243,15 @@ describe('the Brick speaks in the owner’s own chat, on its own account', () =>
         expect(sendMessage).toHaveBeenCalledWith(BRICK_USER, ROOM, { msgtype: 'm.text', body: 'Reminder: Pick up the car', 'net.bawes.universe.alone': true }, 'brick-run:run-1');
     });
 
+    it('attaches only the recovery product and reset time to the private message in one Matrix event', async () => {
+        const { bridge, sendMessage } = bridgeWith({});
+        const usage = { product: 'instant' as const, resumesAt: '2027-01-01T00:00:00Z' };
+        await bridge.speakInDirectChat(BRICK, SARA, 'Search notice', 'held:one', { usage });
+        expect(sendMessage).toHaveBeenCalledWith(BRICK_USER, ROOM, {
+            msgtype: 'm.text', body: 'Search notice', 'net.bawes.universe.alone': true, 'universe.usage_recovery': usage,
+        }, 'held:one');
+    });
+
     it('puts a "Worked on its computer" line above a finished computer job, as a notice under its own transaction id, then says the text', async () => {
         const { bridge, sendMessage } = bridgeWith({});
         const field = { v: 1, state: 'done', line: 'Worked on its computer', startedAt: 1, tookMs: 540_000, steps: [] } as never;

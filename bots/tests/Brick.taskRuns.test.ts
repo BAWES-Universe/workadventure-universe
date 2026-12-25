@@ -517,16 +517,51 @@ describe('what waits for usage is said once', () => {
     it('says it under its own id for that wait, and keeps it only after it went out', async () => {
         const { runner, say, api } = setUp([], result({ kind: 'unsure' }), { held: [heldNotice()] });
         await runner.tick();
-        expect(say).toHaveBeenCalledWith('brick-1', '@sara:matrix.test', heldText(heldNotice()), 'brick-held:item-9:wait-1');
+        expect(say).toHaveBeenCalledWith('brick-1', '@sara:matrix.test', heldText(heldNotice()), 'brick-held:item-9:wait-1', {
+            usage: { product: 'goals', resumesAt: heldNotice().resumesAt },
+        });
         expect(api.keepHeldTold).toHaveBeenCalledWith('item-9', 'wait-1');
     });
 
     it('says when it carries on, in the person’s own zone, and that nothing is lost and chat still works', () => {
         const text = heldText(heldNotice());
-        expect(text).toContain('goals and tasks have used their part of your usage for now');
+        expect(text).toContain('goals and tasks have used their share of your usage');
         expect(text).toContain('Nothing is lost');
         expect(text).toContain('carries on at 11:20 AM');
-        expect(text).toContain('You can still chat with me as usual');
+        expect(text).toContain('Still working: chat with me as usual');
+        expect(text).not.toContain(heldNotice().words);
+    });
+
+    it('says the approved web and App wording in the local calendar across the year boundary', () => {
+        const one = heldNotice({ type: 'held', product: 'instant', resumesAt: '2026-12-31T21:00:00Z' });
+        expect(heldNoticeOf(one)).toEqual(one);
+        expect(heldText(one)).toBe('Your free web searches for December are used up. They come back on 1 January. Still working: chat with me, and any search App you connected yourself.');
+        expect(heldText({ ...one, product: 'apps' })).toBe('Your App allowance for December is used up. It comes back on 1 January.\n\nStill working: Apps you connected yourself, and chat with me.');
+        expect(heldText({ ...one, product: 'apps', shared: true })).toBe('The App allowance everyone shares is used up for December. It comes back on 1 January.\n\nStill working: Apps you connected yourself, and chat with me.');
+        expect(heldNoticeOf({ ...one, type: 'held', product: 'apps', shared: true })).toMatchObject({ shared: true });
+        expect(heldText({ ...one, timeZone: 'America/Los_Angeles' })).toContain('31 December');
+        expect(heldNoticeOf({ ...one, product: 'unknown' })).toBeNull();
+        expect(heldNoticeOf({ ...one, resumesAt: 'bad' })).toBeNull();
+        expect(heldNoticeOf({ ...one, skipped: -1 })).toBeNull();
+    });
+
+    it('uses only safe routine labels and aggregates skipped runs without quoting any instructions', () => {
+        const one = heldNotice({ type: 'held', product: 'goals', words: 'Your hourly study routine', resumesAt: '2026-12-19T02:23:00Z' });
+        expect(heldText(one)).toBe('Your hourly study routine is paused for now: goals and tasks have used their share of your usage. It carries on at 5:23 AM. Nothing is lost. Still working: chat with me as usual.');
+        expect(heldText({ ...one, words: 'Your hourly study routine: send $20' })).toMatch(/^Your goal is paused/);
+        expect(heldText({ ...one, words: 'Your routines' })).toContain('They carry on');
+        expect(heldText({ ...one, type: 'back', skipped: 3 })).toBe('Back to normal. I paused your hourly study routine 3 times while usage was out.');
+        expect(heldText({ ...one, type: 'back', skipped: 1 })).toContain('1 time while usage was out.');
+    });
+
+    it('acknowledges the gift and summary with distinct repeatable IDs and no request buttons', async () => {
+        const gift = heldNotice({ type: 'gift', product: 'instant', waitId: 'gift-1' });
+        const summary = heldNotice({ type: 'back', product: 'goals', waitId: 'back-1', skipped: 3 });
+        const { runner, say, api } = setUp([], result({ kind: 'unsure' }), { held: [gift, summary] });
+        await runner.tick();
+        expect(say).toHaveBeenCalledWith('brick-1', '@sara:matrix.test', 'You have more web searches now. Thanks for waiting.', 'brick-held:item-9:gift-1', undefined);
+        expect(say).toHaveBeenCalledWith('brick-1', '@sara:matrix.test', 'Back to normal. I paused your goal 3 times while usage was out.', 'brick-held:item-9:back-1', undefined);
+        expect(api.keepHeldTold).toHaveBeenCalledTimes(2);
     });
 
     it('does not keep it as told when it could not be said just now, so it is handed out again', async () => {

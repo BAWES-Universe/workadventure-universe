@@ -109,6 +109,9 @@
         brickStartersCard,
     } from "../../Bricks/BrickHello";
     import { connectFromCard } from "../../Bricks/Apps/ChatConnect";
+    import { pickedWords, pickWay, type AppRoute } from "../../Bricks/Apps/AppRoute";
+    import { requestAppPage } from "../../Bricks/Apps/AppLink";
+    import BotAppRouteCard from "../Bots/BotAppRouteCard.svelte";
     import { checkApp } from "../../Bricks/Apps/CheckApp";
     import { connectApp } from "../../Bricks/Apps/ConnectApp";
     import { openAppsPage } from "../../Bricks/Apps/OpenApps";
@@ -140,6 +143,7 @@
     import { brickHelloMessage } from "../../Bricks/BrickHelloMessage";
     import {
         appCardKey,
+        appRouteCardKey,
         newJobCardKey,
         closeBrickCard,
         closedBrickCards,
@@ -724,6 +728,8 @@
             ? ideasCardKey(newestLive.id)
             : newestLive?.brickOffer
             ? offerCardKey(newestLive.id)
+            : newestLive?.appRoute
+            ? appRouteCardKey(newestLive.id)
             : newestLive?.appOffer
             ? appCardKey(newestLive.id)
             : newestLive?.newJobOffer
@@ -736,8 +742,14 @@
     $: shownApp = newestLive?.appOffer && brickCardKey === appCardKey(newestLive.id) ? newestLive : undefined;
     // "Start a new job", after an answer that says Orbit would not carry a job on (finding 6): the same way again
     $: shownNewJob = newestLive?.newJobOffer && brickCardKey === newJobCardKey(newestLive.id) ? newestLive : undefined;
+    // Two ways into one App: its own card, only while it is the newest message
+    $: shownRoute =
+        newestLive?.appRoute && brickCardKey === appRouteCardKey(newestLive.id) && !shownAsk
+            ? newestLive.appRoute
+            : undefined;
+    $: routeCard = shownRoute && brickCardKey && !$closedBrickCards.has(brickCardKey) ? shownRoute : undefined;
     $: brickCard =
-        brickCardKey === undefined || !brickAnswers || shownAsk || $closedBrickCards.has(brickCardKey)
+        brickCardKey === undefined || !brickAnswers || shownAsk || shownRoute || $closedBrickCards.has(brickCardKey)
             ? undefined
             : shownHello
             ? guestRoom
@@ -844,6 +856,31 @@
             console.error("Could not send a Brick's starter", error);
             return false;
         }
+    }
+    // "Use this one": the pick is kept, then said in the person's words so the Brick carries on
+    let pickingRoute = false;
+    async function useRoute(card: AppRoute): Promise<void> {
+        const tappedKey = brickCardKey;
+        if (pickingRoute || !ownBrick || !tappedKey || !matrixRoom) return;
+        const room = matrixRoom;
+        pickingRoute = true;
+        const result = await pickWay(ownBrick.id, card.serverId, {
+            read: (botId) => botApiService.getAppRoutes(botId),
+            pick: (botId, serverId, revision) => botApiService.pickAppRoute(botId, serverId, revision),
+        });
+        // eslint-disable-next-line require-atomic-updates
+        pickingRoute = false;
+        if (result === "done") {
+            closeBrickCard(tappedKey);
+            room.sendMessage(pickedWords(card, $LL));
+        } else
+            warningMessageStore.addWarningMessage(
+                result === "gone" ? $LL.chat.brick.appRoute.changed() : $LL.chat.brick.appRoute.failed()
+            );
+    }
+    function seeBothRoutes(card: AppRoute): void {
+        requestAppPage(card.connectionId, ownBrick?.id);
+        openAppsPage();
     }
     // A tap on a Brick's offer to connect an App (#2001). Called straight from the tap: the App's sign-in window opens in
     // the same tap, before anything is awaited, so the browser does not block it.
@@ -1826,6 +1863,8 @@
                                     onOpenApp={appLinkOf(asked, ownBrickIds)}
                                 />
                             {/if}
+                        {:else if entry.message.appRoute}
+                            <!-- The Brick's words above already say it; the card above the message box is the rest -->
                         {:else if (shownOffer?.id === entry.message.id || shownApp?.id === entry.message.id) && brickCard}
                             <!-- A Brick's suggestion (#1996) is the card above the message box while it waits there,
                                  so the chat does not say it twice. -->
@@ -1968,6 +2007,14 @@
                             }}
                         />
                     {/key}
+                {/if}
+                {#if routeCard && ownBrick}
+                    <BotAppRouteCard
+                        card={routeCard}
+                        busy={pickingRoute}
+                        onUse={() => void useRoute(routeCard)}
+                        onSeeBoth={() => seeBothRoutes(routeCard)}
+                    />
                 {/if}
                 {#if brickCard && ownBrick}
                     <!-- The Brick's own suggestions (#1995), on the question card: ways to start, then ideas. A tap

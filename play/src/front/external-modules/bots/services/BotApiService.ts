@@ -508,6 +508,8 @@ export class BotApiService {
             place = typeof errorJson.place === "string" ? errorJson.place : undefined;
             // When a person over "New Bricks per hour" can make another (ISO time)
             retryAt = typeof errorJson.retryAt === "string" ? errorJson.retryAt : undefined;
+            // A manual run refused for usage carries its renewal as "until".
+            if (code === "no_room" && typeof errorJson.until === "string") retryAt = errorJson.until;
             // Check if it's a session expiration error
             if (
                 message.toLowerCase().includes("session expired") ||
@@ -1661,6 +1663,28 @@ export class BotApiService {
             const response = await this.fetch(endpoint, { ...options, signal });
             const body = await response.text();
             return body ? (JSON.parse(body) as unknown) : undefined;
+        });
+    }
+
+    /** Send a request as the signed-in owner. A missing acknowledgement is safe to retry. */
+    async askForAppUsage(product: "apps" | "instant" | "goals", botId: string): Promise<boolean> {
+        const answer = await this.appsCall("/api/me/apps/more", {
+            method: "POST",
+            body: JSON.stringify({ product, botId }),
+        });
+        return (answer as { sent?: unknown } | null)?.sent === true;
+    }
+
+    /** The ways one of the person's Bricks has into its Apps, and which is in use. */
+    async getAppRoutes(botId: string): Promise<unknown> {
+        return await this.appsCall(`/api/me/apps/connections?botId=${encodeURIComponent(botId)}`);
+    }
+
+    /** "Use this one": the way this Brick takes into that App from now on. `revision` is from the list it was picked on. */
+    async pickAppRoute(botId: string, serverId: string, revision: string): Promise<unknown> {
+        return await this.appsCall("/api/me/apps/connections", {
+            method: "POST",
+            body: JSON.stringify({ botId, serverId, revision }),
         });
     }
 

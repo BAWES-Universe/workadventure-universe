@@ -245,9 +245,35 @@ describe("Goals and tasks across all Bricks (#2002, mock t-7-all)", () => {
             expect(game.warn).toHaveBeenLastCalledWith(words);
         };
         await refuse("busy", "It's running right now.");
-        await refuse("no_room", "Your usage for goals and tasks is used up for now. Try again when it's back.");
+        game.tapBrickItem.mockRejectedValueOnce(Object.assign(new Error("no"), { code: "no_room" }));
+        all("goalsPageRun")[0].click();
+        await settle();
+        expect(text(byId("usageRecovery"))).toContain("I couldn't check when it comes back.");
+        expect(text(byId("usageRecovery"))).toContain("Use your own AI key");
         await refuse("runs_a_day", "That's the most runs for today.");
         expect(text(all("goalsPageRun")[0])).toBe("Run now");
+    });
+
+    it("shows a local reset and recovery actions without copying the routine into a refusal", async () => {
+        await show([row({ kind: "schedule", cadence: { type: "every", minutes: 60 } })]);
+        const when = new Date(2099, 11, 20, 5, 23);
+        game.tapBrickItem.mockRejectedValueOnce(
+            Object.assign(new Error("no"), {
+                code: "no_room",
+                retryAt: when.toISOString(),
+            })
+        );
+        all("goalsPageRun")[0].click();
+        await settle();
+        const message = text(byId("usageRecovery"));
+        expect(message).toContain("Your hourly routine is paused for now");
+        expect(message).toContain("It carries on at 5:23 AM.");
+        expect(message).not.toContain("Pick up the car");
+        expect(message).toContain("Ask for more");
+        expect(game.warn).not.toHaveBeenCalled();
+        all("goalsPageRun")[0].click();
+        await settle();
+        expect(byId("usageRecovery")).toBeNull();
     });
 
     it("says a snoozed run under the row, with where the schedule goes on", async () => {

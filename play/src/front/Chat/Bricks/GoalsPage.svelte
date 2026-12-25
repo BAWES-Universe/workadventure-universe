@@ -5,6 +5,8 @@
     import PanelHeader from "../../Components/MapEditor/EditMode/PanelHeader.svelte";
     import PageButton from "../../external-modules/bots/components/page/PageButton.svelte";
     import { warningMessageStore } from "../../Stores/ErrorStore";
+    import UsageRecovery from "./UsageRecovery.svelte";
+    import { goalRecoveryText } from "./UsageRecovery";
     import {
         groupGoalItems,
         myGoalsList,
@@ -43,6 +45,8 @@
     // The rows Run now just started: the row itself does not change, so its button says so for a moment
     let started = new Set<string>();
     const STARTED_FOR_MS = 4000;
+    let paused: { itemId: string; botId: string; resumesAt: string; product: "goals" } | undefined;
+    $: heldItem = $items.find((item) => item.id === paused?.itemId && item.brickId === paused?.botId);
 
     $: parts = groupGoalItems($items);
     $: shownDone = allDone ? parts.done : parts.done.slice(0, FIRST_DONE);
@@ -56,8 +60,11 @@
         if (busy.has(item.id)) return;
         busy = new Set([...busy, item.id]);
         myGoalsList
-            .tap(item.id, action)
+            .tap(item.id, action, (resumesAt) => {
+                paused = { itemId: item.id, botId: item.brickId, product: "goals", resumesAt };
+            })
             .then((result) => {
+                if (result === "started" || (result === "taken" && paused?.itemId === item.id)) paused = undefined;
                 const problem = sayTapProblem(result, $LL);
                 if (problem !== null) warningMessageStore.addWarningMessage(problem);
                 if (result === "started") {
@@ -110,6 +117,11 @@
         canHide={false}
     />
     <div class="body bkg">
+        {#if paused && heldItem}
+            {#key paused.botId + paused.resumesAt}
+                <UsageRecovery notice={paused} line={goalRecoveryText(heldItem, paused.resumesAt, $LL, $locale)} />
+            {/key}
+        {/if}
         {#if $state === "failed"}
             <div class="bkg-retry">
                 <p class="bkg-lead" data-testid="goalsPageFailed">{$LL.chat.brick.goals.pageLoadFailed()}</p>

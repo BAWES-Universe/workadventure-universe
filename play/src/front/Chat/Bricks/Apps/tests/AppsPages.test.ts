@@ -130,6 +130,7 @@ import { setLocale } from "../../../../../i18n/i18n-svelte";
 import AddManagerSheet from "../AddManagerSheet.svelte";
 import AppPage from "../AppPage.svelte";
 import AppsPage from "../AppsPage.svelte";
+import { appsOwnStart } from "../AppsSearch";
 import { appBrickStart, requestAppBrick, requestAppPage, takeAppBrickStart } from "../AppLink";
 import { forgetMyApps } from "../AppsStore";
 import GitHubWaitingSheet from "../GitHubWaitingSheet.svelte";
@@ -470,6 +471,27 @@ describe("the Apps pages (#2001)", () => {
             expect(byId("appPage")).not.toBeNull();
         });
 
+        it("leads with Add a custom App when opened from a run-out notice, and only then", async () => {
+            page = new AppsPage({ target, props: { onBack: () => {} } });
+            await settle();
+            expect(byId("appsOwnFirst")).toBeNull();
+            appsOwnStart.set(true);
+            await settle();
+            expect(words(byId("appsOwnFirst"))).toContain("Add a custom App");
+            await click("appsOwnFirst");
+            expect(byId("addAppSheet")).not.toBeNull();
+        });
+
+        it("clears a search left on an open Apps page, so the notice still leads to Add a custom App", async () => {
+            page = new AppsPage({ target, props: { onBack: () => {} } });
+            await settle();
+            await searchFor("calendar");
+            appsOwnStart.set(true);
+            await settle();
+            expect(byId("appsOwnFirst")).not.toBeNull();
+            expect(document.querySelector<HTMLInputElement>('[data-testid="appsSearchInput"]')?.value).toBe("");
+        });
+
         it("says so when no Brick uses an app yet, and when its sign-in ended", async () => {
             game.getMyApps.mockResolvedValue({
                 apps: [tavily({ bricks: [] }), gmail && { ...gmail, reconnectRequired: true }],
@@ -500,6 +522,19 @@ describe("the Apps pages (#2001)", () => {
             expect(byId("teamAppsPage")).not.toBeNull();
             expect(game.getUniverseApps).toHaveBeenCalledWith("u1");
             expect(words(byId("teamAppRow"))).toBe("Notion Used by Guide");
+        });
+
+        it("closes an open universe page, so the run-out notice still leads to Add a custom App", async () => {
+            game.getMyAppUniverses.mockResolvedValue({ universes: [{ id: "u1", name: "BAWES Universe", apps: 2 }] });
+            game.getUniverseApps.mockResolvedValue({ apps: [teamApp()] });
+            page = new AppsPage({ target, props: { onBack: () => {} } });
+            await settle();
+            await click("appsUniverseRow");
+            expect(byId("teamAppsPage")).not.toBeNull();
+            appsOwnStart.set(true);
+            await settle();
+            expect(byId("teamAppsPage")).toBeNull();
+            expect(byId("appsOwnFirst")).not.toBeNull();
         });
 
         it("says it could not read the apps, and tries again", async () => {

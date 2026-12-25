@@ -113,12 +113,10 @@ function researchNote(listing: InstantListing | null): string[] {
  * once, points to their own free search App on Apps (which has no Universe limit), and answers from what it knows. No card, no search tried.
  */
 export function researchStandingNote(research: NonNullable<InstantListing['research']>): string {
-    const why =
-        research.state === 'used_up'
-            ? research.renewsAt
-                ? 'Their monthly credit for it is used up and comes back on the 1st.'
-                : 'Their credit for it is used up.'
-            : 'It is not available to them this month.';
+    if (research.state === 'used_up' && research.renewsAt) {
+        return 'The monthly web search notice and recovery buttons are handled separately. Never repeat it or mention amounts. Use a search App they connected themselves if available. Otherwise, answer from what you know, explaining what may be out of date.';
+    }
+    const why = research.state === 'used_up' ? 'Their credit for it is used up.' : 'It is not available to them this month.';
     return [
         `Web research: searching the web on Universe's account is not available to your owner right now. ${why}`,
         "If your owner has their own search App on for you (a research or web search App among your tools), use it as usual. Otherwise, the first time in this chat a question needs facts from the web, say once, in one short line in their language, that you can't search the web on Universe's account right now and that their own free account of a search App on [Apps](#apps) has no Universe limit; then answer from what you know and say it may be out of date.",
@@ -440,6 +438,21 @@ export async function runInstantTool(context: InstantRunContext): Promise<Instan
                     return { ...base, ended: 'not_sent', notSent: true, stop: true, result: ruleStopResult(words, (typeof context.taskUnsure === 'function' ? context.taskUnsure() : context.taskUnsure) ? { link: check } : undefined) };
                 }
                 if (answer.reason === 'credit_used_up') {
+                    // Orbit queues one private notice with the renewal and actions. Never ask the model to paraphrase it
+                    // or stack the old carry-on choices on top. The provider can change without changing this decision.
+                    if (context.tool.kind === 'research' && answer.renewsAt) {
+                        return {
+                            ...base,
+                            ended: 'not_sent',
+                            notSent: true,
+                            result: {
+                                success: false,
+                                outcome: 'not_sent',
+                                reason: answer.reason,
+                                note: 'No web search ran. The person gets one separate notice with their options. Do not repeat it, quote amounts or retry. Answer from what you know and explain what may be out of date.',
+                            },
+                        };
+                    }
                     const carryOn = carryOnCard(answer);
                     return {
                         ...base,

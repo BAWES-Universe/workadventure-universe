@@ -69,8 +69,8 @@ describe('the tools', () => {
         expect(tools[0].function.parameters).toEqual(SCHEMA);
         const entry = entries.get('example_lookuppayment')!;
         expect(entry).toMatchObject({ serverId: 'grant-1', serverUrl: '', authType: 'none', fingerprint: 'fp-lookUpPayment', connectionId: 'conn-1', keyApp: { definitionHash: 'a'.repeat(64), operation: 'lookUpPayment' } });
-        expect(entry.authConfig).toBeUndefined();
-        expect(entry.headers).toBeUndefined();
+        expect(entry).not.toHaveProperty('authConfig');
+        expect(entry).not.toHaveProperty('headers');
         expect(JSON.stringify([tools, [...entries.values()]])).not.toMatch(/https?:\/\//);
     });
 

@@ -24,7 +24,7 @@ vi.mock("../../ChatBack", () => ({ leaveChat }));
 vi.mock("../../Stores/ChatStore", () => ({ bricksPageOpenStore, navChat: { switchToChat } }));
 
 import { appsPageRequest, openAppsPage, takeAppsPageRequest } from "../Apps/OpenApps";
-import { appsSearchStart } from "../Apps/AppsSearch";
+import { appsOwnStart, appsSearchStart } from "../Apps/AppsSearch";
 import { appBrickStart, takeAppBrickStart } from "../Apps/AppLink";
 
 beforeEach(() => {
@@ -42,6 +42,13 @@ describe("opening the Apps page from a chat", () => {
         expect(get(bricksPageOpenStore)).toBe(true);
         expect(get(appsPageRequest)).toBe(true);
         expect(get(appsSearchStart)).toBeUndefined();
+    });
+
+    it("asks for a custom App to lead the page only when told to, and drops an ask still waiting", () => {
+        openAppsPage({ own: true });
+        expect(get(appsOwnStart)).toBe(true);
+        openAppsPage();
+        expect(get(appsOwnStart)).toBe(false);
     });
 
     it("starts Search apps with what the card asked for, trimmed, and with nothing when it asked for nothing", () => {

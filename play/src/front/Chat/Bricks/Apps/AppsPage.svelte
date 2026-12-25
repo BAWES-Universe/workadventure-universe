@@ -26,7 +26,7 @@
         takeAppPageStart,
         type AppBrickTarget,
     } from "./AppLink";
-    import { appsSearchStart } from "./AppsSearch";
+    import { appsOwnStart, appsSearchStart } from "./AppsSearch";
     import { loadMyApps, myAppsFailed, myAppsSettled, myAppsStore } from "./AppsStore";
     import { connectApp } from "./ConnectApp";
     import { appPayer } from "./AppPayer";
@@ -116,6 +116,18 @@
     $: if ($appsSearchStart !== undefined) {
         query = $appsSearchStart;
         appsSearchStart.set(undefined);
+    }
+    // "Connect my own" on a run-out notice: a custom App is one way on, so its row leads the page. Taken once
+    let ownFirst = false;
+    $: if ($appsOwnStart) {
+        ownFirst = true;
+        // The page may still be open beside the chat from before: a word left in Search, or a universe's page on top, would hide the row
+        query = "";
+        openUniverseId = undefined;
+        openKey = undefined;
+        openAppId = undefined;
+        missing = false;
+        appsOwnStart.set(false);
     }
     // "Connect Buffer" in the chat note that says an App they asked for is ready: that App's page opens, taken once
     $: if ($appKeyStart !== undefined) {
@@ -540,6 +552,16 @@
             {/if}
             {#if $myAppsFailed && apps !== undefined}
                 <p class="ap-bad" data-testid="appsStale">{text.loadFailed()}</p>
+            {/if}
+
+            {#if ownFirst && !searching}
+                <AppRow
+                    title={words.addCustomRow()}
+                    hint={words.addCustomRowHint()}
+                    icon={IconPlus}
+                    testId="appsOwnFirst"
+                    onTap={() => (addingOwn = true)}
+                />
             {/if}
 
             {#if !searching && group === "all"}

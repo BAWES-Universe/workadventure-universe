@@ -5,6 +5,8 @@
     import PageButton from "../../external-modules/bots/components/page/PageButton.svelte";
     import PageGroup from "../../external-modules/bots/components/page/PageGroup.svelte";
     import { warningMessageStore } from "../../Stores/ErrorStore";
+    import UsageRecovery from "./UsageRecovery.svelte";
+    import { goalRecoveryText } from "./UsageRecovery";
     import { openBrickChat } from "./BrickChat";
     import {
         brickGoalsList,
@@ -54,6 +56,8 @@
     // The rows Run now just started: the row itself does not change, so its button says so for a moment
     let started = new Set<string>();
     const STARTED_FOR_MS = 4000;
+    let paused: { itemId: string; botId: string; resumesAt: string; product: "goals" } | undefined;
+    $: heldItem = $items.find((item) => item.id === paused?.itemId && item.brickId === paused?.botId);
 
     $: parts = groupGoalItems($items);
     $: shownDone = allDone ? parts.done : parts.done.slice(0, FIRST_DONE);
@@ -66,8 +70,11 @@
     function tap(item: GoalItem, action: GoalTap) {
         if (busy.has(item.id)) return;
         busy = new Set([...busy, item.id]);
-        list.tap(item.id, action)
+        list.tap(item.id, action, (resumesAt) => {
+            paused = { itemId: item.id, botId: item.brickId, product: "goals", resumesAt };
+        })
             .then((result) => {
+                if (result === "started" || (result === "taken" && paused?.itemId === item.id)) paused = undefined;
                 const problem = sayTapProblem(result, $LL);
                 if (problem !== null) warningMessageStore.addWarningMessage(problem);
                 if (result === "started") {
@@ -111,6 +118,11 @@
 
 <PageGroup id="goals" icon={IconTargetArrow} title={$LL.chat.brick.goals.title()} {brief} {open} {onToggle}>
     <div class="bkg" data-testid="brickGoals">
+        {#if paused && heldItem}
+            {#key paused.botId + paused.resumesAt}
+                <UsageRecovery notice={paused} line={goalRecoveryText(heldItem, paused.resumesAt, $LL, $locale)} />
+            {/key}
+        {/if}
         {#if $state === "failed"}
             <div class="bkg-retry">
                 <p class="bkg-lead">{$LL.chat.brick.goals.loadFailed({ name })}</p>

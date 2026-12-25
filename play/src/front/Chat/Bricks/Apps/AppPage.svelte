@@ -36,6 +36,17 @@
     import { reconnectApp } from "./Reconnect";
     import { checkApp } from "./CheckApp";
     import { appPayer } from "./AppPayer";
+    import { takeAppPageBrick } from "./AppLink";
+    import {
+        chosenWay,
+        doesLine,
+        parseRouteChoices,
+        sinceLine,
+        wayName,
+        waysInto,
+        type RouteChoice,
+        type RouteChoices,
+    } from "./AppRoute";
     import {
         IconAlertTriangle,
         IconBrandGithub,
@@ -85,8 +96,44 @@
 
     $: app = page?.app;
     // The Brick whose Ask, Do or Ignore is shown under the list: the one the person tapped, else the first that uses the App
-    let pickedBrickId: string | undefined;
+    let pickedBrickId: string | undefined = takeAppPageBrick();
     $: shownBrick = app ? app.bricks.find((one) => one.botId === pickedBrickId) ?? app.bricks[0] : undefined;
+    // Two ways into this App on the shown Brick (own sign-in and quick connect): which one it uses is picked here
+    let routes: RouteChoices | undefined;
+    let routesOf: string | undefined;
+    let picking = false;
+    $: if (shownBrick && shownBrick.botId !== routesOf) void readRoutes(shownBrick.botId);
+    $: ways = shownBrick && routesOf === shownBrick.botId ? waysInto(routes, shownBrick.serverId) : [];
+    $: chosen = chosenWay(ways);
+    // What the Brick may do is set on the way in use
+    $: cardServerId = chosen?.serverId ?? shownBrick?.serverId;
+
+    async function readRoutes(botId: string) {
+        routesOf = botId;
+        routes = undefined;
+        try {
+            const read = parseRouteChoices(await botApiService.getAppRoutes(botId));
+            if (routesOf === botId) routes = read;
+        } catch (error) {
+            // Without it the page is as before: one App, one sign-in
+            console.warn("Could not read the ways into the App", error);
+        }
+    }
+
+    async function pickRoute(way: RouteChoice) {
+        const botId = shownBrick?.botId;
+        if (!botId || !routes || picking || (way.picked && way.selected)) return;
+        picking = true;
+        try {
+            await botApiService.pickAppRoute(botId, way.serverId, routes.revision);
+        } catch (error) {
+            console.warn("Could not keep which way into an App", error);
+            warningMessageStore.addWarningMessage($LL.chat.brick.appRoute.failed());
+        }
+        await readRoutes(botId);
+        // eslint-disable-next-line require-atomic-updates
+        picking = false;
+    }
     $: if (startBrick && app) {
         const wanted = startBrick;
         const brick = app.bricks.find((one) => one.botId === wanted.botId && one.serverId === wanted.serverId);
@@ -468,6 +515,31 @@
                 {/each}
             {/if}
 
+            {#if shownBrick && ways.length > 0}
+                <fieldset class="ways" data-testid="appWays">
+                    <legend>{$LL.chat.brick.appRoute.question({ brick: shownBrick.botName })}</legend>
+                    {#each ways as way (way.serverId)}
+                        <label class="way" class:on={chosen?.serverId === way.serverId} data-testid="appWay">
+                            <input
+                                type="radio"
+                                name="appWay"
+                                checked={chosen?.serverId === way.serverId}
+                                disabled={picking || (way.issue !== null && !way.canChoose)}
+                                on:click|preventDefault={() => void pickRoute(way)}
+                            />
+                            <span class="pg-tx">
+                                <span class="way-head">
+                                    <b>{wayName(way.signIn, $LL)}</b>
+                                    {#if way.best}<span class="way-best">{$LL.chat.brick.appRoute.best()}</span>{/if}
+                                </span>
+                                <span class="pg-cn">{sinceLine(way, $LL, $locale)}</span>
+                                <span class="pg-cn">{doesLine(way.can, $LL, $locale)}</span>
+                                {#if way.issue}<span class="pg-cn way-issue">{way.issue}</span>{/if}
+                            </span>
+                        </label>
+                    {/each}
+                </fieldset>
+            {/if}
             <div class="pg-box" data-testid="appBricksBox">
                 <h3>{text.directory.bricksUsing()}</h3>
                 {#each app.bricks as brick (brick.botId)}
@@ -511,18 +583,18 @@
                 {/if}
             </div>
             {#if shownBrick}
-                {#key shownBrick.botId}
+                {#key cardServerId}
                     <AppBrickCard
                         botId={shownBrick.botId}
                         botName={shownBrick.botName}
-                        serverId={shownBrick.serverId}
+                        serverId={cardServerId ?? shownBrick.serverId}
                         appName={app.name}
                         onOneByOne={() => {
                             if (shownBrick)
                                 brickScreen = {
                                     botId: shownBrick.botId,
                                     botName: shownBrick.botName,
-                                    serverId: shownBrick.serverId,
+                                    serverId: cardServerId ?? shownBrick.serverId,
                                 };
                         }}
                     />
@@ -968,5 +1040,62 @@
         margin-top: 8px;
         padding: 10px 4px 0;
         border-top: 1px solid rgb(255 255 255 / 0.06);
+    }
+    .ways {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        margin: 0 0 12px;
+        padding: 0;
+        border: 0;
+    }
+    .ways legend {
+        margin-bottom: 10px;
+        font-size: 16px;
+        font-weight: 700;
+    }
+    .way {
+        display: flex;
+        align-items: flex-start;
+        gap: 12px;
+        padding: 14px 16px;
+        border: 1px solid rgba(255, 255, 255, 0.08);
+        border-radius: 16px;
+        background: rgba(255, 255, 255, 0.05);
+        cursor: pointer;
+    }
+    .way.on {
+        border-color: #a78bfa;
+        background: rgba(134, 41, 252, 0.14);
+    }
+    .way input {
+        width: 20px;
+        height: 20px;
+        flex: none;
+        margin: 1px 0 0;
+        color: #8b5cf6;
+        accent-color: #8b5cf6;
+        background-color: transparent;
+        border: 2px solid rgba(255, 255, 255, 0.4);
+    }
+    .way input:checked {
+        background-color: currentColor;
+        border-color: transparent;
+    }
+    .way-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+    }
+    .way-best {
+        padding: 2px 10px;
+        border-radius: 999px;
+        font-size: 12px;
+        font-weight: 700;
+        background: rgba(167, 139, 250, 0.28);
+    }
+    .way-issue {
+        color: #fca5a5;
     }
 </style>
