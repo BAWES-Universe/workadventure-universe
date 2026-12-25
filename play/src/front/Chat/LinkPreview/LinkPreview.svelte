@@ -10,7 +10,7 @@
     import type { LinkKind } from "./LinkKind";
     import { APP_ICONS, youtubeSvg } from "./appIcons";
     import { classifyChatLink, previewedLinkOf } from "./ChatLinkKind";
-    import { sameRoom, type RoomLink } from "./RoomCard";
+    import { cardedAlready, type RoomLink } from "./RoomCard";
     import { isGifSiteImage } from "./LinkKind";
     import type { WebPreview, YoutubePreview } from "./LinkPreviewFetcher";
     import { fetchWebPreview, fetchYoutubePreview, playingChatVideoStore } from "./LinkPreviewFetcher";
@@ -168,7 +168,7 @@
 </script>
 
 {#if room}
-    {#if !cardedRoomUrl || !sameRoom(cardedRoomUrl, room.url)}
+    {#if !cardedAlready(cardedRoomUrl, room.url)}
         <RoomLinkCard link={room} {mine} {alone} {linkHidden} />
     {/if}
 {:else if artifact}

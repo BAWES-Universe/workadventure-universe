@@ -54,6 +54,14 @@ export function pointsAtSpot(url: string): boolean {
     return spot !== "" && spot !== "start";
 }
 
+/**
+ * Whether the card a Brick's reply already draws (of `cardedUrl`) stands for this link too: the same room, and not a
+ * spot in it that the Brick's card would not take you to.
+ */
+export function cardedAlready(cardedUrl: string | undefined, linkUrl: string): boolean {
+    return sameRoom(cardedUrl, linkUrl) && !pointsAtSpot(linkUrl);
+}
+
 /** Orbit's answer about a room link. */
 export type RoomCardAnswer =
     | { status: "open"; roomId: string; room: string; world: string; pictureUrl: string | undefined }

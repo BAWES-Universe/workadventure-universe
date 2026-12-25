@@ -618,3 +618,31 @@ describe("the calls on one computer job (computers plan, piece 7)", () => {
         });
     });
 });
+
+describe("a live view that does not come", () => {
+    beforeEach(() => {
+        sessionStorage.clear();
+        vi.restoreAllMocks();
+        vi.useFakeTimers();
+    });
+
+    afterEach(() => {
+        vi.useRealTimers();
+    });
+
+    it("gives up after ten seconds and cancels the request, so requests do not pile up", async () => {
+        let signal: AbortSignal | undefined;
+        vi.spyOn(globalThis, "fetch").mockImplementation((_url, init) => {
+            signal = init?.signal ?? undefined;
+            return new Promise<Response>(() => {
+                // never answers
+            });
+        });
+
+        const asked = service(SIGNED_IN).getLiveView();
+        await vi.advanceTimersByTimeAsync(10_000);
+
+        await expect(asked).resolves.toBeNull();
+        expect(signal?.aborted).toBe(true);
+    });
+});

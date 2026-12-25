@@ -1380,13 +1380,18 @@ export class BotApiService {
      */
     async getLiveView(): Promise<unknown> {
         if (!this.adminUrl) return null;
+        const stop = new AbortController();
         let timer: ReturnType<typeof setTimeout> | undefined;
+        // Raced as well as aborted: a sign-in renewed on the way does not listen for the abort
         const late = new Promise<null>((resolve) => {
-            timer = setTimeout(() => resolve(null), DM_STATUS_TIMEOUT_MS);
+            timer = setTimeout(() => {
+                stop.abort();
+                resolve(null);
+            }, DM_STATUS_TIMEOUT_MS);
         });
         const asking = (async () => {
             try {
-                return (await (await this.fetch("/api/live")).json()) as unknown;
+                return (await (await this.fetch("/api/live", { signal: stop.signal })).json()) as unknown;
             } catch {
                 return null;
             }

@@ -61,7 +61,11 @@ vi.mock("../../../Stores/GameSceneStore", async () => {
     const { writable } = await import("svelte/store");
     const scene = writable({ roomUrl: "http://localhost:3000/@/u/w/lobby" });
     game.roomUrl = (roomUrl) => scene.set({ roomUrl });
-    return { gameSceneStore: scene };
+    return { gameSceneStore: scene, gameSceneIsLoadedStore: writable(true) };
+});
+vi.mock("../../../Stores/LoaderStore", async () => {
+    const { writable } = await import("svelte/store");
+    return { loaderVisibleStore: writable(false) };
 });
 vi.mock("../../../Stores/IsStreamingStore", async () => {
     const { writable } = await import("svelte/store");
@@ -225,5 +229,10 @@ describe("a room link in chat", () => {
         await show({ cardedRoomUrl: ROOM });
         expect(target.textContent?.trim()).toBe("");
         expect(orbit.getRoomCard).not.toHaveBeenCalled();
+    });
+
+    it("still draws a spot in that room, which the Brick's card does not take you to", async () => {
+        await show({ body: `${ROOM}#start&moveTo=320,480`, cardedRoomUrl: ROOM });
+        expect(find("roomCardVisit")).not.toBeNull();
     });
 });
