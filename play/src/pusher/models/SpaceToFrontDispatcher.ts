@@ -14,6 +14,7 @@ import { applyFieldMask } from "protobuf-fieldmask";
 import { z } from "zod";
 import { Deferred } from "ts-deferred";
 import type { Socket } from "../services/SocketManager";
+import { WORLD_SPACE_NAME } from "../services/SpaceJoinPolicy";
 import { forgetSpeakInvitation, recordSpeakInvitation } from "./MegaphoneRights";
 import type { EventProcessor } from "./EventProcessor";
 import type { SpaceUserExtended, Space, PartialSpaceUser } from "./Space";
@@ -21,6 +22,11 @@ import { asSeenBy, isInRoom, mayBeAllowed } from "./RoomPrivacy";
 import type { RoomViewer } from "./RoomPrivacy";
 import { roomVerdicts } from "./RoomVerdicts";
 import type { RoomVerdicts } from "./RoomVerdicts";
+
+/** How long the people of one telling of a room's rule are gathered before Orbit is asked. */
+export const RULE_SETTLE_MS = 250;
+/** How long after Orbit failed to say whether a viewer may be told a room it is asked again. */
+export const ASK_AGAIN_MS = 30 * 1000;
 
 /** The person an event says it is for alone, when it says so (whoever said it). */
 function targetOf(event: NonNullable<PublicEvent["spaceEvent"]>["event"]): string | undefined {
@@ -86,6 +92,8 @@ export interface SpaceToFrontDispatcherInterface {
 
 export class SpaceToFrontDispatcher implements SpaceToFrontDispatcherInterface {
     private initDeferred = new Deferred<void>();
+    // Room url => the people whose room was just told its rule
+    private readonly toldRooms = new Map<string, Set<string>>();
 
     constructor(
         private readonly _space: Space,
@@ -245,48 +253,91 @@ export class SpaceToFrontDispatcher implements SpaceToFrontDispatcherInterface {
         this.confirm(watcher, user);
     }
 
+    /**
+     * Only the world's people list files people by room. It alone takes somebody off and puts them back to show
+     * another room name: anywhere else that reads as leaving, which ends a call or drops a screen.
+     */
+    private get filesPeopleByRoom(): boolean {
+        return this._space.localName === WORLD_SPACE_NAME;
+    }
+
     /** Somebody who may hold a way into the room is shown it once Orbit says they may be told. */
     private confirm(watcher: Socket, user: SpaceUser) {
         const viewer = watcher.getUserData();
-        if (!mayBeAllowed(viewer, user) || isInRoom(viewer, user)) return;
+        if (!this.filesPeopleByRoom || !mayBeAllowed(viewer, user) || isInRoom(viewer, user)) return;
         if (this.verdicts.known(viewer.userUuid, user.playUri) !== undefined) return;
-        void this.verdicts.ask(viewer.userUuid, user.playUri).then((may) => {
-            if (may) this.showAgain(watcher, user.spaceUserId);
+        this.askThenShow(watcher, user.spaceUserId, user.playUri, false);
+    }
+
+    /** Asks Orbit, then shows them again: with `whatever`, also when the answer takes the name away. */
+    private askThenShow(watcher: Socket, spaceUserId: string, playUri: string, whatever: boolean) {
+        void this.verdicts.ask(watcher.getUserData().userUuid, playUri).then((may) => {
+            if (may || whatever) this.showAgain(watcher, spaceUserId);
+            if (may === undefined) this.askLater(watcher, spaceUserId);
         });
     }
 
-    /**
-     * Takes someone off and puts them back for one watcher: a browser files people by room when they arrive.
-     */
+    private askLater(watcher: Socket, spaceUserId: string) {
+        setTimeout(() => {
+            const user = this._space.users.get(spaceUserId);
+            if (user && this.stillWatching(watcher)) this.confirm(watcher, user);
+        }, ASK_AGAIN_MS);
+    }
+
+    private stillWatching(watcher: Socket): boolean {
+        const viewer = watcher.getUserData();
+        return !viewer.disconnecting && this._space._localWatchers.has(viewer.spaceUserId);
+    }
+
+    /** Takes someone off and puts them back for one watcher of the world's people list. */
     private showAgain(watcher: Socket, spaceUserId: string) {
         const user = this._space.users.get(spaceUserId);
-        const viewer = watcher.getUserData();
         // They may have left meanwhile, or the watcher may have
-        if (!user || viewer.disconnecting || !this._space._localWatchers.has(viewer.spaceUserId)) return;
+        if (!user || !this.stillWatching(watcher)) return;
         this.notifyMe(watcher, {
             message: {
                 $case: "removeSpaceUserMessage",
                 removeSpaceUserMessage: { spaceName: this._space.localName, spaceUserId },
             },
         });
-        this.notifyMe(watcher, this.addMessage(this.viewFor(viewer, user)));
+        this.notifyMe(watcher, this.addMessage(this.viewFor(watcher.getUserData(), user)));
     }
 
     /** The room somebody is in was told its rule: who sees its name may have changed. */
     private ruleTold(before: SpaceUserExtended, after: SpaceUserExtended) {
-        this.verdicts.forget(after.playUri);
+        if (!this.filesPeopleByRoom || (!before.roomOpenTo && !after.roomOpenTo)) return;
+        // Whoever has no way in now is dealt with at once; the others after Orbit has been asked again
         this.forEachWatcher((watcher) => {
             const viewer = watcher.getUserData();
-            if (isInRoom(viewer, after) || (!before.roomOpenTo && !after.roomOpenTo)) return;
+            if (isInRoom(viewer, after) || mayBeAllowed(viewer, after)) return;
             const wasHidden = !!before.roomOpenTo && !mayBeAllowed(viewer, before);
-            if (mayBeAllowed(viewer, after)) {
-                void this.verdicts
-                    .ask(viewer.userUuid, after.playUri)
-                    .then(() => this.showAgain(watcher, after.spaceUserId));
-            } else if (!wasHidden || !after.roomOpenTo) {
-                this.showAgain(watcher, after.spaceUserId);
-            }
+            if (!wasHidden || !after.roomOpenTo) this.showAgain(watcher, after.spaceUserId);
         });
+        this.askAgain(after.playUri, after.spaceUserId);
+    }
+
+    /** A rule is told once for each person inside: those are gathered, so each viewer asks Orbit once. */
+    private askAgain(playUri: string, spaceUserId: string) {
+        const gathered = this.toldRooms.get(playUri);
+        if (gathered) {
+            gathered.add(spaceUserId);
+            return;
+        }
+        const people = new Set([spaceUserId]);
+        this.toldRooms.set(playUri, people);
+        setTimeout(() => {
+            this.toldRooms.delete(playUri);
+            this.verdicts.forget(playUri);
+            this.forEachWatcher((watcher) => {
+                const viewer = watcher.getUserData();
+                for (const id of people) {
+                    const user = this._space.users.get(id);
+                    if (user && !isInRoom(viewer, user) && mayBeAllowed(viewer, user)) {
+                        this.askThenShow(watcher, id, playUri, true);
+                    }
+                }
+            });
+        }, RULE_SETTLE_MS);
     }
 
     private addMessage(user: SpaceUser): SubMessage {

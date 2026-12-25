@@ -1,11 +1,11 @@
 import type { SubMessage } from "@workadventure/messages";
 import { SpaceUser } from "@workadventure/messages";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EventProcessor } from "../../src/pusher/models/EventProcessor";
 import { asSeenBy, mayBeAllowed } from "../../src/pusher/models/RoomPrivacy";
 import { RoomVerdicts } from "../../src/pusher/models/RoomVerdicts";
 import type { Space } from "../../src/pusher/models/Space";
-import { SpaceToFrontDispatcher } from "../../src/pusher/models/SpaceToFrontDispatcher";
+import { ASK_AGAIN_MS, RULE_SETTLE_MS, SpaceToFrontDispatcher } from "../../src/pusher/models/SpaceToFrontDispatcher";
 import type { Socket } from "../../src/pusher/services/SocketManager";
 
 const FINANCE = "https://play.test/@/acme/hq/finance";
@@ -54,10 +54,10 @@ function orbit(...may: string[]) {
     return { verdicts, allowed, lookup };
 }
 
-function dispatcherFor(sockets: Record<string, Socket>, verdicts: RoomVerdicts) {
+function dispatcherFor(sockets: Record<string, Socket>, verdicts: RoomVerdicts, localName = "allWorldUser") {
     const space = {
-        name: "world",
-        localName: "world",
+        name: `acme.${localName}`,
+        localName,
         users: new Map(),
         _localConnectedUser: new Map(Object.entries(sockets)),
         _localWatchers: new Set(Object.keys(sockets)),
@@ -80,15 +80,20 @@ const newRule = (roomOpenTo: string) => ({
     },
 });
 
-const settle = () =>
-    new Promise<void>((resolve) => {
-        setTimeout(resolve, 0);
-    });
+/** Lets answers arrive, and the people of one telling be gathered. */
+const settle = () => vi.advanceTimersByTimeAsync(RULE_SETTLE_MS + 10);
 
 const shown = { add: { playUri: FINANCE, roomName: "Finance", roomOpenTo: undefined } };
 const hidden = { add: { playUri: "", roomName: "Private room", roomOpenTo: undefined } };
 
 describe("a room kept to chosen roles, in the world's people list", () => {
+    beforeEach(() => {
+        vi.useFakeTimers();
+    });
+    afterEach(() => {
+        vi.useRealTimers();
+    });
+
     it("is named to those in it and to those Orbit said may be told", () => {
         const viewer = { roomId: LOBBY, tags: ["finance"], userUuid: "u-1" };
         expect(asSeenBy({ ...viewer, roomId: FINANCE }, amira)).toMatchObject({ playUri: FINANCE });
@@ -178,6 +183,64 @@ describe("a room kept to chosen roles, in the world's people list", () => {
 
         verdicts.lookup = () => Promise.reject(new Error("Orbit is down"));
         verdicts.forget(FINANCE);
-        expect(await verdicts.ask("u-1", FINANCE)).toBe(false);
+        expect(await verdicts.ask("u-1", FINANCE)).toBeUndefined();
+        expect(verdicts.known("u-1", FINANCE)).toBeUndefined();
+    });
+
+    it("never takes anybody off a call or a broadcast, which would read as leaving", async () => {
+        const holder = watcher("holder", LOBBY, ["finance"]);
+        const member = watcher("member", LOBBY, ["member"]);
+        const { verdicts } = orbit("u-holder");
+        const call = dispatcherFor({ holder: holder.socket, member: member.socket }, verdicts, "call_brick");
+        call.handleMessage(add(amira));
+        await settle();
+        call.handleMessage(newRule("admin,finance"));
+        await settle();
+
+        expect(holder.told()).toEqual([hidden]);
+        expect(member.told()).toEqual([hidden]);
+    });
+
+    it("asks once for each viewer when the rule is told for several people inside", async () => {
+        const holder = watcher("holder", LOBBY, ["finance"]);
+        const { verdicts, lookup } = orbit("u-holder");
+        const dispatcher = dispatcherFor({ holder: holder.socket }, verdicts);
+        const second = { ...amira, spaceUserId: "3f2a9c41d07be5a8c1b2e4f6a9d0c7e1_13" };
+        dispatcher.handleMessage(add(amira));
+        dispatcher.handleMessage(add(second));
+        await settle();
+        lookup.mockClear();
+
+        dispatcher.handleMessage(newRule("admin,finance"));
+        dispatcher.handleMessage({
+            message: {
+                $case: "updateSpaceUserMessage",
+                updateSpaceUserMessage: {
+                    spaceName: "world",
+                    user: SpaceUser.fromPartial({ spaceUserId: second.spaceUserId, roomOpenTo: "admin,finance" }),
+                    updateMask: ["roomOpenTo"],
+                },
+            },
+        });
+        await settle();
+
+        expect(lookup).toHaveBeenCalledTimes(1);
+    });
+
+    it("asks again later when Orbit did not answer, and hides the name meanwhile", async () => {
+        vi.spyOn(console, "warn").mockImplementation(() => {});
+        const holder = watcher("holder", LOBBY, ["finance"]);
+        const verdicts = new RoomVerdicts();
+        // Hangs the first time, answers yes the next
+        verdicts.lookup = vi
+            .fn()
+            .mockImplementationOnce(() => new Promise<boolean>(() => {}))
+            .mockResolvedValue(true);
+        dispatcherFor({ holder: holder.socket }, verdicts).handleMessage(add(amira));
+        await vi.advanceTimersByTimeAsync(5000);
+        expect(holder.told()).toEqual([hidden]);
+
+        await vi.advanceTimersByTimeAsync(ASK_AGAIN_MS);
+        expect(holder.told()).toEqual([hidden, "removeSpaceUserMessage", shown]);
     });
 });

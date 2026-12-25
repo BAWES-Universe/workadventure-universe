@@ -7,5 +7,5 @@ import { SECRET_KEY } from "../enums/EnvironmentVariable";
  * is the avatar's id there.
  */
 export function spaceUserIdOf(roomUrl: string, userId: number): string {
-    return `${createHmac("sha256", SECRET_KEY).update(roomUrl).digest("hex").slice(0, 32)}_${userId}`;
+    return `${createHmac("sha256", SECRET_KEY).update(`space-user ${roomUrl}`).digest("hex").slice(0, 32)}_${userId}`;
 }
