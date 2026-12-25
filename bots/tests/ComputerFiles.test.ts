@@ -107,6 +107,49 @@ describe('a file goes into a job that is running', () => {
         const { result } = await tell({ message: 'use this', files: ['f4'] }, {}, { ok: false, reason });
         expect(JSON.stringify(result)).toContain(JSON.stringify(words).slice(1, -1));
     });
+
+    const running = (extra: Partial<ComputerControlContext>) => {
+        const control = vi.fn(async (..._args: unknown[]) => ({ ok: true, view: { job, queued: [], on: true } }));
+        const context = { admin: { controlComputerJobs: control }, botId: BRICK, userId: 'u', state: newControlState(), inbound: { eventId: '$e' }, ...extra } as unknown as ComputerControlContext;
+        const sent = () => control.mock.calls.map((call) => call[2] as { action: string; files?: unknown }).filter((ask) => ask.action === 'note').map((ask) => ask.files);
+        return { context, sent, say: (args: Record<string, unknown>) => runComputerControlTool(TELL_JOB_TOOL, args, context) };
+    };
+
+    it('the same words again for a further file the model named are sent with that file, not answered as the first send', async () => {
+        const { say, sent } = running({ attached: attached('f3') });
+        const first = await say({ message: 'Use both', files: ['f1'] });
+        expect(first).toMatchObject({ file_given: 'f3', files_not_given: ['f1'] });
+        expect(await say({ message: 'Use both', files: ['f1'] })).toMatchObject({ file_given: 'f1' });
+        expect(sent()).toEqual([[{ ref: 'f3' }], [{ ref: 'f1' }]]);
+        // and a third time it is the one already sent
+        await say({ message: 'Use both', files: ['f1'] });
+        expect(sent()).toHaveLength(2);
+    });
+
+    it('two attached files and the same words twice, naming none, give both; then nothing more is sent', async () => {
+        const { say, sent } = running({ attached: attached('f3', 'f4') });
+        await say({ message: 'Use both' });
+        await say({ message: 'Use both' });
+        await say({ message: 'Use both' });
+        expect(sent()).toEqual([[{ ref: 'f3' }], [{ ref: 'f4' }]]);
+    });
+
+    it.each(['its file ids are awaited', 'their words are checked'])('a call overtaken by a newer message of theirs while %s sends nothing', async (during) => {
+        let release!: () => void;
+        const waiting = new Promise<void>((resolve) => (release = resolve));
+        const slowIds = { count: 1, ids: waiting.then(() => ['f3']) };
+        const slowCheck = vi.fn(async () => {
+            await waiting;
+            return 'yes' as const;
+        });
+        const { say, sent, context } = running(during === 'its file ids are awaited' ? { attached: slowIds } : { asked: slowCheck });
+        const call = say({ message: 'Use this' });
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        context.state.turn += 1;
+        release();
+        expect(await call).toMatchObject({ done: false, stale: true });
+        expect(sent()).toEqual([]);
+    });
 });
 
 describe('the Brick knows which files its job has', () => {

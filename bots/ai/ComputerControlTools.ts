@@ -570,11 +570,11 @@ function pickedJob(args: Record<string, unknown>, words: string, jobs: ComputerC
     return job;
 }
 
-/** One message for one job, with the file the model named for it: the same again in a turn sends nothing. */
-const noteKey = (jobId: string, message: string, args: Record<string, unknown>): string => `note|${jobId}|${message}|${fileRefs(args.files)[0] ?? ''}`;
+/** One message for one job, with the file that goes with it (never just the one the model named): the same again in a turn sends nothing, and the same words with a further file are a further message. */
+const noteKey = (jobId: string, message: string, file: string | undefined): string => `note|${jobId}|${JSON.stringify(message)}|${file ?? ''}`;
 
 /** The key this turn already holds for the control being asked (the job it first went to, and the control it sent), when it was sent. */
-function recordedControl(name: string, args: Record<string, unknown>, state: ControlState): string | null {
+function recordedControl(name: string, args: Record<string, unknown>, state: ControlState, attached: boolean): string | null {
     if (name === STOP_COMPUTER_TOOL) return [...state.calls.keys()].find((one) => one.startsWith('stop|')) ?? null;
     const job = state.resolved.get(resolvedKeyOf(name, clean(args.job, JOB_WORDS_MAX), args));
     if (!job) return null;
@@ -584,8 +584,9 @@ function recordedControl(name: string, args: Record<string, unknown>, state: Con
     else if (name === JOB_FIRST_TOOL) key = `first|${job.id}|${args.pause_running === true}`;
     else if (name === CANCEL_JOB_TOOL) key = `cancel|${job.id}`;
     else if (name === TELL_JOB_TOOL) {
-        const message = cleanMessage(args.message);
-        key = message ? noteKey(job.id, message, args) : null;
+        // With files on their message, which one goes is known only once Orbit has given them ids: decided there (`TELL_JOB_TOOL` below)
+        const message = attached ? null : cleanMessage(args.message);
+        key = message ? noteKey(job.id, message, fileRefs(args.files)[0]) : null;
     }
     return key && state.calls.has(key) ? key : null;
 }
@@ -599,7 +600,7 @@ async function control(name: string, args: Record<string, unknown>, context: Com
         door({ ...ask, commandId: commandIdOf(context.state, context.inbound?.eventId, ask.action, ask.jobId ?? '', extra) });
     // A control this turn already sent (a reply written again) says what it did from the record of it, BEFORE the list is read: a list that cannot be read now must not make an accepted
     // cancel read as "nothing changed"
-    const recorded = recordedControl(name, args, context.state);
+    const recorded = recordedControl(name, args, context.state, !!context.attached?.count);
     if (recorded) return once(context, recorded, () => Promise.reject(new Error('unused')));
     const listed = await door({ action: 'list' });
     if (!listed.ok || !listed.view) {
@@ -725,15 +726,21 @@ async function control(name: string, args: Record<string, unknown>, context: Com
             if (!message) return { error: 'Say what to tell the job.' };
             // One file goes with a message: one attached to the message being answered, else one the model names
             const sentNow = await attachedIds(context.attached);
+            // Waiting for an id (and for the check below) takes a while: a call overtaken by a newer message of theirs sends nothing
+            if (context.state.turn !== turn) return STALE_CALL;
             if ((context.attached?.count ?? 0) > sentNow.length) return { done: false, note: FILE_NOT_ARRIVED_NOTE };
             const wanted = filesInOrder(sentNow, fileRefs(args.files), context.attached?.given);
             const file = wanted[0];
+            // The same message again with no further file to give (a reply written again after its file went) is the one already sent
+            const sent = file ? noteKey(job.id, message, file) : [...context.state.calls.keys()].find((one) => one.startsWith(noteKey(job.id, message, undefined)));
+            if (sent && context.state.calls.has(sent)) return once(context, sent, () => Promise.reject(new Error('unused')));
             // Every message to a job is held against their words, with a file or without: the job may already hold their files
             if (context.asked) {
                 const answered = await context.asked({ job: job.title, details: message, files: file ? [file] : [], toRunningJob: { waitingFor: job.waitingFor ?? null } }).catch(() => 'unchecked' as const);
+                if (context.state.turn !== turn) return STALE_CALL;
                 if (answered !== 'yes') return { done: false, note: answered === 'no' ? NOT_ASKED_NOTE : NOT_CHECKED_NOTE };
             }
-            return once(context, noteKey(job.id, message, args), async () => {
+            return once(context, noteKey(job.id, message, file), async () => {
                 // A message has no control characters (`cleanMessage`), so no words of theirs can read as the one that goes with a file
                 const answer = await acting({ action: 'note', jobId: job.id, text: message, ...(file ? { files: [{ ref: file }] } : {}) }, file ? `\u0000${file}\u0000${message}` : message);
                 if (!answer.ok) return refused(reasonOf(answer), job, view);
