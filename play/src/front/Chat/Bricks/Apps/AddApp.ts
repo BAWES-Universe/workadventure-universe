@@ -244,3 +244,59 @@ export function listedGuess(link: string): string {
             : second;
     return /^[a-z0-9][a-z0-9-]{1,40}$/.test(label) ? label : "";
 }
+
+/** What was typed with https:// put in front when no scheme was typed: "linear.app" is https://linear.app. */
+export function withScheme(typed: string): string {
+    const trimmed = typed.trim();
+    return trimmed === "" || /^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+}
+
+/** A website or a link worth looking up: a web address whose name ends in two letters or more, with or without its scheme. */
+export function looksLikeAddress(typed: string): boolean {
+    const address = withScheme(typed);
+    if (!looksLikeLink(address) || /\s/.test(typed.trim())) return false;
+    return /\.[a-z]{2,}$|^[\d.]+$/i.test(new URL(address).hostname);
+}
+
+/** What Orbit found for "App website or MCP link" (`POST /api/me/apps/find-link`). */
+export type FoundApp =
+    | {
+          status: "found";
+          serverUrl: string;
+          auth: "signIn" | "key" | "none";
+          name: string;
+          logo: string | null;
+          /** The link typed was used as it is */
+          asGiven: boolean;
+      }
+    | { status: "unknown"; serverUrl: string }
+    | { status: "not_found" }
+    | { status: "refused"; reason: "private_address" | "not_an_address" };
+
+/** Orbit's answer read with care; undefined when it is not one of the answers promised. */
+export function parseFoundApp(answer: unknown): FoundApp | undefined {
+    if (typeof answer !== "object" || answer === null) return undefined;
+    const body = answer as Record<string, unknown>;
+    const serverUrl = text(body.serverUrl);
+    if (body.status === "not_found") return { status: "not_found" };
+    if (body.status === "refused") {
+        return { status: "refused", reason: body.reason === "private_address" ? "private_address" : "not_an_address" };
+    }
+    if (!looksLikeLink(serverUrl)) return undefined;
+    if (body.status === "unknown") return { status: "unknown", serverUrl };
+    const auth = body.auth;
+    if (body.status !== "found" || (auth !== "signIn" && auth !== "key" && auth !== "none")) return undefined;
+    return {
+        status: "found",
+        serverUrl,
+        auth,
+        name: text(body.name),
+        logo: text(body.logo) || null,
+        asGiven: body.foundBy === "given",
+    };
+}
+
+/** An address as a person reads it: no scheme, no closing slash */
+export function shownAddress(address: string): string {
+    return address.replace(/^https:\/\//i, "").replace(/\/$/, "");
+}

@@ -3,22 +3,29 @@
     import LL from "../../../../i18n/i18n-svelte";
     import PageButton from "../../../external-modules/bots/components/page/PageButton.svelte";
     import { botApiService } from "../../../external-modules/bots/services/BotApiService";
+    import { openBrickChat } from "../BrickChat";
+    import BrickPicture from "../BrickPicture.svelte";
+    import { loadMyBricks, myBricksStore } from "../MyBricksStore";
     import {
         DISCOVERY_DEADLINE_MS,
         NO_DISCOVERY,
         destinationOf,
-        looksLikeLink,
+        looksLikeAddress,
         isNotSecure,
         listedGuess,
         newAppBody,
         newRequestKey,
         oauthFieldsDone,
         parseDiscovery,
+        parseFoundApp,
         parseNewAppId,
         parseThings,
         reservedHeader,
+        shownAddress,
         signsInByItself,
+        withScheme,
         type Discovery,
+        type FoundApp,
         type HeaderRow,
         type NewApp,
         type OAuthFields,
@@ -26,25 +33,32 @@
         type SignIn,
     } from "./AddApp";
     import { findAndRemove, removeApp, settledCleanups } from "./AppCleanup";
+    import AppLogo from "./AppLogo.svelte";
     import { refusalWords } from "./AppWords";
     import AppSheet from "./AppSheet.svelte";
     import { loadMyApps } from "./AppsStore";
     import { signInInPopup } from "./Reconnect";
     import {
+        IconAlertTriangle,
         IconChevronDown,
         IconChevronRight,
         IconCircleCheck,
         IconKey,
+        IconLink,
         IconLoader2,
         IconLock,
+        IconPencil,
         IconWorld,
+        IconWorldSearch,
+        IconX,
     } from "@wa-icons";
 
     /**
-     * "Add your own app" (game #2001, mock Part 13): paste the app's link and Universe checks how it signs in. When the check
-     * finds the app's own sign-in page, one button opens it. When it finds nothing the sheet asks "How does it sign in?" and
-     * the person picks the sign-in page, a key or token, or no sign-in. Once it is connected it says what the app can do, and
-     * "Done" opens the app's page to choose which Bricks use it.
+     * "Add a custom App (MCP)" (game #2001, pictures of 25 Dec): the person types a website or an MCP link. Orbit looks for the
+     * link, and the sheet shows the address it found before anything is connected or a key is sent. When the App has its own
+     * sign-in page, one button opens it; when it takes a key, the key is asked for; when nothing says how it signs in, the sheet
+     * asks. When a website has no link, the person can ask their Brick to find it. Once it is connected it says what the App can
+     * do, and "Done" opens the App's page to choose which Bricks use it.
      *
      * A key typed here goes straight to Orbit, which keeps it locked; it is never sent through a chat, and no Brick sees it.
      * The sheet is the place a later "Add a key" for a service with no link of its own plugs into.
@@ -55,12 +69,21 @@
     /** The address typed is the website of an App that is already in the list: "open Buffer" goes to its page */
     export let onOpenListed: ((app: { key: string; name: string }) => void) | undefined = undefined;
 
-    type Phase = "empty" | "checking" | "found" | "pick" | "connected";
+    /** found: signs in on its own page in one tap. key: takes a key. open: needs neither. pick: the person says how. */
+    type Phase = "empty" | "checking" | "found" | "key" | "open" | "pick" | "notFound" | "connected";
     type Trouble = "" | "failed" | "unsure" | "stopped" | "blocked" | "reserved" | "refused";
 
     $: text = $LL.chat.brick.apps.addOwn;
     let phase: Phase = "empty";
+    /** What the person typed: a website or an MCP link */
     let link = "";
+    /** The MCP link the App is added with, the one shown to the person to confirm */
+    let serverUrl = "";
+    /** What Orbit found for what was typed; undefined when the link was checked without it */
+    let lookup: Extract<FoundApp, { status: "found" }> | undefined;
+    let naming = false;
+    /** Looking for the link; then asking how the App signs in */
+    let looking = false;
     let name = "";
     let nameTouched = false;
     let discovery: Discovery = NO_DISCOVERY;
@@ -104,16 +127,20 @@
     let signedIn = false;
     let things: string[] | undefined;
     let linkInput: HTMLInputElement | undefined;
+    let nameInput: HTMLInputElement | undefined;
 
     let checkId = 0;
     let checkAbort: AbortController | undefined;
     let checkTimer: ReturnType<typeof setTimeout> | undefined;
 
-    $: linkOk = looksLikeLink(link);
+    $: addressOk = looksLikeAddress(link);
     /** The not-secure address the person said to use anyway: only that exact one */
     let usedAnyway = "";
-    $: notSecure = linkOk && isNotSecure(link);
-    $: askFirst = notSecure && usedAnyway !== link.trim();
+    /** The address that is not secure, when there is one: what was typed, or the link found for it */
+    $: unsafeAddress =
+        addressOk && isNotSecure(link) ? link.trim() : serverUrl && isNotSecure(serverUrl) ? serverUrl : "";
+    $: notSecure = unsafeAddress !== "";
+    $: askFirst = notSecure && usedAnyway !== unsafeAddress;
     // An https link can still name a sign-in that is not: asked about too, for those exact addresses, unless the link itself already was
     let usedSignInAnyway = "";
     $: signInNotSecure =
@@ -124,9 +151,17 @@
     $: who = discovery.signsInWith ?? discovery.name ?? name;
     $: oauthDone = oauthFieldsDone(oauth, discovery.registration);
     $: canAdd = signIn === "key" ? key.trim() !== "" : signIn === "none";
+    /** A result that names one App and its address */
+    $: resulted = phase === "found" || phase === "key" || phase === "open" || phase === "pick";
+    $: appName = name.trim() || text.nameDefault();
+    /** The website was typed and its link found: said so, with a way to give the link instead */
+    $: fromWebsite = lookup !== undefined && !lookup.asGiven;
+    /** The person's Brick, the one that can be asked to look for a link */
+    $: helper = $myBricksStore?.find((brick) => brick.isDefault) ?? $myBricksStore?.[0];
 
     onMount(() => {
-        // The sheet moves focus to itself first; the link field is where the person types
+        void loadMyBricks();
+        // The sheet moves focus to itself first; the address field is where the person types
         void tick().then(() => linkInput?.focus());
     });
 
@@ -185,30 +220,73 @@
         headersOpen = false;
     }
 
-    function onLinkInput(event: Event) {
+    /** Everything found for the last address is left behind */
+    function forgetResult() {
         forgetCheck();
         dropUnfinished();
         void settleUncertain();
         discovery = NO_DISCOVERY;
+        lookup = undefined;
+        serverUrl = "";
+        naming = false;
         phase = "empty";
         trouble = "";
         orbitWords = "";
         listed = undefined;
         // A name the sheet took from the last address is that address's: only a name the person typed stays
         if (!nameTouched) name = "";
-        // `linkOk` is only brought up to date after this handler, so the link itself is looked at
-        if (!looksLikeLink(link)) return;
-        // Another app (a link to another place): what was typed for the first one is not sent to it. The same place again keeps it.
-        const goesTo = destinationOf(link);
-        if (destination !== "" && goesTo !== destination) forgetSecrets();
-        destination = goesTo;
-        // A pasted link is checked at once; a typed one when the person stops for a moment
+    }
+
+    function onLinkInput(event: Event) {
+        forgetResult();
+        // `addressOk` is only brought up to date after this handler, so the address itself is looked at
+        if (!looksLikeAddress(link)) return;
+        // A pasted address is checked at once; a typed one when the person stops for a moment
         const pasted = (event as InputEvent).inputType === "insertFromPaste";
         checkTimer = setTimeout(() => void check(), pasted ? 0 : 600);
     }
 
+    /** The Paste button: what was copied goes into the field and is checked at once. A browser that says no leaves the field. */
+    async function pasteCopied() {
+        let copied = "";
+        try {
+            copied = (await navigator.clipboard.readText()).trim();
+        } catch (error) {
+            console.warn("Could not read the clipboard", error);
+        }
+        if (closed) return;
+        if (!copied) {
+            linkInput?.focus();
+            return;
+        }
+        forgetResult();
+        link = copied;
+        if (looksLikeAddress(link)) void check();
+    }
+
+    function clearLink() {
+        if (busy) return;
+        forgetResult();
+        link = "";
+        linkInput?.focus();
+    }
+
+    function onLinkKey(event: KeyboardEvent) {
+        if (event.key !== "Enter") return;
+        event.preventDefault();
+        if (phase === "empty" && looksLikeAddress(link)) void check();
+    }
+
+    /** A key or header typed for one App is not sent to another. The same place again keeps it. */
+    function goesTo(address: string) {
+        serverUrl = address;
+        const next = destinationOf(address);
+        if (destination !== "" && next !== destination) forgetSecrets();
+        destination = next;
+    }
+
     async function check() {
-        if (!looksLikeLink(link)) return;
+        if (!looksLikeAddress(link)) return;
         // Nothing is sent to an address that is not secure until the person has said so
         if (isNotSecure(link) && usedAnyway !== link.trim()) return;
         forgetCheck();
@@ -217,12 +295,12 @@
         checkAbort = controller;
         const signal = controller.signal;
         phase = "checking";
+        looking = true;
         // A new check starts clean: what the last one refused is not shown beside what this one finds
         trouble = "";
         orbitWords = "";
         listed = undefined;
-        let answer: unknown;
-        // An app that never answers is "the app didn't say" too: the sheet does not wait for it for ever
+        // An App that never answers is "the App didn't say" too: the sheet does not wait for it for ever
         let deadline: ReturnType<typeof setTimeout> | undefined;
         const tooLate = new Promise<never>((_resolve, reject) => {
             deadline = setTimeout(() => {
@@ -230,35 +308,85 @@
                 reject(new Error("The app did not answer in time"));
             }, DISCOVERY_DEADLINE_MS);
         });
+        tooLate.catch(() => undefined);
+        try {
+            let answer: FoundApp | undefined;
+            try {
+                answer = parseFoundApp(
+                    await Promise.race([botApiService.findAppLink(withScheme(link), signal), tooLate])
+                );
+            } catch (error) {
+                if (mine !== checkId) return;
+                console.warn("Could not look the address up", error);
+            }
+            if (mine !== checkId) return;
+            looking = false;
+            if (answer?.status === "not_found") {
+                phase = "notFound";
+                void findListed();
+                return;
+            }
+            if (answer?.status === "refused") {
+                orbitWords = answer.reason === "private_address" ? text.privateAddress() : text.notAnAddress();
+                trouble = "refused";
+                phase = "empty";
+                return;
+            }
+            lookup = answer?.status === "found" ? answer : undefined;
+            // Without an answer (an Orbit that could not look), a link is still checked as it was typed; a bare website can't be
+            if (!answer && withScheme(link) !== link.trim()) {
+                trouble = "refused";
+                orbitWords = text.lookupFailed();
+                phase = "empty";
+                return;
+            }
+            goesTo(answer?.serverUrl ?? withScheme(link));
+            if (!nameTouched) name = lookup?.name ?? "";
+            if (lookup && lookup.auth !== "signIn") {
+                signIn = lookup.auth === "key" ? "key" : "none";
+                oauth = { authorizeUrl: "", tokenUrl: "", clientId: "", clientSecret: "", scopes: "" };
+                phase = lookup.auth === "key" ? "key" : "open";
+                return;
+            }
+            await discover(mine, signal, tooLate);
+        } finally {
+            clearTimeout(deadline);
+        }
+    }
+
+    /** Asks how the App signs in, for a link that takes a sign-in or did not say */
+    async function discover(mine: number, signal: AbortSignal, tooLate: Promise<never>) {
+        if (isNotSecure(serverUrl) && usedAnyway !== serverUrl && usedAnyway !== link.trim()) {
+            phase = "empty";
+            return;
+        }
+        let answer: unknown;
         try {
             answer = await Promise.race([
                 botApiService.discoverMcpOAuthEndpoints(
-                    link.trim(),
+                    serverUrl,
                     `${window.location.origin}/api/oauth/mcp-callback`,
                     signal
                 ),
                 tooLate,
             ]);
         } catch (error) {
-            // An app that can't be reached, or an answer that is not understood, is "the app didn't say"
+            // An App that can't be reached, or an answer that is not understood, is "the App didn't say"
             if (!signal.aborted || mine === checkId) console.warn("Could not check how the app signs in", error);
             answer = undefined;
             // Orbit says an address cannot be used (not a public address, not an address at all): in its words, on the first screen
             const words = (error as { status?: number } | null)?.status === 400 ? plainWords(error) : "";
             if (words && mine === checkId) {
-                clearTimeout(deadline);
                 orbitWords = words;
                 trouble = "refused";
                 phase = "empty";
                 void findListed();
                 return;
             }
-        } finally {
-            clearTimeout(deadline);
         }
         if (mine !== checkId) return;
         discovery = parseDiscovery(answer);
-        if (!nameTouched) name = discovery.name ?? "";
+        if (!nameTouched && !name) name = discovery.name ?? "";
         oauth = {
             authorizeUrl: discovery.authorizeUrl,
             tokenUrl: discovery.tokenUrl,
@@ -274,7 +402,7 @@
     }
 
     function useAnyway() {
-        usedAnyway = link.trim();
+        usedAnyway = unsafeAddress;
         void check();
     }
 
@@ -286,7 +414,7 @@
 
     /** The App of the list whose website this address is, so a refused address can point to it */
     async function findListed() {
-        const guess = listedGuess(link);
+        const guess = listedGuess(withScheme(link));
         listed = undefined;
         if (!guess) return;
         const mine = checkId;
@@ -306,17 +434,32 @@
         }
     }
 
-    /** Back from "How does this MCP server sign in?" to the address and name */
+    /** Back from "How does this MCP server sign in?" to the address */
     function goBack() {
         // An App being made is not abandoned from here: Back waits until Orbit has answered
         if (busy) return;
-        forgetCheck();
-        dropUnfinished();
-        void settleUncertain();
-        discovery = NO_DISCOVERY;
-        phase = "empty";
-        trouble = "";
-        orbitWords = "";
+        forgetResult();
+    }
+
+    /** "Paste the MCP link": the field is cleared and waits for the link */
+    function pasteTheLink() {
+        clearLink();
+    }
+
+    /** Asks the person's own Brick, in its chat, to look for the link */
+    function askToFind() {
+        if (!helper) return;
+        const words = text.askToFindWords({ address: link.trim() });
+        const brickId = helper.id;
+        close();
+        openBrickChat(brickId)
+            .then((room) => room?.sendMessage(words))
+            .catch((error: unknown) => console.error(error));
+    }
+
+    function startNaming() {
+        naming = true;
+        void tick().then(() => nameInput?.focus());
     }
 
     function onNameInput() {
@@ -326,7 +469,7 @@
     function appBody() {
         return newAppBody({
             name: name.trim() || text.nameDefault(),
-            link,
+            link: serverUrl,
             signIn: phase === "found" ? "oauth" : signIn,
             sentAs,
             key,
@@ -412,7 +555,7 @@
 
     /** Opens the app's own sign-in page. Called straight from the tap, so the browser lets the window open. */
     async function startSignIn() {
-        if (busy || askSignInFirst || !headersFine()) return;
+        if (busy || askFirst || askSignInFirst || !headersFine()) return;
         busy = true;
         trouble = "";
         const creating = theApp();
@@ -441,7 +584,7 @@
 
     /** A key or no sign-in: nothing opens, the app is connected as soon as it exists */
     async function addApp() {
-        if (busy || !canAdd || !headersFine()) return;
+        if (busy || !canAdd || askFirst || !headersFine()) return;
         busy = true;
         trouble = "";
         try {
@@ -497,99 +640,97 @@
 
 <AppSheet
     title={phase === "pick" ? text.howTitle() : text.title()}
-    sub={phase === "pick" ? text.howSub() : phase === "connected" ? "" : text.sub()}
+    sub={phase === "pick" ? text.howSub() : ""}
     onClose={close}
     closeLabel={text.close()}
-    stickyButtons
+    onBack={phase === "connected" ? undefined : phase === "pick" ? goBack : close}
+    backLabel={text.back()}
+    backTestId={phase === "pick" ? "addAppBack" : "appSheetBack"}
+    backDisabled={phase === "pick" && busy}
+    stickyButtons={phase !== "empty" && phase !== "checking"}
     testId="addAppSheet"
 >
-    {#if phase !== "pick"}
-        <label class="fl">
-            <span class="lb">{text.name()}</span>
-            <input
-                bind:value={name}
-                on:input={onNameInput}
-                class="in"
-                type="text"
-                autocomplete="off"
-                disabled={phase === "connected" || busy}
-                placeholder={text.namePlaceholder()}
-                data-testid="addAppName"
-            />
-            {#if discovery.name && !nameTouched}<span class="hint" data-testid="addAppNameHint">{text.nameHint()}</span
-                >{/if}
-        </label>
-        <label class="fl">
-            <span class="lb">{text.link()}</span>
-            <input
-                bind:this={linkInput}
-                bind:value={link}
-                on:input={onLinkInput}
-                class="in"
-                class:on={phase === "empty"}
-                class:wrong={trouble === "refused"}
-                type="url"
-                inputmode="url"
-                autocomplete="off"
-                autocapitalize="none"
-                spellcheck="false"
-                disabled={phase === "connected" || busy}
-                placeholder={text.linkPlaceholder()}
-                data-testid="addAppLink"
-            />
+    {#if phase !== "pick" && phase !== "connected"}
+        <div class="fl">
+            <label class="lb" for="addAppAddress">{text.link()}</label>
+            <span class="box" class:on={phase === "empty" && trouble !== "refused"} class:wrong={trouble === "refused"}>
+                <span class="boxi"><IconLink font-size="18" /></span>
+                <input
+                    id="addAppAddress"
+                    bind:this={linkInput}
+                    bind:value={link}
+                    on:input={onLinkInput}
+                    on:keydown={onLinkKey}
+                    class="bin"
+                    type="text"
+                    inputmode="url"
+                    enterkeyhint="go"
+                    autocomplete="off"
+                    autocapitalize="none"
+                    spellcheck="false"
+                    dir="ltr"
+                    disabled={busy}
+                    placeholder={text.linkPlaceholder()}
+                    data-testid="addAppLink"
+                />
+                {#if link === ""}
+                    <button type="button" class="paste" data-testid="addAppPaste" on:click={() => void pasteCopied()}
+                        >{text.paste()}</button
+                    >
+                {:else if resulted && lookup?.asGiven}
+                    <span class="boxi ok" data-testid="addAppAsGiven"><IconCircleCheck font-size="20" /></span>
+                {:else}
+                    <button
+                        type="button"
+                        class="clear"
+                        aria-label={text.clear()}
+                        disabled={busy}
+                        data-testid="addAppClear"
+                        on:click={clearLink}><IconX font-size="16" /></button
+                    >
+                {/if}
+            </span>
             {#if trouble === "refused" && orbitWords}
-                <span class="bad" data-testid="addAppRefused">⚠ {orbitWords}</span>
-                {#if listed && onOpenListed}
-                    <span class="bad" data-testid="addAppListed"
-                        >{text.alreadyListed({ app: listed.name })}<button
-                            type="button"
-                            class="lnk"
-                            data-testid="addAppOpenListed"
-                            on:click={() => listed && onOpenListed?.(listed)}
-                            >{text.openListed({ app: listed.name })}</button
-                        ></span
-                    >
-                {/if}
-            {:else if phase === "empty"}
-                <span class="hint" data-testid="addAppLinkHelp">{text.linkHelp()}</span>
+                <span class="bad" data-testid="addAppRefused"
+                    >⚠ {orbitWords}
+                    <button type="button" class="lnk" data-testid="addAppRetry" on:click={() => void check()}
+                        >{text.tryAgain()}</button
+                    ></span
+                >
             {/if}
-        </label>
-        {#if notSecure && phase !== "connected"}
-            <div class="warn unsafe" data-testid="addAppNotSecure">
-                <span>⚠ {text.notSecure()}</span>
-                {#if askFirst}
-                    <button type="button" class="lnk" data-testid="addAppUseAnyway" on:click={useAnyway}
-                        >{text.useAnyway()}</button
-                    >
-                {/if}
-            </div>
-        {/if}
-        {#if phase === "empty"}
-            <a
-                class="what"
-                href="https://modelcontextprotocol.io/docs/getting-started/intro"
-                target="_blank"
-                rel="noopener noreferrer"
-                data-testid="addAppWhatIsMcp">{text.whatIsMcp()} ↗</a
-            >
-        {/if}
-        {#if phase === "empty" || phase === "checking"}
-            <p class="warn" data-testid="addAppWarning">⚠ {text.warning()}</p>
-        {/if}
+            {#if resulted && fromWebsite}
+                <span class="good" data-testid="addAppFoundLink"
+                    ><IconCircleCheck font-size="16" />{text.foundLink({ app: appName })}</span
+                >
+            {/if}
+        </div>
     {/if}
 
-    {#if phase === "checking"}
+    {#if notSecure && phase !== "connected"}
+        <div class="warn unsafe" data-testid="addAppNotSecure">
+            <span>⚠ {text.notSecure()}</span>
+            {#if askFirst}
+                <button type="button" class="lnk" data-testid="addAppUseAnyway" on:click={useAnyway}
+                    >{text.useAnyway()}</button
+                >
+            {/if}
+        </div>
+    {/if}
+
+    {#if phase === "empty"}
+        <div class="card info" data-testid="addAppEither">
+            <span class="ci"><IconWorldSearch font-size="22" /></span>
+            <span class="tx"><span class="t">{text.either()}</span><span class="m">{text.eitherSub()}</span></span>
+        </div>
+    {:else if phase === "checking"}
         <div class="row" data-testid="addAppChecking">
             <span class="ico spin"><IconLoader2 font-size="20" /></span>
-            <span class="tx"><span class="t">{text.checking()}</span></span>
+            <span class="tx"><span class="t">{looking ? text.looking() : text.checking()}</span></span>
         </div>
-    {:else if phase === "found"}
-        <div class="row" data-testid="addAppFound">
-            <span class="ico ok"><IconLock font-size="20" /></span>
-            <span class="tx">
-                <span class="t">{text.signsIn({ who })}</span>
-                <span class="m">{text.signsInFound({ who })}</span>
-            </span>
+    {:else if phase === "notFound"}
+        <div class="card info" data-testid="addAppNotFound">
+            <span class="ci amber"><IconWorldSearch font-size="22" /></span>
+            <span class="tx"><span class="t">{text.noLink()}</span><span class="m">{text.noLinkSub()}</span></span>
         </div>
     {:else if phase === "connected"}
         <div class="row" data-testid="addAppConnected">
@@ -604,11 +745,86 @@
                 {/if}
             </span>
         </div>
-    {:else if phase === "pick"}
-        <div class="ask">
-            <span class="t">{text.howTitle()}</span>
-            <span class="m">{text.howSub()}</span>
+    {/if}
+
+    <!-- A website or address that belongs to an App of the list points to it -->
+    {#if (trouble === "refused" || trouble === "failed" || phase === "notFound") && listed && onOpenListed}
+        <span class="bad" data-testid="addAppListed"
+            >{text.alreadyListed({ app: listed.name })}<button
+                type="button"
+                class="lnk"
+                data-testid="addAppOpenListed"
+                on:click={() => listed && onOpenListed?.(listed)}>{text.openListed({ app: listed.name })}</button
+            ></span
+        >
+    {/if}
+
+    {#if resulted || phase === "connected"}
+        <div class="card app" data-testid="addAppFound">
+            <div class="head">
+                <AppLogo name={appName} logo={lookup?.logo ?? null} size={44} />
+                <span class="tx">
+                    {#if naming}
+                        <input
+                            bind:this={nameInput}
+                            bind:value={name}
+                            on:input={onNameInput}
+                            on:keydown={(event) => event.key === "Enter" && (naming = false)}
+                            on:blur={() => (naming = false)}
+                            class="in"
+                            type="text"
+                            autocomplete="off"
+                            aria-label={text.name()}
+                            disabled={busy}
+                            placeholder={text.namePlaceholder()}
+                            data-testid="addAppName"
+                        />
+                    {:else}
+                        <span class="nm"
+                            ><span class="t" data-testid="addAppAppName">{appName}</span
+                            >{#if phase !== "connected"}<button
+                                    type="button"
+                                    class="pen"
+                                    aria-label={text.changeName()}
+                                    disabled={busy}
+                                    data-testid="addAppRename"
+                                    on:click={startNaming}><IconPencil font-size="16" /></button
+                                >{/if}</span
+                        >
+                    {/if}
+                    <span class="m addr" dir="ltr" data-testid="addAppAddressFound">{shownAddress(serverUrl)}</span>
+                </span>
+            </div>
+            {#if phase === "found" || phase === "key" || phase === "open"}
+                <p class="how" data-testid="addAppHow">
+                    {phase === "found"
+                        ? text.signInLine({ who, app: appName })
+                        : phase === "key"
+                        ? text.keyLine({ app: appName })
+                        : text.openLine()}
+                </p>
+            {/if}
         </div>
+    {/if}
+
+    {#if phase === "key"}
+        <label class="fl">
+            <span class="lb">{text.itsKey()}</span>
+            <span class="box on">
+                <span class="boxi"><IconKey font-size="18" /></span>
+                <input
+                    class="bin"
+                    type="password"
+                    autocomplete="off"
+                    bind:value={key}
+                    disabled={busy}
+                    placeholder={text.pasteKey()}
+                    data-testid="addAppKey"
+                />
+            </span>
+            <span class="hint">{text.keyHint()}</span>
+        </label>
+    {:else if phase === "pick"}
         <div class="opts" role="radiogroup" aria-label={text.howTitle()}>
             <button
                 type="button"
@@ -670,7 +886,7 @@
         {/if}
     {/if}
 
-    {#if phase === "found" || phase === "pick"}
+    {#if resulted}
         <button
             type="button"
             class="more"
@@ -679,7 +895,7 @@
             on:click={() => (headersOpen = !headersOpen)}
         >
             <span>{text.advanced()}</span>
-            <span class="m">{text.advancedHint()}</span>
+            {#if phase === "pick"}<span class="m">{text.advancedHint()}</span>{/if}
             {#if headersOpen}<IconChevronDown font-size="18" />{:else}<IconChevronRight font-size="18" />{/if}
         </button>
         {#if headersOpen}
@@ -727,7 +943,7 @@
                         /></label
                     >
                 </div>
-            {:else if phase === "pick" && signIn === "key"}
+            {:else if phase === "key" || (phase === "pick" && signIn === "key")}
                 <div class="fl">
                     <span class="lb" id="addAppSentAs">{text.sentAs()}</span>
                     <div class="chips" role="radiogroup" aria-labelledby="addAppSentAs">
@@ -802,6 +1018,12 @@
         </div>
     {/if}
 
+    {#if phase !== "notFound" && phase !== "connected"}
+        <p class="trust" data-testid="addAppWarning">
+            <span class="ti"><IconAlertTriangle font-size="16" /></span>{text.warning()}
+        </p>
+    {/if}
+
     {#if trouble === "failed"}
         <p class="bad" data-testid="addAppFailed">{orbitWords || text.failed()}</p>
     {:else if trouble === "unsure"}
@@ -815,42 +1037,62 @@
     {/if}
 
     <svelte:fragment slot="buttons">
-        {#if phase === "pick"}
-            <PageButton tall disabled={busy} testId="addAppBack" on:click={goBack}>{text.back()}</PageButton>
-        {:else}
-            <PageButton tall testId="addAppCancel" on:click={close}>{text.cancel()}</PageButton>
-        {/if}
-        {#if phase === "found"}
-            <PageButton
-                tall
-                go
-                disabled={busy || askSignInFirst}
-                testId="addAppSignIn"
-                on:click={() => void startSignIn()}
-                >{busy ? text.waiting() : text.signsInWithButton({ who })}</PageButton
-            >
-        {:else if phase === "connected"}
-            <PageButton tall go testId="addAppDone" on:click={done}>{text.done()}</PageButton>
-        {:else if phase === "pick" && signIn === "oauth"}
-            <PageButton
-                tall
-                go
-                disabled={busy || !oauthDone || askSignInFirst}
-                testId="addAppSaveSignIn"
-                on:click={() => void startSignIn()}>{busy ? text.waiting() : text.next()}</PageButton
-            >
-        {:else if phase === "pick"}
-            <PageButton tall go disabled={busy || !canAdd} testId="addAppAdd" on:click={() => void addApp()}
-                >{text.next()}</PageButton
-            >
-        {:else}
-            <PageButton
-                tall
-                go
-                disabled={!linkOk || askFirst || phase === "checking"}
-                testId="addAppNext"
-                on:click={() => void check()}>{trouble === "refused" ? text.tryAgain() : text.add()}</PageButton
-            >
+        {#if phase !== "empty" && phase !== "checking"}
+            <div class="foot">
+                {#if phase === "found"}
+                    <PageButton
+                        tall
+                        go
+                        disabled={busy || askFirst || askSignInFirst}
+                        testId="addAppSignIn"
+                        on:click={() => void startSignIn()}
+                        >{busy ? text.waiting() : text.signsInWithButton({ who })}</PageButton
+                    >
+                {:else if phase === "key" || phase === "open"}
+                    <PageButton
+                        tall
+                        go
+                        disabled={busy || !canAdd || askFirst}
+                        testId="addAppAdd"
+                        on:click={() => void addApp()}>{text.addNamed({ app: appName })}</PageButton
+                    >
+                {:else if phase === "connected"}
+                    <PageButton tall go testId="addAppDone" on:click={done}>{text.done()}</PageButton>
+                {:else if phase === "pick" && signIn === "oauth"}
+                    <PageButton
+                        tall
+                        go
+                        disabled={busy || !oauthDone || askFirst || askSignInFirst}
+                        testId="addAppSaveSignIn"
+                        on:click={() => void startSignIn()}>{busy ? text.waiting() : text.next()}</PageButton
+                    >
+                {:else if phase === "pick"}
+                    <PageButton
+                        tall
+                        go
+                        disabled={busy || !canAdd || askFirst}
+                        testId="addAppAdd"
+                        on:click={() => void addApp()}>{text.next()}</PageButton
+                    >
+                {:else}
+                    {#if helper}
+                        <PageButton tall go testId="addAppAskBrick" on:click={askToFind}>
+                            <BrickPicture look={helper.characterTextureId} size={24} />
+                            {text.askBrick({ brick: helper.name })}
+                        </PageButton>
+                    {/if}
+                    <PageButton tall testId="addAppPasteLink" on:click={pasteTheLink}>{text.pasteLink()}</PageButton>
+                {/if}
+                {#if fromWebsite && resulted}
+                    <button
+                        type="button"
+                        class="lnk not-this"
+                        disabled={busy}
+                        data-testid="addAppNotThis"
+                        on:click={pasteTheLink}>{text.notThisOne()}</button
+                    >
+                {/if}
+            </div>
         {/if}
     </svelte:fragment>
 </AppSheet>
@@ -860,6 +1102,196 @@
         display: flex;
         flex-direction: column;
         gap: 6px;
+    }
+    .box {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        height: 48px;
+        padding-inline: 12px 6px;
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        border-radius: 14px;
+        background: rgba(255, 255, 255, 0.04);
+        direction: ltr;
+    }
+    .box.on,
+    .box:focus-within {
+        border-color: rgba(167, 139, 250, 0.7);
+    }
+    .box.wrong {
+        border-color: #ff8a7a;
+    }
+    .boxi {
+        display: grid;
+        place-items: center;
+        flex: none;
+        color: rgba(244, 242, 250, 0.56);
+    }
+    .boxi.ok {
+        color: #4ade80;
+        margin-inline-end: 6px;
+    }
+    .bin {
+        flex: 1;
+        min-width: 0;
+        height: 100%;
+        margin: 0;
+        padding: 0;
+        border: 0;
+        background: transparent;
+        font: inherit;
+        font-size: 14px;
+        color: #fff;
+    }
+    .bin::placeholder {
+        color: rgba(244, 242, 250, 0.4);
+    }
+    .bin:focus,
+    .bin:focus-visible {
+        outline: none;
+        box-shadow: none;
+    }
+    .paste {
+        flex: none;
+        height: 34px;
+        margin: 0;
+        padding: 0 14px;
+        border: 0;
+        border-radius: 999px;
+        background: linear-gradient(135deg, #8629fc, #4156f6);
+        font: inherit;
+        font-size: 13px;
+        font-weight: 600;
+        color: #fff;
+        cursor: pointer;
+    }
+    .clear {
+        display: grid;
+        place-items: center;
+        flex: none;
+        width: 34px;
+        height: 34px;
+        margin: 0;
+        padding: 0;
+        border: 0;
+        border-radius: 999px;
+        background: none;
+        color: rgba(244, 242, 250, 0.64);
+        cursor: pointer;
+    }
+    .good {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 13px;
+        color: #4ade80;
+    }
+    .card {
+        display: flex;
+        gap: 12px;
+        padding: 14px;
+        border: 1px solid rgba(255, 255, 255, 0.1);
+        border-radius: 16px;
+        background: rgba(255, 255, 255, 0.04);
+    }
+    .card.app {
+        flex-direction: column;
+    }
+    .ci {
+        flex: none;
+        color: #c4b5fd;
+    }
+    .ci.amber {
+        color: #f0c97a;
+    }
+    .info .t,
+    .app .t {
+        font-size: 15px;
+        font-weight: 700;
+        color: #fff;
+    }
+    .info .m {
+        margin-top: 2px;
+        font-size: 13px;
+        line-height: 1.45;
+        color: rgba(244, 242, 250, 0.64);
+    }
+    .head {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+    }
+    .head .tx {
+        flex: 1;
+    }
+    .nm {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        min-width: 0;
+    }
+    .nm .t {
+        overflow-wrap: anywhere;
+    }
+    .pen {
+        display: grid;
+        place-items: center;
+        flex: none;
+        width: 28px;
+        height: 28px;
+        margin: 0;
+        padding: 0;
+        border: 0;
+        border-radius: 999px;
+        background: none;
+        color: rgba(244, 242, 250, 0.64);
+        cursor: pointer;
+    }
+    .addr {
+        font-size: 13px;
+        color: rgba(244, 242, 250, 0.64);
+        overflow-wrap: anywhere;
+        text-align: start;
+    }
+    :global([dir="rtl"]) .addr {
+        text-align: end;
+    }
+    .how {
+        margin: 0;
+        padding-top: 12px;
+        border-top: 1px solid rgba(255, 255, 255, 0.1);
+        font-size: 13.5px;
+        line-height: 1.45;
+        color: rgba(244, 242, 250, 0.82);
+    }
+    .trust {
+        display: flex;
+        align-items: flex-start;
+        gap: 8px;
+        margin: 0;
+        font-size: 12.5px;
+        line-height: 1.4;
+        color: #f0c97a;
+    }
+    .ti {
+        flex: none;
+    }
+    .foot {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        width: 100%;
+    }
+    .foot :global(.bp-btn) {
+        width: 100%;
+        white-space: normal;
+    }
+    .lnk.not-this {
+        align-self: center;
+        min-height: 32px;
+        font-size: 13.5px;
+        color: rgba(244, 242, 250, 0.64);
+        text-decoration: none;
     }
     .lb {
         font-size: 13px;
@@ -894,9 +1326,6 @@
     .in:disabled {
         opacity: 0.7;
     }
-    .in.wrong {
-        border-color: #ff8a7a;
-    }
     .warn {
         display: flex;
         gap: 8px;
@@ -921,13 +1350,6 @@
         color: #b9a6ff;
         text-decoration: underline;
         cursor: pointer;
-    }
-    .what {
-        align-self: flex-start;
-        margin-top: -6px;
-        text-decoration: none;
-        font-size: 13px;
-        color: #b9a6ff;
     }
     .hint {
         font-size: 12.5px;
@@ -990,20 +1412,6 @@
     .row .m {
         font-size: 13.5px;
         line-height: 1.4;
-        color: rgba(244, 242, 250, 0.64);
-    }
-    .ask {
-        display: flex;
-        flex-direction: column;
-        gap: 2px;
-        margin-top: 4px;
-    }
-    .ask .t {
-        font-size: 15px;
-        font-weight: 700;
-    }
-    .ask .m {
-        font-size: 13px;
         color: rgba(244, 242, 250, 0.64);
     }
     .opts {
@@ -1109,6 +1517,9 @@
     .more .m {
         font-weight: 500;
         color: rgba(244, 242, 250, 0.56);
+    }
+    :global([dir="rtl"]) .more :global(svg) {
+        transform: scaleX(-1);
     }
     .hdrs {
         display: flex;

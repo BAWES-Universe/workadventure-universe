@@ -1717,6 +1717,21 @@ export class BotApiService {
         });
     }
 
+    /**
+     * The MCP link for what a person typed, a website or the link itself ("App website or MCP link"). Nothing is saved and no key
+     * is sent: the person confirms the address first. An Orbit without it answers 404 and the sheet checks the link itself.
+     */
+    async findAppLink(address: string, signal?: AbortSignal): Promise<unknown> {
+        if (!this.isInitialized()) throw new Error("BotApiService not initialized");
+        const response = await this.fetch("/api/me/apps/find-link", {
+            method: "POST",
+            body: JSON.stringify({ address }),
+            signal,
+        });
+        const body = await response.text();
+        return body ? (JSON.parse(body) as unknown) : undefined;
+    }
+
     /** The apps the person connected, with the Bricks of theirs that use each, and the Bricks they have. */
     async getMyApps(): Promise<unknown> {
         return await this.appsCall("/api/me/apps");

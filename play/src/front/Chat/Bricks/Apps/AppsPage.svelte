@@ -56,7 +56,7 @@
     import { createDirectoryFeed } from "./DirectoryFeed";
     import MissingAppPage from "./MissingAppPage.svelte";
     import TeamAppsPage from "./TeamAppsPage.svelte";
-    import { IconPlanet, IconPlus, IconSearch, IconX } from "@wa-icons";
+    import { IconPlanet, IconChevronRight, IconPlus, IconSearch, IconX } from "@wa-icons";
 
     /**
      * The Apps page (game #2001, and every App on the list): the Apps the person connected, each with the Bricks that use it, a
@@ -535,11 +535,14 @@
                         >
                     {/if}
                 </label>
-                <div class="ap-own">
-                    <PageButton tall testId="appsAddOwnTop" on:click={() => (addingOwn = true)}
-                        ><IconPlus font-size="18" />{words.addCustomRow()}</PageButton
-                    >
-                </div>
+                <button type="button" class="ap-own" data-testid="appsAddOwnTop" on:click={() => (addingOwn = true)}>
+                    <span class="ap-own-ico"><IconPlus font-size="18" /></span>
+                    <span class="ap-own-tx">
+                        <span class="ap-own-t">{words.addCustomRow()}</span>
+                        <span class="ap-own-m">{words.addCustomRowHint()}</span>
+                    </span>
+                    <span class="ap-own-chev"><IconChevronRight font-size="18" /></span>
+                </button>
             </div>
             {#if !searching && chips.length > 2}
                 <AppChips
@@ -988,20 +991,58 @@
     }
     .ap-own {
         display: flex;
+        align-items: center;
+        gap: 12px;
+        min-height: 56px;
         margin: 0 2px;
+        padding: 8px 12px;
+        border: 1px solid rgba(255, 255, 255, 0.1);
+        border-radius: 16px;
+        background: rgba(255, 255, 255, 0.04);
+        font: inherit;
+        color: #fff;
+        text-align: start;
+        cursor: pointer;
     }
-    @container (min-width: 440px) {
-        .ap-top {
-            flex-direction: row;
-            align-items: center;
+    .ap-own:focus-visible {
+        outline: 2px solid #a78bfa;
+        outline-offset: 2px;
+    }
+    @media (hover: hover) {
+        .ap-own:hover {
+            background: rgba(255, 255, 255, 0.08);
         }
-        .ap-top .ap-search {
-            flex: 1;
-            min-width: 0;
-        }
-        .ap-own {
-            flex: none;
-        }
+    }
+    .ap-own-ico {
+        display: grid;
+        place-items: center;
+        flex: none;
+        width: 32px;
+        height: 32px;
+        border-radius: 999px;
+        background: linear-gradient(135deg, #8629fc, #4156f6);
+    }
+    .ap-own-tx {
+        display: flex;
+        flex: 1;
+        flex-direction: column;
+        min-width: 0;
+    }
+    .ap-own-t {
+        font-size: 14.5px;
+        font-weight: 700;
+    }
+    .ap-own-m {
+        font-size: 13px;
+        color: rgba(244, 242, 250, 0.64);
+    }
+    .ap-own-chev {
+        display: grid;
+        flex: none;
+        color: rgba(244, 242, 250, 0.56);
+    }
+    :global([dir="rtl"]) .ap-own-chev {
+        transform: scaleX(-1);
     }
     .ap-search {
         display: flex;
