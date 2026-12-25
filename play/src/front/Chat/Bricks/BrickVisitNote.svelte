@@ -2,7 +2,7 @@
     import LL from "../../../i18n/i18n-svelte";
     import { comeFailures } from "./BrickVisitLine";
     import type { BrickVisitDid } from "./BrickVisitField";
-    import { IconHome } from "@wa-icons";
+    import { IconDoorExit } from "@wa-icons";
 
     /** The centred line under a Brick's reply about its visit: it left the room, or why it could not come. */
     export let messageId: string;
@@ -30,7 +30,7 @@
 
 {#if line}
     <p class="note" data-testid="brickVisitNote">
-        {#if visit.did === "left"}<IconHome font-size="15" aria-hidden="true" />{/if}
+        {#if visit.did === "left"}<IconDoorExit font-size="15" aria-hidden="true" />{/if}
         <span>{line}</span>
     </p>
 {/if}

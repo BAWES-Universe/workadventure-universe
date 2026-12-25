@@ -305,22 +305,22 @@ describe('the visit tools', () => {
         const visit = { ownerUuid: KHALID, roomUrl: ROOM, client: fakeClient() };
         const here = port({ visitOf: vi.fn(() => visit) });
         expect(names(visitTools({ botId: 'b', ownerDm: true, ownerUuid: KHALID, port: away }))).toEqual(['come_along', 'take_me_to']);
-        expect(names(visitTools({ botId: 'b', ownerDm: true, ownerUuid: KHALID, port: here }))).toEqual(['go_home', 'take_me_to']);
+        expect(names(visitTools({ botId: 'b', ownerDm: true, ownerUuid: KHALID, port: here }))).toEqual(['end_visit', 'take_me_to']);
         expect(visitTools({ botId: 'b', ownerDm: false, ownerUuid: NOURA, port: here })).toEqual([]);
         const moss = fakeClient({ owner: { uuid: KHALID, name: 'Khalid' } });
-        expect(names(visitTools({ botId: 'b', botClient: moss as never, ownerDm: false, ownerUuid: NOURA, port: here }))).toEqual(['go_home']);
+        expect(names(visitTools({ botId: 'b', botClient: moss as never, ownerDm: false, ownerUuid: NOURA, port: here }))).toEqual(['end_visit']);
         expect(visitTools({ botId: 'b', botClient: fakeClient() as never, ownerDm: false, ownerUuid: NOURA, port: here })).toEqual([]);
     });
 
-    it('go home, and notes the line for the chat', async () => {
+    it('ends its visit when the person says "go home", and notes the line for the chat', async () => {
         const bricks = port({
             visitOf: vi.fn(() => ({ ownerUuid: KHALID, roomUrl: ROOM, client: fakeClient() })),
             leave: vi.fn(async () => ({ left: true, place: 'Lantern Souk' })),
         });
-        const result = await runVisitTool('go_home', {}, context(bricks));
+        const result = await runVisitTool('end_visit', {}, context(bricks, { message: 'go home' }));
 
         expect(bricks.leave).toHaveBeenCalledWith('brick-moss', KHALID, undefined);
-        expect(result.message).toContain('Say my name in any room');
+        expect(result.message).toContain('bring me along again any time');
         expect(mine().pendingVisit).toEqual({ did: 'left', brickId: 'brick-moss', place: 'Lantern Souk' });
     });
 
@@ -331,13 +331,13 @@ describe('the visit tools', () => {
         expect(mine().pendingVisit).toEqual({ did: 'come', brickId: 'brick-moss' });
     });
 
-    it('tells anyone else nearby that only its owner can send it home', async () => {
+    it('tells anyone else nearby that only the person it came with can end its visit', async () => {
         const moss = fakeClient({ owner: { uuid: KHALID, name: 'Khalid' } });
         const bricks = port({ leave: vi.fn(async () => ({ left: false, reason: 'not_allowed' })) });
-        const result = await runVisitTool('go_home', {}, context(bricks, { client: moss, playerId: 7 }));
+        const result = await runVisitTool('end_visit', {}, context(bricks, { client: moss, playerId: 7 }));
 
         expect(bricks.leave).toHaveBeenCalledWith('brick-moss', NOURA, 7);
-        expect(result).toEqual({ success: false, message: 'Only your owner can send you home. Say so in one short sentence, and stay.' });
+        expect(result).toEqual({ success: false, message: 'Only the person you came with can end your visit. Say so in one short sentence, and stay.' });
     });
 
     it('takes its owner somewhere from their chat when it is beside them, and offers to come when it is not', async () => {

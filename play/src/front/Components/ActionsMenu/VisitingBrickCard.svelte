@@ -11,10 +11,10 @@
     import { composerStarterStore } from "../../Chat/Stores/ComposerStarterStore";
     import BrickFace from "../Guide/BrickFace.svelte";
     import type { CardAction } from "./personCardModel";
-    import { IconChevronRight, IconHome, IconMessageCircle, IconWalk, IconX } from "@wa-icons";
+    import { IconChevronRight, IconDoorExit, IconMessageCircle, IconWalk, IconX } from "@wa-icons";
 
     /**
-     * The card of a Brick that walks beside someone: its owner talks to it, asks to be taken somewhere or sends it home;
+     * The card of a Brick that walks beside someone: its owner talks to it, asks to be taken somewhere or ends its visit;
      * anyone can talk to it. Other actions it has stay, as plain rows.
      */
     export let name: string;
@@ -67,7 +67,7 @@
         if (room) composerStarterStore.set({ roomId: room.id, words });
     }
 
-    async function sendHome() {
+    async function endVisit() {
         busy = true;
         failed = false;
         if (await endBrickVisit(botId)) {
@@ -133,18 +133,20 @@
                 <button
                     type="button"
                     class="u-menu-row row"
-                    data-testid="brickCardSendHome"
+                    data-testid="brickCardEndVisit"
                     disabled={busy}
                     aria-busy={busy}
-                    on:click={sendHome}
+                    on:click={endVisit}
                 >
-                    <span class="disc"><IconHome font-size="20" /></span>
+                    <span class="disc"><IconDoorExit font-size="20" /></span>
                     <span class="words">
-                        <b>{$LL.chat.brick.sendHome()}</b>
+                        <b>{$LL.chat.brick.endVisit()}</b>
                         {#if failed}
-                            <span class="failed" role="alert">{$LL.chat.brick.sendHomeFailed({ name })}</span>
+                            <span class="failed" role="alert">{$LL.chat.brick.endVisitFailed()}</span>
                         {:else}
-                            <span>{busy ? $LL.chat.brick.sendingHome() : $LL.chat.brick.sendHomeLine({ name })}</span>
+                            <span
+                                >{busy ? $LL.chat.brick.endingVisit() : $LL.chat.brick.endVisitCardLine({ name })}</span
+                            >
                         {/if}
                     </span>
                     <IconChevronRight class="go rtl:-scale-x-100" font-size="18" aria-hidden="true" />

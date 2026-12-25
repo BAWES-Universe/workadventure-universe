@@ -27,7 +27,11 @@ import { setLocale } from "../../../../i18n/i18n-svelte";
 const BOT = "0b7c1d2e-1111-4222-8333-944455556666";
 const BRICK = `@bot_${BOT}:server`;
 const ME = "@me:server";
-const content = (visit: unknown) => ({ msgtype: "m.text", body: "Heading home.", "universe.brick_visit": visit });
+const content = (visit: unknown) => ({
+    msgtype: "m.text",
+    body: "Okay, I'm leaving the map.",
+    "universe.brick_visit": visit,
+});
 
 describe("a Brick's direct message about its visit (game #2406)", () => {
     beforeAll(() => {

@@ -1,7 +1,7 @@
 import { botIdFromChatId } from "../Bots/BotChatStatus";
 
 /**
- * Sending a Brick home and calling it back by talking (game #2406). A Brick's direct message says what happened to its
+ * Ending a visit and bringing a Brick back by talking (game #2406). A Brick's direct message says what happened to its
  * visit; "come" is the game's to do, as only it knows where the person stands.
  */
 export const BRICK_VISIT_KEY = "universe.brick_visit";

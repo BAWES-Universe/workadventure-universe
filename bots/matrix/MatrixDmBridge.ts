@@ -3073,7 +3073,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
             // person's draft words. Then the notes go without them and are not confirmed, so Orbit withdraws them. The pictures event that follows
             // carries only picture references, never a word or a note field
             const reportsHere = reports.length > 0 && this.stillTheirs(event.room_id, botUserId, person.matrixUserId) ? reports : [];
-            // Home or on the way here by talking: the line under the words, and what the owner's game does about it (#2406)
+            // Gone or on the way here by talking: the line under the words, and what the owner's game does about it (#2406)
             const visitField = reply.brickVisit ? { [BRICK_VISIT_KEY]: reply.brickVisit } : {};
             const reportField = { ...(reportsHere.length > 0 ? { [BRICK_REPORTS_KEY]: reportsHere } : {}), ...visitField };
             if (reply.roomLink && reply.text) {

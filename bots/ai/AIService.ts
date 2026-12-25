@@ -23,7 +23,7 @@ import { AIProviderRegistry } from './AIProviderRegistry';
 import { sortToolsByName } from './toolOrder';
 import type { MapDataService } from '../server/MapDataService';
 import type { BrickPort } from '../server/BrickGuides';
-import { COME_ALONG_TOOL, GO_HOME_TOOL, TAKE_ME_TO_TOOL, VISIT_TOOLS, isVisitTool, resolveGuideTarget, runVisitTool, staysWithOwner, visitTools, visitToolsNote } from './VisitTools';
+import { COME_ALONG_TOOL, END_VISIT_TOOL, TAKE_ME_TO_TOOL, VISIT_TOOLS, isVisitTool, resolveGuideTarget, runVisitTool, staysWithOwner, visitTools, visitToolsNote } from './VisitTools';
 import * as Sentry from '@sentry/node';
 import { sanitizedError } from '../utils/sanitizedError';
 import { MCPConnector, REQUEST_TIMEOUT, narrowedToInputs, signInRefusalOf, toolTimeoutMs, type ToolServerEntry } from '../mcp/MCPConnector';
@@ -2392,7 +2392,7 @@ export class AIService {
                 }
             }
             if (taskSettings && !forOthers) this.offerTaskTools(tools, toolServerMap);
-            // Sent home or along by talking (game #2406): never over a tool server's tool of the same name
+            // Asked to leave or come along by talking (game #2406): never over a tool server's tool of the same name
             const visitNames: string[] = [];
             if (this.bricks && !options?.onlyForThem && botId && playerId !== undefined) {
                 const ownerUuid = this.conversationMemory?.getMemory(botId, playerId)?.userUuid;
@@ -6271,7 +6271,7 @@ ${toolsOffClosing()}`;
                     if (note) return { id: toolCall.id, name: toolCall.name, result: { success: false, outcome: 'not_sent', note }, endedAt: Date.now() };
                 }
                 switch ((forOthers && ownersOnly) ? '' : instantRun ? INSTANT_RUN_CASE : (isArtifactTool(toolCall.name) && !artifactsEnabled()) || (isFileTool(toolCall.name) && !this.filesOn(botId, adminApiService)) || (isMakeFileTool(toolCall.name) && (!this.makeFileOn() || !!toolServerMap?.has(toolCall.name))) || (isBrickTool(toolCall.name) && !this.brickToolsOn(botId, botClient, adminApiService)) || (isMemoryTool(toolCall.name) && (channel !== 'dm' || !this.memoryToolsOn(botId, botClient))) || (isAppTool(toolCall.name) && !this.appToolsOn(botId, botClient, adminApiService)) || (isKeyTool(toolCall.name) && !this.appToolsOn(botId, botClient, adminApiService)) || (isComputerTool(toolCall.name) && (!!botClient || !this.ownBricks.has(botId ?? ''))) || (isTaskTool(toolCall.name) && (!taskToolsOffered || !this.taskToolsOn(botId, playerId, botClient) || !!toolServerMap?.has(toolCall.name))) || (toolCall.name === OFFER_FILE_TOOL && (!!toolServerMap?.has(toolCall.name) || !reportSources?.offered.has(OFFER_FILE_TOOL))) || (isShowCardsTool(toolCall.name) && (channel !== 'dm' || !!botClient || forOthers || !this.cardsAllowedFor(botId) || !!toolServerMap?.has(toolCall.name))) || (isVisitTool(toolCall.name) && (!this.bricks || !!toolServerMap?.has(toolCall.name))) ? '' : toolCall.name) {
-                    case GO_HOME_TOOL:
+                    case END_VISIT_TOOL:
                     case COME_ALONG_TOOL:
                     case TAKE_ME_TO_TOOL: {
                         if (!botId || playerId === undefined || !this.bricks) {

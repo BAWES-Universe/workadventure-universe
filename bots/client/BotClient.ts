@@ -138,7 +138,7 @@ export class BotClient {
     private uploaderBases: string[] = [];
     /** Asks Orbit whether someone may chat with this bot, before their words reach the AI. Null: nobody is asked. */
     private accessGate: BotAccessGate | null = null;
-    /** Guiding and going home with the other bots of this server (game #2406). */
+    /** Guiding and leaving, with the other bots of this server (game #2406). */
     private bricks: BrickPort | null = null;
     /** Guide offers that go under the reply being written, by space and person. */
     private readonly guideOffers = new Map<string, SpaceMessageGuideOffer>();

@@ -821,12 +821,12 @@ describe("A Brick in its owner's chat", () => {
     it('marks a reply that ended a visit, for the line the game draws under it (game #2406)', async () => {
         const { bridge, client, deps } = makeBridge();
         const brickVisit = { did: 'left', brickId: BRICK, place: 'Lantern Souk' };
-        deps.reply.mockResolvedValue({ text: 'Heading home.', media: [], brickVisit });
+        deps.reply.mockResolvedValue({ text: "Okay, I'm leaving the map.", media: [], brickVisit });
         await bridge.onEvent(invite());
 
-        await bridge.onEvent(message('go home'));
+        await bridge.onEvent(message('you can go now'));
 
-        expect(client.sendMessage.mock.calls).toEqual([[BRICK_USER, ROOM, { msgtype: 'm.text', body: 'Heading home.', 'universe.brick_visit': brickVisit }]]);
+        expect(client.sendMessage.mock.calls).toEqual([[BRICK_USER, ROOM, { msgtype: 'm.text', body: "Okay, I'm leaving the map.", 'universe.brick_visit': brickVisit }]]);
     });
 
     it('hands typed words on with no starter, whatever other marker they carry, and sends the answer as plain text', async () => {

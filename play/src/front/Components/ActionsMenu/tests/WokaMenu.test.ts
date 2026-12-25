@@ -258,7 +258,7 @@ describe("WokaMenu: a Brick that walks beside someone (#2005)", () => {
     it("shows its owner rows instead of tiles, then the card's other actions", async () => {
         await open(["bot", "visiting:Khalid"], { mine: true });
         expect(target.textContent).toContain("chat.brick.yourVisiting");
-        expect(rows()).toEqual(["brickCardChat", "brickCardTakeMe", "brickCardSendHome"]);
+        expect(rows()).toEqual(["brickCardChat", "brickCardTakeMe", "brickCardEndVisit"]);
         expect(target.textContent).not.toContain("chat.brick.chatWithLine");
         expect(target.querySelector(".tile")).toBeNull();
         expect(target.textContent).toContain('chat.brick.tellIt {"name":"Brick"}');
@@ -280,15 +280,15 @@ describe("WokaMenu: a Brick that walks beside someone (#2005)", () => {
         expect(get(composerStarterStore)).toEqual({ roomId: "!brick", words: "chat.brick.takeMeStart" });
     });
 
-    it("says when it could not be sent home, and closes once it was", async () => {
+    it("says when the visit could not be ended, and closes once it was", async () => {
         await open(["bot", "visiting:Khalid"], { mine: true });
         bricks.endBrickVisit.mockResolvedValueOnce(false);
-        row("brickCardSendHome")?.click();
+        row("brickCardEndVisit")?.click();
         await settle();
-        expect(target.textContent).toContain('chat.brick.sendHomeFailed {"name":"Brick"}');
+        expect(target.textContent).toContain("chat.brick.endVisitFailed");
 
         bricks.endBrickVisit.mockResolvedValueOnce(true);
-        row("brickCardSendHome")?.click();
+        row("brickCardEndVisit")?.click();
         await settle();
         expect(bricks.endBrickVisit).toHaveBeenCalledWith("brick");
         expect(target.querySelector('[data-testid="person-card"]')).toBeNull();

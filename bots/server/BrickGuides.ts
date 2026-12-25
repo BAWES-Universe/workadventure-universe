@@ -1,5 +1,5 @@
 /**
- * Guiding and going home, between the bots of this server (game #2406): what a Brick that talks can ask the manager for.
+ * Guiding and leaving, between the bots of this server (game #2406): what a Brick that talks can ask the manager for.
  *
  * A visiting Brick guides only its owner, so for anyone else it offers the room's own Brick: the offer is kept here until
  * that person taps "Go with" on the card, for a few minutes, and is good once.

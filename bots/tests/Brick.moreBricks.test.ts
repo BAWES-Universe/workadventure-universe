@@ -385,7 +385,7 @@ describe('A reply that made a Brick, or suggests one', () => {
         const { service } = makeReplies(brickConfig, (memory, playerId) => {
             memory.getMemory(BRICK, playerId)!.pendingVisit = visit;
         });
-        expect((await service.reply(BRICK, person, 'go home', [], { roomId: ROOM }))!.brickVisit).toEqual(visit);
+        expect((await service.reply(BRICK, person, 'you can go now', [], { roomId: ROOM }))!.brickVisit).toEqual(visit);
 
         const plain = makeReplies(brickConfig);
         expect(await plain.service.reply(BRICK, person, 'hello', [], { roomId: ROOM })).not.toHaveProperty('brickVisit');

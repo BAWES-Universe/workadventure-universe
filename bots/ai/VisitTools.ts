@@ -1,5 +1,5 @@
 /**
- * A visiting Brick by talking (game #2406): sent home, asked to come along, or asked from its owner's chat to take them
+ * A visiting Brick by talking (game #2406): asked to leave, asked to come along, or asked from its owner's chat to take them
  * somewhere; and what it answers when someone else asks it for the way. It guides only its owner.
  */
 import type { BotClient } from '../client/BotClient';
@@ -9,10 +9,10 @@ import type { BrickPort } from '../server/BrickGuides';
 import type { ConversationMemory } from '../memory/ConversationMemory';
 import type { PositionInterface } from '../../play/src/front/Connection/ConnexionModels';
 
-export const GO_HOME_TOOL = 'go_home';
+export const END_VISIT_TOOL = 'end_visit';
 export const COME_ALONG_TOOL = 'come_along';
 export const TAKE_ME_TO_TOOL = 'take_me_to';
-export const VISIT_TOOLS = [GO_HOME_TOOL, COME_ALONG_TOOL, TAKE_ME_TO_TOOL];
+export const VISIT_TOOLS = [END_VISIT_TOOL, COME_ALONG_TOOL, TAKE_ME_TO_TOOL];
 
 export const isVisitTool = (name: string): boolean => VISIT_TOOLS.includes(name);
 
@@ -33,19 +33,19 @@ const define = (name: string, description: string, parameters: object = { type: 
 
 /**
  * The visit tools this reply may use: only where they can work. `dm` is the owner's own chat with their Brick; nearby,
- * only a visiting Brick can be sent home.
+ * only a visiting Brick has a visit to end.
  */
 export function visitTools(where: { botId: string; botClient?: BotClient; ownerDm: boolean; ownerUuid: string | undefined; port: BrickPort }) {
-    const goHome = define(
-        GO_HOME_TOOL,
-        'Leave this room and go home. Call it only when the person asks you to leave, go home or end your visit. Whether they may ask is checked for you.'
+    const endVisit = define(
+        END_VISIT_TOOL,
+        'End your visit and leave the map. Call it only when the person asks you to leave, go, go away, go home or end your visit. Whether they may ask is checked for you.'
     );
-    if (where.botClient) return where.botClient.getBehavior()?.visitingOwner() ? [goHome] : [];
+    if (where.botClient) return where.botClient.getBehavior()?.visitingOwner() ? [endVisit] : [];
     if (!where.ownerDm) return [];
     const visit = where.port.visitOf(where.botId);
     const takeMe = define(TAKE_ME_TO_TOOL, 'Walk the person to a place or to someone in the room you are visiting with them. Call it when they ask you to take them somewhere.', TARGET_PARAMETERS);
     if (!visit) return [define(COME_ALONG_TOOL, 'Come to the room the person is in now and walk with them. Call it when they ask you to come.'), takeMe];
-    return visit.ownerUuid === where.ownerUuid ? [goHome, takeMe] : [takeMe];
+    return visit.ownerUuid === where.ownerUuid ? [endVisit, takeMe] : [takeMe];
 }
 
 export const visitToolsNote = (names: string[]): string =>
@@ -140,19 +140,19 @@ const yes = (message: string): VisitToolResult => ({ success: true, message });
 export async function runVisitTool(name: string, args: Record<string, unknown>, context: VisitToolContext): Promise<VisitToolResult> {
     const { botId, playerId, client, port, memory } = context;
     const visit = port.visitOf(botId);
-    if (name === GO_HOME_TOOL) {
+    if (name === END_VISIT_TOOL) {
         const askerUuid = client ? client.personUuid(playerId) : memory?.userUuid;
         if (!askerUuid || (!client && !visit)) return no('You are not visiting anywhere right now. Say so.');
         const answer = await port.leave(botId, askerUuid, client ? playerId : undefined);
         if (!answer.left) {
             return no(
                 'reason' in answer && answer.reason === 'not_allowed'
-                    ? 'Only your owner can send you home. Say so in one short sentence, and stay.'
+                    ? 'Only the person you came with can end your visit. Say so in one short sentence, and stay.'
                     : 'You are not visiting anywhere right now. Say so.'
             );
         }
         if (!client && memory) memory.pendingVisit = { did: 'left', brickId: botId, place: answer.place };
-        return yes('You are going home now. Reply with these words, in their language: "Heading home. Say my name in any room and I\'ll come back."');
+        return yes('You are leaving the map now. Reply with these words, in their language: "Okay, I\'m leaving the map. You can still message me, or bring me along again any time."');
     }
     // The two below are only for the owner, in their own chat with the Brick
     if (client || !memory?.userUuid) return no('That only works in your own chat with them.');

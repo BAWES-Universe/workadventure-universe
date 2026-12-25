@@ -46,7 +46,7 @@ import { FileRemovalSweeper } from '../services/FileRemovals';
 import { heardInDm, type Heard } from '../memory/Heard';
 import { DM_SPACE_NAME } from './DmReplyService';
 
-/** A Brick sent home leaves by then, whatever became of its answer. */
+/** A Brick asked to leave is gone by then, whatever became of its answer. */
 const LEAVE_AT_LATEST_MS = 60_000;
 
 export interface BotInstance {
@@ -1205,7 +1205,7 @@ export class BotManager {
     }
 
     private async keepVisitSeen(ownerUuid: string, botId: string, roomUrl: string, client: BotClient): Promise<void> {
-        // Sent home and still answering: it leaves once the answer is out
+        // Asked to leave and still answering: it leaves once the answer is out
         if (this.leaving.has(botId)) return;
         try {
             const alive = await this.adminApiService.keepVisitAlive(botId, ownerUuid, roomUrl);
@@ -1217,10 +1217,10 @@ export class BotManager {
     }
 
     private readonly guideOffers = new GuideOffers();
-    /** Bricks sent home by talking that leave once the person has their answer. */
+    /** Bricks asked to leave by talking that leave once the person has their answer. */
     private readonly leaving = new Map<string, { ownerUuid: string; playerId: number; client: BotClient | undefined; timer: NodeJS.Timeout }>();
 
-    /** Guiding and going home, as a bot that is talking asks for them (game #2406). */
+    /** Guiding and leaving, as a bot that is talking asks for them (game #2406). */
     readonly bricks: BrickPort = {
         findRoomGuide: (asking, seeker, target) => this.findRoomGuide(asking, seeker, target),
         offerGuide: (asking, seeker, guide, target, arabic) =>

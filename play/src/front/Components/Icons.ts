@@ -70,7 +70,6 @@ export { default as IconMail } from "~icons/tabler/mail";
 export { default as IconClock } from "~icons/tabler/clock";
 export { default as IconPoint } from "~icons/tabler/point";
 export { default as IconDoorExit } from "~icons/tabler/door-exit";
-export { default as IconHome } from "~icons/tabler/home";
 export { default as IconInbox } from "~icons/tabler/mailbox";
 export { default as IconApps } from "~icons/tabler/apps";
 export { default as IconLayoutGrid } from "~icons/tabler/layout-grid";
