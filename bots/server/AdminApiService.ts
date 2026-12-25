@@ -2675,6 +2675,12 @@ export class AdminApiService {
         return found;
     }
 
+    /** Room for one model call of a job the Brick does itself. Orbit's own answer is passed on; throws when none came. */
+    async computerHandsCall(jobId: string, body: Record<string, unknown>): Promise<{ status: number; data: Record<string, unknown> }> {
+        const response = await this.brickCall<Record<string, unknown>>('post', `api/computer/jobs/${encodeURIComponent(jobId)}/calls`, body);
+        return { status: response.status, data: response.data ?? {} };
+    }
+
     /** One step, or the record, of a job the Brick does itself. Orbit's own answer is passed on; throws when none came. */
     async computerHands(jobId: string, route: 'step' | 'record', send: { body: Record<string, unknown> } | { epoch: number; after: number }): Promise<{ status: number; data: Record<string, unknown> }> {
         const path = `api/computer/jobs/${encodeURIComponent(jobId)}/${route}`;
@@ -3632,6 +3638,10 @@ export class AdminApiService {
         cacheReadTokens?: number;
         cacheWriteTokens?: number;
         apiCalls?: number;
+        /** The message this row counts as the reply to: Orbit keeps one reply a message however often it is said. */
+        replyTo?: string;
+        /** A model call that is no reply of its own. */
+        notReply?: boolean;
         durationSeconds?: number | null;
         /** Dollars, the old estimate. Orbit keeps it as one only when no `price` comes with it. */
         cost?: number;
@@ -3685,7 +3695,9 @@ export class AdminApiService {
                 // Orbit ignores what it doesn't store yet; its usage table takes these with the cost rework (#1173)
                 ...(usage.cacheReadTokens ? { cacheReadTokens: usage.cacheReadTokens } : {}),
                 ...(usage.cacheWriteTokens ? { cacheWriteTokens: usage.cacheWriteTokens } : {}),
-                apiCalls: usage.apiCalls || 1,
+                apiCalls: usage.apiCalls ?? 1,
+                ...(usage.replyTo ? { replyTo: usage.replyTo } : {}),
+                ...(usage.notReply ? { notReply: true } : {}),
                 durationSeconds: usage.durationSeconds ?? null,
                 cost: usage.price ? null : usage.cost ?? null,
                 ...(usage.price ?? {}),

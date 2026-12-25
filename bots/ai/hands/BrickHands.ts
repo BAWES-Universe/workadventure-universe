@@ -36,6 +36,7 @@ import {
     type HandsExtras,
     type AppAnswer,
 } from './types';
+import { ComputerCallsRefused } from './books';
 
 export interface Attachment {
     name: string;
@@ -1198,6 +1199,11 @@ export class BrickHands {
             }
         } catch (error) {
             if (error instanceof ModelResting) resting = error.line;
+            // No room for this call: the work pauses with its place kept, as at any pause
+            else if (error instanceof ComputerCallsRefused) {
+                this.refused('paused');
+                return nothing;
+            }
             else if (!this.call.signal.aborted) failed = error instanceof Error ? error.message : String(error);
         }
         const cut = this.call.signal.aborted;

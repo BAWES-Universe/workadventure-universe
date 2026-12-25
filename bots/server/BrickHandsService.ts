@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto';
 import { brickModel, type HandsAi } from '../ai/hands/model';
 import type { Attachment } from '../ai/hands/BrickHands';
 import type { HeldClick, HandsFile, Turn } from '../ai/hands/types';
+import type { HandsJobRef } from '../ai/hands/books';
 import type { AIService } from '../ai/AIService';
 import type { DmReply } from './DmReplyService';
 import type { ClickPlace } from '../mcp/HandsClickCard';
@@ -47,7 +48,7 @@ export interface HandsSurface {
 
 export interface BrickHandsServiceDeps {
     orbit: HostOrbit;
-    ai: HandsAi & Pick<AIService, 'handsOn' | 'handsAllowance' | 'handsExtras'>;
+    ai: HandsAi & Pick<AIService, 'handsOn' | 'handsAllowance' | 'handsExtras' | 'recordHandsReply'>;
     people: HandsPeople;
     surface: HandsSurface;
     run: string;
@@ -264,6 +265,8 @@ export class BrickHandsService {
         try {
             // A file that did not get here is said with the message, so the Brick never looks for one that is not there
             if (!(await this.host.say(where, [text, ...missed].join('\n'), carried))) return null;
+            // Each typed message is one reply, whatever the work it asks for then costs
+            if (mine) void this.countReply(where, mine);
             place.done();
             taken?.();
             // Messages of a chat are answered one at a time: a message to work already under way never holds up the next one
@@ -307,7 +310,20 @@ export class BrickHandsService {
         void this.host.hear({ botId, room, matrixUserId: '' }, news, news, false);
     }
 
-    private async brick(where: HandsWhere, jobId: () => string | undefined): Promise<HandsBrick | null> {
+    private async countReply(where: HandsWhere, eventId: string): Promise<void> {
+        try {
+            const config = await this.deps.people.config(where.botId);
+            if (!config) return;
+            await this.deps.ai.recordHandsReply(
+                { botId: where.botId, providerId: config.providerId, asker: where.userId, isGuest: where.isGuest, roomUrl: config.roomUrl },
+                eventId
+            );
+        } catch (error) {
+            console.warn('[BrickHands] a reply could not be counted:', error instanceof Error ? error.message : 'unknown');
+        }
+    }
+
+    private async brick(where: HandsWhere, job: () => HandsJobRef | undefined): Promise<HandsBrick | null> {
         const { botId, matrixUserId, room } = where;
         const key = `${botId}:${room}`;
         const known = this.persons.get(key);
@@ -331,7 +347,7 @@ export class BrickHandsService {
             roomUrl: config.roomUrl,
         };
         const [model, extra] = await Promise.all([
-            brickModel(ai, ask, jobId),
+            brickModel(ai, ask, job),
             ai.handsExtras(botId, playerId, config.providerId, 'matrix-dm', config.toolTimeoutSeconds),
         ]);
         return {

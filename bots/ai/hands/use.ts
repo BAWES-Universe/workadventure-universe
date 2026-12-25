@@ -14,13 +14,23 @@ export interface HandsAsk {
 
 export class HandsUse {
     readonly ledger = new UsageLedger();
-    route?: { config: AIProviderConfig; ownKey: boolean; forOthers: boolean };
+    route?: { config: AIProviderConfig; source: 'provider' | 'universe-ai' | 'own-key'; ownKey: boolean; forOthers: boolean };
     tokensUsed = 0;
     promptTokens = 0;
     completionTokens = 0;
     cacheReadTokens = 0;
     cacheWriteTokens = 0;
     latency = 0;
+
+    /** The call was stopped before the provider said what it used: its input, read at the price list's rate. */
+    estimatedMicros?: number;
+    cut = false;
+
+    /** What the call came to, for the room it is counted in. */
+    costMicros(): number {
+        const priced = this.ledger.summary()?.micros ?? 0;
+        return Math.max(1, priced || (this.cut ? (this.estimatedMicros ?? 0) : 0));
+    }
 
     add(meta: AIStreamChunk['metadata']): void {
         this.tokensUsed += meta?.tokensUsed ?? 0;

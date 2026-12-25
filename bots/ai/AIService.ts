@@ -139,6 +139,8 @@ import { priceCall } from './pricing/costing';
 import type { AppAnswer, HandsExtras } from './hands/types';
 import { HandsUse, type HandsAsk } from './hands/use';
 import { ModelResting } from './hands/types';
+import type { HandsJobRef } from './hands/books';
+import { estimateCallMicros, outputCapOf } from '../server/ComputerModelRelay';
 import { UsageLedger, priceMetadata, type TurnCost } from './pricing/ledger';
 import { buildRecentFilesLine, buildSystemPromptWithEnds, visitingRule } from './systemPrompt';
 import type { FileStore, MadeWith } from '../services/ChatFiles';
@@ -347,7 +349,7 @@ function sentOnlyTo(options: TurnOptions | undefined, playerId: number | undefin
 
 /** A bot's provider, resolved by bot id (#374): the settings to call, where they came from, or "resting". */
 /** Where a reply was given and who it was for, sent with its usage (Orbit #491). */
-type UsageTalker = { channel: 'dm' | 'nearby' | 'task'; userId?: string; isGuest?: boolean; greeting?: boolean; runId?: string; eventId?: string; imageRead?: boolean };
+type UsageTalker = { channel: 'dm' | 'nearby' | 'task'; userId?: string; isGuest?: boolean; greeting?: boolean; runId?: string; eventId?: string; imageRead?: boolean; replyTo?: string; notReply?: boolean };
 
 /**
  * Whose look at an image Universe AI's vision takes (G7): the bot and the person who sent or opened it. The look is reported as that person's
@@ -1174,9 +1176,9 @@ export class AIService {
 
     /**
      * One call of a Brick's own model for the work it does itself on its computer (ai/hands): the same providers and keys as a reply,
-     * served to the same person. The calls of one answer add up in one `use`, which `recordHandsAnswer` saves as one reply.
+     * served to the same person. `use` is this call's own; `before` is told what the call may cost before it goes out.
      */
-    async *streamHandsCall(ask: HandsAsk, use: HandsUse, system: string, conversation: Record<string, unknown>[], tools: unknown[], signal: AbortSignal): AsyncGenerator<AIStreamChunk> {
+    async *streamHandsCall(ask: HandsAsk, use: HandsUse, system: string, conversation: Record<string, unknown>[], tools: unknown[], signal: AbortSignal, before?: (estimateMicros: number) => Promise<void>): AsyncGenerator<AIStreamChunk> {
         const resolved = await this.resolveProvider(ask.providerId, ask.botId, this.brickAsk(ask.botId, ask.asker, ask.roomUrl));
         if (resolved.resting) {
             // Its key is down and its owner chose Stop replying: the one fixed line, as a reply says it, and no call
@@ -1185,7 +1187,18 @@ export class AIService {
         }
         const live = resolved as Extract<ResolvedProvider, { resting: false }>;
         const config = live.config;
-        use.route = { config, ownKey: live.source === 'own-key', forOthers: live.forOthers === true };
+        const route = { config, source: live.source, ownKey: live.source === 'own-key', forOthers: live.forOthers === true };
+        const body = { messages: [{ role: 'system', content: system }, ...conversation], tools };
+        const now = new Date();
+        use.route = route;
+        use.estimatedMicros = estimateCallMicros(body, config, 0, now);
+        // Refused: nothing is sent, and this call is not one that ran
+        try {
+            await before?.(estimateCallMicros(body, config, outputCapOf({}, config), now));
+        } catch (error) {
+            use.route = undefined;
+            throw error;
+        }
         const sentAt = Date.now();
         try {
             for await (const chunk of this.meteredStream(use.ledger, config.providerId, system, '', config, tools as any[], signal, undefined, { steps: [], conversation })) {
@@ -1291,18 +1304,57 @@ export class AIService {
         };
     }
 
-    /**
-     * One reply's row for all the calls of one answer, and how the person's own key did. Nothing when no call ran. This is today's
-     * charging unchanged, not the agreed way of counting computer work: each call's tokens are also kept in the job's record.
-     */
-    async recordHandsAnswer(ask: HandsAsk, use: HandsUse, runId?: string): Promise<void> {
+    /** Room for one call of the loop from the computer allowance of the person it works for. */
+    async authorizeHandsCall(job: HandsJobRef, callId: string, use: HandsUse, estimateMicros: number): Promise<{ ok: true } | { ok: false; reason: string }> {
+        if (!use.route) return { ok: false, reason: 'refused' };
+        const { config, source } = use.route;
+        const { data } = await this.adminApiService.computerHandsCall(job.jobId, {
+            epoch: job.epoch,
+            callId,
+            estimateMicros: Math.max(1, Math.min(2_000_000_000, Math.ceil(estimateMicros))),
+            payer: source === 'own-key' ? 'own-key' : 'universe',
+            route: source === 'own-key' ? 'own-key' : `${source}:${config.providerId}`,
+        });
+        return data.ok === true ? { ok: true } : { ok: false, reason: typeof data.reason === 'string' ? data.reason : 'refused' };
+    }
+
+    /** What that call came to. A call that failed is ours to lose, unless it ran on the person's own key. */
+    async settleHandsCall(ask: HandsAsk, job: HandsJobRef, callId: string, use: HandsUse): Promise<void> {
         if (!use.route) return;
-        const { config, ownKey, forOthers } = use.route;
-        const outcome = use.ledger.lastOutcome();
-        const failed = outcome?.failed === true;
+        const { source } = use.route;
+        const cost = use.ledger.summary();
+        const failed = use.ledger.lastOutcome()?.failed === true;
+        // Whose own key it is: what the model relay books its calls on
+        const relay = source === 'own-key' ? await this.relayRoute(ask.botId).catch(() => null) : null;
+        const keyOwner = relay && 'keyOwnerId' in relay ? relay.keyOwnerId : null;
+        const unknown = !use.cut && cost?.micros === null;
+        await this.adminApiService.computerRelayCall('settle', {
+            jobId: job.jobId,
+            callId,
+            sent: true,
+            costMicros: unknown ? null : failed ? 0 : use.costMicros(),
+            basis: unknown ? 'unknown' : use.cut || failed ? 'estimated' : 'measured',
+            route: source,
+            ...(keyOwner ? { payerPersonId: keyOwner } : {}),
+            tokens: { input: use.promptTokens, output: use.completionTokens, cached: use.cacheReadTokens },
+            ...(use.cut ? { cutShort: true } : {}),
+            ...(failed && source !== 'own-key' ? { ours: true } : {}),
+        });
+    }
+
+    async releaseHandsCall(job: HandsJobRef, callId: string): Promise<void> {
+        await this.adminApiService.computerRelayCall('settle', { jobId: job.jobId, callId, sent: false });
+    }
+
+    /** A call of the loop that is chat: its tokens and cost, and no reply (the message is counted once, by `recordHandsReply`). */
+    async recordHandsChat(ask: HandsAsk, use: HandsUse): Promise<void> {
+        if (!use.route) return;
+        const failed = use.ledger.lastOutcome()?.failed === true;
+        // Stopped before it said what it used: there is no figure to keep
+        if (!use.tokensUsed && !failed) return;
         await this.trackUsage(
             ask.botId,
-            config.providerId,
+            use.route.config.providerId,
             {
                 tokensUsed: use.tokensUsed,
                 promptTokens: use.promptTokens,
@@ -1312,20 +1364,39 @@ export class AIService {
                 error: failed,
             },
             use.ledger.summary(),
-            { channel: 'dm', ...(ask.asker ? { userId: ask.asker } : {}), ...(ask.asker && ask.isGuest !== undefined ? { isGuest: ask.isGuest } : {}), ...(runId ? { runId } : {}) }
+            { channel: 'dm', notReply: true, ...(ask.asker ? { userId: ask.asker } : {}), ...(ask.asker && ask.isGuest !== undefined ? { isGuest: ask.isGuest } : {}) }
         );
-        // As a reply tells Orbit: the model and the choice only for the Brick's own, never for an answer served to someone else
-        if (ownKey && outcome) {
-            const ownChoice = config.ownKey?.assignment !== undefined && !forOthers;
-            const sentOn = {
-                ...(shortText(config.providerId, 100) ? { providerId: config.providerId } : {}),
-                ...(ownChoice && shortText(config.model, 255) ? { model: config.model } : {}),
-                ...(ownChoice ? { assignment: config.ownKey!.assignment } : {}),
-            };
-            await this.adminApiService
-                .reportAiHealth(ask.botId, { ...(failed ? { ok: false, rejected: outcome.status === 401 || outcome.status === 403, ...(outcome.status ? { status: outcome.status } : {}) } : { ok: true }), ...sentOn })
-                .catch(() => {});
-        }
+    }
+
+    /** One typed message to a Brick that works on its computer: one reply, whatever the work then costs. */
+    async recordHandsReply(ask: HandsAsk, replyTo: string): Promise<void> {
+        const resolved = await this.resolveProvider(ask.providerId, ask.botId, this.brickAsk(ask.botId, ask.asker, ask.roomUrl));
+        if (resolved.resting) return;
+        const config = (resolved as Extract<ResolvedProvider, { resting: false }>).config;
+        await this.trackUsage(
+            ask.botId,
+            config.providerId,
+            { tokensUsed: 0, apiCalls: 0 },
+            null,
+            { channel: 'dm', replyTo, ...(ask.asker ? { userId: ask.asker } : {}), ...(ask.asker && ask.isGuest !== undefined ? { isGuest: ask.isGuest } : {}) }
+        );
+    }
+
+    /** As a reply tells Orbit how the person's own key did: the model and the choice only for the Brick's own. */
+    async recordHandsHealth(ask: HandsAsk, use: HandsUse): Promise<void> {
+        const outcome = use.ledger.lastOutcome();
+        if (!use.route?.ownKey || !outcome) return;
+        const { config, forOthers } = use.route;
+        const failed = outcome.failed === true;
+        const ownChoice = config.ownKey?.assignment !== undefined && !forOthers;
+        const sentOn = {
+            ...(shortText(config.providerId, 100) ? { providerId: config.providerId } : {}),
+            ...(ownChoice && shortText(config.model, 255) ? { model: config.model } : {}),
+            ...(ownChoice ? { assignment: config.ownKey!.assignment } : {}),
+        };
+        await this.adminApiService
+            .reportAiHealth(ask.botId, { ...(failed ? { ok: false, rejected: outcome.status === 401 || outcome.status === 403, ...(outcome.status ? { status: outcome.status } : {}) } : { ok: true }), ...sentOn })
+            .catch(() => {});
     }
 
     /**
@@ -4339,7 +4410,7 @@ ${toolsOffClosing()}`;
                 completionTokens: metadata.completionTokens || 0,
                 ...(metadata.cacheReadTokens ? { cacheReadTokens: metadata.cacheReadTokens } : {}),
                 ...(metadata.cacheWriteTokens ? { cacheWriteTokens: metadata.cacheWriteTokens } : {}),
-                apiCalls: 1,
+                apiCalls: metadata.apiCalls ?? 1,
                 durationSeconds: metadata.durationSeconds ?? null,
                 price: {
                     ...cost.usage,

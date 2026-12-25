@@ -81,7 +81,12 @@ function service(
                 offered.push((tools as { function: { name: string } }[]).map((t) => t.function.name));
                 return scripted.stream(system, turns as never, tools, signal, 'test') as AsyncGenerator<never>;
             },
-            recordHandsAnswer: () => Promise.resolve(),
+            authorizeHandsCall: () => Promise.resolve({ ok: true as const }),
+            settleHandsCall: () => Promise.resolve(),
+            releaseHandsCall: () => Promise.resolve(),
+            recordHandsChat: () => Promise.resolve(),
+            recordHandsHealth: () => Promise.resolve(),
+            recordHandsReply: () => Promise.resolve(),
             handsOn: () => Promise.resolve(more.computer ?? true),
             handsAllowance: allowance,
             handsExtras: extras,

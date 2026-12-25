@@ -1,9 +1,7 @@
-/** The kept conversation as each provider takes it, and one row of use for one answer. */
-import { describe, expect, it, vi } from 'vitest';
+/** The kept conversation as each provider takes it. Where each call of the loop is counted is in books.test.ts. */
+import { describe, expect, it } from 'vitest';
 import { claudeMessages } from '../../ai/providers/claudeConversation';
 import { messagesAfterSystem } from '../../ai/replySteps';
-import { brickModel, type HandsAi } from '../../ai/hands/model';
-import type { HandsUse } from '../../ai/hands/use';
 
 const conversation = [
     { role: 'user', content: 'build it' },
@@ -61,30 +59,5 @@ describe('a kept conversation', () => {
         expect(messagesAfterSystem('ignored', steps, { reasoning: true })).toBe(conversation);
         expect(JSON.stringify(messagesAfterSystem('ignored', steps))).not.toContain('reasoning_content');
         expect(messagesAfterSystem('hi', undefined)).toEqual([{ role: 'user', content: 'hi' }]);
-    });
-});
-
-describe('the use of one answer', () => {
-    it('is saved once when the answer is over, and the next one starts from nothing', async () => {
-        const saved: HandsUse[] = [];
-        const ai: HandsAi = {
-            handsSees: () => Promise.resolve(true),
-            streamHandsCall: async function* (_ask, use) {
-                use.add({ tokensUsed: 10, latency: 1 });
-                yield { content: 'ok', done: true };
-            },
-            recordHandsAnswer: vi.fn((_ask, use: HandsUse) => Promise.resolve(void saved.push(use))),
-        };
-        const model = await brickModel(ai, { botId: 'b', providerId: 'p' }, () => 'job-1');
-        const call = async () => {
-            for await (const _ of model.stream('s', [], [], new AbortController().signal, 'start')) void _;
-        };
-        await call();
-        await call();
-        model.settle!();
-        await call();
-        model.settle!();
-        expect(saved.map((use) => use.tokensUsed)).toEqual([20, 10]);
-        expect(ai.recordHandsAnswer).toHaveBeenLastCalledWith({ botId: 'b', providerId: 'p' }, saved[1], 'job-1');
     });
 });

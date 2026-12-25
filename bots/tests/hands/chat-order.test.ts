@@ -84,7 +84,7 @@ it('"stop" typed in the first moment of work reaches it before the first words',
     const dm = await dmWith();
     const hands = new BrickHandsService({
         orbit: o as never,
-        ai: { handsSees: async () => false, streamHandsCall: (_a: any, _u: any, s: any, t: any, tools: any, sig: any) => scripted.stream(s, t, tools, sig, 'test'), recordHandsAnswer: async () => {}, handsOn: async () => { await sleep(100); return true; }, handsAllowance: async () => null, handsExtras: async () => ({ tools: [], run: async () => 'done' }) } as never,
+        ai: { handsSees: async () => false, streamHandsCall: (_a: any, _u: any, s: any, t: any, tools: any, sig: any) => scripted.stream(s, t, tools, sig, 'test'), authorizeHandsCall: async () => ({ ok: true }), settleHandsCall: async () => {}, releaseHandsCall: async () => {}, recordHandsChat: async () => {}, recordHandsHealth: async () => {}, recordHandsReply: async () => {}, handsOn: async () => { await sleep(100); return true; }, handsAllowance: async () => null, handsExtras: async () => ({ tools: [], run: async () => 'done' }) } as never,
         people: dm.handsPeople(), surface: { deliver: async () => ({ ok: true, eventId: '$1' }), approve: async () => true } as never,
         run: 'r', firstWordsMs: 5000, timing: { watchMs: 1e6, beatMs: 1e6, restMs: 1e6, retryMs: 10 },
     });
@@ -107,7 +107,7 @@ it('the reply limit holds for a new chat message once the work has come to rest'
     let limit: any = null;
     const hands = new BrickHandsService({
         orbit: o as never,
-        ai: { handsSees: async () => false, streamHandsCall: (_a: any, _u: any, s: any, t: any, tools: any, sig: any) => scripted.stream(s, t, tools, sig, 'test'), recordHandsAnswer: async () => {}, handsOn: async () => true, handsAllowance: async () => limit, handsExtras: async () => ({ tools: [], run: async () => 'done' }) } as never,
+        ai: { handsSees: async () => false, streamHandsCall: (_a: any, _u: any, s: any, t: any, tools: any, sig: any) => scripted.stream(s, t, tools, sig, 'test'), authorizeHandsCall: async () => ({ ok: true }), settleHandsCall: async () => {}, releaseHandsCall: async () => {}, recordHandsChat: async () => {}, recordHandsHealth: async () => {}, recordHandsReply: async () => {}, handsOn: async () => true, handsAllowance: async () => limit, handsExtras: async () => ({ tools: [], run: async () => 'done' }) } as never,
         people: dm.handsPeople(), surface: { deliver: async () => ({ ok: true, eventId: '$1' }), approve: async () => true } as never,
         run: 'r', firstWordsMs: 5000, timing: { watchMs: 1e6, beatMs: 1e6, restMs: 1e6, retryMs: 10 },
     });
@@ -127,7 +127,7 @@ it('a first answer stops waiting for its words once the next message has reached
     const dm = await dmWith();
     const hands = new BrickHandsService({
         orbit: o as never,
-        ai: { handsSees: async () => false, streamHandsCall: (_a: any, _u: any, s: any, t: any, tools: any, sig: any) => scripted.stream(s, t, tools, sig, 'test'), recordHandsAnswer: async () => {}, handsOn: async () => true, handsAllowance: async () => null, handsExtras: async () => ({ tools: [], run: async () => 'done' }) } as never,
+        ai: { handsSees: async () => false, streamHandsCall: (_a: any, _u: any, s: any, t: any, tools: any, sig: any) => scripted.stream(s, t, tools, sig, 'test'), authorizeHandsCall: async () => ({ ok: true }), settleHandsCall: async () => {}, releaseHandsCall: async () => {}, recordHandsChat: async () => {}, recordHandsHealth: async () => {}, recordHandsReply: async () => {}, handsOn: async () => true, handsAllowance: async () => null, handsExtras: async () => ({ tools: [], run: async () => 'done' }) } as never,
         people: dm.handsPeople(), surface: { deliver: async () => ({ ok: true, eventId: '$1' }), approve: async () => true } as never,
         run: 'r', firstWordsMs: 30_000, timing: { watchMs: 1e6, beatMs: 1e6, restMs: 1e6, retryMs: 10 },
     });

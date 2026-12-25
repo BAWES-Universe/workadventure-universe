@@ -26,6 +26,9 @@ const fn = (name: string, description: string, properties: Record<string, unknow
 });
 const str = (description: string) => ({ type: 'string', description });
 
+/** The tools that use the computer itself: a call that runs one of them is the computer's (ai/hands/books). */
+export const COMPUTER_TOOLS = new Set(['run', 'check', 'read_file', 'write_file', 'measure_song', 'make_page', 'repair_page', 'browser']);
+
 export const HANDS_TOOLS = [
     fn(
         'run',

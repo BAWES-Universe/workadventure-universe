@@ -20,6 +20,7 @@ import {
     type Turn,
 } from '../ai/hands/types';
 import type { AdminApiService } from './AdminApiService';
+import type { HandsJobRef } from '../ai/hands/books';
 
 export interface HandsWhere {
     botId: string;
@@ -92,7 +93,7 @@ export function handsOrbitFor(
 export interface HostDeps {
     orbit: HostOrbit;
     /** Null: this Brick, person or chat cannot be served here (any more). */
-    brick(where: HandsWhere, jobId: () => string | undefined): Promise<HandsBrick | null>;
+    brick(where: HandsWhere, job: () => HandsJobRef | undefined): Promise<HandsBrick | null>;
     /** This server's name on the jobs it claims. */
     run: string;
     timing?: { watchMs?: number; beatMs?: number; restMs?: number; idleMs?: number; retryMs?: number };
@@ -298,7 +299,7 @@ export class BrickHandsHost {
     private async live(key: string, where: HandsWhere): Promise<Session | null> {
         const old = this.sessions.get(key);
         if (old && !old.brick.over) return old;
-        const brick = await this.deps.brick(where, () => this.sessions.get(key)?.jobId);
+        const brick = await this.deps.brick(where, () => this.sessions.get(key)?.job);
         if (!brick) return null;
         // Taken only now that there is somewhere for them to go
         const unread = !old ? [] : old.brick.filled ? await this.retire(old) : old.brick.unread();
@@ -398,8 +399,27 @@ export class BrickHandsHost {
     private open(key: string, where: HandsWhere, brick: HandsBrick, taken?: { job: OrbitJobRef; record: OrbitRecord; earlier: RecordEntry[] }): Session {
         const record = new LaterRecord(taken?.record);
         const computer: StepComputer = { step: (id, action, purpose) => this.step(session, id, action, purpose) };
+        // While a person is asked for their yes the computer waits for them, and that time is not counted
+        const approve = brick.chat.approve?.bind(brick.chat);
+        const chat: HandsChat = {
+            say: (text, files, id) => brick.chat.say(text, files, id),
+            ...(approve
+                ? {
+                      approve: async (ask, signal) => {
+                          const job = session.job;
+                          if (job) await this.act(job, { action: 'wait', epoch: job.epoch, waiting: true });
+                          try {
+                              return await approve(ask, signal);
+                          } finally {
+                              if (job) await this.act(job, { action: 'wait', epoch: job.epoch, waiting: false });
+                          }
+                      },
+                  }
+                : {}),
+        };
         const hands = new BrickHands({
             ...brick,
+            chat,
             record,
             computer,
             earlier: taken?.earlier,
@@ -610,7 +630,7 @@ export class BrickHandsHost {
         const where: HandsWhere = { botId: row.botId, matrixUserId, room, ...(userId ? { userId, isGuest: isGuest === true } : {}) };
         const opened = await this.inOrder(`${row.botId}:${room}`, async (key) => {
             if (this.sessions.has(key)) return null;
-            const brick = await this.deps.brick(where, () => this.sessions.get(key)?.jobId);
+            const brick = await this.deps.brick(where, () => this.sessions.get(key)?.job);
             if (!brick) return this.giveUpOn(row, ownerEpoch);
             this.unserved.delete(row.jobId);
             const epoch = await this.claim(row.botId, row.jobId, ownerEpoch);
