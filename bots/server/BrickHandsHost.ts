@@ -34,6 +34,7 @@ export interface HandsWhere {
 /** The Brick as it is in one chat: its own model, instructions and way of speaking there. */
 export interface HandsBrick {
     model: HandsModel;
+    extra?: BrickHandsOptions['extra'];
     chat: HandsChat;
     instructions?: string;
     words?: BrickHandsOptions['words'];

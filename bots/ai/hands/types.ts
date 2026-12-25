@@ -22,6 +22,15 @@ export interface HandsModel {
     settle?(): void;
 }
 
+/** What the Brick can do besides its computer: its Apps, memory and the rest, run as in a reply. */
+export interface HandsExtras {
+    /** Tool definitions in the shape providers take. */
+    tools: { type: 'function'; function: { name: string; description?: string; parameters?: unknown } }[];
+    /** What the Brick is told about them. */
+    notes?: string;
+    run(name: string, args: Record<string, unknown>, signal: AbortSignal): Promise<string>;
+}
+
 export type StepState = 'running' | 'done' | 'failed' | 'cut' | 'unknown';
 
 export type BrowserAction =

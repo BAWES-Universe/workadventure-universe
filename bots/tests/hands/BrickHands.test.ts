@@ -892,3 +892,42 @@ describe('a click that pays waits for the person', () => {
         expect(results(s.model.seen.at(-1)!).at(-1)).toMatch(/take over/);
     }, 20_000);
 });
+
+describe('what it can do besides its computer', () => {
+    const fn = (name: string) => ({ type: 'function' as const, function: { name } });
+
+    it('is offered beside its own tools, run as in a reply, and never in place of one of its own', async () => {
+        const ran: [string, unknown][] = [];
+        const offered: string[][] = [];
+        const made = make({
+            extra: {
+                notes: 'Your Apps: Calendar.',
+                tools: [fn('calendar_events'), fn('send')],
+                run: (name, args) => (ran.push([name, args]), Promise.resolve('two events today')),
+            },
+        });
+        const stream = made.model.stream.bind(made.model);
+        made.model.stream = (system, turns, tools, signal) => {
+            offered.push((tools as { function: { name: string } }[]).map((tool) => tool.function.name));
+            expect(system).toContain('Your Apps: Calendar.');
+            return stream(system, turns, tools, signal);
+        };
+        made.model.script = [() => ({ calls: [['calendar_events', { day: 'today' }]] }), () => ({ content: 'Two today.' })];
+        made.brick.say('what is on today?');
+        await made.brick.idle();
+        expect(ran).toEqual([['calendar_events', { day: 'today' }]]);
+        expect(offered[0].filter((name) => name === 'send')).toHaveLength(1);
+        expect(offered[0]).toContain('calendar_events');
+        expect(results(made.model.seen.at(-1)!)).toContain('two events today');
+        expect(made.sent.at(-1)!.text).toBe('Two today.');
+        expect(made.record.entries.some((entry) => entry.kind === 'used')).toBe(true);
+    });
+
+    it('a name it was not offered is not run', async () => {
+        const made = make({ extra: { tools: [fn('calendar_events')], run: () => Promise.reject(new Error('must not run')) } });
+        made.model.script = [() => ({ calls: [['drop_tables', {}]] }), () => ({ content: 'No.' })];
+        made.brick.say('x');
+        await made.brick.idle();
+        expect(results(made.model.seen.at(-1)!)).toContain('no such tool');
+    });
+});

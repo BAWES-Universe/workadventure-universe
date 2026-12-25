@@ -15,7 +15,7 @@ import type { AdminApiService, AIProviderCredentials, BotAccessPerson, BotAiCred
 import { KEY_NOT_LENT_LINE, reachFor } from '../server/AdminApiService';
 import { BotAccessGate } from '../server/BotAccessGate';
 import { BotClient } from '../client/BotClient';
-import type { AIProviderConfig, AIResponse, AIStreamChunk, AIUsageMetadata, BotLimits, ToolCall } from './types';
+import type { AIProviderConfig, AIResponse, AIStreamChunk, AIUsageMetadata, BotLimits, ReplyLimitReached, ToolCall } from './types';
 import { BOT_LIMIT_DEFAULTS, readBotLimits } from './types';
 import type { AIProvider } from './AIProvider';
 import { decryptApiKey } from './encryption';
@@ -136,6 +136,7 @@ const sentrySetSpan: ((scope: any, span: any) => void) | undefined =
 // PostHog LLM Analytics — captures $ai_trace + $ai_generation events alongside Sentry
 import { captureAiGeneration, captureAiTrace, flushPostHog } from './PostHogClient';
 import { priceCall } from './pricing/costing';
+import type { HandsExtras } from './hands/types';
 import { HandsUse, type HandsAsk } from './hands/use';
 import { UsageLedger, priceMetadata, type TurnCost } from './pricing/ledger';
 import { buildRecentFilesLine, buildSystemPromptWithEnds, visitingRule } from './systemPrompt';
@@ -1150,7 +1151,7 @@ export class AIService {
     /** Whether the model a Brick's own work would run on can be given pictures. */
     async handsSees(ask: HandsAsk): Promise<boolean> {
         const resolved = await this.resolveProvider(ask.providerId, ask.botId, this.brickAsk(ask.botId, ask.asker, ask.roomUrl));
-        return !resolved.resting && this.providerRegistry.supportsVision(resolved.config);
+        return !resolved.resting && this.providerRegistry.supportsVision((resolved as Extract<ResolvedProvider, { resting: false }>).config);
     }
 
     /**
@@ -1166,8 +1167,9 @@ export class AIService {
             yield { content: '', done: true };
             return;
         }
-        const config = resolved.config;
-        use.route = { config, ownKey: resolved.source === 'own-key', forOthers: resolved.forOthers === true };
+        const live = resolved as Extract<ResolvedProvider, { resting: false }>;
+        const config = live.config;
+        use.route = { config, ownKey: live.source === 'own-key', forOthers: live.forOthers === true };
         const sentAt = Date.now();
         try {
             for await (const chunk of this.meteredStream(use.ledger, config.providerId, system, '', config, tools as any[], signal, undefined, { steps: [], conversation })) {
@@ -1177,6 +1179,74 @@ export class AIService {
         } finally {
             use.latency += Date.now() - sentAt;
         }
+    }
+
+    /** Whether this person, in their direct messages with this Brick, has a computer it works on. */
+    async handsOn(botId: string, playerId: number): Promise<boolean> {
+        return this.computerOnFor(botId, playerId, this.adminApiService, true);
+    }
+
+    /**
+     * What is asked before a reply is asked again for each new message of work the Brick does itself: a Brick that stopped replying
+     * says its fixed line, and a person at their reply limit gets the card. Null: go on.
+     */
+    async handsAllowance(ask: HandsAsk): Promise<{ resting: string } | { replyLimit: ReplyLimitReached } | null> {
+        const resolved = await this.resolveProvider(ask.providerId, ask.botId, this.brickAsk(ask.botId, ask.asker, ask.roomUrl));
+        if (resolved.resting) {
+            this.restingLines.add(resolved.line.trim());
+            return { resting: resolved.line };
+        }
+        if (!ask.asker) return null;
+        const allowance = await this.adminApiService.checkReplyAllowance?.(ask.botId, {
+            userId: ask.asker,
+            ...(ask.isGuest !== undefined ? { isGuest: ask.isGuest } : {}),
+            source: (resolved as Extract<ResolvedProvider, { resting: false }>).source,
+        });
+        return allowance && 'limit' in allowance ? { replyLimit: { limit: allowance.limit, resetsAt: allowance.resetsAt, who: allowance.who } } : null;
+    }
+
+    /**
+     * What a Brick can do besides its computer, the same as in a reply to its owner: its Apps (asking first where they ask), Instant
+     * Apps, memory, reminders, Bricks, keys, artifacts, files and reading the web. The person's memory entry must already be set up
+     * for this chat, as for a reply.
+     */
+    async handsExtras(botId: string, playerId: number, providerId: string, spaceName: string, toolTimeoutSeconds?: number | null): Promise<HandsExtras> {
+        const admin = this.adminApiService;
+        const [instant, tasks, apps] = await Promise.all([
+            this.instantFor(botId, playerId, undefined, admin),
+            this.taskSettingsOf(botId, playerId, undefined, admin),
+            this.appsForBrick(botId, playerId, undefined, admin),
+        ]);
+        const { tools, toolServerMap, issues } = await this.buildTools(botId, undefined, admin, 'dm', providerId, this.gatePerson(botId, playerId), false, instant, false);
+        if (tasks) this.offerTaskTools(tools, toolServerMap);
+        const notes = [
+            appsNote(apps?.apps ?? null, apps?.declined ?? []),
+            this.memoryToolsOn(botId) ? memoryToolsNote() : '',
+            await this.keyAppsNoteFor(botId, undefined, admin),
+            await this.brickNoteFor(botId, playerId, admin),
+            instant ? instantToolsNote(instant) : '',
+            tasks ? taskToolsNote(tasks, Date.now()) : '',
+            toolIssueNote(issues ?? []),
+        ].filter(Boolean);
+        const offered = new Set<string>(tools.map((tool) => tool?.function?.name ?? ''));
+        let calls = 0;
+        return {
+            tools,
+            notes: notes.join('\n\n'),
+            run: async (name, args, signal) => {
+                if (!offered.has(name)) return 'no such tool';
+                const call: ToolCall = { id: `hands-${Date.now()}-${++calls}`, name, arguments: JSON.stringify(args) };
+                const uuid = this.conversationMemory?.getMemory(botId, playerId)?.userUuid;
+                const results = await this.executeToolCalls(
+                    [call], undefined, admin, toolServerMap, uuid, spaceName, botId, playerId, signal, toolTimeoutSeconds,
+                    false, undefined, [], undefined, !!tasks, false, false, new Set(), 'dm',
+                );
+                // Media and files the call made wait with the person's memory and go out with what the Brick says next
+                this.noteMadeMedia([call], results);
+                this.preQueueToolResults(results, new Set(), botId, playerId, true, playerId);
+                return results.map((result) => this.formatToolResult(result, botId, toolServerMap.has(result.name))).join('\n') || 'done';
+            },
+        };
     }
 
     /** One reply's row for all the calls of one answer, and how the person's own key did. Nothing when no call ran. */

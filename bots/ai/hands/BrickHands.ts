@@ -32,6 +32,7 @@ import {
     type HeldClick,
     CLICK_DOES,
     type ClickDoes,
+    type HandsExtras,
 } from './types';
 
 export interface Attachment {
@@ -87,6 +88,8 @@ export interface BrickHandsOptions {
     computer: StepComputer;
     record: HandsRecord;
     chat: HandsChat;
+    /** What it can do besides its computer (Apps, memory), as in a reply. */
+    extra?: HandsExtras;
     /** The Brick's own instructions; the computer's rules follow them. */
     instructions?: string;
     words?: LoopWords;
@@ -1083,7 +1086,11 @@ export class BrickHands {
         this.shorten();
         const turns: Turn[] = this.messages.map(({ record: _record, picture: _picture, ...turn }) => turn);
         const length = this.messages.length;
-        const system = this.options.instructions ? `${this.options.instructions}\n\n${HANDS_RULES}` : HANDS_RULES;
+        const { extra } = this.options;
+        const system = [this.options.instructions, extra?.notes, HANDS_RULES].filter(Boolean).join('\n\n');
+        // Its own tools come first: an App's tool of one of their names is not offered beside them
+        const own = new Set<string>(HANDS_TOOLS.map((tool) => tool.function.name));
+        const offered = extra ? [...HANDS_TOOLS, ...extra.tools.filter((tool) => !own.has(tool.function.name))] : HANDS_TOOLS;
         const started = Date.now();
         let content = '';
         let reasoning = '';
@@ -1091,7 +1098,7 @@ export class BrickHands {
         let failed: string | undefined;
         const calls = new Map<string, { id: string; name: string; arguments: string }>();
         try {
-            for await (const chunk of this.options.model.stream(system, turns, HANDS_TOOLS, this.call.signal, purpose)) {
+            for await (const chunk of this.options.model.stream(system, turns, offered, this.call.signal, purpose)) {
                 content += chunk.content ?? '';
                 for (const piece of chunk.toolCalls ?? []) {
                     // A call that only began is not a call: its arguments are still being written
@@ -1555,8 +1562,13 @@ export class BrickHands {
                 record.add('mark', { id: String(args.id), mark: String(args.mark) });
                 if (args.mark === 'kept for afterwards') this.kept.push(this.texts.get(String(args.id)) ?? String(args.id));
                 return 'marked';
-            default:
-                return 'no such tool';
+            default: {
+                const { extra } = this.options;
+                if (!extra?.tools.some((tool) => tool.function.name === name)) return 'no such tool';
+                const result = await extra.run(name, args, this.call.signal);
+                record.add('used', { tool: name, result: result.slice(0, 2000) });
+                return result;
+            }
         }
     }
 
