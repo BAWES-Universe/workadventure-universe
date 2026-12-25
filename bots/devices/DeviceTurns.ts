@@ -5,14 +5,16 @@
  * 1. Orbit says whose turn the ticket is (one use). The sound must be the bytes that ticket was made for.
  * 2. It is heard as a voice note to the Brick: the same turn at Orbit, reserved and counted once, however often it is sent.
  * 3. The words get an answer that is talk only (`AIService.talkOnly`): no tool, so nothing can be run, changed or bought by what
- *    was said, and nothing is read from or added to the Brick's memory. The Brick's answer goes to the owner's own chat.
+ *    was said, and nothing is read from or added to the Brick's memory. The words and the Brick's answer go to the owner's own
+ *    chat with the Brick.
  * 4. The board gets the first sentences, as a caption and as sound.
  *
  * A stop, a disconnect or the deadline ends the work, not only what reaches the board: it is asked about before every step that
  * costs something or leaves something behind. What was already bought stays counted.
  *
  * Nobody else sees a turn: nothing is written to the Brick's conversation log and nothing is said in any room but the owner's own.
- * The words and the sound are held in memory only while the turn runs or its answer waits, and are never logged.
+ * The sound is never kept: it is held in memory only while the turn runs or its answer waits. The words are kept only as the
+ * owner's chat keeps them, where the owner can delete them, and words that hold a key are not written there. Neither is logged.
  */
 import { createHash } from 'node:crypto';
 import type { TalkAnswer } from '../ai/AIService';
@@ -35,6 +37,7 @@ export interface SpokenChat {
     mayTalk(botId: string, matrixUserId: string): Promise<boolean | null>;
     roomToSpeakIn(botId: string, matrixUserId: string): Promise<{ ok: true; roomId: string } | { ok: false; reason: string }>;
     deliverSpokenReply(botId: string, roomId: string, config: BotConfiguration, reply: Pick<DmReply, 'text' | 'replyLimit'>, stillOn?: () => Promise<boolean>): Promise<void>;
+    deliverSpokenWords(botId: string, roomId: string, turnId: string, words: string, stillOn?: () => Promise<boolean>): Promise<void>;
 }
 
 export interface DeviceTurnsPorts {
@@ -335,14 +338,18 @@ export class DeviceTurns {
             if (may === null) return this.fail(turn, 'failed');
         }
         /** The person's own chat with the Brick, asked each time: making an answer takes a while, and someone may have joined it. */
-        const post = async (reply: Pick<DmReply, 'text' | 'replyLimit'>): Promise<void> => {
-            if (!chat || !chatId || !(await this.goOn(turn))) return;
-            const room = await chat.roomToSpeakIn(botId, chatId);
-            if (!room.ok || turn.stop.signal.aborted) return;
-            await chat
-                .deliverSpokenReply(botId, room.roomId, config, reply, stillOn)
-                .catch((error) => this.log(`could not put a spoken answer in the chat (${error instanceof Error ? error.name : 'unknown'})`));
+        const inOwnChat = async (what: string, send: (chat: SpokenChat, roomId: string) => Promise<void>): Promise<void> => {
+            try {
+                if (!chat || !chatId || !(await this.goOn(turn))) return;
+                const room = await chat.roomToSpeakIn(botId, chatId);
+                if (!room.ok || turn.stop.signal.aborted) return;
+                await send(chat, room.roomId);
+            } catch (error) {
+                this.log(`could not put ${what} in the chat (${error instanceof Error ? error.name : 'unknown'})`);
+            }
         };
+        const post = (reply: Pick<DmReply, 'text' | 'replyLimit'>): Promise<void> =>
+            inOwnChat('a spoken answer', (chat, roomId) => chat.deliverSpokenReply(botId, roomId, config, reply, stillOn));
 
         const source = await this.ports.replySource(providerId, botId, held.person.uuid);
         // Who would pay can't be told: nothing is reserved or heard, and it may be sent again
@@ -383,10 +390,13 @@ export class DeviceTurns {
         this.set(turn, { state: 'heard' });
 
         let answer: TalkAnswer;
-        // A key said aloud is treated like one typed: never given to the model
+        // Sent while the answer is made, so it costs no time, and waited for before the answer so that the chat has them in order
+        let wordsSent: Promise<void> = Promise.resolve();
+        // A key said aloud is treated like one typed: never written in the chat, never given to the model
         if (holdsAKey(words)) {
             answer = { text: keyInChatReply(detectLanguage(words)) };
         } else {
+            wordsSent = inOwnChat('the spoken words', (chat, roomId) => chat.deliverSpokenWords(botId, roomId, heard.turnId, words, stillOn));
             this.set(turn, { state: 'thinking' });
             answer = await this.ports.talk({
                 botId,
@@ -398,6 +408,7 @@ export class DeviceTurns {
                 stillOn,
             });
         }
+        await wordsSent;
 
         if ('replyLimit' in answer) {
             await giveUp();

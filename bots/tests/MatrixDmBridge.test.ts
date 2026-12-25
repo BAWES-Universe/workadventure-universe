@@ -5591,6 +5591,16 @@ describe('a turn spoken on a linked device, in the chat (device link part 8)', (
         expect(JSON.stringify(sends)).toContain('It is noon.');
     });
 
+    it('writes what was said on the device as a notice of the Brick, marked as the person\'s own, once per turn', async () => {
+        const client = makeClient();
+        const bridge = new MatrixDmBridge(config, client as never, makeDeps());
+        await bridge.deliverSpokenWords(BOT, ROOM, 'turn-1', ' what is the time ');
+        expect(client.sendMessage).toHaveBeenCalledExactlyOnceWith(BOT_USER, ROOM, { msgtype: 'm.notice', body: 'what is the time', 'universe.from_device': true }, 'words-turn-1');
+        client.sendMessage.mockClear();
+        await bridge.deliverSpokenWords(BOT, ROOM, 'turn-2', 'what is the time', async () => false);
+        expect(client.sendMessage).not.toHaveBeenCalled();
+    });
+
     it('puts nothing in the chat once the turn is over, also while the name for a card was looked up', async () => {
         const client = makeClient();
         const bridge = new MatrixDmBridge(config, client as never, makeDeps());

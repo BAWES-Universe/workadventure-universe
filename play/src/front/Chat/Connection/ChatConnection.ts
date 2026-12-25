@@ -260,6 +260,8 @@ export interface ChatMessage {
     replyCards?: ParsedReply;
     /** Set on a bot's direct message that is the one copy of an answer it gave this person alone in nearby chat (#1993): a quiet line under it says so. */
     answeredNearby?: boolean;
+    /** What the person said to the Brick on a linked device: drawn as theirs, "From your device", and theirs to delete. */
+    fromDevice?: boolean;
     /** Set on a Brick's fixed "what I can do" answer (#1995): while it is the newest message, its ideas show above the message box. */
     brickIdeas?: boolean;
     /** The Bricks a Brick made while writing this answer (#1996): each is one tap from its chat, under the answer. */

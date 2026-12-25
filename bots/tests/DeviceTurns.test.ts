@@ -51,6 +51,7 @@ function harness(over: { transcript?: string; answer?: TalkAnswer; heard?: Spoke
         mayTalk: vi.fn(async (): Promise<boolean | null> => true),
         roomToSpeakIn: vi.fn(async () => ({ ok: true as const, roomId: ROOM })),
         deliverSpokenReply: vi.fn(async () => undefined),
+        deliverSpokenWords: vi.fn(async () => undefined),
     };
     const speak = vi.fn(async (): Promise<Buffer | null> => MP3);
     const live = vi.fn(async (): Promise<boolean | null> => true);
@@ -138,16 +139,18 @@ describe('a turn spoken on a linked device', () => {
     it('still answers an account with no chat', async () => {
         const h = harness();
         expect(await run(h, h.ticket({ person: { uuid: 'uuid-sara', name: 'Sara', matrixUserId: null } }))).toMatchObject({ state: 'done' });
+        expect(h.chat.deliverSpokenWords).not.toHaveBeenCalled();
         expect(h.chat.deliverSpokenReply).not.toHaveBeenCalled();
     });
 
-    it('never gives a key said aloud to the model', async () => {
+    it('never gives a key said aloud to the model, and never writes it in the chat', async () => {
         // Made up, and put together here so that no scanner takes it for a real one
         const h = harness({ transcript: ['my key is sk-', 'proj-abcdefghijklmnopqrstuvwxyz0123456789ABCD'].join('') });
         const view = await run(h);
         expect(view.state).toBe('done');
         expect(h.talk).not.toHaveBeenCalled();
         expect(view.answer!.caption).not.toContain('sk-proj');
+        expect(h.chat.deliverSpokenWords).not.toHaveBeenCalled();
     });
 
     it('runs one turn once, however often it is sent, and keeps the answer for a board that dropped', async () => {
@@ -297,12 +300,43 @@ describe('a turn spoken on a linked device', () => {
         expect(h.turns.find(ticket)!.sound).toBeUndefined();
     });
 
-    // Asked before hearing, before the model, before the chat post and before the speech
-    it.each<[string, number, { heard: number; asked: number; posted: number; spoken: number }]>([
-        ['hearing', 0, { heard: 0, asked: 0, posted: 0, spoken: 0 }],
-        ['the model', 1, { heard: 1, asked: 0, posted: 0, spoken: 0 }],
-        ['the chat', 2, { heard: 1, asked: 1, posted: 0, spoken: 0 }],
-        ['the speech', 3, { heard: 1, asked: 1, posted: 1, spoken: 0 }],
+    it('writes what was said in the owner chat, ahead of the answer', async () => {
+        const h = harness();
+        expect(await run(h)).toMatchObject({ state: 'done' });
+        expect(h.chat.deliverSpokenWords).toHaveBeenCalledExactlyOnceWith(BOT, ROOM, 'note-1', 'what is the time in Kuwait', expect.any(Function));
+        expect(h.chat.deliverSpokenWords.mock.invocationCallOrder[0]).toBeLessThan(h.chat.deliverSpokenReply.mock.invocationCallOrder[0]);
+    });
+
+    it('posts the answer only once the words are in the chat', async () => {
+        const h = harness();
+        const held = gate<undefined>();
+        h.chat.deliverSpokenWords.mockImplementation(() => held.promise);
+        const ticket = h.ticket();
+        await h.turns.submit(ticket, read());
+        await vi.waitFor(() => expect(h.talk).toHaveBeenCalled());
+        await new Promise((resolve) => setImmediate(resolve));
+        expect(h.chat.deliverSpokenReply).not.toHaveBeenCalled();
+        held.release(undefined);
+        expect(await ended(h, ticket)).toMatchObject({ state: 'done' });
+        expect(h.chat.deliverSpokenReply).toHaveBeenCalledTimes(1);
+    });
+
+    it('still answers when the words cannot be written, and logs no words', async () => {
+        const h = harness();
+        h.chat.deliverSpokenWords.mockRejectedValue(new Error('what is the time in Kuwait'));
+        expect(await run(h)).toMatchObject({ state: 'done' });
+        expect(h.chat.deliverSpokenReply).toHaveBeenCalledTimes(1);
+        expect(h.logs.join('\n')).toContain('could not put the spoken words in the chat');
+        expect(h.logs.join('\n')).not.toContain('Kuwait');
+    });
+
+    // Asked before hearing, before the model, before the words and the answer go to the chat, and before the speech
+    it.each<[string, number, { heard: number; asked: number; written: number; posted: number; spoken: number }]>([
+        ['hearing', 0, { heard: 0, asked: 0, written: 0, posted: 0, spoken: 0 }],
+        ['the model', 1, { heard: 1, asked: 0, written: 0, posted: 0, spoken: 0 }],
+        ['the words', 2, { heard: 1, asked: 1, written: 0, posted: 0, spoken: 0 }],
+        ['the answer', 3, { heard: 1, asked: 1, written: 1, posted: 0, spoken: 0 }],
+        ['the speech', 4, { heard: 1, asked: 1, written: 1, posted: 1, spoken: 0 }],
     ])('does nothing more when the device was disconnected before %s', async (_step, fine, did) => {
         const h = harness();
         for (let i = 0; i < fine; i++) h.live.mockResolvedValueOnce(true);
@@ -310,6 +344,7 @@ describe('a turn spoken on a linked device', () => {
         expect(await run(h)).toMatchObject({ state: 'failed', reason: 'unknown' });
         expect(h.notes.spokenNote).toHaveBeenCalledTimes(did.heard);
         expect(h.talk).toHaveBeenCalledTimes(did.asked);
+        expect(h.chat.deliverSpokenWords).toHaveBeenCalledTimes(did.written);
         expect(h.chat.deliverSpokenReply).toHaveBeenCalledTimes(did.posted);
         expect(h.speak).toHaveBeenCalledTimes(did.spoken);
     });
