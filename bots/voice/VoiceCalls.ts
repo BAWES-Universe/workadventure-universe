@@ -252,25 +252,28 @@ export class VoiceCalls {
     private readonly heldBack = new Map<string, number>();
     private readonly heldTimers = new Map<string, ReturnType<typeof setTimeout>>();
     /**
-     * In a group (two or more people in the bubble or meeting room) the bot takes a person's microphone only after they asked it to keep
-     * listening, for this visit (round 8): what they say to friends never reaches it otherwise. Alone with the bot nothing changes. Set by
-     * whoever makes the relay; without it, everyone's microphone is taken as they chose.
+     * In a group (two or more people in the bubble or meeting room) the bot listens for its name: it takes the microphone of each person
+     * whose mode takes one, and only a line that opens with its name (or follows a calling word) is answered; everything else is dropped
+     * unread and counts against the bot's daily listening. Each person is shown that it is listening and can stop it for this visit (Stop
+     * listening). Alone with the bot nothing changes. Set by whoever makes the relay; without it, everyone's microphone is taken as they chose.
      */
     groupGate = false;
-    /** Who asked this bot to keep listening in a group, by space and person: until they stop, choose a mode that takes no microphone, or leave. */
-    private readonly granted = new Set<string>();
+    /** Who stopped this bot listening to them in a group, by space and person: until they ask it to keep listening, choose a mode that takes no microphone, or leave. */
+    private readonly declined = new Set<string>();
+    /** Closed reasons only. A silent microphone produces no turn and is never sampled to count speech. */
+    onGroupDrop?: (reason: 'mic_not_taken' | 'not_addressed') => void;
     /** Each person's latest ask to keep listening or to stop, until the worker confirms it. */
     private readonly listenRequests = new Map<string, ListenRequest>();
     /** Why the bot does not take a person's microphone, when there is something to tell them (see ListenReason). */
     private readonly listenReasons = new Map<string, ListenReason>();
-    /** Whether each space was a group when the people in it last changed: a group forming is when people lose the bot's ear. */
-    private readonly grouped = new Map<string, boolean>();
     private listenSeq = 0;
     /**
      * The worker confirmed a person's ask to keep listening: one fresh follow-up window opens for them, as if they had said the bot's
      * name (the tap counts as the name). Only on the confirmation of their latest ask, once.
      */
     onListenGranted?: (spaceName: string, personId: string) => void;
+    /** Someone began to speak in a group (a person the bot is listening to): it ends the others' follow-up without the name. */
+    onSpoke?: (spaceName: string, personId: string) => void;
     /** Someone here tapped Stop speaking on one of this bot's replies (round 8), by its response id: what is playing of it stops. */
     onStopSpeaking?: (spaceName: string, responseId: string) => void;
     /** How many times each person's lost connection was tried again this visit, and the try that is waiting. */
@@ -440,10 +443,11 @@ export class VoiceCalls {
         if (!this.groupGate) return false;
         if (keep) {
             if (!modeTakesMic(this.chosenModeOf(spaceName, personId)) || !this.inGroup(spaceName)) return false;
-            this.granted.add(key);
+            this.declined.delete(key);
             this.listenReasons.delete(key);
         } else {
-            this.granted.delete(key);
+            this.declined.add(key);
+            this.listenReasons.delete(key);
         }
         this.requestListen(spaceName, personId, keep ? 'keep' : 'stop');
         return true;
@@ -465,7 +469,7 @@ export class VoiceCalls {
         if (!bubble || !hasPath || !this.post({ type: 'mode.set', sessionId: bubble.sessionId, mode, participantId: personId, requestId: id })) {
             // Nothing carries their audio now: a stop needs no confirming, and a keep cannot be confirmed (it is not kept)
             if (want === 'keep') {
-                this.granted.delete(key);
+                this.declined.add(key);
                 this.listenReasons.set(key, 'failed');
             }
             this.retell(spaceName, personId);
@@ -487,7 +491,7 @@ export class VoiceCalls {
         if (!request || request.id !== id) return;
         if (request.want === 'keep') {
             this.listenRequests.delete(key);
-            this.granted.delete(key);
+            this.declined.add(key);
             this.listenReasons.set(key, 'failed');
             // Their microphone was never confirmed taken: it is put back to untaken, in case the worker took it late
             this.syncListening(spaceName, true);
@@ -529,7 +533,7 @@ export class VoiceCalls {
         }
         clearTimeout(request.timer);
         this.listenRequests.delete(key);
-        if (request.want === 'keep' && this.granted.has(key)) this.onListenGranted?.(spaceName, message.participantId);
+        if (request.want === 'keep' && !this.declined.has(key)) this.onListenGranted?.(spaceName, message.participantId);
         this.retell(spaceName, message.participantId);
     }
 
@@ -544,7 +548,7 @@ export class VoiceCalls {
             clearTimeout(request.timer);
             this.listenRequests.delete(key);
             if (request.want === 'keep') {
-                this.granted.delete(key);
+                this.declined.add(key);
                 this.listenReasons.set(key, 'failed');
             }
             this.retell(spaceName, key.slice(spaceName.length + 1));
@@ -553,16 +557,19 @@ export class VoiceCalls {
 
     /** The ask to keep listening ends for this person (they chose a mode without the microphone, or left), with any confirmation it waited for. */
     private endListening(key: string): void {
-        this.granted.delete(key);
+        this.declined.delete(key);
         this.listenReasons.delete(key);
         const request = this.listenRequests.get(key);
         if (request) clearTimeout(request.timer);
         this.listenRequests.delete(key);
     }
 
-    /** Whether the group rule keeps this person's microphone untaken: in a group, a mode that takes it, and no ask to keep listening. */
+    /**
+     * Whether this person's microphone is left untaken in a group: after they stopped the bot listening to them, and always when nothing
+     * is set to check that a line is for the bot (`hears`), so a relay without that check never takes a microphone in a group.
+     */
     private gated(spaceName: string, personId: string): boolean {
-        return this.groupGate && this.inGroup(spaceName) && !this.granted.has(callKey(spaceName, personId));
+        return this.groupGate && this.inGroup(spaceName) && (!this.hears || this.declined.has(callKey(spaceName, personId)));
     }
 
     /** What the person is told about the bot taking their microphone in a group (see ListenState). */
@@ -573,8 +580,8 @@ export class VoiceCalls {
         if (request) return { state: request.want === 'keep' ? 'pending' : request.late ? 'checking' : 'stopping', reason: '' };
         if (!this.inGroup(spaceName)) return NO_LISTEN;
         const held = this.listening?.isSpent() || this.isHeldBack(spaceName, personId);
-        // Asked to keep listening, but it cannot for now: still theirs to stop
-        if (this.granted.has(key)) return { state: 'on', reason: held ? 'limit' : '' };
+        // Listening for its name unless they stopped it; when it cannot for now (the day's listening used) it still says so, and it is theirs to stop
+        if (!this.declined.has(key)) return { state: 'on', reason: held ? 'limit' : this.listenReasons.get(key) === 'not_addressed' ? 'not_addressed' : '' };
         return { state: 'off', reason: held ? 'limit' : this.listenReasons.get(key) ?? '' };
     }
 
@@ -840,8 +847,7 @@ export class VoiceCalls {
         for (const key of this.toldLeft.keys()) if (key.startsWith(`${spaceName}\n`)) this.toldLeft.delete(key);
         for (const key of this.actual.keys()) if (key.startsWith(`${spaceName}\n`)) this.actual.delete(key);
         for (const key of this.sentModes.keys()) if (key.startsWith(`${spaceName}\n`)) this.sentModes.delete(key);
-        for (const key of [...this.granted, ...this.listenRequests.keys(), ...this.listenReasons.keys()]) if (key.startsWith(`${spaceName}\n`)) this.endListening(key);
-        this.grouped.delete(spaceName);
+        for (const key of [...this.declined, ...this.listenRequests.keys(), ...this.listenReasons.keys()]) if (key.startsWith(`${spaceName}\n`)) this.endListening(key);
         this.talking.delete(spaceName);
         this.lastSpeechAt.delete(spaceName);
     }
@@ -894,16 +900,7 @@ export class VoiceCalls {
 
     private rosterChanged(spaceName: string): void {
         const group = this.inGroup(spaceName);
-        const wasGroup = this.grouped.get(spaceName) ?? false;
-        this.grouped.set(spaceName, group);
-        if (this.groupGate && group && !wasGroup) {
-            // A group just formed: whoever the bot heard hands-free loses its ear, unless they ask it to keep listening. They are told why, once
-            for (const personId of this.roster.get(spaceName)?.keys() ?? []) {
-                const key = callKey(spaceName, personId);
-                const hadEar = modeTakesMic(this.chosenModeOf(spaceName, personId)) && !this.granted.has(key) && (this.calls.has(key) || this.rooms.has(spaceName)) && this.actual.get(key) === 'on';
-                if (hadEar) this.listenReasons.set(key, 'others_joined');
-            }
-        } else if (!group) {
+        if (!group) {
             // Alone again: hands-free, nothing to explain
             for (const key of [...this.listenReasons.keys()]) if (key.startsWith(`${spaceName}\n`)) this.listenReasons.delete(key);
         }
@@ -1262,10 +1259,24 @@ export class VoiceCalls {
         const room = this.rooms.get(spaceName);
         const current = call ? call.epoch === message.epoch : room?.sessionId === message.sessionId && room.epoch === message.epoch;
         const to = message.participantId;
+        const key = callKey(spaceName, to);
+        // A turn can cross a roster change or Stop while in flight. Check the current grant before
+        // name matching, showing drafts or remembering text. Never treat a pending Keep as confirmed.
+        const group = this.groupGate && this.inGroup(spaceName);
+        if (group && (!this.hears || this.declined.has(key) || this.listenRequests.has(key) || !modeTakesMic(this.modeOf(spaceName, to)))) {
+            if (message.type === 'user.turn') {
+                this.talking.get(spaceName)?.delete(to);
+                if (this.live.get(key)?.turnId === message.turnId) this.live.delete(key);
+                if (current && message.text) this.onGroupDrop?.('mic_not_taken');
+                this.draft(spaceName, to, { turnId: message.turnId, state: 'cleared', text: '' });
+            }
+            return;
+        }
         // Someone is speaking to the bot: what it was about to say can wait, and what it is saying has been stopped by the worker
         if (current && message.type === 'user.speech_started') {
             this.lastSpeechAt.set(spaceName, performance.now());
             this.talkingIn(spaceName).add(to);
+            if (group) this.onSpoke?.(spaceName, to);
         } else if (message.type === 'user.turn') {
             this.talking.get(spaceName)?.delete(to);
         }
@@ -1290,9 +1301,18 @@ export class VoiceCalls {
             // same for words that only came through in part (#1858): a person talking to someone else is never offered them.
             // The audio went to the listening provider all the same, so it counts against the bot's daily listening (#1859)
             this.stats.unaddressed++;
+            if (current && group) {
+                this.onGroupDrop?.('not_addressed');
+                this.listenReasons.set(key, 'not_addressed');
+                this.retell(spaceName, to);
+            }
             this.listening?.add(message.audioMs);
             this.draft(spaceName, to, { turnId: message.turnId, state: 'cleared', text: '' });
         } else if (message.outcome === 'final' && current) {
+            if (this.listenReasons.get(key) === 'not_addressed') {
+                this.listenReasons.delete(key);
+                this.retell(spaceName, to);
+            }
             this.remember(spaceName, to, message.turnId, message.text);
             this.draft(spaceName, to, { turnId: message.turnId, state: 'final', text: message.text });
         } else {
@@ -1706,9 +1726,8 @@ export class VoiceCalls {
         this.actual.clear();
         for (const request of this.listenRequests.values()) clearTimeout(request.timer);
         this.listenRequests.clear();
-        this.granted.clear();
+        this.declined.clear();
         this.listenReasons.clear();
-        this.grouped.clear();
         this.otherVoiceBots.clear();
         this.voiceBotNames.clear();
         this.link.close();
