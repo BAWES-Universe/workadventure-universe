@@ -297,7 +297,9 @@ describe("when a web page file in the chat waits instead", () => {
         // A place is there to take: another card has left the view.
         see[1](false);
         see[0](true);
-        await new Promise((resolve) => setTimeout(resolve, 20));
+        await new Promise<void>((resolve) => {
+            setTimeout(resolve, 20);
+        });
 
         expect(first()).toBeNull();
         expect(frames()).toBe(2);
