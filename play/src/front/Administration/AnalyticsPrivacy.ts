@@ -17,14 +17,20 @@ const ADDRESS_PROPERTIES = [
 const WEB_ADDRESS = /^https?:\/\/\S+$/i;
 /** Drop the whole App address, including file paths and private passes. A replay can also contain the panel's DOM ids. */
 const APP_ADDRESS = /(?:^|[\\/('"\s]|%(?:25)*2f)(?:artifacts|a|af)(?:[\\/]|%(?:25)*2f)[a-z0-9%_-]{36}/i;
-/** The path of a room. Its names are chosen by people, so a world or room can be called "a" beside a long name. */
-const ROOM_PATH = /^(?:https?:\/\/[^\s/?#]+)?\/?[@_~]\/[^\s?#]*/i;
+/**
+ * A room's own path: up to three names after @, or a map file after _ or ~. People choose those names, so a world can be
+ * called "a" beside a long room name. Only plain names count, up to the query or hash: anything else is read whole.
+ */
+const ROOM_PATH =
+    /^(?:https?:\/\/[a-z0-9.:[\]-]+)?\/?(?:@(?:\/[a-z0-9_.-]+){1,3}|(?:_\/[a-z0-9_-]+|~)(?:\/[a-z0-9_.-]+)+\.(?:tmj|json|wam))\/?(?=[?#]|$)/i;
+/** A file served on a private pass (/af/<pass>/<version>/...): never part of a room's name. */
+const PASS_ADDRESS = /\/af\/[a-z0-9_-]{36,}\/\d+\//i;
 const APP_ELEMENT = /artifact-(?:open-scope|confirm-title|preview-hint)-[0-9a-f-]{36}/i;
 const APP_KEY = /^(?:attr__)?(?:data[-_])?(?:artifact[-_]?id|render[-_]?token)$/i;
 
 /** Whether a value holds an App address. A room's own path is not one; what follows it (query, hash) is still read. */
 function holdsAppAddress(value: string): boolean {
-    return APP_ADDRESS.test(value.replace(ROOM_PATH, ""));
+    return APP_ADDRESS.test(PASS_ADDRESS.test(value) ? value : value.replace(ROOM_PATH, ""));
 }
 
 /** Attributes of a clicked element that hold an address; autocapture sends them in the element list and chain. */

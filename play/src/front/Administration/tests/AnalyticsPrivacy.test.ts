@@ -366,6 +366,23 @@ describe("App measurement", () => {
         expect(maskedNetworkRequest({ name: address }).name).toBe(address);
     });
 
+    it.each([
+        `/@/w/m%3Fopen=https%3A%2F%2Forbit.test%2Fa%2F${id}`,
+        `/@/w/m,https://orbit.test/a/${id}`,
+        `/@/w/m;/a/${id}`,
+        `/@/w/m/extra/a/${id}`,
+        `/_/global/orbit.test/a/${id}`,
+        `/_/global/orbit.test/af/${id}/1/index.html`,
+        `/_/global/orbit.test/af/${id}/1/data.json`,
+    ])("omits an App address that only sits where a room's path would (%s)", (path) => {
+        const address = `https://play.test${path}`;
+        expect(maskedReplayAddress({ url: address }).url).toBe("[app]");
+        expect(maskedNetworkRequest({ name: address }).name).toBe("[app]");
+        expect(JSON.stringify(keepPrivate({ properties: { roomId: path.slice(1), source: address } }))).not.toContain(
+            id
+        );
+    });
+
     it("still omits an App address carried after a room's path", () => {
         const carried = `https://play.test/@/example/map?open=https://orbit.test/a/${id}`;
         expect(maskedReplayAddress({ url: carried }).url).toBe("[app]");
