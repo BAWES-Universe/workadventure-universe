@@ -546,6 +546,15 @@ describe('what waits for usage is said once', () => {
         expect(heldNoticeOf({ ...heldNotice(), facts: later })?.facts).toEqual(later);
     });
 
+    it('names the day when it is not today on their clock', () => {
+        // 11:20 AM on the 15th in Kuwait
+        const notice = heldNotice();
+        expect(heldText(notice, new Date('2026-11-15T05:00:00.000Z'))).toContain('again at 11:20 AM.');
+        expect(heldText(notice, new Date('2026-11-14T22:00:00.000Z'))).toContain('again at 11:20 AM.');
+        expect(heldText(notice, new Date('2026-11-14T12:00:00.000Z'))).toContain('again at 11:20 AM tomorrow.');
+        expect(heldText(notice, new Date('2026-11-10T12:00:00.000Z'))).toContain('again at 11:20 AM on Sun, Nov 15.');
+    });
+
     it('hides passwords and codes in the words the card carries, as in any message', () => {
         const field = heldFieldOf(heldNotice({ words: 'Sign in with password: hunter2horse and check my visa' }));
         expect(field.words).not.toContain('hunter2horse');

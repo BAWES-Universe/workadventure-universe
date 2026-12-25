@@ -306,6 +306,22 @@ function clockTime(iso: string, timeZone: string): string {
     }
 }
 
+/** The time, with its day when that is not today on their clock. */
+function timeAndDay(iso: string, timeZone: string, now: Date): string {
+    const dayOf = (at: Date): string => {
+        const options = { weekday: 'short', month: 'short', day: 'numeric' } as const;
+        try {
+            return new Intl.DateTimeFormat('en-US', { ...options, timeZone }).format(at);
+        } catch {
+            return new Intl.DateTimeFormat('en-US', { ...options, timeZone: 'UTC' }).format(at);
+        }
+    };
+    const time = clockTime(iso, timeZone);
+    const day = dayOf(new Date(iso));
+    if (day === dayOf(now)) return time;
+    return day === dayOf(new Date(now.getTime() + 24 * 60 * 60_000)) ? `${time} tomorrow` : `${time} on ${day}`;
+}
+
 /** The Matrix transaction id of a run's message: the same on every try of the run. */
 export const transactionIdOfRun = (runId: string) => `brick-run:${runId}`;
 
@@ -343,7 +359,7 @@ const HELD_WHAT: Record<DueRun['kind'], string> = { reminder: 'task', schedule: 
  * words are never pasted in; the card holds them behind "See the task". Only what the figures show is claimed: with none, no
  * reason and nothing about chat.
  */
-export function heldText(notice: Pick<HeldNotice, 'kind' | 'resumesAt' | 'timeZone' | 'facts'>): string {
+export function heldText(notice: Pick<HeldNotice, 'kind' | 'resumesAt' | 'timeZone' | 'facts'>, now: Date = new Date()): string {
     const { facts } = notice;
     const why = !facts
         ? 'it is waiting for usage'
@@ -353,7 +369,7 @@ export function heldText(notice: Pick<HeldNotice, 'kind' | 'resumesAt' | 'timeZo
         ? 'your replies for this window are used up'
         : 'there is no room left for goals and tasks in this window';
     const chat = facts && facts.chatLeft > 0 ? ' You can still chat with me as usual.' : '';
-    const at = clockTime(facts?.eligibleAt ?? notice.resumesAt, notice.timeZone ?? 'UTC');
+    const at = timeAndDay(facts?.eligibleAt ?? notice.resumesAt, notice.timeZone ?? 'UTC', now);
     return `A ${HELD_WHAT[notice.kind]} has to wait: ${why}. Nothing is lost, and it is eligible to be checked again at ${at}.${chat}`;
 }
 
